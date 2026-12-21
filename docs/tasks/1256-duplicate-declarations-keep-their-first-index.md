@@ -19,16 +19,32 @@ The winning declaration's value is already right; its collection position is not
 fixes only CSSStyleRule.style identity and does not change parsing order. This probe is recorded
 here rather than added as debt to the collections lane's previously empty ledger.
 
-**Still open:** determine and implement declaration-parse ordering for duplicate longhands,
-including importance and shorthand interactions. Keep a script's `setProperty` replacement
-order separate: replacing an existing property that way preserves its position in all three.
-Test the `cssText`, raw style-attribute and rule-block parse doors before changing shared
-`Block` storage. The example above establishes the normal duplicate longhand case only.
+**Resolved for concrete normal declarations in Phase 1278**
+([phase](../phases/1278-duplicate-declarations-follow-the-winning-order.md),
+[finding](../findings/1278-a-parse-replaced-the-value-but-not-its-place.md)): completed parses now
+sort their surviving entries by the application order already recorded by `Block`. This fixes
+normal duplicates (even identical values), repeated custom properties, physical/logical names,
+and expanded shorthand/longhand overlaps through `cssText`, raw style attributes and rule blocks.
+Direct `setProperty` and DOM-property replacements still keep their existing slots. Invalid
+later values do not acquire a new position, and importance still selects the winning value.
+The tracked browser trial has 68 snapshots, 27 mended, LOST 0; the dedicated suite pins ten
+patterns at all three parse doors plus priority-value/script-write controls.
+
+**Still open:** priority-list ordering and pending-substitution shorthand indexing. Chromium puts
+normal declarations before important ones; jsdom preserves source-relative positions, so the
+references disagree on the priority cases measured in Phase 1278. This change does not partition
+by priority or claim to settle that difference. A pending `margin: var(--x)` is still listed as
+`margin` here rather than its four covered longhands, including when duplicated; that is a
+representation gap, not repaired by ordering concrete entries. The row therefore stays open.
+`word-wrap`/`overflow-wrap` name aliasing, also found by the probe, is tracked in
+[its own task](1278-word-wrap-and-overflow-wrap-have-separate-slots.md).
 
 ## Files
 
 `src/js/DomStyleBindings.cpp` (`set_while_parsing`, `apply_declarations`, `Block`),
-`tools/computed/declarations.py`, `tools/computed/diff_declarations.py`
+`tools/computed/declarations.py`, `tools/computed/diff_declarations.py`,
+`tests/suites/1278-a-parsed-duplicate-occupies-its-winning-position.cpp`,
+`tests/computed/1278-declaration-order.html`, `tests/computed/1278-declaration-order.js`
 
 ## Described in
 

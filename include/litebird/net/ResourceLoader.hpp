@@ -172,6 +172,14 @@ public:
         const std::string& body = ""
     );
 
+    /// True when the response carries `X-Content-Type-Options: nosniff`
+    /// (MIME sniffing): the header's value is the token `nosniff`, its case
+    /// without regard (Chromium 158 answers `NOSNIFF` the same as `nosniff`,
+    /// tools/nosniff/matrix.py). What a nosniff response then refuses is
+    /// each caller's own: a classic script that is not a JavaScript MIME
+    /// type, a stylesheet that is not `text/css`.
+    static bool has_nosniff(const ResourceResponse& response);
+
     /// Embedder-only navigation (CLI/TUI/GUI address bar, history, reload). A
     /// bare path is a local file here. Never call this with a URL a page
     /// supplied without first going through load_for_page and its context.

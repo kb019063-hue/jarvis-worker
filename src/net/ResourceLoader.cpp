@@ -3824,6 +3824,17 @@ std::string ResourceLoader::referrer_for_request(std::string_view referrer_url,
     return origin_only;
 }
 
+bool ResourceLoader::has_nosniff(const ResourceResponse& response) {
+    auto it = response.headers.find("x-content-type-options");
+    if (it == response.headers.end()) return false;
+    std::string value(it->second);
+    std::size_t start = 0, end = value.size();
+    while (start < end && (value[start] == ' ' || value[start] == '\t')) ++start;
+    while (end > start && (value[end - 1] == ' ' || value[end - 1] == '\t')) --end;
+    value = ascii_lower(std::string_view(value).substr(start, end - start));
+    return value == "nosniff";
+}
+
 ResourceResponse ResourceLoader::load_for_page(
     const std::string& url,
     const ResourceRequestContext& context,

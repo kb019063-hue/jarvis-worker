@@ -365,6 +365,27 @@ def confirm_verify_names(root: Path) -> None:
                             *excluded_probe_int, san='DNS:localhost')
     excluded_probe_chain = chain_file(root, 'names-excluded-chain',
                                       [excluded_probe[0], excluded_probe_int[0]])
+    # Phase 1285: an IP name constraint applies to the iPAddress SAN, which
+    # must be encoded with both a network address and a mask. Keep a matching
+    # DNS SAN so the live verifier-name probe is independent of IP identity.
+    excluded_ip_probe_int = issued(
+        root, 'names-excluded-ip-int', 'names-root', *root_ca, is_ca=True,
+        name_constraints='excluded;IP:127.0.0.0/255.0.0.0')
+    excluded_ip_probe = issued(root, 'names-excluded-ip-leaf',
+                               'names-excluded-ip-int', *excluded_ip_probe_int,
+                               san='DNS:localhost,IP:127.0.0.1')
+    excluded_ip_probe_chain = chain_file(
+        root, 'names-excluded-ip-chain',
+        [excluded_ip_probe[0], excluded_ip_probe_int[0]])
+    outside_ip_probe_int = issued(
+        root, 'names-outside-ip-int', 'names-root', *root_ca, is_ca=True,
+        name_constraints='permitted;IP:192.0.2.0/255.255.255.0')
+    outside_ip_probe = issued(root, 'names-outside-ip-leaf',
+                              'names-outside-ip-int', *outside_ip_probe_int,
+                              san='DNS:localhost,IP:127.0.0.1')
+    outside_ip_probe_chain = chain_file(
+        root, 'names-outside-ip-chain',
+        [outside_ip_probe[0], outside_ip_probe_int[0]])
     critical_probe = issued(root, 'names-critical-leaf', 'names-root', *root_ca,
                             san='DNS:localhost',
                             extra_line='1.2.3.4.5.6.7.8.901 = critical,ASN1:UTF8STRING:probe')
@@ -390,10 +411,14 @@ def confirm_verify_names(root: Path) -> None:
         # `-purpose sslserver` — the purpose both clients verify with), a name
         # outside a permitted subtree (47) and inside an excluded one (48), an
         # extension no client is required to understand (34), and a signature
-        # that is not the issuer's (7).
+        # that is not the issuer's (7). Phase 1285 adds iPAddress subtrees:
+        # the IP SAN is outside a permitted range and inside an excluded one;
+        # its DNS SAN keeps hostname verification green.
         (purpose_probe, root_ca[0], 'localhost', None, ['-purpose', 'sslserver']),
         (permitted_probe, root_ca[0], 'localhost', permitted_probe_chain, []),
         (excluded_probe, root_ca[0], 'localhost', excluded_probe_chain, []),
+        (outside_ip_probe, root_ca[0], 'localhost', outside_ip_probe_chain, []),
+        (excluded_ip_probe, root_ca[0], 'localhost', excluded_ip_probe_chain, []),
         (critical_probe, root_ca[0], 'localhost', None, []),
         ((tampered_probe, tampered_probe_pair[1]), root_ca[0], 'localhost', None, []),
     ]
@@ -433,10 +458,11 @@ CODE_FOR_REASON = {
     'CRL has expired': 12,
     'CRL signature failure': 8,
     # Phase 1271: purpose, name constraints, an unhandled critical extension
-    # and a signature that is not the issuer's. Each number was read off the
-    # same fixture with `openssl verify` and with Python's ssl before it was
-    # written here — the two agreeing is what makes the entry a table rather
-    # than a guess.
+    # and a signature that is not the issuer's. Phase 1285 exercises the two
+    # name-constraint errors again through iPAddress subtrees. Each number was
+    # read off the same fixture with `openssl verify` and Python's ssl before
+    # it was written here — the two agreeing is what makes the entry a table
+    # rather than a guess.
     'unsuitable certificate purpose': 26,
     'permitted subtree violation': 47,
     'excluded subtree violation': 48,
@@ -793,8 +819,9 @@ def main() -> int:
         # Phase 1271: what a chain carries besides names, dates and CRLs —
         # who may sign, who may serve TLS, which names a CA admits, a
         # signature that is not the issuer's, and an extension no client is
-        # required to understand. Each is built here so Python's ssl and the
-        # engine meet the same bytes.
+        # required to understand. Phase 1285 adds explicit iPAddress subtree
+        # controls. Each is built here so Python's ssl and the engine meet the
+        # same bytes.
         purpose_inter = issued(root, 'purpose-inter', 'root', *root_ca, is_ca=True,
                                key_usage='digitalSignature,keyEncipherment')
         purpose_leaf = issued(root, 'purpose-leaf', 'purpose-inter', *purpose_inter,
@@ -820,6 +847,43 @@ def main() -> int:
                                    is_ca=True, name_constraints='permitted;DNS:localhost')
         constrained_leaf = issued(root, 'constrained-leaf', 'constrained-inter',
                                   *constrained_inter, san='DNS:localhost,IP:127.0.0.1')
+        # Phase 1285: NameConstraints has a separate iPAddress representation
+        # (network address plus mask), so exercise a matching subnet, an
+        # address outside a permitted subnet and an address inside an excluded
+        # subnet. The leaf carries an IP SAN, not a DNS alias for the address.
+        permitted_ip_inter = issued(
+            root, 'permitted-ip-inter', 'root', *root_ca, is_ca=True,
+            name_constraints='permitted;IP:127.0.0.0/255.255.255.0')
+        permitted_ip_leaf = issued(root, 'permitted-ip-leaf', 'permitted-ip-inter',
+                                   *permitted_ip_inter, san='IP:127.0.0.1')
+        outside_ip_inter = issued(
+            root, 'outside-ip-inter', 'root', *root_ca, is_ca=True,
+            name_constraints='permitted;IP:192.0.2.0/255.255.255.0')
+        outside_ip_leaf = issued(root, 'outside-ip-leaf', 'outside-ip-inter',
+                                 *outside_ip_inter, san='IP:127.0.0.1')
+        excluded_ip_inter = issued(
+            root, 'excluded-ip-inter', 'root', *root_ca, is_ca=True,
+            name_constraints='excluded;IP:127.0.0.0/255.0.0.0')
+        excluded_ip_leaf = issued(root, 'excluded-ip-leaf', 'excluded-ip-inter',
+                                  *excluded_ip_inter, san='IP:127.0.0.1')
+        permitted_ip6_inter = issued(
+            root, 'permitted-ip6-inter', 'root', *root_ca, is_ca=True,
+            name_constraints='permitted;IP:0:0:0:0:0:0:0:1/'
+                             'ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')
+        permitted_ip6_leaf = issued(root, 'permitted-ip6-leaf', 'permitted-ip6-inter',
+                                    *permitted_ip6_inter, san='IP:0:0:0:0:0:0:0:1')
+        outside_ip6_inter = issued(
+            root, 'outside-ip6-inter', 'root', *root_ca, is_ca=True,
+            name_constraints='permitted;IP:2001:db8:0:0:0:0:0:0/'
+                             'ffff:ffff:ffff:ffff::')
+        outside_ip6_leaf = issued(root, 'outside-ip6-leaf', 'outside-ip6-inter',
+                                  *outside_ip6_inter, san='IP:0:0:0:0:0:0:0:1')
+        excluded_ip6_inter = issued(
+            root, 'excluded-ip6-inter', 'root', *root_ca, is_ca=True,
+            name_constraints='excluded;IP:0:0:0:0:0:0:0:1/'
+                             'ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')
+        excluded_ip6_leaf = issued(root, 'excluded-ip6-leaf', 'excluded-ip6-inter',
+                                   *excluded_ip6_inter, san='IP:0:0:0:0:0:0:0:1')
         tampered_leaf = issued(root, 'tampered-leaf', 'root', *root_ca,
                                san='DNS:localhost')
         tampered_copy = tamper_signature(tampered_leaf[0], root / 'tampered-leaf-bad.crt')
@@ -865,6 +929,18 @@ def main() -> int:
                                          [excluded_leaf[0], excluded_inter[0]]),
             'constrained-chain': chain_file(root, 'constrained-chain',
                                             [constrained_leaf[0], constrained_inter[0]]),
+            'permitted-ip-chain': chain_file(
+                root, 'permitted-ip-chain', [permitted_ip_leaf[0], permitted_ip_inter[0]]),
+            'outside-ip-chain': chain_file(
+                root, 'outside-ip-chain', [outside_ip_leaf[0], outside_ip_inter[0]]),
+            'excluded-ip-chain': chain_file(
+                root, 'excluded-ip-chain', [excluded_ip_leaf[0], excluded_ip_inter[0]]),
+            'permitted-ip6-chain': chain_file(
+                root, 'permitted-ip6-chain', [permitted_ip6_leaf[0], permitted_ip6_inter[0]]),
+            'outside-ip6-chain': chain_file(
+                root, 'outside-ip6-chain', [outside_ip6_leaf[0], outside_ip6_inter[0]]),
+            'excluded-ip6-chain': chain_file(
+                root, 'excluded-ip6-chain', [excluded_ip6_leaf[0], excluded_ip6_inter[0]]),
         }
         # A virtual host for the SNI cases: the name `localhost` is answered by the
         # chain above, and anything else — or no name at all — by this certificate.
@@ -943,14 +1019,14 @@ def main() -> int:
              'localhost', root_ca[0], None, virtual, ['localhost']),
             ('literal URL gets no name and the default certificate', identities['default'][0],
              identities['default'][1], '127.0.0.1', root_ca[0], 'IP address mismatch', virtual, []),
-            # Phase 1271: purpose and name constraints. An intermediate that
-            # cannot sign, a certificate whose key usage or extended key
-            # usage is not for serving TLS, a CA that admits only other
-            # names, one that refuses the served name, and one that admits
-            # it — the control, so a constraint that refuses everything
-            # cannot pass as coverage. Every `expected` reason is what
-            # Python's ssl answered for the same bytes when the fixture was
-            # written, and the run repeats it.
+            # Phase 1271: purpose and DNS name constraints. An intermediate
+            # that cannot sign, a certificate whose key usage or extended key
+            # usage is not for serving TLS, a CA that admits only other names,
+            # one that refuses the served name, and one that admits it — the
+            # control, so a constraint that refuses everything cannot pass as
+            # coverage. Every `expected` reason is what Python's ssl answered
+            # for the same bytes when the fixture was written, and the run
+            # repeats it.
             ('intermediate without keyCertSign', served['purpose-chain'], purpose_leaf[1],
              'localhost', root_ca[0], 'invalid CA certificate', None, None),
             ('leaf keyUsage is not for serving', serving_leaf[0], serving_leaf[1],
@@ -969,6 +1045,24 @@ def main() -> int:
              'excluded subtree violation', None, None),
             ('name constraint admits the served name', served['constrained-chain'],
              constrained_leaf[1], 'localhost', root_ca[0], None, None, None),
+            # Phase 1285: use an IP URL and an iPAddress SAN so these exercise
+            # the address subtree, not a DNS name that happens to look numeric.
+            ('IP name constraint permits its subnet', served['permitted-ip-chain'],
+             permitted_ip_leaf[1], '127.0.0.1', root_ca[0], None, None, None),
+            ('IP name constraint rejects outside its permitted subnet',
+             served['outside-ip-chain'], outside_ip_leaf[1], '127.0.0.1', root_ca[0],
+             'permitted subtree violation', None, None),
+            ('IP name constraint rejects its excluded subnet',
+             served['excluded-ip-chain'], excluded_ip_leaf[1], '127.0.0.1', root_ca[0],
+             'excluded subtree violation', None, None),
+            ('IPv6 name constraint permits loopback', served['permitted-ip6-chain'],
+             permitted_ip6_leaf[1], '::1', root_ca[0], None, None, None),
+            ('IPv6 name constraint rejects outside its permitted subnet',
+             served['outside-ip6-chain'], outside_ip6_leaf[1], '::1', root_ca[0],
+             'permitted subtree violation', None, None),
+            ('IPv6 name constraint rejects its excluded address',
+             served['excluded-ip6-chain'], excluded_ip6_leaf[1], '::1', root_ca[0],
+             'excluded subtree violation', None, None),
             ('certificate signature is not the issuer\'s', tampered_copy, tampered_leaf[1],
              'localhost', root_ca[0], 'certificate signature failure', None, None),
             ('unhandled critical extension', unhandled_leaf[0], unhandled_leaf[1],

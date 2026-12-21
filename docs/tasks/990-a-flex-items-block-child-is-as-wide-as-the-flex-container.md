@@ -1,37 +1,51 @@
 # A flex item's block child is laid out at the flex container's width, and a float in an item is not contained in its height
 
-**Still open:** `<div style="display:flex"><div id=i><div id=d style="padding:0 10px"></div>host</div></div>`
-in a block 300px wide with `font: 16px/20px monospace`: the item is `38.53px`
-wide in both, and its block child is `300px` in the engine and `38.53px` in
-Chromium 158.0.8127.0 — the item was laid out at the container's width, its
-width was set afterwards, and the child was not laid out again. A float in an
-item is not contained either: `<div style="display:flex"><div id=i><i style="float:left;width:10px;height:25px"></i>host</div></div>`
-gives an item `48.53px` by `20px` against `48.53px` by `25px`. Measured on 11
-December 2026 on this pull request's head and on `main`.
+**Answered since Phase 1273** ([phase](../phases/1273-a-flex-items-block-child-is-laid-out-at-the-flex-containers-width.md),
+[finding](../findings/1273-a-flex-items-block-child-was-laid-out-at-the-flex-containers-width.md)):
+the item is laid out again at the main size the flex algorithm gave it, with
+its declared `width` given up to that answer, so the item's block child, its
+`width: 100%` and percentage children, and the items a `justify-content`
+puts in the host's line all stand where Chromium 158 puts them; and
+`establishes_bfc()` answers yes for an in-flow child of a flex container, so
+a float inside an item is contained by it and the item's height grows to the
+lowest float.
 
-A child with `width: 100%` took the container's width too, and does not since
-this pull request (`definite_width` in `src/layout/FloatTableLayout.cpp`); a
-child with `width: auto` still does, and so does a child with a percentage
-between: `<div style="display:flex"><div id=i style="display:flex;padding:2px;border:1px solid"><div id=d style="width:40%;padding:3px">X X X</div>a…</div></div>`
-in a block 160px wide gives an item `100.45px` by `52px` in Chromium, and
-`100.43px` by `32px` here — the item is as wide as Chromium's, and its child
-was laid out at 40% of the container's 154px (`67.6px`, one line) where
-Chromium has 40% of the item's 94.45px (`43.78px`, two lines). A host with
-`justify-content: flex-end` justifies its items in the container's width as
-well, so that they stand outside the host's own box. Measured on 11 December
-2026 on this pull request's head.
+**How it was:** in a block 800px wide (`font: 16px/20px monospace`, "host"),
+the item was 38.53px in both engines and its block child 800px here against
+38.53px in Chromium 158; a `width: 100%` child answered 800px against
+38.53px; a `width: 50%` child 406px against 25.27px; a 40% child of a
+nested flex item 67.6px (one line) against 43.78px (two lines); an item
+holding a 10px by 25px float answered 48.53px by 20px against 48.53px by
+25px; and a host with `justify-content: flex-end` stood its 200px item at
+260px against 0px. Suite 1273's page of 14 rows answers 14 of 14 rows as
+Chromium on this branch's head; on `main` (`0af84bab`) 7 of the 14 do —
+the three `flex-grow` second items, the float row's two heights, and the
+`flex-end` host's second item. Measured on 20 December 2026 on this pull
+request's head and on `main`.
+
+**Still open:** a **table item** keeps the probe's contents: `layout_table`
+works its width out of its own columns, so laying it out again at the flex
+algorithm's answer would be a second table layout, not a second line of the
+same one, and this phase did not make it. A float in a **grid item** is row
+107's question ("A grid item's block child is laid out at the grid
+container's width, and a float in an item is not contained in its height"),
+with Phase 1226 beside it; `establishes_bfc()` answers only for flex
+containers here. And `display: inline-flex` with a float answers a host
+height of 0 against Chromium's 10px — untouched by this phase (the row's
+pages read the same before and after it) and row 1160's.
 
 ## Files
 
-`src/layout/LayoutBox.cpp` (`layout_flex`), `src/layout/FloatTableLayout.cpp`
-(`max_content_width`), `tests/suites/`
+`src/layout/LayoutBox.cpp` (`layout_flex`, `mark_subtree_needs_layout`,
+the width clamps), `src/layout/FloatTableLayout.cpp` (`establishes_bfc`),
+`tests/suites/1273-a-flex-items-block-child-is-laid-out-at-the-flex-containers-width.cpp`
 
 ## Described in
 
 CSS Flexbox 1 §4 (a flex item establishes an independent formatting context
 for its contents) and §9.2.3 (the flex base size and the hypothetical main
 size); CSS 2.1 §9.4.1 and §9.5 (a float is contained in the block formatting
-context it is in);
+context it is in) and §10.4 (the used width of an over-constrained box);
 `docs/phases/990-a-block-level-generated-box-is-in-the-elements-flow.md`, §4
 
 ## Note

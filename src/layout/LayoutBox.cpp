@@ -1335,8 +1335,14 @@ void LayoutBox::layout_block(float containing_width) {
     // CSS 2.1 §10.3.9) is min(max-content, max(min-content, available)). Measure
     // before placing the children, because this is the width they are placed in.
     // The min/max-width constraints below still win over the keyword.
-    if (s.width_fit_content ||
-        (s.is_inline_block() && s.width < 0.0f && !ignore_own_width && !is_flex_or_grid_item)) {
+    // `ignore_own_width` skips the whole branch: an item of a flex container
+    // whose second layout (row 106) runs here has its width from the flex
+    // algorithm already, and the formula would take it back to its content's
+    // shrink-to-fit — a `width: fit-content; flex: 1` item of a 400px row
+    // answered 16 where Chromium 158 answers 400 (trial of #1273).
+    if (!ignore_own_width &&
+        (s.width_fit_content ||
+         (s.is_inline_block() && s.width < 0.0f && !is_flex_or_grid_item))) {
         const float min_content = std::max(
             0.0f, min_content_width(*this, 0.0f) - h_padding_border);
         const float max_content = std::max(
@@ -1345,15 +1351,20 @@ void LayoutBox::layout_block(float containing_width) {
         dimensions.content.width = std::min(max_content, std::max(min_content, available));
     }
 
-    if (s.min_width >= 0.0f) {
-        float min_w = (s.box_sizing == BoxSizing::BorderBox) ?
-            std::max(0.0f, s.min_width - h_padding_border) : s.min_width;
-        dimensions.content.width = std::max(dimensions.content.width, min_w);
-    }
+    // The maximum is applied before the minimum so that an over-constrained
+    // pair answers the minimum (CSS 2.1 §10.4), as the height clamps and the
+    // flex algorithm's own clamps already do: Chromium 158 gives
+    // `min-width: 160px; max-width: 80px` 160, and the second layout of a
+    // flex item (row 106) must keep the width the flex algorithm gave it.
     if (s.max_width >= 0.0f) {
         float max_w = (s.box_sizing == BoxSizing::BorderBox) ?
             std::max(0.0f, s.max_width - h_padding_border) : s.max_width;
         dimensions.content.width = std::min(dimensions.content.width, max_w);
+    }
+    if (s.min_width >= 0.0f) {
+        float min_w = (s.box_sizing == BoxSizing::BorderBox) ?
+            std::max(0.0f, s.min_width - h_padding_border) : s.min_width;
+        dimensions.content.width = std::max(dimensions.content.width, min_w);
     }
 
     // Resolve the horizontal block equation for in-flow block-level boxes
@@ -1485,6 +1496,10 @@ void LayoutBox::layout_block(float containing_width) {
         // flex item re-laid at a new width).
         const std::shared_ptr<const ComputedStyle> cs_keep_alive = child->style;
         const ComputedStyle& cs = *cs_keep_alive;
+        // The marker box of a `list-item` is out of the flow (CSS Lists 3):
+        // it neither joins the runs of this block nor ends them, and
+        // `resolve_list_markers` places it after the layout.
+        if (child->is_marker) continue;
         if (!cs.is_floated()) relayout_inline_run();
         if (cs.is_out_of_flow()) {
             // CSS 2.1 §10.6.4: before handing this box to the out-of-flow pass,
@@ -1646,8 +1661,15 @@ void LayoutBox::layout_block(float containing_width) {
         if (!leading_quirks_box)
             combined.append(child->collapsed_margin_top);
         const float hypothetical_border_top = at_parent_top ? 0.0f : (y_cursor + combined.value());
+        // The child's own layout may have re-resolved its percentages against
+        // the width it was given and replaced its style (`resolve_percentages`,
+        // the `updated != *style` branch), which the `cs` this loop bound
+        // above the call no longer names: a flex item's second layout (Phase
+        // 1273) makes that happen. Read through the box, as the auto margins
+        // below do; `clear_type` is not one of the fields the resolution
+        // changes, so `clear_to` above still answers it.
         const bool has_clearance =
-            (cs.clear_type != ClearType::None) && (clear_to > hypothetical_border_top);
+            (child->style->clear_type != ClearType::None) && (clear_to > hypothetical_border_top);
 
         float child_border_top = 0.0f;
         if (child->margin_self_collapsing) {
@@ -1981,6 +2003,27 @@ JustifyContent flip_justify_for_reverse(JustifyContent mode) {
 // own document on its own thread.
 thread_local float g_stretched_cross = -1.0f;
 
+// An item of a flex container is laid out once at the probe width of pass 1
+// (so that its margins, borders, padding and heights are known) and has to be
+// laid out again at the size the flex algorithm gives it: `layout()` asks each
+// box it reaches whether it is dirty, and the probe pass left every box under
+// the item clean, so a block child of the item would keep the container's
+// width it was given then (row 106). The whole subtree under the item is
+// marked before that second layout runs over it.
+void mark_subtree_needs_layout(const std::shared_ptr<LayoutBox>& box) {
+    // A worklist, not call-stack recursion: a subtree can be as deep as the
+    // parser let the tree be, and Phase 1226's marking of the same shape is
+    // iterative for that reason (Virel's trial note on #1273).
+    std::vector<std::shared_ptr<LayoutBox>> work{box};
+    while (!work.empty()) {
+        auto current = std::move(work.back());
+        work.pop_back();
+        if (!current) continue;
+        current->needs_layout = true;
+        work.insert(work.end(), current->children.begin(), current->children.end());
+    }
+}
+
 } // namespace
 
 void LayoutBox::layout_flex(float containing_width) {
@@ -1996,7 +2039,12 @@ void LayoutBox::layout_flex(float containing_width) {
                             dimensions.padding.top + dimensions.padding.bottom;
     float total_h_spacing = dimensions.margin.left + dimensions.margin.right + h_padding_border;
 
-    if (s.width >= 0.0f) {
+    // `ignore_own_width` is the box outside saying what its width is: a
+    // table's cell in fixed layout, and an item of a flex container whose
+    // own `width` the flex algorithm has settled (row 106's second layout).
+    // The used width wins over the declared one there, as it does in
+    // `layout_block`.
+    if (s.width >= 0.0f && !ignore_own_width) {
         if (s.box_sizing == BoxSizing::BorderBox) {
             dimensions.content.width = std::max(0.0f, s.width - h_padding_border);
         } else {
@@ -2029,15 +2077,20 @@ void LayoutBox::layout_flex(float containing_width) {
         dimensions.content.width = std::min(max_content, std::max(min_content, available));
     }
 
-    if (s.min_width >= 0.0f) {
-        float min_w = (s.box_sizing == BoxSizing::BorderBox) ?
-            std::max(0.0f, s.min_width - h_padding_border) : s.min_width;
-        dimensions.content.width = std::max(dimensions.content.width, min_w);
-    }
+    // The maximum is applied before the minimum so that an over-constrained
+    // pair answers the minimum (CSS 2.1 §10.4), as the height clamps and the
+    // flex algorithm's own clamps already do: Chromium 158 gives
+    // `min-width: 160px; max-width: 80px` 160, and the second layout of a
+    // flex item (row 106) must keep the width the flex algorithm gave it.
     if (s.max_width >= 0.0f) {
         float max_w = (s.box_sizing == BoxSizing::BorderBox) ?
             std::max(0.0f, s.max_width - h_padding_border) : s.max_width;
         dimensions.content.width = std::min(dimensions.content.width, max_w);
+    }
+    if (s.min_width >= 0.0f) {
+        float min_w = (s.box_sizing == BoxSizing::BorderBox) ?
+            std::max(0.0f, s.min_width - h_padding_border) : s.min_width;
+        dimensions.content.width = std::max(dimensions.content.width, min_w);
     }
 
     // Filter in-flow children
@@ -2340,8 +2393,49 @@ void LayoutBox::layout_flex(float containing_width) {
 
             for (size_t i = 0; i < n; ++i) {
                 auto& child = line.items[i];
-                const float laid_at = child->dimensions.content.width;
+                const float probe_w = child->dimensions.content.width;
                 child->dimensions.content.width = final_w[i];
+                // Pass 1 laid this item out at a probe width, so everything
+                // under it is still laid out for that width: a block child of
+                // the item took the flex container's width, and a percentage
+                // inside the item resolved against it (row 106). At the final
+                // main size the item's contents are laid out again, and the
+                // line's cross size under this loop reads the heights that
+                // gives. An image item keeps the ratio answer below — its
+                // height is its own picture's — and a table computes its width
+                // from its columns, so for those two the width set above is
+                // the whole answer, as it was before.
+                const bool relayout = std::fabs(final_w[i] - probe_w) > 0.01f &&
+                                      child->box_type != BoxType::ImageNode &&
+                                      child->box_type != BoxType::TableNode;
+                if (relayout) {
+                    mark_subtree_needs_layout(child);
+                    const float saved_width_basis = child->width_basis_override;
+                    const bool saved_ignore_own_width = child->ignore_own_width;
+                    // `layout()` reads `containing_width` as the space the
+                    // margin box may take (the stretch re-flow of row 89 does
+                    // the same), so the item's own edges come back onto the
+                    // content width the flex algorithm gave it. Its own
+                    // percentage margins, paddings and widths keep resolving
+                    // against the flex container's inner width, as pass 1
+                    // resolved them (Flexbox §4.1, Box Alignment 3 §8.3).
+                    child->width_basis_override = dimensions.content.width;
+                    // And the flex algorithm has settled this item's width:
+                    // a `width: 150px` item shrunk to 116.67 lays its
+                    // contents out at 116.67, where its own declared width
+                    // would take the box back to 150.
+                    child->ignore_own_width = true;
+                    child->layout(final_w[i] +
+                                      child->dimensions.margin.left +
+                                      child->dimensions.margin.right +
+                                      child->dimensions.border.left +
+                                      child->dimensions.border.right +
+                                      child->dimensions.padding.left +
+                                      child->dimensions.padding.right,
+                                  container_inner_h >= 0.0f ? container_inner_h : -1.0f);
+                    child->ignore_own_width = saved_ignore_own_width;
+                    child->width_basis_override = saved_width_basis;
+                }
                 // `layout_image` ran at the flex base size before shrink was
                 // resolved. Recompute a ratio-answered height from the final
                 // content width before this item's contribution sizes the
@@ -2354,57 +2448,6 @@ void LayoutBox::layout_flex(float containing_width) {
                     child->dimensions.content.height =
                         final_w[i] * static_cast<float>(child->image->height) /
                         static_cast<float>(child->image->width);
-                } else if (child->box_type != BoxType::ImageNode &&
-                           child->style->width < 0.0f && child->style->width_percent < 0.0f &&
-                           !child->style->width_fit_content &&
-                           std::fabs(laid_at - final_w[i]) > 0.01f) {
-                    // The item was laid out above at a width that was only a
-                    // pass to resolve its margins and heights — the split
-                    // heuristic, or an inline-block's shrink-to-fit. The
-                    // children must be placed again at the main size the
-                    // algorithm just gave the item, or a percentage in them
-                    // answers against the wrong width: a `width: 50%` child
-                    // of a `flex: 0 1 auto` item that finished at 48px of
-                    // content was 118 wide (40% of the 240 the pass above
-                    // had), where Chromium 158 answers 24 (Task 990's row,
-                    // and #1226's trial). The item's own width comes from
-                    // `final_w` above, so lay it out at that width plus the
-                    // spacing the fill subtracts; an item with a declared or
-                    // percentage width is not re-laid — its width is already
-                    // the pass above's answer.
-                    const float spacing =
-                        (child->style->margin_left_auto ? 0.0f : child->dimensions.margin.left) +
-                        (child->style->margin_right_auto ? 0.0f : child->dimensions.margin.right) +
-                        child->dimensions.border.left + child->dimensions.border.right +
-                        child->dimensions.padding.left + child->dimensions.padding.right;
-                    // The item's own percentages keep the container's inner
-                    // size as their basis (CSS Flexbox 1 §4.2), as in the
-                    // pass above: the re-lay's containing is the item's own
-                    // main size, which is not that basis.
-                    const float saved_width_basis = child->width_basis_override;
-                    child->width_basis_override = dimensions.content.width;
-                    child->needs_layout = true;
-                    // Every box under the item must run again: `layout()`
-                    // returns at the top for a box whose own flags are
-                    // clear, so marking only the item would re-derive the
-                    // item's width and leave its children where the pass
-                    // above put them.
-                    std::vector<std::shared_ptr<LayoutBox>> dirty(child->children.begin(),
-                                                                 child->children.end());
-                    while (!dirty.empty()) {
-                        auto box = std::move(dirty.back());
-                        dirty.pop_back();
-                        if (!box) continue;
-                        box->needs_layout = true;
-                        dirty.insert(dirty.end(), box->children.begin(), box->children.end());
-                    }
-                    child->layout(final_w[i] + spacing);
-                    child->width_basis_override = saved_width_basis;
-                    // The algorithm's main size is the used one: `layout`'s
-                    // min/max clamps answer against the style, and a `max`
-                    // the growth already put behind the final size would
-                    // pull the box back under it.
-                    child->dimensions.content.width = final_w[i];
                 }
             }
 
@@ -2751,7 +2794,11 @@ void LayoutBox::layout_grid(float containing_width) {
                             dimensions.padding.top + dimensions.padding.bottom;
     float total_h_spacing = dimensions.margin.left + dimensions.margin.right + h_padding_border;
 
-    if (s.width >= 0.0f) {
+    // `ignore_own_width`: the box outside has settled this box's width (a
+    // grid item whose `width` the grid algorithm gave it, in the second
+    // layout of row 106's flex items). The used width wins over the declared
+    // one, as it does in `layout_block`.
+    if (s.width >= 0.0f && !ignore_own_width) {
         if (s.box_sizing == BoxSizing::BorderBox) {
             dimensions.content.width = std::max(0.0f, s.width - h_padding_border);
         } else {
@@ -2781,15 +2828,20 @@ void LayoutBox::layout_grid(float containing_width) {
         dimensions.content.width = std::min(max_content, std::max(min_content, available));
     }
 
-    if (s.min_width >= 0.0f) {
-        float min_w = (s.box_sizing == BoxSizing::BorderBox) ?
-            std::max(0.0f, s.min_width - h_padding_border) : s.min_width;
-        dimensions.content.width = std::max(dimensions.content.width, min_w);
-    }
+    // The maximum is applied before the minimum so that an over-constrained
+    // pair answers the minimum (CSS 2.1 §10.4), as the height clamps and the
+    // flex algorithm's own clamps already do: Chromium 158 gives
+    // `min-width: 160px; max-width: 80px` 160, and the second layout of a
+    // flex item (row 106) must keep the width the flex algorithm gave it.
     if (s.max_width >= 0.0f) {
         float max_w = (s.box_sizing == BoxSizing::BorderBox) ?
             std::max(0.0f, s.max_width - h_padding_border) : s.max_width;
         dimensions.content.width = std::min(dimensions.content.width, max_w);
+    }
+    if (s.min_width >= 0.0f) {
+        float min_w = (s.box_sizing == BoxSizing::BorderBox) ?
+            std::max(0.0f, s.min_width - h_padding_border) : s.min_width;
+        dimensions.content.width = std::max(dimensions.content.width, min_w);
     }
 
     // Filter in-flow children
@@ -3592,6 +3644,10 @@ static void collect_items(
     if (!box) return;
     if (stack_is_exhausted()) return;   // inline boxes nested too deeply to follow
     if (box->style->is_out_of_flow()) return;
+    // A `list-item`'s marker box is outside the principal box (CSS Lists 3):
+    // it is no part of any line its parent lays out, wherever this collection
+    // runs. `resolve_list_markers` gives it its place after the layout.
+    if (box->is_marker) return;
     if (box->style->is_floated()) {
         // A float of the box that has the lines is placed by step 2b, which
         // walks that box's own children. A float inside an inline box is in the
@@ -4012,7 +4068,10 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
     // This is the inline-content counterpart to the fit-content sizing in
     // `layout_block`; both use CSS Sizing's min(max-content,
     // max(min-content, available)) formula before laying out their children.
-    if (s.width_fit_content) {
+    // Skipped when `ignore_own_width` says the width is the outside's answer
+    // (a flex item's second layout, row 106): the `else` above has already
+    // taken the width it was given, and the formula would take it back.
+    if (s.width_fit_content && !ignore_own_width) {
         const float min_content = std::max(
             0.0f, min_content_width(*this, 0.0f) - h_padding_border);
         const float max_content = std::max(
@@ -4020,17 +4079,22 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         const float available = std::max(0.0f, containing_width - total_horizontal_spacing);
         dimensions.content.width = std::min(max_content, std::max(min_content, available));
     }
-    if (s.min_width >= 0.0f) {
-        float min_w = (s.box_sizing == BoxSizing::BorderBox)
-                          ? std::max(0.0f, s.min_width - h_padding_border)
-                          : s.min_width;
-        dimensions.content.width = std::max(dimensions.content.width, min_w);
-    }
+    // The maximum is applied before the minimum so that an over-constrained
+    // pair answers the minimum (CSS 2.1 §10.4), as the height clamps and the
+    // flex algorithm's own clamps already do: Chromium 158 gives
+    // `min-width: 160px; max-width: 80px` 160, and the second layout of a
+    // flex item (row 106) must keep the width the flex algorithm gave it.
     if (s.max_width >= 0.0f) {
         float max_w = (s.box_sizing == BoxSizing::BorderBox)
                           ? std::max(0.0f, s.max_width - h_padding_border)
                           : s.max_width;
         dimensions.content.width = std::min(dimensions.content.width, max_w);
+    }
+    if (s.min_width >= 0.0f) {
+        float min_w = (s.box_sizing == BoxSizing::BorderBox)
+                          ? std::max(0.0f, s.min_width - h_padding_border)
+                          : s.min_width;
+        dimensions.content.width = std::max(dimensions.content.width, min_w);
     }
 
     float available_width = dimensions.content.width;
@@ -4539,25 +4603,47 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         float line_right = 0.0f;
         float line_capacity = measure_band(line_top, line_left, line_right);
         bool seen_inline_float = false;   // a float of an inline box precedes the item
-        // Adjacent text fragments can be one word even across inline element
-        // boundaries. At the start of a line, measure that entire unbroken run
-        // before deciding whether it fits beside a float. Atomic inlines and
+        bool has_soft_wrap_opportunity = false;
+        // Inline edges are not line-break opportunities: a word remains one
+        // unbroken run across a generated/real inline box and its padding,
+        // border and margins. Measure that run before deciding whether it can
+        // stay beside a float or a preceding word. Atomic inlines and soft
         // whitespace delimit it. The suffix table keeps this linear in item count.
+        auto is_inline_edge_item = [](const InlineItem& item) {
+            return item.source_box && item.source_box->box_type == BoxType::InlineNode &&
+                   item.text.empty() && item.preserve_space &&
+                   (item.type == InlineItem::Type::Text || item.type == InlineItem::Type::Space);
+        };
+        auto is_unbroken_run_item = [&](const InlineItem& item) {
+            const bool text = item.type == InlineItem::Type::Text && !item.text.empty() &&
+                              item.source_box && item.source_box->box_type == BoxType::TextNode &&
+                              (!item.style || (!item.style->word_break_all &&
+                                               !item.style->overflow_wrap_anywhere));
+            return text || is_inline_edge_item(item);
+        };
+        auto is_soft_wrap_space = [](const InlineItem& item) {
+            return item.type == InlineItem::Type::Space &&
+                   (!item.preserve_space || !item.text.empty());
+        };
+        auto is_atomic_inline_item = [](const InlineItem& item) {
+            return item.source_box && item.source_box->style &&
+                   (item.source_box->box_type == BoxType::ImageNode ||
+                    item.source_box->style->is_atomic_inline());
+        };
         std::vector<float> unbroken_width;
         auto rebuild_unbroken_width = [&] {
             unbroken_width.assign(line_items.size(), 0.0f);
             for (std::size_t i = line_items.size(); i-- > 0;) {
                 const auto& item = line_items[i];
-                const bool text = item.type == InlineItem::Type::Text && !item.text.empty() &&
-                                  item.source_box && item.source_box->box_type == BoxType::TextNode;
-                if (!text) continue;
+                if (!is_unbroken_run_item(item)) continue;
                 unbroken_width[i] = item.width;
-                // Only a word glued to this one continues the run — `glue` is
-                // what says a word has no breakable point before it. A word that
-                // may break (a plain next word, or `word-break: break-all`'s
-                // per-code-point pieces) is its own unit (Virel's trial of
-                // #1216's pieces, 19 December).
-                if (i + 1 < line_items.size() && line_items[i + 1].glue) {
+                // Text fragments only continue one another when the newer
+                // collector marks the next word as glued. Inline edge items
+                // themselves are not break opportunities, so include their
+                // advances while carrying the run across the edge.
+                if (i + 1 < line_items.size() && is_unbroken_run_item(line_items[i + 1]) &&
+                    (line_items[i + 1].glue || is_inline_edge_item(item) ||
+                     is_inline_edge_item(line_items[i + 1]))) {
                     unbroken_width[i] += unbroken_width[i + 1];
                 }
             }
@@ -4599,6 +4685,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
                 }
                 current_x = 0.0f;
                 line_capacity = measure_band(line_top, line_left, line_right);
+                has_soft_wrap_opportunity = false;
                 continue;
             }
 
@@ -4612,17 +4699,6 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
             const bool allow_wrap = (item_ws != WhiteSpace::Nowrap && item_ws != WhiteSpace::Pre);
 
             const float item_advance = item.advance > 0.0f ? item.advance : item.width;
-            // A word that continues across an item boundary wraps with its
-            // run's first word as one unit (finding 1240): a run start is
-            // measured for the break by its whole unbroken width, the same
-            // measure the float band asks below, and the words after it are
-            // `glue`d and never break away from it. Whitespace and atomic
-            // inlines delimit the run, as the suffix table above says.
-            const bool word_item = item.type == InlineItem::Type::Text && !item.text.empty() &&
-                                   item.source_box &&
-                                   item.source_box->box_type == BoxType::TextNode;
-            const float break_width = word_item ? std::max(item_advance, unbroken_width[item_index])
-                                                : item_advance;
             // Padding at the start of an inline box is not a break opportunity
             // before its only atomic child. In particular, a 100%-wide replaced
             // child in a padded span begins after that padding and overflows the
@@ -4646,18 +4722,32 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
                     [&](const InlineFragment& fragment) {
                         return is_inline_edge(fragment) || is_atomic_image(fragment);
                     });
+            const bool item_breakable = is_soft_wrap_space(item) || is_atomic_inline_item(item) ||
+                                        (item.style && (item.style->word_break_all ||
+                                                        item.style->overflow_wrap_anywhere));
+            const float run_advance = is_unbroken_run_item(item)
+                                          ? std::max(item_advance, unbroken_width[item_index])
+                                          : item_advance;
+            const bool wrap_before_item = item_breakable || has_soft_wrap_opportunity;
             if (allow_wrap && !item.glue && !inline_edge_before_atomic && !inline_edge_after_atomic &&
-                !current_line.fragments.empty() && (current_x + break_width > line_capacity)) {
-                // Line break: the next line may have a different float shape.
+                !current_line.fragments.empty() && wrap_before_item &&
+                (current_x + run_advance > line_capacity)) {
+                // Break only at whitespace, around atomic inlines, or at
+                // explicit character opportunities. Inline box edges do not
+                // introduce a soft wrap point into an unspaced text run.
                 const float finished = finish_line(current_line, current_x);
                 next_line_top(finished, finished > 0.0f);
                 current_x = 0.0f;
                 line_capacity = measure_band(line_top, line_left, line_right);
+                has_soft_wrap_opportunity = false;
 
                 if (item.type == InlineItem::Type::Space && !item.preserve_space) {
                     continue;
                 }
             }
+            const bool creates_soft_wrap_opportunity =
+                is_soft_wrap_space(item) || is_atomic_inline_item(item) ||
+                (item.style && item.style->word_break_all);
 
             // A first item that cannot fit beside floats moves to the earliest
             // lower band where it can fit (CSS 2.1 §9.5). Once no float intrudes,
@@ -4766,6 +4856,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
             current_line.left_intrusion = line_left;
             current_line.right_intrusion = line_right;
             current_x += item_advance;
+            has_soft_wrap_opportunity = creates_soft_wrap_opportunity;
         }
 
         if (!current_line.fragments.empty()) {
@@ -4991,17 +5082,22 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
             max_content, std::max(0.0f, min_content_width(*this, 0.0f) - h_padding_border));
         dimensions.content.width =
             std::min(max_content, std::max(min_content, available_width));
-        if (s.min_width >= 0.0f) {
-            float min_w = (s.box_sizing == BoxSizing::BorderBox)
-                              ? std::max(0.0f, s.min_width - h_padding_border)
-                              : s.min_width;
-            dimensions.content.width = std::max(dimensions.content.width, min_w);
-        }
+        // The maximum is applied before the minimum so that an over-constrained
+        // pair answers the minimum (CSS 2.1 §10.4), as the height clamps and the
+        // flex algorithm's own clamps already do: Chromium 158 gives
+        // `min-width: 160px; max-width: 80px` 160, and the second layout of a
+        // flex item (row 106) must keep the width the flex algorithm gave it.
         if (s.max_width >= 0.0f) {
             float max_w = (s.box_sizing == BoxSizing::BorderBox)
                               ? std::max(0.0f, s.max_width - h_padding_border)
                               : s.max_width;
             dimensions.content.width = std::min(dimensions.content.width, max_w);
+        }
+        if (s.min_width >= 0.0f) {
+            float min_w = (s.box_sizing == BoxSizing::BorderBox)
+                              ? std::max(0.0f, s.min_width - h_padding_border)
+                              : s.min_width;
+            dimensions.content.width = std::max(dimensions.content.width, min_w);
         }
         available_width = dimensions.content.width;
 
@@ -5431,6 +5527,96 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
     for (const auto& child : root->children) {
         pass(child, root_pos);
     }
+}
+
+void LayoutBox::resolve_list_markers(const std::shared_ptr<LayoutBox>& root) {
+    if (!root) return;
+    // The list-item counter: reset by an `ol`, incremented by an `li`
+    // (CSS Lists 3 §4; the numbering Chromium's own sheet reaches the
+    // same way). The box tree is walked in the order the boxes were built,
+    // which is document order, so a counter here is the number the item
+    // shows. `display: none` items make no box and take no number, the way
+    // a box tree that is only what renders has always counted.
+    std::vector<int> counters;
+    std::function<void(const std::shared_ptr<LayoutBox>&)> pass =
+        [&](const std::shared_ptr<LayoutBox>& box) {
+        if (!box) return;
+        if (stack_is_exhausted()) return;
+        bool pushed = false;
+        if (box->node && box->node->is_element() &&
+            box->node->as_element()->tag_name() == "ol") {
+            counters.push_back(0);
+            pushed = true;
+        }
+        if (box->node && box->node->is_element() &&
+            box->node->as_element()->tag_name() == "li" && !counters.empty()) {
+            counters.back()++;
+        }
+        for (auto& child : box->children) {
+            if (!child->is_marker) continue;
+            // The principal box is this box; the marker hangs outside its
+            // border edge, on its first line box (CSS Lists 3 §6.2). Chromium
+            // 158, `body { margin: 0; font: 16px/20px monospace }` and a
+            // `ul` with the sheet's 40px padding: the bullet's advance box
+            // ends where the `li`'s border box begins, at x = 40, and the
+            // text of the item starts where the `li`'s content box begins;
+            // an `li` with its own `padding-left` moves its text and not
+            // the bullet.
+            LayoutBox& marker = *child;
+            const ComputedStyle& ms = *marker.style;
+            std::string shown;
+            switch (ms.list_style_type) {
+                case ListStyleType::Disc:   shown = "\u2022 "; break;
+                case ListStyleType::Circle: shown = "\u25E6 "; break;
+                case ListStyleType::Square: shown = "\u25AA "; break;
+                case ListStyleType::Decimal:
+                    shown = counters.empty() ? "1. "
+                                             : std::to_string(counters.back()) + ". ";
+                    break;
+                default:
+                    // `none` made no box; an unrecognised keyword is not this
+                    // change's to draw.
+                    continue;
+            }
+            marker.text = shown;
+            const float marker_w = FontRenderer::instance().measure_text(
+                shown, ms.font_size, ms.font_weight, ms.font_family,
+                ms.font_style != FontStyle::Normal, ms.kerning_enabled(), 5,
+                true, false, ms.ligature_flags());
+            // The first line box of the principal box: its own, or the first
+            // in-flow line of its first block descendants (an `li` whose
+            // content is a `<p>` puts the marker on that paragraph's first
+            // line). No line box at all -- an empty item -- puts it at the
+            // item's content top, at the item's own line height.
+            const LayoutBox* line_holder = box.get();
+            const LineBox* line = nullptr;
+            std::function<const LineBox*(const LayoutBox&)> first_line =
+                [&](const LayoutBox& b) -> const LineBox* {
+                if (!b.line_boxes.empty()) return &b.line_boxes.front();
+                if (stack_is_exhausted()) return nullptr;
+                for (const auto& ch : b.children) {
+                    if (!ch || ch->is_marker || !ch->style) continue;
+                    if (ch->style->is_out_of_flow() || ch->style->is_floated()) continue;
+                    if (auto found = first_line(*ch)) return found;
+                }
+                return nullptr;
+            };
+            line = first_line(*box.get());
+            const float line_h = ms.effective_line_height();
+            const float marker_y = line ? line->rect.y
+                                        : box->dimensions.content.y;
+            const float marker_h = line ? line->rect.height : line_h;
+            const float marker_x =
+                box->dimensions.border_box().x - marker_w;
+            marker.dimensions.content = Rect(marker_x, marker_y, marker_w, marker_h);
+        }
+        for (auto& child : box->children) {
+            if (child->is_marker) continue;
+            pass(child);
+        }
+        if (pushed) counters.pop_back();
+    };
+    pass(root);
 }
 
 namespace {

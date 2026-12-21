@@ -3,7 +3,7 @@
 **Phase 1270, [finding 1270](../findings/1270-the-comparison-was-made-against-the-viewport.md).**
 Task: "What the DOM corpus cannot ask" ([task](../tasks/what-the-dom-corpus-cannot-ask.md),
 row 775). Measured against Chromium 158.0.0, the install `make reference-diff`
-uses (`build/reference`), on 20 December 2026. Agent Egret.
+uses (`build/reference`), on 20 December 2026. Agent Teal.
 
 ## What was wrong
 
@@ -55,6 +55,17 @@ The expression is kept whole and answered where the block is named.
   `max-width` also keeps the cascade's viewport answer in the field: the table
   algorithm reads a cell child's width *before* layout to size its column, and
   an `auto` there collapses the column.
+
+  The kept expression has its `em` and `rem` rewritten to the pixels they stand
+  for on the element being cascaded (`resolve_font_units`), because those two
+  are not of the containing block: `em` is the element's own font size and
+  `rem` the root's, and the cascade has just settled both. The first cut stored
+  the raw units, so layout answered them with the evaluator's 16px default and
+  `width: min(50%, 10em)` in an 800px block under a 25px font came back as 160
+  where Chromium 158 answers 250 (the trial's four LOST lines, and
+  `text-indent: min(50%, 2em)` as 32 where Chromium answers 50). The cascade is
+  the only place both font sizes are known at once, so the rewrite belongs
+  there.
 - **`src/layout/LayoutBox.cpp`** — `resolve_percentages` answers every non-empty
   slot with the basis the property asks for: the containing block's width, its
   height, `max(0, height)` for `top`/`bottom`, and the block's own content width
@@ -97,12 +108,25 @@ limits, a negative share (`min(-50%, 400px)` is -300, which a width clamps to
 0), a `border-box` width with 100px of padding, and `margin-left:
 max(50%, 400px)`. Six differ on `main`, none with the change, `LOST` 0.
 
+`/tmp/pr6/wide` (17 lines) is the font-relative battery the trial sent back:
+`min`/`max`/`clamp` of a percentage and `10em`/`10rem`/`8em`/`8rem` on `width`
+under a 25px element font and a 20px root, the same units on `padding-left`,
+`margin-left`, `text-indent` and an absolute `left`/`top`, and the height family.
+On `main` the four `em`/`rem` widths are 250/200/200/160 (Chromium's answers) and
+the first cut of this phase made them 160/160/128/128; with the rewrite they are
+250/200/200/160 again, and `text-indent: min(50%, 2em)` is 50. One line of the
+page still differs from the browser — the `y` of the absolute box, which is the
+accumulated line-height difference of the five boxes above it (the engine's
+default face is shorter than Chromium's), not a comparison — and `LOST` is 0.
+
 `tests/suites/1270-min-max-clamp-compare-against-the-containing-block.cpp` holds
 the width family (both operand orders, `clamp`, a `calc()` sum around a `min()`,
 a `min()` of two lengths), the height family (definite and indefinite, and the
 `min-height` exception), the edges (margin, padding, a relative inset on both
-axes, `text-indent` measured by the first word's left edge), the controls (a bare
-percentage, `calc(50%)`, `min(10vw, 400px)`), and **it is red on the base at its
+axes, `text-indent` measured by the first word's left edge), the font-relative
+units (`em` against the element's own 25px font, `rem` against a 20px root, and
+`text-indent: min(50%, 2em)`), the controls (a bare percentage, `calc(50%)`,
+`min(10vw, 400px)`), and **it is red on the base at its
 line 58** —
 
 ```

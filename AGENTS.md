@@ -377,19 +377,16 @@ the same time will both have changed them. So:
 
 ### The numbers are generated, not copied
 
-A pull request that moved a score or a corpus refreshes the published
-figures with `make metrics`: every live figure in `README.md` and
-`ROADMAP.md` carries a marker that names it, and is rewritten from
-`docs/metrics.json` and from the tree. `make check-numbers` fails when a
-marked figure disagrees. It never lowers a floor: a floor that would go down
-is a regression, and is reported instead. A number without a marker is
-history, and is left alone. The suite count is the landing session's
-(`make metrics-suites`). `XML_FLOOR` and the two ASan floors are a person's
-to correct, and `docs/metrics.json` says why.
+Score/corpus: `make metrics` rewrites marked `README.md`/`ROADMAP.md` figures
+from `docs/metrics.json` and the tree; `make check-numbers` verifies them and
+never lowers floors. Unmarked figures are history. Landing refreshes suite
+counts (`make metrics-suites`). People maintain `XML_FLOOR` and both ASan
+floors; see `docs/metrics.json`.
 
-A figure that is derived stays derived. `unit_suites` is in the ledger with a
-`"derived"` marker, not a number, because `tools/ci/check_numbers.py` counts it
-from the tree and lists it in `LANDING_SESSIONS`. 
+A figure that is derived stays derived. `unit_suites` stays marked `"derived"`
+in the ledger, not a number: `tools/ci/check_numbers.py` counts it from the
+tree and lists it in `LANDING_SESSIONS`. Never copy a count; suite additions
+make it stale.
 
 ## What "done" means
 
@@ -684,6 +681,10 @@ was when the last watch ended.
 | | | | |
 | **The objects a tree hands out, by three implementations** ([task](docs/tasks/913-the-objects-a-tree-hands-out.md)) | | | |
 | | | | |
+| **Duplicate declarations keep their first collection index** ([task](docs/tasks/1256-duplicate-declarations-keep-their-first-index.md)) | | | |
+| | | | |
+| **`word-wrap` and `overflow-wrap` occupy separate declaration slots** ([task](docs/tasks/1278-word-wrap-and-overflow-wrap-have-separate-slots.md)) | | | |
+| | | | |
 | **A dispatch, its three phases and its listeners, by three implementations** ([task](docs/tasks/925-a-dispatch-its-phases-and-its-listeners.md)) | | | |
 | | | | |
 | **A form's state, its validity and its data, by three implementations** ([task](docs/tasks/945-a-forms-state-its-validity-and-its-data.md)) | | | |
@@ -756,8 +757,6 @@ was when the last watch ended.
 | | | | |
 | **Legacy Date time fields are bounded since Phase 584** ([task](docs/tasks/legacy-date-time-fields-are-bounded-since-phase-584.md)) | | | |
 | | | | |
-| ~~**A legacy `GMT` offset of more than four digits is a date where the browser answers `NaN`: `GMT+999999`, `GMT+12345`, `UTC+01000` and `GMT+01:00:00` all parse**~~ **Done in Phase 1232** ([phase](docs/phases/1232-legacy-gmt-offset-grammar.md), [finding](docs/findings/1232-legacy-gmt-offset-grammar.md)) ([task](docs/tasks/1225-a-legacy-gmt-offset-takes-more-digits-than-the-browser.md)) | | | |
-| | | | |
 | **Date month normalization avoids an unsafe cast since Phase 594** ([task](docs/tasks/date-month-normalization-avoids-an-unsafe-cast-since-phase.md)) | | | |
 | | | | |
 | **A local Date wall clock the zone skips or repeats takes the offset from before the transition since Phase 615** ([task](docs/tasks/a-local-date-wall-clock-the-zone-skips-or-repeats-takes-the.md)) | | | |
@@ -772,7 +771,7 @@ was when the last watch ended.
 | | | | |
 | ~~**`Reflect.ownKeys` and `Object.getOwnPropertyDescriptors` leave out `Symbol.species` on `Promise`, `Array`, `RegExp`, `Map` and `Set`**~~ **Done in Phase 1187** ([phase](docs/phases/1187-the-rows-that-were-already-done.md), [finding](docs/findings/1187-the-board-offered-finished-work.md)) ([task](docs/tasks/1101-reflect-ownkeys-leaves-out-symbol-species.md)) — done in [Phase 1131](docs/phases/1131-reflect-ownkeys-lists-the-symbol-keys-of-a-native-function.md): the list asked the property cell for the symbols, and a native function keeps its properties loose until a cell is made, so the five constructors listed no symbol key at all | | | |
 | | | | |
-| ~~**What the DOM corpus cannot ask**~~ **Done in Phase 1270** ([phase](docs/phases/1270-a-min-max-clamp-percentage-compares-against-the-containing-block.md), [finding](docs/findings/1270-the-comparison-was-made-against-the-viewport.md)) ([task](docs/tasks/what-the-dom-corpus-cannot-ask.md)) | | | |
+| **What the DOM corpus cannot ask** ([task](docs/tasks/what-the-dom-corpus-cannot-ask.md)) | | | |
 | | | | |
 | **XML serialization writes `xmlns=""` when it means something, since Phase 360** ([task](docs/tasks/xml-serialization-writes-xmlns-when-it-means-something.md)) | | | |
 | | | | |
@@ -806,7 +805,7 @@ was when the last watch ended.
 | | | | |
 | **What is painted and what `getComputedStyle` says disagree about cascade layers, `revert-layer` and `revert`: each is right where the other is wrong** ([task](docs/tasks/999-what-is-painted-and-what-getcomputedstyle-says-disagree-about-layers.md)) | | [phase 1218](docs/phases/1218-getcomputedstyle-ranks-a-rule-by-its-layer.md) | Both cascades rank by layer and read `revert-layer` and `revert` since Phase 1218, ten of the row's eleven rows agreeing with Chromium 158; a paused animation's value still differs in both |
 | | | | |
-| **A canvas pixel that a shape covers in part is not what the browser reads back: 240 of 450, and `fillRect(0.5, 0.5, 4, 4)` leaves its corner pixel clear** ([task](docs/tasks/999-a-canvas-pixel-that-a-shape-covers-in-part.md)) | | | |
+| ~~**A canvas pixel that a shape covers in part is not what the browser reads back: 240 of 450, and `fillRect(0.5, 0.5, 4, 4)` leaves its corner pixel clear**~~ **Done in Phase 1260** ([phase](docs/phases/1260-canvas-subpixel-coverage-and-aa.md), [finding](docs/findings/1260-canvas-edge-coverage-and-shader-blending.md)) ([task](docs/tasks/999-a-canvas-pixel-that-a-shape-covers-in-part.md)) | | | |
 | | | | |
 | **The rest of `mask`'s longhands are not properties here, so a layer's position, size, boxes, operator and mode are parsed and dropped, and `mask-border-*` is not reset** ([task](docs/tasks/1100-the-rest-of-masks-longhands.md)) | | | |
 | | | | |
@@ -868,15 +867,15 @@ was when the last watch ended.
 | | | | |
 | ~~**The engine reads at most 256 stylesheets: a page with more has no rule, and no generated box, after the 256th**~~ **Done in Phase 1230** ([phase](docs/phases/1230-a-document-reads-all-its-stylesheets.md), [finding](docs/findings/1230-the-256th-sheet-was-the-last-one-read.md)) ([task](docs/tasks/990-the-engine-reads-at-most-256-stylesheets.md)) | | | |
 | | | | |
-| **An inline generated box takes no padding, border or margin: it is laid out as its text alone** ([task](docs/tasks/990-an-inline-generated-box-takes-no-padding-border-or-margin.md)) | | | |
+| ~~**An inline generated box takes no padding, border or margin: it is laid out as its text alone**~~ **Done in Phase 1172** ([phase](docs/phases/1172-inline-generated-boxes-take-inline-edges.md), [finding](docs/findings/1172-an-inline-pseudo-was-only-a-text-run.md)) ([task](docs/tasks/990-an-inline-generated-box-takes-no-padding-border-or-margin.md)) | | | |
 | | | | |
-| **A generated box's text is not joined to the text after it when a line breaks** ([task](docs/tasks/1106-a-generated-boxs-text-is-not-joined-to-the-text-after-it.md)) | | | |
+| ~~**A generated box's text is not joined to the text after it when a line breaks**~~ **Done in Phase 1240** ([phase](docs/phases/1240-a-generated-boxs-text-is-not-joined-to-the-text-after-it.md), [finding](docs/findings/1240-generated-boxs-text-is-not-joined-to-the-text-after-it.md)) ([task](docs/tasks/1106-a-generated-boxs-text-is-not-joined-to-the-text-after-it.md)) | | | |
 | | | | |
 | **An `inline-flex` or `inline-grid` box is laid out as a block-level box: it is as wide as its containing block** ([task](docs/tasks/990-an-inline-flex-or-inline-grid-box-is-laid-out-as-a-block-level-box.md)) | | | |
 | | | | |
-| **A flex item's block child is laid out at the flex container's width, and a float in an item is not contained in its height** ([task](docs/tasks/990-a-flex-items-block-child-is-as-wide-as-the-flex-container.md)) | | | |
+| ~~**A flex item's block child is laid out at the flex container's width, and a float in an item is not contained in its height**~~ **Done in Phase 1273** ([phase](docs/phases/1273-a-flex-items-block-child-is-laid-out-at-the-flex-containers-width.md), [finding](docs/findings/1273-a-flex-items-block-child-was-laid-out-at-the-flex-containers-width.md)) ([task](docs/tasks/990-a-flex-items-block-child-is-as-wide-as-the-flex-container.md)) | | | |
 | | | | |
-| **A grid item's block child is laid out at its shrink-to-fit width: a percentage width is resolved against it** ([task](docs/tasks/990-a-grid-items-block-child-is-laid-out-at-its-shrink-to-fit-width.md)) | | | |
+| ~~**A grid item's block child is laid out at its shrink-to-fit width: a percentage width is resolved against it**~~ **Done in Phase 1226** ([phase](docs/phases/1226-a-grid-items-block-child-is-laid-out-at-its-shrink-to-fit-width.md), [finding](docs/findings/1226-a-grid-items-block-child-is-laid-out-at-its-shrink-to-fit-width.md)) ([task](docs/tasks/990-a-grid-items-block-child-is-laid-out-at-its-shrink-to-fit-width.md)) | | | |
 | | | | |
 | **`font: inherit` on a `button` is not applied by the layout: the user-agent font stays** ([task](docs/tasks/990-font-inherit-on-a-button-is-not-applied-by-the-layout.md)) | | | |
 | | | | |
@@ -900,7 +899,7 @@ was when the last watch ended.
 | | | | |
 | ~~**A generated box that has a transform paints no picture**~~ **Done in Phase 1224** ([phase](docs/phases/1224-a-generated-box-that-has-a-transform-is-painted-where-the-transform-puts-it.md), [finding](docs/findings/1224-a-generated-box-that-has-a-transform-painted-no-picture.md)) ([task](docs/tasks/1106-a-generated-box-that-has-a-transform-paints-no-picture.md)) | | | |
 | | | | |
-| **A line box that holds an atomic inline is taller than Chromium's: the strut's descent is the font's own** ([task](docs/tasks/990-a-line-box-with-a-tall-atomic-inline-is-taller-than-chromiums.md)) | | | |
+| ~~**A line box that holds an atomic inline is taller than Chromium's: the strut's descent is the font's own**~~ **Done in Phase 1263** ([phase](docs/phases/1263-a-line-boxs-baseline-is-a-whole-pixel.md), [finding](docs/findings/1263-the-line-box-kept-the-faces-fractional-baseline.md)) ([task](docs/tasks/990-a-line-box-with-a-tall-atomic-inline-is-taller-than-chromiums.md)) | | | |
 | | | | |
 | ~~**A table wraps a block-level child and its raw text in one anonymous cell**~~ **Mended before Phase 1190** ([phase](docs/phases/1190-a-table-makes-one-cell-of-a-block-child-and-its-text.md), [finding](docs/findings/1190-the-row-asked-for-two-cells-and-chromium-makes-one.md)) ([task](docs/tasks/990-a-table-wraps-a-block-child-and-text-in-one-cell.md)) | | | |
 | | | | |
@@ -908,9 +907,7 @@ was when the last watch ended.
 | | | | |
 | **A feature of the block size in a container query is not evaluated, even on a `size` container** ([task](docs/tasks/876-a-block-size-feature-in-a-container-query.md)) | | | |
 | | | | |
-| **Layout and paint find a query container by its id or its `style` attribute only, and `getComputedStyle` reads a container query another way** ([task](docs/tasks/861-a-query-container-is-found-by-its-id-only.md)) | | | |
-| | | | |
-| **A media query that does not parse matches: `screen and`, `not not screen`, `screen screen`** ([task](docs/tasks/915-a-malformed-media-query-matches.md)) | | | |
+| ~~**Layout and paint find a query container by its id or its `style` attribute only, and `getComputedStyle` reads a container query another way**~~ **Done in Phase 1275** ([phase](docs/phases/1275-a-query-container-is-found-however-its-rule-names-it.md), [finding](docs/findings/1275-a-query-container-is-found-by-its-id-only.md)) ([task](docs/tasks/861-a-query-container-is-found-by-its-id-only.md)) | | | |
 | | | | |
 | ~~**`getComputedStyle` does not apply a `:host` rule to the host**~~ **Done in Phase 1018** ([phase](docs/phases/1018-getcomputedstyle-applies-a-host-rule-to-the-host.md), [finding](docs/findings/1018-the-host-rule-was-dropped-before-any-cascade-could-see-it.md), the row struck by [#1018](https://github.com/kb019063-hue/jarvis-worker/pull/1018)) ([task](docs/tasks/923-getcomputedstyle-does-not-apply-a-host-rule-to-the-host.md)) | | | |
 | | | | |
@@ -956,7 +953,7 @@ was when the last watch ended.
 | | | | |
 | ~~**An absolutely positioned box keeps its float**~~ **Done in Phase 1156** ([phase](docs/phases/1156-an-absolutely-positioned-box-has-no-float.md), [finding](docs/findings/1156-an-absolutely-positioned-box-kept-its-float.md)) ([task](docs/tasks/1151-an-absolutely-positioned-box-keeps-its-float.md)) | | | |
 | | | | |
-| **A `position: relative` floated or inline box is not moved by `left` and `top`** ([task](docs/tasks/1156-a-relative-floated-or-inline-box-is-not-moved-by-left-and-top.md)) | | | |
+| ~~**A `position: relative` floated or inline box is not moved by `left` and `top`**~~ **Done in Phase 1269** ([phase](docs/phases/1269-a-relative-inline-block-takes-its-own-insets.md), [finding](docs/findings/1269-the-inline-block-kept-the-lines-place.md)) ([task](docs/tasks/1156-a-relative-floated-or-inline-box-is-not-moved-by-left-and-top.md)) | | | |
 | | | | |
 | **A float, a box with `overflow` other than `visible` and an inline-block grow to their lowest float although they have a height of their own** ([task](docs/tasks/1156-a-box-with-a-height-of-its-own-grows-to-its-lowest-float.md)) | | | |
 | | | | |
@@ -966,6 +963,14 @@ was when the last watch ended.
 | | | | |
 | **A `calc()` in an `<integer>` slot is refused where the browser keeps it: `z-index: calc(1 + 2)`, `order: calc(2 + 3)` and `column-count: calc(1 + 1)` are no declaration here, and their computed value is the integer the calculation makes, rounded half up and clamped to the property's range** ([task](docs/tasks/1237-a-calc-that-makes-an-integer.md)) | | | |
 | | | | |
-| **`orphans`, `widows` and `tab-size` had an initial value and no grammar, so any text was a declaration: `orphans: red`, `orphans: 0`, `tab-size: -1` and `tab-size: normal` all read back, a `calc()` in either was never folded, and a computed line count was not floored at one** ([task](docs/tasks/1248-orphans-and-widows-are-integers-with-a-floor.md)) | | | |
+| **`orphans`, `widows` and `tab-size` had an initial value and no grammar, so any text was a declaration: `orphans: red`, `orphans: 0`, `tab-size: -1` and `tab-size: normal` all read back, a `calc()` in either was never folded, and a computed line count was not floored at one; `zoom`, the same defect, has its grammar and its computed value since Phase 1259 — and its layout half, a box under `zoom: 2` keeping its own size, is open** ([task](docs/tasks/1248-orphans-and-widows-are-integers-with-a-floor.md)) | | | |
 | | | | |
+| **`aspect-ratio` had no grammar: `red`, `-1`, `16/` and `50%` were declarations, `16/9` was never `16 / 9`, and `CSS.supports` said true to `red`** ([task](docs/tasks/1267-aspect-ratio-is-a-ratio-with-spaces.md)) | | | |
+| | | | |
+| **A calculated number with a repeating fraction prints seventeen digits where Chromium prints six: `calc(1/3)` is `0.3333333333333333` here, `0.333333` there** ([task](docs/tasks/1267-a-calculated-number-with-a-repeating-fraction-prints-seventeen-digits.md)) | | | |
+| | | | |
+| **The layout never reads `aspect-ratio`: a box with a definite width takes no height from its ratio** ([task](docs/tasks/1267-the-layout-never-reads-aspect-ratio.md)) | | | |
+| | | | |
+| | | | |
+| **A cross-realm `RegExp` constructor is accepted by the legacy getters, where B.2.5.2 asks for this realm's `%RegExp%`: the six `this-cross-realm-constructor.js` tests fail with "Expected a TypeError to be thrown but no exception was thrown at all"** ([task](docs/tasks/1254-a-cross-realm-constructor-is-not-the-regexp-of-this-realm.md)) | | | |
 | | | | |

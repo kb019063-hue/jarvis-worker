@@ -35,7 +35,10 @@ for `top`/`bottom`, and the block's own content width for `text-indent`; a
 `min-height` against no height is `auto`, worth 0, so its comparison is still
 made). A deferred `width`/`min-width`/`max-width` keeps the cascade's viewport
 answer as a fallback for the table algorithm, which reads a cell child's width
-before layout to size its column.
+before layout to size its column. The kept expression's `em` and `rem` are
+rewritten to the pixels they stand for on the element (`resolve_font_units`):
+both are known to the cascade and neither is of the containing block, and
+leaving them raw made layout answer them with the evaluator's 16px default.
 
 **Measured:** against Chromium 158.0.0 (`build/reference`) on 20 December 2026,
 beside the binary of this branch's base `aaa30ff`, with `tools/watch/try.sh`:
@@ -46,7 +49,14 @@ and 4 with the change — **mended 1, LOST 0** (the four that remain are the pla
 percentage widths the task file lists as another item). `width: min(50%, 400px)`
 is 400 on the base and 300 with it; `max(100px, 75%)` is 600 and 450;
 `min-height: max(50%, 100px)` against an auto-height parent is `auto` (12) on
-the base and 100 with it.
+the base and 100 with it. The trial's own battery (`/tmp/pr6/wide`, 17 lines)
+sent the first cut back with four LOST lines — `width: min(50%, 10em)` under a
+25px font and `min(50%, 10rem)` under a 20px root answered 160 where Chromium
+158 answers 250 and 200, and `text-indent: min(50%, 2em)` answered 32 where
+Chromium answers 50 — because the kept expression still carried `em` and `rem`
+into layout's 16px default. With the rewrite they are 250, 200, 200, 160 and 50,
+and `LOST` is 0 (the one line that still differs is the `y` of the absolute box,
+which is the accumulated line-height difference of the boxes above it).
 `tests/suites/1270-min-max-clamp-compare-against-the-containing-block.cpp`
 holds the width family, the height family, the edges and the controls; **it is
 red on the base at its line 58** and green here.

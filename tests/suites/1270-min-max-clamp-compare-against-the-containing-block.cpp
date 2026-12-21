@@ -84,6 +84,52 @@ TEST(a_min_max_clamp_percentage_compares_against_the_containing_block) {
     // at zero where it is used: `min(-50%, 400px)` is -300, which is 0.
     assert(width_of("width:min(-50%, 400px);height:10px", "") == 0);
 
+    // --- The font-relative units. ---------------------------------------
+    //
+    // `em` is the element's own font size and `rem` the root's. Both are
+    // settled by the cascade before it keeps the expression, so the
+    // comparison is against those pixels and not against the 16px a
+    // layout-time evaluator defaults to: a 25px font makes `min(50%, 10em)`
+    // in a 600px block the smaller of 300 and 250.
+    assert(width_of("width:min(50%, 10em);height:10px;font-size:25px", "") == 250);
+    assert(width_of("width:max(50%, 10em);height:10px;font-size:25px", "") == 300);
+    // A `rem` is the root's font size, so the same expression with the root
+    // at 20px is the smaller of 300 and 200.
+    {
+        TestPage root_page(TestPage::WithUrl{});
+        JsInterpreter& rjs = root_page.js;
+        rjs.load_page(
+            "<!DOCTYPE html><html style=\"font-size:20px\"><head><title>1270</title></head><body>"
+            "<div id=w style=\"width:600px\">"
+            "<div id=a style=\"width:min(50%, 10rem)\"></div>"
+            "<div id=b style=\"width:max(50%, 10rem)\"></div>"
+            "</div></body></html>");
+        rjs.notify_document_loaded();
+        auto rw = [&rjs](const char* id) {
+            std::string script = "document.getElementById('";
+            script += id;
+            script += "').getBoundingClientRect().width";
+            return rjs.eval(script).to_number();
+        };
+        assert(rw("a") == 200);
+        assert(rw("b") == 300);
+    }
+    // `text-indent` takes the same two units: with a 25px font,
+    // `min(50%, 2em)` in a 400px block is the smaller of 200 and 50.
+    {
+        double indent = js.eval(R"JS((function () {
+            var wrap = block('width:400px');
+            var d = document.createElement('div');
+            d.setAttribute('style', 'font-size:25px;text-indent:min(50%, 2em)');
+            var s = document.createElement('span');
+            s.textContent = 'x';
+            d.appendChild(s);
+            wrap.appendChild(d);
+            return Math.round(s.getBoundingClientRect().left * 1000) / 1000 - x(d);
+        })())JS").to_number();
+        assert(indent == 50);
+    }
+
     // --- The height, against a block of a height the case names. ---------
     //
     // Half of 200 is 100, so `min` takes the share.

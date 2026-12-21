@@ -2937,6 +2937,25 @@ static bool calc_has_percentage(const litebird::CalcNode& node) {
     return false;
 }
 
+/// Rewrites the font-relative units of a kept expression into the pixels they
+/// stand for on the element being cascaded: `em` is its own font size, `rem`
+/// the root element's. Both are known here, at the only place the cascade sees
+/// them; layout, which answers the expression, has only the box and its
+/// containing block.
+static void resolve_font_units(litebird::CalcNode& node, float em, float rem) {
+    if (node.kind == litebird::CalcNode::Dimension) {
+        if (node.unit == "em") {
+            node.number *= em;
+            node.unit = "px";
+        } else if (node.unit == "rem") {
+            node.number *= rem;
+            node.unit = "px";
+        }
+        return;
+    }
+    for (auto& child : node.children) resolve_font_units(child, em, rem);
+}
+
 /// Splits a math function that carries a percentage into the length part it
 /// already knows and the share it is waiting on a containing block for
 /// (CSS Values 4 §10.1: `calc(50% + 2px)` is both at once). `em` and `rem` are
@@ -2976,7 +2995,16 @@ static bool split_calc_percentage(std::string_view value, float em, float rem,
     if (!calc_has_percentage(node)) return false;
     ctx.percent_basis = 100.0;
     if (!litebird::calc_eval(node, ctx, triple) || !triple.dimension) return false;
-    deferred = litebird::canonicalize_calc(std::string(value));
+    // The kept expression is answered at layout, against a containing block
+    // the cascade does not have -- but `em` and `rem` are not of the block:
+    // they are the element's own font size and the root's, both of which the
+    // cascade has just settled. Rewrite them to the pixels they stand for
+    // before the text is stored, or `width: min(50%, 10em)` is compared
+    // against 16px wherever the box is laid out (the element's 25px font
+    // made Chromium's 250 where the engine answered 160).
+    litebird::CalcNode kept = node;
+    resolve_font_units(kept, em, rem);
+    deferred = litebird::calc_detail::serialize_root(kept);
     if (deferred.empty()) return false;
     pixels = 0.0f;
     percent = 0.0f;

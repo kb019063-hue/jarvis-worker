@@ -103,6 +103,9 @@ Chromium does too.
   `TEST(font_style_oblique_angle_names_its_own_slant)`: grammar, computed
   values, inheritance, the shorthand's reset, and the painted lean read off the
   bitmap).
+- `make asan-suite SUITE=tests/suites/1329-font-style-oblique-angle.cpp` —
+  one suite passed, clean under ASan+UBSan. (The sandbox needs `-j1` here:
+  `-j2` was OOM-killed compiling `src/js/DomHtmlBindings.cpp`.)
 - `make diff-computed` — 2,646 graded answers, **0 disagreements**;
   `make diff-style-api` — 4,340, **0**; `make diff-declarations` — 5,930, **0**.
 - The oracle page against Chromium 158.0.0: 71 readings, **0 disagreements**;

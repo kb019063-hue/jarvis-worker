@@ -102,11 +102,12 @@ PRELUDE = "if (typeof print === 'undefined') { var print = function () { console
 #   - `evalScript(source)` runs the text in the global scope and answers its
 #     completion value, which indirect `eval` does — that is what the harness
 #     contract asks for, and what `built-ins/global` uses;
-#   - `detachArrayBuffer(buffer)` is `buffer.transfer()`: the standard's own
-#     way of detaching, which the engine has had since Phase 157
-#     (`docs/phases/157-arraybuffer-transfer-and-resize.md`).  A buffer that
-#     is already detached, or an object that is not one, throws where the
-#     member is asked, as the contract says;
+#   - `detachArrayBuffer(buffer)` is `ArrayBuffer.prototype.transfer`: the
+#     standard's own way of detaching, which the engine has had since Phase 157
+#     (`docs/phases/157-arraybuffer-transfer-and-resize.md`).  A live buffer is
+#     detached; an already detached `ArrayBuffer` is a quiet no-op, as the
+#     harness expects.  The native transfer call still refuses any other
+#     receiver;
 #   - `gc()` is the shell's own `gc`, a real collection and not a no-op.
 #
 # What is not given is what the engine has not.  `createRealm` needs a second
@@ -120,7 +121,11 @@ HOST_HOOKS = """\
 var $262 = {
     global: globalThis,
     evalScript: function (source) { return (0, eval)(source); },
-    detachArrayBuffer: function (buffer) { buffer.transfer(); },
+    detachArrayBuffer: function (buffer) {
+        var detached = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "detached").get;
+        if (detached.call(buffer)) return;
+        ArrayBuffer.prototype.transfer.call(buffer);
+    },
     gc: function () { gc(); },
     createRealm: function () {
         var root = document.documentElement;

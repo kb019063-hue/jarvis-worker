@@ -7,7 +7,10 @@ for `decimal`, `percent` and `currency` over four locale patterns (`en-US`,
 whose answers Node v22.22.3 could grade one string at a time. It is not `Intl`.
 [Phase 1321](../phases/1321-intl-datetimeformat-answers-a-date-the-way-the-browser-does.md)
 added `Intl.DateTimeFormat` with `dateStyle`/`timeStyle`, `formatToParts`,
-`resolvedOptions` and `supportedLocalesOf` over the same four locales.
+`resolvedOptions` and `supportedLocalesOf` over the same four locales, and
+[phase 1354](../phases/1354-intl-datetimeformat-at-the-ends-of-a-date-s-range.md)
+took the three answers its trial left: the proleptic year, the clip bounds and
+`en-GB`'s `Sept`.
 
 **Still open:** all of the following, and each stands on its own:
 
@@ -25,6 +28,12 @@ added `Intl.DateTimeFormat` with `dateStyle`/`timeStyle`, `formatToParts`,
   on a January date needs IANA's rules, not an offset.
 - **`hour12` where it disagrees with the locale's clock**, other calendars
   (`-u-ca-buddhist`, `japanese`, `islamic`), and a fifth locale's patterns.
+- **What a date prints before year 1** — done in
+  [phase 1354](../phases/1354-intl-datetimeformat-at-the-ends-of-a-date-s-range.md):
+  the proleptic year (`1 - year` at and before year 0, so `-8.64e15` is
+  `April 20, 271822`), the ±8.64e15 `TimeClip` bounds as a `RangeError`, and
+  `en-GB`'s `Sept`. The era (`G`/`GGGG`, so that `1 BC` can be printed) is the
+  remaining gap there, because no `dateStyle` pattern here carries it.
 - **`formatRange` and `formatRangeToParts`**; `formatToParts` exists on
   `DateTimeFormat` since phase 1321 and on `NumberFormat` not yet.
 - **Notation** (`scientific`, `engineering`, `compact`), **significant
@@ -46,14 +55,17 @@ added `Intl.DateTimeFormat` with `dateStyle`/`timeStyle`, `formatToParts`,
 
 `src/js/BuiltinsIntl.cpp`, `include/litebird/js/BuiltinsIntl.hpp`,
 `tests/suites/1311-intl-numberformat.cpp`,
-`tests/suites/1321-intl-datetimeformat.cpp`
+`tests/suites/1321-intl-datetimeformat.cpp`,
+`tests/suites/1354-intl-datetimeformat-bce-years-and-clip-bounds.cpp`
 
 ## Described in
 
 [Phase 1311](../phases/1311-intl-answers-a-number-the-way-the-browser-does.md),
 [finding 1311](../findings/1311-intl-was-not-a-name-a-script-knew.md),
 [phase 1321](../phases/1321-intl-datetimeformat-answers-a-date-the-way-the-browser-does.md),
-[finding 1321](../findings/1321-the-date-a-page-had-to-assemble-itself.md);
+[finding 1321](../findings/1321-the-date-a-page-had-to-assemble-itself.md),
+[phase 1354](../phases/1354-intl-datetimeformat-at-the-ends-of-a-date-s-range.md),
+[finding 1354](../findings/1354-a-year-before-one-had-no-way-to-be-written.md);
 ECMA-402 §6.2 (canonicalization), §9 (`LookupMatcher`), §16 (`NumberFormat`);
 `ROADMAP.md` Wave 2 row 10 (`Unicode / Intl`).
 

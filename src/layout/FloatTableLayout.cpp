@@ -42,8 +42,8 @@ WordWidthSummary summarize_words(const std::string& text, const ComputedStyle& s
             : (first_s != 0u ? 0u : FontRenderer::kDfltScriptTag);
         const float width = font.measure_text(
             word, style.font_size, style.font_weight, style.font_family,
-            style.font_style != FontStyle::Normal, style.kerning_enabled(), 5,
-            true, false, style.ligature_flags(), ctx);
+            style.font_style != FontStyle::Normal, style.kerning_enabled(),
+            style.font_width_class(), true, false, style.ligature_flags(), ctx);
         if (word_count == 0) summary.first = width;
         summary.last = width;
         summary.widest = std::max(summary.widest, width);
@@ -1024,7 +1024,8 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback, float c
         const bool italic = style.font_style != FontStyle::Normal;
         const bool kerning = style.kerning_enabled();
         const float space_width = font.measure_text(" ", style.font_size, style.font_weight,
-                                                    style.font_family, italic, kerning);
+                                                    style.font_family, italic, kerning,
+                                                    style.font_width_class());
         const WhiteSpace white_space = style.white_space;
         const bool preserve_newlines = white_space == WhiteSpace::Pre ||
                                        white_space == WhiteSpace::PreWrap ||
@@ -1044,7 +1045,8 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback, float c
                 ? active_strong_script
                 : (first_s != 0u ? 0u : FontRenderer::kDfltScriptTag);
             line_width += font.measure_text(word, style.font_size, style.font_weight,
-                                            style.font_family, italic, kerning, 5, true, false,
+                                            style.font_family, italic, kerning,
+                                            style.font_width_class(), true, false,
                                             style.ligature_flags(), ctx);
             if (last_s != 0u) active_strong_script = last_s;
             line_has_content = true;

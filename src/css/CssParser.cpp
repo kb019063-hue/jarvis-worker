@@ -5672,6 +5672,80 @@ void parse_font_face_weight(std::string_view value, int& min_out, int& max_out) 
     min_out = max_out = std::clamp(first, 1, 1000);
 }
 
+/// A `font-stretch` descriptor's value on the `OS/2.usWidthClass` rung scale
+/// (1..9, 5 normal), a keyword or a percentage, or a range of two. Anything
+/// else is `normal`, which is what CSS says an unparseable descriptor becomes.
+///
+/// The nine keywords are the nine rungs: `condensed` is 75% and rung 3,
+/// `expanded` is 125% and rung 7. A percentage that falls between two rungs is
+/// not a rung at all -- the standard's grammar is a continuous 50%..200% -- so
+/// the nearest rung stands for it here, the same rounding the cascade does for
+/// the property (Phase 1322). A value outside 50%..200% is not in the grammar
+/// and is dropped, leaving the descriptor's initial value.
+bool parse_font_face_stretch_value(const std::string& word, int& out_class) {
+    static const std::unordered_map<std::string, int> s_rungs = {
+        {"ultra-condensed", 1}, {"extra-condensed", 2}, {"condensed", 3},
+        {"semi-condensed", 4},  {"normal", 5},          {"semi-expanded", 6},
+        {"expanded", 7},        {"extra-expanded", 8},  {"ultra-expanded", 9},
+    };
+    std::string lowered;
+    for (char c : word) lowered.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    if (const auto found = s_rungs.find(lowered); found != s_rungs.end()) {
+        out_class = found->second;
+        return true;
+    }
+    if (lowered.size() < 2 || !lowered.ends_with('%')) return false;
+    const std::string number = lowered.substr(0, lowered.size() - 1);
+    char* end = nullptr;
+    const double percent = std::strtod(number.c_str(), &end);
+    if (end == number.c_str() || *end != '\0') return false;
+    if (!std::isfinite(percent) || percent < 0.0) return false;
+    static constexpr double kRungs[9] = {50.0, 62.5, 75.0, 87.5, 100.0, 112.5, 125.0, 150.0, 200.0};
+    const bool prefer_wider = percent > 100.0;
+    int best = 5;
+    double best_distance = -1.0;
+    for (int i = 0; i < 9; ++i) {
+        const double distance = std::fabs(percent - kRungs[i]);
+        const bool closer = best_distance < 0.0 || distance < best_distance ||
+                            (prefer_wider && distance == best_distance);
+        if (closer) {
+            best_distance = distance;
+            best = i + 1;
+        }
+    }
+    out_class = best;
+    return true;
+}
+
+/// `font-stretch: <keyword-or-percentage>{1,2}` as a CSS Fonts 4 range. The
+/// ends may be written in either order and are sorted, as `font-weight`'s are.
+void parse_font_face_stretch(std::string_view value, int& min_out, int& max_out) {
+    min_out = 5;
+    max_out = 5;
+    std::vector<std::string> words;
+    std::string word;
+    for (const char c : css_trim_view(value)) {
+        if (css_is_space(c)) {
+            if (!word.empty()) words.push_back(word);
+            word.clear();
+        } else {
+            word += c;
+        }
+    }
+    if (!word.empty()) words.push_back(word);
+    if (words.empty() || words.size() > 2) return;
+    int first = 5;
+    if (!parse_font_face_stretch_value(words[0], first)) return;
+    if (words.size() == 1) {
+        min_out = max_out = first;
+        return;
+    }
+    int second = 5;
+    if (!parse_font_face_stretch_value(words[1], second)) return;
+    min_out = std::min(first, second);
+    max_out = std::max(first, second);
+}
+
 std::vector<FontFaceSrc> parse_font_face_src(std::string_view value) {
     std::vector<FontFaceSrc> out;
     for (const std::string_view part : split_top_level(value, ',')) {
@@ -5834,6 +5908,8 @@ FontFaceRule CssParser::parse_font_face() {
             face.sources = parse_font_face_src(value);
         } else if (decl.property == "font-weight") {
             parse_font_face_weight(value, face.weight_min, face.weight_max);
+        } else if (decl.property == "font-stretch") {
+            parse_font_face_stretch(value, face.width_min, face.width_max);
         } else if (decl.property == "font-style") {
             // `oblique` is accepted and treated as italic: the engine has no
             // slant of its own to synthesise, so asking for one is asking for

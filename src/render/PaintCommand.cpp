@@ -581,10 +581,10 @@ void emit_text_decoration(const ComputedStyle& s, const Rect& rect, DisplayList&
     const int weight = s.font_weight;
     const bool italic = s.font_style != FontStyle::Normal;
     const auto [ascent, descent] =
-        fonts.em_ascent_descent(font_size, weight, family, italic);
+        fonts.em_ascent_descent(font_size, weight, family, italic, s.font_width_class());
     // The decoration rides the line box's own baseline, as layout placed it.
     const float baseline = fonts.css_baseline_offset(
-        font_size, weight, family, italic, 5, s.effective_line_height());
+        font_size, weight, family, italic, s.font_width_class(), s.effective_line_height());
 
     // A zero thickness paints nothing. The colour is `currentcolor` unless
     // the cascade set one.
@@ -630,7 +630,7 @@ DrawTextCommand fragment_text_command(const InlineFragment& frag) {
     text_cmd.position = Point(frag.rect.x, frag.rect.y);
     text_cmd.baseline_offset = FontRenderer::instance().css_baseline_offset(
         fs.font_size > 0.0f ? fs.font_size : 16.0f, fs.font_weight, fs.font_family,
-        fs.font_style != FontStyle::Normal, 5, fs.effective_line_height());
+        fs.font_style != FontStyle::Normal, fs.font_width_class(), fs.effective_line_height());
     text_cmd.text = frag.text;
     text_cmd.color = fs.color;
     text_cmd.font_size = fs.font_size;
@@ -638,6 +638,7 @@ DrawTextCommand fragment_text_command(const InlineFragment& frag) {
     text_cmd.font_family = fs.font_family;
     text_cmd.font_italic = fs.font_style != FontStyle::Normal;
     text_cmd.font_kerning = fs.kerning_enabled();
+    text_cmd.font_width_class = fs.font_width_class();
     text_cmd.font_ligatures = fs.ligature_flags();
     text_cmd.is_rtl_visual = frag.is_rtl_visual;
     text_cmd.script_context = frag.script_context;
@@ -654,7 +655,8 @@ Rect inline_content_area(const InlineFragment& frag) {
     const ComputedStyle& s = *frag.style;
     const float size = s.font_size > 0.0f ? s.font_size : 16.0f;
     const auto [ascent, descent] = FontRenderer::instance().em_ascent_descent(
-        size, s.font_weight, s.font_family, s.font_style != FontStyle::Normal, 5);
+        size, s.font_weight, s.font_family, s.font_style != FontStyle::Normal,
+        s.font_width_class());
     const float content = std::round(ascent) + std::round(descent);
     const float top = std::floor(frag.rect.y + (s.effective_line_height() - content) * 0.5f);
     return Rect(frag.rect.x, top, frag.rect.width, content);
@@ -685,8 +687,8 @@ void collect_text_clip_runs(const std::shared_ptr<LayoutBox>& box, std::vector<D
                 cmd.position = Point(frag.rect.x, frag.rect.y);
                 cmd.baseline_offset = FontRenderer::instance().css_baseline_offset(
                     fs.font_size > 0.0f ? fs.font_size : 16.0f, fs.font_weight,
-                    fs.font_family, fs.font_style != FontStyle::Normal, 5,
-                    fs.effective_line_height());
+                    fs.font_family, fs.font_style != FontStyle::Normal,
+                    fs.font_width_class(), fs.effective_line_height());
                 cmd.text = frag.text;
                 cmd.color = fs.color;
                 cmd.font_size = fs.font_size;
@@ -694,6 +696,7 @@ void collect_text_clip_runs(const std::shared_ptr<LayoutBox>& box, std::vector<D
                 cmd.font_family = fs.font_family;
                 cmd.font_italic = fs.font_style != FontStyle::Normal;
                 cmd.font_kerning = fs.kerning_enabled();
+                cmd.font_width_class = fs.font_width_class();
                 cmd.font_ligatures = fs.ligature_flags();
                 cmd.is_rtl_visual = frag.is_rtl_visual;
                 cmd.script_context = frag.script_context;
@@ -720,6 +723,7 @@ void collect_text_clip_runs(const std::shared_ptr<LayoutBox>& box, std::vector<D
                 cmd.font_family = s.font_family;
                 cmd.font_italic = s.font_style != FontStyle::Normal;
                 cmd.font_kerning = s.kerning_enabled();
+                cmd.font_width_class = s.font_width_class();
                 cmd.font_ligatures = s.ligature_flags();
                 out.push_back(std::move(cmd));
             }
@@ -733,6 +737,7 @@ void collect_text_clip_runs(const std::shared_ptr<LayoutBox>& box, std::vector<D
             cmd.font_family = s.font_family;
             cmd.font_italic = s.font_style != FontStyle::Normal;
             cmd.font_kerning = s.kerning_enabled();
+            cmd.font_width_class = s.font_width_class();
             cmd.font_ligatures = s.ligature_flags();
             out.push_back(std::move(cmd));
         }
@@ -1101,6 +1106,7 @@ if (!skip_cell_chrome && box->node && box->node->is_element()) {
         arrow.color = Color(20, 20, 20, 255);
         arrow.font_size = 12.0f;
         arrow.font_family = s.font_family;
+        arrow.font_width_class = s.font_width_class();
         list.add(std::move(arrow));
     }
 }
@@ -1267,7 +1273,8 @@ if (!box->line_boxes.empty()) {
         cmd.position = Point(child->dimensions.content.x, child->dimensions.content.y);
         cmd.baseline_offset = FontRenderer::instance().css_baseline_offset(
             ms.font_size > 0.0f ? ms.font_size : 16.0f, ms.font_weight, ms.font_family,
-            ms.font_style != FontStyle::Normal, 5, ms.effective_line_height());
+            ms.font_style != FontStyle::Normal, ms.font_width_class(),
+            ms.effective_line_height());
         cmd.text = child->text;
         cmd.color = ms.color;
         cmd.font_size = ms.font_size;
@@ -1275,6 +1282,7 @@ if (!box->line_boxes.empty()) {
         cmd.font_family = ms.font_family;
         cmd.font_italic = ms.font_style != FontStyle::Normal;
         cmd.font_kerning = ms.kerning_enabled();
+        cmd.font_width_class = ms.font_width_class();
         cmd.font_ligatures = ms.ligature_flags();
         list.add(std::move(cmd));
     }

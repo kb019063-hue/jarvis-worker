@@ -814,10 +814,17 @@ public:
     /// fail, that entry stays failed until removed by `clear_webfonts`; a
     /// fresh registration starts independently. Successful faces can still
     /// be fetched again after eviction from the bounded loaded-face cache.
+    /// `width_min_class`/`width_max_class` are the face's `font-stretch`
+    /// descriptor as `OS/2.usWidthClass` rungs (1..9, 5 normal), a range when
+    /// the rule gave one. They are what the *page* says the file is; the file
+    /// need not agree, and for a webfont the descriptor wins — a page serving
+    /// one three-width family from three files has no other way to say which
+    /// is which (Phase 1322).
     int register_webfont(std::string family, std::vector<WebfontFetcher> sources,
                          int weight_min = 400, int weight_max = 400,
                          bool italic = false,
-                         std::vector<std::pair<uint32_t, uint32_t>> unicode_ranges = {{0, 0x10ffff}});
+                         std::vector<std::pair<uint32_t, uint32_t>> unicode_ranges = {{0, 0x10ffff}},
+                         int width_min_class = 5, int width_max_class = 5);
 
     /// The path of the face a `font-family` list resolves to, for a caller
     /// that needs the file itself.
@@ -841,6 +848,10 @@ public:
         int weight_max{400};
         bool italic{false};
         bool webfont{false};
+        /// The `font-stretch` width rungs the face answers for, from its
+        /// descriptor (a webfont) or its `OS/2` table (a host face).
+        int width_min_class{5};
+        int width_max_class{5};
     };
 
     /// The faces of `css_family_list`, in the order they are considered. Empty
@@ -1154,9 +1165,14 @@ private:
         /// the weight asked for falls inside it.
         int weight_min{400};
         int weight_max{400};
-        /// Static faces read this from `OS/2.usWidthClass`; webfonts use the
-        /// CSS descriptor default (normal) until that descriptor is modeled.
-        int width_class{5};
+        /// The `OS/2.usWidthClass` rungs this face answers for, both ends
+        /// inclusive. A static face reads the same rung twice from
+        /// `OS/2.usWidthClass`; a webfont reads them from its rule's
+        /// `font-stretch` descriptor, which since Phase 1322 is modeled --
+        /// `font-stretch: 50% 200%` is a face a variable font would answer
+        /// every width with, and the engine gives it the default instance.
+        int width_min_class{5};
+        int width_max_class{5};
         bool italic{false};
         /// True for a face a page brought with it. A webfont outranks a family
         /// of the same name that was already on the host: the page's font is

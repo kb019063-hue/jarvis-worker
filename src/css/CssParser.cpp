@@ -2340,11 +2340,13 @@ void CssParser::parse_stylesheet_blocks(StyleSheet& sheet) {
         for (Rule& r : group) {
             if (!(emit_rules && !r.selectors.empty() && !r.declarations.empty())) continue;
             r.layer_name = current_layer;
+            // What the rule carries is the nested at-rules' own conditions;
+            // the block's go before them — outermost first, each applying.
             if (!active_media.empty()) {
-                r.media_queries = active_media;
+                r.media_queries.insert(r.media_queries.begin(), active_media.begin(), active_media.end());
             }
             if (!active_container.empty()) {
-                r.container_queries = active_container;
+                r.container_queries.insert(r.container_queries.begin(), active_container.begin(), active_container.end());
             }
             sheet.rules.push_back(std::move(r));
         }
@@ -2482,6 +2484,25 @@ std::size_t declaration_end(std::string_view text, std::size_t from) {
     return text.size();
 }
 
+bool nested_at_rule_prelude(std::string_view prelude, std::string& keyword, std::string& rest) {
+    keyword.clear();
+    rest.clear();
+    std::string_view s = css_trim_view(prelude);
+    if (s.empty() || s[0] != '@') return false;
+    std::size_t i = 1;
+    for (; i < s.size(); ++i) {
+        const char c = s[i];
+        if (std::isalpha(static_cast<unsigned char>(c)) || c == '-') {
+            keyword += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            continue;
+        }
+        break;
+    }
+    if (keyword.empty()) return false;
+    rest = std::string(css_trim_view(s.substr(i)));
+    return true;
+}
+
 bool CssParser::nested_rule_follows() const {
     return nested_rule_open_brace(m_css, m_cursor) != std::string_view::npos;
 }
@@ -2493,6 +2514,28 @@ std::string CssParser::resolve_nested_selectors(std::string_view prelude) const 
 }
 
 void CssParser::parse_rule_body(Rule& rule) {
+    // A run of declarations is the rule's own while it comes before the first
+    // nested item. After one it is CSS Nesting's nested declarations rule: a
+    // rule of its own on the same selectors, so source order decides a tie
+    // against the items it sits between. Inside a nested at-rule's block every
+    // run is conditional and becomes such a rule of its own, whichever side of
+    // a nested item it is on.
+    std::vector<Declaration> run;
+    bool seen_nested = false;
+    auto flush_run = [&]() {
+        if (run.empty()) return;
+        if (!seen_nested && !m_runs_to_nested_rules) {
+            for (auto& d : run) rule.declarations.push_back(std::move(d));
+        } else {
+            Rule pseudo;
+            pseudo.selectors = rule.selectors;
+            pseudo.declarations = std::move(run);
+            pseudo.media_queries = m_nested_media;
+            pseudo.container_queries = m_nested_container;
+            m_nested_rules.push_back(std::move(pseudo));
+        }
+        run.clear();
+    };
     while (m_cursor < m_css.size()) {
         consume_whitespace_and_comments();
         if (peek() == '}' || m_cursor >= m_css.size()) {
@@ -2510,6 +2553,62 @@ void CssParser::parse_rule_body(Rule& rule) {
                 m_cursor = close == std::string_view::npos ? m_css.size() : close + 1;
                 continue;
             }
+            std::string at_keyword, at_rest;
+            if (nested_at_rule_prelude(prelude, at_keyword, at_rest)) {
+                // A nested at-rule makes no rule of its own here (CSS
+                // Nesting): its condition goes on the rules its block
+                // flattens to, whose nesting parent is this rule's, so its
+                // declarations and its nested rules select what this rule's
+                // do. `@supports` is a fact of the engine and is asked now,
+                // as the top level asks it when the sheet is parsed; an
+                // at-rule of any other name is dropped with its block, which
+                // is all it ever did here.
+                const std::size_t close = matching_close_brace(m_css, open);
+                const std::size_t after = close == std::string_view::npos ? m_css.size() : close + 1;
+                bool keep = true;
+                bool pushes = false;
+                if (at_keyword == "media") {
+                    if (m_nested_media.size() < kMaxNestedRuleDepth) {
+                        m_nested_media.push_back(parse_media_query(at_rest));
+                        pushes = true;
+                    }
+                } else if (at_keyword == "container") {
+                    ContainerPrelude cp = parse_container_prelude(at_rest);
+                    keep = cp.valid;
+                    if (keep && m_nested_container.size() < kMaxNestedRuleDepth) {
+                        m_nested_container.push_back(std::move(cp));
+                        pushes = true;
+                    }
+                } else if (at_keyword == "supports") {
+                    keep = supports_condition_holds(at_rest);
+                } else {
+                    keep = false;
+                }
+                if (!keep) {
+                    m_cursor = after;
+                    continue;
+                }
+                flush_run();
+                seen_nested = true;
+                // The block is read with this rule's selectors as its subject
+                // and every run in it as a rule of its own: what the at-rule
+                // holds is conditional, and a rule's own declarations are not.
+                Rule holder;
+                holder.selectors = rule.selectors;
+                const bool saved_runs = m_runs_to_nested_rules;
+                m_runs_to_nested_rules = true;
+                ++m_nested_rule_depth;
+                parse_rule_body(holder);
+                --m_nested_rule_depth;
+                m_runs_to_nested_rules = saved_runs;
+                if (pushes) {
+                    if (at_keyword == "media") m_nested_media.pop_back();
+                    else m_nested_container.pop_back();
+                }
+                continue;
+            }
+            flush_run();
+            seen_nested = true;
             const std::string resolved = resolve_nested_selectors(prelude);
             Rule nested;
             if (!resolved.empty()) {
@@ -2521,21 +2620,27 @@ void CssParser::parse_rule_body(Rule& rule) {
             // slot is taken before its body is read, so it comes before them.
             const size_t slot = m_nested_rules.size();
             const std::string saved_parent = m_parent_selector_text;
+            const bool saved_runs = m_runs_to_nested_rules;
             m_parent_selector_text = nested.selectors.empty() ? std::string() : resolved;
+            m_runs_to_nested_rules = false;
             ++m_nested_rule_depth;
             parse_rule_body(nested);
             --m_nested_rule_depth;
+            m_runs_to_nested_rules = saved_runs;
             m_parent_selector_text = saved_parent;
             if (!nested.selectors.empty()) {
+                nested.media_queries = m_nested_media;
+                nested.container_queries = m_nested_container;
                 m_nested_rules.insert(m_nested_rules.begin() + static_cast<std::ptrdiff_t>(slot), std::move(nested));
             }
             continue;
         }
         Declaration d = parse_declaration();
         if (!d.property.empty() && css_keyword_value_is_valid(d.property, d.value)) {
-            rule.declarations.push_back(std::move(d));
+            run.push_back(std::move(d));
         }
     }
+    flush_run();
 }
 
 Rule CssParser::parse_rule() {

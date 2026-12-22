@@ -8275,13 +8275,12 @@ struct SheetRule {
     std::string selector_text;
     /// A style rule: its declaration block.
     std::vector<RawDeclaration> declarations;
-    /// A style rule: the declarations written after its first nested rule. They
-    /// apply to the rule, as the browser's nested declarations do, and are not
-    /// in `declarations`, which is what its `style` reads.
-    std::vector<RawDeclaration> late_declarations;
-    /// A style rule: the style rules nested in it. They style the page, each on
-    /// its own selector, and are not rules of the sheet's list: `cssRules` does
-    /// not count them, and no index of it moves for them.
+    /// A style rule: the style rules nested in it, the nested at-rule groups
+    /// in them, and the declarations rules a run of declarations after the
+    /// first nested item becomes. They style the page, each on its own
+    /// selector or under its own condition, and are not rules of the sheet's
+    /// list: `cssRules` does not count them, and no index of it moves for
+    /// them.
     std::vector<SheetRulePtr> nested;
     /// A `CSSMediaRule`: its query, as written, and the rules inside it.
     /// The cascade applies those only when the query matches the window.
@@ -8628,15 +8627,32 @@ SelectorNamespaces scan_namespaces(const std::string& css) {
 }
 
 // CSS Nesting: a style rule's block may hold style rules, each selecting within
-// the rule that holds it (the same resolution the layout parser makes). What
-// the block declares before its first nested rule goes to `before`, what it
-// declares after it to `after`, and the nested rules, each with its own
-// blocks, to `nested`.
+// the rule that holds it (the same resolution the layout parser makes), and
+// conditional at-rules whose blocks hold more of the same. What the block
+// declares before its first nested item goes to `before` — the rule's own
+// `style`. Every later run of declarations is CSS Nesting's nested declarations
+// rule: a rule of its own on the same subject, in `nested` at its source
+// place, so source order decides a tie against the items it sits between. The
+// nested rules and the at-rule groups go to `nested` too, in source order.
 struct NestedBlock {
     std::string before;
-    std::string after;
     std::vector<SheetRulePtr> nested;
 };
+
+// A rule of declarations alone, on `selector_text`: the nested declarations
+// rule a run of declarations after a nested item becomes, and the one every
+// run inside a nested at-rule's block becomes. It is not a rule of the sheet's
+// list — `cssRules` does not count it — and the cascade matches its selector
+// like any style rule's.
+static SheetRulePtr declarations_rule_of(const std::string& text, const std::string& selector_text,
+                                         const SelectorNamespaces* ns, bool block_shield) {
+    auto rule = std::make_shared<SheetRule>();
+    if (!SelectorList::parse(selector_text, rule->selector, ns)) return nullptr;
+    rule->selector_text = selector_text;
+    rule->declarations = parse_declarations(text, false, false, block_shield);
+    filter_invalid_keyword_declarations(rule->declarations);
+    return rule;
+}
 
 void split_nested_style_rules(const std::string& body, const std::string& parent,
                               const SelectorNamespaces* ns, bool block_shield, NestedBlock& out) {
@@ -8646,7 +8662,12 @@ void split_nested_style_rules(const std::string& body, const std::string& parent
         const std::size_t open = nested_rule_open_brace(body, decl_start);
         if (open == std::string::npos) {
             const std::size_t end = declaration_end(body, decl_start);
-            (seen_nested ? out.after : out.before).append(body, decl_start, end - decl_start);
+            if (seen_nested) {
+                if (auto run = declarations_rule_of(body.substr(decl_start, end - decl_start), parent, ns, block_shield))
+                    out.nested.push_back(std::move(run));
+            } else {
+                out.before.append(body, decl_start, end - decl_start);
+            }
             decl_start = end;
             continue;
         }
@@ -8660,6 +8681,39 @@ void split_nested_style_rules(const std::string& body, const std::string& parent
         prelude.erase(0, lead);
         const std::string inner = body.substr(open + 1, inner_end - open - 1);
         decl_start = close == std::string::npos ? body.size() : close + 1;
+
+        // A nested at-rule (`@media`, `@supports`, `@container`) is a group
+        // rule of the same kind the sheet's own are, nested where it was
+        // written: its condition is asked by the cascade, and its block is
+        // split against the same nesting parent, so its declarations and its
+        // nested rules select what the rule that holds it selects (CSS
+        // Nesting). An at-rule of any other name is dropped with its block,
+        // which is all it ever did here.
+        std::string at_keyword, at_rest;
+        if (nested_at_rule_prelude(prelude, at_keyword, at_rest)) {
+            SheetRule::Kind kind;
+            if (at_keyword == "media") kind = SheetRule::Kind::Media;
+            else if (at_keyword == "supports") kind = SheetRule::Kind::Supports;
+            else if (at_keyword == "container") kind = SheetRule::Kind::Container;
+            else continue;
+            auto group = std::make_shared<SheetRule>();
+            group->kind = kind;
+            if (kind == SheetRule::Kind::Media) group->media_text = at_rest;
+            else if (kind == SheetRule::Kind::Supports) group->supports_text = at_rest;
+            else group->container_text = at_rest;
+            NestedBlock inner_block;
+            split_nested_style_rules(inner, parent, ns, block_shield, inner_block);
+            // The block's first run is conditional as the rest are: a
+            // declarations rule of its own on the enclosing subject.
+            if (!inner_block.before.empty()) {
+                if (auto first = declarations_rule_of(inner_block.before, parent, ns, block_shield))
+                    group->children.push_back(std::move(first));
+            }
+            for (auto& item : inner_block.nested) group->children.push_back(std::move(item));
+            out.nested.push_back(std::move(group));
+            continue;
+        }
+
         const std::string resolved = resolve_nested_selector_list(parent, prelude);
         auto rule = std::make_shared<SheetRule>();
         if (resolved.empty() || !SelectorList::parse(resolved, rule->selector, ns)) continue;
@@ -8667,9 +8721,7 @@ void split_nested_style_rules(const std::string& body, const std::string& parent
         NestedBlock inner_block;
         split_nested_style_rules(inner, resolved, ns, block_shield, inner_block);
         rule->declarations = parse_declarations(inner_block.before, false, false, block_shield);
-        rule->late_declarations = parse_declarations(inner_block.after, false, false, block_shield);
         filter_invalid_keyword_declarations(rule->declarations);
-        filter_invalid_keyword_declarations(rule->late_declarations);
         rule->nested = std::move(inner_block.nested);
         out.nested.push_back(std::move(rule));
     }
@@ -9091,9 +9143,7 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
         NestedBlock block;
         split_nested_style_rules(body, prelude, ns, block_shield, block);
         rule->declarations = parse_declarations(block.before, stray_brace, !closed, block_shield);
-        rule->late_declarations = parse_declarations(block.after, false, false, block_shield);
         filter_invalid_keyword_declarations(rule->declarations);
-        filter_invalid_keyword_declarations(rule->late_declarations);
         rule->nested = std::move(block.nested);
         out.push_back(std::move(rule));
     }
@@ -10592,13 +10642,40 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     // window, or a `@supports` block whose condition holds, the rules inside
     // it: the block is not flattened into the sheet, so the cascade is where
     // the query and the condition are asked.
-    // A style rule's own declarations, then those after its first nested rule,
-    // then the rules nested in it. A nested rule matches on its own selector, so
-    // it is considered whether or not the rule that holds it matches.
+    // A style rule's own declarations, then the items nested in it in source
+    // order — nested rules, nested at-rule groups, and the declarations rules
+    // a later run of declarations becomes. A nested rule matches on its own
+    // selector, so it is considered whether or not the rule that holds it
+    // matches.
     // A generic lambda that calls itself, not a std::function: this runs once
     // per rule of every sheet for every element, and the indirection of a
     // std::function was most of what the cascade cost over a flat sheet.
     auto consider_style = [&](auto& self, const SheetRule& rule, int layer, const std::vector<int>& css_layer) -> void {
+        // A nested at-rule group is asked here as the sheet's own are below:
+        // its condition decides, and its children are looked into where it
+        // was written. A group nested in a group is asked the same way.
+        if (rule.is_media()) {
+            if (media_rule_matches(rule, owner_doc, viewport_width, viewport_height,
+                                   device_width, device_height)) {
+                for (const auto& child : rule.children)
+                    if (child) self(self, *child, layer, css_layer);
+            }
+            return;
+        }
+        if (rule.is_supports()) {
+            if (supports_rule_matches(rule)) {
+                for (const auto& child : rule.children)
+                    if (child) self(self, *child, layer, css_layer);
+            }
+            return;
+        }
+        if (rule.is_container()) {
+            if (container_rule_matches(realm, rule, element)) {
+                for (const auto& child : rule.children)
+                    if (child) self(self, *child, layer, css_layer);
+            }
+            return;
+        }
         // A pseudo-element's cascade takes only the selectors whose subject
         // names it, and matches the originating element by the rest.
         const long specificity = pseudo_element.empty()
@@ -10607,10 +10684,6 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                                                                                      nullptr, tree_host, true);
         if (specificity >= 0) {
             for (const auto& declaration : rule.declarations) {
-                matched.push_back({declaration.important ? layer + 3 : layer, specificity, &declaration});
-                matched.back().css_layer = css_layer;
-            }
-            for (const auto& declaration : rule.late_declarations) {
                 matched.push_back({declaration.important ? layer + 3 : layer, specificity, &declaration});
                 matched.back().css_layer = css_layer;
             }
@@ -10818,12 +10891,35 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         if (const auto& shadow = element.shadow_root()) {
             // The host-selector variant of `consider_style` above.
             auto consider_host = [&](auto& self, const SheetRule& rule) -> void {
+                // A nested at-rule group is asked as `walk_host` asks the
+                // sheet's own: its condition decides, and its children are
+                // looked into where it was written. A group nested in a group
+                // is asked the same way.
+                if (rule.is_media()) {
+                    if (media_rule_matches(rule, owner_doc, viewport_width, viewport_height,
+                                           device_width, device_height)) {
+                        for (const auto& child : rule.children)
+                            if (child) self(self, *child);
+                    }
+                    return;
+                }
+                if (rule.is_supports()) {
+                    if (supports_rule_matches(rule)) {
+                        for (const auto& child : rule.children)
+                            if (child) self(self, *child);
+                    }
+                    return;
+                }
+                if (rule.is_container()) {
+                    if (container_rule_matches(realm, rule, element)) {
+                        for (const auto& child : rule.children)
+                            if (child) self(self, *child);
+                    }
+                    return;
+                }
                 const long specificity = rule.selector.matching_specificity_for_host(element);
                 if (specificity >= 0) {
                     for (const auto& declaration : rule.declarations) {
-                        matched.push_back({declaration.important ? 5 : 1, specificity, &declaration, true});
-                    }
-                    for (const auto& declaration : rule.late_declarations) {
                         matched.push_back({declaration.important ? 5 : 1, specificity, &declaration, true});
                     }
                 }

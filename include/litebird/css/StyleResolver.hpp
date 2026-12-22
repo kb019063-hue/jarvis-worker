@@ -641,6 +641,16 @@ struct ComputedStyle {
     /// stretch between `top` and `bottom`. The two together are how the HTML
     /// rendering standard centres a modal dialog.
     bool height_fit_content{false};
+    /// `aspect-ratio` (CSS Sizing 4 §5.1): the `<ratio>` part as two numbers,
+    /// the box's preferred ratio of width to height, with the flags that say
+    /// whether the value named one (`16 / 9`, `1`) and whether it names the
+    /// `auto` keyword (`auto 16 / 9` may name both). The read-back path
+    /// answers the text and folds its `calc()` (Phase 1267); these fields are
+    /// the layout's half (Phase 1335), and their defaults are `auto`'s.
+    float aspect_ratio_w{0.0f};
+    float aspect_ratio_h{0.0f};
+    bool aspect_ratio_has{false};
+    bool aspect_ratio_auto{false};
     EdgeSizes margin{0.0f};
     EdgeSizes padding{0.0f};
     /// Which cascade origin the winning `margin-top` (or the top of a winning

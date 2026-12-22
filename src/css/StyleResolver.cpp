@@ -5714,6 +5714,71 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     } else if (prop == "box-sizing") {
         if (val == "border-box") style.box_sizing = BoxSizing::BorderBox;
         else if (val == "content-box") style.box_sizing = BoxSizing::ContentBox;
+    } else if (prop == "aspect-ratio") {
+        // CSS Sizing 4 §5.1: `auto || <ratio>` — `auto`, a ratio of one or two
+        // non-negative numbers, or both in either order; the read-back path
+        // (Phase 1267) answers the text and folds its `calc()`. This is the
+        // layout's half: the numbers below are what a box is laid out by.
+        // Anything the grammar does not name here leaves the fields as the
+        // earlier winning declaration wrote them, the way a dropped
+        // declaration leaves every property it lost to.
+        const auto is_number = [](const std::string& t) {
+            return !t.empty() && t.find_first_not_of("0123456789.") == std::string::npos;
+        };
+        // Whitespace tokens, with `16 / 9`, `16/ 9` and `16 /9` all merged
+        // into the one `16/9` token the grammar writes.
+        std::vector<std::string> tokens;
+        for (size_t i = 0; i < val.size();) {
+            while (i < val.size() && std::isspace(static_cast<unsigned char>(val[i]))) ++i;
+            size_t begin = i;
+            while (i < val.size() && !std::isspace(static_cast<unsigned char>(val[i]))) ++i;
+            if (i > begin) tokens.push_back(val.substr(begin, i - begin));
+        }
+        std::vector<std::string> merged;
+        for (size_t i = 0; i < tokens.size(); ++i) {
+            if (tokens[i] == "/" && !merged.empty() && i + 1 < tokens.size()) {
+                merged.back() += "/" + tokens[++i];
+            } else if (!merged.empty() && !tokens[i].empty() && tokens[i][0] == '/' &&
+                       tokens[i].size() > 1) {
+                merged.back() += tokens[i];
+            } else if (!tokens[i].empty() && tokens[i].back() == '/' &&
+                       tokens[i].size() > 1 && i + 1 < tokens.size()) {
+                merged.push_back(tokens[i] + tokens[++i]);
+            } else {
+                merged.push_back(tokens[i]);
+            }
+        }
+        float ratio_w = 0.0f, ratio_h = 0.0f;
+        bool has_ratio = false, has_auto = false, whole_value_is_known = true;
+        for (const auto& token : merged) {
+            if (token == "auto") {
+                has_auto = true;
+                continue;
+            }
+            const auto slash = token.find('/');
+            if (slash == std::string::npos) {
+                if (!is_number(token)) { whole_value_is_known = false; break; }
+                ratio_w = std::max(0.0f, std::stof(token));
+                ratio_h = 1.0f;
+                has_ratio = true;
+            } else {
+                const std::string second = token.substr(slash + 1);
+                const std::string first = token.substr(0, slash);
+                if (!is_number(first) || !is_number(second)) {
+                    whole_value_is_known = false;
+                    break;
+                }
+                ratio_w = std::max(0.0f, std::stof(first));
+                ratio_h = std::max(0.0f, std::stof(second));
+                has_ratio = true;
+            }
+        }
+        if (whole_value_is_known) {
+            style.aspect_ratio_w = ratio_w;
+            style.aspect_ratio_h = ratio_h;
+            style.aspect_ratio_has = has_ratio;
+            style.aspect_ratio_auto = has_auto;
+        }
     } else if (prop == "position") {
         if (val == "static") style.position = Position::Static;
         else if (val == "relative") style.position = Position::Relative;

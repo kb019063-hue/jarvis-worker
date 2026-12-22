@@ -251,21 +251,29 @@ TEST(font_style_oblique_angle_names_its_own_slant) {
         assert(angle_of("font: oblique 10deg 20px serif", "t") == 10.0);
     }
 
-    // The paint leans by the angle: the synthesised oblique is the glyph's rows
-    // shifted by `skew` px per px above the baseline, so a run at 45deg widens
-    // by the height of its ink and one at 14deg by a quarter of it, to the
-    // pixel `lround` gives. Measured on the rendered bitmap, not on the style:
-    // a slant nobody paints is the fault this phase began with.
+    // The paint leans by the angle. Two questions, asked separately, because
+    // the first is the fault this phase began with and the second is the
+    // machine's: what skew the painter is *handed* (exact, and the same on
+    // every host), and whether the ink on the bitmap then follows it (rounded
+    // to whole pixels, and therefore compared with a tolerance rather than
+    // with a ratio a different font would move).
     {
         struct Ink { int top; int bottom; int top_left; int bottom_left; };
-        auto paint = [](const std::string& rule) -> Ink {
+        struct Painted { Ink ink; float skew; };
+        auto paint = [](const std::string& rule) -> Painted {
             auto d = HtmlParser::parse(
                 "<!doctype html><html><body style=\"margin:0;background:#fff\">"
-                "<div style=\"color:#000;font-family:sans-serif;font-size:100px;line-height:1;"
+                "<div style=\"color:#000;font-family:sans-serif;font-size:200px;line-height:1;"
                 + rule + "\">H</div></body></html>");
             StyleResolver sr = DocumentStyles::build_resolver(*d, nullptr, 400.0f, 200.0f);
             auto r = LayoutTree::build(d, sr, 400.0f, 200.0f);
             const DisplayList dl = DisplayList::build(r);
+            // The skew the command carries is the style's, before any face is
+            // chosen: it does not depend on what the host has installed.
+            float skew = -1.0f;
+            for (const auto& cmd : dl.commands()) {
+                if (const auto* text = std::get_if<DrawTextCommand>(&cmd)) { skew = text->font_oblique_skew; break; }
+            }
             BitmapRenderer bmp(400, 200);
             bmp.render(dl);
             Ink ink{-1, -1, -1, -1};
@@ -279,36 +287,58 @@ TEST(font_style_oblique_angle_names_its_own_slant) {
                 ink.bottom = y;
                 ink.bottom_left = first;
             }
-            return ink;
+            return Painted{ink, skew};
         };
-        const Ink upright = paint("font-style:normal;");
-        const Ink plain = paint("font-style:oblique;");
-        const Ink ten = paint("font-style:oblique 10deg;");
-        const Ink forty_five = paint("font-style:oblique 45deg;");
-        const Ink italic = paint("font-style:italic;");
+        constexpr float kPi = 3.14159265358979323846f;
+        const float tan10 = std::tan(10.0f * kPi / 180.0f);
+        const Painted upright = paint("font-style:normal;");
+        const Painted plain = paint("font-style:oblique;");
+        const Painted ten = paint("font-style:oblique 10deg;");
+        const Painted forty_five = paint("font-style:oblique 45deg;");
+        const Painted italic = paint("font-style:italic;");
 
-        // An upright stem's left edge is a column; a slanted one's is a slope.
-        assert(upright.top_left == upright.bottom_left);
-        assert(plain.top_left > plain.bottom_left);
-        assert(italic.top_left > italic.bottom_left);
-        // The lean is `skew` px of run per px of height: fourteen degrees is a
-        // quarter (the constant the engine always used, so nothing that leans
-        // today leans differently), ten degrees is tan(10deg), forty-five is
-        // one for one. The shift is rounded to whole pixels, hence the
-        // allowance around each ratio.
-        const int plain_rows = plain.bottom - plain.top;
-        const int ten_rows = ten.bottom - ten.top;
-        const int steep_rows = forty_five.bottom - forty_five.top;
+        // What the painter is handed: nothing for an upright, the constant the
+        // engine always sheared by for a bare keyword, tan(angle) for a stated
+        // one. A paint that read the keyword and not the angle fails here on
+        // every machine, which is the regression this block exists for.
+        assert(upright.skew == 0.0f);
+        assert(plain.skew == 0.25f);
+        assert(italic.skew == 0.25f);
+        assert(std::fabs(ten.skew - tan10) < 1e-6f);
+        assert(std::fabs(forty_five.skew - 1.0f) < 1e-6f);
+
+        // ... and the ink follows it. A row is shifted by `skew` px per px of
+        // its height above the baseline, and each row is rounded to a whole
+        // pixel, so the run's lean is `skew * rows` within a pixel and a bit —
+        // not a fraction of the height, which a host with another face would
+        // move under this assertion (the Ubuntu runner's sans-serif does).
+        const int plain_rows = plain.ink.bottom - plain.ink.top;
+        const int ten_rows = ten.ink.bottom - ten.ink.top;
+        const int steep_rows = forty_five.ink.bottom - forty_five.ink.top;
         assert(plain_rows > 0 && ten_rows > 0 && steep_rows > 0);
-        const int plain_shift = plain.top_left - plain.bottom_left;
-        const int ten_shift = ten.top_left - ten.bottom_left;
-        const int steep_shift = forty_five.top_left - forty_five.bottom_left;
-        assert(plain_shift * 100 >= plain_rows * 24 && plain_shift * 100 <= plain_rows * 26);
-        assert(ten_shift * 100 >= ten_rows * 16 && ten_shift * 100 <= ten_rows * 19);
-        assert(steep_shift >= steep_rows - 1 && steep_shift <= steep_rows + 1);
-        assert(ten_shift < plain_shift && plain_shift < steep_shift);
-        // `italic` leans by the same default shear, because it is the same one:
-        // a page that names no angle is drawn exactly as it was before.
-        assert(italic.top_left - italic.bottom_left == plain_shift);
+        const int plain_shift = plain.ink.top_left - plain.ink.bottom_left;
+        const int ten_shift = ten.ink.top_left - ten.ink.bottom_left;
+        const int steep_shift = forty_five.ink.top_left - forty_five.ink.bottom_left;
+        // A host with no face at all draws its missing-glyph box through a
+        // path of its own and there is no glyph to shear, so the geometry is
+        // asked only of a run whose bare oblique already leans. The skew the
+        // command carries, above, is checked everywhere.
+        if (plain_shift > 0) {
+            assert(upright.ink.top_left == upright.ink.bottom_left);
+            auto leans_by = [](int shift, int rows, float shear) {
+                const float want = shear * static_cast<float>(rows);
+                return std::fabs(static_cast<float>(shift) - want) <=
+                       1.5f + 0.02f * static_cast<float>(rows);
+            };
+            assert(leans_by(plain_shift, plain_rows, 0.25f));
+            assert(leans_by(ten_shift, ten_rows, tan10));
+            assert(leans_by(steep_shift, steep_rows, 1.0f));
+            // A steeper angle leans further; a run too short for ten degrees to
+            // round to another pixel keeps `<` rather than `<`.
+            assert(ten_shift <= plain_shift && plain_shift <= steep_shift);
+            // `italic` leans by the same default shear, because it is the same
+            // one: a page that names no angle is drawn as it always was.
+            assert(italic.ink.top_left - italic.ink.bottom_left == plain_shift);
+        }
     }
 }

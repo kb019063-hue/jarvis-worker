@@ -75,6 +75,16 @@ Measured on the bitmap rather than trusted from the style — a 100px `sans-seri
 | `oblique 10deg` | 73 | 11 → 24 | 13/73 ≈ 0.18 = tan(10°) |
 | `oblique 45deg` | 73 | 11 → 83 | 72/73 ≈ 0.99 = tan(45°) |
 
+The suite's first version asked the bitmap for a *fraction* of the height
+(0.24–0.26) and the Ubuntu runner failed it: the ratio is right, but each row is
+rounded to a whole pixel, and on a run of a few dozen rows that is a couple of
+percent either way — a different face rounds differently. The check asks two
+separate questions now: the skew the `DrawText` command carries (exact, the same
+on every host, and the one that fails if the painter reads the keyword and not
+the angle), and whether the ink follows it (`skew * rows`, within a pixel and a
+bit), the second only of a run that leans at all, since a host with no face
+draws its missing-glyph box through a path with nothing to shear.
+
 `--dump-paint` is not an oracle here: it prints the same six `DrawText` lines for
 every `font-style` and carries no skew at all, so a paint that silently stopped
 leaning would look correct. The pages are `/tmp/ob/slant.html` and

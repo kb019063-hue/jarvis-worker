@@ -68,7 +68,11 @@ TEST(a_box_answers_the_area_it_would_scroll) {
             "<div id=neg class=box style='overflow:hidden'><div style='margin-left:-30px;height:10px;width:10px'></div></div>",
             "<div id=nest class=box style='overflow:hidden'>",
             "<div style='width:40px;height:20px;overflow:hidden'><div style='width:300px;height:300px'></div></div></div>",
-            "<div id=deep class=box style='overflow:hidden'><div><div><div style='height:80px;width:20px'></div></div></div></div>"
+            "<div id=deep class=box style='overflow:hidden'><div><div><div style='height:80px;width:20px'></div></div></div></div>",
+            "<div id=relwrap class=box style='position:relative'>",
+            "<div id=statwrapper class=box><div style='position:absolute;left:200px;top:150px;width:40px;height:30px'></div></div></div>",
+            "<div id=stathid class=box style='overflow:hidden'><div style='position:absolute;left:200px;top:150px;width:40px;height:30px'></div></div>",
+            "<div id=oxpad class=box style='overflow-x:hidden;padding-right:30px'><div style='width:130px;height:20px'></div></div>"
         ].join('');
 
         var failures = [];
@@ -104,6 +108,14 @@ TEST(a_box_answers_the_area_it_would_scroll) {
             check('neg', 100, 50, 100, 50, 'the top-left extent is not reachable');
             check('nest', 100, 50, 100, 50, 'a clipping descendant stops the walk');
             check('deep', 100, 80, 100, 50, 'a plain one passes its extent up');
+            // An out-of-flow box belongs to its containing block, so the static
+            // wrapper inside a positioned one takes nothing from it, and the
+            // fixed box belongs to the viewport.
+            check('statwrapper', 100, 50, 100, 50, 'an absolute box belongs to its positioned ancestor');
+            check('stathid', 100, 50, 100, 50, 'clipping changes nothing about that');
+            // Overflow is measured against the content box: a 130px child in a
+            // `width:100px` box with `padding-right:30px` overflows.
+            check('oxpad', 160, 50, 130, 50, 'the content box is what overflows, the padding box the floor');
             // The offsets are still not a number the engine scrolls by.
             var d = document.getElementById('h');
             d.scrollTop = 1000;
@@ -113,7 +125,7 @@ TEST(a_box_answers_the_area_it_would_scroll) {
         } catch (err) {
             failures.push('threw: ' + err);
         }
-        if (checks !== 22) failures.push('only ' + checks + ' of 18 checks ran');
+        if (checks !== 25) failures.push('only ' + checks + ' of 18 checks ran');
         window.__failures = failures.join('; ');
     )JS");
     auto failures = page.js.eval("window.__failures").to_string();

@@ -242,18 +242,50 @@ static Rect content_overflow(const Element& element) {
     const Rect pad = element.padding_box();
     float width = 0.0f;
     float height = 0.0f;
-    std::vector<std::shared_ptr<Node>> pending(element.children().begin(), element.children().end());
+    struct Frame {
+        std::shared_ptr<Node> node;
+        bool positioned_ancestor;   // an ancestor inside this measurement is the containing block
+    };
+    // An out-of-flow box belongs to its containing block — the nearest
+    // positioned ancestor — so only a *positioned* element owns one: a static
+    // box answers its in-flow content and its floats, and the absolutely
+    // positioned boxes written inside it are the business of whoever is
+    // positioned above (Chromium 158 answers `100x60` for a static `100x60`
+    // wrapper holding an absolutely positioned box at `left:200px`, measured
+    // 21 December 2026).
+    const bool owns_out_of_flow = element.layout_position() != 0;
+    std::vector<Frame> pending;
+    for (const auto& child : element.children()) pending.push_back({child, !owns_out_of_flow});
     while (!pending.empty()) {
-        std::shared_ptr<Node> node = std::move(pending.back());
+        Frame frame = std::move(pending.back());
         pending.pop_back();
-        if (!node || !node->is_element()) continue;
-        const auto descendant = std::static_pointer_cast<Element>(node);
+        if (!frame.node || !frame.node->is_element()) continue;
+        const auto descendant = std::static_pointer_cast<Element>(frame.node);
         if (!descendant->has_layout_box()) continue;
+        // `Position`: 0 static, 1 relative, 2 absolute, 3 fixed.
+        const uint8_t position = descendant->layout_position();
+        // An out-of-flow box belongs to its containing block: the nearest
+        // positioned ancestor. Inside a static wrapper that ancestor is this
+        // element, so the box counts; one level further in, it is the wrapper
+        // and the box is not this box's content (CSS Overflow 3 §2.2). A
+        // `position: fixed` box belongs to the viewport and never counts.
+        if (position == 3) continue;
+        const bool out_of_flow = position == 2;
+        if (out_of_flow && frame.positioned_ancestor) continue;
         const Rect box = descendant->bounding_box();
         width = std::max(width, box.right() - pad.x);
         height = std::max(height, box.bottom() - pad.y);
         if (descendant->layout_clips()) continue;
-        for (const auto& child : descendant->children()) pending.push_back(child);
+        // A form control's inner boxes are its own: the browser answers the
+        // control's box, not what its value or its arrow area reach
+        // (`<input style="width:100px">` is 100, not 112 — measured 21 December
+        // 2026, and the engine's own inner box is 12px wider than the control).
+        const std::string& tag = descendant->tag_name();
+        if (tag == "input" || tag == "select") continue;
+        const bool positioned_here = position != 0;
+        for (const auto& child : descendant->children()) {
+            pending.push_back({child, frame.positioned_ancestor || positioned_here});
+        }
     }
     return Rect(pad.x, pad.y, width, height);
 }
@@ -608,20 +640,28 @@ void setup_element(Iface& I) {
     //   `overflow: hidden` answers `210x60` (the same pair for `padding-bottom`
     //   is `100x100` and `100x105`).
     //   Only the bottom-right extent counts, rounded to nearest.
-    auto scrolling_area = [](const Element& el, float pad, float content, float trailing) {
+    // The floor is the padding box, but whether the content *overflows* is
+    // measured against the content box: a 130px child in a `width:100px` box
+    // with `padding-right:30px` overflows even though the padding box is 130
+    // wide, and a scroll container answers 160 for it.
+    auto scrolling_area = [](const Element& el, float pad, float content, float padding_sum,
+                             float trailing_edge) {
         const bool scrolls = el.layout_clips();
-        if (content > pad) return std::lround(content + (scrolls ? trailing : 0.0f));
+        const float content_box = std::max(0.0f, pad - padding_sum);
+        if (content > content_box) return std::lround(content + (scrolls ? trailing_edge : 0.0f));
         return std::lround(pad);
     };
     E.getter("scrollWidth", [ensure_element_layout, scrolling_area](Realm& r, Element& el) {
         if (!ensure_element_layout(r, el)) return num(0);
+        const EdgeSizes padding = el.layout_padding();
         return num(scrolling_area(el, el.padding_box().width, content_overflow(el).width,
-                                  el.layout_padding().right));
+                                  padding.left + padding.right, padding.right));
     });
     E.getter("scrollHeight", [ensure_element_layout, scrolling_area](Realm& r, Element& el) {
         if (!ensure_element_layout(r, el)) return num(0);
+        const EdgeSizes padding = el.layout_padding();
         return num(scrolling_area(el, el.padding_box().height, content_overflow(el).height,
-                                  el.layout_padding().bottom));
+                                  padding.top + padding.bottom, padding.bottom));
     });
     // Nothing scrolls: the offsets stay zero whatever is assigned.
     E.accessor("scrollTop", [](Realm&, Element&) { return num(0); }, [](Realm&, Element&, const JsValue&) {});

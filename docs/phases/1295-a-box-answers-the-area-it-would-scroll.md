@@ -53,6 +53,21 @@ Four rules fall out of those numbers, and the suite pins each one:
   cannot be scrolled to, so a negatively margined child adds nothing.
 - **Rounded to nearest, not up.** `109.4` is `109`; `109.6` is `110`.
 
+Two more rules came from the landing watch's second trial (21 December 2026),
+which the first version of this phase got wrong:
+
+- **An out-of-flow box belongs to its containing block.** Only a *positioned*
+  element owns the absolutely positioned boxes inside it: a static `100x60`
+  wrapper holding a box at `left:200px` answers `100x60`, not `240x180`, and a
+  `position: fixed` box never counts at all. The walk carries, per frame,
+  whether a positioned ancestor has already taken the box away from this one.
+- **Overflow is measured against the content box, the answer's floor is the
+  padding box.** A 130px child in a `width:100px` box with `padding-right:30px`
+  overflows, and a scroll container answers `160` for it.
+
+A form control's inner boxes are its own as well: an `<input>`'s value area and
+arrow do not reach into an ancestor's scrollable overflow.
+
 And one rule the box tree could not have answered: a descendant's **border** box
 counts, not its margin box. The layout resolves a block wider than its containing
 block by giving it a negative used margin, so a 200px child in a 100px box has a
@@ -87,6 +102,14 @@ that agrees with the browser (finding 1295).
 - `python3 tools/ci/check_docs.py`, `python3 tools/ci/check_rows.py` — green.
 
 ## Still open
+
+Two layout differences that the numbers now expose, and that are **not** this
+phase's: a flex item with `margin-left:-20px; width:140px; flex:none` in a 100px
+container is 120 wide at `x=-20` in this engine and 140 wide at `x=-20` in
+Chromium `158`, so a 100px flex container answers `100` here and `120` there;
+and `<input style="width:100px">` is 100 wide here and 108 there (Chromium's
+`width` on a control is the content box). Both are the layout's boxes, not the
+measurement, and they need rows of their own.
 
 The other half of the roadmap row: **scrolling**. `scrollTop` and `scrollLeft`
 still answer `0` whatever is assigned, and the offsets move nothing that is

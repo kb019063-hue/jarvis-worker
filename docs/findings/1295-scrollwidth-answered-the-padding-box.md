@@ -58,9 +58,13 @@ so that no font enters the numbers:
 | child at `margin-left:-30px` | `100x50` |
 | long unbroken word in a 100px box | `288x50` |
 
-Four rules are in those rows: the box answers its content at any `overflow`
-value; the padding box is the floor; only a box with a scrolling area adds its
-trailing padding, so `overflow:visible` answers the content alone; only the
+Six rules are in those rows: the box answers its content at any `overflow`
+value; the padding box is the floor, and whether the content overflows is
+measured against the *content* box; only a box with a scrolling area adds its
+trailing padding, so `overflow:visible` answers the content alone; an
+out-of-flow box counts only for its containing block, so a static wrapper takes
+nothing from the absolutely positioned boxes inside it and a `position: fixed`
+box counts nowhere; a form control's inner boxes are its own; only the
 bottom-right extent counts, rounded to nearest. The last row is the residue: the
 engine's text box is as wide as the line it was set in, not as its glyphs, so
 text does not contribute an extent yet.

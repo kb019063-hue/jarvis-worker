@@ -3225,6 +3225,13 @@ namespace {
 /// disagreed the moment a primitive string was refused, which is how a third
 /// one came to be written here instead of a fourth.
 std::string delete_refusal_message(const JsValue& base, const std::string& key) {
+    // A proxy's refusal is its deleteProperty trap's, worded the way V8 words
+    // it; a delete the target refused on its own keeps the ordinary sentence.
+    if (js_value_is_proxy(base) && js_proxy_has_working_trap(base, "deleteProperty")) {
+        JsValue symbol;
+        return js_proxy_trap_refusal_text(base, "deleteProperty",
+                                          js_symbol_from_key(key, symbol) ? symbol.to_string() : key);
+    }
     return "Cannot delete property '" + key + "' of " + base.describe_for_refusal();
 }
 

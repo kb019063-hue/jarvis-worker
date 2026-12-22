@@ -695,4 +695,137 @@ inline const JsValue& js_arg(const std::vector<JsValue>& args, size_t index) {
     return index < args.size() ? args[index] : undefined_value;
 }
 
+// ---------------------------------------------------------------------------
+// Proxy (ECMA-262 §26.2): a proxy object answers for the internal methods of
+// the target it was given, through the handler's traps. The state lives here
+// because the dispatch helpers below are what every internal-method site
+// calls; the JsExotic subclass that carries it and the algorithms themselves
+// live in BuiltinsProxy.cpp.
+//
+// The one shared_ptr is owned by the proxy cell's exotic, which the collector
+// traces, so the target and the handler stay alive for exactly as long as any
+// proxy value is.
+// ---------------------------------------------------------------------------
+struct ProxyData {
+    JsValue target;
+    JsValue handler;
+    bool revoked{false};
+    /// The cell the exotic that holds this state hangs on: the way the
+    /// callable proxy's entry point — which carries nothing the collector
+    /// would miss — gets back to the proxy value it answers for.
+    JsObject* owner_cell{nullptr};
+};
+
+/// `new Proxy(target, handler)` and the one `Proxy.revocable` shares. Each
+/// returns a fresh value (a plain object's cell, or a function value over a
+/// callable target) whose cell carries the ProxyExotic. A callable target
+/// makes a callable proxy: `typeof` says "function" and a call runs the apply
+/// trap through the value's own entry point, the way a bound function answers
+/// for its target's.
+JsValue js_make_proxy(const JsValue& target, const JsValue& handler);
+
+/// True when `value` is a proxy of either kind. The cell is made with the
+/// proxy, so the answer never depends on whether a property was touched.
+bool js_value_is_proxy(const JsValue& value);
+
+/// The state behind `value`, or null. This is the one way the internal-method
+/// sites reach a proxy's data.
+const std::shared_ptr<ProxyData>& js_proxy_data_of(const JsValue& value);
+
+/// The same, for a cell in hand (the chain walks that ask an exotic hook
+/// mid-walk have the cell, not the value).
+const std::shared_ptr<ProxyData>& js_cell_proxy_data(JsObject* cell);
+bool js_cell_is_proxy(JsObject* cell);
+/// The proxy value a proxy cell is the object of (the function, for a
+/// callable proxy's cell).
+JsValue js_proxy_value_of_cell(JsObject* cell);
+
+/// Array.isArray's proxy rule: the answer is the target's, and a target that
+/// is itself a proxy is asked again (BuiltinsProxy.cpp).
+bool js_is_proxy_target_array(const std::shared_ptr<ProxyData>& state);
+
+/// [[Get]] (§13.3.5) with the receiver the read carries: the proxy for a
+/// direct read, the reading object when the proxy is up a chain. The cell
+/// forms are what the chain walks call; the value form is Reflect.get's.
+JsValue js_proxy_get_with_receiver(const JsValue& proxy, const std::string& key,
+                                   const JsValue& receiver);
+JsValue js_proxy_get_through_cell(JsObject* cell, const std::string& key, const JsValue& receiver);
+
+/// [[Set]] (§13.3.8), the same two ways in. False is the trap's refusal (the
+/// strict-refusal sentences word it); an invariant against the target throws
+/// from inside.
+bool js_proxy_set(const JsValue& proxy, const std::string& key, const JsValue& value,
+                  const JsValue& receiver);
+bool js_proxy_set_through_cell(JsObject* cell, const std::string& key, const JsValue& value,
+                               const JsValue& receiver);
+
+/// [[HasProperty]] (§13.4.9) and [[Delete]] (§13.3.6).
+bool js_proxy_has(const JsValue& proxy, const std::string& key);
+bool js_proxy_delete(const JsValue& proxy, const std::string& key);
+
+/// [[Construct]] for a callable proxy: the construct trap, or the target's
+/// construction when there is none. `js_construct` dispatches here before its
+/// ordinary instance bookkeeping, because a construct trap answers for the
+/// whole construction and nothing may be made or read ahead of it.
+JsValue js_proxy_construct(const JsValue& proxy, const std::vector<JsValue>& args,
+                           const JsValue* new_target);
+
+/// [[GetPrototypeOf]] (§13.3.11) as an object, or null for the language's
+/// null. The one JsValue::prototype_object() consults before it reads the
+/// cell's link, so Object.getPrototypeOf, Reflect.getPrototypeOf and the
+/// instanceof walk all ask the trap.
+JsObject* js_proxy_prototype_object(const JsValue& proxy);
+
+/// [[SetPrototypeOf]] (§13.3.13). False is the trap's refusal (the caller
+/// words it); an invariant against a non-extensible target throws from inside.
+bool js_proxy_set_prototype(const JsValue& proxy, JsObject* proto);
+
+/// [[IsExtensible]] (§13.3.14). An invariant against the target throws from
+/// inside.
+bool js_proxy_is_extensible(const JsValue& proxy);
+
+/// [[PreventExtensions]] (§13.3.15). False is the trap's refusal; the
+/// target's bit is set when it succeeds.
+bool js_proxy_prevent_extensions(const JsValue& proxy);
+
+/// [[OwnPropertyKeys]] (§13.3.10), in the order the trap (or the target)
+/// gives, as the engine spells the keys (a symbol key arrives as its `@@sym:`
+/// key). The trap's key values are converted; the target's own list is asked
+/// directly.
+std::vector<std::string> js_proxy_own_keys(const JsValue& proxy);
+
+/// [[GetOwnProperty]] (§13.3.12): the descriptor object, or undefined.
+JsValue js_proxy_get_own_property_descriptor(const JsValue& proxy, const std::string& key);
+
+/// [[DefineOwnProperty]] (§13.3.7) from the descriptor object the definition
+/// paths carry. `should_throw` is the Object.defineProperty (throw) against
+/// the Reflect.defineProperty (report) split; an invariant throws either way.
+bool js_proxy_define_descriptor(JsValue proxy, const std::string& key,
+                                const JsValue& descriptor, bool should_throw);
+
+/// Whether the trap named by `trap_name` ("get", "set", …) is a function the
+/// handler answers with. The strict-refusal sentences tell a trap's refusal
+/// from the target's own, and this is the question that distinguishes them.
+bool js_proxy_has_working_trap(const JsValue& proxy, const char* trap_name);
+
+/// The sentence for a refused strict write or delete: `'set' on proxy: trap
+/// returned falsish for property 'x'` — the wording a trap's refusal gets,
+/// where a refusal the target made on its own keeps the ordinary sentence.
+std::string js_proxy_trap_refusal_text(const JsValue& proxy, const char* trap_name,
+                                       const std::string& shown_key);
+
+/// The target-asking accounts the trap algorithms use (defined in
+/// BuiltinsObject.cpp): the file-local descriptor answer and key list, under
+/// external names because the anonymous namespace keeps the originals in, and
+/// the definition path the forward hands a descriptor whole to.
+JsValue js_target_descriptor(const JsValue& object, const std::string& key);
+std::vector<std::string> js_own_keys_for_forward(const JsValue& object, bool enumerable_only);
+
+/// Ordinary [[Set]] with a receiver (BuiltinsObject.cpp): the receiver-aware
+/// steps the Proxy set forward asks of its target.
+bool js_ordinary_set_with_receiver(const JsValue& target, const std::string& key,
+                                   const JsValue& value, const JsValue& receiver);
+bool define_from_descriptor(JsValue object, const std::string& key, const JsValue& descriptor,
+                            bool should_throw);
+
 } // namespace litebird

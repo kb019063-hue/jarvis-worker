@@ -408,6 +408,16 @@ bool function_has_implicit_property(const JsValue& fn, const std::string& name) 
     return name == "prototype" && fd->node && fd->is_constructor;
 }
 
+// True when `name` is the index of a character of the string that a String
+// object wraps. Those properties exist without being stored, and are read-only.
+static bool is_wrapped_string_index(const JsObject* cell, const std::string& name) {
+    if (cell->klass != ObjectClass::String || name.empty() || name[0] < '0' || name[0] > '9') return false;
+    const auto* wrapped = static_cast<const JsValue*>(cell->internal.get());
+    size_t index = 0;
+    return wrapped && wrapped->type == JsType::String && parse_array_index(name, index) &&
+           index < wrapped->string_val.length();
+}
+
 /// Looks `name` up on `start` and then along its prototype chain. A chain
 /// can run through a function (`class B extends A` puts A's cell behind B's),
 /// and there the properties a function does not store are asked for too.
@@ -415,6 +425,13 @@ bool lookup_chain(JsObject* start, const std::string& name, const JsValue& recei
     int guard = 0;
     for (JsObject* obj = start; obj && guard < kMaxPrototypeChain; obj = obj->prototype, ++guard) {
         if (obj->exotic) {
+            // A proxy in the chain answers [[Get]] with the receiver the walk
+            // carries: the get trap sees the reading object, not the proxy
+            // (§13.3.5's receiver is whoever asked).
+            if (js_cell_is_proxy(obj)) {
+                out = js_proxy_get_through_cell(obj, name, receiver);
+                return true;
+            }
             if (obj->exotic->get(obj, name, out)) return true;
             if (obj->exotic->blocks_prototype(obj, name)) return false;
         }
@@ -460,6 +477,14 @@ bool lookup_chain(JsObject* start, const std::string& name, const JsValue& recei
         }
         if (const JsValue* function = obj->function_value()) {
             if (function_implicit_property(*function, obj, name, out)) return true;
+        }
+        // A String object exposes the characters of the string it wraps
+        // without storing them (see `is_wrapped_string_index`): a walk that
+        // arrives at one from above — a proxy's forward, `Object.create(str)`
+        // — still has to find them, as the walk in `get_property` does.
+        if (is_wrapped_string_index(obj, name)) {
+            out = static_cast<const JsValue*>(obj->internal.get())->get_property(name);
+            return true;
         }
     }
     return false;
@@ -1176,6 +1201,11 @@ double JsValue::to_number() const {
 }
 
 JsObject* JsValue::prototype_object() const {
+    // A proxy's [[GetPrototypeOf]] is its getPrototypeOf trap (or its
+    // target's): the cell's own link is null, because §10.5.14 ProxyCreate
+    // leaves it that way and everything the proxy inherits comes through the
+    // traps or the forwards.
+    if (js_cell_is_proxy(property_cell())) return js_proxy_prototype_object(*this);
     if (JsObject* cell = property_cell()) return cell->prototype;
     if (is_function()) return JsIntrinsics::get().function_proto;
     return nullptr;
@@ -1189,6 +1219,9 @@ JsValue js_get_from_chain(JsObject* start, const std::string& name, const JsValu
 
 bool js_set_prototype(JsObject* cell, JsObject* proto) {
     if (!cell) return true;
+    // A proxy's [[SetPrototypeOf]] is its setPrototypeOf trap (or its
+    // target's); the bits below are the ordinary object's to read.
+    if (js_cell_is_proxy(cell)) return js_proxy_set_prototype(js_proxy_value_of_cell(cell), proto);
     if (cell->prototype == proto) return true;       // nothing changes, so nothing can refuse it
     // 9.4.7.1 immutable prototype exotic: Object.prototype's [[SetPrototypeOf]] only
     // succeeds when V == current (null). Otherwise false even though extensible.
@@ -1199,16 +1232,6 @@ bool js_set_prototype(JsObject* cell, JsObject* proto) {
     }
     cell->prototype = proto;
     return true;
-}
-
-// True when `name` is the index of a character of the string that a String
-// object wraps. Those properties exist without being stored, and are read-only.
-static bool is_wrapped_string_index(const JsObject* cell, const std::string& name) {
-    if (cell->klass != ObjectClass::String || name.empty() || name[0] < '0' || name[0] > '9') return false;
-    const auto* wrapped = static_cast<const JsValue*>(cell->internal.get());
-    size_t index = 0;
-    return wrapped && wrapped->type == JsType::String && parse_array_index(name, index) &&
-           index < wrapped->string_val.length();
 }
 
 bool js_set_with_receiver(JsObject* start, const std::string& name, const JsValue& value, const JsValue& receiver) {
@@ -1223,6 +1246,12 @@ bool js_set_with_receiver(JsObject* start, const std::string& name, const JsValu
                     case JsExotic::SetResult::NotHandled: break;
                 }
             } else {
+                // A proxy in the chain runs its set trap with the receiver the
+                // walk carries (the receiver is who OrdinarySetWithOwnDescriptor
+                // hands on), and its answer is the walk's answer.
+                if (js_cell_is_proxy(obj)) {
+                    return js_proxy_set_through_cell(obj, name, value, receiver);
+                }
                 if (!obj->exotic->has(obj, name)) return true;
                 bool enumerable = true, writable = true;
                 if (obj->exotic->computed_property(obj, name, enumerable, writable) && !writable) {
@@ -1279,7 +1308,10 @@ bool js_set_with_receiver(JsObject* start, const std::string& name, const JsValu
     if (cell->exotic) {
         bool exotic_result = false;
         if (cell->exotic->define_own_property(
-                cell, name, false, false, false, false, false, false, false,
+                cell, name, false,
+                true, true,
+                true, true,
+                true, true,
                 true, value, exotic_result)) {
             return exotic_result;
         }
@@ -1327,6 +1359,13 @@ bool JsValue::has_own_property(const std::string& name) const {
     if (type == JsType::String) {
         if (name == "length") return true;
         return parse_array_index(name, index) && index < string_val.length();
+    }
+    // A proxy owns what its getOwnPropertyDescriptor trap reports (or what its
+    // target owns, on a forward): the cell below is one it keeps nothing in,
+    // so the ordinary table answers would all be no. The trap's invariants
+    // throw from here, as §19.2.3.2 step 4 asks them to.
+    if (js_value_is_proxy(*this)) {
+        return !js_proxy_get_own_property_descriptor(*this, name).is_undefined();
     }
     if (JsObject* cell = property_cell()) {
         if (cell->exotic && cell->exotic->has(cell, name)) return true;
@@ -1387,6 +1426,11 @@ bool JsValue::has_own_property(const std::string& name) const {
 }
 
 bool JsValue::has_property(const std::string& name) const {
+    // §13.3.10 [[HasProperty]]: the has trap (or the target's walk). The
+    // gopd question below answers "is it an *own* property" and must not
+    // stand in for this one — a handler that only has a `has` trap would be
+    // asked the wrong question.
+    if (js_value_is_proxy(*this)) return js_proxy_has(*this, name);
     if (has_own_property(name)) return true;
     if (object_val && object_val->exotic && object_val->exotic->blocks_prototype(object_val, name)) {
         return false;
@@ -2076,6 +2120,12 @@ bool set_through_prototype(const JsValue& receiver, const std::string& name, con
     for (JsObject* proto = cell->prototype; proto && guard < kMaxPrototypeChain;
          proto = proto->prototype, ++guard) {
         if (proto->exotic && proto->exotic->blocks_prototype(proto, name)) {
+            // A proxy in the chain runs its set trap with the receiver the
+            // assignment carries, and its answer is the walk's answer.
+            if (js_cell_is_proxy(proto)) {
+                handled = true;
+                return js_proxy_set_through_cell(proto, name, val, receiver);
+            }
             if (!proto->exotic->has(proto, name)) {
                 handled = true;
                 return true;
@@ -2539,6 +2589,27 @@ std::string JsValue::set_refusal_text(const std::string& name, const std::string
             shown = "Symbol()";
         }
     }
+    // A proxy's refusal is its set trap's, worded with the property as the
+    // language spells it. The chain below cannot show it (the proxy holds no
+    // properties of its own), and V8 words a trap's refusal apart from one the
+    // target made on its own — the forward keeps the ordinary sentence.
+    if (js_value_is_proxy(*this)) {
+        if (js_proxy_has_working_trap(*this, "set")) {
+            return js_proxy_trap_refusal_text(*this, "set", shown);
+        }
+        // A forward: the target's own chain answers for the sentence, with the
+        // one proxy-shaped variant for a place nothing can add (both measured
+        // against Node v22.22.3), and the proxy is the object the sentence
+        // names.
+        const SetRefusal refusal = refusal_of(js_proxy_data_of(*this)->target, property_key);
+        if (refusal.why == SetFailure::NotExtensible) {
+            return "Cannot define property " + shown + ", object is not extensible";
+        }
+        const JsValue& named = refusal.named.type == JsType::Undefined && refusal.named.object_val == nullptr
+                                   ? *this
+                                   : refusal.named;
+        return set_failure_message(named, shown, refusal.why);
+    }
     SetRefusal refusal = refusal_of(*this, property_key);
 
     // A host object's refusal is the one the chain cannot show: its set hook
@@ -2554,6 +2625,10 @@ std::string JsValue::set_refusal_text(const std::string& name, const std::string
 }
 
 std::string JsValue::describe_for_refusal() const {
+    // A proxy is a JSProxy to V8, and its NoSideEffectsToString rule names one
+    // "#<Object>" whatever the target is — the engine's tag-based name below
+    // would read the target's class instead.
+    if (js_value_is_proxy(*this)) return "#<Object>";
     return set_refusal_object_name(*this);
 }
 
@@ -2693,8 +2768,11 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
             if (!val.is_object_like() && val.type != JsType::Null) return false;
             JsObject* target = val.type == JsType::Null ? nullptr : val.as_prototype();
             if (!js_set_prototype(obj, target)) {
-                js_throw_error(JsErrorKind::TypeError,
-                               obj->extensible ? "Cyclic __proto__ value" : "Object is not extensible");
+                // A proxy's refusal is its setPrototypeOf trap's, and V8 words
+                // it without a property name here (the dunder setter's path).
+                js_throw_type_error(js_cell_is_proxy(obj)
+                    ? std::string("'setPrototypeOf' on proxy: trap returned falsish")
+                    : (obj->extensible ? "Cyclic __proto__ value" : "Object is not extensible"));
             }
             return true;
         }
@@ -2988,6 +3066,11 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
         int guard = 0;
         for (JsObject* proto = obj->prototype; proto && guard < kMaxPrototypeChain; proto = proto->prototype, ++guard) {
             if (proto->exotic && proto->exotic->blocks_prototype(proto, name)) {
+                // A proxy in the chain runs its set trap with the receiver the
+                // assignment carries, and its answer is the walk's answer.
+                if (js_cell_is_proxy(proto)) {
+                    return js_proxy_set_through_cell(proto, name, val, *this);
+                }
                 if (!proto->exotic->has(proto, name)) return true;
                 bool enumerable = true, writable = true;
                 if (proto->exotic->computed_property(proto, name, enumerable, writable) && !writable) {

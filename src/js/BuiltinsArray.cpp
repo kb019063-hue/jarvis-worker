@@ -1304,6 +1304,13 @@ void install_array_builtins(JsIntrinsics& realm) {
 
     js_define_method(array_ctor, "isArray", 1, [](Args args) {
         const JsValue& value = js_arg(args, 0);
+        // §25.2.2.1 step 2.c: a proxy's answer is its *target's* — the proxy
+        // cell is one no array bit is stored on — and a target that is itself
+        // a proxy is asked again, however deep the wrapping goes.
+        if (js_value_is_proxy(value)) {
+            const std::shared_ptr<ProxyData>& state = js_proxy_data_of(value);
+            return JsValue::make_boolean(js_is_proxy_target_array(state));
+        }
         return JsValue::make_boolean(value.is_array() && value.object_val->klass != ObjectClass::Arguments);
     });
     // Array.of ( ...items ) (§23.1.2.3): the *constructor* the method was

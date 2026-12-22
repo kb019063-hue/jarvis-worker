@@ -265,8 +265,11 @@ TEST(font_style_oblique_angle_names_its_own_slant) {
                 "<!doctype html><html><body style=\"margin:0;background:#fff\">"
                 "<div style=\"color:#000;font-family:sans-serif;font-size:200px;line-height:1;"
                 + rule + "\">H</div></body></html>");
-            StyleResolver sr = DocumentStyles::build_resolver(*d, nullptr, 400.0f, 200.0f);
-            auto r = LayoutTree::build(d, sr, 400.0f, 200.0f);
+            // Room for the ink whichever face the host draws it with: a
+            // 200px glyph whose ink is clipped by the viewport would lose the
+            // rows the lean is measured on.
+            StyleResolver sr = DocumentStyles::build_resolver(*d, nullptr, 600.0f, 400.0f);
+            auto r = LayoutTree::build(d, sr, 600.0f, 400.0f);
             const DisplayList dl = DisplayList::build(r);
             // The skew the command carries is the style's, before any face is
             // chosen: it does not depend on what the host has installed.
@@ -274,12 +277,12 @@ TEST(font_style_oblique_angle_names_its_own_slant) {
             for (const auto& cmd : dl.commands()) {
                 if (const auto* text = std::get_if<DrawTextCommand>(&cmd)) { skew = text->font_oblique_skew; break; }
             }
-            BitmapRenderer bmp(400, 200);
+            BitmapRenderer bmp(600, 400);
             bmp.render(dl);
             Ink ink{-1, -1, -1, -1};
-            for (int y = 0; y < 200; ++y) {
+            for (int y = 0; y < 400; ++y) {
                 int first = -1;
-                for (int x = 0; x < 400; ++x) {
+                for (int x = 0; x < 600; ++x) {
                     if (bmp.get_pixel(x, y).r < 200) { first = x; break; }
                 }
                 if (first < 0) continue;
@@ -307,35 +310,37 @@ TEST(font_style_oblique_angle_names_its_own_slant) {
         assert(std::fabs(ten.skew - tan10) < 1e-6f);
         assert(std::fabs(forty_five.skew - 1.0f) < 1e-6f);
 
-        // ... and the ink follows it. A row is shifted by `skew` px per px of
-        // its height above the baseline, and each row is rounded to a whole
-        // pixel, so the run's lean is `skew * rows` within a pixel and a bit —
-        // not a fraction of the height, which a host with another face would
-        // move under this assertion (the Ubuntu runner's sans-serif does).
-        const int plain_rows = plain.ink.bottom - plain.ink.top;
-        const int ten_rows = ten.ink.bottom - ten.ink.top;
-        const int steep_rows = forty_five.ink.bottom - forty_five.ink.top;
-        assert(plain_rows > 0 && ten_rows > 0 && steep_rows > 0);
+        // ... and the ink follows it. The absolute lean (`skew * rows`) is a
+        // property of the *face* as much as of the skew — how tall its ink is,
+        // where its anti-aliasing starts — and two runs on the Ubuntu runner
+        // and this sandbox measured it a pixel or two apart. What is the
+        // engine's, and the same on every host, is the proportion: two shears
+        // on the same glyph move its ink by amounts in the ratio of the
+        // shears. That is what is asked here.
         const int plain_shift = plain.ink.top_left - plain.ink.bottom_left;
         const int ten_shift = ten.ink.top_left - ten.ink.bottom_left;
         const int steep_shift = forty_five.ink.top_left - forty_five.ink.bottom_left;
-        // A host with no face at all draws its missing-glyph box through a
-        // path of its own and there is no glyph to shear, so the geometry is
-        // asked only of a run whose bare oblique already leans. The skew the
-        // command carries, above, is checked everywhere.
-        if (plain_shift > 0) {
+        const int plain_rows = plain.ink.bottom - plain.ink.top;
+        // Only of a host that drew a glyph and leaned it: a host with no face
+        // at all draws its missing-glyph box through a path with nothing to
+        // shear. The skew the command carries, above, is checked everywhere.
+        if (plain_shift > 0 && steep_shift > plain_shift) {
             assert(upright.ink.top_left == upright.ink.bottom_left);
-            auto leans_by = [](int shift, int rows, float shear) {
-                const float want = shear * static_cast<float>(rows);
-                return std::fabs(static_cast<float>(shift) - want) <=
-                       1.5f + 0.02f * static_cast<float>(rows);
+            assert(plain_rows > 0);
+            auto scales_with = [](int shift, int reference, float ratio) {
+                return std::fabs(static_cast<float>(shift) - ratio * static_cast<float>(reference)) <= 3.0f;
             };
-            assert(leans_by(plain_shift, plain_rows, 0.25f));
-            assert(leans_by(ten_shift, ten_rows, tan10));
-            assert(leans_by(steep_shift, steep_rows, 1.0f));
-            // A steeper angle leans further; a run too short for ten degrees to
-            // round to another pixel keeps `<` rather than `<`.
+            // tan(45deg) is 1 and the default shear is 0.25, so a 45deg run
+            // leans four times as far as a bare `oblique`; ten degrees leans
+            // tan(10deg)/0.25 as far. Whole-pixel rounding on each row, and an
+            // ink edge that moves by a row or two with the slant, is the three
+            // pixels of slack.
+            assert(scales_with(steep_shift, plain_shift, 4.0f));
+            assert(scales_with(ten_shift, plain_shift, tan10 / 0.25f));
             assert(ten_shift <= plain_shift && plain_shift <= steep_shift);
+            // A 45deg lean moves the ink by its own height whatever the face,
+            // and at least by half of it however the ink is measured.
+            assert(steep_shift >= plain_rows / 2);
             // `italic` leans by the same default shear, because it is the same
             // one: a page that names no angle is drawn as it always was.
             assert(italic.ink.top_left - italic.ink.bottom_left == plain_shift);

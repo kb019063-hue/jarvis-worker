@@ -106,12 +106,17 @@ Chromium does too.
 - `make asan-suite SUITE=tests/suites/1329-font-style-oblique-angle.cpp` —
   one suite passed, clean under ASan+UBSan. (The sandbox needs `-j1` here:
   `-j2` was OOM-killed compiling `src/js/DomHtmlBindings.cpp`.)
-- The suite's painted-lean block first asked the bitmap for a fixed fraction of
-  the run's height (0.24–0.26) and the Ubuntu runner failed it — a whole-pixel
-  rounding on a few dozen rows is a couple of percent either way on another
-  face. It now asks what skew the `DrawText` command carries (exact, and the
-  same on every host) and then whether the ink follows it (`skew * rows`),
-  which is the question the fault was about.
+- The suite's painted-lean block took three tries against the runner, and the
+  three are worth recording because the last one is the check that should have
+  been written first. It began by asking the bitmap for a fixed fraction of the
+  run's height (0.24–0.26) and the Ubuntu runner failed it; then for
+  `skew * rows` within a pixel and a bit, and the runner failed that too — its
+  face puts that lean a pixel or two from this sandbox's, and an ink edge is
+  where anti-aliasing says it is. What it asks now is the engine's and the
+  same everywhere: what skew the `DrawText` command carries (exact), and then
+  whether two shears on the same glyph move its ink in the ratio of the
+  shears — `45deg` four times a bare `oblique`, `10deg` `tan(10deg)/0.25` of
+  it — which no face and no rasteriser can change.
 - `make diff-computed` — 2,646 graded answers, **0 disagreements**;
   `make diff-style-api` — 4,340, **0**; `make diff-declarations` — 5,930, **0**.
 - The oracle page against Chromium 158.0.0: 71 readings, **0 disagreements**;

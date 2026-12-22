@@ -75,15 +75,19 @@ Measured on the bitmap rather than trusted from the style — a 100px `sans-seri
 | `oblique 10deg` | 73 | 11 → 24 | 13/73 ≈ 0.18 = tan(10°) |
 | `oblique 45deg` | 73 | 11 → 83 | 72/73 ≈ 0.99 = tan(45°) |
 
-The suite's first version asked the bitmap for a *fraction* of the height
-(0.24–0.26) and the Ubuntu runner failed it: the ratio is right, but each row is
-rounded to a whole pixel, and on a run of a few dozen rows that is a couple of
-percent either way — a different face rounds differently. The check asks two
-separate questions now: the skew the `DrawText` command carries (exact, the same
-on every host, and the one that fails if the painter reads the keyword and not
-the angle), and whether the ink follows it (`skew * rows`, within a pixel and a
-bit), the second only of a run that leans at all, since a host with no face
-draws its missing-glyph box through a path with nothing to shear.
+The suite asked the bitmap this question three times, and the runner refused
+the first two: a *fraction* of the run's height (0.24–0.26) is a couple of
+percent either way once every row is rounded to a whole pixel, and `skew * rows`
+within a pixel and a bit is still a property of the face — how tall its ink is
+and where its anti-aliasing starts — which the Ubuntu runner measures a pixel or
+two from this sandbox. The check that holds on both asks the engine's own
+proportions: the skew the `DrawText` command carries (exact, and the failure a
+painter that reads the keyword and not the angle would produce), and then
+whether two shears on the *same glyph* move its ink in the ratio of the shears
+— `45deg` four times a bare `oblique`, `10deg` `tan(10deg)/0.25` of it. No face
+and no rasteriser can change that, and the geometry is asked only of a run that
+leans at all, since a host with no face draws its missing-glyph box through a
+path with nothing to shear.
 
 `--dump-paint` is not an oracle here: it prints the same six `DrawText` lines for
 every `font-style` and carries no skew at all, so a paint that silently stopped

@@ -919,4 +919,4 @@ was when the last watch ended.
 | | | | |
 | ~~**A cross-realm `RegExp` constructor is accepted by the legacy getters**~~ **Closed in Phase 1290: Chromium 158 answers as the engine does** ([phase](docs/phases/1290-the-browser-does-not-brand-the-legacy-accessors.md)) ([task](docs/tasks/1254-a-cross-realm-constructor-is-not-the-regexp-of-this-realm.md)) | | | |
 | | | | |
-| **A box answers the area it would scroll**: `scrollWidth`/`scrollHeight` are the box's scrollable overflow — **Phase 1295** ([phase](docs/phases/1295-a-box-answers-the-area-it-would-scroll.md), [finding](docs/findings/1295-scrollwidth-answered-the-padding-box.md)) | | | |
+| ~~**A box answers the area it would scroll**~~ **Done in Phase 1295 and Phase 1355** — `scrollWidth`/`scrollHeight` measure the scrollable overflow, and `scrollLeft`/`scrollTop` keep an offset clamped to it ([phase](docs/phases/1295-a-box-answers-the-area-it-would-scroll.md), [phase](docs/phases/1355-a-scroll-offset-moves-what-the-box-holds.md), [finding](docs/findings/1355-the-offset-was-a-number-nobody-kept.md)) | | | |

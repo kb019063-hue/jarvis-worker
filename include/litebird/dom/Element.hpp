@@ -206,6 +206,8 @@ public:
             m_rare->layout_padding = EdgeSizes();
             m_rare->has_used_insets = false;
             m_rare->has_used_margins = false;
+            m_rare->layout_clips = false;
+            m_rare->layout_position = 0;
         }
         clear_generated_text();
     }
@@ -245,6 +247,19 @@ public:
     }
     EdgeSizes layout_padding() const {
         return m_rare ? m_rare->layout_padding : EdgeSizes();
+    }
+    /// Whether the layout gave this element's box a `overflow` other than
+    /// `visible` (Phase 1295), which `scrollWidth`/`scrollHeight` read.
+    bool layout_clips() const { return m_rare && m_rare->layout_clips; }
+    /// `Position`'s numbering, as the layout gave it (Phase 1295).
+    uint8_t layout_position() const { return m_rare ? m_rare->layout_position : 0; }
+    void set_layout_position(uint8_t position) { rare().layout_position = position; }
+    void set_layout_clips(bool clips) {
+        if (clips) {
+            rare().layout_clips = true;
+        } else if (m_rare) {
+            m_rare->layout_clips = false;
+        }
     }
     Rect padding_box() const {
         const EdgeSizes b = layout_border();
@@ -583,6 +598,24 @@ public:
         /// Layout border widths (stored only when non-zero so Element pays 0 bytes).
         EdgeSizes layout_border;
         EdgeSizes layout_padding;
+        /// Whether this element's box clips its content (`overflow` other
+        /// than `visible`). CSSOM View's `scrollWidth`/`scrollHeight` measure
+        /// a box's scrollable overflow (CSS Overflow 3 §2.2) and stop at a
+        /// descendant that scrolls itself — what overflows it is reachable by
+        /// scrolling it — and that is the box's computed style's fact, not the
+        /// element's. Recorded by the layout pass so the two getters can
+        /// measure at query time, when every box is final (Phase 1295).
+        bool layout_clips{false};
+        /// The `position` the layout gave this element's box, as
+        /// `Position`'s own numbering (0 static, 1 relative, 2 absolute,
+        /// 3 fixed). CSS Overflow 3 §2.2 attributes an out-of-flow box to its
+        /// containing block — the nearest positioned ancestor — so
+        /// `scrollWidth`/`scrollHeight` have to know, walking a box's
+        /// descendants, whether one of them already took the box away from it
+        /// (Phase 1295's second send-back: an absolutely positioned box inside
+        /// a static wrapper inside a relative one counts for the relative one
+        /// and not for the static one).
+        uint8_t layout_position{0};
         /// Weak reference to nested browsing context Document for `<iframe>` layout/paint.
         std::weak_ptr<Document> content_document;
         /// The `<img>` element's decoded animation, when its source is one.

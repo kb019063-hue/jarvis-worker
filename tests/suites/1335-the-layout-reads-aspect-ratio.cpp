@@ -1,23 +1,26 @@
-// Phase 1335: the layout reads `aspect-ratio`. The row "The layout never
-// reads `aspect-ratio`: a box with a definite width takes no height from its
+// Phase 1335: the row's verification. The row "The layout never reads
+// `aspect-ratio`: a box with a definite width takes no height from its
 // ratio" (task 1267's layout half) was written when nothing in the layout
 // named the property: `width: 200px; aspect-ratio: 16/9` took its content's
-// height, where CSS Sizing 4 §5.1 gives it 112.5. The phase gives the cascade
-// the ratio (`ComputedStyle`'s `aspect_ratio_w`/`aspect_ratio_h` and the two
-// flags, parsed from `auto || <ratio>`), and layout takes its size by it: a
-// definite width and an auto height is the ratio high, a definite height and
-// an auto width is as wide as the ratio makes it, a block whose width fills
-// its containing block is that wide over the ratio, the min/max-height
-// clamps still win, the ratio follows `box-sizing` (a border-box 200 wide is
-// 112.5 tall with 10px of padding and a 5px border, not 82.5), a replaced
-// element is sized by the property's ratio where it names one and not `auto`
-// (`aspect-ratio: 4/1` on a 120 by 60 picture is 120 by 30), and `auto 4/1`
-// keeps the picture's own. The page is Chromium 158.0.8127.0's own answers,
-// measured on this suite's exact page beside this file
-// (tools/watch/chrome.sh) and answered by the engine to the tenth of a
-// pixel, the four pictures static in the page (a script-built picture is not
-// decoded at measure time in either browser) and displayed `block` in their
-// wrappers, so that the page's `y`s are the same on both sides without the
+// height, where CSS Sizing 4 §5.1 gives it 112.5. Phase 1279 claimed the
+// same task's layout half in the watch that landed while this claim was
+// being worked, landed first, and struck the row; this phase's own layout
+// came out of the tree, and what the claim had that the landing did not
+// stayed: the measurement, and this suite. It pins the row's page on the
+// tree as it stands — a definite width and an auto height is the ratio
+// high, a definite height and an auto width is as wide as the ratio makes
+// it, a block whose width fills its containing block is that wide over the
+// ratio, the min/max-height clamps still win, the ratio follows
+// `box-sizing` (a border-box 200 wide is 112.5 tall with 10px of padding
+// and a 5px border, not 82.5), a replaced element is sized by the
+// property's ratio where it names one and not `auto` (`aspect-ratio: 4/1`
+// on a 120 by 60 picture is 120 by 30), and `auto 4/1` keeps the picture's
+// own. The page is Chromium 158.0.8127.0's own answers, measured on this
+// suite's exact page beside this file (tools/watch/chrome.sh) and answered
+// by the engine to the tenth of a pixel, the four pictures static in the
+// page (a script-built picture is not decoded at measure time in either
+// browser) and displayed `block` in their wrappers, so that the page's `y`s
+// are the same on both sides without the
 // inline line-box descent under a picture. The tree of divs is built by
 // script, as suite 994 builds its: a `TestPage` that loads a whole page
 // never re-runs its layout for a tree it already laid out empty; appending

@@ -703,8 +703,6 @@ was when the last watch ended.
 | | | | |
 | **The `background` read after a later `background-color` shows only the colour** ([task](docs/tasks/910-a-background-read-after-a-later-colour-shows-only-the-colour.md)) | `src/js/DomStyleBindings.cpp` | [phase 1000](docs/phases/1000-a-computed-background-composes-every-longhand.md), [finding 1000](docs/findings/1000-the-six-answers-a-computed-background-gave-short.md) | |
 | | | | |
-| ~~**`all` resets nothing**~~ **Done in Phase 1338** ([phase](docs/phases/1338-all-resets-through-a-var-as-through-a-keyword.md), [finding](docs/findings/1338-an-all-that-carried-a-var-was-no-declaration.md)) ([task](docs/tasks/806-all-resets-nothing.md)) | | | |
-| | | | |
 | **`all: revert` and `all: unset` leave an earlier `font-size`, `color` or `background-color` of the same rule drawn** ([task](docs/tasks/861-all-revert-and-all-unset-leave-an-earlier-declaration-drawn.md)) | | | |
 | | | | |
 | **`all: revert` drops what the user-agent sheet sets, except `display`** ([task](docs/tasks/861-all-revert-drops-what-the-user-agent-sheet-sets.md)) | | | |
@@ -742,8 +740,6 @@ was when the last watch ended.
 | **A definition names the function it makes, and a spread of a method definition's `name` was `[object Object]`.** ([task](docs/tasks/a-definition-names-the-function-it-makes-and-a-spread-of-a.md)) | | | |
 | | | | |
 | **What a function is, in small** ([task](docs/tasks/what-a-function-is-in-small.md)) | | | |
-| | | | |
-| ~~**Nondecimal BigInt parsing scrambles multiple limbs**~~ **Done in Phase 1341** ([phase](docs/phases/1341-nondecimal-bigint-limbs.md), [finding](docs/findings/1341-nondecimal-bigint-limb-order.md)) ([task](docs/tasks/1327-nondecimal-bigint-multiple-limbs.md)) | | | |
 | | | | |
 | **Date's GMT and UTC names denote the same function since Phase 566** ([task](docs/tasks/dates-gmt-and-utc-names-denote-the-same-function-since.md)) | | | |
 | | | | |
@@ -917,6 +913,4 @@ was when the last watch ended.
 | ~~**The layout never reads `aspect-ratio`: a box with a definite width takes no height from its ratio**~~ **Done in Phase 1279** ([task](docs/tasks/1267-the-layout-never-reads-aspect-ratio.md)) | | | |
 | | | | |
 | | | | |
-| ~~**A cross-realm `RegExp` constructor is accepted by the legacy getters**~~ **Closed in Phase 1290: Chromium 158 answers as the engine does** ([phase](docs/phases/1290-the-browser-does-not-brand-the-legacy-accessors.md)) ([task](docs/tasks/1254-a-cross-realm-constructor-is-not-the-regexp-of-this-realm.md)) | | | |
-| | | | |
-| **A box answers the area it would scroll**: `scrollWidth`/`scrollHeight` are the box's scrollable overflow — **Phase 1295** ([phase](docs/phases/1295-a-box-answers-the-area-it-would-scroll.md), [finding](docs/findings/1295-scrollwidth-answered-the-padding-box.md)) | | | |
+| **A box answers the area it would scroll** ([task](docs/tasks/a-box-answers-the-area-it-would-scroll.md)) | | | |

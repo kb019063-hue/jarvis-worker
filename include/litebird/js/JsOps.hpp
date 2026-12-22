@@ -542,6 +542,9 @@ struct JsIntrinsics {
     JsObject* number_proto{nullptr};
     JsObject* boolean_proto{nullptr};
     JsObject* symbol_proto{nullptr};
+    /// §32.6.4: `Object(1n)`'s prototype, and what a BigInt wrapper's
+    /// `@@toStringTag` and `valueOf` hang off.
+    JsObject* bigint_proto{nullptr};
     JsObject* iterator_proto{nullptr};
     JsObject* async_iterator_proto{nullptr};
     /// One prototype for each kind of iterator object, between the iterator

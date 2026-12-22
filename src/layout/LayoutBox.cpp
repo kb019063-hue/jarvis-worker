@@ -1,4 +1,5 @@
 #include "litebird/layout/LayoutBox.hpp"
+#include "litebird/css/Calc.hpp"
 #include "litebird/common/StackLimit.hpp"
 #include "litebird/dom/Document.hpp"
 #include "litebird/common/TerminalText.hpp"
@@ -151,6 +152,24 @@ std::vector<std::size_t> reorder_by_level(const std::vector<int>& levels) {
 /// left. Each fragment's own `unicode-bidi` decides whether it is wrapped in
 /// the initiator/terminator pair that gives it its own base (or forces its
 /// characters' direction) before the levels are computed.
+///
+/// Phase 1310, CSS UI 4 §3.2: a border paints in whole pixels of the page,
+/// so a box carries its width floored to one — `1.5px` is `1px` where a
+/// padding of `1.5px` keeps its half, and a border of any positive width
+/// that floors to nothing still paints the one pixel it was declared as.
+/// The style keeps the value the zoom scaled it to, because a table's
+/// border collapse rounds that value its own way (`0.5px` collapsing is a
+/// pixel wide where standing alone it paints none).
+static EdgeSizes painted_border(const EdgeSizes& border) {
+    auto whole = [](float v) {
+        if (v <= 0.0f) return v;
+        const float floored = std::floor(v);
+        return floored >= 1.0f ? floored : 1.0f;
+    };
+    return EdgeSizes(whole(border.top), whole(border.right), whole(border.bottom),
+                     whole(border.left));
+}
+
 static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_style,
                                     bool keep_fragment_width) {
     if (line.fragments.empty()) return;
@@ -292,11 +311,18 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
         open_wrap(WrapKey{para_style.unicode_bidi, para_style.direction, nullptr}, 0);
     }
 
+    auto fragment_is_text_run = [](const InlineFragment& fragment) {
+        return fragment.is_text &&
+               !(fragment.text.empty() && fragment.box &&
+                 (fragment.box->style->is_atomic_inline() ||
+                  fragment.box->box_type == BoxType::ImageNode));
+    };
+
     std::vector<const LayoutBox*> inline_ancestors;
     std::vector<WrapKey> target_wraps;
     for (std::size_t f = 0; f < line.fragments.size(); ++f) {
         const InlineFragment& fragment = line.fragments[f];
-        if (fragment.is_text) {
+        if (fragment_is_text_run(fragment)) {
             decoded[f] = decode_utf8_with_offsets(fragment.text);
         } else {
             // CSS 2.1 asks for U+FFFC in place of a non-text inline: it is one
@@ -547,7 +573,7 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
         if (run.fragment == kNoFragment) continue;
         if (!ordered_runs.empty()) {
             Run& prev = ordered_runs.back();
-            if (prev.fragment == run.fragment && line.fragments[prev.fragment].is_text &&
+            if (prev.fragment == run.fragment && fragment_is_text_run(line.fragments[prev.fragment]) &&
                 (prev.level % 2 == 1) && (run.level % 2 == 1) &&
                 run.last_char == prev.first_char) {
                 prev.first_char = run.first_char;
@@ -569,8 +595,9 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
         const InlineFragment& source = line.fragments[run.fragment];
         const DecodedFragment& decoded_source = decoded[run.fragment];
         const bool whole = run.first_char == 0 && run.last_char == decoded_source.codepoints.size();
+        const bool source_is_text = fragment_is_text_run(source);
         InlineFragment piece = source;
-        if (source.is_text) {
+        if (source_is_text) {
             // A run is a slice of its fragment, so the piece must carry just
             // that slice. An even run is copied in logical order; an odd run
             // is written out backwards (that is L2 inside the run) with each
@@ -628,7 +655,7 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
         } else {
             piece.is_rtl_visual = false;
         }
-        if (!source.is_text || (whole && !piece.is_rtl_visual)) {
+        if (!source_is_text || (whole && !piece.is_rtl_visual)) {
             run.width = source.rect.width;
         } else {
             const auto& style = *source.style;
@@ -636,7 +663,7 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
                 piece.text,
                 style.font_size, style.font_weight, style.font_family,
                 style.font_style != FontStyle::Normal, style.kerning_enabled(),
-                5, true, piece.is_rtl_visual, style.ligature_flags(),
+                style.font_width_class(), true, piece.is_rtl_visual, style.ligature_flags(),
                 piece.script_context);
         }
         if (keep_fragment_width) {
@@ -687,7 +714,8 @@ static float measure_text_word_for_bidi(const std::string& word,
     const uint8_t ligs = es.ligature_flags();
     const float whole_w = font_renderer.measure_text(word, es.font_size, es.font_weight,
                                                      es.font_family, italic, kerning,
-                                                     5, true, false, ligs, script_context);
+                                                     es.font_width_class(), true, false, ligs,
+                                                     script_context);
     bool has_non_ascii = false;
     for (unsigned char c : word) {
         if (c >= 0x80) {
@@ -854,7 +882,7 @@ void LayoutBox::apply_style_edges() {
     // unresolved share, which is what a later `resolve_percentages` fixes; so
     // this copies whatever the style says, and that is right in both orders.
     dimensions.padding = s.padding;
-    dimensions.border = border_override ? *border_override : s.border_width;
+    dimensions.border = border_override ? *border_override : painted_border(s.border_width);
     if (border_scale != 1.0f) {
         auto scaled = [&](float value) { return value * border_scale; };
         dimensions.border = EdgeSizes(scaled(dimensions.border.top),
@@ -939,6 +967,68 @@ void LayoutBox::resolve_percentages(float containing_width, float containing_hei
     // is `percentage_floor_holds` in `layout_image`.
     const bool width_share_indefinite =
         parent.lock() && parent.lock()->box_type == BoxType::TableCellNode;
+
+    // A `min()`, `max()` or `clamp()` comparing a percentage against a length
+    // was kept whole by the cascade (`CalcParts::deferred`), because the
+    // comparison is of magnitudes and a percentage is not one until it has the
+    // containing block to be a share of. It is answered here, where the block
+    // is named: the expression is evaluated with the basis and its answer is
+    // written into the field the way `apply` would have written it, with the
+    // percentage left `kNoPercent` so the `apply` calls below leave it alone.
+    // An indefinite basis leaves a dimension `auto`, exactly as a bare
+    // percentage does (CSS Values 4 §10.1: a min() is indefinite as a whole
+    // when its percentage is), and an inset the zero its share has always been
+    // worth against no height. A `min-height` is the exception: its
+    // percentage against no height is `auto`, which is worth 0, so the
+    // comparison is still made and `max(50%, 100px)` is 100 and not `auto`
+    // (Chromium 158; CSS 2.1 §10.7).
+    if (style->calc_parts.deferred) {
+        using Slot = ComputedStyle::CalcParts::Deferred::Slot;
+        const auto& expr = style->calc_parts.deferred->expr;
+        const auto fill = [&](const std::string& text, float& pixels, float basis, bool non_negative,
+                              bool indefinite_zero = false) {
+            if (text.empty()) return;
+            if (basis < 0.0f) {
+                if (!indefinite_zero) { pixels = -1.0f; return; }
+                basis = 0.0f;
+            }
+            litebird::CalcNode node;
+            if (!litebird::calc_parse(text, node)) return;
+            litebird::CalcContext ctx;
+            ctx.percent_basis = basis;
+            litebird::CalcTriple triple;
+            if (!litebird::calc_eval(node, ctx, triple) || !triple.dimension) return;
+            float answer = static_cast<float>(basis * triple.percent / 100.0 + triple.px);
+            if (non_negative && answer < 0.0f) answer = 0.0f;
+            pixels = answer;
+        };
+        const float inset_height_basis = std::max(0.0f, height_basis);
+        // A `min()`/`max()`/`clamp()` width is answered here even in a table
+        // cell, where a plain percentage width is left `auto` for the cell's
+        // own content to settle (`width_share_indefinite`): the comparison is
+        // of magnitudes and the column width the cell was laid out in is a
+        // definite basis, so `min(50%, 400px)` in a 400px column is 200 in
+        // Chromium 158 and not the intrinsic width.
+        fill(expr[Slot::kWidth], updated.width, width_basis, true);
+        fill(expr[Slot::kMinWidth], updated.min_width, width_basis, true);
+        fill(expr[Slot::kMaxWidth], updated.max_width, width_basis, true);
+        fill(expr[Slot::kHeight], updated.height, height_basis, true);
+        fill(expr[Slot::kMinHeight], updated.min_height, height_basis, true, true);
+        fill(expr[Slot::kMaxHeight], updated.max_height, height_basis, true);
+        fill(expr[Slot::kMarginTop], updated.margin.top, width_basis, false);
+        fill(expr[Slot::kMarginRight], updated.margin.right, width_basis, false);
+        fill(expr[Slot::kMarginBottom], updated.margin.bottom, width_basis, false);
+        fill(expr[Slot::kMarginLeft], updated.margin.left, width_basis, false);
+        fill(expr[Slot::kPaddingTop], updated.padding.top, width_basis, true);
+        fill(expr[Slot::kPaddingRight], updated.padding.right, width_basis, true);
+        fill(expr[Slot::kPaddingBottom], updated.padding.bottom, width_basis, true);
+        fill(expr[Slot::kPaddingLeft], updated.padding.left, width_basis, true);
+        fill(expr[Slot::kInsetTop], updated.calc_parts.inset.top, inset_height_basis, false);
+        fill(expr[Slot::kInsetBottom], updated.calc_parts.inset.bottom, inset_height_basis, false);
+        fill(expr[Slot::kInsetRight], updated.calc_parts.inset.right, width_basis, false);
+        fill(expr[Slot::kInsetLeft], updated.calc_parts.inset.left, width_basis, false);
+    }
+
     if (!width_share_indefinite) {
         apply(updated.width, updated.width_percent, updated.calc_parts.width, width_basis, true);
     }
@@ -973,11 +1063,70 @@ void LayoutBox::resolve_percentages(float containing_width, float containing_hei
     // stayed in the style and `dimensions.padding` kept the unresolved 10%.
     dimensions.padding = style->padding;
     dimensions.margin = style->margin;
-    if (!border_override) dimensions.border = style->border_width;
+    if (!border_override) dimensions.border = painted_border(style->border_width);
 }
+
+namespace {
+
+/// Resolve the CSS 2.1 §10.3.3 horizontal block-level margin equation after
+/// the box's content width is known. Atomic inline-level boxes compute auto
+/// margins to zero per §10.3.9; floats use §10.3.5; out-of-flow boxes solve
+/// margins against insets in `resolve_out_of_flow_positions`; and flex/grid
+/// items follow their container's algorithm. For an in-flow block-level box,
+/// an over-constrained equation adjusts `margin.left` when the containing block
+/// is RTL and `margin.right` when it is LTR.
+void resolve_in_flow_horizontal_margins(LayoutBox& box, float containing_width) {
+    const ComputedStyle& s = *box.style;
+    if (s.is_atomic_inline() || s.is_out_of_flow() || s.is_floated()) return;
+    if (auto p = box.parent.lock()) {
+        if (p->box_type == BoxType::FlexNode || p->box_type == BoxType::GridNode) return;
+    }
+    const float h_padding_border =
+        box.dimensions.border.left + box.dimensions.border.right +
+        box.dimensions.padding.left + box.dimensions.padding.right;
+    float fixed_margins = 0.0f;
+    if (!s.margin_left_auto) fixed_margins += box.dimensions.margin.left;
+    if (!s.margin_right_auto) fixed_margins += box.dimensions.margin.right;
+    const float free_space = containing_width -
+        (box.dimensions.content.width + h_padding_border + fixed_margins);
+    const float remaining_h = std::max(0.0f, free_space);
+    if (s.margin_left_auto && s.margin_right_auto) {
+        box.dimensions.margin.left = remaining_h / 2.0f;
+        box.dimensions.margin.right = remaining_h / 2.0f;
+    } else if (s.margin_left_auto) {
+        box.dimensions.margin.left = remaining_h;
+    } else if (s.margin_right_auto) {
+        box.dimensions.margin.right = remaining_h;
+    } else if (free_space != 0.0f) {
+        const auto containing_block = box.parent.lock();
+        const bool containing_block_is_rtl =
+            containing_block && containing_block->style->direction == Direction::Rtl;
+        if (containing_block_is_rtl) {
+            box.dimensions.margin.left += free_space;
+        } else {
+            box.dimensions.margin.right += free_space;
+        }
+    }
+    // The equation solved `auto` margins into the lengths above; CSSOM's
+    // resolved value for a margin is the used one (row 825, Phase 1291).
+    if (box.node && box.node->is_element()) {
+        box.node->as_element()->set_used_margins(
+            box.dimensions.margin.left, box.dimensions.margin.top,
+            box.dimensions.margin.right, box.dimensions.margin.bottom);
+    }
+}
+
+} // namespace
 
 void LayoutBox::layout(float containing_width, float containing_height) {
     (void)containing_height;
+    // The width this box is laid out against is measured or definite: a
+    // parent sets `width_intrinsic` just before calling in the first case.
+    // Read it here, at the one entry every path crosses, so a box re-laid
+    // from another direction never sees a stale answer (CSS Sizing 4 §5,
+    // row 155).
+    const bool cb_intrinsic = width_intrinsic;
+    width_intrinsic = false;
     if (!needs_layout && !child_needs_layout) {
         return;
     }
@@ -1002,13 +1151,15 @@ void LayoutBox::layout(float containing_width, float containing_height) {
     switch (box_type) {
         case BoxType::FlexNode:
             layout_flex(containing_width);
+            resolve_in_flow_horizontal_margins(*this, containing_width);
             break;
         case BoxType::GridNode:
             layout_grid(containing_width);
+            resolve_in_flow_horizontal_margins(*this, containing_width);
             break;
         case BoxType::BlockNode:
         case BoxType::AnonymousBlock:
-            layout_block(containing_width);
+            layout_block(containing_width, cb_intrinsic);
             break;
         case BoxType::InlineNode:
             layout_inline(containing_width);
@@ -1021,6 +1172,7 @@ void LayoutBox::layout(float containing_width, float containing_height) {
             break;
         case BoxType::TableNode:
             layout_table(containing_width);
+            resolve_in_flow_horizontal_margins(*this, containing_width);
             break;
         case BoxType::TableRowNode:
             layout_table_row(containing_width);
@@ -1210,7 +1362,62 @@ namespace {
 static bool item_lays_out_at_its_area(const LayoutBox& box);
 }  // namespace
 
-void LayoutBox::layout_block(float containing_width) {
+namespace {
+
+// CSS Sizing 4 §5: the preferred aspect ratio a declaration set — `num / den`
+// — for a box that has one. `auto` alone (the initial value) gives none; a
+// replaced element's own ratio is asked separately, where `auto` keeps it.
+bool preferred_ratio(const ComputedStyle& s, float& num, float& den) {
+    if (!s.aspect_ratio_set || s.aspect_ratio_num <= 0.0f ||
+        s.aspect_ratio_den <= 0.0f) {
+        return false;
+    }
+    num = s.aspect_ratio_num;
+    den = s.aspect_ratio_den;
+    return true;
+}
+
+// The height `aspect-ratio` transfers to a box whose width is settled, in
+// content-box terms: the ratio is of the box `box-sizing` names (a
+// `border-box` width's share is a border-box height, edges taken out after).
+float transferred_content_height(float width_box, float h_padding_border,
+                                 float v_padding_border, float num, float den,
+                                 BoxSizing sizing) {
+    const float ratio_box = (sizing == BoxSizing::BorderBox)
+                                ? width_box + h_padding_border
+                                : width_box;
+    const float ratio_h = ratio_box * den / num;
+    return std::max(0.0f, (sizing == BoxSizing::BorderBox) ? ratio_h - v_padding_border
+                                                           : ratio_h);
+}
+
+// The specified `height` in content-box terms: with `box-sizing:
+// border-box` the specification already is the border box, and the ratio
+// below answers on it (Chromium 158: `box-sizing: border-box; height:
+// 100px; padding: 10px; border: 5px; aspect-ratio: 2/1` is 200 wide, not
+// 260 — row 155's `bs_bb_h`).
+float content_height_of(float specified, float v_padding_border, BoxSizing sizing) {
+    return (sizing == BoxSizing::BorderBox)
+               ? std::max(0.0f, specified - v_padding_border)
+               : specified;
+}
+
+// The width `aspect-ratio` transfers to a box whose height is settled, in
+// content-box terms (the mirror of the above).
+float transferred_content_width(float height_box, float h_padding_border,
+                                float v_padding_border, float num, float den,
+                                BoxSizing sizing) {
+    const float ratio_box = (sizing == BoxSizing::BorderBox)
+                                ? height_box + v_padding_border
+                                : height_box;
+    const float ratio_w = ratio_box * num / den;
+    return std::max(0.0f, (sizing == BoxSizing::BorderBox) ? ratio_w - h_padding_border
+                                                           : ratio_w);
+}
+
+} // namespace
+
+void LayoutBox::layout_block(float containing_width, bool cb_intrinsic) {
     const ComputedStyle& s = *style;
     const bool parent_is_flex_or_grid = [&]() {
         if (auto p = parent.lock()) {
@@ -1218,6 +1425,12 @@ void LayoutBox::layout_block(float containing_width) {
         }
         return false;
     }();
+    // Whether the container's algorithm gives this item the width it lays out
+    // at (CSS Display 3 §2.7 blockification; the row-118 guard). Read early
+    // because the inline formatting context below sizes boxes too.
+    const bool is_flex_or_grid_item =
+        parent_is_flex_or_grid && !s.is_out_of_flow() && !s.is_floated() &&
+        item_lays_out_at_its_area(*this);
     // A box blocks margin collapse across its own boundary when it establishes
     // an independent formatting context (float, out-of-flow, inline-block,
     // non-visible overflow, layout/paint containment, flex/grid/table, or
@@ -1283,7 +1496,9 @@ void LayoutBox::layout_block(float containing_width) {
         s.height <= 0.0f && s.min_height <= 0.0f;
 
     if (establishes_ifc()) {
-        layout_inline_formatting_context(containing_width);
+        layout_inline_formatting_context(containing_width, cb_intrinsic);
+        // (The height `aspect-ratio` transfers is applied inside this call,
+        // in `content_height_from`, before the min/max-height clamps.)
         // An element with only empty inline children that produce no line boxes
         // (e.g. `<div><span></span></div>`) still self-collapses per CSS 2.1 §8.3.1.
         if (can_self_collapse_base && line_boxes.empty() && dimensions.content.height <= 0.0f) {
@@ -1328,9 +1543,6 @@ void LayoutBox::layout_block(float containing_width) {
     // fit-content against the area, as Chromium gives those. Out-of-flow and
     // floated boxes are no items and keep their shrink-to-fit (CSS 2.1
     // §10.3.7 and §10.3.5); `width: fit-content` keeps its formula.
-    const bool is_flex_or_grid_item =
-        parent_is_flex_or_grid && !s.is_out_of_flow() && !s.is_floated() &&
-        item_lays_out_at_its_area(*this);
     // `width: fit-content` (and shrink-to-fit for `inline-block` with `width: auto`,
     // CSS 2.1 §10.3.9) is min(max-content, max(min-content, available)). Measure
     // before placing the children, because this is the width they are placed in.
@@ -1340,15 +1552,41 @@ void LayoutBox::layout_block(float containing_width) {
     // algorithm already, and the formula would take it back to its content's
     // shrink-to-fit — a `width: fit-content; flex: 1` item of a 400px row
     // answered 16 where Chromium 158 answers 400 (trial of #1273).
+    bool width_from_measure = false;
     if (!ignore_own_width &&
         (s.width_fit_content ||
          (s.is_inline_block() && s.width < 0.0f && !is_flex_or_grid_item))) {
+        width_from_measure = true;
         const float min_content = std::max(
             0.0f, min_content_width(*this, 0.0f) - h_padding_border);
         const float max_content = std::max(
             min_content, max_content_width(*this, 0.0f) - h_padding_border);
         const float available = std::max(0.0f, containing_width - total_horizontal_spacing);
         dimensions.content.width = std::min(max_content, std::max(min_content, available));
+    }
+
+    // CSS Sizing 4 §5: a definite height transfers to the width — a block
+    // whose `height` is set and whose `width` is auto is as wide as the ratio
+    // makes it (Chromium 158: `height: 100px; aspect-ratio: 16/9` is 177.78
+    // wide, not the containing block's 800), and an `inline-block` keeps the
+    // larger of that and its shrink-to-fit. The min/max-width clamps below
+    // still win, and a box whose width would be measured instead — or one
+    // inside a measured width — keeps the width it had (row 155).
+    if (!ignore_own_width && !s.is_out_of_flow() && !s.is_floated() &&
+        s.height >= 0.0f && s.width < 0.0f && !s.width_fit_content &&
+        !parent_is_flex_or_grid && !cb_intrinsic) {
+        float rn = 0.0f;
+        float rd = 1.0f;
+        if (preferred_ratio(s, rn, rd)) {
+            const float tw = transferred_content_width(
+                content_height_of(s.height, v_padding_border, s.box_sizing), h_padding_border, v_padding_border,
+                rn, rd, s.box_sizing);
+            if (s.is_inline_block()) {
+                dimensions.content.width = std::max(dimensions.content.width, tw);
+            } else {
+                dimensions.content.width = tw;
+            }
+        }
     }
 
     // The maximum is applied before the minimum so that an over-constrained
@@ -1367,44 +1605,47 @@ void LayoutBox::layout_block(float containing_width) {
         dimensions.content.width = std::max(dimensions.content.width, min_w);
     }
 
-    // Resolve the horizontal block equation for in-flow block-level boxes
-    // (CSS 2.1 §10.3.3). Inline-block auto margins compute to zero per §10.3.9;
-    // floats use §10.3.5, and out-of-flow margins are solved against the insets
-    // in resolve_out_of_flow_positions rather than here. When all terms are
-    // specified and the equation is over-constrained, the containing block's
-    // direction decides which physical margin is adjusted.
-    if (!s.is_inline_block() && !s.is_out_of_flow() && !s.is_floated() &&
-        !parent_is_flex_or_grid) {
-        float fixed_margins = 0.0f;
-        if (!s.margin_left_auto) fixed_margins += dimensions.margin.left;
-        if (!s.margin_right_auto) fixed_margins += dimensions.margin.right;
-        const float free_space = containing_width -
-            (dimensions.content.width + h_padding_border + fixed_margins);
-        const float remaining_h = std::max(0.0f, free_space);
-        if (s.margin_left_auto && s.margin_right_auto) {
-            dimensions.margin.left = remaining_h / 2.0f;
-            dimensions.margin.right = remaining_h / 2.0f;
-        } else if (s.margin_left_auto) {
-            dimensions.margin.left = remaining_h;
-        } else if (s.margin_right_auto) {
-            dimensions.margin.right = remaining_h;
-        } else if (free_space != 0.0f) {
-            const auto containing_block = parent.lock();
-            const bool containing_block_is_rtl =
-                containing_block && containing_block->style->direction == Direction::Rtl;
-            if (containing_block_is_rtl) {
-                dimensions.margin.left += free_space;
+    // The width this box hands its children: a measured one (shrink-to-fit,
+    // `fit-content`) or a fill of a measured width is not definite either, so
+    // `aspect-ratio`'s transfer waits one level down (CSS Sizing 4 §5, row
+    // 155). A parent sets the flag on the child just before laying it out;
+    // `layout()` reads it at the entry every path crosses.
+    const bool self_width_intrinsic =
+        ignore_own_width ? false
+        : width_from_measure
+              ? true
+              : (s.width >= 0.0f) ? (s.width_percent != kNoPercent && cb_intrinsic)
+                                  : cb_intrinsic;
+
+    // CSS Sizing 4 §5: the height the ratio transfers to the width settled
+    // above, in content-box terms — `width: 200px; aspect-ratio: 16/9` is
+    // 112.5 high where its lines are 20. Taller content keeps its own height
+    // (the transfer is a floor, not a clip), and the min/max-height clamps
+    // below still win over both. Computed once for the self-collapsing path
+    // and section 4, both of which run after the children.
+    float ratio_content_height = -1.0f;
+    if (!ignore_own_width && !s.is_out_of_flow() && !s.is_floated() &&
+        s.height < 0.0f && !s.height_fit_content) {
+        float rn = 0.0f;
+        float rd = 1.0f;
+        if (preferred_ratio(s, rn, rd)) {
+            bool width_definite;
+            if (s.width >= 0.0f) {
+                width_definite = s.width_percent == kNoPercent || !cb_intrinsic;
             } else {
-                dimensions.margin.right += free_space;
+                width_definite = !width_from_measure && !cb_intrinsic;
+            }
+            if (width_definite) {
+                ratio_content_height = transferred_content_height(
+                    dimensions.content.width, h_padding_border, v_padding_border,
+                    rn, rd, s.box_sizing);
             }
         }
-        // The equation solved `auto` margins into the lengths above; CSSOM's
-        // resolved value for a margin is the used one (row 825, Phase 1291).
-        if (node && node->is_element()) {
-            node->as_element()->set_used_margins(dimensions.margin.left, dimensions.margin.top,
-                                                 dimensions.margin.right, dimensions.margin.bottom);
-        }
     }
+
+    // Resolve the horizontal block equation for in-flow block-level boxes
+    // (CSS 2.1 §10.3.3).
+    resolve_in_flow_horizontal_margins(*this, containing_width);
 
     // A definite height gives descendants a basis for percentage heights.
     const float definite_height =
@@ -1646,6 +1887,10 @@ void LayoutBox::layout_block(float containing_width) {
             (has_floats ? 0.0f : inherited_bands_offset_y) + est_border_top +
             cs.border_width.top + cs.padding.top;
 
+        // The width this child gets is the one just settled above; hand its
+        // own children the same definite-or-measured answer (CSS Sizing 4 §5,
+        // row 155).
+        child->width_intrinsic = self_width_intrinsic;
         child->layout(dimensions.content.width, definite_height);
 
         MarginStrut combined = pending_margin;
@@ -1799,7 +2044,12 @@ void LayoutBox::layout_block(float containing_width) {
     //    `collapsed_margin_top` holds the top-only strut (as if a non-zero
     //    bottom border existed) for CSS 2.1 §8.3.1 border-edge placement;
     //    `collapsed_margin_bottom` holds the full self-collapsed strut.
-    if (!has_non_empty_child && can_self_collapse_base) {
+    // An empty box whose `aspect-ratio` transfers a height to its settled
+    // width does **not** collapse through: Chromium 158 gives `<div
+    // style="width:200px; aspect-ratio:16/9"></div>` a112.5 height that its
+    // next sibling sits under, not the 0 a collapsing auto-height box has —
+    // so the ratio case falls into the normal flow below (row 155).
+    if (!has_non_empty_child && can_self_collapse_base && ratio_content_height < 0.0f) {
         dimensions.content.height = 0.0f;
         MarginStrut top_only{};
         top_only.append(dimensions.margin.top);
@@ -1881,6 +2131,13 @@ void LayoutBox::layout_block(float containing_width) {
         }
     } else {
         dimensions.content.height = auto_height;
+        // CSS Sizing 4 §5: the ratio's transfer is a floor under the content
+        // — `width: 200px; aspect-ratio: 16/9` around one 20px line is 112.5
+        // high, and around a 300px child still 300 (row 155).
+        if (ratio_content_height >= 0.0f) {
+            dimensions.content.height =
+                std::max(dimensions.content.height, ratio_content_height);
+        }
     }
 
     // A block formatting context contains its floats: an *auto* height grows
@@ -2110,9 +2367,11 @@ void LayoutBox::layout_flex(float containing_width) {
     // Filter in-flow children
     std::vector<std::shared_ptr<LayoutBox>> in_flow;
     for (const auto& child : children) {
-        if (!child->style->is_out_of_flow()) {
-            in_flow.push_back(child);
+        if (child->style->is_out_of_flow()) {
+            if (child->static_offset_y < 0.0f) child->static_offset_y = 0.0f;
+            continue;
         }
+        in_flow.push_back(child);
     }
 
     if (in_flow.empty()) {
@@ -2248,6 +2507,11 @@ void LayoutBox::layout_flex(float containing_width) {
             // `width_basis_override` is not inherited.
             const float saved_width_basis = child->width_basis_override;
             child->width_basis_override = dimensions.content.width;
+            // The width this item gets is its flex base/hypothetical size —
+            // content unless the style declared a width or a basis — so its
+            // own children learn whether that width was measured (CSS Sizing
+            // 4 §5, row 155).
+            child->width_intrinsic = cs.width < 0.0f && cs.flex_basis < 0.0f;
             child->layout(child_avail_w, container_inner_h >= 0.0f ? container_inner_h : -1.0f);
             child->width_basis_override = saved_width_basis;
         }
@@ -2502,7 +2766,13 @@ void LayoutBox::layout_flex(float containing_width) {
             }
         }
 
-        JustifyContent eff_justify = is_reverse ? flip_justify_for_reverse(s.justify_content) : s.justify_content;
+        // In CSS Flexbox §9, an RTL flex row reverses the visual main axis
+        // relative to `flex-direction` (`row` becomes right-to-left and
+        // `row-reverse` becomes left-to-right).
+        const bool is_row_visual_reverse = (is_reverse != (s.direction == Direction::Rtl));
+        JustifyContent eff_justify = is_row_visual_reverse
+            ? flip_justify_for_reverse(s.justify_content)
+            : s.justify_content;
         float max_y_extent = 0.0f;
 
         for (size_t idx = 0; idx < lines.size(); ++idx) {
@@ -2550,7 +2820,7 @@ void LayoutBox::layout_flex(float containing_width) {
             float gap_spacing = main_dist.gap;
 
             for (size_t j = 0; j < line.items.size(); ++j) {
-                size_t ii = is_reverse ? (line.items.size() - 1 - j) : j;
+                size_t ii = is_row_visual_reverse ? (line.items.size() - 1 - j) : j;
                 auto& child = line.items[ii];
                 const ComputedStyle& cs = *child->style;
                 float y_offset = 0.0f;
@@ -2754,6 +3024,8 @@ void LayoutBox::layout_flex(float containing_width) {
         }
 
         // Cross-axis (horizontal) line sizing and `align-content`.
+        const bool is_rtl_cross = (s.direction == Direction::Rtl);
+        const bool is_cross_reverse = (is_rtl_cross != is_wrap_reverse);
         float x_line_cursor = 0.0f;
         float eff_col_gap = col_gap;
         if (!is_multi_line) {
@@ -2769,8 +3041,13 @@ void LayoutBox::layout_flex(float containing_width) {
                 float extra = remaining_cross / static_cast<float>(line_cross.size());
                 for (float& w : line_cross) w += extra;
             } else {
+                AlignContent eff_align_content = s.align_content;
+                if (is_cross_reverse) {
+                    if (eff_align_content == AlignContent::FlexStart) eff_align_content = AlignContent::FlexEnd;
+                    else if (eff_align_content == AlignContent::FlexEnd) eff_align_content = AlignContent::FlexStart;
+                }
                 AxisDistribution cross_dist = distribute_align_content(
-                    s.align_content, remaining_cross, line_cross.size(), col_gap);
+                    eff_align_content, remaining_cross, line_cross.size(), col_gap);
                 x_line_cursor = cross_dist.start;
                 eff_col_gap = cross_dist.gap;
             }
@@ -2780,7 +3057,7 @@ void LayoutBox::layout_flex(float containing_width) {
         float max_y_extent = 0.0f;
 
         for (size_t idx = 0; idx < lines.size(); ++idx) {
-            size_t li = is_wrap_reverse ? (lines.size() - 1 - idx) : idx;
+            size_t li = is_cross_reverse ? (lines.size() - 1 - idx) : idx;
             auto& line = lines[li];
             float lw = line_cross[li];
 
@@ -2866,12 +3143,12 @@ void LayoutBox::layout_flex(float containing_width) {
                         x_offset = (lw - child->dimensions.margin_box().width) / 2.0f;
                         break;
                     case AlignItems::FlexEnd:
-                        x_offset = lw - child->dimensions.margin_box().width;
+                        x_offset = is_rtl_cross ? 0.0f : (lw - child->dimensions.margin_box().width);
                         break;
                     case AlignItems::Stretch:
                     case AlignItems::FlexStart:
                     default:
-                        x_offset = 0.0f;
+                        x_offset = is_rtl_cross ? (lw - child->dimensions.margin_box().width) : 0.0f;
                         break;
                 }
 
@@ -2967,9 +3244,11 @@ void LayoutBox::layout_grid(float containing_width) {
     // Filter in-flow children
     std::vector<std::shared_ptr<LayoutBox>> in_flow;
     for (const auto& child : children) {
-        if (!child->style->is_out_of_flow()) {
-            in_flow.push_back(child);
+        if (child->style->is_out_of_flow()) {
+            if (child->static_offset_y < 0.0f) child->static_offset_y = 0.0f;
+            continue;
         }
+        in_flow.push_back(child);
     }
 
     if (in_flow.empty()) {
@@ -3326,13 +3605,16 @@ void LayoutBox::layout_grid(float containing_width) {
         for (size_t c = 0; c < num_cols; ++c)
             if (tracks[c].max_px < 0.0f && tracks[c].max_fr <= 0.0f) col_widths[c] += extra;
     }
+    const bool rtl = (s.direction == Direction::Rtl);
+    const JustifyContent eff_col_justify = rtl ? flip_justify_for_reverse(s.justify_content) : s.justify_content;
     float total_cols_w = 0.0f;
     for (float w : col_widths) total_cols_w += w;
     AxisDistribution col_dist = distribute_justify(
-        s.justify_content, dimensions.content.width - (total_cols_w + total_gaps), num_cols, col_gap);
+        eff_col_justify, dimensions.content.width - (total_cols_w + total_gaps), num_cols, col_gap);
     std::vector<float> col_x(num_cols, 0.0f);
     float cur_x = col_dist.start;
-    for (size_t c = 0; c < num_cols; ++c) {
+    for (size_t idx = 0; idx < num_cols; ++idx) {
+        const size_t c = rtl ? (num_cols - 1 - idx) : idx;
         col_x[c] = cur_x;
         cur_x += col_widths[c] + col_dist.gap;
     }
@@ -3346,7 +3628,10 @@ void LayoutBox::layout_grid(float containing_width) {
     for (size_t i = 0; i < in_flow.size(); ++i) {
         size_t cs = std::min(placements[i].c_start, num_cols - 1);
         size_t ce = std::min(placements[i].c_end, num_cols);
-        float item_w = (ce > cs) ? (col_x[ce - 1] + col_widths[ce - 1] - col_x[cs]) : col_widths[cs];
+        float item_w = (ce > cs)
+            ? (rtl ? (col_x[cs] + col_widths[cs] - col_x[ce - 1])
+                   : (col_x[ce - 1] + col_widths[ce - 1] - col_x[cs]))
+            : col_widths[cs];
 
         // A share of **height** on a grid item is a share of the item's grid
         // **area**, and the area is not known until the rows are — so the
@@ -3463,7 +3748,11 @@ void LayoutBox::layout_grid(float containing_width) {
         auto& child = in_flow[i];
         const ComputedStyle& item_cs = *child->style;
 
-        float area_w = (ce > cs) ? (col_x[ce - 1] + col_widths[ce - 1] - col_x[cs]) : col_widths[cs];
+        float area_x = (ce > cs && rtl) ? col_x[ce - 1] : col_x[cs];
+        float area_w = (ce > cs)
+            ? (rtl ? (col_x[cs] + col_widths[cs] - col_x[ce - 1])
+                   : (col_x[ce - 1] + col_widths[ce - 1] - col_x[cs]))
+            : col_widths[cs];
         float area_h = (re > rs) ? (row_y[re - 1] + row_heights[re - 1] - row_y[rs]) : row_heights[rs];
 
         // Inline-axis alignment: `justify-self` overrides `justify-items`.
@@ -3491,11 +3780,11 @@ void LayoutBox::layout_grid(float containing_width) {
                 x_offset = (area_w - child->dimensions.margin_box().width) / 2.0f;
                 break;
             case AlignItems::FlexEnd:
-                x_offset = area_w - child->dimensions.margin_box().width;
+                x_offset = rtl ? 0.0f : (area_w - child->dimensions.margin_box().width);
                 break;
             case AlignItems::FlexStart:
             default:
-                x_offset = 0.0f;
+                x_offset = rtl ? (area_w - child->dimensions.margin_box().width) : 0.0f;
                 break;
         }
 
@@ -3558,7 +3847,7 @@ void LayoutBox::layout_grid(float containing_width) {
                 break;
         }
 
-        float new_x = dimensions.content.x + col_x[cs] + x_offset +
+        float new_x = dimensions.content.x + area_x + x_offset +
                       child->dimensions.margin.left + child->dimensions.border.left + child->dimensions.padding.left;
         float new_y = dimensions.content.y + row_y[rs] + y_offset +
                       child->dimensions.margin.top + child->dimensions.border.top + child->dimensions.padding.top;
@@ -3611,7 +3900,7 @@ void LayoutBox::layout_text(float containing_width) {
     // both about. Measured and painted with the same flag, from the same style.
     const bool kerning = s.kerning_enabled();
     const uint8_t ligs = s.ligature_flags();
-    const float space_advance = font_renderer.measure_text(" ", s.font_size, s.font_weight, s.font_family, italic, kerning, 5, true, false, ligs);
+    const float space_advance = font_renderer.measure_text(" ", s.font_size, s.font_weight, s.font_family, italic, kerning, s.font_width_class(), true, false, ligs);
     float line_h = s.effective_line_height();
 
     if (containing_width <= 0.0f) containing_width = 800.0f;
@@ -3624,7 +3913,7 @@ void LayoutBox::layout_text(float containing_width) {
     float max_w = 0.0f;
 
     while (ss >> word) {
-        const float word_w = font_renderer.measure_text(word, s.font_size, s.font_weight, s.font_family, italic, kerning, 5, true, false, ligs);
+        const float word_w = font_renderer.measure_text(word, s.font_size, s.font_weight, s.font_family, italic, kerning, s.font_width_class(), true, false, ligs);
         const float space_w = current_line.empty() ? 0.0f : space_advance;
 
         if (!current_line.empty() && (current_w + space_w + word_w) > containing_width) {
@@ -3649,7 +3938,7 @@ void LayoutBox::layout_text(float containing_width) {
 
     if (lines.empty()) {
         lines.push_back(text);
-        max_w = font_renderer.measure_text(text, s.font_size, s.font_weight, s.font_family, italic, kerning, 5, true, false, ligs);
+        max_w = font_renderer.measure_text(text, s.font_size, s.font_weight, s.font_family, italic, kerning, s.font_width_class(), true, false, ligs);
     }
 
     dimensions.content.width = max_w;
@@ -3791,7 +4080,7 @@ static void collect_items(
         const float space_w = font_renderer.measure_text(" ", es.font_size, es.font_weight,
                                                          es.font_family,
                                                          es.font_style != FontStyle::Normal,
-                                                         kerning);
+                                                         kerning, es.font_width_class());
         const float line_h = es.effective_line_height();
         const WhiteSpace ws = es.white_space;
         const bool preserve_newlines = (ws == WhiteSpace::Pre || ws == WhiteSpace::PreWrap ||
@@ -4096,7 +4385,8 @@ bool LayoutBox::needs_measure_before_children() const {
     return false;
 }
 
-void LayoutBox::layout_inline_formatting_context(float containing_width) {
+void LayoutBox::layout_inline_formatting_context(float containing_width,
+                                                 bool cb_intrinsic) {
     line_boxes.clear();
     const ComputedStyle& s = *style;
 
@@ -4125,6 +4415,36 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
             height = (s.box_sizing == BoxSizing::BorderBox)
                          ? std::max(0.0f, s.height - v_padding_border)
                          : s.height;
+        } else if (!ignore_own_width && !s.is_out_of_flow() && !s.is_floated()) {
+            // CSS Sizing 4 §5: an auto height takes the ratio's transfer as a
+            // floor when the width is settled — before the clamps below, so
+            // `max-height` still wins over it (row 155). A width that would
+            // be measured (shrink-to-fit, `fit-content`) or a fill of a
+            // measured width is not settled, and waits for step 3 to place
+            // the box's own size (the same read `layout_block` makes).
+            float rn = 0.0f;
+            float rd = 1.0f;
+            if (preferred_ratio(s, rn, rd)) {
+                const bool pflex = [&] {
+                    auto p = parent.lock();
+                    return p && (p->box_type == BoxType::FlexNode ||
+                                 p->box_type == BoxType::GridNode);
+                }();
+                const bool item = pflex && !s.is_out_of_flow() && !s.is_floated() &&
+                                  item_lays_out_at_its_area(*this);
+                const bool own_fit =
+                    s.width_fit_content ||
+                    (s.is_inline_block() && s.width < 0.0f && !ignore_own_width && !item);
+                const bool width_definite =
+                    s.width >= 0.0f ? (s.width_percent == kNoPercent || !cb_intrinsic)
+                                    : (!own_fit && !cb_intrinsic);
+                if (width_definite) {
+                    height = std::max(
+                        height, transferred_content_height(
+                                    dimensions.content.width, h_padding_border,
+                                    v_padding_border, rn, rd, s.box_sizing));
+                }
+            }
         }
         if (s.max_height >= 0.0f) {
             const float max_h = (s.box_sizing == BoxSizing::BorderBox)
@@ -4198,6 +4518,51 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
             min_content, max_content_width(*this, 0.0f) - h_padding_border);
         const float available = std::max(0.0f, containing_width - total_horizontal_spacing);
         dimensions.content.width = std::min(max_content, std::max(min_content, available));
+    }
+    // CSS Sizing 4 §5: a definite height transfers to the width, so a box
+    // whose `height` is set and whose `width` is auto is as wide as the ratio
+    // makes it before the lines are placed in it (Chromium 158: `height:
+    // 100px; aspect-ratio: 16/9` around one line is 177.78 wide, not the
+    // containing block's 800); an `inline-block` keeps the larger of that
+    // and its shrink-to-fit. The min/max-width clamps below still win, and a
+    // flex or grid item keeps the width its container's algorithm gave it
+    // (row 155).
+    if (!ignore_own_width && !s.is_out_of_flow() && !s.is_floated() &&
+        s.height >= 0.0f && s.width < 0.0f && !s.width_fit_content &&
+        !cb_intrinsic) {
+        const bool pflex = [&] {
+            auto p = parent.lock();
+            return p && (p->box_type == BoxType::FlexNode ||
+                         p->box_type == BoxType::GridNode);
+        }();
+        if (!pflex) {
+            float rn = 0.0f;
+            float rd = 1.0f;
+            if (preferred_ratio(s, rn, rd)) {
+                const float tw = transferred_content_width(
+                    content_height_of(s.height, v_padding_border, s.box_sizing), h_padding_border, v_padding_border,
+                    rn, rd, s.box_sizing);
+                if (s.is_inline_block()) {
+                    // The fill above is a placeholder for an `inline-block`
+                    // the line sizes (§10.3.9): measure it here the way the
+                    // `needs_measure_before_children` branch does, and keep
+                    // the larger of that and the transfer — `height: 100px;
+                    // aspect-ratio: 16/9` is 177.78 wide around a short line
+                    // and stays its own width around a long one (row 155).
+                    const float min_content = std::max(
+                        0.0f, min_content_width(*this, 0.0f) - h_padding_border);
+                    const float max_content = std::max(
+                        min_content, max_content_width(*this, 0.0f) - h_padding_border);
+                    const float available =
+                        std::max(0.0f, containing_width - total_horizontal_spacing);
+                    const float fit =
+                        std::min(max_content, std::max(min_content, available));
+                    dimensions.content.width = std::max(fit, tw);
+                } else {
+                    dimensions.content.width = tw;
+                }
+            }
+        }
     }
     // The maximum is applied before the minimum so that an over-constrained
     // pair answers the minimum (CSS 2.1 §10.4), as the height clamps and the
@@ -4470,6 +4835,24 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
     if (s.text_indent_percent != kNoPercent) {
         text_indent = dimensions.content.width * s.text_indent_percent / 100.0f +
                       s.text_indent_calc;
+    } else if (s.calc_parts.deferred &&
+               !s.calc_parts.deferred->expr[ComputedStyle::CalcParts::Deferred::kTextIndent]
+                    .empty()) {
+        // `text-indent: min(50%, 400px)`: the comparison is of magnitudes, so
+        // the cascade kept the expression whole and this block's own content
+        // width is the basis it was waiting for (CSS Values 4 §10.1).
+        const std::string& text =
+            s.calc_parts.deferred->expr[ComputedStyle::CalcParts::Deferred::kTextIndent];
+        litebird::CalcNode node;
+        litebird::CalcTriple triple;
+        if (litebird::calc_parse(text, node)) {
+            litebird::CalcContext ctx;
+            ctx.percent_basis = dimensions.content.width;
+            if (litebird::calc_eval(node, ctx, triple) && triple.dimension) {
+                text_indent = static_cast<float>(dimensions.content.width * triple.percent / 100.0 +
+                                                 triple.px);
+            }
+        }
     }
     // CSS 2.1 §16.1: the indentation is the element's first line box, so an
     // anonymous block carries the inherited indent only when it is its
@@ -4520,7 +4903,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         // agree about where the baseline is.
         return FontRenderer::instance().css_baseline_offset(
             font_size, text_style.font_weight, text_style.font_family,
-            text_style.font_style != FontStyle::Normal, 5,
+            text_style.font_style != FontStyle::Normal, text_style.font_width_class(),
             text_style.effective_line_height());
     };
 
@@ -4570,8 +4953,10 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
         // A flex or grid box with no line of its own in flow is aligned by the
         // baseline of its own first line of text (CSS Flexbox §8.5, synthesized
         // from the box's own font when no item has a baseline), not its bottom
-        // edge: an empty one sits as the browser has it (Phase 1158).
-        if (box.style->display != Display::InlineBlock) {
+        // edge: an empty one sits as the browser has it (Phase 1158). An
+        // `inline-table` with no line keeps its bottom margin edge (CSS 2.1
+        // §10.8.1), like `inline-block`.
+        if (box.style->is_inline_flex() || box.style->is_inline_grid()) {
             return d.margin.top + d.border.top + d.padding.top + text_baseline(*box.style);
         }
         return d.margin_box().height;
@@ -5202,6 +5587,31 @@ void LayoutBox::layout_inline_formatting_context(float containing_width) {
             max_content, std::max(0.0f, min_content_width(*this, 0.0f) - h_padding_border));
         dimensions.content.width =
             std::min(max_content, std::max(min_content, available_width));
+        // CSS Sizing 4 §5: the shrink-to-fit is a ceiling the ratio's
+        // transfer floors — `height: 100px; aspect-ratio: 16/9` on an
+        // `inline-block` around one line is 177.78 wide in Chromium 158,
+        // not the line's own 9.47 — and the min/max-width clamps below
+        // still win over the floor (row 155). A box whose height is not
+        // settled, or one inside a measured width, keeps the shrink-to-fit.
+        if (!ignore_own_width && !s.is_out_of_flow() && !s.is_floated() &&
+            s.height >= 0.0f && !cb_intrinsic) {
+            float rn = 0.0f;
+            float rd = 1.0f;
+            if (preferred_ratio(s, rn, rd)) {
+                const bool pflex = [&] {
+                    auto p = parent.lock();
+                    return p && (p->box_type == BoxType::FlexNode ||
+                                 p->box_type == BoxType::GridNode);
+                }();
+                if (!pflex) {
+                    const float tw = transferred_content_width(
+                        content_height_of(s.height, v_padding_border, s.box_sizing), h_padding_border,
+                        v_padding_border, rn, rd, s.box_sizing);
+                    dimensions.content.width =
+                        std::max(dimensions.content.width, tw);
+                }
+            }
+        }
         // The maximum is applied before the minimum so that an over-constrained
         // pair answers the minimum (CSS 2.1 §10.4), as the height clamps and the
         // flex algorithm's own clamps already do: Chromium 158 gives
@@ -5601,6 +6011,9 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
                         d.content.width;
                 } else if (writing_mode == "vertical-lr") {
                     x = cb.x + margin_left + d.border.left + d.padding.left;
+                } else if (static_parent->style->direction == Direction::Rtl) {
+                    x = (static_parent->dimensions.content.x + static_parent->dimensions.content.width) -
+                        margin_right - d.border.right - d.padding.right - d.content.width;
                 } else {
                     x = static_parent->dimensions.content.x + margin_left +
                         d.border.left + d.padding.left;
@@ -5711,8 +6124,8 @@ void LayoutBox::resolve_list_markers(const std::shared_ptr<LayoutBox>& root) {
             marker.text = shown;
             const float marker_w = FontRenderer::instance().measure_text(
                 shown, ms.font_size, ms.font_weight, ms.font_family,
-                ms.font_style != FontStyle::Normal, ms.kerning_enabled(), 5,
-                true, false, ms.ligature_flags());
+                ms.font_style != FontStyle::Normal, ms.kerning_enabled(),
+                ms.font_width_class(), true, false, ms.ligature_flags());
             // The first line box of the principal box: its own, or the first
             // in-flow line of its first block descendants (an `li` whose
             // content is a `<p>` puts the marker on that paragraph's first
@@ -5861,7 +6274,7 @@ void LayoutBox::layout_image(float containing_width) {
     // they are the unresolved share: `padding: 10%` read as 10 and a floated
     // 40 by 20 picture came out 40 wide where Chromium makes it 80.
     dimensions.padding = style->padding;
-    dimensions.border = border_override ? *border_override : style->border_width;
+    dimensions.border = border_override ? *border_override : painted_border(style->border_width);
     const ComputedStyle& s = *style;
     float h_pb = dimensions.border.left + dimensions.border.right +
                  dimensions.padding.left + dimensions.padding.right;
@@ -5967,14 +6380,39 @@ void LayoutBox::layout_image(float containing_width) {
     // width and got one.
     const bool width_asked = width_from_style ||
                              (percentage_floor_holds && (s.min_width >= 0.0f || s.max_width >= 0.0f));
-    const bool ratio_applies = width_asked != height_from_style && image &&
-                               image->width > 0 && image->height > 0;
+    // CSS Sizing 4 §5 (row 155): the ratio this replaced box is laid at. A
+    // written `<ratio>` without `auto` overrides the picture's own — `width:
+    // 200px; aspect-ratio: 3/1` on a 40 by 20 picture is 200 by 66.66 in
+    // Chromium 158; `auto <ratio>` keeps the picture's own when there is one
+    // (`width: 200px; aspect-ratio: auto 3/1` on that picture is still 200
+    // by 200) and falls back to the written ratio when there is none —
+    // `aspect-ratio: 3/1` alone on a 96-wide square is 96 by 32.
+    float eff_num = 0.0f;
+    float eff_den = 1.0f;
+    bool eff_has_ratio = false;
+    const bool intrinsic_ratio = image && image->width > 0 && image->height > 0;
+    if (s.aspect_ratio_set && !s.aspect_ratio_auto) {
+        eff_num = s.aspect_ratio_num;
+        eff_den = s.aspect_ratio_den;
+        eff_has_ratio = eff_num > 0.0f && eff_den > 0.0f;
+    } else if (intrinsic_ratio) {
+        eff_num = static_cast<float>(image->width);
+        eff_den = static_cast<float>(image->height);
+        eff_has_ratio = true;
+    } else if (s.aspect_ratio_set) {
+        eff_num = s.aspect_ratio_num;
+        eff_den = s.aspect_ratio_den;
+        eff_has_ratio = eff_num > 0.0f && eff_den > 0.0f;
+    }
+    const bool ratio_applies = width_asked != height_from_style && eff_has_ratio;
     // Whether the height below came from the picture's ratio rather than from
     // a declaration: `box-sizing` has nothing to say about a ratio's answer.
     bool height_is_content = false;
     if (ratio_applies) {
-        const float intrinsic_w = static_cast<float>(image->width);
-        const float intrinsic_h = static_cast<float>(image->height);
+        // The effective ratio in the picture's own orientation: `eff_num` is
+        // the width side, `eff_den` the height side (see above).
+        const float intrinsic_w = eff_num;
+        const float intrinsic_h = eff_den;
         // The ratio is applied to the declared **number**, before
         // `box-sizing: border-box` takes the edges out of it: `width="30"` with
         // 5px of padding and a border each side on a 40 by 20 picture is 30 by
@@ -6034,6 +6472,18 @@ void LayoutBox::layout_image(float containing_width) {
         }
     }
 
+    // Nothing declared and no constraint asking for the ratio: the picture's
+    // own width stands and the effective ratio gives the height from it —
+    // `aspect-ratio: 3/1` alone on a 96-wide square is 96 by 32 (CSS Sizing
+    // 4 §5, row 155). With no written ratio the effective one *is* the
+    // picture's, so this reproduces the intrinsic answer for a plain image.
+    if (!ratio_applies && eff_has_ratio && !width_from_style && !height_from_style &&
+        intrinsic_ratio) {
+        w = static_cast<float>(image->width);
+        h = w * eff_den / eff_num;
+        height_is_content = true;
+    }
+
     // The constraints are content widths, or border-box widths when
     // `box-sizing: border-box` says so, as the width itself is (§10.4). The
     // maximum is applied first and the minimum last, because when the minimum
@@ -6059,13 +6509,13 @@ void LayoutBox::layout_image(float containing_width) {
         // 20 picture in a 200px block is 200 wide and **100** high in Chromium
         // 158, not the 150 the ratio of the declared 300 gives. A ratio answer
         // is the height of the used width, and the used width is this one.
-        if (ratio_applies && w != before_max && image && image->width > 0) {
+        if (ratio_applies && w != before_max && eff_has_ratio) {
             // The ratio is of the **content** width. A `border-box`
             // declaration's height carries its edges too, and the `box-sizing`
             // step below takes them out again — which is what the ratio branch
             // above did when it set `height_is_content`.
             const float ratio_w = height_is_content ? w : std::max(0.0f, w - h_pb);
-            h = ratio_w * static_cast<float>(image->height) / static_cast<float>(image->width);
+            h = ratio_w * eff_den / eff_num;
             if (!height_is_content) h += v_pb;
         }
     }
@@ -6084,8 +6534,8 @@ void LayoutBox::layout_image(float containing_width) {
         // float is 15 wide and 7.5 high in Chromium 158; taking the ratio
         // before the floor gave 15 by 5, and `min-width: 50px;
         // max-width: 20px` on a plain picture is 50 by 25, not 50 by 20.
-        if (ratio_applies && height_is_content && w != before_min && image && image->width > 0) {
-            h = w * static_cast<float>(image->height) / static_cast<float>(image->width);
+        if (ratio_applies && height_is_content && w != before_min && eff_has_ratio) {
+            h = w * eff_den / eff_num;
         }
     }
     if (s.max_height >= 0.0f) {

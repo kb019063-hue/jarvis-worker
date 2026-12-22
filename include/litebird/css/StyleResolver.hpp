@@ -7,6 +7,7 @@
 #include "litebird/css/StyleSheet.hpp"
 #include "litebird/render/ImageFilter.hpp"
 #include "litebird/render/FontRenderer.hpp"
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -52,6 +53,10 @@ enum class Display : uint8_t {
     /// context inside.
     InlineGrid,
     Table,
+    /// CSS Display 3 §2.1: `inline table` -- an inline-level table container
+    /// that participates in its parent's line as an atomic inline-level box
+    /// while laying out its children as a table formatting context.
+    InlineTable,
     TableRow,
     TableCell,
     TableRowGroup,
@@ -628,6 +633,19 @@ struct ComputedStyle {
     /// border box — while its painting area stays the box's own clip.
     std::vector<BackgroundAttachment> background_attachment_layers{BackgroundAttachment::Scroll};
     bool dark_color_scheme{false};
+    /// The element's own `zoom` as a number (CSS Viewport 1 §5.3, Phase 1310):
+    /// `normal` is 1, a percentage is its share, and a zoom that is not a
+    /// positive finite number lays out as 1. The declaration's text still
+    /// answers `getComputedStyle().zoom` as it was written (Phase 1259);
+    /// this is the number the layout half scales by.
+    float zoom{1.0f};
+    /// What this element's subtree lays out at: its own `zoom` times its
+    /// ancestor's `effective_zoom`. Every length in this style is stored
+    /// multiplied by it, so layout works in the pixels the page paints and
+    /// never asks about `zoom` (Phase 1310); the computed-style reader
+    /// divides by it again for the values a script asks for in the
+    /// element's own units.
+    float effective_zoom{1.0f};
     float width{-1.0f};  // -1 indicates auto
     float height{-1.0f}; // -1 indicates auto
     /// `width: fit-content`. CSS Sizing 3 clamps the max-content size between
@@ -674,6 +692,16 @@ struct ComputedStyle {
     /// are different declarations and Chromium keeps their values apart, where
     /// one colour field let the last one written paint all four edges.
     EdgeColors border_color{Color::black()};
+    /// Which edges' `border-color` is still the keyword `currentcolor` — one
+    /// bit per edge (top, right, bottom, left), which is also the initial
+    /// value (CSS Backgrounds 3 §2.1): an edge no declaration coloured is
+    /// `currentcolor`, and it resolves against the cascade's *final* `color`,
+    /// after every declaration has been read, in any order. A declaration
+    /// that colours the edge clears its bit; `currentcolor`, `initial` and
+    /// `unset` set it back; the final pass of `resolve_style` paints the
+    /// keyword against the final `color` and zeroes the whole mask, so a
+    /// style the cascade has finished carries no keyword (finding 1302).
+    uint8_t border_color_currentcolor{0x0F};
     /// `outline`, which a box draws around its border box without taking any
     /// room (`outline-offset` moves it out; a negative one pulls it in). It is
     /// not part of the box model, so it is not an `EdgeSizes`: it is one ring
@@ -694,6 +722,47 @@ struct ComputedStyle {
     /// exactly one line of text and slanted in the next. Ask Phase 74's
     /// `font-family` how that goes.
     FontStyle font_style{FontStyle::Normal};
+    /// CSS `font-stretch`, as the percentage CSS Fonts 4 §2.2 makes its
+    /// computed value: `100` is `normal`, `condensed` is `75`, and a page may
+    /// write a percentage no keyword names. Inherited, like the rest of the
+    /// font group, because a face is chosen per run of text and a `<span>`
+    /// inside a condensed `<p>` is condensed too.
+    ///
+    /// It was a computed value with nothing behind it until Phase 1322: the
+    /// keyword parsed, inherited, reset by the `font` shorthand and answered
+    /// `getComputedStyle` -- and the face the page asked for was never asked
+    /// for, because layout measured every run at the normal width. The
+    /// percentage is kept rather than the width class because it is what the
+    /// cascade computed and what `font-stretch` inherits; `font_width_class`
+    /// turns it into the `OS/2.usWidthClass` rung the font layer matches on.
+    float font_stretch{100.0f};
+
+    /// The `OS/2.usWidthClass` rung (1..9, 5 normal) this `font-stretch` asks
+    /// for. Nearest rung wins; a value between two rungs that is exactly
+    /// halfway goes to the narrower one below 100% and the wider one above,
+    /// which is the direction CSS Fonts 4 §5.2 searches in and the direction
+    /// `pick_face` searches in.
+    int font_width_class() const {
+        static constexpr float kRungs[9] = {50.0f,  62.5f, 75.0f,  87.5f, 100.0f,
+                                            112.5f, 125.0f, 150.0f, 200.0f};
+        // A value between two rungs is a tie only when it is exactly halfway
+        // (the keywords never are; `font-stretch: 68.75%` is). Above 100% the
+        // wider rung takes it, below 100% the narrower one.
+        const bool prefer_wider = font_stretch > 100.0f;
+        int best = 5;
+        float best_distance = -1.0f;
+        for (int i = 0; i < 9; ++i) {
+            const float distance = std::fabs(font_stretch - kRungs[i]);
+            const bool closer = best_distance < 0.0f || distance < best_distance ||
+                                (prefer_wider && distance == best_distance);
+            if (closer) {
+                best_distance = distance;
+                best = i + 1;
+            }
+        }
+        return best;
+    }
+
     /// `font-kerning`. Inherited, like the rest of the font group: `none` on a
     /// `<p>` means its `<span>`s are unkerned too, and a property that stopped
     /// at the element would leave the very children that hold the text kerning.
@@ -832,7 +901,8 @@ struct ComputedStyle {
         // 125 (Phase 1198; the row of `docs/tasks/1070-an-open-dialog-…`).
         return FontRenderer::instance().normal_line_height(font_size, font_weight,
                                                            font_family,
-                                                           font_style != FontStyle::Normal);
+                                                           font_style != FontStyle::Normal,
+                                                           font_width_class());
     }
 
     /// The percentage-free part of a `calc()` length that also carries a
@@ -859,10 +929,59 @@ struct ComputedStyle {
         EdgeSizes padding{};
         EdgeSizes inset{};
 
+        // A `min()`, `max()` or `clamp()` that compares a percentage against a
+        // length: the comparison is a magnitude comparison, and a percentage
+        // is not a magnitude until it has the containing block to be a share
+        // of (CSS Values 4 §10.1). The cascade has no such block, so the
+        // expression is kept whole here -- its canonical text -- and
+        // `LayoutBox::resolve_percentages` answers it where the block is
+        // named. One record for the whole style, empty (and usually null) for
+        // a style with no such value, so the common style carries only the
+        // pointer and the `calc()` length parts above stay the whole cost of
+        // the ordinary case.
+        struct Deferred {
+            enum Slot : std::size_t {
+                kWidth, kHeight, kMinWidth, kMaxWidth, kMinHeight, kMaxHeight,
+                kMarginTop, kMarginRight, kMarginBottom, kMarginLeft,
+                kPaddingTop, kPaddingRight, kPaddingBottom, kPaddingLeft,
+                kInsetTop, kInsetRight, kInsetBottom, kInsetLeft,
+                kTextIndent, kCount
+            };
+            std::array<std::string, kCount> expr{};
+
+            bool empty() const {
+                for (const auto& text : expr) {
+                    if (!text.empty()) return false;
+                }
+                return true;
+            }
+            bool operator==(const Deferred& other) const = default;
+        };
+        std::shared_ptr<const Deferred> deferred;
+
+        // Copy-on-write: a style is built by one declaration at a time, and
+        // the record is shared between the styles that inherit it.
+        void set_deferred(Deferred::Slot slot, std::string text) {
+            auto record = std::make_shared<Deferred>();
+            if (deferred) *record = *deferred;
+            record->expr[slot] = std::move(text);
+            deferred = record;
+        }
+
         // Part of the style's identity: two boxes whose `calc()` length parts
         // differ must not share one cached style, and the pool compares with
         // this (the hash below is a key, not a proof).
-        bool operator==(const CalcParts& other) const = default;
+        bool operator==(const CalcParts& other) const {
+            if (width != other.width || height != other.height || min_width != other.min_width ||
+                max_width != other.max_width || min_height != other.min_height ||
+                max_height != other.max_height || margin != other.margin || padding != other.padding ||
+                inset != other.inset) {
+                return false;
+            }
+            if (deferred.get() == other.deferred.get()) return true;
+            if (!deferred || !other.deferred) return false;
+            return *deferred == *other.deferred;
+        }
     };
     CalcParts calc_parts{};
 
@@ -873,7 +992,8 @@ struct ComputedStyle {
                margin_percent.top != kNoPercent || margin_percent.right != kNoPercent ||
                margin_percent.bottom != kNoPercent || margin_percent.left != kNoPercent ||
                padding_percent.top != kNoPercent || padding_percent.right != kNoPercent ||
-               padding_percent.bottom != kNoPercent || padding_percent.left != kNoPercent;
+               padding_percent.bottom != kNoPercent || padding_percent.left != kNoPercent ||
+               (calc_parts.deferred && !calc_parts.deferred->empty());
     }
 
     // Floats and clearance (CSS 2.1, sections 9.5 and 9.5.2)
@@ -915,6 +1035,16 @@ struct ComputedStyle {
 
     // Box Sizing & Constraints
     BoxSizing box_sizing{BoxSizing::ContentBox};
+    /// `aspect-ratio` (CSS Sizing 4 §5.1): the box's preferred ratio as the
+    /// number written, `aspect_ratio_num / aspect_ratio_den`. A `<ratio>` in
+    /// the value sets `aspect_ratio_set`; `auto` beside it sets
+    /// `aspect_ratio_auto` (the initial value is `auto` alone). Layout asks
+    /// these for a used size (row 155); `getComputedStyle` answers from the
+    /// declaration, not from here.
+    float aspect_ratio_num{0.0f};
+    float aspect_ratio_den{1.0f};
+    bool aspect_ratio_set{false};
+    bool aspect_ratio_auto{true};
     float min_width{-1.0f};
     float max_width{-1.0f};
     float min_height{-1.0f};
@@ -1046,9 +1176,11 @@ struct ComputedStyle {
     bool is_inline_block() const {
         return display == Display::InlineBlock ||
                (inline_outside && (display == Display::Flex || display == Display::Grid ||
-                                   display == Display::InlineFlex || display == Display::InlineGrid));
+                                   display == Display::InlineFlex || display == Display::InlineGrid ||
+                                   display == Display::Table || display == Display::InlineTable));
     }
-    bool is_table() const { return display == Display::Table; }
+    bool is_table() const { return display == Display::Table || display == Display::InlineTable; }
+    bool is_inline_table() const { return display == Display::InlineTable; }
     bool is_table_row() const { return display == Display::TableRow; }
     bool is_table_cell() const { return display == Display::TableCell; }
     bool is_table_caption() const { return display == Display::TableCaption; }
@@ -1062,7 +1194,8 @@ struct ComputedStyle {
     /// True for boxes that participate as block-level boxes in normal flow.
     bool is_block_level() const {
         if (inline_outside && (display == Display::Flex || display == Display::Grid ||
-                               display == Display::InlineFlex || display == Display::InlineGrid)) return false;
+                               display == Display::InlineFlex || display == Display::InlineGrid ||
+                               display == Display::Table || display == Display::InlineTable)) return false;
         return display == Display::Block || display == Display::ListItem ||
                display == Display::Flex ||
                display == Display::Grid || display == Display::Table ||
@@ -1077,13 +1210,13 @@ struct ComputedStyle {
     bool is_grid() const { return display == Display::Grid || display == Display::InlineGrid; }
     bool is_inline_flex() const { return display == Display::InlineFlex; }
     bool is_inline_grid() const { return display == Display::InlineGrid; }
-    /// An atomic inline-level box: `inline-block`, `inline flex` or `inline
-    /// grid` (CSS Display 3 §2.1). Whether a box takes part in its parent's
-    /// line as one unbreakable piece asks this, not the box type -- the same
-    /// reason as `is_block_level_box` in `LayoutTree.cpp`.
+    /// An atomic inline-level box: `inline-block`, `inline flex`, `inline grid`,
+    /// or `inline table` (CSS Display 3 §2.1). Whether a box takes part in its
+    /// parent's line as one unbreakable piece asks this, not the box type --
+    /// the same reason as `is_block_level_box` in `LayoutTree.cpp`.
     bool is_atomic_inline() const {
         return display == Display::InlineBlock || display == Display::InlineFlex ||
-               display == Display::InlineGrid;
+               display == Display::InlineGrid || display == Display::InlineTable;
     }
     bool is_none() const { return display == Display::None; }
     /// `display: contents` -- no box of its own, children spliced into the

@@ -55,7 +55,18 @@ _CONFIGS: dict[tuple[str, str], Path] = {}
 
 
 def ca_config(root: Path, issuer: str, cert: Path, key: Path) -> Path:
-    """Each issuer's database is made once: `openssl ca` owns the serial and the index after that."""
+    """Each issuer's database is made once: `openssl ca` owns the serial and the index after that.
+
+    The policy names the DN fields `openssl ca` copies from a CSR into the
+    certificate it signs: `commonName` as always, and since Phase 1324
+    `organizationName` optionally, so a subject built for a `dirName` name
+    constraint (`/O=Example Test/CN=localhost`) keeps its O instead of
+    being signed down to CN alone. Every CSR before then is CN-only, so
+    no existing fixture's subject changes. The fields are listed
+    organization-first because `openssl ca` signs the DN in policy order,
+    and a `dirName` subtree matches a leading sequence of the subject DN:
+    an O-first subject is the DN those constraints are written against.
+    """
     if (str(root), issuer) in _CONFIGS:
         return _CONFIGS[(str(root), issuer)]
     config = root / f'ca-{issuer}.cnf'
@@ -79,6 +90,7 @@ def ca_config(root: Path, issuer: str, cert: Path, key: Path) -> Path:
         'email_in_dn = no\n'
         'unique_subject = no\n'
         '[ policy_any ]\n'
+        'organizationName = optional\n'
         'commonName = supplied\n')
     _CONFIGS[(str(root), issuer)] = config
     return config
@@ -100,18 +112,28 @@ def revoke_and_bundle(root: Path, issuer: str, issuer_pair: tuple[Path, Path],
 def extensions(san: str | None, is_ca: bool, path_length: int | None = None,
                key_usage: str | None = None, eku: str | None = None,
                name_constraints: str | None = None,
-               extra_line: str | None = None) -> str:
+               extra_line: str | None = None,
+               name_constraints_critical: bool = False,
+               dir_name_section: tuple[str, str] | None = None) -> str:
     """The X.509 extensions one certificate carries.
 
     The defaults are what every fixture had before Phase 1271 and stay
     byte-identical: a CA is `keyCertSign,cRLSign`, a leaf is
-    `digitalSignature` plus `serverAuth`. The four overrides exist so a
+    `digitalSignature` plus `serverAuth`. The overrides exist so a
     fixture can take one of those lines away — an intermediate that cannot
     sign, a leaf or an intermediate that will not serve TLS, a name
     constraint the served identity does not sit inside, or an extension no
     client is required to understand — without the harness guessing what
     the engine will make of it: Python's `ssl` answers for every fixture
     built here.
+
+    Phase 1324 adds two of them. `name_constraints_critical` marks the
+    `nameConstraints` line critical, as RFC 5280 requires for that
+    extension. `dir_name_section` is a `(section, DN line)` pair appended
+    after the extension lines: a `dirName` subtree in a name constraint
+    names a section in this same file holding the DN it admits or
+    excludes (the colon form `dirName:SECTION` — measured against
+    OpenSSL 3.0, the `dirName=SECTION` form does not parse).
     """
     if path_length is not None and (not is_ca or path_length < 0):
         raise ValueError('path length is only valid as a non-negative CA constraint')
@@ -129,17 +151,31 @@ def extensions(san: str | None, is_ca: bool, path_length: int | None = None,
     if san:
         lines.append('subjectAltName = ' + san)
     if name_constraints:
-        lines.append('nameConstraints = ' + name_constraints)
+        lines.append('nameConstraints = '
+                     + ('critical,' if name_constraints_critical else '')
+                     + name_constraints)
     if extra_line:
         lines.append(extra_line)
+    if dir_name_section:
+        section, dn_line = dir_name_section
+        lines.append(f'[{section}]')
+        lines.append(dn_line)
     return '\n'.join(lines) + '\n'
 
 
-def keypair(root: Path, name: str) -> tuple[Path, Path]:
-    """An EC key pair and its certificate signing request."""
+def keypair(root: Path, name: str,
+            subject: str | None = None) -> tuple[Path, Path]:
+    """An EC key pair and its certificate signing request.
+
+    The subject defaults to `/CN=<name>`, byte-identical to every fixture
+    before Phase 1324. A fixture whose subject DN a `dirName` name
+    constraint is aimed at passes its own — `/O=Example Test/CN=localhost`
+    — because the constraint is over the DN the certificate carries.
+    """
     key, csr = root / f'{name}.key', root / f'{name}.csr'
     openssl('req', '-new', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1',
-            '-nodes', '-keyout', str(key), '-out', str(csr), '-subj', f'/CN={name}')
+            '-nodes', '-keyout', str(key), '-out', str(csr),
+            '-subj', subject or f'/CN={name}')
     return key, csr
 
 
@@ -160,14 +196,19 @@ def issued(root: Path, name: str, issuer: str,
            startdate: str | None = None, enddate: str | None = None,
            key_usage: str | None = None, eku: str | None = None,
            name_constraints: str | None = None,
-           extra_line: str | None = None) -> tuple[Path, Path]:
+           extra_line: str | None = None,
+           subject: str | None = None,
+           name_constraints_critical: bool = False,
+           dir_name_section: tuple[str, str] | None = None) -> tuple[Path, Path]:
     """A certificate signed by `issuer`, with dates or a CA path limit when asked for."""
-    key, csr = keypair(root, name)
+    key, csr = keypair(root, name, subject=subject)
     cert = root / f'{name}.crt'
     outside = root / f'{name}.ext'
     outside.write_text(extensions(san, is_ca, path_length, key_usage=key_usage,
                                   eku=eku, name_constraints=name_constraints,
-                                  extra_line=extra_line))
+                                  extra_line=extra_line,
+                                  name_constraints_critical=name_constraints_critical,
+                                  dir_name_section=dir_name_section))
     config = ca_config(root, issuer, issuer_cert, issuer_key)
     dates = ['-startdate', startdate, '-enddate', enddate] if startdate and enddate else ['-days', str(days)]
     openssl('ca', '-batch', '-config', str(config), '-in', str(csr), '-out', str(cert),
@@ -427,6 +468,44 @@ def confirm_verify_names(root: Path) -> None:
     excluded_uri_probe_chain = chain_file(
         root, 'names-excluded-uri-chain',
         [excluded_uri_probe[0], excluded_uri_probe_int[0]])
+    # Phase 1324: earn 47 and 48 from the subject DN through a `dirName`
+    # subtree, and 48 through a critical `nameConstraints`, rather than
+    # relying only on the SAN-form probes above. The leaf's DNS SAN keeps
+    # hostname verification green, so the DN is the only name on trial.
+    outside_dn_probe_int = issued(
+        root, 'names-outside-dn-int', 'names-root', *root_ca, is_ca=True,
+        name_constraints='permitted;dirName:permitted_dn',
+        dir_name_section=('permitted_dn', 'O = Example Test'))
+    outside_dn_probe = issued(
+        root, 'names-outside-dn-leaf', 'names-outside-dn-int',
+        *outside_dn_probe_int, san='DNS:localhost',
+        subject='/O=Outside Test/CN=localhost')
+    outside_dn_probe_chain = chain_file(
+        root, 'names-outside-dn-chain',
+        [outside_dn_probe[0], outside_dn_probe_int[0]])
+    excluded_dn_probe_int = issued(
+        root, 'names-excluded-dn-int', 'names-root', *root_ca, is_ca=True,
+        name_constraints='excluded;dirName:excluded_dn',
+        dir_name_section=('excluded_dn', 'O = Blocked Test'))
+    excluded_dn_probe = issued(
+        root, 'names-excluded-dn-leaf', 'names-excluded-dn-int',
+        *excluded_dn_probe_int, san='DNS:localhost',
+        subject='/O=Blocked Test/CN=localhost')
+    excluded_dn_probe_chain = chain_file(
+        root, 'names-excluded-dn-chain',
+        [excluded_dn_probe[0], excluded_dn_probe_int[0]])
+    critical_dn_probe_int = issued(
+        root, 'names-critical-dn-int', 'names-root', *root_ca, is_ca=True,
+        name_constraints='excluded;dirName:excluded_dn',
+        name_constraints_critical=True,
+        dir_name_section=('excluded_dn', 'O = Blocked Test'))
+    critical_dn_probe = issued(
+        root, 'names-critical-dn-leaf', 'names-critical-dn-int',
+        *critical_dn_probe_int, san='DNS:localhost',
+        subject='/O=Blocked Test/CN=localhost')
+    critical_dn_probe_chain = chain_file(
+        root, 'names-critical-dn-chain',
+        [critical_dn_probe[0], critical_dn_probe_int[0]])
     critical_probe = issued(root, 'names-critical-leaf', 'names-root', *root_ca,
                             san='DNS:localhost',
                             extra_line='1.2.3.4.5.6.7.8.901 = critical,ASN1:UTF8STRING:probe')
@@ -466,6 +545,11 @@ def confirm_verify_names(root: Path) -> None:
         (excluded_email_probe, root_ca[0], 'localhost', excluded_email_probe_chain, []),
         (outside_uri_probe, root_ca[0], 'localhost', outside_uri_probe_chain, []),
         (excluded_uri_probe, root_ca[0], 'localhost', excluded_uri_probe_chain, []),
+        # Phase 1324: 47/48 confirmed on subject-DN (`dirName`) constraints
+        # and on a critical `nameConstraints` as well.
+        (outside_dn_probe, root_ca[0], 'localhost', outside_dn_probe_chain, []),
+        (excluded_dn_probe, root_ca[0], 'localhost', excluded_dn_probe_chain, []),
+        (critical_dn_probe, root_ca[0], 'localhost', critical_dn_probe_chain, []),
         (critical_probe, root_ca[0], 'localhost', None, []),
         ((tampered_probe, tampered_probe_pair[1]), root_ca[0], 'localhost', None, []),
     ]
@@ -506,7 +590,9 @@ CODE_FOR_REASON = {
     'CRL signature failure': 8,
     # Phase 1271: purpose, name constraints, an unhandled critical extension
     # and a signature that is not the issuer's. Phase 1285 exercises the two
-    # name-constraint errors again through iPAddress subtrees. Each number was
+    # name-constraint errors again through iPAddress subtrees; Phase 1324
+    # confirms them on subject-DN (`dirName`) subtrees and through a
+    # critical `nameConstraints`. Each number was
     # read off the same fixture with `openssl verify` and Python's ssl before
     # it was written here — the two agreeing is what makes the entry a table
     # rather than a guess.
@@ -971,6 +1057,43 @@ def main() -> int:
             root, 'excluded-uri-leaf', 'excluded-uri-inter',
             *excluded_uri_inter,
             san='DNS:localhost,URI:https://blocked.test/resource')
+        # Phase 1324: a `dirName` subtree constrains the subject DN, which
+        # is not a SAN at all — the leaf's subject is set explicitly (the
+        # builder's default is CN=<fixture>) and its DNS SAN keeps TLS
+        # identity separate, as in Phase 1301. And the constraint may be
+        # marked critical, as RFC 5280 requires: admit and refuse through
+        # the critical form too.
+        permitted_dn_inter = issued(
+            root, 'permitted-dn-inter', 'root', *root_ca, is_ca=True,
+            name_constraints='permitted;dirName:permitted_dn',
+            dir_name_section=('permitted_dn', 'O = Example Test'))
+        permitted_dn_leaf = issued(
+            root, 'permitted-dn-leaf', 'permitted-dn-inter', *permitted_dn_inter,
+            san='DNS:localhost', subject='/O=Example Test/CN=localhost')
+        outside_dn_leaf = issued(
+            root, 'outside-dn-leaf', 'permitted-dn-inter', *permitted_dn_inter,
+            san='DNS:localhost', subject='/O=Outside Test/CN=localhost')
+        excluded_dn_inter = issued(
+            root, 'excluded-dn-inter', 'root', *root_ca, is_ca=True,
+            name_constraints='excluded;dirName:excluded_dn',
+            dir_name_section=('excluded_dn', 'O = Blocked Test'))
+        excluded_dn_leaf = issued(
+            root, 'excluded-dn-leaf', 'excluded-dn-inter', *excluded_dn_inter,
+            san='DNS:localhost', subject='/O=Blocked Test/CN=localhost')
+        critical_permitted_inter = issued(
+            root, 'critical-permitted-inter', 'root', *root_ca, is_ca=True,
+            name_constraints='permitted;DNS:localhost',
+            name_constraints_critical=True)
+        critical_permitted_leaf = issued(
+            root, 'critical-permitted-leaf', 'critical-permitted-inter',
+            *critical_permitted_inter, san='DNS:localhost')
+        critical_excluded_inter = issued(
+            root, 'critical-excluded-inter', 'root', *root_ca, is_ca=True,
+            name_constraints='excluded;DNS:localhost',
+            name_constraints_critical=True)
+        critical_excluded_leaf = issued(
+            root, 'critical-excluded-leaf', 'critical-excluded-inter',
+            *critical_excluded_inter, san='DNS:localhost')
         tampered_leaf = issued(root, 'tampered-leaf', 'root', *root_ca,
                                san='DNS:localhost')
         tampered_copy = tamper_signature(tampered_leaf[0], root / 'tampered-leaf-bad.crt')
@@ -1046,6 +1169,21 @@ def main() -> int:
             'excluded-uri-chain': chain_file(
                 root, 'excluded-uri-chain',
                 [excluded_uri_leaf[0], excluded_uri_inter[0]]),
+            'permitted-dn-chain': chain_file(
+                root, 'permitted-dn-chain',
+                [permitted_dn_leaf[0], permitted_dn_inter[0]]),
+            'outside-dn-chain': chain_file(
+                root, 'outside-dn-chain',
+                [outside_dn_leaf[0], permitted_dn_inter[0]]),
+            'excluded-dn-chain': chain_file(
+                root, 'excluded-dn-chain',
+                [excluded_dn_leaf[0], excluded_dn_inter[0]]),
+            'critical-permitted-chain': chain_file(
+                root, 'critical-permitted-chain',
+                [critical_permitted_leaf[0], critical_permitted_inter[0]]),
+            'critical-excluded-chain': chain_file(
+                root, 'critical-excluded-chain',
+                [critical_excluded_leaf[0], critical_excluded_inter[0]]),
         }
         # A virtual host for the SNI cases: the name `localhost` is answered by the
         # chain above, and anything else — or no name at all — by this certificate.
@@ -1188,6 +1326,24 @@ def main() -> int:
             ('URI name constraint rejects a URI in an excluded domain',
              served['excluded-uri-chain'], excluded_uri_leaf[1], 'localhost',
              root_ca[0], 'excluded subtree violation', None, None),
+            # Phase 1324: the same three verdicts over the subject DN, where
+            # the constrained name is the DN itself, and two over a critical
+            # `nameConstraints` (admit, then refuse).
+            ('subject-DN name constraint permits a DN in its permitted subtree',
+             served['permitted-dn-chain'], permitted_dn_leaf[1], 'localhost',
+             root_ca[0], None, None, None),
+            ('subject-DN name constraint rejects a DN outside the permitted subtree',
+             served['outside-dn-chain'], outside_dn_leaf[1], 'localhost',
+             root_ca[0], 'permitted subtree violation', None, None),
+            ('subject-DN name constraint rejects a DN in an excluded subtree',
+             served['excluded-dn-chain'], excluded_dn_leaf[1], 'localhost',
+             root_ca[0], 'excluded subtree violation', None, None),
+            ('critical name constraint admits the served name',
+             served['critical-permitted-chain'], critical_permitted_leaf[1],
+             'localhost', root_ca[0], None, None, None),
+            ('critical name constraint rejects the served name',
+             served['critical-excluded-chain'], critical_excluded_leaf[1],
+             'localhost', root_ca[0], 'excluded subtree violation', None, None),
             ('certificate signature is not the issuer\'s', tampered_copy, tampered_leaf[1],
              'localhost', root_ca[0], 'certificate signature failure', None, None),
             ('unhandled critical extension', unhandled_leaf[0], unhandled_leaf[1],

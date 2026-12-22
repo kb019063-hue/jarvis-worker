@@ -603,27 +603,31 @@ void setup_element(Iface& I) {
         if (box.width > 0 || box.height > 0) rects.push_back(make_rect(r, box.x - sx, box.y - sy, box.width, box.height));
         return JsValue::make_array(rects);
     });
+    // Phase 1310: these read the layout's boxes, which are painted pixels,
+    // and answer in the element's own units — the painted pixels divided by
+    // its effective zoom. The document element's viewport branch is the
+    // viewport, which no element's zoom scales.
     E.getter("clientWidth", [ensure_element_layout](Realm& r, Element& el) {
         if (!ensure_element_layout(r, el)) return num(0);
         if (auto doc = document_of(r, el); doc && doc->document_element().get() == &el && doc->has_layout_updater()) {
             return num(std::round(doc->viewport_width()));
         }
-        return num(std::round(el.padding_box().width));
+        return num(std::round(el.padding_box().width / el.effective_zoom()));
     });
     E.getter("clientHeight", [ensure_element_layout](Realm& r, Element& el) {
         if (!ensure_element_layout(r, el)) return num(0);
         if (auto doc = document_of(r, el); doc && doc->document_element().get() == &el && doc->has_layout_updater()) {
             return num(std::round(doc->viewport_height()));
         }
-        return num(std::round(el.padding_box().height));
+        return num(std::round(el.padding_box().height / el.effective_zoom()));
     });
     E.getter("clientTop", [ensure_element_layout](Realm& r, Element& el) {
         if (!ensure_element_layout(r, el)) return num(0);
-        return num(std::round(el.layout_border().top));
+        return num(std::round(el.layout_border().top / el.effective_zoom()));
     });
     E.getter("clientLeft", [ensure_element_layout](Realm& r, Element& el) {
         if (!ensure_element_layout(r, el)) return num(0);
-        return num(std::round(el.layout_border().left));
+        return num(std::round(el.layout_border().left / el.effective_zoom()));
     });
     // CSSOM View §7.2: `scrollWidth` and `scrollHeight` answer the element's
     // *scrolling area*, which is its scrollable overflow (Phase 1295).
@@ -653,15 +657,20 @@ void setup_element(Iface& I) {
     };
     E.getter("scrollWidth", [ensure_element_layout, scrolling_area](Realm& r, Element& el) {
         if (!ensure_element_layout(r, el)) return num(0);
+        // The boxes are the layout's, in the zoomed space; CSSOM answers CSS
+        // pixels, so the area is divided by the zoom the box was laid out at
+        // (main's rule for `clientWidth`, kept here).
         const EdgeSizes padding = el.layout_padding();
-        return num(scrolling_area(el, el.padding_box().width, content_overflow(el).width,
-                                  padding.left + padding.right, padding.right));
+        const long area = scrolling_area(el, el.padding_box().width, content_overflow(el).width,
+                                         padding.left + padding.right, padding.right);
+        return num(std::round(static_cast<double>(area) / el.effective_zoom()));
     });
     E.getter("scrollHeight", [ensure_element_layout, scrolling_area](Realm& r, Element& el) {
         if (!ensure_element_layout(r, el)) return num(0);
         const EdgeSizes padding = el.layout_padding();
-        return num(scrolling_area(el, el.padding_box().height, content_overflow(el).height,
-                                  padding.top + padding.bottom, padding.bottom));
+        const long area = scrolling_area(el, el.padding_box().height, content_overflow(el).height,
+                                         padding.top + padding.bottom, padding.bottom);
+        return num(std::round(static_cast<double>(area) / el.effective_zoom()));
     });
     // Nothing scrolls: the offsets stay zero whatever is assigned.
     E.accessor("scrollTop", [](Realm&, Element&) { return num(0); }, [](Realm&, Element&, const JsValue&) {});

@@ -31,9 +31,8 @@ TEST(table_cell_padding_participates_in_layout_and_cascade) {
     js.eval("c.style.border='2px solid black'");
     assert(js.eval("result()").to_string() == "1px|24|14|26|16");
     js.eval("t.style.borderCollapse='separate';t.setAttribute('cellpadding','0');c.style.cssText='box-sizing:border-box;width:20px;border:2px solid'");
-    // The grid respects the content floor; the cell's own width remains a
-    // pre-existing difference (20px here against Chromium's 24px).
-    assert(js.eval("result()").to_string() == "0px|20|14|28|18");
+    // Phase 1304: table cells fill their assigned column span (24px), matching Chromium 158.
+    assert(js.eval("result()").to_string() == "0px|24|14|28|18");
     js.eval(R"JS(
         c.style.cssText='padding:revert-layer';
         var sheet=document.createElement('style');

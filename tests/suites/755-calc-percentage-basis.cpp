@@ -161,24 +161,22 @@ TEST(a_box_length_calc_percentage_takes_the_containing_block) {
         assert(std::abs(got) < 0.5);
     }
 
-    // --- The comparisons, which stay on the viewport. --------------------
+    // --- The comparisons, which take the block too. -----------------------
     //
     // `min()`, `max()` and `clamp()` compare their operands, and comparing a
     // percentage with a length needs the basis before the comparison can be
-    // made at all. The cascade has no basis for these properties, so the
-    // comparison is still made against the viewport. Pinned here so that the
-    // day it changes it is a change in a suite and not a mystery -- the same
-    // reason the width assertion in Phase 195's suite used to be pinned the
-    // other way round.
+    // made at all. That was this phase's open half: the cascade has no basis
+    // for these properties, so the comparison was made against the viewport
+    // and `max(50%, 100px)` came back as half the page. The expression is now
+    // kept whole and answered where the block is named (Phase NN), so half
+    // the 600px block -- 300 -- beats 100px. The assertion is pinned rather
+    // than removed so that a later change here is a change in a suite.
     {
         double got = js.eval(R"JS((function () {
             var wrap = block('');
             return w(child(wrap, 'width:max(50%, 100px);height:10px'));
         })())JS").to_number();
-        double viewport = js.eval("window.innerWidth").to_number();
-        // Half the viewport, not half the block: 100px loses to it either
-        // way, so the answer is the viewport's share and nothing else.
-        assert(std::abs(got - viewport / 2.0) < 0.5);
+        assert(std::abs(got - 300.0) < 0.5);
     }
 
     // --- The invariant, and that it survives being asked twice. ----------

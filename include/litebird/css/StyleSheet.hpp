@@ -570,6 +570,19 @@ struct FontFaceRule {
     std::vector<FontFaceSrc> sources;
     int weight_min{400};   ///< both ends inclusive; `font-weight: 100 400` is a range
     int weight_max{400};
+    /// `font-stretch`, as `OS/2.usWidthClass` rungs 1..9 (5 normal), both ends
+    /// inclusive: `font-stretch: condensed` is 3, `font-stretch: 50% 200%` is
+    /// the whole ladder. A face is eligible for a width asked for inside this
+    /// range, and the distance outside it is what matching ranks by.
+    ///
+    /// A static face states its own width class in `OS/2`; this is how a
+    /// *webfont* states it, because a rule may serve a file whose `OS/2` says
+    /// nothing or says something the page disagrees with. It was accepted and
+    /// dropped until Phase 1322 — every webfont was width class 5, so a page
+    /// with a condensed and an expanded face of one family got whichever was
+    /// registered last.
+    int width_min{5};
+    int width_max{5};
     bool italic{false};
     // Normalized inclusive codepoint intervals; default covers all Unicode.
     std::vector<std::pair<uint32_t, uint32_t>> unicode_ranges{{0, 0x10ffff}};

@@ -52,8 +52,24 @@ Python `ssl` and Litebird agree on all six verdicts, with each accepted
 control reaching HTTP and each refusal arriving before a request.
 `make security-https` runs **66** cases with 0 failures (60 before).
 
-Still open of this shape: name constraints on the subject DN and a critical
-`nameConstraints`. Online OCSP/CRL retrieval, default-on revocation, pinning,
+**The subject DN and a critical `nameConstraints` are measured since Phase 1324**
+([phase](../phases/1324-https-name-constraints-cover-the-subject-dn.md),
+[finding](../findings/1324-name-constraints-skipped-the-subject-dn-and-the-critical-form.md)):
+five more fixtures. A `dirName` permitted subtree (`O = Example Test`) admits a
+leaf whose subject DN sits inside it, refuses `/O=Outside Test/CN=localhost`
+with code 47, and an excluded subtree refuses `/O=Blocked Test/CN=localhost`
+with code 48; a critical `nameConstraints` admits the served DNS name under a
+permitted subtree and refuses it under an excluded one (48). The builder takes
+a `subject=` (the default stays CN=<fixture>), `name_constraints_critical=`
+and a `dir_name_section=`, and `openssl ca`'s policy now also copies an
+optional `organizationName`, listed first so the signed DN is O-first, which a
+`dirName` subtree prefix-matches. The `confirm_verify_names` probes earn 47/48
+from the DN and critical forms too. Python `ssl` and Litebird agree on all five
+verdicts. `make security-https` runs **71** cases with 0 failures (66 before).
+
+Still open of this shape: nothing further is named — each GeneralName form the
+harness builds (DNS, iPAddress, RFC822, URI, dirName) now has its admit and
+refuse fixtures. Online OCSP/CRL retrieval, default-on revocation, pinning,
 TLS 1.3 resumption and an independent TLS implementation also remain open.
 
 ## Files
@@ -62,7 +78,7 @@ TLS 1.3 resumption and an independent TLS implementation also remain open.
 
 ## Described in
 
-`docs/phases/89-https-certificate-identity.md`, `docs/findings/95-https-ip-identity.md`, `docs/phases/100-https-certificate-chains-dates-and-ipv6.md`, `docs/findings/106-the-tls-fixtures-never-chained.md`, `docs/findings/153-every-certificate-refusal-said-the-same-thing.md`, `docs/phases/867-https-local-crl-revocation-checking.md`, `docs/findings/867-https-revoked-leaves-need-an-explicit-crl-check.md`, [`docs/phases/1096-a-revoked-intermediate-refuses-the-chain.md`](docs/phases/1096-a-revoked-intermediate-refuses-the-chain.md), [`docs/findings/1096-the-crl-check-was-the-leaf-s-only.md`](docs/findings/1096-the-crl-check-was-the-leaf-s-only.md), [`docs/phases/1271-key-usage-purpose-and-name-constraints-are-held-to-python.md`](docs/phases/1271-key-usage-purpose-and-name-constraints-are-held-to-python.md), [`docs/findings/1271-the-harness-never-asked-who-may-sign-or-serve.md`](docs/findings/1271-the-harness-never-asked-who-may-sign-or-serve.md), [`docs/phases/1285-https-name-constraints-cover-ip-addresses.md`](docs/phases/1285-https-name-constraints-cover-ip-addresses.md), [`docs/findings/1285-name-constraint-coverage-had-no-ip-addresses.md`](docs/findings/1285-name-constraint-coverage-had-no-ip-addresses.md), [`docs/phases/1301-https-name-constraints-cover-rfc822-and-uri.md`](../phases/1301-https-name-constraints-cover-rfc822-and-uri.md), [`docs/findings/1301-name-constraints-skipped-rfc822-and-uri.md`](../findings/1301-name-constraints-skipped-rfc822-and-uri.md)
+`docs/phases/89-https-certificate-identity.md`, `docs/findings/95-https-ip-identity.md`, `docs/phases/100-https-certificate-chains-dates-and-ipv6.md`, `docs/findings/106-the-tls-fixtures-never-chained.md`, `docs/findings/153-every-certificate-refusal-said-the-same-thing.md`, `docs/phases/867-https-local-crl-revocation-checking.md`, `docs/findings/867-https-revoked-leaves-need-an-explicit-crl-check.md`, [`docs/phases/1096-a-revoked-intermediate-refuses-the-chain.md`](docs/phases/1096-a-revoked-intermediate-refuses-the-chain.md), [`docs/findings/1096-the-crl-check-was-the-leaf-s-only.md`](docs/findings/1096-the-crl-check-was-the-leaf-s-only.md), [`docs/phases/1271-key-usage-purpose-and-name-constraints-are-held-to-python.md`](docs/phases/1271-key-usage-purpose-and-name-constraints-are-held-to-python.md), [`docs/findings/1271-the-harness-never-asked-who-may-sign-or-serve.md`](docs/findings/1271-the-harness-never-asked-who-may-sign-or-serve.md), [`docs/phases/1285-https-name-constraints-cover-ip-addresses.md`](docs/phases/1285-https-name-constraints-cover-ip-addresses.md), [`docs/findings/1285-name-constraint-coverage-had-no-ip-addresses.md`](docs/findings/1285-name-constraint-coverage-had-no-ip-addresses.md), [`docs/phases/1301-https-name-constraints-cover-rfc822-and-uri.md`](../phases/1301-https-name-constraints-cover-rfc822-and-uri.md), [`docs/findings/1301-name-constraints-skipped-rfc822-and-uri.md`](../findings/1301-name-constraints-skipped-rfc822-and-uri.md), [`docs/phases/1324-https-name-constraints-cover-the-subject-dn.md`](../phases/1324-https-name-constraints-cover-the-subject-dn.md), [`docs/findings/1324-name-constraints-skipped-the-subject-dn-and-the-critical-form.md`](../findings/1324-name-constraints-skipped-the-subject-dn-and-the-critical-form.md)
 
 ## Note
 

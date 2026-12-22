@@ -2686,7 +2686,12 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
         CssColor parsed;
         return CssColor::parse(text, parsed);
     };
-    if (canvas_context()) {
+    bool line_width_is_author_shadow = false;
+    if (name == "lineWidth") {
+        if (JsObject* object = property_cell(); object && object->exotic)
+            line_width_is_author_shadow = object->exotic->is_author_defined_property(object, name);
+    }
+    if (canvas_context() && !line_width_is_author_shadow) {
         if (name == "fillStyle") {
             // A style is exactly one of the three: a colour, a gradient or a
             // pattern. Setting any one clears the other two, so a `fillStyle`
@@ -2725,11 +2730,18 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                 canvas_context()->stroke_style = Color::parse(text);
             }
         } else if (name == "lineWidth") {
-            // §4.12.5.1.11: zero, negative, NaN and infinite widths are
-            // ignored, and the attribute keeps the width it had.
-            const double width = val.to_number();
+            // Web IDL converts the assigned value with ToNumber before the
+            // Canvas setter sees it. Invalid, nonpositive and nonfinite
+            // widths are ignored without changing the native state or mirror.
+            const double width = js_to_number(val);
             if (!std::isfinite(width) || width <= 0) return true;
-            canvas_context()->line_width = static_cast<float>(width);
+            // The renderer stores a float. Match the browser's saturated
+            // graphics-scalar conversion, then keep that accepted native
+            // value in the own JS mirror rather than the original argument.
+            const double max_width = static_cast<double>(std::numeric_limits<float>::max());
+            const float native_width = static_cast<float>(std::min(width, max_width));
+            canvas_context()->line_width = native_width;
+            val = JsValue::make_number(native_width);
         } else if (name == "globalCompositeOperation") {
             const std::string operation = val.to_string();
             if (!CanvasRenderingContext2D::is_composite_operation_name(operation)) return true;

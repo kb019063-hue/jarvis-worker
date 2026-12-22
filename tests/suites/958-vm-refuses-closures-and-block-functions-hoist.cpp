@@ -12,43 +12,46 @@ TEST(vm_refuses_closures_and_block_functions_hoist) {
         TestPage page;
         assert(page.js.eval(source).to_string() == expected);
     };
-    auto refused_with_ast = [](const char* source, const char* expected_ast) {
-        TestPage walked, compiled;
-        assert(walked.js.eval(source).to_string() == expected_ast);
-        bool failed = false;
-        try {
-            compiled.js.eval_bytecode(source);
-        } catch (const std::exception& e) {
-            failed = std::string(e.what()).find("not supported by the bytecode compiler") != std::string::npos;
-        }
-        assert(failed);
-    };
 
-    // Row 86: the five VM closure cases must refuse on the VM and answer rightly in the interpreter.
-    refused_with_ast("{ function f() { return x; } let x = 1; f() }", "1");
-    refused_with_ast("{ var f = function () { return x; }; let x = 2; f() }", "2");
-    refused_with_ast("{ let f = () => x; let x = 3; f() }", "3");
-    refused_with_ast("{ let x = 1; var f = () => { x++; return x; }; f(); f() }", "3");
-    refused_with_ast("function f() { let x = 1; function g() { return x; } x = 7; return g(); } f()", "7");
+    // Phase 1312: the VM captures enclosing locals in upvalue cells and
+    // resolves named function expression self-references directly.
+    agree("{ function f() { return x; } let x = 1; f() }", "1");
+    agree("{ var f = function () { return x; }; let x = 2; f() }", "2");
+    agree("{ let f = () => x; let x = 3; f() }", "3");
+    agree("{ let x = 1; var f = () => { x++; return x; }; f(); f() }", "3");
+    agree("function f() { let x = 1; function g() { return x; } x = 7; return g(); } f()", "7");
 
     // Additional closure-capture forms: typeof, plain/compound/for-of assignment, const,
     // enclosing param/var, multi-level nesting, sibling/self hoisted functions, switch scope,
     // and named function expression self-references.
-    refused_with_ast("{ let x = 1; function f() { return typeof x; } f() }", "number");
-    refused_with_ast("{ let x = 1; function f() { x = 9; } f(); x }", "9");
-    refused_with_ast("{ let x = 1; function f() { x += 2; } f(); x }", "3");
-    refused_with_ast("{ let x = 1; function f() { for (x of [4, 5]) {} } f(); x }", "5");
-    refused_with_ast("{ const x = 5; function f() { return x; } f() }", "5");
-    refused_with_ast("function f(a) { function g() { return a; } return g(); } f(4)", "4");
-    refused_with_ast("function f() { var a = 4; function g() { return a; } return g(); } f()", "4");
-    refused_with_ast("function f() { let x = 1; function g() { function h() { return x; } return h(); } return g(); } f()", "1");
-    refused_with_ast("{ function f() { return g(); } function g() { return 42; } f() }", "42");
-    refused_with_ast("{ function f() { return typeof f; } f() }", "function");
-    refused_with_ast("function o() { function f() { return g(); } function g() { return 42; } return f(); } o()", "42");
-    refused_with_ast("function o() { let x = 1; function f() { return x; } return f; } var x = 99; o()()", "1");
-    refused_with_ast("switch (1) { case 1: let x = 9; function f() { return x; } f(); }", "9");
-    refused_with_ast("var f = function self(n) { return n <= 1 ? 1 : n * self(n - 1); }; f(4)", "24");
-    refused_with_ast("function o() { var f = function self() { return () => self; }; return typeof f()(); } o()", "function");
+    agree("{ let x = 1; function f() { return typeof x; } f() }", "number");
+    agree("{ let x = 1; function f() { x = 9; } f(); x }", "9");
+    agree("{ let x = 1; function f() { x += 2; } f(); x }", "3");
+    agree("{ let x = 1; function f() { for (x of [4, 5]) {} } f(); x }", "5");
+    agree("{ const x = 5; function f() { return x; } f() }", "5");
+    agree("function f(a) { function g() { return a; } return g(); } f(4)", "4");
+    agree("function f() { var a = 4; function g() { return a; } return g(); } f()", "4");
+    agree("function f() { let x = 1; function g() { function h() { return x; } return h(); } return g(); } f()", "1");
+    agree("{ function f() { return g(); } function g() { return 42; } f() }", "42");
+    agree("{ function f() { return typeof f; } f() }", "function");
+    agree("function o() { function f() { return g(); } function g() { return 42; } return f(); } o()", "42");
+    agree("function o() { let x = 1; function f() { return x; } return f; } var x = 99; o()()", "1");
+    agree("switch (1) { case 1: let x = 9; function f() { return x; } f(); }", "9");
+    agree("var f = function self(n) { return n <= 1 ? 1 : n * self(n - 1); }; f(4)", "24");
+    agree("function o() { var f = function self() { return () => self; }; return typeof f()(); } o()", "function");
+    // Strict-mode assignment to a named function expression's own binding
+    // throws TypeError in the interpreter and stays refused by the bytecode compiler.
+    {
+        TestPage walked, compiled;
+        assert(walked.js.eval("var f = function self() { 'use strict'; try { self = 1; } catch (e) { return e.name; } return 'ok'; }; f()").to_string() == "TypeError");
+        bool refused = false;
+        try {
+            compiled.js.eval_bytecode("var f = function self() { 'use strict'; self = 1; return self; }; f()");
+        } catch (const std::exception& e) {
+            refused = std::string(e.what()).find("not supported by the bytecode compiler") != std::string::npos;
+        }
+        assert(refused);
+    }
 
     // Non-capturing nested functions (shadowed locally or top-level recursion) stay compiled on the VM.
     agree("function o() { let x = 1; function f() { var x = 2; return x; } return f() + ':' + x; } o()", "2:1");

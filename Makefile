@@ -23,6 +23,7 @@ SRCS = src/common/Color.cpp \
        src/dom/Selector.cpp \
        src/dom/FormState.cpp \
        src/dom/Document.cpp \
+       src/dom/ImportMap.cpp \
        src/dom/Comment.cpp \
        src/dom/ShadowRoot.cpp \
        src/dom/CustomElementRegistry.cpp \
@@ -157,7 +158,7 @@ XML_FLOOR ?= 1718
 # Subtests of the web-platform-tests in tests/wpt that must pass. Each of the
 # others is listed with its reason in tests/wpt/expected-failures.txt; the
 # runner also fails on one that fails and is not listed.
-WPT_FLOOR ?= 9570
+WPT_FLOOR ?= 10123
 # Generated documents for `make diff-xml`, and trees for its round trip; the
 # sanitizer build runs fewer of each.
 XML_DIFF_COUNT ?= 4000

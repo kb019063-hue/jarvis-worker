@@ -66,7 +66,6 @@ void BytecodeCompiler::compile_binding(const std::string& name, JsDeclKind kind)
     // has to update the parameter rather than shadow it.
     const int slot = resolve_local(name);
     if (kind == JsDeclKind::Var && slot == -1) {
-        reject_enclosing_local(name);
         size_t name_idx = m_function->chunk.add_constant(JsValue::make_string(name));
         emit_opcode(OpCode::OpSetGlobal);
         emit_byte(static_cast<uint8_t>(name_idx));
@@ -331,9 +330,33 @@ void BytecodeCompiler::begin_scope() {
 
 void BytecodeCompiler::end_scope() {
     m_scope_depth--;
+    size_t pop_to = m_locals.size();
+    bool any_captured = false;
+    while (pop_to > 0 && m_locals[pop_to - 1].depth > m_scope_depth) {
+        if (m_locals[pop_to - 1].is_captured) any_captured = true;
+        --pop_to;
+    }
+    if (any_captured) {
+        emit_opcode(OpCode::OpCloseUpvalues);
+        emit_byte(static_cast<uint8_t>(pop_to));
+    }
     while (!m_locals.empty() && m_locals.back().depth > m_scope_depth) {
         emit_opcode(OpCode::OpPop);
         m_locals.pop_back();
+    }
+}
+
+bool BytecodeCompiler::has_captured_local_from(size_t from_slot) const {
+    for (size_t i = from_slot; i < m_locals.size(); ++i) {
+        if (m_locals[i].is_captured) return true;
+    }
+    return false;
+}
+
+void BytecodeCompiler::emit_close_upvalues_from(size_t from_slot) {
+    if (has_captured_local_from(from_slot)) {
+        emit_opcode(OpCode::OpCloseUpvalues);
+        emit_byte(static_cast<uint8_t>(from_slot));
     }
 }
 
@@ -377,15 +400,16 @@ void BytecodeCompiler::instantiate_scope_lexicals(
         emit_opcode(OpCode::OpMarkTDZ);
         emit_byte(static_cast<uint8_t>(slot));
     }
-    const size_t saved_pending = m_pending_locals.size();
+    // Pre-allocate slots for all hoisted functions before compiling any body
+    // so self-referencing and mutually recursive sibling functions capture
+    // their real local slots directly.
+    std::vector<int> fn_slots;
+    fn_slots.reserve(functions.size());
     for (const FunctionDeclStmt* fn_decl : functions) {
-        if (fn_decl && fn_decl->fn && !fn_decl->fn->name.empty()) {
-            m_pending_locals.push_back(fn_decl->fn->name);
+        if (!fn_decl || !fn_decl->fn) {
+            fn_slots.push_back(-1);
+            continue;
         }
-    }
-    for (const FunctionDeclStmt* fn_decl : functions) {
-        if (!fn_decl || !fn_decl->fn) continue;
-        emit_function_value(*fn_decl->fn);
         int existing = -1;
         for (size_t i = m_locals.size(); i-- > search_start;) {
             if (m_locals[i].depth == m_scope_depth && m_locals[i].name == fn_decl->fn->name) {
@@ -393,19 +417,28 @@ void BytecodeCompiler::instantiate_scope_lexicals(
                 break;
             }
         }
-        if (existing != -1) {
-            m_locals[existing].is_const = false;
-            emit_opcode(OpCode::OpSetLocal);
-            emit_byte(static_cast<uint8_t>(existing));
-            emit_opcode(OpCode::OpPop);
+        if (existing == -1) {
+            existing = static_cast<int>(m_locals.size());
+            emit_opcode(OpCode::OpUndefined);
+            add_local(fn_decl->fn->name);
+        }
+        fn_slots.push_back(existing);
+    }
+    for (size_t fi = 0; fi < functions.size(); ++fi) {
+        const FunctionDeclStmt* fn_decl = functions[fi];
+        if (!fn_decl || !fn_decl->fn) continue;
+        emit_function_value(*fn_decl->fn);
+        const int existing = fn_slots[fi];
+        m_locals[existing].is_const = false;
+        emit_opcode(OpCode::OpSetLocal);
+        emit_byte(static_cast<uint8_t>(existing));
+        emit_opcode(OpCode::OpPop);
+        if (m_locals[existing].is_predeclared) {
             emit_opcode(OpCode::OpInitLocal);
             emit_byte(static_cast<uint8_t>(existing));
-        } else {
-            add_local(fn_decl->fn->name);
         }
         m_hoisted_functions.push_back(fn_decl);
     }
-    m_pending_locals.resize(saved_pending);
 }
 
 void BytecodeCompiler::emit_local_get(int slot, const std::string& name) {
@@ -438,6 +471,87 @@ void BytecodeCompiler::emit_local_set(int slot, const std::string& name) {
     }
 }
 
+int BytecodeCompiler::add_upvalue(const std::string& name, uint8_t index, bool is_local,
+                                  bool is_predeclared, bool is_const, bool is_self) {
+    for (size_t i = 0; i < m_upvalues.size(); ++i) {
+        if (m_upvalues[i].index == index && m_upvalues[i].is_local == is_local) {
+            return static_cast<int>(i);
+        }
+    }
+    if (m_upvalues.size() >= 256) {
+        throw std::runtime_error("Too many captured variables in closure (>256)");
+    }
+    m_upvalues.push_back({name, index, is_local, is_predeclared, is_const, is_self});
+    return static_cast<int>(m_upvalues.size() - 1);
+}
+
+int BytecodeCompiler::resolve_upvalue(const std::string& name) {
+    if (!m_parent || name.empty()) return -1;
+    const int local = m_parent->resolve_local(name);
+    if (local != -1) {
+        m_parent->m_locals[local].is_captured = true;
+        return add_upvalue(name, static_cast<uint8_t>(local), true,
+                           m_parent->m_locals[local].is_predeclared,
+                           m_parent->m_locals[local].is_const, false);
+    }
+    if (m_parent->is_self_name(name)) {
+        return add_upvalue(name, 0, true, false, false, true);
+    }
+    const int upval = m_parent->resolve_upvalue(name);
+    if (upval != -1) {
+        const auto& parent_uv = m_parent->m_upvalues[upval];
+        return add_upvalue(name, static_cast<uint8_t>(upval), false,
+                           parent_uv.is_predeclared, parent_uv.is_const, parent_uv.is_self);
+    }
+    return -1;
+}
+
+void BytecodeCompiler::emit_upvalue_get(int upval, const std::string& name) {
+    if (m_upvalues[upval].is_predeclared) {
+        size_t name_idx = m_function->chunk.add_constant(JsValue::make_string(name));
+        if (name_idx > 255) {
+            throw std::runtime_error("Too many constants in one chunk (>255)");
+        }
+        emit_opcode(OpCode::OpGetUpvalueChecked);
+        emit_byte(static_cast<uint8_t>(upval));
+        emit_byte(static_cast<uint8_t>(name_idx));
+    } else {
+        emit_opcode(OpCode::OpGetUpvalue);
+        emit_byte(static_cast<uint8_t>(upval));
+    }
+}
+
+void BytecodeCompiler::emit_upvalue_set(int upval, const std::string& name) {
+    if (m_upvalues[upval].is_self) {
+        emit_self_write_noop_or_throw();
+        return;
+    }
+    if (m_upvalues[upval].is_predeclared || m_upvalues[upval].is_const) {
+        size_t name_idx = m_function->chunk.add_constant(JsValue::make_string(name));
+        if (name_idx > 255) {
+            throw std::runtime_error("Too many constants in one chunk (>255)");
+        }
+        emit_opcode(OpCode::OpSetUpvalueChecked);
+        emit_byte(static_cast<uint8_t>(upval));
+        emit_byte(static_cast<uint8_t>(name_idx));
+    } else {
+        emit_opcode(OpCode::OpSetUpvalue);
+        emit_byte(static_cast<uint8_t>(upval));
+    }
+}
+
+bool BytecodeCompiler::is_self_name(const std::string& name) const {
+    return !m_self_expr_name.empty() && m_self_expr_name == name;
+}
+
+void BytecodeCompiler::emit_self_write_noop_or_throw() {
+    if (m_is_strict) {
+        throw std::runtime_error("Strict-mode assignment to named function expression is not supported by the bytecode compiler");
+    }
+    // Sloppy-mode writes to a named function expression's immutable name are ignored
+    // while leaving the RHS value on the stack.
+}
+
 void BytecodeCompiler::emit_function_value(const FunctionNode& node, const std::string* name_hint,
                                            bool is_function_expr) {
     if (m_catch_depth || m_finalizer_depth) {
@@ -449,6 +563,7 @@ void BytecodeCompiler::emit_function_value(const FunctionNode& node, const std::
         node.name.empty() ? "__anon__" : node.name, static_cast<int>(params.size()));
     BytecodeCompiler sub_compiler(sub_fn);
     sub_compiler.m_is_function = true;
+    sub_compiler.m_is_strict = node.is_strict;
     sub_compiler.m_parent = this;
     if (is_function_expr && !node.name.empty()) {
         sub_compiler.m_self_expr_name = node.name;
@@ -484,8 +599,18 @@ void BytecodeCompiler::emit_function_value(const FunctionNode& node, const std::
     if (const_idx > 255) {
         throw std::runtime_error("Too many constants in one chunk (>255)");
     }
-    emit_opcode(OpCode::OpConstant);
-    emit_byte(static_cast<uint8_t>(const_idx));
+    if (sub_compiler.m_upvalues.empty()) {
+        emit_opcode(OpCode::OpConstant);
+        emit_byte(static_cast<uint8_t>(const_idx));
+    } else {
+        emit_opcode(OpCode::OpClosure);
+        emit_byte(static_cast<uint8_t>(const_idx));
+        emit_byte(static_cast<uint8_t>(sub_compiler.m_upvalues.size()));
+        for (const auto& uv : sub_compiler.m_upvalues) {
+            emit_byte(uv.is_local ? 1 : 0);
+            emit_byte(uv.index);
+        }
+    }
 }
 
 int BytecodeCompiler::resolve_local(const std::string& name) {
@@ -504,28 +629,6 @@ int BytecodeCompiler::resolve_var_local(const std::string& name) const {
         }
     }
     return -1;
-}
-
-void BytecodeCompiler::reject_enclosing_local(const std::string& name) const {
-    if (name.empty()) return;
-    if (!m_self_expr_name.empty() && m_self_expr_name == name) {
-        throw std::runtime_error("Named function expression self-references are not supported by the bytecode compiler");
-    }
-    for (const BytecodeCompiler* p = m_parent; p; p = p->m_parent) {
-        if (!p->m_self_expr_name.empty() && p->m_self_expr_name == name) {
-            throw std::runtime_error("Closures over enclosing local bindings are not supported by the bytecode compiler");
-        }
-        for (const auto& local : p->m_locals) {
-            if (!local.name.empty() && local.name == name) {
-                throw std::runtime_error("Closures over enclosing local bindings are not supported by the bytecode compiler");
-            }
-        }
-        for (const auto& pending : p->m_pending_locals) {
-            if (pending == name) {
-                throw std::runtime_error("Closures over enclosing local bindings are not supported by the bytecode compiler");
-            }
-        }
-    }
 }
 
 std::shared_ptr<BytecodeFunction> BytecodeCompiler::compile(const BlockStmt* program) {
@@ -822,8 +925,28 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         const size_t exhausted = emit_jump(OpCode::OpJumpIfFalse);
         emit_opcode(OpCode::OpPop);                    // [value]
         // Assignment to a simple name and a var declaration both update the
-        // existing local when there is one, otherwise the VM global.
-        compile_binding(each->target->name, JsDeclKind::Var);
+        // existing local when there is one; an assignment target also writes
+        // captured upvalues before falling back to VM globals.
+        if (!each->declares) {
+            const int slot = resolve_local(each->target->name);
+            if (slot != -1) {
+                emit_local_set(slot, each->target->name);
+                emit_opcode(OpCode::OpPop);
+            } else if (int upval = resolve_upvalue(each->target->name); upval != -1) {
+                emit_upvalue_set(upval, each->target->name);
+                emit_opcode(OpCode::OpPop);
+            } else if (is_self_name(each->target->name)) {
+                emit_self_write_noop_or_throw();
+                emit_opcode(OpCode::OpPop);
+            } else {
+                size_t name_idx = m_function->chunk.add_constant(JsValue::make_string(each->target->name));
+                emit_opcode(OpCode::OpSetGlobal);
+                emit_byte(static_cast<uint8_t>(name_idx));
+                emit_opcode(OpCode::OpPop);
+            }
+        } else {
+            compile_binding(each->target->name, JsDeclKind::Var);
+        }
         m_loops.push_back({loop_start, false, {}, {}, false, true, m_locals.size(), false,
                            m_protected_depth,
                            m_is_function || has_empty_script_completion(each->body.get()),
@@ -1080,6 +1203,7 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
                     m_loops.pop_back();
                 }
                 if (m_locals.size() > target.locals) {
+                    emit_close_upvalues_from(target.locals);
                     emit_opcode(OpCode::OpSetLocal);
                     emit_byte(static_cast<uint8_t>(target.locals));
                     emit_opcode(OpCode::OpPop);
@@ -1314,6 +1438,7 @@ void BytecodeCompiler::emit_loop_jump(size_t target, bool is_break) {
                 if (m_loops.back().is_for_of) emit_opcode(OpCode::OpIteratorClose);
                 m_loops.pop_back();
             }
+            emit_close_upvalues_from(handler.locals);
             for (size_t j = handler.locals; j < m_locals.size(); ++j) {
                 emit_opcode(OpCode::OpPop);
             }
@@ -1331,6 +1456,7 @@ void BytecodeCompiler::emit_loop_jump(size_t target, bool is_break) {
                 m_locals.resize(handler.locals);
             }
         }
+        emit_close_upvalues_from(target_locals);
         for (size_t i = target_locals; i < m_locals.size(); ++i) {
             emit_opcode(OpCode::OpPop);
         }
@@ -1364,6 +1490,7 @@ void BytecodeCompiler::emit_loop_jump(size_t target, bool is_break) {
     // No active handlers between this jump and `target`.
     // A jump out of a loop or switch skips block epilogues;
     // remove the locals those epilogues would otherwise have removed.
+    emit_close_upvalues_from(target_locals);
     for (size_t i = target_locals; i < m_locals.size(); ++i) {
         emit_opcode(OpCode::OpPop);
     }
@@ -1412,8 +1539,12 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
         int local_slot = resolve_local(id->name);
         if (local_slot != -1) {
             emit_local_get(local_slot, id->name);
+        } else if (int upval = resolve_upvalue(id->name); upval != -1) {
+            emit_upvalue_get(upval, id->name);
+        } else if (is_self_name(id->name)) {
+            emit_opcode(OpCode::OpGetLocal);
+            emit_byte(0);
         } else {
-            reject_enclosing_local(id->name);
             size_t name_idx = m_function->chunk.add_constant(JsValue::make_string(id->name));
             emit_opcode(quiet_unresolvable ? OpCode::OpGetGlobal : OpCode::OpGetGlobalChecked);
             emit_byte(static_cast<uint8_t>(name_idx));
@@ -1478,8 +1609,12 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
                 int local_slot = resolve_local(id_target->name);
                 if (local_slot != -1) {
                     emit_local_get(local_slot, id_target->name);
+                } else if (int upval = resolve_upvalue(id_target->name); upval != -1) {
+                    emit_upvalue_get(upval, id_target->name);
+                } else if (is_self_name(id_target->name)) {
+                    emit_opcode(OpCode::OpGetLocal);
+                    emit_byte(0);
                 } else {
-                    reject_enclosing_local(id_target->name);
                     size_t name_idx = m_function->chunk.add_constant(JsValue::make_string(id_target->name));
                     emit_opcode(OpCode::OpGetGlobalChecked);
                     emit_byte(static_cast<uint8_t>(name_idx));
@@ -1495,8 +1630,11 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
             int local_slot = resolve_local(id_target->name);
             if (local_slot != -1) {
                 emit_local_set(local_slot, id_target->name);
+            } else if (int upval = resolve_upvalue(id_target->name); upval != -1) {
+                emit_upvalue_set(upval, id_target->name);
+            } else if (is_self_name(id_target->name)) {
+                emit_self_write_noop_or_throw();
             } else {
-                reject_enclosing_local(id_target->name);
                 size_t name_idx = m_function->chunk.add_constant(JsValue::make_string(id_target->name));
                 emit_opcode(OpCode::OpSetGlobal);
                 emit_byte(static_cast<uint8_t>(name_idx));
@@ -1564,8 +1702,12 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
                 int slot = resolve_local(id->name);
                 if (slot != -1) {
                     emit_local_get(slot, id->name);
+                } else if (int upval = resolve_upvalue(id->name); upval != -1) {
+                    emit_upvalue_get(upval, id->name);
+                } else if (is_self_name(id->name)) {
+                    emit_opcode(OpCode::OpGetLocal);
+                    emit_byte(0);
                 } else {
-                    reject_enclosing_local(id->name);
                     size_t name_idx = m_function->chunk.add_constant(JsValue::make_string(id->name));
                     emit_opcode(OpCode::OpGetGlobalChecked);
                     emit_byte(static_cast<uint8_t>(name_idx));
@@ -1583,8 +1725,11 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
             int slot = resolve_local(id->name);
             if (slot != -1) {
                 emit_local_set(slot, id->name);
+            } else if (int upval = resolve_upvalue(id->name); upval != -1) {
+                emit_upvalue_set(upval, id->name);
+            } else if (is_self_name(id->name)) {
+                emit_self_write_noop_or_throw();
             } else {
-                reject_enclosing_local(id->name);
                 size_t name_idx = m_function->chunk.add_constant(JsValue::make_string(id->name));
                 emit_opcode(OpCode::OpSetGlobal);
                 emit_byte(static_cast<uint8_t>(name_idx));

@@ -4954,8 +4954,8 @@ std::vector<RoundRectCornerInput> round_rect_corners(const JsValue& radii, JsObj
     js_throw_type_error(message, error_prototype);
 }
 
-double dash_value_to_number(const JsValue& value, JsObject* error_prototype, const char* interface_name) {
-    const std::string prefix = std::string("Failed to execute 'setLineDash' on '") + interface_name + "': ";
+double dash_value_to_number(const JsValue& value, JsObject* error_prototype, const std::string& prefix) {
+    if (value.type == JsType::Number) return value.to_number();
     JsValue prim = value;
     ScopedJsRoots prim_roots{&prim};
     if (value.is_object_like()) {
@@ -4996,8 +4996,7 @@ double dash_value_to_number(const JsValue& value, JsObject* error_prototype, con
     return js_to_number(prim, error_prototype);
 }
 
-std::vector<double> dash_sequence(const JsValue& value, JsObject* error_prototype, const char* interface_name) {
-    const std::string prefix = std::string("Failed to execute 'setLineDash' on '") + interface_name + "': ";
+std::vector<double> dash_sequence(const JsValue& value, JsObject* error_prototype, const std::string& prefix) {
     if (!value.is_object_like())
         throw_dash_type_error(error_prototype, prefix + "The provided value cannot be converted to a sequence.");
     ScopedJsRoots value_roots{&value};
@@ -5012,7 +5011,7 @@ std::vector<double> dash_sequence(const JsValue& value, JsObject* error_prototyp
             if (index >= count) break;
             JsValue item = js_array_get(value, index++);
             ScopedJsRoots item_roots{&item};
-            values.push_back(dash_value_to_number(item, error_prototype, interface_name));
+            values.push_back(dash_value_to_number(item, error_prototype, prefix));
         }
         return values;
     }
@@ -5038,7 +5037,7 @@ std::vector<double> dash_sequence(const JsValue& value, JsObject* error_prototyp
         if (step.get_property("done").is_truthy()) break;
         JsValue item = step.get_property("value");
         ScopedJsRoots item_roots{&item};
-        values.push_back(dash_value_to_number(item, error_prototype, interface_name));
+        values.push_back(dash_value_to_number(item, error_prototype, prefix));
     }
     return values;
 }
@@ -5237,7 +5236,8 @@ void setup_canvas_2d_context(Iface& I) {
                 js_throw_type_error(std::string("Failed to execute 'setLineDash' on '") + interface_name +
                                     "': 1 argument required, but only " + std::to_string(args.size()) + " present.",
                                     error_prototype);
-            const std::vector<double> values = dash_sequence(args[0], error_prototype, interface_name);
+            const std::string prefix = std::string("Failed to execute 'setLineDash' on '") + interface_name + "': ";
+            const std::vector<double> values = dash_sequence(args[0], error_prototype, prefix);
             std::vector<float> segments;
             segments.reserve(values.size());
             for (const double value : values) {

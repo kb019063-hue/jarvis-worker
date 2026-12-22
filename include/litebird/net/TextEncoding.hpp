@@ -134,8 +134,10 @@ bool decode_with_encoding(std::string_view bytes, EncodingId encoding, std::stri
 /// `mode_in` is the mode the previous chunk ended in, `*mode_out` the one this
 /// chunk ends in (0 ASCII, 1 Roman, 2 Katakana, 3 double-byte). Every other
 /// encoding ignores both and is decoded exactly as `decode_with_encoding` does.
+/// On a fatal EUC-JP error, `restored_byte` receives the ASCII byte restored
+/// by its handler, or -1 if no byte was restored. Unread input is not returned.
 bool decode_stream_chunk(std::string_view bytes, EncodingId encoding, std::string& out_utf8,
-                         bool fatal, int mode_in, int* mode_out);
+                         bool fatal, int mode_in, int* mode_out, int* restored_byte = nullptr);
 
 /// WHATWG Encoding Standard §6 "decode": sniffs and strips at most one leading
 /// BOM (`UTF-8`, `UTF-16BE`, `UTF-16LE`), otherwise uses `fallback_encoding`,

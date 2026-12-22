@@ -394,7 +394,7 @@ bool decode_big5(std::string_view bytes, std::string& out, bool fatal) {
     }
 }
 
-bool decode_euc_jp(std::string_view bytes, std::string& out, bool fatal) {
+bool decode_euc_jp(std::string_view bytes, std::string& out, bool fatal, int* restored_byte = nullptr) {
     ByteQueue q(bytes);
     bool jis0212 = false;
     uint8_t leading = 0;
@@ -448,6 +448,9 @@ bool decode_euc_jp(std::string_view bytes, std::string& out, bool fatal) {
             }
             if (b <= 0x7Fu) {
                 q.restore1(b);
+                // The caller may need the byte restored to the input queue
+                // even when fatal mode stops this invocation immediately.
+                if (fatal && restored_byte) *restored_byte = b;
             }
             if (fatal) {
                 return false;
@@ -1598,7 +1601,13 @@ bool sniff_bom_encoding(std::string_view bytes, EncodingId& out, std::size_t& bo
 }
 
 bool decode_stream_chunk(std::string_view bytes, EncodingId encoding, std::string& out_utf8,
-                         bool fatal, int mode_in, int* mode_out) {
+                         bool fatal, int mode_in, int* mode_out, int* restored_byte) {
+    if (restored_byte) *restored_byte = -1;
+    if (encoding == EncodingId::EucJp) {
+        out_utf8.clear();
+        out_utf8.reserve(bytes.size());
+        return decode_euc_jp(bytes, out_utf8, fatal, restored_byte);
+    }
     if (encoding != EncodingId::Iso2022Jp) return decode_with_encoding(bytes, encoding, out_utf8, fatal);
     return decode_iso2022_jp(bytes, out_utf8, fatal, mode_in, mode_out);
 }

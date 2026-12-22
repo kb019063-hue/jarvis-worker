@@ -114,6 +114,10 @@ struct DecoderState : JsExotic {
     /// chunk completes them. Empty between streams, which is how a one-shot
     /// `decode()` stays what it was.
     std::string stream_bytes;
+    /// EUC-JP's handler can restore an ASCII byte to the input queue just
+    /// before a fatal streaming error. Keep it independently of the decoder
+    /// state reset, and consume it exactly once on the next decode.
+    int restored_byte{-1};
     /// §7.1 "BOM seen": the first scalar value a *decoder* produces is skipped
     /// when it is U+FEFF, and only that one. It is not a byte prefix: the
     /// bytes `FE FF` are a byte order mark under UTF-16BE and the character
@@ -409,6 +413,10 @@ void setup_decoder(JsObject* proto, JsValue& constructor) {
         // decoder, whatever the last one was in the middle of.
         if (!state->do_not_flush) restart_decoder(*state);
         state->do_not_flush = stream;
+        if (state->restored_byte >= 0) {
+            bytes.insert(bytes.begin(), static_cast<char>(state->restored_byte));
+            state->restored_byte = -1;
+        }
 
         // §11.1.1: the bytes a previous chunk ended inside of are this chunk's
         // beginning. A BOM split across two chunks needs no rule of its own:
@@ -427,14 +435,18 @@ void setup_decoder(JsObject* proto, JsValue& constructor) {
         }
 
         std::string out;
+        int restored_byte = -1;
         const bool ok = decode_stream_chunk(head, state->encoding, out, state->fatal, state->iso_mode,
-                                            &state->iso_mode);
+                                            &state->iso_mode, &restored_byte);
         if (!ok) {
             // §7.2 step 5: "do not flush" is cleared before the throw, so the
             // next call starts a new decoder rather than continuing a stream
             // that has already failed.
             state->do_not_flush = false;
             restart_decoder(*state);
+            // A streaming error retains only the handler-restored byte, not
+            // the rest of this call's input or its held-back incomplete tail.
+            if (stream) state->restored_byte = restored_byte;
             js_throw_type_error("Failed to execute 'decode' on 'TextDecoder': The encoded data was not valid.");
         }
         strip_byte_order_mark(*state, out);

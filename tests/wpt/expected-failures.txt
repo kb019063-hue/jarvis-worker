@@ -16,7 +16,6 @@ domparsing/xml-serialization.xhtml	DocumentType: 'APOSTROPHE' (U+0027) and 'QUOT
 encoding/encodeInto-tail-unmodified.any.js	(harness)	too-slow-for-the-runner
 encoding/textdecoder-arguments.any.js	TextDecoder decode() with array buffer detached during arg conversion	argument-conversion-order
 encoding/textdecoder-eof.any.js	TextDecoder end-of-queue handling using stream: true	streaming-reprocess
-encoding/textdecoder-mistakes.any.js	EUC-JP JIS0212 state after a fatal streaming error	euc-jp-restore
 encoding/textdecoder-mistakes.any.js	stream: utf-8	streaming-reprocess
 encoding/textdecoder-mistakes.any.js	stream: gbk	gbk-streaming
 encoding/textdecoder-mistakes.any.js	fatal stream: iso-2022-jp	iso-2022-jp-state-after-fatal

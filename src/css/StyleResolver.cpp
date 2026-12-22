@@ -1385,6 +1385,11 @@ std::size_t ComputedStyle::hash() const {
     // differ only in the width they asked for measure to different widths.
     hash_combine(h, hash_float(font_stretch));
     hash_combine(h, static_cast<std::size_t>(ligature_flags()));
+    // And the two word separations, for the same reason: they are part of
+    // what the text measures, so two styles that differ only there may not
+    // share a cache entry.
+    hash_combine(h, hash_float(letter_spacing_px));
+    hash_combine(h, hash_float(word_spacing_px));
     if (!font_family.empty()) hash_combine(h, std::hash<std::string>{}(font_family));
     hash_combine(h, hash_float(line_height));
     hash_combine(h, hash_float(line_height_number));
@@ -1729,6 +1734,8 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
     s.font_style_oblique_stated = key->font_style_oblique_stated;
     s.font_style_oblique_deg = key->font_style_oblique_deg;
     s.font_kerning = key->font_kerning;
+    s.letter_spacing_px = key->letter_spacing_px;
+    s.word_spacing_px = key->word_spacing_px;
     s.font_stretch = key->font_stretch;
     s.font_variant_ligatures = key->font_variant_ligatures;
     s.font_feature_lig_enable = key->font_feature_lig_enable;
@@ -6432,6 +6439,29 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         else if (val_lower == "none") style.font_kerning = FontKerning::None;
         else if (val_lower == "normal") style.font_kerning = FontKerning::Normal;
         else if (val_lower == "auto" || val_lower == "initial") style.font_kerning = FontKerning::Auto;
+    } else if (prop == "letter-spacing" || prop == "word-spacing") {
+        // CSS Text 3 §3.1. `normal` is the initial value and adds nothing; a
+        // length is resolved here, where the element's own font size is known,
+        // because `em` is relative to it. A percentage is not a value of
+        // either property and leaves the inherited one alone. Both inherit:
+        // `letter-spacing` on a `<p>` spaces its `<span>`s too.
+        float& value = prop == "letter-spacing" ? style.letter_spacing_px
+                                                : style.word_spacing_px;
+        if (val_lower == "initial" || val_lower == "unset") {
+            value = 0.0f;
+        } else if (val_lower != "inherit") {
+            // A share is of the element's own font size, which is known here,
+            // and it is resolved now: Chromium 158 lays `letter-spacing: 10%`
+            // out at 2px a character under a 20px font, and `word-spacing:
+            // 50%` at 10px, while `getComputedStyle` keeps answering the
+            // share as written. `parse_length` leaves a percentage's number
+            // behind, which is what this multiplies.
+            if (val.find('%') != std::string::npos) {
+                value = parse_length(val, 0.0f) * style.font_size / 100.0f;
+            } else {
+                value = parse_length(val, 0.0f);
+            }
+        }
     } else if (prop == "font-variant-ligatures") {
         if (val_lower == "inherit" || val_lower == "unset") {
             style.font_variant_ligatures = m_inherit_parent ? m_inherit_parent->font_variant_ligatures : FontVariantLigatures::Normal;
@@ -6949,28 +6979,52 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         if (v.find("inline-size") != std::string::npos) style.container_type = ContainerType::InlineSize;
         else if (v.find("size") != std::string::npos) style.container_type = ContainerType::Size;
     } else if (prop == "contain") {
-        uint8_t flags = 0;
-        std::stringstream ss(val);
-        std::string tok;
-        while (ss >> tok) {
-            if (tok == "none") {
-                flags = 0;
-                break;
-            } else if (tok == "strict") {
-                flags = static_cast<uint8_t>(Containment::Strict);
-            } else if (tok == "content") {
-                flags = static_cast<uint8_t>(Containment::Content);
-            } else if (tok == "layout") {
-                flags |= static_cast<uint8_t>(Containment::Layout);
-            } else if (tok == "paint") {
-                flags |= static_cast<uint8_t>(Containment::Paint);
-            } else if (tok == "size") {
-                flags |= static_cast<uint8_t>(Containment::Size);
-            } else if (tok == "style") {
-                flags |= static_cast<uint8_t>(Containment::Style);
-            }
+        // CSS Containment 3 §3: `none | strict | content | [ size || layout ||
+        // style || paint || inline-size ]`. `strict` and `content` are whole
+        // values and take no companion, `size` and `inline-size` name the same
+        // two axes and cannot both appear, and no keyword repeats. A value the
+        // grammar refuses drops the declaration, which is what Chromium 158
+        // does: asked with `contain: paint bogus` on the root it left the
+        // body's background on the canvas, where `contain: paint` took it off,
+        // and `contain: inline-size size` read as `none`. The loop before this
+        // took every keyword it knew and quietly dropped the rest, so one
+        // unknown word narrowed the value instead of refusing it -- and it read
+        // `val`, not `val_lower`, so `contain: PAINT` was ignored outright.
+        std::vector<std::string> tokens;
+        {
+            std::stringstream ss(val_lower);
+            std::string tok;
+            while (ss >> tok) tokens.push_back(tok);
         }
-        style.containment = flags;
+        uint8_t flags = 0;
+        bool valid = !tokens.empty();
+        for (const std::string& tok : tokens) {
+            if (tok == "none" || tok == "strict" || tok == "content") {
+                if (tokens.size() != 1) { valid = false; break; }
+                flags = tok == "none" ? 0
+                     : tok == "strict" ? static_cast<uint8_t>(Containment::Strict)
+                                       : static_cast<uint8_t>(Containment::Content);
+                continue;
+            }
+            uint8_t bit = 0;
+            if (tok == "layout") bit = static_cast<uint8_t>(Containment::Layout);
+            else if (tok == "paint") bit = static_cast<uint8_t>(Containment::Paint);
+            else if (tok == "style") bit = static_cast<uint8_t>(Containment::Style);
+            else if (tok == "size") bit = static_cast<uint8_t>(Containment::Size);
+            else if (tok == "inline-size") bit = static_cast<uint8_t>(Containment::InlineSize);
+            else { valid = false; break; }
+            if ((flags & bit) != 0) { valid = false; break; }   // a keyword twice
+            if (((bit == static_cast<uint8_t>(Containment::Size)) &&
+                 (flags & static_cast<uint8_t>(Containment::InlineSize)) != 0) ||
+                ((bit == static_cast<uint8_t>(Containment::InlineSize)) &&
+                 (flags & static_cast<uint8_t>(Containment::Size)) != 0)) {
+                valid = false; break;                            // the two axes are one choice
+            }
+            flags |= bit;
+        }
+        // A refused value leaves the style as it was, the way a declaration
+        // the parser drops never reaches the cascade.
+        if (valid) style.containment = flags;
     }
 }
 
@@ -8210,6 +8264,8 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.font_style_oblique_stated = parent_style->font_style_oblique_stated;
         style.font_style_oblique_deg = parent_style->font_style_oblique_deg;
         style.font_kerning = parent_style->font_kerning;
+        style.letter_spacing_px = parent_style->letter_spacing_px;
+        style.word_spacing_px = parent_style->word_spacing_px;
         style.font_stretch = parent_style->font_stretch;
         style.font_variant_ligatures = parent_style->font_variant_ligatures;
         style.font_feature_lig_enable = parent_style->font_feature_lig_enable;
@@ -8576,6 +8632,8 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     const float inherited_font_size = style.font_size;
     const std::string inherited_font_family = style.font_family;
     const FontKerning inherited_font_kerning = style.font_kerning;
+    const float inherited_letter_spacing = style.letter_spacing_px;
+    const float inherited_word_spacing = style.word_spacing_px;
     const float inherited_font_stretch = style.font_stretch;
     const uint8_t inherited_font_variant_ligatures = style.font_variant_ligatures;
     const uint8_t inherited_font_feature_lig_enable = style.font_feature_lig_enable;
@@ -9061,6 +9119,8 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                     else if (longhand == "color-scheme") style.dark_color_scheme = inherited_dark_color_scheme;
                     else if (longhand == "font-family") style.font_family = inherited_font_family;
                     else if (longhand == "font-kerning") style.font_kerning = inherited_font_kerning;
+                    else if (longhand == "letter-spacing") style.letter_spacing_px = inherited_letter_spacing;
+                    else if (longhand == "word-spacing") style.word_spacing_px = inherited_word_spacing;
                     else if (longhand == "font-stretch") style.font_stretch = inherited_font_stretch;
                     else if (longhand == "font-variant-ligatures") style.font_variant_ligatures = inherited_font_variant_ligatures;
                     else if (longhand == "font-feature-settings") {

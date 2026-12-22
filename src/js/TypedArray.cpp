@@ -572,8 +572,7 @@ struct TypedArrayRealm {
 // each get their own ArrayBuffer/TypedArray prototypes without racing on one
 // process-wide struct. The map is process-lifetime (raw non-owning pointers,
 // rooted by each realm's global environment) so exit never races heap teardown.
-TypedArrayRealm& realm() {
-    const JsIntrinsics* key = &JsIntrinsics::get();
+TypedArrayRealm& typed_array_realm_for(const JsIntrinsics* key) {
     thread_local const JsIntrinsics* cached_key = nullptr;
     thread_local TypedArrayRealm* cached_val = nullptr;
     if (cached_key == key && cached_val) return *cached_val;
@@ -585,6 +584,8 @@ TypedArrayRealm& realm() {
     cached_val = &entry;
     return entry;
 }
+
+TypedArrayRealm& realm() { return typed_array_realm_for(&JsIntrinsics::get()); }
 
 JsValue allocate_buffer_object(const std::shared_ptr<ArrayBufferData>& bytes) {
     JsObject* cell = Heap::default_heap().allocate_object();
@@ -734,7 +735,13 @@ JsValue construct_view(Args args, ElementType self_type) {
             cell->exotic = std::make_shared<TypedArrayView>(data);
             return JsValue::make_object(cell);
         }
-        JsObject* proto = realm().protos[static_cast<int>(type)];
+        // §23.2.5.1 through §10.1.14: the default prototype is the kind's
+        // intrinsic of the realm the newTarget names (or the callee's, or
+        // the current one), not whichever realm is current when the view is
+        // made.
+        JsObject* proto = typed_array_realm_for(JsValue::default_proto_realm())
+                              .protos[static_cast<int>(type)];
+        if (!proto) proto = realm().protos[static_cast<int>(type)];
         return make_view_object(std::move(data), proto);
     };
 
@@ -1113,7 +1120,10 @@ JsValue construct_data_view(Args args) {
         return JsValue::make_object(cell);
     }
     JsObject* cell = Heap::default_heap().allocate_object();
-    cell->prototype = realm().dataview_proto;
+    // §25.3.2.1 step 10 through §10.1.14: %DataView.prototype% of the realm
+    // the newTarget names when its own `prototype` was not usable.
+    JsObject* default_proto = typed_array_realm_for(JsValue::default_proto_realm()).dataview_proto;
+    cell->prototype = default_proto ? default_proto : realm().dataview_proto;
     cell->exotic = std::make_shared<DataViewHolder>(data);
     return JsValue::make_object(cell);
 }
@@ -1394,7 +1404,16 @@ void install_array_buffer(JsIntrinsics& intrinsics, JsEnvironment& global) {
             cell->exotic = std::make_shared<ArrayBufferHolder>(bytes);
             return JsValue::make_object(cell);
         }
-        return make_buffer_object(bytes);
+        JsValue buffer = make_buffer_object(bytes);
+        // §25.1.2.1 through §10.1.14: when new.target's `prototype` was read
+        // and was not an object, %ArrayBuffer.prototype% comes from
+        // new.target's realm — the buffer's own realm otherwise.
+        if (JsObject* cell = buffer.object_val) {
+            JsObject* default_proto =
+                typed_array_realm_for(JsValue::default_proto_realm()).array_buffer_proto;
+            if (default_proto) cell->prototype = default_proto;
+        }
+        return buffer;
     });
     constructor.define_property("prototype", proto_value, 0);
     realm().array_buffer_ctor_cell = constructor.as_prototype();
@@ -1503,6 +1522,75 @@ void install_array_buffer(JsIntrinsics& intrinsics, JsEnvironment& global) {
         const std::size_t avail = begin < cur_len ? std::min(new_len, cur_len - begin) : 0;
         if (avail > 0) std::memcpy(next->bytes.data(), buffer->bytes.data() + begin, avail);
         return made;
+    });
+
+    // The Stage 2.7 immutable-`ArrayBuffer` proposal's `sliceToImmutable`, the
+    // sibling of `transferToImmutable` above. Three things part it from `slice`:
+    // no species constructor is consulted (so nothing of the receiver's is read
+    // but its internal slots and the two range arguments), the answer is an
+    // immutable buffer, and the bounds are resolved against the length the
+    // receiver had *before* either argument was coerced — while the copy is
+    // taken after, from a buffer that may have shrunk or been detached by a
+    // `valueOf`, which is what the `currentLen < final` RangeError is for.
+    //
+    //   5. Let len be O.[[ArrayBufferByteLength]].
+    //   6. Let bounds be ? ResolveBounds(len, start, end).
+    //   7. Let first be bounds.[[From]].
+    //   8. Let final be bounds.[[To]].
+    //   9. Let newLen be max(final - first, 0).
+    //  12. Let fromBuf be O.[[ArrayBufferData]].
+    //  13. Let currentLen be O.[[ArrayBufferByteLength]].
+    //  14. If currentLen < final, throw a RangeError exception.
+    //  15. Let newBuffer be ? AllocateImmutableArrayBuffer(%ArrayBuffer%, newLen,
+    //      fromBuf, first, newLen).
+    define_non_ctor_method(proto, "sliceToImmutable", 2, [](Args args) {
+        auto buffer = buffer_of(JsValue::current_this());
+        if (!buffer)
+            js_throw_type_error(
+                "ArrayBuffer.prototype.sliceToImmutable: receiver is not an ArrayBuffer");
+        if (buffer->detached)
+            js_throw_type_error("ArrayBuffer.prototype.sliceToImmutable: the buffer was detached");
+        const std::size_t len = buffer->bytes.size();
+        // ResolveBounds: a relative index counts from `len`, which is the
+        // length read above and not the one the coercions left behind.
+        auto resolve = [len](const JsValue& argument, std::size_t& out) {
+            const double relative = to_integer_or_infinity(js_to_number(argument));
+            double index = relative;
+            if (std::isinf(index) && index < 0) index = 0;
+            else if (index < 0) index += static_cast<double>(len);
+            if (index < 0) index = 0;
+            if (index > static_cast<double>(len)) index = static_cast<double>(len);
+            out = std::isnan(index) ? 0 : static_cast<std::size_t>(index);
+        };
+        std::size_t first = 0;
+        std::size_t final = len;
+        resolve(js_arg(args, 0), first);
+        // `end` undefined is the whole tail, not ToIntegerOrInfinity(undefined).
+        if (args.size() > 1 && !args[1].is_undefined()) resolve(args[1], final);
+        const std::size_t new_len = final > first ? final - first : 0;
+
+        if (buffer->detached)
+            js_throw_type_error("ArrayBuffer.prototype.sliceToImmutable: the buffer was detached");
+        const std::size_t current_len = buffer->bytes.size();
+        if (current_len < final)
+            js_throw_range_error(
+                "ArrayBuffer.prototype.sliceToImmutable: the buffer shrank below the requested end");
+        if (new_len > kMaxArrayBufferByteLength)
+            js_throw_range_error(
+                "ArrayBuffer.prototype.sliceToImmutable: newByteLength exceeds allocation limit");
+
+        auto next = std::make_shared<ArrayBufferData>();
+        next->resizable = false;
+        next->immutable = true;
+        next->max_byte_length = new_len;
+        try {
+            next->bytes.assign(new_len, 0);
+        } catch (const std::bad_alloc&) {
+            js_throw_range_error(
+                "ArrayBuffer.prototype.sliceToImmutable: buffer allocation failed");
+        }
+        if (new_len > 0) std::memcpy(next->bytes.data(), buffer->bytes.data() + first, new_len);
+        return make_buffer_object(next);
     });
 
     constructor.define_property("isView", js_make_method("isView", 1, [](Args args) {

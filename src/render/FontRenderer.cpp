@@ -8043,10 +8043,59 @@ float FontRenderer::advance_in_family(uint32_t codepoint, float font_size, int f
     return std::max(1.0f, font_size * 0.55f);
 }
 
+// The characters of a UTF-8 run, so a space can be told from the rest. Only
+// the count and which are U+0020 matter here.
+static std::vector<uint32_t> spacing_codepoints(std::string_view text) {
+    std::vector<uint32_t> cps;
+    cps.reserve(text.size());
+    std::size_t pos = 0;
+    while (pos < text.size()) {
+        const unsigned char lead = static_cast<unsigned char>(text[pos]);
+        uint32_t cp = lead;
+        std::size_t extra = 0;
+        if (lead >= 0xF0) { cp = lead & 0x07u; extra = 3; }
+        else if (lead >= 0xE0) { cp = lead & 0x0Fu; extra = 2; }
+        else if (lead >= 0xC0) { cp = lead & 0x1Fu; extra = 1; }
+        for (std::size_t k = 0; k < extra && pos + 1 < text.size(); ++k) {
+            cp = (cp << 6) | (static_cast<unsigned char>(text[++pos]) & 0x3Fu);
+        }
+        cps.push_back(cp);
+        ++pos;
+    }
+    return cps;
+}
+
+void FontRenderer::apply_char_spacing(std::vector<ShapedGlyph>& run, std::string_view text,
+                                      float letter_px, float word_px, bool after_last) {
+    if (run.empty()) return;
+    if (letter_px == 0.0f && word_px == 0.0f) return;
+
+    // A shaped run holds one glyph per character except where `GSUB` made a
+    // ligature (fewer) or a mark was attached (more). The character boundary
+    // is the run's own structure: a glyph that is not a mark ends one.
+    const std::vector<uint32_t> cps = spacing_codepoints(text);
+    const bool counts_agree = (run.size() == cps.size());
+    std::size_t char_index = 0;
+    for (std::size_t i = 0; i < run.size(); ++i) {
+        const bool last_of_character = (i + 1 == run.size()) || !run[i + 1].is_mark;
+        if (!last_of_character) continue;
+        const bool is_space = counts_agree ? (i < cps.size() && cps[i] == 0x20)
+                                           : (char_index < cps.size() && cps[char_index] == 0x20);
+        ++char_index;
+        if (!after_last && i + 1 == run.size()) break;
+        float add = letter_px;
+        if (is_space) add += word_px;
+        if (add == 0.0f) continue;
+        // The character does not stretch: the distance after it does.
+        run[i].advance += add;
+    }
+}
+
 float FontRenderer::measure_text(std::string_view utf8_text, float font_size, int font_weight,
                                  std::string_view css_family, bool italic, bool kerning,
                                  int width_class, bool visual_rtl, bool pre_reversed,
-                                 uint8_t ligature_flags, uint32_t script_context) {
+                                 uint8_t ligature_flags, uint32_t script_context,
+                                 float letter_spacing, float word_spacing) {
     if (utf8_text.empty() || font_size <= 0.0f) return 0.0f;
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     // Most intrinsic-size calls ask for the same short words repeatedly, even
@@ -8056,13 +8105,17 @@ float FontRenderer::measure_text(std::string_view utf8_text, float font_size, in
     if (cacheable) {
         key = MeasureKey{std::string(utf8_text), font_size, family_id, font_weight,
                          width_class, script_context, ligature_flags, italic, kerning,
-                         visual_rtl, pre_reversed};
+                         visual_rtl, pre_reversed, letter_spacing, word_spacing};
         const auto found = m_measure_cache.find(key);
         if (found != m_measure_cache.end()) return found->second;
     }
-    const std::vector<ShapedGlyph> shaped =
+    std::vector<ShapedGlyph> shaped =
         shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
                    visual_rtl, pre_reversed, width_class, ligature_flags, script_context);
+    // CSS adds the spacing of the last character as well; see
+    // `apply_char_spacing`. Measured here, drawn by `draw_text` with the same
+    // call, so the box is sized for the ink that lands in it.
+    apply_char_spacing(shaped, utf8_text, letter_spacing, word_spacing, true);
     float total = 0.0f;
     for (const ShapedGlyph& sg : shaped) {
         total += sg.advance;
@@ -8121,7 +8174,9 @@ void FontRenderer::draw_text(
     uint8_t ligature_flags,
     float baseline_offset,
     uint32_t script_context,
-    float oblique_skew
+    float oblique_skew,
+    float letter_spacing,
+    float word_spacing
 ) {
     if (utf8_text.empty() || font_size <= 0.0f) return;
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
@@ -8160,10 +8215,14 @@ void FontRenderer::draw_text(
     // shaping produced (`GSUB` ligatures and `GPOS`/legacy-`kern` positioning
     // already baked into `advance`, `x_offset`, `y_offset`), so measurement and
     // ink agree to the pixel.
-    const std::vector<ShapedGlyph> shaped =
+    std::vector<ShapedGlyph> shaped =
         shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
                    visual_rtl, pre_reversed, width_class, ligature_flags, script_context,
                    oblique_skew);
+    // The same words `measure_text` widened, widened the same way: the pen
+    // lands where layout said the next glyph goes, not where the face alone
+    // would have put it.
+    apply_char_spacing(shaped, utf8_text, letter_spacing, word_spacing, true);
     for (std::size_t i = 0; i < shaped.size(); ++i) {
         const GlyphBitmap& g = get_glyph_shaped(shaped[i], px_size, font_weight, oblique_skew);
         if (g.width > 0 && g.height > 0) {

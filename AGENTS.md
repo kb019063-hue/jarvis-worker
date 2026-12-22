@@ -695,8 +695,6 @@ was when the last watch ended.
 | | | | |
 | **A string is not serialised canonically** ([task](docs/tasks/847-a-string-is-not-serialised-canonically.md)) | | | |
 | | | | |
-| ~~**`calc()` terms keep the order they were written**~~ **Done in Phase 1219** ([phase](docs/phases/1219-calc-terms-already-canonical.md), [finding](docs/findings/1219-calc-terms-already-canonical.md)) ([task](docs/tasks/847-calc-terms-keep-their-written-order.md)) | | | |
-| | | | |
 | **A style declaration's API, written and read back by three implementations** ([task](docs/tasks/814-a-style-declarations-api.md)) | | | |
 | | | | |
 | **`transition` is a list of layers, and reads back from them** ([task](docs/tasks/962-a-transition-sets-four-longhands-not-five.md)) | | | |
@@ -705,7 +703,7 @@ was when the last watch ended.
 | | | | |
 | **The `background` read after a later `background-color` shows only the colour** ([task](docs/tasks/910-a-background-read-after-a-later-colour-shows-only-the-colour.md)) | `src/js/DomStyleBindings.cpp` | [phase 1000](docs/phases/1000-a-computed-background-composes-every-longhand.md), [finding 1000](docs/findings/1000-the-six-answers-a-computed-background-gave-short.md) | |
 | | | | |
-| **`all` resets nothing** — it resets every property it covers since Phase 817, in the cascade and in the read-back path both ([task](docs/tasks/806-all-resets-nothing.md)) | | | |
+| ~~**`all` resets nothing**~~ **Done in Phase 1338** ([phase](docs/phases/1338-all-resets-through-a-var-as-through-a-keyword.md), [finding](docs/findings/1338-an-all-that-carried-a-var-was-no-declaration.md)) ([task](docs/tasks/806-all-resets-nothing.md)) | | | |
 | | | | |
 | **`all: revert` and `all: unset` leave an earlier `font-size`, `color` or `background-color` of the same rule drawn** ([task](docs/tasks/861-all-revert-and-all-unset-leave-an-earlier-declaration-drawn.md)) | | | |
 | | | | |
@@ -737,15 +735,15 @@ was when the last watch ended.
 | | | | |
 | **An array's places are not counted by the collector's threshold** ([task](docs/tasks/1051-an-array-s-places-are-not-counted-by-the-collector.md)) | | | |
 | | | | |
-| ~~**`Array.fromAsync` reads its source lazily**~~ **Done in Phase 1187** ([phase](docs/phases/1187-the-rows-that-were-already-done.md), [finding](docs/findings/1187-the-board-offered-finished-work.md)) ([task](docs/tasks/1103-array-fromasync-reads-its-source-lazily.md)) | | | |
-| | | | |
 | **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
+| | | | |
+| **`$262.detachArrayBuffer` throws on a buffer the test already detached** ([task](docs/tasks/1317-a-detach-already-done-throws.md)) | | | |
 | | | | |
 | **A definition names the function it makes, and a spread of a method definition's `name` was `[object Object]`.** ([task](docs/tasks/a-definition-names-the-function-it-makes-and-a-spread-of-a.md)) | | | |
 | | | | |
 | **What a function is, in small** ([task](docs/tasks/what-a-function-is-in-small.md)) | | | |
 | | | | |
-| **Nondecimal BigInt parsing scrambles multiple limbs** ([task](docs/tasks/1327-nondecimal-bigint-multiple-limbs.md)) | | | |
+| ~~**Nondecimal BigInt parsing scrambles multiple limbs**~~ **Done in Phase 1341** ([phase](docs/phases/1341-nondecimal-bigint-limbs.md), [finding](docs/findings/1341-nondecimal-bigint-limb-order.md)) ([task](docs/tasks/1327-nondecimal-bigint-multiple-limbs.md)) | | | |
 | | | | |
 | **Date's GMT and UTC names denote the same function since Phase 566** ([task](docs/tasks/dates-gmt-and-utc-names-denote-the-same-function-since.md)) | | | |
 | | | | |
@@ -766,13 +764,7 @@ was when the last watch ended.
 | | | | |
 | **A `JSON.parse` reviver is told the text it read, since Phase 405** ([task](docs/tasks/a-json-parse-reviver-is-told-the-text-it-read-since-phase-2.md)) | | | |
 | | | | |
-| ~~**The default constructor of a subclass no longer iterates its arguments**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/the-default-constructor-of-a-subclass-no-longer-iterates.md)) | | | |
-| | | | |
 | **What an iterator still is not** ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
-| | | | |
-| ~~**`Reflect.ownKeys` and `Object.getOwnPropertyDescriptors` leave out `Symbol.species` on `Promise`, `Array`, `RegExp`, `Map` and `Set`**~~ **Done in Phase 1187** ([phase](docs/phases/1187-the-rows-that-were-already-done.md), [finding](docs/findings/1187-the-board-offered-finished-work.md)) ([task](docs/tasks/1101-reflect-ownkeys-leaves-out-symbol-species.md)) — done in [Phase 1131](docs/phases/1131-reflect-ownkeys-lists-the-symbol-keys-of-a-native-function.md): the list asked the property cell for the symbols, and a native function keeps its properties loose until a cell is made, so the five constructors listed no symbol key at all | | | |
-| | | | |
-| ~~**What the DOM corpus cannot ask**~~ **Done in Phase 1270** ([phase](docs/phases/1270-a-min-max-clamp-percentage-compares-against-the-containing-block.md), [finding](docs/findings/1270-the-comparison-was-made-against-the-viewport.md)) ([task](docs/tasks/what-the-dom-corpus-cannot-ask.md)) | | | |
 | | | | |
 | **XML serialization writes `xmlns=""` when it means something, since Phase 360** ([task](docs/tasks/xml-serialization-writes-xmlns-when-it-means-something.md)) | | | |
 | | | | |
@@ -804,17 +796,9 @@ was when the last watch ended.
 | | | | |
 | **What is painted and what `getComputedStyle` says disagree about cascade layers, `revert-layer` and `revert`: each is right where the other is wrong** ([task](docs/tasks/999-what-is-painted-and-what-getcomputedstyle-says-disagree-about-layers.md)) | | [phase 1218](docs/phases/1218-getcomputedstyle-ranks-a-rule-by-its-layer.md) | Both cascades rank by layer and read `revert-layer` and `revert` since Phase 1218, ten of the row's eleven rows agreeing with Chromium 158; a paused animation's value still differs in both |
 | | | | |
-| ~~**A canvas pixel that a shape covers in part is not what the browser reads back: 240 of 450, and `fillRect(0.5, 0.5, 4, 4)` leaves its corner pixel clear**~~ **Done in Phase 1260** ([phase](docs/phases/1260-canvas-subpixel-coverage-and-aa.md), [finding](docs/findings/1260-canvas-edge-coverage-and-shader-blending.md)) ([task](docs/tasks/999-a-canvas-pixel-that-a-shape-covers-in-part.md)) | | | |
-| | | | |
-| ~~**The rest of `mask`'s longhands are not properties here, so a layer's position, size, boxes, operator and mode are parsed and dropped, and `mask-border-*` is not reset**~~ **Done in Phase 1288** ([phase](docs/phases/1288-masks-longhands.md)) ([task](docs/tasks/1100-the-rest-of-masks-longhands.md)) | | | |
-| | | | |
 | **The canvas interfaces keep their members on the object** ([task](docs/tasks/the-canvas-interfaces-keep-their-members-on-the-object.md)) | | | |
 | | | | |
 | **A removed frame's HTML canvas still records paths** ([task](docs/tasks/1169-a-removed-frames-html-canvas-keeps-recording-paths.md)) | | | |
-| | | | |
-| ~~**A block canvas is placed beside its predecessor**~~ **Done in Phase 1006; verified in 1233** ([task](docs/tasks/1117-a-block-canvas-is-placed-beside-its-predecessor.md)) ([phase](docs/phases/1233-block-canvas-already-stacks.md), [finding](docs/findings/1233-block-canvas-was-already-blockified.md)) | | | |
-| | | | |
-| ~~**An `init…Event` that throws has already changed the event: `initMessageEvent` sets six fields before it converts `ports`, so a page that catches the browser's `TypeError` keeps a different event; the same order is unchecked in `initUIEvent` and `initMouseEvent`, which also take no arguments at all**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/1061-an-init-event-converts-its-arguments-before-it-touches-the-event.md)) | | | |
 | | | | |
 | **A `MessageEvent`'s `ports` is an array a page may write to: the browser's is frozen (`e.ports.push`, an index write and `length = 0` all throw there); the constructor converts neither `ports` nor `source`; the window of a frame — removed from the document, or whose realm has ended — is refused as `source`; an iterable given as `ports` with no end stops the engine; a member asked of a receiver that is not its interface answers where the browser throws, a saved getter refuses an event whose prototype a page took away, or a frame's** ([task](docs/tasks/1076-the-ports-of-a-messageevent-is-a-frozen-array.md)) | | | |
 | | | | |
@@ -866,13 +850,7 @@ was when the last watch ended.
 | | | | |
 | ~~**An inline generated box takes no padding, border or margin: it is laid out as its text alone**~~ **Done in Phase 1172** ([phase](docs/phases/1172-inline-generated-boxes-take-inline-edges.md), [finding](docs/findings/1172-an-inline-pseudo-was-only-a-text-run.md)) ([task](docs/tasks/990-an-inline-generated-box-takes-no-padding-border-or-margin.md)) | | | |
 | | | | |
-| ~~**A generated box's text is not joined to the text after it when a line breaks**~~ **Done in Phase 1240** ([phase](docs/phases/1240-a-generated-boxs-text-is-not-joined-to-the-text-after-it.md), [finding](docs/findings/1240-generated-boxs-text-is-not-joined-to-the-text-after-it.md)) ([task](docs/tasks/1106-a-generated-boxs-text-is-not-joined-to-the-text-after-it.md)) | | | |
-| | | | |
 | **An `inline-flex` or `inline-grid` box is laid out as a block-level box: it is as wide as its containing block** ([task](docs/tasks/990-an-inline-flex-or-inline-grid-box-is-laid-out-as-a-block-level-box.md)) | | | |
-| | | | |
-| ~~**A flex item's block child is laid out at the flex container's width, and a float in an item is not contained in its height**~~ **Done in Phase 1273** ([phase](docs/phases/1273-a-flex-items-block-child-is-laid-out-at-the-flex-containers-width.md), [finding](docs/findings/1273-a-flex-items-block-child-was-laid-out-at-the-flex-containers-width.md)) ([task](docs/tasks/990-a-flex-items-block-child-is-as-wide-as-the-flex-container.md)) | | | |
-| | | | |
-| ~~**A grid item's block child is laid out at its shrink-to-fit width: a percentage width is resolved against it**~~ **Done in Phase 1226** ([phase](docs/phases/1226-a-grid-items-block-child-is-laid-out-at-its-shrink-to-fit-width.md), [finding](docs/findings/1226-a-grid-items-block-child-is-laid-out-at-its-shrink-to-fit-width.md)) ([task](docs/tasks/990-a-grid-items-block-child-is-laid-out-at-its-shrink-to-fit-width.md)) | | | |
 | | | | |
 | **`font: inherit` on a `button` is not applied by the layout: the user-agent font stays** ([task](docs/tasks/990-font-inherit-on-a-button-is-not-applied-by-the-layout.md)) | | | |
 | | | | |
@@ -890,25 +868,13 @@ was when the last watch ended.
 | | | | |
 | **An inline box's rectangle is as tall as its line-height, where Chromium 158 gives the font's own height** ([task](docs/tasks/990-an-inline-boxs-rectangle-is-a-line-height-tall.md)) | | | |
 | | | | |
-| ~~**A real inline element's `url()` background picture is not painted**~~ **Done in Phase 1180** ([phase](docs/phases/1180-a-real-inline-elements-url-picture-paints-its-band.md), [finding](docs/findings/1180-the-pictures-identity-travels-with-the-style.md)) ([task](docs/tasks/1106-a-real-inline-elements-url-picture-is-not-painted.md)) | | | |
-| | | | |
 | **An inline box's background colour is painted over its line box, and a gradient on it is not painted** ([task](docs/tasks/1106-an-inline-boxs-background-colour-is-painted-over-its-line-box.md)) | | | |
-| | | | |
-| ~~**A generated box that has a transform paints no picture**~~ **Done in Phase 1224** ([phase](docs/phases/1224-a-generated-box-that-has-a-transform-is-painted-where-the-transform-puts-it.md), [finding](docs/findings/1224-a-generated-box-that-has-a-transform-painted-no-picture.md)) ([task](docs/tasks/1106-a-generated-box-that-has-a-transform-paints-no-picture.md)) | | | |
-| | | | |
-| ~~**A line box that holds an atomic inline is taller than Chromium's: the strut's descent is the font's own**~~ **Done in Phase 1263** ([phase](docs/phases/1263-a-line-boxs-baseline-is-a-whole-pixel.md), [finding](docs/findings/1263-the-line-box-kept-the-faces-fractional-baseline.md)) ([task](docs/tasks/990-a-line-box-with-a-tall-atomic-inline-is-taller-than-chromiums.md)) | | | |
-| | | | |
-| ~~**A table wraps a block-level child and its raw text in one anonymous cell**~~ **Mended before Phase 1190** ([phase](docs/phases/1190-a-table-makes-one-cell-of-a-block-child-and-its-text.md), [finding](docs/findings/1190-the-row-asked-for-two-cells-and-chromium-makes-one.md)) ([task](docs/tasks/990-a-table-wraps-a-block-child-and-text-in-one-cell.md)) | | | |
 | | | | |
 | ~~**A table cell's 1px padding is answered by `getComputedStyle` and not laid out**~~ **Done in Phase 1112** ([phase](docs/phases/1112-table-cell-padding.md), [finding](docs/findings/1112-table-cell-padding.md)) ([task](docs/tasks/990-a-table-cells-1px-padding-is-answered-and-not-laid-out.md)) | | | |
 | | | | |
 | **A feature of the block size in a container query is not evaluated, even on a `size` container** ([task](docs/tasks/876-a-block-size-feature-in-a-container-query.md)) | | | |
 | | | | |
 | ~~**Layout and paint find a query container by its id or its `style` attribute only, and `getComputedStyle` reads a container query another way**~~ **Done in Phase 1275** ([phase](docs/phases/1275-a-query-container-is-found-however-its-rule-names-it.md), [finding](docs/findings/1275-a-query-container-is-found-by-its-id-only.md)) ([task](docs/tasks/861-a-query-container-is-found-by-its-id-only.md)) | | | |
-| | | | |
-| ~~**`getComputedStyle` does not apply a `:host` rule to the host**~~ **Done in Phase 1018** ([phase](docs/phases/1018-getcomputedstyle-applies-a-host-rule-to-the-host.md), [finding](docs/findings/1018-the-host-rule-was-dropped-before-any-cascade-could-see-it.md), the row struck by [#1018](https://github.com/kb019063-hue/jarvis-worker/pull/1018)) ([task](docs/tasks/923-getcomputedstyle-does-not-apply-a-host-rule-to-the-host.md)) | | | |
-| | | | |
-| ~~**The rest of the host cascade: `:host-context(…)` matches no host and `:host:has(…)` styles the host where this engine matches nothing**~~ **Done in Phase 1133** ([phase](docs/phases/1133-host-context-and-host-has-follow-the-browser.md), [finding](docs/findings/1133-a-host-question-names-the-host-through-its-wrappers.md)); **`&:host` in the tree's sheet drops the rule** — open ([task](docs/tasks/1018-the-rest-of-the-host-cascade.md)) | | | |
 | | | | |
 | **An image takes no margin, and a percentage in its width is dropped** ([task](docs/tasks/898-an-image-takes-no-margin-and-no-percentage-width.md)) | | | |
 | | | | |
@@ -922,37 +888,17 @@ was when the last watch ended.
 | | | | |
 | **Danda loses paragraph context at word and digit boundaries** ([task](docs/tasks/927-danda-loses-paragraph-context.md)) | | | |
 | | | | |
-| ~~**A frame's window does not follow its box: sized by CSS, hidden or resized it is 300 by 150, and its `device-width` is its own width**~~ **Done in Phase 1197** ([phase](docs/phases/1197-a-frames-window-follows-its-box.md), [finding](docs/findings/1197-a-frames-window-follows-its-box.md)) ([task](docs/tasks/a-frames-window-does-not-follow-its-box.md)) | | | |
-| | | | |
 | **`getComputedStyle` answers for an element of a document that has no window, where the browser gives the empty string** ([task](docs/tasks/a-document-without-a-window-has-computed-styles.md)) | | | |
 | | | | |
 | **A removed frame's retained document and elements lose their accessors** ([task](docs/tasks/1111-a-removed-frames-document-loses-its-accessors.md)) | | | |
 | | | | |
 | **A page's callbacks are cut after 100,000 without a word: a page that waits 240 ms by asking the clock in zero timeouts never gets there** ([task](docs/tasks/a-pages-callbacks-are-cut-after-100000-without-a-word.md)) | | | |
 | | | | |
-| ~~**A template's content has its own windowless document and an image in a windowless document never loads since Phase 1118; `img.complete` is still `false` in a page that a script runs**~~ **Done in Phase 1250** ([phase](docs/phases/1118-a-templates-content-has-its-own-document.md), [finding](docs/findings/1118-the-html-parser-never-gave-a-templates-content-its-document.md), [phase](docs/phases/1250-an-images-complete-reflects-its-async-load-state.md), [finding](docs/findings/1250-an-images-complete-was-always-false-and-never-queued-loads.md)) ([task](docs/tasks/1116-a-templates-content-has-the-pages-document.md)) | | | |
-| | | | |
 | **A box under `scale`, `translate`, `zoom`, `clip-path`, `clip`, `filter`, `mask-image` or a paused animation is painted as if the rule were not there** ([task](docs/tasks/1123-scale-clip-path-filter-and-mask-change-nothing-in-the-picture.md)) | | | |
 | | | | |
-| ~~**A table row with no cell takes the border spacing above and below it**~~ **Done in Phase 1126** ([phase](docs/phases/1126-a-table-row-with-no-cell-takes-no-border-spacing.md), [finding](docs/findings/1126-a-row-with-no-cell-still-stepped-y-cursor-by-border-spacing.md)) ([task](docs/tasks/1124-a-table-row-with-no-cell-takes-the-border-spacing.md)) | | | |
-| | | | |
-| ~~**A `mask-image` that is no image is kept as it was written**~~ **Done in Phase 1136** ([phase](docs/phases/1136-a-mask-image-that-is-no-image-is-refused.md), [finding](docs/findings/1136-a-mask-image-that-is-no-image-is-refused.md)) ([task](docs/tasks/1125-a-mask-image-that-is-no-image-is-kept.md)) | | | |
-| | | | |
-| ~~**`-webkit-mask` is not known as the other name of `mask`**~~ **Done in Phase 1134** ([phase](docs/phases/1134-webkit-mask-is-the-other-name-of-mask.md), [finding](docs/findings/1134-an-alias-is-the-property-it-names.md)) ([task](docs/tasks/1125-webkit-mask-is-not-known-as-masks-other-name.md)) | | | |
-| | | | |
-| ~~**A `mask` of more layers than its `mask-image` has: the attribute writes the two longhands, and a copy made from it reads `mask` as empty**~~ **Done in Phase 1200** ([phase](docs/phases/1200-a-copy-made-from-the-attribute-reads-mask.md), [finding](docs/findings/1200-the-attribute-is-the-declaration-set.md)) ([task](docs/tasks/1125-a-copy-made-from-the-attribute-forgets-that-mask-was-written.md)) | | | |
-| | | | |
-| ~~**A sheet that a script changes is not laid out again**~~ **Done in Phase 1143** ([phase](docs/phases/1143-cssom-layout-invalidation.md), [finding](docs/findings/1143-cssom-layout-invalidation.md)) ([task](docs/tasks/1140-a-sheet-that-a-script-changes-is-not-laid-out-again.md)) | | | |
-| | | | |
-| ~~**Fifteen pseudo-classes the script matcher does not know**~~ **Done in Phase 1141** ([phase](docs/phases/1141-fifteen-pseudo-classes-in-selectors-and-cascade.md), [finding](docs/findings/1141-fifteen-pseudo-classes-were-absent-from-the-script-matcher.md)) ([task](docs/tasks/1140-fifteen-pseudo-classes-the-script-matcher-does-not-know.md)) | | | |
-| | | | |
-| ~~**The layout applies no logical margin or padding**~~ **Done in Phase 1150** ([phase](docs/phases/1150-the-layout-applies-no-logical-margin-or-padding.md), [finding](docs/findings/1150-a-logical-margin-or-padding-was-computed-and-never-moved.md)) ([task](docs/tasks/1140-the-layout-applies-no-logical-margin-or-padding.md)) | | | |
-| | | | |
-| ~~**An absolutely positioned box keeps its float**~~ **Done in Phase 1156** ([phase](docs/phases/1156-an-absolutely-positioned-box-has-no-float.md), [finding](docs/findings/1156-an-absolutely-positioned-box-kept-its-float.md)) ([task](docs/tasks/1151-an-absolutely-positioned-box-keeps-its-float.md)) | | | |
-| | | | |
-| ~~**A `position: relative` floated or inline box is not moved by `left` and `top`**~~ **Done in Phase 1269** ([phase](docs/phases/1269-a-relative-inline-block-takes-its-own-insets.md), [finding](docs/findings/1269-the-inline-block-kept-the-lines-place.md)) ([task](docs/tasks/1156-a-relative-floated-or-inline-box-is-not-moved-by-left-and-top.md)) | | | |
-| | | | |
 | **A float, a box with `overflow` other than `visible` and an inline-block grow to their lowest float although they have a height of their own** ([task](docs/tasks/1156-a-box-with-a-height-of-its-own-grows-to-its-lowest-float.md)) | | | |
+| | | | |
+| **A `flow-root` box's auto height does not grow to its floats, where the browser contains them in it** ([task](docs/tasks/1335-a-flow-root-box-does-not-contain-its-floats.md)) | | | |
 | | | | |
 | **A line is only as high as the inline-flex or inline-grid on it** ([task](docs/tasks/1151-a-line-is-only-as-high-as-the-inline-flex-or-grid-on-it.md)) | | | |
 | | | | |
@@ -966,8 +912,11 @@ was when the last watch ended.
 | | | | |
 | **A calculated number with a repeating fraction prints seventeen digits where Chromium prints six: `calc(1/3)` is `0.3333333333333333` here, `0.333333` there** **Phase 1284** ([phase](docs/phases/1284-six-significant-digits.md)) ([task](docs/tasks/1267-a-calculated-number-with-a-repeating-fraction-prints-seventeen-digits.md)) | | | |
 | | | | |
+| **`letter-spacing` and `word-spacing` do not reach SVG `<text>`, the terminal grid or the ligature flags** ([task](docs/tasks/1320-the-rest-of-the-two-word-separations.md)) | | | |
+| | | | |
 | ~~**The layout never reads `aspect-ratio`: a box with a definite width takes no height from its ratio**~~ **Done in Phase 1279** ([task](docs/tasks/1267-the-layout-never-reads-aspect-ratio.md)) | | | |
 | | | | |
 | | | | |
 | ~~**A cross-realm `RegExp` constructor is accepted by the legacy getters**~~ **Closed in Phase 1290: Chromium 158 answers as the engine does** ([phase](docs/phases/1290-the-browser-does-not-brand-the-legacy-accessors.md)) ([task](docs/tasks/1254-a-cross-realm-constructor-is-not-the-regexp-of-this-realm.md)) | | | |
 | | | | |
+| **A box answers the area it would scroll**: `scrollWidth`/`scrollHeight` are the box's scrollable overflow — **Phase 1295** ([phase](docs/phases/1295-a-box-answers-the-area-it-would-scroll.md), [finding](docs/findings/1295-scrollwidth-answered-the-padding-box.md)) | | | |

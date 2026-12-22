@@ -1957,7 +1957,22 @@ bool normalize_contain(const std::string& value, std::string& out) {
         if (!one_of(part, {"size", "inline-size", "layout", "style", "paint"})) return false;
         if (!seen.insert(part).second) return false;
     }
-    out = join_strings(parts, " ");
+    // `size` and `inline-size` are two spellings of one choice of axes, not two
+    // keywords that may stand together: Chromium 158 refuses `contain:
+    // inline-size size` (it reads the declaration as `none`), and takes the
+    // pair in either order as the same refusal.
+    if (seen.count("size") != 0 && seen.count("inline-size") != 0) return false;
+    // The standard's order, not the author's: Chromium 158 reads `paint
+    // layout` back as `layout paint` and `size layout style paint` as it was
+    // written, so the five keywords have one canonical order.
+    static const char* const kOrder[] = {"size", "inline-size", "layout", "style", "paint"};
+    std::string ordered;
+    for (const char* word : kOrder) {
+        if (seen.count(word) == 0) continue;
+        if (!ordered.empty()) ordered += " ";
+        ordered += word;
+    }
+    out = ordered;
     return true;
 }
 
@@ -10461,6 +10476,8 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                    std::string_view pseudo_element, const Element* tree_host = nullptr,
                    bool tree_host_known = false);
 bool length_px(Realm& realm, const Element& from, const std::string& lower, double& px, const Block* own);
+bool substitute_vars(Realm& realm, const Element& subject, const Block& block,
+                     const std::string& text, int depth, std::string& out, bool parsed, bool in_custom);
 const Element* parent_element_of(const Element& el, std::shared_ptr<Node>& keep);
 const Element* parent_element_of(const Node& n, std::shared_ptr<Node>& keep);
 const Node* tree_root_of(const Node& n);
@@ -11206,6 +11223,35 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         // parent's.
         if (declaration.name == "all") {
             const std::string keyword = ascii_lower(trim(declaration.value));
+            // A `var()` in `all` is not substituted here: the keyword decides
+            // what this block erases, but the value the properties take is
+            // answered at the read, where every declaration of the cascade --
+            // an inline `--kw` written after this sheet rule among them -- is
+            // in place, and `declared_value` substitutes for each property it
+            // covers (CSS Variables 1 §3). The declaration is valid at parse
+            // time -- a value that carries a var() is parsed, not refused --
+            // so the erasure happens now, in source order, and the raw text
+            // is what the block stores: a substituted CSS-wide keyword
+            // answers through `kind_of` as any `all` keyword does, a
+            // substituted value the property's grammar takes it has
+            // (`--w: 9px` gives margin-top 9px), and one it refuses, or a
+            // var() that cannot be substituted at all -- a name no
+            // declaration gives, the guaranteed-invalid value `--x: initial`
+            // restores, a cycle -- leaves the property invalid at
+            // computed-value time, which is `unset` (§3.1): inherited
+            // properties take the parent's, the rest their initial value.
+            if (keyword.find("var(") != std::string::npos) {
+                block.entries.erase(std::remove_if(block.entries.begin(), block.entries.end(),
+                                                   [](const Entry& kept) {
+                                                       return kept.name != "direction" &&
+                                                              kept.name != "unicode-bidi" &&
+                                                              !is_custom_property(kept.name);
+                                                   }),
+                                    block.entries.end());
+                block.set("all", trim(declaration.value), declaration.important);
+                placed.clear();
+                continue;
+            }
             // `revert` and `revert-layer` are here too: `kind_of` answers them
             // from the user-agent layer -- the element defaults -- and lands on
             // the initial value only where that layer says nothing.

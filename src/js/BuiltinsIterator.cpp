@@ -915,7 +915,9 @@ void install_iterator_builtins(JsIntrinsics& realm) {
             if (derived->is_object()) return *derived;
         }
         JsObject* cell = Heap::default_heap().allocate_object();
-        cell->prototype = JsIntrinsics::get().iterator_proto;
+        // %Iterator.prototype% of the realm §10.1.14 asks: the newTarget's
+        // when its own `prototype` was not an object to use.
+        cell->prototype = JsValue::default_proto_realm()->iterator_proto;
         return JsValue::make_object(cell);
     });
     iterator_ctor.define_property("prototype", js_object_value(ip), 0);

@@ -1361,7 +1361,9 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                 arg.font_ligatures,
                 arg.baseline_offset,
                 arg.script_context,
-                arg.font_oblique_skew
+                arg.font_oblique_skew,
+                arg.letter_spacing,
+                arg.word_spacing
             );
         } else if constexpr (std::is_same_v<T, DrawImageCommand>) {
             if (arg.image && arg.image->is_valid()) {

@@ -127,6 +127,12 @@ struct DrawTextCommand {
     /// Active OpenType ligature flags (`TrueTypeFont::LigatureFlags` /
     /// `FontVariantLigatures` bits: `Common | Contextual` = `normal`).
     uint8_t font_ligatures{0x03u};
+    /// `letter-spacing` and `word-spacing` in px, carried for the same reason
+    /// as the family, the slant and the kerning flag: layout measured the run
+    /// with them, so the painter must move the pen with them, or the last
+    /// glyph of a spaced line lands somewhere the box was not sized for.
+    float letter_spacing{0.0f};
+    float word_spacing{0.0f};
     /// True when UAX #9 bidi already wrote this run's characters in visual
     /// left-to-right order (mirrored and reversed); `FontRenderer` restores
     /// logical order for OpenType shaping before reordering clusters visually.

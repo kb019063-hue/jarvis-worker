@@ -92,6 +92,28 @@ makes most often:
 - No other calendars (`buddhist`, `japanese`, `islamic`), no `formatRange` /
   `formatRangeToParts`, no locale beyond the four.
 
+## What the trial against the browser found
+
+The landing session's trial of the first green head against Chromium 158 agreed
+on all 102 of its formatted strings and found three places where the *shape* of
+the answers still differed from the browser. All three are mended here, each
+with an assertion that would have caught it:
+
+- **No argument means now.** `format()`, `format(undefined)`,
+  `formatToParts()` and `formatToParts(undefined)` threw
+  `RangeError: Invalid time value`, because `undefined` converted to `NaN` and
+  `NaN` is out of range. ECMA-402 §11.5.4 step 3 substitutes `Date.now()`, and
+  so does this now.
+- **`formatToParts` and `supportedLocalesOf` are arrays.** They were plain
+  objects wearing `Array.prototype`, so `Array.isArray` was `false` and
+  `JSON.stringify` emitted `{"0":…,"length":…}`. They come from
+  `JsValue::make_array` now — and so do `Intl.getCanonicalLocales` and
+  `Intl.NumberFormat.supportedLocalesOf`, which phase 1311 had built the same
+  way.
+- **`resolvedOptions()` names the clock** when there is a time on the
+  formatter: `hourCycle` (`h12`/`h23`) and `hour12`, as the browser answers,
+  between `timeZone` and `timeStyle`.
+
 ## What it was measured with
 
 - `tests/suites/1321-intl-datetimeformat.cpp`: a matrix of **144 strings** —

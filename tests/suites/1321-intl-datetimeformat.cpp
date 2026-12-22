@@ -358,6 +358,38 @@ TEST(intl_datetimeformat_answers_the_four_locale_patterns) {
             eq('local zone is not empty', local.resolvedOptions().timeZone.length > 0, true);
             eq('local formats a Date', typeof local.format(new Date(Date.UTC(2026, 0, 2))), 'string');
 
+            // ---- the shapes a page reads back -------------------------------
+            // `Array.isArray` and `JSON.stringify` read `is_array`, not the
+            // prototype: an object wearing `Array.prototype` answers
+            // `{"0":...,"length":...}` and no page expects that.
+            eq('formatToParts is an array', Array.isArray(parts), true);
+            eq('formatToParts stringifies as an array', JSON.stringify(parts).charAt(0), '[');
+            eq('DateTimeFormat.supportedLocalesOf is an array',
+               Array.isArray(Intl.DateTimeFormat.supportedLocalesOf(['en-US'])), true);
+            eq('NumberFormat.supportedLocalesOf is an array',
+               Array.isArray(Intl.NumberFormat.supportedLocalesOf(['en-US'])), true);
+            eq('getCanonicalLocales is an array', Array.isArray(Intl.getCanonicalLocales(['en-US'])), true);
+
+            // ---- no date at all means now ----------------------------------
+            // ECMA-402 substitutes `Date.now()`; the `NaN` of `undefined` is a
+            // `RangeError` no browser raises.
+            const live = new Intl.DateTimeFormat('en-US', { timeStyle: 'medium', timeZone: 'UTC' });
+            eq('format() is a time', /^\d{1,2}:\d{2}:\d{2} (AM|PM)$/.test(live.format()), true);
+            eq('format(undefined) is a time', /^\d{1,2}:\d{2}:\d{2} (AM|PM)$/.test(live.format(undefined)), true);
+            eq('formatToParts() is an array', Array.isArray(live.formatToParts()), true);
+            eq('formatToParts(undefined) joins to format',
+               live.formatToParts(undefined).map((p) => p.value).join(''), live.format());
+
+            // ---- resolvedOptions names the clock ---------------------------
+            const twelve = new Intl.DateTimeFormat('en-US', { timeStyle: 'short', timeZone: 'UTC' }).resolvedOptions();
+            eq('hourCycle of a twelve-hour locale', twelve.hourCycle, 'h12');
+            eq('hour12 of a twelve-hour locale', twelve.hour12, true);
+            const twentyFour = new Intl.DateTimeFormat('en-GB', { timeStyle: 'short', timeZone: 'UTC' }).resolvedOptions();
+            eq('hourCycle of a twenty-four-hour locale', twentyFour.hourCycle, 'h23');
+            eq('hour12 of a twenty-four-hour locale', twentyFour.hour12, false);
+            eq('a date-only formatter names no hour12',
+               new Intl.DateTimeFormat('en-US', { timeZone: 'UTC' }).resolvedOptions().hour12, undefined);
+
             if (failures.length) return 'FAIL ' + failures.join(' | ');
             return 'ok';
         })()

@@ -42,6 +42,7 @@
 
 #include "litebird/js/Heap.hpp"
 #include "litebird/js/JsOps.hpp"
+#include "litebird/js/JsBuiltins.hpp"
 #include "litebird/js/JsInterpreter.hpp"
 #include "litebird/js/JsString.hpp"
 
@@ -552,6 +553,16 @@ JsValue construct_call(Args args, JsObject* fallback) {
 // date, the lowercase `am` of `en-GB`'s twelve-hour clock — was read out of
 // Node v22.22.3 one format at a time, as the number patterns were.
 
+/// A real array of strings. `JsValue::make_array` sets `is_array`, which is
+/// what `Array.isArray` and `JSON.stringify` read; an object with
+/// `Array.prototype` for a prototype answers `{"0":...,"length":...}` instead.
+JsValue string_array(const std::vector<std::string>& items) {
+    std::vector<JsValue> elements;
+    elements.reserve(items.size());
+    for (const std::string& item : items) elements.push_back(JsValue::make_string(item));
+    return JsValue::make_array(elements);
+}
+
 enum class DateStyle : int { Full = 0, Long = 1, Medium = 2, Short = 3 };
 enum class TimeStyle : int { Full = 0, Long = 1, Medium = 2, Short = 3 };
 
@@ -792,7 +803,11 @@ std::string render_pattern(const DateLocale& locale, const std::string& pattern,
 /// The number a `DateTimeFormat` formats: a `TimeClip`ped epoch in
 /// milliseconds, with the standard's `RangeError` for one out of range.
 std::string format_date(const DateFormatState& state, const JsValue& argument, std::vector<DateText>* parts) {
-    const double ms = js_to_number(argument);
+    // `format()`, `format(undefined)` and `formatToParts(undefined)` mean the
+    // current time: ECMA-402 step 3 substitutes `Date.now()`. Handing the
+    // `NaN` of `ToNumber(undefined)` to the fields is a `RangeError` no browser
+    // raises.
+    const double ms = argument.is_undefined() ? js_current_time_ms() : js_to_number(argument);
     DateFields fields;
     if (!fields_from_time(ms, state.utc, fields)) {
         js_throw_range_error("Invalid time value");
@@ -997,13 +1012,7 @@ void install_intl_builtins(JsEnvironment& global) {
         for (const std::string& tag : canonical_locales(args.empty() ? JsValue::make_undefined() : args[0])) {
             if (locale_supported(tag)) supported.push_back(tag);
         }
-        JsValue out = JsValue::make_object(Heap::default_heap().allocate_object());
-        out.object_val->prototype = JsIntrinsics::get().array_proto;
-        out.define_property("length", JsValue::make_number(static_cast<double>(supported.size())), PropertyMap::Default);
-        for (std::size_t i = 0; i < supported.size(); ++i) {
-            out.define_property(std::to_string(i), JsValue::make_string(supported[i]), PropertyMap::Default);
-        }
-        return out;
+        return string_array(supported);
     });
 
 
@@ -1038,6 +1047,9 @@ void install_intl_builtins(JsEnvironment& global) {
             }
         }
         if (state->has_time) {
+            const DateLocale& locale = date_locale(state->locale);
+            out.define_property("hourCycle", JsValue::make_string(locale.hour12 ? "h12" : "h23"), PropertyMap::Default);
+            out.define_property("hour12", JsValue::make_boolean(locale.hour12), PropertyMap::Default);
             out.define_property("timeStyle",
                                 JsValue::make_string(styles[static_cast<int>(state->time_style)]),
                                 PropertyMap::Default);
@@ -1056,17 +1068,15 @@ void install_intl_builtins(JsEnvironment& global) {
         const DateFormatState state = *date_format_of("formatToParts");
         std::vector<DateText> parts;
         format_date(state, args.empty() ? JsValue::make_undefined() : args[0], &parts);
-        JsValue out = JsValue::make_object(Heap::default_heap().allocate_object());
-        out.object_val->prototype = JsIntrinsics::get().array_proto;
-        out.define_property("length", JsValue::make_number(static_cast<double>(parts.size())),
-                            PropertyMap::Default);
-        for (std::size_t i = 0; i < parts.size(); ++i) {
-            JsValue part = JsValue::make_object();
-            part.define_property("type", JsValue::make_string(parts[i].type), PropertyMap::Default);
-            part.define_property("value", JsValue::make_string(parts[i].value), PropertyMap::Default);
-            out.define_property(std::to_string(i), part, PropertyMap::Default);
+        std::vector<JsValue> elements;
+        elements.reserve(parts.size());
+        for (const DateText& part : parts) {
+            JsValue element = JsValue::make_object();
+            element.define_property("type", JsValue::make_string(part.type), PropertyMap::Default);
+            element.define_property("value", JsValue::make_string(part.value), PropertyMap::Default);
+            elements.push_back(element);
         }
-        return out;
+        return JsValue::make_array(elements);
     });
 
     date_proto->properties.entry("@@toStringTag").second = JsValue::make_string("Intl.DateTimeFormat");
@@ -1079,14 +1089,7 @@ void install_intl_builtins(JsEnvironment& global) {
         for (const std::string& tag : canonical_locales(args.empty() ? JsValue::make_undefined() : args[0])) {
             if (locale_supported(tag)) supported.push_back(tag);
         }
-        JsValue out = JsValue::make_object(Heap::default_heap().allocate_object());
-        out.object_val->prototype = JsIntrinsics::get().array_proto;
-        out.define_property("length", JsValue::make_number(static_cast<double>(supported.size())),
-                            PropertyMap::Default);
-        for (std::size_t i = 0; i < supported.size(); ++i) {
-            out.define_property(std::to_string(i), JsValue::make_string(supported[i]), PropertyMap::Default);
-        }
-        return out;
+        return string_array(supported);
     });
 
     // ---- Intl --------------------------------------------------------------
@@ -1094,14 +1097,7 @@ void install_intl_builtins(JsEnvironment& global) {
     intl.define_property("NumberFormat", constructor, PropertyMap::Default);
     intl.define_property("DateTimeFormat", date_constructor, PropertyMap::Default);
     js_define_method(intl, "getCanonicalLocales", 1, [](Args args) {
-        const std::vector<std::string> locales = canonical_locales(args.empty() ? JsValue::make_undefined() : args[0]);
-        JsValue out = JsValue::make_object(Heap::default_heap().allocate_object());
-        out.object_val->prototype = JsIntrinsics::get().array_proto;
-        out.define_property("length", JsValue::make_number(static_cast<double>(locales.size())), PropertyMap::Default);
-        for (std::size_t i = 0; i < locales.size(); ++i) {
-            out.define_property(std::to_string(i), JsValue::make_string(locales[i]), PropertyMap::Default);
-        }
-        return out;
+        return string_array(canonical_locales(args.empty() ? JsValue::make_undefined() : args[0]));
     });
     intl.define_property("@@toStringTag", JsValue::make_string("Intl"), PropertyMap::Configurable);
     global.define("Intl", intl);

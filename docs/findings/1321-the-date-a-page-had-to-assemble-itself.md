@@ -57,6 +57,18 @@ memory gets silently wrong:
   first pass measured three joined forms and inferred a rule from them; writing
   all sixteen width pairs down showed the rule was wrong for one of them.
 
+## What the browser trial added
+
+The formatted strings agreed with Chromium on the first trial; the **shapes**
+did not, in three places a string comparison cannot see: `format()` with no
+argument threw where the browser substitutes `Date.now()`, `formatToParts`
+returned an object that only wore `Array.prototype` (`Array.isArray` false,
+`JSON.stringify` emitting an object), and `resolvedOptions()` left out
+`hour12`/`hourCycle` when a time was set. Two of the three are the same mistake
+in different places — building an array by hand — and the engine's own
+`NumberFormat` had it too, which is why the mends in the phase doc cover both
+constructors.
+
 ## What this finding does not claim
 
 That `Intl` is done, or that this engine can format a date the way a browser

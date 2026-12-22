@@ -664,7 +664,7 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
                 style.font_size, style.font_weight, style.font_family,
                 style.font_style != FontStyle::Normal, style.kerning_enabled(),
                 style.font_width_class(), true, piece.is_rtl_visual, style.ligature_flags(),
-                piece.script_context);
+                piece.script_context, style.caps_flags());
         }
         if (keep_fragment_width) {
             sources.push_back(FragmentSource{source.text, static_cast<uint32_t>(run.fragment),
@@ -712,10 +712,11 @@ static float measure_text_word_for_bidi(const std::string& word,
     const ComputedStyle& es = *style;
     const bool italic = es.font_style != FontStyle::Normal;
     const uint8_t ligs = es.ligature_flags();
+    const uint8_t caps = es.caps_flags();
     const float whole_w = font_renderer.measure_text(word, es.font_size, es.font_weight,
                                                      es.font_family, italic, kerning,
                                                      es.font_width_class(), true, false, ligs,
-                                                     script_context);
+                                                     script_context, caps);
     bool has_non_ascii = false;
     for (unsigned char c : word) {
         if (c >= 0x80) {
@@ -3900,7 +3901,8 @@ void LayoutBox::layout_text(float containing_width) {
     // both about. Measured and painted with the same flag, from the same style.
     const bool kerning = s.kerning_enabled();
     const uint8_t ligs = s.ligature_flags();
-    const float space_advance = font_renderer.measure_text(" ", s.font_size, s.font_weight, s.font_family, italic, kerning, s.font_width_class(), true, false, ligs);
+    const uint8_t caps = s.caps_flags();
+    const float space_advance = font_renderer.measure_text(" ", s.font_size, s.font_weight, s.font_family, italic, kerning, s.font_width_class(), true, false, ligs, FontRenderer::kDfltScriptTag, caps);
     float line_h = s.effective_line_height();
 
     if (containing_width <= 0.0f) containing_width = 800.0f;
@@ -3913,7 +3915,7 @@ void LayoutBox::layout_text(float containing_width) {
     float max_w = 0.0f;
 
     while (ss >> word) {
-        const float word_w = font_renderer.measure_text(word, s.font_size, s.font_weight, s.font_family, italic, kerning, s.font_width_class(), true, false, ligs);
+        const float word_w = font_renderer.measure_text(word, s.font_size, s.font_weight, s.font_family, italic, kerning, s.font_width_class(), true, false, ligs, FontRenderer::kDfltScriptTag, caps);
         const float space_w = current_line.empty() ? 0.0f : space_advance;
 
         if (!current_line.empty() && (current_w + space_w + word_w) > containing_width) {
@@ -3938,7 +3940,7 @@ void LayoutBox::layout_text(float containing_width) {
 
     if (lines.empty()) {
         lines.push_back(text);
-        max_w = font_renderer.measure_text(text, s.font_size, s.font_weight, s.font_family, italic, kerning, s.font_width_class(), true, false, ligs);
+        max_w = font_renderer.measure_text(text, s.font_size, s.font_weight, s.font_family, italic, kerning, s.font_width_class(), true, false, ligs, FontRenderer::kDfltScriptTag, caps);
     }
 
     dimensions.content.width = max_w;
@@ -6125,7 +6127,8 @@ void LayoutBox::resolve_list_markers(const std::shared_ptr<LayoutBox>& root) {
             const float marker_w = FontRenderer::instance().measure_text(
                 shown, ms.font_size, ms.font_weight, ms.font_family,
                 ms.font_style != FontStyle::Normal, ms.kerning_enabled(),
-                ms.font_width_class(), true, false, ms.ligature_flags());
+                ms.font_width_class(), true, false, ms.ligature_flags(),
+                FontRenderer::kDfltScriptTag, ms.caps_flags());
             // The first line box of the principal box: its own, or the first
             // in-flow line of its first block descendants (an `li` whose
             // content is a `<p>` puts the marker on that paragraph's first

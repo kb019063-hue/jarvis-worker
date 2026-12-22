@@ -14540,6 +14540,10 @@ struct GeneratedFont {
     bool italic{false};
     bool kerning{true};
     uint8_t ligature_flags{FontVariantLigatures::Normal};
+    /// CSS `font-variant-caps`, reduced to the features it names: generated
+    /// content is measured here from the computed values, so a `::before` in a
+    /// `small-caps` paragraph has to measure with the caps its own font draws.
+    uint8_t caps_flags{0u};
     double line_height{20.0};
     bool wrap{true};
     /// Whether a newline in the text ends a line whatever the width:
@@ -14550,7 +14554,8 @@ struct GeneratedFont {
 double measure_generated(const GeneratedFont& font, const std::string& text) {
     if (text.empty()) return 0.0;
     return FontRenderer::instance().measure_text(text, static_cast<float>(font.size), font.weight, font.family,
-                                                 font.italic, font.kerning, 5, true, false, font.ligature_flags);
+                                                 font.italic, font.kerning, 5, true, false, font.ligature_flags,
+                                                 FontRenderer::kDfltScriptTag, font.caps_flags);
 }
 
 /// The preferred minimum width of a text: its widest word, for a text that
@@ -14987,6 +14992,18 @@ bool generated_used_size(Realm& realm, const Element& element, const Block& bloc
         const std::string style = value("font-style");
         font.italic = style == "italic" || style == "oblique";
         font.kerning = value("font-kerning") != "none";
+        {
+            // CSS Fonts 4 §6.2's six keywords, as the bits the shaper takes.
+            const std::string caps_val = ascii_lower(trim(value("font-variant-caps")));
+            if (caps_val == "small-caps") font.caps_flags = CapsFeature::SmallCaps;
+            else if (caps_val == "all-small-caps")
+                font.caps_flags = static_cast<uint8_t>(CapsFeature::SmallCaps | CapsFeature::CapsToSmallCaps);
+            else if (caps_val == "petite-caps") font.caps_flags = CapsFeature::PetiteCaps;
+            else if (caps_val == "all-petite-caps")
+                font.caps_flags = static_cast<uint8_t>(CapsFeature::PetiteCaps | CapsFeature::CapsToPetiteCaps);
+            else if (caps_val == "unicase") font.caps_flags = CapsFeature::Unicase;
+            else if (caps_val == "titling-caps") font.caps_flags = CapsFeature::TitlingCaps;
+        }
         {
             const std::string lig_val = ascii_lower(value("font-variant-ligatures"));
             if (lig_val == "none") font.ligature_flags = FontVariantLigatures::None;

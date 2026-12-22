@@ -1235,6 +1235,23 @@ bool parse_font_variant_ligatures(std::string_view val, uint8_t& out) {
     return true;
 }
 
+/// CSS Fonts 4 §6.2's `font-variant-caps`: one keyword from a closed list.
+/// `historical-forms`, `lining-nums` and the rest of `font-variant`'s other
+/// components are not values of this property and are refused here -- the
+/// shorthand accepts them and does not hand them on.
+bool parse_font_variant_caps(std::string_view val, FontVariantCaps& out) {
+    const std::string_view trimmed = css_trim_view(val);
+    if (trimmed.empty()) return false;
+    if (ascii_iequals(trimmed, "normal")) { out = FontVariantCaps::Normal; return true; }
+    if (ascii_iequals(trimmed, "small-caps")) { out = FontVariantCaps::SmallCaps; return true; }
+    if (ascii_iequals(trimmed, "all-small-caps")) { out = FontVariantCaps::AllSmallCaps; return true; }
+    if (ascii_iequals(trimmed, "petite-caps")) { out = FontVariantCaps::PetiteCaps; return true; }
+    if (ascii_iequals(trimmed, "all-petite-caps")) { out = FontVariantCaps::AllPetiteCaps; return true; }
+    if (ascii_iequals(trimmed, "unicase")) { out = FontVariantCaps::Unicase; return true; }
+    if (ascii_iequals(trimmed, "titling-caps")) { out = FontVariantCaps::TitlingCaps; return true; }
+    return false;
+}
+
 bool parse_font_feature_ligatures(std::string_view val, uint8_t& out_enable, uint8_t& out_disable) {
     std::string_view trimmed = css_trim_view(val);
     if (trimmed.empty()) return false;
@@ -1380,6 +1397,9 @@ std::size_t ComputedStyle::hash() const {
     // differ only in the width they asked for measure to different widths.
     hash_combine(h, hash_float(font_stretch));
     hash_combine(h, static_cast<std::size_t>(ligature_flags()));
+    // `font-variant-caps` inherits and changes the glyphs a run is measured and
+    // drawn with, so two styles that differ only in it are different styles.
+    hash_combine(h, static_cast<std::size_t>(font_variant_caps));
     if (!font_family.empty()) hash_combine(h, std::hash<std::string>{}(font_family));
     hash_combine(h, hash_float(line_height));
     hash_combine(h, hash_float(line_height_number));
@@ -1721,6 +1741,7 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
     s.font_kerning = key->font_kerning;
     s.font_stretch = key->font_stretch;
     s.font_variant_ligatures = key->font_variant_ligatures;
+    s.font_variant_caps = key->font_variant_caps;
     s.font_feature_lig_enable = key->font_feature_lig_enable;
     s.font_feature_lig_disable = key->font_feature_lig_disable;
     s.line_height = key->line_height;
@@ -4070,7 +4091,7 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
             // cascade handles `revert` separately because it needs the UA tier.
             for (const char* name : {"font-size", "line-height", "font-family", "font-weight",
                                      "font-style", "font-kerning", "font-variant-ligatures",
-                                     "font-stretch", "font-feature-settings"}) {
+                                     "font-variant-caps", "font-stretch", "font-feature-settings"}) {
                 out.emplace_back(name, whole);
             }
             return true;
@@ -4144,6 +4165,10 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         // inheritance would do if the shorthand were only a bag of longhands.
         out.emplace_back("font-kerning", "auto");
         out.emplace_back("font-variant-ligatures", "normal");
+        // `font-variant-caps` is reset by `font` as well (CSS Fonts 4 §6.1: the
+        // shorthand resets every font property it does not name), so a child of
+        // a `small-caps` paragraph is full size again under `font: 16px serif`.
+        out.emplace_back("font-variant-caps", "normal");
         // ... and to `normal` only when the shorthand did not name a width
         // itself: the reset is emitted last, so a named keyword put before the
         // size has to keep the reset off.
@@ -4158,13 +4183,18 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         }
         if (lowered == "none") {
             out.emplace_back("font-variant-ligatures", "none");
+            // CSS Fonts 4 §6.1: `none` asks for no alternates of any kind, so
+            // the caps component is reset with the ligatures.
+            out.emplace_back("font-variant-caps", "normal");
             return true;
         }
         if (lowered == "normal") {
             out.emplace_back("font-variant-ligatures", "normal");
+            out.emplace_back("font-variant-caps", "normal");
             return true;
         }
         std::string lig_tokens;
+        std::string caps_token;
         bool seen_common = false, seen_disc = false, seen_hist = false, seen_ctx = false;
         const auto tokens = split_tokens(lowered);
         if (tokens.empty()) return false;
@@ -4192,8 +4222,12 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
             } else if (tok == "normal" || tok == "none") {
                 return false;
             } else if (tok == "small-caps" || tok == "all-small-caps" || tok == "petite-caps" ||
-                       tok == "all-petite-caps" || tok == "unicase" || tok == "titling-caps" ||
-                       tok == "historical-forms" || tok == "lining-nums" || tok == "oldstyle-nums" ||
+                       tok == "all-petite-caps" || tok == "unicase" || tok == "titling-caps") {
+                // §6.2: at most one caps keyword, and it is the longhand's own
+                // value -- a shorthand may not name two of them.
+                if (!caps_token.empty()) return false;
+                caps_token = tok;
+            } else if (tok == "historical-forms" || tok == "lining-nums" || tok == "oldstyle-nums" ||
                        tok == "proportional-nums" || tok == "tabular-nums" ||
                        tok == "diagonal-fractions" || tok == "stacked-fractions" ||
                        tok == "ordinal" || tok == "slashed-zero" || tok == "jis78" ||
@@ -4210,6 +4244,7 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
             }
         }
         out.emplace_back("font-variant-ligatures", lig_tokens.empty() ? "normal" : lig_tokens);
+        if (!caps_token.empty()) out.emplace_back("font-variant-caps", caps_token);
         return true;
     }
 
@@ -4749,7 +4784,8 @@ const std::vector<std::string>& StyleResolver::all_longhands() {
         "outline-width", "outline-style", "outline-color", "outline-offset",
         "box-shadow",
         "color", "font-family", "font-size", "font-weight", "font-style",
-        "font-kerning", "font-variant", "font-variant-ligatures", "font-stretch", "font-feature-settings",
+        "font-kerning", "font-variant", "font-variant-ligatures", "font-variant-caps",
+        "font-stretch", "font-feature-settings",
         "line-height", "letter-spacing", "word-spacing", "text-align",
         "text-align-last", "text-decoration-line", "text-decoration-color",
         "text-decoration-style", "text-decoration-thickness",
@@ -6361,6 +6397,18 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             if (parse_font_variant_ligatures(val_lower, parsed)) {
                 style.font_variant_ligatures = parsed;
             }
+        }
+    } else if (prop == "font-variant-caps") {
+        // CSS Fonts 4 §6.2: one of six keywords, and anything else is not a
+        // declaration of this property at all -- the inherited value stands,
+        // which is what dropping it amounts to.
+        if (val_lower == "inherit" || val_lower == "unset") {
+            style.font_variant_caps = m_inherit_parent ? m_inherit_parent->font_variant_caps : FontVariantCaps::Normal;
+        } else if (val_lower == "initial") {
+            style.font_variant_caps = FontVariantCaps::Normal;
+        } else {
+            FontVariantCaps parsed = FontVariantCaps::Normal;
+            if (parse_font_variant_caps(val_lower, parsed)) style.font_variant_caps = parsed;
         }
     } else if (prop == "font-feature-settings") {
         if (val_lower == "inherit" || val_lower == "unset") {
@@ -8125,6 +8173,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.font_kerning = parent_style->font_kerning;
         style.font_stretch = parent_style->font_stretch;
         style.font_variant_ligatures = parent_style->font_variant_ligatures;
+        style.font_variant_caps = parent_style->font_variant_caps;
         style.font_feature_lig_enable = parent_style->font_feature_lig_enable;
         style.font_feature_lig_disable = parent_style->font_feature_lig_disable;
         if (!parent_style->font_family.empty()) style.font_family = parent_style->font_family;
@@ -8491,6 +8540,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     const FontKerning inherited_font_kerning = style.font_kerning;
     const float inherited_font_stretch = style.font_stretch;
     const uint8_t inherited_font_variant_ligatures = style.font_variant_ligatures;
+    const FontVariantCaps inherited_font_variant_caps = style.font_variant_caps;
     const uint8_t inherited_font_feature_lig_enable = style.font_feature_lig_enable;
     const uint8_t inherited_font_feature_lig_disable = style.font_feature_lig_disable;
     // Reverting an inherited font property with no UA declaration inherits
@@ -8928,7 +8978,8 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                 static const std::unordered_set<std::string> s_inherited = {
                     "color", "font-size", "font-family", "font-weight", "font-style",
                     "font-kerning", "font-variant", "font-variant-ligatures",
-                    "font-feature-settings", "font-stretch", "line-height", "letter-spacing",
+                    "font-variant-caps", "font-feature-settings", "font-stretch", "line-height",
+                    "letter-spacing",
                     "word-spacing", "text-align", "text-transform", "text-indent",
                     "white-space", "visibility", "cursor", "direction", "quotes",
                     "list-style-type", "list-style-position", "list-style-image",
@@ -8976,6 +9027,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                     else if (longhand == "font-kerning") style.font_kerning = inherited_font_kerning;
                     else if (longhand == "font-stretch") style.font_stretch = inherited_font_stretch;
                     else if (longhand == "font-variant-ligatures") style.font_variant_ligatures = inherited_font_variant_ligatures;
+                    else if (longhand == "font-variant-caps") style.font_variant_caps = inherited_font_variant_caps;
                     else if (longhand == "font-feature-settings") {
                         style.font_feature_lig_enable = inherited_font_feature_lig_enable;
                         style.font_feature_lig_disable = inherited_font_feature_lig_disable;
@@ -9026,8 +9078,8 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             const std::string value = resolve_font_value(declaration->value);
             if (is_font_revert(value)) {
                 for (const char* name : {"line-height", "font-family", "font-weight", "font-style",
-                                         "font-kerning", "font-variant-ligatures", "font-stretch",
-                                         "font-feature-settings"}) {
+                                         "font-kerning", "font-variant-ligatures", "font-variant-caps",
+                                         "font-stretch", "font-feature-settings"}) {
                     revert_font_longhand(name);
                 }
                 reapply_font_size_after(declaration);
@@ -9097,7 +9149,8 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             if (keyword == "revert" &&
                 (prop == "line-height" || prop == "font-family" || prop == "font-weight" ||
                  prop == "font-style" || prop == "font-kerning" || prop == "font-variant-ligatures" ||
-                 prop == "font-stretch" || prop == "font-feature-settings")) {
+                 prop == "font-variant-caps" || prop == "font-stretch" ||
+                 prop == "font-feature-settings")) {
                 revert_font_longhand(prop.c_str());
                 continue;
             }

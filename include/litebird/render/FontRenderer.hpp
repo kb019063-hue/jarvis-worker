@@ -126,11 +126,26 @@ public:
         kLigNormal = kLigCommon | kLigContextual,
     };
 
+    /// The features CSS `font-variant-caps` asks for, one bit each (CSS Fonts 4
+    /// §6.2). The bits are `CapsFeature`'s in `StyleResolver.hpp`, which is
+    /// where the property's own value maps to them; the two must agree, and
+    /// `static_assert`s beside this enum check that they do.
+    enum CapsFlags : uint8_t {
+        kCapsNone = 0u,
+        kCapsSmallCaps = 1u << 0,         // `smcp`
+        kCapsCapsToSmallCaps = 1u << 1,   // `c2sc`
+        kCapsPetiteCaps = 1u << 2,        // `pcap`
+        kCapsCapsToPetiteCaps = 1u << 3,  // `c2pc`
+        kCapsUnicase = 1u << 4,           // `unic`
+        kCapsTitlingCaps = 1u << 5,       // `titl`
+    };
+
     std::vector<PositionedGlyph> shape_glyphs(const std::vector<uint32_t>& codepoints,
                                               bool kerning = true,
                                               bool visual_rtl = false,
                                               uint8_t ligature_flags = kLigNormal,
-                                              std::span<const uint32_t> pre_itemized_scripts = {}) const;
+                                              std::span<const uint32_t> pre_itemized_scripts = {},
+                                              uint8_t caps_flags = kCapsNone) const;
 
     GlyphBitmap rasterize_glyph(uint32_t codepoint, int pixel_size) const;
 
@@ -512,6 +527,16 @@ private:
         kGsubFeatClig = 1u << 10,
         kGsubFeatDlig = 1u << 11,
         kGsubFeatHlig = 1u << 12,
+        // CSS Fonts 4 §6.2's caps features, on when `font-variant-caps` asks
+        // for them. They are per-glyph bits for the same reason the ligature
+        // ones are: one run may hold a face boundary, and a lookup may only
+        // apply on the side of it that asked.
+        kGsubFeatSmcp = 1u << 13,
+        kGsubFeatC2sc = 1u << 14,
+        kGsubFeatPcap = 1u << 15,
+        kGsubFeatC2pc = 1u << 16,
+        kGsubFeatUnic = 1u << 17,
+        kGsubFeatTitl = 1u << 18,
     };
 
     struct GsubLookup {
@@ -935,7 +960,8 @@ public:
                        bool kerning = true, int width_class = 5,
                        bool visual_rtl = true, bool pre_reversed = false,
                        uint8_t ligature_flags = TrueTypeFont::kLigNormal,
-                       uint32_t script_context = 0u);
+                       uint32_t script_context = 0u,
+                       uint8_t caps_flags = TrueTypeFont::kCapsNone);
 
     /// Scaled em metrics for `font_size` px: the ascent above the baseline and
     /// the descent below it (positive). Uses the bold font when one is loaded
@@ -1028,7 +1054,8 @@ public:
                                         bool visual_rtl = true,
                                         bool pre_reversed = false, int width_class = 5,
                                         uint8_t ligature_flags = TrueTypeFont::kLigNormal,
-                                        uint32_t script_context = 0u) const;
+                                        uint32_t script_context = 0u,
+                                        uint8_t caps_flags = TrueTypeFont::kCapsNone) const;
 
     /// `shape_text` for a caller that has a `font-family` list rather than an
     /// id -- the canvas does, because it parses its own `ctx.font`.
@@ -1037,7 +1064,8 @@ public:
                                         bool kerning = true, bool visual_rtl = true,
                                         bool pre_reversed = false, int width_class = 5,
                                         uint8_t ligature_flags = TrueTypeFont::kLigNormal,
-                                        uint32_t script_context = 0u) const;
+                                        uint32_t script_context = 0u,
+                                        uint8_t caps_flags = TrueTypeFont::kCapsNone) const;
 
     /// The `kern` adjustment between two shaped glyphs, in px. Zero across a
     /// face boundary: a pair split between two fonts is not a pair.
@@ -1071,7 +1099,8 @@ public:
         int width_class = 5,
         uint8_t ligature_flags = TrueTypeFont::kLigNormal,
         float baseline_offset = -1.0f,
-        uint32_t script_context = 0u
+        uint32_t script_context = 0u,
+        uint8_t caps_flags = TrueTypeFont::kCapsNone
     );
 
     /// The rasterized glyph, cached by (family, size, weight, width class,
@@ -1131,6 +1160,7 @@ private:
         int family, weight, width_class;
         uint32_t script;
         uint8_t ligatures;
+        uint8_t caps;
         bool italic, kerning, visual_rtl, pre_reversed;
         bool operator==(const MeasureKey&) const = default;
     };
@@ -1140,6 +1170,7 @@ private:
             const auto mix = [&h](std::size_t v) { h ^= v + 0x9e3779b9u + (h << 6) + (h >> 2); };
             mix(std::hash<float>{}(key.size)); mix(static_cast<uint32_t>(key.family));
             mix(key.weight); mix(key.width_class); mix(key.script); mix(key.ligatures);
+            mix(key.caps);
             mix(key.italic); mix(key.kerning); mix(key.visual_rtl); mix(key.pre_reversed);
             return h;
         }

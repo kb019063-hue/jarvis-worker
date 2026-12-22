@@ -81,8 +81,14 @@ double make_time(double year, double month, double day, double hour, double minu
     hour = std::trunc(hour); minute = std::trunc(minute); second = std::trunc(second); ms = std::trunc(ms);
     // MakeDay floors the mathematical quotient before converting it back
     // to binary64. Floating division can round a negative non-integer up
-    // to an integer first. Use exact integer division in the signed 64-bit
-    // range; larger months retain the existing approximate path.
+    // to an integer first, so use exact integer division in the signed
+    // 64-bit range. Larger months keep the division path, and it is exact
+    // there too (Phase 1332): an integer-valued double that large is a
+    // multiple of a spacing of 2048 or more, the quotient's spacing
+    // swallows the fractional part, and the halfway case that could still
+    // separate the two paths would need a month no such double holds.
+    // Measured against integer arithmetic over cancelling cases to 2^119,
+    // both signs and both doors, with no disagreement.
     double month_years;
     if (month >= -0x1p63 && month < 0x1p63) {
         const int64_t integral_month = static_cast<int64_t>(month);

@@ -13,6 +13,7 @@
 // Elements are stored little-endian, as every browser does.
 
 #include "litebird/js/TypedArray.hpp"
+#include "litebird/js/BigInt.hpp"
 #include "litebird/js/JsBuiltins.hpp"
 #include "litebird/js/JsOps.hpp"
 #include "litebird/js/Heap.hpp"
@@ -1258,6 +1259,50 @@ void install_data_view(JsIntrinsics& intrinsics, JsEnvironment& global) {
                        static_cast<double>(binary16_bits(value)), little);
         return JsValue::make_undefined();
     });
+
+    // BigInt DataView values are exact 64-bit integers, not Numbers: going
+    // through double would round away low bits above 2^53. ToBigInt also
+    // deliberately rejects a Number even though BigInt(number) accepts one.
+    auto define_bigint_get = [&](const char* name, bool signed_value) {
+        js_define_method(proto, name, 1, [name, signed_value](Args args) {
+            auto data = require_dataview_slot(JsValue::current_this(), name);
+            const std::size_t offset = to_index(js_arg(args, 0), name);
+            const bool little = little_endian_of(args, 1);
+            check_dataview_range(*data, offset, 8, name);
+            const std::uint64_t raw = assemble(dataview_bytes(*data) + offset, 8, little);
+            const bool negative = signed_value && (raw >> 63) != 0;
+            const std::uint64_t magnitude = negative ? std::uint64_t{0} - raw : raw;
+            return bigint_make(negative, {static_cast<std::uint32_t>(magnitude),
+                                          static_cast<std::uint32_t>(magnitude >> 32)});
+        });
+    };
+    auto define_bigint_set = [&](const char* name) {
+        js_define_method(proto, name, 2, [name](Args args) {
+            auto data = require_dataview_slot(JsValue::current_this(), name);
+            if (data->buffer->immutable)
+                js_throw_type_error(std::string(name) + ": the buffer is immutable");
+            const std::size_t offset = to_index(js_arg(args, 0), name);
+            JsValue value = js_arg(args, 1);
+            if (value.is_object_like()) value = js_to_primitive(value, JsPrimitiveHint::Number);
+            if (value.type == JsType::String) value = bigint_from_string(value.string_val.view());
+            else if (value.type == JsType::Boolean)
+                value = bigint_make(false, value.bool_val ? std::vector<uint32_t>{1} : std::vector<uint32_t>{});
+            else if (value.type != JsType::BigInt)
+                js_throw_type_error("Cannot convert value to a BigInt");
+            const BigIntData& integer = *value.big_int_value();
+            std::uint64_t raw = integer.limbs.empty() ? 0 : integer.limbs[0];
+            if (integer.limbs.size() > 1) raw |= std::uint64_t{integer.limbs[1]} << 32;
+            if (integer.negative) raw = std::uint64_t{0} - raw;
+            const bool little = little_endian_of(args, 2);
+            check_dataview_range(*data, offset, 8, name);
+            scatter(dataview_bytes(*data) + offset, 8, raw, little);
+            return JsValue::make_undefined();
+        });
+    };
+    define_bigint_get("getBigInt64", true);
+    define_bigint_get("getBigUint64", false);
+    define_bigint_set("setBigInt64");
+    define_bigint_set("setBigUint64");
 
     global.define("DataView", constructor);
 }

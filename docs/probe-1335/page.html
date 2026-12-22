@@ -1,0 +1,31 @@
+<!DOCTYPE html><html><head><style>
+html,body{margin:0;padding:0}
+body{width:800px}
+.w{position:relative;display:flow-root}
+</style></head><body>
+<div class=w><div id=b1 style="width:200px;aspect-ratio:16/9"></div></div>
+<div class=w><div id=b2 style="height:90px;aspect-ratio:16/9"></div></div>
+<div class=w><div id=b3 style="aspect-ratio:16/9"></div></div>
+<div class=w><div id=b4 style="width:200px;aspect-ratio:auto 16/9"></div></div>
+<div class=w><div id=b5 style="width:200px;aspect-ratio:auto"></div><p>after5</p></div>
+<div class=w><div id=b6 style="width:200px;aspect-ratio:1"></div></div>
+<div class=w><div id=b7 style="width:200px;aspect-ratio:16/9;max-height:50px"></div></div>
+<div class=w><div id=b8 style="width:200px;aspect-ratio:16/9;min-height:150px"></div></div>
+<div class=w><div id=b10 style="box-sizing:border-box;width:200px;padding:10px;border:5px solid;aspect-ratio:16/9"></div></div>
+<div class=w><img id=i1 src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAHgAAAA8CAIAAAAiz+n/AAAAsElEQVR4nO3OQQ0AIAADsfk3DS7o40gqoDvb94AfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0Rcvf8Fha+JLF4AAAAASUVORK5CYII="></div>
+<div class=w><img id=i2 style="aspect-ratio:4/1" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAHgAAAA8CAIAAAAiz+n/AAAAsElEQVR4nO3OQQ0AIAADsfk3DS7o40gqoDvb94AfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0Rcvf8Fha+JLF4AAAAASUVORK5CYII="></div>
+<div class=w><img id=i3 style="aspect-ratio:auto 4/1" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAHgAAAA8CAIAAAAiz+n/AAAAsElEQVR4nO3OQQ0AIAADsfk3DS7o40gqoDvb94AfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0Rcvf8Fha+JLF4AAAAASUVORK5CYII="></div>
+<div class=w><img id=i4 style="width:200px;aspect-ratio:4/1" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAHgAAAA8CAIAAAAiz+n/AAAAsElEQVR4nO3OQQ0AIAADsfk3DS7o40gqoDvb94AfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0T4QYQfRPhBhB9E+EGEH0Rcvf8Fha+JLF4AAAAASUVORK5CYII="></div>
+<div class=w><span id=s1 style="display:inline-block"><span id=b11 style="display:block;width:50%;aspect-ratio:2/1"></span></span></div>
+<pre id=o style="margin:0"></pre>
+<script>
+var ids = ['b1','b2','b3','b4','b5','b6','b7','b8','b10','i1','i2','i3','i4','b11','s1'];
+var out = [];
+ids.forEach(function (id) {
+  var e = document.getElementById(id);
+  var r = e.getBoundingClientRect();
+  out.push(id + ' ' + Math.round(r.width*1000)/1000 + 'x' + Math.round(r.height*1000)/1000 + '@' + Math.round(r.y*10)/10);
+});
+document.getElementById('o').textContent = 'AR1 ' + out.join(' | ');
+</script>
+</body></html>

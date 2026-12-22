@@ -3815,6 +3815,168 @@
             }
       ],
       "note": "Phase 1326: CSS Backgrounds 3 \u00a75.1 divides a corner square where two borders of different colours meet along the diagonal from the inner corner to the outer corner, each side taking the colour of the edge it continues with the area it covers. Measured on Chromium 158.0.0: the four-colour probe's 126 corner pixels (72 after Phase 1302) are gone, the equal-width blends are exact, and the fractional pixels carry a tolerance of 4-6/255 for the two rasterizers rounding the same area differently."
-}
+},
+    {
+      "name": "border_multi_value_parse_invalidates_the_declaration",
+      "title": "An invalid value in a multi-value border-color colours no edge",
+      "html": "<!doctype html>\n<html><head><style>\n  html, body { margin: 0; background: #ffffff; }\n  div { position: absolute; box-sizing: border-box; width: 80px; height: 60px;\n        border-width: 5px; border-style: solid; color: #336699; }\n  #v4 { left: 20px; top: 20px; border-color: red green blue yellow; }\n  #i1 { left: 20px; top: 105px; border-color: red 5px; }\n  #i2 { left: 20px; top: 190px; border-color: red green blue yellow black; }\n  #i5 { left: 20px; top: 275px; border-color: blue; border-color: red 5px; }\n  #v5 { left: 20px; top: 360px; border-color: red currentcolor blue green; }\n  #i4 { left: 20px; top: 445px; border-color: red green notacolor; }\n  #i3 { left: 20px; top: 530px; border-color: red inherit; }\n</style></head><body>\n<div id=\"v4\"></div><div id=\"i1\"></div><div id=\"i2\"></div>\n<div id=\"i5\"></div><div id=\"v5\"></div><div id=\"i4\"></div><div id=\"i3\"></div>\n</body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 22,
+          "colour": "#ff0000",
+          "describe": "the valid four-value declaration colours the top edge red"
+        },
+        {
+          "kind": "pixel",
+          "x": 97,
+          "y": 50,
+          "colour": "#008000",
+          "describe": "its right edge green"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 77,
+          "colour": "#0000ff",
+          "describe": "its bottom edge blue"
+        },
+        {
+          "kind": "pixel",
+          "x": 22,
+          "y": 50,
+          "colour": "#ffff00",
+          "describe": "its left edge yellow"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 107,
+          "colour": "#336699",
+          "describe": "a width beside a colour: red 5px colours no edge, the top is currentcolor"
+        },
+        {
+          "kind": "pixel",
+          "x": 97,
+          "y": 135,
+          "colour": "#336699",
+          "describe": "the right too"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 162,
+          "colour": "#336699",
+          "describe": "and the bottom"
+        },
+        {
+          "kind": "pixel",
+          "x": 22,
+          "y": 135,
+          "colour": "#336699",
+          "describe": "and the left"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 192,
+          "colour": "#336699",
+          "describe": "a fifth value is not four: the whole declaration is invalid"
+        },
+        {
+          "kind": "pixel",
+          "x": 22,
+          "y": 220,
+          "colour": "#336699",
+          "describe": "so no edge takes one of the four colours"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 277,
+          "colour": "#0000ff",
+          "describe": "an invalid later declaration applies nothing: the blue written before it stands"
+        },
+        {
+          "kind": "pixel",
+          "x": 97,
+          "y": 305,
+          "colour": "#0000ff",
+          "describe": "on the right as well"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 332,
+          "colour": "#0000ff",
+          "describe": "and the bottom"
+        },
+        {
+          "kind": "pixel",
+          "x": 22,
+          "y": 305,
+          "colour": "#0000ff",
+          "describe": "and the left"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 362,
+          "colour": "#ff0000",
+          "describe": "currentcolor among colours is a colour: the valid mixed declaration still splits"
+        },
+        {
+          "kind": "pixel",
+          "x": 97,
+          "y": 390,
+          "colour": "#336699",
+          "describe": "the currentcolor edge resolves to the element's color"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 417,
+          "colour": "#0000ff",
+          "describe": "the bottom is blue"
+        },
+        {
+          "kind": "pixel",
+          "x": 22,
+          "y": 390,
+          "colour": "#008000",
+          "describe": "the left green"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 447,
+          "colour": "#336699",
+          "describe": "one token that is not a colour invalidates the declaration beside two that are"
+        },
+        {
+          "kind": "pixel",
+          "x": 22,
+          "y": 475,
+          "colour": "#336699",
+          "describe": "no edge takes the valid colours either"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 532,
+          "colour": "#336699",
+          "describe": "a CSS-wide keyword beside a colour is not a value: the declaration is invalid"
+        },
+        {
+          "kind": "pixel",
+          "x": 22,
+          "y": 560,
+          "colour": "#336699",
+          "describe": "the left is currentcolor too"
+        }
+      ],
+      "note": "border-color is <color>{1,4} (CSS Backgrounds 3 \u00a72.1) and is one declaration, so an invalid value invalidates it whole (CSS Syntax 3 \u00a74.1.4): Chromium 158.0.0 paints currentcolor on all four edges of i1, i2, i3 and i4, keeps the earlier blue under i5, and colours v4 and v5 per edge; measured against that browser on 22 December 2026."
+    }
 ]
 }

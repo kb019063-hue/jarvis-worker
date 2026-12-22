@@ -31,10 +31,10 @@ within the same call.
   used the same build with `TextCodec.cpp` and `TextEncoding.cpp` from the
   main parent linked in place of this branch's objects.
 
-- `make -j2 -l1 test`: 1,184 suites and 114 cross-origin checks passed.
+- Before merging #1337, `make -j2 -l1 test`: 1,184 suites and 114 cross-origin checks passed.
   Tree construction: 1,973/1,973; JS: 1,201/1,203; DOM: 678/678;
   URL: 1,188/1,188; XML: 1,718/1,718.
-- `make -j2 -l1 wpt`: 10,124/10,384, 260 listed failures, 0 unlisted.
+- Before merging #1337, `make -j2 -l1 wpt`: 10,124/10,384, 260 listed failures, 0 unlisted.
   `make -j2 -l1 diff-trees`: 6,000 corrected parse5 comparisons, no
   differences. `make -j2 -l1 diff-xml`: 0 differences across 4,000
   generated documents, 3,000/3,000 round trips (after installing `lxml`).
@@ -42,5 +42,5 @@ within the same call.
 ## Still open
 
 Other encodings' restored bytes after fatal streaming errors are outside this
-slice. Finding 1328's remaining decoder issues are being handled separately
+slice. Finding 1328's other decoder issues were fixed separately
 by #1337; the slow `encodeInto` WPT page remains open.

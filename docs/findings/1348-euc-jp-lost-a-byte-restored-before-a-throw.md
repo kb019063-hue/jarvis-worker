@@ -25,6 +25,5 @@ mended 145 readings and lost none; see [phase 1348](../phases/1348-euc-jp-restor
 
 ## Still open
 
-Restoration after fatal errors in other encodings is not changed here. Other
-encoding-script defects and the slow page are tracked in finding 1328 and
-#1337.
+Restoration after fatal errors in other encodings is not changed here. Other encoding-script decoder defects were fixed in #1337; the slow page
+remains tracked in finding 1328.

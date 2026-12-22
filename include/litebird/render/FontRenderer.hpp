@@ -910,6 +910,20 @@ public:
     /// glyphs are drawn at another (finding 84, finding 97).
     /// `width_class` asks for `OS/2.usWidthClass` 1..9 (5 is normal); matching
     /// chooses a face and does not scale one geometrically.
+    /// CSS Text 3 §3.1's two spacings, applied to a run the shaper produced:
+    /// `letter` after every typographic character unit (a mark continues the
+    /// character it follows, so it starts no new one) and `word` more after a
+    /// space.
+    ///
+    /// `after_last` is where the two callers differ, and it is not a detail:
+    /// CSS adds the last character's spacing to the run's advance, so
+    /// `letter-spacing: 10px` on `abc` measures 30px wider than `abc` in
+    /// Chromium 158, with the pen past the last glyph and the ink where it
+    /// was. Canvas 2D's `letterSpacing` is the spacing *between* characters
+    /// and adds none after the last one.
+    static void apply_char_spacing(std::vector<ShapedGlyph>& run, std::string_view text,
+                                   float letter_px, float word_px, bool after_last);
+
     static constexpr uint32_t kDfltScriptTag =
         (static_cast<uint32_t>('D') << 24) | (static_cast<uint32_t>('F') << 16) |
         (static_cast<uint32_t>('L') << 8) | static_cast<uint32_t>('T');
@@ -930,12 +944,17 @@ public:
     /// script tags present in `utf8_text`, or `{0, 0}` when none exist.
     static std::pair<uint32_t, uint32_t> strong_script_endpoints(std::string_view utf8_text);
 
+    /// `letter_spacing` and `word_spacing` are the element's CSS Text 3 §3.1
+    /// word separations, in px (`normal` is 0). They are part of the answer,
+    /// so they are part of the cache key: two boxes that differ only in
+    /// `letter-spacing` measure to different widths.
     float measure_text(std::string_view utf8_text, float font_size, int font_weight = 400,
                        std::string_view css_family = {}, bool italic = false,
                        bool kerning = true, int width_class = 5,
                        bool visual_rtl = true, bool pre_reversed = false,
                        uint8_t ligature_flags = TrueTypeFont::kLigNormal,
-                       uint32_t script_context = 0u);
+                       uint32_t script_context = 0u,
+                       float letter_spacing = 0.0f, float word_spacing = 0.0f);
 
     /// Scaled em metrics for `font_size` px: the ascent above the baseline and
     /// the descent below it (positive). Uses the bold font when one is loaded
@@ -1071,7 +1090,9 @@ public:
         int width_class = 5,
         uint8_t ligature_flags = TrueTypeFont::kLigNormal,
         float baseline_offset = -1.0f,
-        uint32_t script_context = 0u
+        uint32_t script_context = 0u,
+        float letter_spacing = 0.0f,
+        float word_spacing = 0.0f
     );
 
     /// The rasterized glyph, cached by (family, size, weight, width class,
@@ -1132,6 +1153,7 @@ private:
         uint32_t script;
         uint8_t ligatures;
         bool italic, kerning, visual_rtl, pre_reversed;
+        float letter_spacing, word_spacing;
         bool operator==(const MeasureKey&) const = default;
     };
     struct MeasureHash {
@@ -1141,6 +1163,7 @@ private:
             mix(std::hash<float>{}(key.size)); mix(static_cast<uint32_t>(key.family));
             mix(key.weight); mix(key.width_class); mix(key.script); mix(key.ligatures);
             mix(key.italic); mix(key.kerning); mix(key.visual_rtl); mix(key.pre_reversed);
+            mix(std::hash<float>{}(key.letter_spacing)); mix(std::hash<float>{}(key.word_spacing));
             return h;
         }
     };

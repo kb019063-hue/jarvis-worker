@@ -111,10 +111,15 @@ sanitizer job 600. That is about half a millisecond for one `assert_equals` in
 this engine's interpreter and harness — a speed boundary, not a behaviour one,
 so the file is vendored and its timeout listed as the truth of the day.
 
-## EUC-JP restoration resolved
+## What became of them
 
-Phase 1348 preserves the ASCII byte restored before a fatal streaming throw;
-the EUC-JP subtest now passes. See [phase 1348](../phases/1348-euc-jp-restores-the-byte-after-a-fatal-error.md).
+Four of the five are fixed in Phase 1337
+([`docs/phases/1337-four-decoder-states-the-script-tests-read-wrong.md`](../phases/1337-four-decoder-states-the-script-tests-read-wrong.md),
+[finding 1337](1337-the-mode-and-the-byte-a-decoder-keeps.md)) and their lines
+are no longer in `tests/wpt/expected-failures.txt`. Phase 1348 then fixed the
+EUC-JP restored byte (1), preserving it across a fatal streaming throw; see
+[phase 1348](../phases/1348-euc-jp-restores-the-byte-after-a-fatal-error.md).
+Still open: the page too slow for the runner (1).
 
 ## What it means
 

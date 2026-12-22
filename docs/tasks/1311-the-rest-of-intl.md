@@ -5,15 +5,28 @@ as a namespace holding one constructor and one function: `Intl.NumberFormat`
 for `decimal`, `percent` and `currency` over four locale patterns (`en-US`,
 `en-GB`, `fr-FR`, `de-DE`), and `Intl.getCanonicalLocales`. That is the piece
 whose answers Node v22.22.3 could grade one string at a time. It is not `Intl`.
+[Phase 1321](../phases/1321-intl-datetimeformat-answers-a-date-the-way-the-browser-does.md)
+added `Intl.DateTimeFormat` with `dateStyle`/`timeStyle`, `formatToParts`,
+`resolvedOptions` and `supportedLocalesOf` over the same four locales.
 
 **Still open:** all of the following, and each stands on its own:
 
-- **`Intl.DateTimeFormat`** — the one a page asks for next, and the largest:
-  CLDR date/time skeletons, `weekday`/`year`/`month`/`day`/`hour`/`minute`/
-  `second`/`timeZoneName`, `dateStyle`/`timeStyle`, the time-zone database
-  (this engine has only the C library's offsets, the same limit Phase 615
-  names), and `formatToParts`. Node v22.22.3 is the oracle, as it was here.
-- **`formatToParts` and `formatRange`** on the constructor this phase added.
+- **The component options on `Intl.DateTimeFormat`** — `weekday`, `year`,
+  `month` (`numeric`/`2-digit`/`long`/`short`/`narrow`), `day`, `dayPeriod`,
+  `hour`, `minute`, `second`, `timeZoneName` and the folders that combine them.
+  [Phase 1321](../phases/1321-intl-datetimeformat-answers-a-date-the-way-the-browser-does.md)
+  carries `dateStyle`/`timeStyle` over four locale patterns and **raises a
+  `RangeError` that names the option** for every one of these rather than
+  answering a guess; CLDR's field-combination patterns (and the `-u-fw-`
+  first-day-of-week, the hour cycle of a locale) are the work left.
+- **The time-zone database** — `DateTimeFormat` answers `UTC` and the process's
+  own zone, and a `RangeError` for anything else, because this engine has only
+  the C library's offsets (the same limit Phase 615 names). `America/New_York`
+  on a January date needs IANA's rules, not an offset.
+- **`hour12` where it disagrees with the locale's clock**, other calendars
+  (`-u-ca-buddhist`, `japanese`, `islamic`), and a fifth locale's patterns.
+- **`formatRange` and `formatRangeToParts`**; `formatToParts` exists on
+  `DateTimeFormat` since phase 1321 and on `NumberFormat` not yet.
 - **Notation** (`scientific`, `engineering`, `compact`), **significant
   digits**, **`signDisplay`**, **`unit`** and **`currencySign`**, and
   **`roundingIncrement`/`roundingPriority`/`trailingZeroDisplay`**. Every one
@@ -26,18 +39,21 @@ whose answers Node v22.22.3 could grade one string at a time. It is not `Intl`.
   **`Intl.DisplayNames`**, **`Intl.ListFormat`**,
   **`Intl.RelativeTimeFormat`**, **`Intl.DurationFormat`**.
 - **`Number.prototype.toLocaleString`, `Date.prototype.toLocaleString` and
-  `toLocaleDateString`** have their own English-shaped answers today; they
-  should route through this namespace once `DateTimeFormat` exists.
+  `toLocaleDateString`** still answer their own English-shaped text;
+  `DateTimeFormat` now exists for them to route through, and they do not yet.
 
 ## Files
 
 `src/js/BuiltinsIntl.cpp`, `include/litebird/js/BuiltinsIntl.hpp`,
-`tests/suites/1311-intl-numberformat.cpp`
+`tests/suites/1311-intl-numberformat.cpp`,
+`tests/suites/1321-intl-datetimeformat.cpp`
 
 ## Described in
 
 [Phase 1311](../phases/1311-intl-answers-a-number-the-way-the-browser-does.md),
-[finding 1311](../findings/1311-intl-was-not-a-name-a-script-knew.md);
+[finding 1311](../findings/1311-intl-was-not-a-name-a-script-knew.md),
+[phase 1321](../phases/1321-intl-datetimeformat-answers-a-date-the-way-the-browser-does.md),
+[finding 1321](../findings/1321-the-date-a-page-had-to-assemble-itself.md);
 ECMA-402 §6.2 (canonicalization), §9 (`LookupMatcher`), §16 (`NumberFormat`);
 `ROADMAP.md` Wave 2 row 10 (`Unicode / Intl`).
 

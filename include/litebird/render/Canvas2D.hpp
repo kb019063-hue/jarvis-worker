@@ -169,6 +169,10 @@ struct CanvasCompositePixelMetadata {
     uint8_t original_alpha{255};
     uint8_t shape_coverage{255};
     uint8_t clip_coverage{255};
+    // Phase 1334: the clip share came from a rasterised mask (a path clip)
+    // rather than a single-rect clip. The browser's masked pipeline answers
+    // `copy` under such a clip differently (see `compose_pixel_impl`).
+    bool clip_is_mask{false};
 };
 using CanvasCompositePixelFunction = Color (*)(const Color&, const Color&, const float*, float, bool, bool,
                                                 const CanvasCompositePixelMetadata&);

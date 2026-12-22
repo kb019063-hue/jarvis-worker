@@ -64,16 +64,6 @@ EncodingId decoder_encoding_from(const JsValue& label) {
     return id;
 }
 
-/// The bytes a `TextDecoder.decode()` argument stands for. The standard takes an
-/// `AllowSharedBufferSource`: an `ArrayBuffer`, or any view of one. A plain
-/// array is not one, and is a TypeError, which is what browsers answer too.
-std::string bytes_from(const JsValue& source) {
-    std::string bytes;
-    if (source.is_undefined()) return bytes;
-    if (typed_array_bytes(source, bytes)) return bytes;
-    js_throw_type_error("Failed to execute 'decode' on 'TextDecoder': The provided value is not of type '(ArrayBuffer or ArrayBufferView)'.");
-}
-
 /// `fatal` and `ignoreBOM` out of the options dictionary. Both are read with
 /// ToBoolean, and an options argument that is not an object is ignored, as the
 /// standard's dictionary conversion says.
@@ -133,6 +123,10 @@ struct DecoderState : JsExotic {
     /// crosses a chunk boundary (§11.1.1), because an escape sequence governs
     /// the bytes after it and those can arrive later.
     int iso_mode{0};
+    /// Whether `iso_mode` is a mode a *fatal throw* died in, which is the one
+    /// thing §7.2 does not clear with "do not flush": a one-shot `decode()`
+    /// after it still starts in that mode, once (finding 1337).
+    bool iso_mode_kept{false};
 };
 
 /// The exotic of an object, or null: the same test `state_of` makes in
@@ -206,6 +200,48 @@ void setup_decoder(JsObject* proto, JsValue& constructor);
 // Anything these rules hold back is a byte no character has yet, so holding it
 // cannot change what the decoder would have said about the bytes before it.
 
+/// Whether the byte at `i + k` can be the k-th byte after the byte at `i` of
+/// one character: the continuation grammars of §11's decoders, which is what
+/// says where a chunk that ends inside a character ended. A byte that cannot
+/// continue the character is not held with it: the decoder emits one error for
+/// the bytes so far and reprocesses that byte, so nothing past it can belong to
+/// the character the chunk stops inside (finding 1337).
+bool continues(EncodingId encoding, std::string_view bytes, std::size_t i, std::size_t k) {
+    const auto b = static_cast<unsigned char>(bytes[i + k]);
+    const auto lead = static_cast<unsigned char>(bytes[i]);
+    switch (encoding) {
+    case EncodingId::Utf8:
+        if (b < 0x80u || b > 0xBFu) return false;
+        if (k == 1) {
+            if (lead == 0xE0u) return b >= 0xA0u;     // no overlong form
+            if (lead == 0xEDu) return b <= 0x9Fu;     // no surrogate
+            if (lead == 0xF0u) return b >= 0x90u;
+            if (lead == 0xF4u) return b <= 0x8Fu;     // nothing past U+10FFFF
+        }
+        return true;
+    case EncodingId::Gbk:
+    case EncodingId::Gb18030:
+        if (k == 1) {
+            if (b >= 0x30u && b <= 0x39u) return true;   // the four-byte form's second byte
+            return (b >= 0x40u && b <= 0x7Eu) || (b >= 0x80u && b <= 0xFEu);
+        }
+        if (k == 2) return b >= 0x81u && b <= 0xFEu;
+        return b >= 0x30u && b <= 0x39u;
+    case EncodingId::Big5:
+        return (b >= 0x40u && b <= 0x7Eu) || (b >= 0xA1u && b <= 0xFEu);
+    case EncodingId::ShiftJis:
+        return (b >= 0x40u && b <= 0x7Eu) || (b >= 0x80u && b <= 0xFCu);
+    case EncodingId::EucKr:
+        return b >= 0x41u && b <= 0xFEu;
+    case EncodingId::EucJp:
+        if (lead == 0x8Fu) return b >= 0xA1u && b <= 0xFEu;
+        if (lead == 0x8Eu) return b >= 0xA1u && b <= 0xDFu;
+        return b >= 0xA1u && b <= 0xFEu;
+    default:
+        return true;                        // UTF-16 is a pair of bytes, below
+    }
+}
+
 /// How many bytes at the end of `bytes` the encoding is still inside a
 /// character after — the count a `{stream: true}` decode holds back.
 ///
@@ -252,10 +288,17 @@ std::size_t pending_tail(EncodingId encoding, std::string_view bytes, int iso_mo
             }
             break;
         }
+        case EncodingId::Gbk:
         case EncodingId::Gb18030: {
             const unsigned char lead = byte(i);
             if (lead >= 0x81u && lead <= 0xFEu) {
                 need = 2;
+                // `lead digit` is the four-byte form's first two bytes, and the
+                // decoder's state after them is the same for gbk as for
+                // gb18030 — the gbk flag only refuses what the fourth byte
+                // would make. gbk had no case here at all, so a `{stream: true}`
+                // chunk that ended on a lead byte decoded it as an error on the
+                // spot (finding 1337).
                 if (i + 1 < n && byte(i + 1) >= 0x30u && byte(i + 1) <= 0x39u) need = 4;
             }
             break;
@@ -301,6 +344,33 @@ std::size_t pending_tail(EncodingId encoding, std::string_view bytes, int iso_mo
         default:
             break;     // single-byte encodings and x-user-defined: one byte, one character
         }
+        // A high surrogate is half a character only when the low one is
+        // really there: a pair of bytes that is not one ends the character.
+        if ((encoding == EncodingId::Utf16LE || encoding == EncodingId::Utf16BE) &&
+            need == 4 && i + 4 <= n) {
+            const auto hi = static_cast<unsigned char>(bytes[i + 2]);
+            const auto lo = static_cast<unsigned char>(bytes[i + 3]);
+            const uint32_t low = encoding == EncodingId::Utf16LE
+                ? (static_cast<uint32_t>(lo) << 8 | hi)
+                : (static_cast<uint32_t>(hi) << 8 | lo);
+            if (low < 0xDC00u || low > 0xDFFFu) {
+                i += 2;
+                continue;
+            }
+        }
+        // And a byte that cannot continue the character ends it where it is,
+        // so the hold cannot reach past it.
+        std::size_t bad = 0;
+        for (std::size_t k = 1; k < need && i + k < n; ++k) {
+            if (!continues(encoding, bytes, i, k)) {
+                bad = k;
+                break;
+            }
+        }
+        if (bad != 0) {
+            i += bad;
+            continue;
+        }
         if (i + need > n) return n - i;
         i += need;
     }
@@ -332,7 +402,14 @@ void strip_byte_order_mark(DecoderState& state, std::string& out) {
 void restart_decoder(DecoderState& state) {
     state.stream_bytes.clear();
     state.bom_seen = false;
-    state.iso_mode = 0;
+    // A new decoder starts in ASCII — unless the last one died in an
+    // ISO-2022-JP mode with a fatal throw, which is the state the standard
+    // keeps and the next call must start from, once (finding 1337).
+    if (state.iso_mode_kept) {
+        state.iso_mode_kept = false;
+    } else {
+        state.iso_mode = 0;
+    }
 }
 
 JsValue make_decoder(const DecoderState& state, const JsValue* derived) {
@@ -406,8 +483,23 @@ void setup_decoder(JsObject* proto, JsValue& constructor) {
     // the table both say 0.
     js_define_method(proto, "decode", 0, [](Args args) {
         DecoderState* state = decoder_of("decode");
+        // §7.2 in the order WebIDL converts the arguments: the buffer source
+        // first — a reference to it, which a view that is already detached
+        // cannot give — then the options dictionary, whose `stream` is a getter
+        // a page can write, and only then a copy of the bytes. A getter that
+        // detaches the view therefore leaves the decode with no bytes rather
+        // than with the ones this file used to read before the getter ran
+        // (finding 1337).
+        const JsValue source = args.empty() ? JsValue::make_undefined() : args[0];
+        if (!source.is_undefined()) {
+            std::string probe;
+            if (!is_buffer_source(source) || !typed_array_bytes(source, probe)) {
+                js_throw_type_error("Failed to execute 'decode' on 'TextDecoder': The provided value is not of type '(ArrayBuffer or ArrayBufferView)'.");
+            }
+        }
         const bool stream = read_stream_option(args.size() > 1 ? args[1] : JsValue::make_undefined());
-        std::string bytes = bytes_from(args.empty() ? JsValue::make_undefined() : args[0]);
+        std::string bytes;
+        if (!source.is_undefined()) typed_array_bytes(source, bytes);
 
         // §7.2 step 1: a decode that does not continue a stream is a new
         // decoder, whatever the last one was in the middle of.
@@ -442,11 +534,16 @@ void setup_decoder(JsObject* proto, JsValue& constructor) {
             // §7.2 step 5: "do not flush" is cleared before the throw, so the
             // next call starts a new decoder rather than continuing a stream
             // that has already failed.
+            const int mode_died_in = state->iso_mode;
             state->do_not_flush = false;
             restart_decoder(*state);
             // A streaming error retains only the handler-restored byte, not
             // the rest of this call's input or its held-back incomplete tail.
             if (stream) state->restored_byte = restored_byte;
+            if (state->encoding == EncodingId::Iso2022Jp) {
+                state->iso_mode = mode_died_in;
+                state->iso_mode_kept = true;
+            }
             js_throw_type_error("Failed to execute 'decode' on 'TextDecoder': The encoded data was not valid.");
         }
         strip_byte_order_mark(*state, out);

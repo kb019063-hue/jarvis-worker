@@ -506,6 +506,14 @@ bool decode_iso2022_jp(std::string_view bytes, std::string& out, bool fatal,
     bool output = false;
 
     auto emit_error = [&]() -> bool {
+        // The mode is reported on the way out of an error too: §7.2 clears
+        // "do not flush" before the TypeError and this decoder's mode is not
+        // cleared with it, so the caller has to know which mode the last chunk
+        // died in to keep it (finding 1337).
+        if (mode_out) {
+            *mode_out = state == State::Roman ? 1 : state == State::Katakana ? 2
+                     : (state == State::LeadingByte || state == State::TrailingByte) ? 3 : 0;
+        }
         if (fatal) {
             return false;
         }

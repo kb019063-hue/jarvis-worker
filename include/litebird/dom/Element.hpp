@@ -254,6 +254,26 @@ public:
     /// `Position`'s numbering, as the layout gave it (Phase 1295).
     uint8_t layout_position() const { return m_rare ? m_rare->layout_position : 0; }
     void set_layout_position(uint8_t position) { rare().layout_position = position; }
+    /// How far this box has been scrolled, in the element's own (CSS) pixels —
+    /// `scrollLeft`/`scrollTop`. The layout does not move for it: the offset is
+    /// applied where the box's descendants are measured and painted, which is
+    /// what a browser's scroll offset is too.
+    float scroll_left() const { return m_rare ? m_rare->scroll_left : 0.0f; }
+    float scroll_top() const { return m_rare ? m_rare->scroll_top : 0.0f; }
+    void set_scroll_left(float left) {
+        if (left != 0.0f) {
+            rare().scroll_left = left;
+        } else if (m_rare) {
+            m_rare->scroll_left = 0.0f;
+        }
+    }
+    void set_scroll_top(float top) {
+        if (top != 0.0f) {
+            rare().scroll_top = top;
+        } else if (m_rare) {
+            m_rare->scroll_top = 0.0f;
+        }
+    }
     void set_layout_clips(bool clips) {
         if (clips) {
             rare().layout_clips = true;
@@ -616,6 +636,10 @@ public:
         /// a static wrapper inside a relative one counts for the relative one
         /// and not for the static one).
         uint8_t layout_position{0};
+        /// `scrollLeft`/`scrollTop` in CSS pixels (Phase 1495-shaped work: a
+        /// scroll offset moves what the box holds, not the layout).
+        float scroll_left{0.0f};
+        float scroll_top{0.0f};
         /// Weak reference to nested browsing context Document for `<iframe>` layout/paint.
         std::weak_ptr<Document> content_document;
         /// The `<img>` element's decoded animation, when its source is one.

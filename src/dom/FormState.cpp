@@ -1193,7 +1193,11 @@ Validity validity(const Element& control) {
         return out;
     }
     if (tag == "textarea") {
-        out.value_missing = required && value(control).empty();
+        // Chromium and jsdom both raise valueMissing for a required-empty
+        // textarea unless the control itself is disabled or readonly — a
+        // fieldset-disabled textarea included (probed in phase 1336).
+        const bool barred = is_disabled(control) || control.has_attribute("readonly");
+        if (!barred) out.value_missing = required && value(control).empty();
         return out;
     }
     if (tag != "input") return out;
@@ -1219,7 +1223,11 @@ Validity validity(const Element& control) {
     if (value_mode(type) != ValueMode::Value) return out;
 
     const std::string current = input_value(control, type);
-    if (required && current.empty() && type != "range" && type != "color") out.value_missing = true;
+    // Value-mode text: the references raise valueMissing only for an enabled,
+    // non-readonly control (checkbox/radio/file/select raise regardless, and
+    // are handled in their own branches above).
+    const bool barred = is_disabled(control) || control.has_attribute("readonly");
+    if (!barred && required && current.empty() && type != "range" && type != "color") out.value_missing = true;
     if (current.empty()) return out;
 
     if (type == "email") {

@@ -42,12 +42,15 @@
 
 #include "litebird/js/Heap.hpp"
 #include "litebird/js/JsOps.hpp"
+#include "litebird/js/JsBuiltins.hpp"
 #include "litebird/js/JsInterpreter.hpp"
 #include "litebird/js/JsString.hpp"
 
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
+#include <ctime>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -540,6 +543,422 @@ JsValue construct_call(Args args, JsObject* fallback) {
     return construct_number_format(args, prototype);
 }
 
+// ---------------------------------------------------------------------------
+// DateTimeFormat
+// ---------------------------------------------------------------------------
+//
+// Bounded on purpose: `dateStyle` and `timeStyle` (full, long, medium, short),
+// either or both, over the same four locale patterns `NumberFormat` carries,
+// in UTC or the process's own zone, with `formatToParts`. The component
+// options (`weekday`, `year`, `month`, `day`, `hour`, ...) are **refused with
+// a `RangeError` that says so**, rather than answered with a guess: a date
+// printed in the wrong order is worse than a date that says it cannot be
+// printed, and CLDR's field-combination patterns are a phase of their own.
+//
+// Every literal below — the `, ` after a weekday, the ` at ` / ` à ` / ` um `
+// between a long date and its time, the `dd.MM.y` order of a German medium
+// date, the lowercase `am` of `en-GB`'s twelve-hour clock — was read out of
+// Node v22.22.3 one format at a time, as the number patterns were.
+
+/// A real array of strings. `JsValue::make_array` sets `is_array`, which is
+/// what `Array.isArray` and `JSON.stringify` read; an object with
+/// `Array.prototype` for a prototype answers `{"0":...,"length":...}` instead.
+JsValue string_array(const std::vector<std::string>& items) {
+    std::vector<JsValue> elements;
+    elements.reserve(items.size());
+    for (const std::string& item : items) elements.push_back(JsValue::make_string(item));
+    return JsValue::make_array(elements);
+}
+
+enum class DateStyle : int { Full = 0, Long = 1, Medium = 2, Short = 3 };
+enum class TimeStyle : int { Full = 0, Long = 1, Medium = 2, Short = 3 };
+
+struct DateLocale {
+    const char* name;
+    bool hour12;
+    const char* months_long[12];
+    const char* months_short[12];
+    const char* weekdays_long[7];   ///< Sunday first, as `tm_wday` is
+    const char* am;
+    const char* pm;
+    const char* zone_short;
+    const char* zone_long;
+    /// Full, Long, Medium, Short.
+    const char* date[4];
+    const char* time[4];
+    /// Between the date and the time: after a full or long date, after a
+    /// medium one, and after a short one. Three strings, not two, because a
+    /// French short date joins its time with a bare space (`02/01/2026 03:04`)
+    /// where its medium date uses `, ` (`2 janv. 2026, 03:04`).
+    const char* verbose_join;
+    const char* compact_join;
+    const char* short_join;
+};
+
+constexpr DateLocale kDateLocales[] = {
+    {"en-US", true,
+     {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+      "November", "December"},
+     {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"},
+     {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"},
+     "AM", "PM", "UTC", "Coordinated Universal Time",
+     {"EEEE, MMMM d, y", "MMMM d, y", "MMM d, y", "M/d/yy"},
+     {"h:mm:ss a ZZZZ", "h:mm:ss a Z", "h:mm:ss a", "h:mm a"},
+     " at ", ", ", ", "},
+    {"en-GB", false,
+     {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+      "November", "December"},
+     {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"},
+     {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"},
+     "am", "pm", "UTC", "Coordinated Universal Time",
+     {"EEEE, d MMMM y", "d MMMM y", "d MMM y", "dd/MM/y"},
+     {"HH:mm:ss ZZZZ", "HH:mm:ss Z", "HH:mm:ss", "HH:mm"},
+     " at ", ", ", ", "},
+    {"fr-FR", false,
+     {"janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre",
+      "novembre", "décembre"},
+     {"janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."},
+     {"dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"},
+     "AM", "PM", "UTC", "temps universel coordonné",
+     {"EEEE d MMMM y", "d MMMM y", "d MMM y", "dd/MM/y"},
+     {"HH:mm:ss ZZZZ", "HH:mm:ss Z", "HH:mm:ss", "HH:mm"},
+     " à ", ", ", " "},
+    {"de-DE", false,
+     {"Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober",
+      "November", "Dezember"},
+     {"Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.", "Dez."},
+     {"Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"},
+     "AM", "PM", "UTC", "Koordinierte Weltzeit",
+     {"EEEE, d. MMMM y", "d. MMMM y", "dd.MM.y", "dd.MM.yy"},
+     {"HH:mm:ss ZZZZ", "HH:mm:ss Z", "HH:mm:ss", "HH:mm"},
+     " um ", ", ", ", "},
+};
+
+const DateLocale& date_locale(const std::string& name) {
+    for (const DateLocale& data : kDateLocales) {
+        if (name == data.name) return data;
+    }
+    return kDateLocales[0];
+}
+
+/// The numeric date a formatter made with no options answers, which is not one
+/// of the four `dateStyle` patterns in any locale here: `short` carries a
+/// two-digit year where this keeps four, and a German default is `2.1.2026`
+/// where the German `short` and `medium` patterns zero-pad the day and month.
+const char* kDefaultDate[4] = {"M/d/y", "dd/MM/y", "dd/MM/y", "d.M.y"};
+
+struct DateFormatState : JsExotic {
+    std::string locale{"en-US"};
+    bool has_date{false};
+    bool has_time{false};
+    bool numeric_default{false};   ///< no options at all: the locale's `M/d/y`
+    DateStyle date_style{DateStyle::Medium};
+    TimeStyle time_style{TimeStyle::Medium};
+    bool utc{false};
+    std::string time_zone{"UTC"};
+};
+
+/// The pieces a pattern is rendered from.
+struct DateFields {
+    int year{1970};
+    int month{0};
+    int day{1};
+    int weekday{4};
+    int hour{0};
+    int minute{0};
+    int second{0};
+};
+
+struct DateText {
+    std::string type;
+    std::string value;
+};
+
+std::string two_digits(int value) {
+    std::string out = std::to_string(value);
+    if (out.size() < 2) out.insert(out.begin(), '0');
+    return out;
+}
+
+int twelve_hour(int hour) {
+    const int h = hour % 12;
+    return h == 0 ? 12 : h;
+}
+
+/// Reads the clock: `ms` is the epoch milliseconds a script passed, and `utc`
+/// says which of the two zones this formatter was made for.
+bool fields_from_time(double ms, bool utc, DateFields& fields) {
+    if (!std::isfinite(ms)) return false;
+    const double seconds = std::floor(ms / 1000.0);
+    if (std::fabs(seconds) > 8.64e12) return false;   // beyond `time_t`'s year range
+    const auto as_time = static_cast<std::time_t>(seconds);
+    std::tm broken{};
+    const bool ok = utc ? ::gmtime_r(&as_time, &broken) != nullptr : ::localtime_r(&as_time, &broken) != nullptr;
+    if (!ok) return false;
+    fields.year = broken.tm_year + 1900;
+    fields.month = broken.tm_mon;
+    fields.day = broken.tm_mday;
+    fields.weekday = broken.tm_wday;
+    fields.hour = broken.tm_hour;
+    fields.minute = broken.tm_min;
+    fields.second = broken.tm_sec;
+    return true;
+}
+
+/// The zone's short name as the C library spells it, for a local formatter.
+std::string local_zone_name(const DateFormatState& state, const DateFields& fields) {
+    if (state.utc) return {};
+    std::tm broken{};
+    broken.tm_year = fields.year - 1900;
+    broken.tm_mon = fields.month;
+    broken.tm_mday = fields.day;
+    broken.tm_hour = fields.hour;
+    broken.tm_min = fields.minute;
+    broken.tm_sec = fields.second;
+    broken.tm_isdst = -1;
+    char buffer[32];
+    buffer[0] = '\0';
+    std::mktime(&broken);
+    if (std::strftime(buffer, sizeof buffer, "%Z", &broken) == 0) return "UTC";
+    return buffer;
+}
+
+/// One `{type, value}` piece of a formatted date. Adjacent literals merge, as
+/// ICU's are: a pattern's `,` and the space that follows it are one literal.
+void push_part(std::vector<DateText>* parts, const std::string& type, const std::string& value) {
+    if (parts == nullptr) return;
+    if (type == "literal" && !parts->empty() && parts->back().type == "literal") {
+        parts->back().value += value;
+        return;
+    }
+    parts->push_back(DateText{type, value});
+}
+
+/// Renders one CLDR-shaped pattern. The letters this subset knows are `y`
+/// (`yy` two-digit), `M` (1..2 digits, `MMM` short, `MMMM` long), `d`, `E`
+/// (weekday, long), `H`/`h` (24- and 12-hour), `m`, `s`, `a` (day period) and
+/// `Z` (`ZZZZ` long zone name). `'` quotes a literal, as CLDR does.
+std::string render_pattern(const DateLocale& locale, const std::string& pattern, const DateFields& fields,
+                           const std::string& zone_short, const std::string& zone_long,
+                           std::vector<DateText>* parts) {
+    std::string out;
+    auto emit = [&](const std::string& type, const std::string& value) {
+        out += value;
+        push_part(parts, type, value);
+    };
+    for (std::size_t i = 0; i < pattern.size();) {
+        const char c = pattern[i];
+        if (c == '\'') {
+            std::string literal;
+            std::size_t j = i + 1;
+            while (j < pattern.size() && pattern[j] != '\'') literal.push_back(pattern[j++]);
+            emit("literal", literal);
+            i = j < pattern.size() ? j + 1 : j;
+            continue;
+        }
+        std::size_t run = 1;
+        while (i + run < pattern.size() && pattern[i + run] == c) ++run;
+        if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))) {
+            emit("literal", std::string(run, c));
+            i += run;
+            continue;
+        }
+        switch (c) {
+            case 'y':
+                if (run >= 4 || run == 1) emit("year", std::to_string(fields.year));
+                else emit("year", two_digits(fields.year % 100));
+                break;
+            case 'M':
+                if (run >= 4) emit("month", locale.months_long[fields.month]);
+                else if (run == 3) emit("month", locale.months_short[fields.month]);
+                else if (run == 2) emit("month", two_digits(fields.month + 1));
+                else emit("month", std::to_string(fields.month + 1));
+                break;
+            case 'd':
+                emit("day", run == 2 ? two_digits(fields.day) : std::to_string(fields.day));
+                break;
+            case 'E':
+                emit("weekday", locale.weekdays_long[fields.weekday]);
+                break;
+            case 'H':
+                emit("hour", run == 2 ? two_digits(fields.hour) : std::to_string(fields.hour));
+                break;
+            case 'h':
+                emit("hour", run == 2 ? two_digits(twelve_hour(fields.hour)) : std::to_string(twelve_hour(fields.hour)));
+                break;
+            case 'm':
+                emit("minute", run == 2 ? two_digits(fields.minute) : std::to_string(fields.minute));
+                break;
+            case 's':
+                emit("second", run == 2 ? two_digits(fields.second) : std::to_string(fields.second));
+                break;
+            case 'a':
+                emit("dayPeriod", fields.hour < 12 ? locale.am : locale.pm);
+                break;
+            case 'Z':
+                emit("timeZoneName", run >= 3 ? zone_long : zone_short);
+                break;
+            default:
+                emit("literal", std::string(run, c));
+                break;
+        }
+        i += run;
+    }
+    return out;
+}
+
+/// The number a `DateTimeFormat` formats: a `TimeClip`ped epoch in
+/// milliseconds, with the standard's `RangeError` for one out of range.
+std::string format_date(const DateFormatState& state, const JsValue& argument, std::vector<DateText>* parts) {
+    // `format()`, `format(undefined)` and `formatToParts(undefined)` mean the
+    // current time: ECMA-402 step 3 substitutes `Date.now()`. Handing the
+    // `NaN` of `ToNumber(undefined)` to the fields is a `RangeError` no browser
+    // raises.
+    const double ms = argument.is_undefined() ? js_current_time_ms() : js_to_number(argument);
+    DateFields fields;
+    if (!fields_from_time(ms, state.utc, fields)) {
+        js_throw_range_error("Invalid time value");
+    }
+    const DateLocale& locale = date_locale(state.locale);
+    const std::string local_zone = local_zone_name(state, fields);
+    const std::string zone_short = state.utc ? locale.zone_short : (local_zone.empty() ? "UTC" : local_zone);
+    const std::string zone_long = state.utc ? locale.zone_long : zone_short;
+
+    std::string out;
+    auto append = [&](const std::string& type, const std::string& text) {
+        out += text;
+        push_part(parts, type, text);
+    };
+
+    if (state.numeric_default) {
+        const std::string pattern = kDefaultDate[state.locale == "en-US" ? 0
+                                                 : state.locale == "de-DE" ? 3
+                                                                           : 1];
+        out += render_pattern(locale, pattern, fields, zone_short, zone_long, parts);
+        return out;
+    }
+    if (state.has_date) {
+        out += render_pattern(locale, locale.date[static_cast<int>(state.date_style)], fields, zone_short,
+                              zone_long, parts);
+    }
+    if (state.has_date && state.has_time) {
+        const bool verbose = state.date_style == DateStyle::Full || state.date_style == DateStyle::Long;
+        append("literal", verbose ? locale.verbose_join
+                                  : state.date_style == DateStyle::Short ? locale.short_join
+                                                                        : locale.compact_join);
+    }
+    if (state.has_time) {
+        out += render_pattern(locale, locale.time[static_cast<int>(state.time_style)], fields, zone_short,
+                              zone_long, parts);
+    }
+    return out;
+}
+
+int read_style_option(const JsValue& options, const char* name, int fallback) {
+    const JsValue value = options.get_property(name);
+    if (value.is_undefined()) return fallback;
+    const std::string text = js_to_string(value);
+    if (text == "full") return 0;
+    if (text == "long") return 1;
+    if (text == "medium") return 2;
+    if (text == "short") return 3;
+    js_throw_range_error("Value " + text + " out of range for Intl.DateTimeFormat options property " + name);
+}
+
+constexpr const char* kDateComponents[] = {"weekday", "era", "year", "month", "day", "dayPeriod",
+                                           "hour", "minute", "second", "fractionalSecondDigits",
+                                           "timeZoneName"};
+
+void apply_date_options(const JsValue& options, DateFormatState& state) {
+    const bool object = options.is_object_like();
+    const JsValue zone = object ? options.get_property("timeZone") : JsValue::make_undefined();
+    if (!zone.is_undefined()) {
+        const std::string text = js_to_string(zone);
+        if (text != "UTC") {
+            js_throw_range_error("Invalid time zone specified: " + text);
+        }
+        state.utc = true;
+        state.time_zone = "UTC";
+    } else {
+        const char* env = std::getenv("TZ");
+        state.utc = env == nullptr || *env == '\0' || std::string(env) == "UTC";
+        state.time_zone = state.utc ? "UTC" : std::string(env);
+    }
+
+    if (!object) {
+        // `new Intl.DateTimeFormat()`, or with only a locale: the standard
+        // fills in the locale's numeric year, month and day.
+        state.has_date = true;
+        state.numeric_default = true;
+        return;
+    }
+
+    for (const char* component : kDateComponents) {
+        const JsValue value = options.get_property(component);
+        if (!value.is_undefined()) {
+            js_throw_range_error(std::string("Intl.DateTimeFormat component options are not implemented in this "
+                                             "engine (") + component +
+                                 "): use dateStyle/timeStyle and see docs/tasks/1311-the-rest-of-intl.md");
+        }
+    }
+
+    const bool has_date_style = !options.get_property("dateStyle").is_undefined();
+    const bool has_time_style = !options.get_property("timeStyle").is_undefined();
+    if (has_date_style) {
+        state.has_date = true;
+        state.date_style = static_cast<DateStyle>(read_style_option(options, "dateStyle", 2));
+    }
+    if (has_time_style) {
+        state.has_time = true;
+        state.time_style = static_cast<TimeStyle>(read_style_option(options, "timeStyle", 2));
+    }
+    if (!has_date_style && !has_time_style) {
+        // `new Intl.DateTimeFormat()` answers the locale's numeric date.
+        state.has_date = true;
+        state.numeric_default = true;
+    }
+
+    const DateLocale& locale = date_locale(state.locale);
+    const JsValue hour12 = options.get_property("hour12");
+    if (!hour12.is_undefined()) {
+        const bool wants = hour12.is_truthy();
+        if (wants != locale.hour12) {
+            js_throw_range_error(std::string("hour12 must be ") + (locale.hour12 ? "true" : "false") +
+                                 " for this engine's " + locale.name + " patterns");
+        }
+    }
+}
+
+JsValue make_date_format(const DateFormatState& state, JsObject* prototype) {
+    JsObject* cell = Heap::default_heap().allocate_object();
+    cell->prototype = prototype ? prototype : JsIntrinsics::get().object_proto;
+    cell->exotic = std::make_shared<DateFormatState>(state);
+    return JsValue::make_object(cell);
+}
+
+JsValue construct_date_format(Args args, JsObject* fallback) {
+    DateFormatState state;
+    const std::vector<std::string> requested = canonical_locales(args.empty() ? JsValue::make_undefined() : args[0]);
+    state.locale = resolve_locale(requested);
+    apply_date_options(args.size() > 1 ? args[1] : JsValue::make_undefined(), state);
+    const JsValue* target = JsValue::current_new_target();
+    JsObject* prototype = fallback;
+    if (target && target->is_object_like()) {
+        const JsValue candidate = target->get_property("prototype");
+        if (candidate.is_object_like()) prototype = candidate.object_val.get();
+    }
+    return make_date_format(state, prototype);
+}
+
+DateFormatState* date_format_of(const char* what) {
+    DateFormatState* state = exotic_of<DateFormatState>(JsValue::current_this());
+    if (!state) {
+        js_throw_type_error(std::string("Failed to execute '") + what +
+                            "' on 'Intl.DateTimeFormat': Illegal invocation");
+    }
+    return state;
+}
+
 } // namespace
 
 void install_intl_builtins(JsEnvironment& global) {
@@ -604,27 +1023,92 @@ void install_intl_builtins(JsEnvironment& global) {
         for (const std::string& tag : canonical_locales(args.empty() ? JsValue::make_undefined() : args[0])) {
             if (locale_supported(tag)) supported.push_back(tag);
         }
-        JsValue out = JsValue::make_object(Heap::default_heap().allocate_object());
-        out.object_val->prototype = JsIntrinsics::get().array_proto;
-        out.define_property("length", JsValue::make_number(static_cast<double>(supported.size())), PropertyMap::Default);
-        for (std::size_t i = 0; i < supported.size(); ++i) {
-            out.define_property(std::to_string(i), JsValue::make_string(supported[i]), PropertyMap::Default);
+        return string_array(supported);
+    });
+
+
+    // ---- Intl.DateTimeFormat -----------------------------------------------
+    JsObject* date_proto = Heap::default_heap().allocate_object();
+    date_proto->prototype = intrinsics.object_proto;
+    JsValue date_constructor = js_make_native("DateTimeFormat", 0, [date_proto](Args args) {
+        return construct_date_format(args, date_proto);
+    });
+
+    js_define_method(date_proto, "resolvedOptions", 0, [](Args) {
+        DateFormatState* state = date_format_of("resolvedOptions");
+        static const char* styles[] = {"full", "long", "medium", "short"};
+        JsValue out = JsValue::make_object();
+        out.define_property("locale", JsValue::make_string(state->locale), PropertyMap::Default);
+        out.define_property("calendar", JsValue::make_string("gregory"), PropertyMap::Default);
+        out.define_property("numberingSystem", JsValue::make_string("latn"), PropertyMap::Default);
+        out.define_property("timeZone", JsValue::make_string(state->time_zone), PropertyMap::Default);
+        if (state->has_date) {
+            if (state->numeric_default) {
+                // The widths the locale's default pattern actually prints: a
+                // two-digit day and month in `en-GB` and `fr-FR`, one digit in
+                // `en-US` and `de-DE`.
+                const bool two = state->locale == "en-GB" || state->locale == "fr-FR";
+                out.define_property("year", JsValue::make_string("numeric"), PropertyMap::Default);
+                out.define_property("month", JsValue::make_string(two ? "2-digit" : "numeric"), PropertyMap::Default);
+                out.define_property("day", JsValue::make_string(two ? "2-digit" : "numeric"), PropertyMap::Default);
+            } else {
+                out.define_property("dateStyle",
+                                    JsValue::make_string(styles[static_cast<int>(state->date_style)]),
+                                    PropertyMap::Default);
+            }
+        }
+        if (state->has_time) {
+            const DateLocale& locale = date_locale(state->locale);
+            out.define_property("hourCycle", JsValue::make_string(locale.hour12 ? "h12" : "h23"), PropertyMap::Default);
+            out.define_property("hour12", JsValue::make_boolean(locale.hour12), PropertyMap::Default);
+            out.define_property("timeStyle",
+                                JsValue::make_string(styles[static_cast<int>(state->time_style)]),
+                                PropertyMap::Default);
         }
         return out;
+    });
+
+    js_define_getter(date_proto, "format", [](Args) {
+        const DateFormatState state = *date_format_of("get format");
+        return js_make_native("", 1, [state](Args args) {
+            return JsValue::make_string(format_date(state, args.empty() ? JsValue::make_undefined() : args[0], nullptr));
+        });
+    });
+
+    js_define_method(date_proto, "formatToParts", 1, [](Args args) {
+        const DateFormatState state = *date_format_of("formatToParts");
+        std::vector<DateText> parts;
+        format_date(state, args.empty() ? JsValue::make_undefined() : args[0], &parts);
+        std::vector<JsValue> elements;
+        elements.reserve(parts.size());
+        for (const DateText& part : parts) {
+            JsValue element = JsValue::make_object();
+            element.define_property("type", JsValue::make_string(part.type), PropertyMap::Default);
+            element.define_property("value", JsValue::make_string(part.value), PropertyMap::Default);
+            elements.push_back(element);
+        }
+        return JsValue::make_array(elements);
+    });
+
+    date_proto->properties.entry("@@toStringTag").second = JsValue::make_string("Intl.DateTimeFormat");
+    date_proto->properties.entry("@@toStringTag").flags = PropertyMap::Configurable;
+    js_define_hidden(date_proto, "constructor", date_constructor);
+    date_constructor.define_property("prototype", JsValue::make_object(date_proto), 0);
+
+    js_define_method(date_constructor, "supportedLocalesOf", 1, [](Args args) {
+        std::vector<std::string> supported;
+        for (const std::string& tag : canonical_locales(args.empty() ? JsValue::make_undefined() : args[0])) {
+            if (locale_supported(tag)) supported.push_back(tag);
+        }
+        return string_array(supported);
     });
 
     // ---- Intl --------------------------------------------------------------
     JsValue intl = JsValue::make_object(Heap::default_heap().allocate_object());
     intl.define_property("NumberFormat", constructor, PropertyMap::Default);
+    intl.define_property("DateTimeFormat", date_constructor, PropertyMap::Default);
     js_define_method(intl, "getCanonicalLocales", 1, [](Args args) {
-        const std::vector<std::string> locales = canonical_locales(args.empty() ? JsValue::make_undefined() : args[0]);
-        JsValue out = JsValue::make_object(Heap::default_heap().allocate_object());
-        out.object_val->prototype = JsIntrinsics::get().array_proto;
-        out.define_property("length", JsValue::make_number(static_cast<double>(locales.size())), PropertyMap::Default);
-        for (std::size_t i = 0; i < locales.size(); ++i) {
-            out.define_property(std::to_string(i), JsValue::make_string(locales[i]), PropertyMap::Default);
-        }
-        return out;
+        return string_array(canonical_locales(args.empty() ? JsValue::make_undefined() : args[0]));
     });
     intl.define_property("@@toStringTag", JsValue::make_string("Intl"), PropertyMap::Configurable);
     global.define("Intl", intl);

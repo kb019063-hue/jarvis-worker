@@ -44,7 +44,7 @@ WordWidthSummary summarize_words(const std::string& text, const ComputedStyle& s
             word, style.font_size, style.font_weight, style.font_family,
             style.font_style != FontStyle::Normal, style.kerning_enabled(),
             style.font_width_class(), true, false, style.ligature_flags(), ctx,
-            style.caps_flags());
+            style.letter_spacing_px, style.word_spacing_px, style.caps_flags());
         if (word_count == 0) summary.first = width;
         summary.last = width;
         summary.widest = std::max(summary.widest, width);
@@ -1024,9 +1024,10 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback, float c
         FontRenderer& font = FontRenderer::instance();
         const bool italic = style.font_style != FontStyle::Normal;
         const bool kerning = style.kerning_enabled();
-        const float space_width = font.measure_text(" ", style.font_size, style.font_weight,
-                                                    style.font_family, italic, kerning,
-                                                    style.font_width_class());
+        const float space_width = font.measure_text(
+            " ", style.font_size, style.font_weight, style.font_family, italic, kerning,
+            style.font_width_class(), true, false, style.ligature_flags(), 0u,
+            style.letter_spacing_px, style.word_spacing_px, style.caps_flags());
         const WhiteSpace white_space = style.white_space;
         const bool preserve_newlines = white_space == WhiteSpace::Pre ||
                                        white_space == WhiteSpace::PreWrap ||
@@ -1048,7 +1049,9 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback, float c
             line_width += font.measure_text(word, style.font_size, style.font_weight,
                                             style.font_family, italic, kerning,
                                             style.font_width_class(), true, false,
-                                            style.ligature_flags(), ctx, style.caps_flags());
+                                            style.ligature_flags(), ctx,
+                                            style.letter_spacing_px, style.word_spacing_px,
+                                            style.caps_flags());
             if (last_s != 0u) active_strong_script = last_s;
             line_has_content = true;
             word.clear();

@@ -743,7 +743,7 @@ was when the last watch ended.
 | | | | |
 | **What a function is, in small** ([task](docs/tasks/what-a-function-is-in-small.md)) | | | |
 | | | | |
-| **Nondecimal BigInt parsing scrambles multiple limbs** ([task](docs/tasks/1327-nondecimal-bigint-multiple-limbs.md)) | | | |
+| ~~**Nondecimal BigInt parsing scrambles multiple limbs**~~ **Done in Phase 1341** ([phase](docs/phases/1341-nondecimal-bigint-limbs.md), [finding](docs/findings/1341-nondecimal-bigint-limb-order.md)) ([task](docs/tasks/1327-nondecimal-bigint-multiple-limbs.md)) | | | |
 | | | | |
 | **Date's GMT and UTC names denote the same function since Phase 566** ([task](docs/tasks/dates-gmt-and-utc-names-denote-the-same-function-since.md)) | | | |
 | | | | |

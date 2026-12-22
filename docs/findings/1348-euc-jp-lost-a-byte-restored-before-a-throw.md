@@ -19,8 +19,9 @@ within the current call.
 ## Verification
 
 `make -j2 -l1 suite SUITE=tests/suites/1348-euc-jp-restores-byte-after-fatal-stream.cpp`
-passes; the focused WPT `encoding/textdecoder-mistakes.any.js` is 105/108,
-with its EUC-JP restoration subtest passing. The 547-reading Chromium trial
+passes; the focused WPT `encoding/textdecoder-mistakes.any.js` was 105/108
+before #1337 landed, with its EUC-JP restoration subtest passing. After the
+merge, full WPT is 10,129/10,384 with 255 failures listed. The 547-reading Chromium trial
 mended 145 readings and lost none; see [phase 1348](../phases/1348-euc-jp-restores-the-byte-after-a-fatal-error.md).
 
 ## Still open

@@ -159,7 +159,7 @@ Phase 1348 fixed the EUC-JP restored-byte failure. The timeout below remains:
 
 The original failures and the remaining timeout are written up in
 [`docs/findings/1328-the-encoding-script-tests-find-five-decoder-defects.md`](../../docs/findings/1328-the-encoding-script-tests-find-five-decoder-defects.md),
-whose four fixed sections say what the phase changed.
+which records what each phase changed.
 
 ### `XMLSerializer`: the subtests Litebird fails on purpose
 

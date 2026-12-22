@@ -9626,11 +9626,111 @@ std::shared_ptr<ParsedSheet> sheet_of(Realm& realm, Element& element) {
     // the address the sheet was loaded from for a `<link>`.
     std::string base_url;
     const std::string text = sheet_text_and_base(element, base_url);
-    // Replacing the owner's source creates a new sheet (Phase 1143). A rule
-    // retained from the old one must not write into the replacement (nor be
-    // reinserted).
-    if (entry.sheet && (entry.connection_epoch != element.sheet_connection_epoch() || entry.source != text))
-        entry = SheetEntry{};
+    // A `textContent` write whose text changed made the browser's sheet again
+    // from the text (recorded by `set_text_content` under its sheet-children
+    // suppression). Consume it here, whatever the entry holds: the write's
+    // effect is applied on the next sheet access, and a later access must not
+    // re-make a sheet that was already made from the text.
+    const bool text_write_pending = element.take_sheet_text_write();
+    // The record of a written sheet ends when the browser's sheet does: the
+    // element's children change (text set, a node added, a text node's data
+    // written), the element leaves a document or enters one, its `innerHTML`
+    // is written (the browser makes a new sheet from the new children), or its
+    // `type` is written (a type that is not CSS makes the sheet cease to be, a
+    // CSS type makes it again) -- and then the layout reads the element's text
+    // as `main` does, until a script writes to the sheet again. This is Lander's
+    // return of the 14 December watch (the `tx` page), and of the 16 December
+    // watch: the record the document keeps of a written sheet outlived the sheet
+    // itself. In every case the CSSOM sheet object a script holds keeps the
+    // rules written to it -- the browser keeps them (`getComputedStyle` reads
+    // the written rule) while the layout reads the element's text -- so only the
+    // document's record ends, not the CSSOM entry.
+    //
+    // A round trip out of and back into the document: the browser makes the
+    // sheet from the element's text again, and the rules a script wrote to the
+    // sheet it had before the removal are gone from the layout -- but the CSSOM
+    // object a script holds keeps them, and the computed-style cascade reads
+    // them (the landing session's `tx` page, 16 December; suite 1107). A new
+    // ParsedSheet is made here, carrying the written rules, so `sheet.sheet`
+    // hands back a new object bound to it (suite 1143, Phase 72). The layout
+    // reads the element's text: the CSSOM snapshot was forgotten on the way out
+    // (`Document::forget_cssom_sheet`, from the disconnect hook), and the entry
+    // now names a different sheet, so a write through an object held before the
+    // round trip reaches neither cascade (`refresh_element_record` skips it).
+    // The entry's object is cleared so `sheet_object` makes the new one.
+    if (entry.sheet && entry.connection_epoch != element.sheet_connection_epoch()) {
+        // The written rules survive the round trip only when the browser's new
+        // sheet has nothing to replace them with: the text is empty (the
+        // `innerHTML` set to nothing case) or the `type` is not CSS (the sheet
+        // ceases to be, so the text is not applied). When the text holds CSS
+        // rules and the type is CSS, the new sheet is the text's rules alone --
+        // the written rules are gone from both cascades (suite 1143).
+        const bool keep_written = text.empty() ||
+            !DocumentStyles::is_css_type_attr(element.get_attribute("type"));
+        std::vector<SheetRulePtr> kept;
+        if (keep_written) {
+            for (auto& rule : entry.sheet->rules) {
+                if (!rule || rule->from_text) continue; // it came from the text that has gone
+                kept.push_back(std::move(rule));
+            }
+        }
+        auto parsed = std::make_shared<ParsedSheet>();
+        parsed->owner_realm_id = realm.id;
+        std::size_t at = 0;
+        parsed->namespaces = scan_namespaces(text);
+        parse_rules(text, at, parsed->rules, false, &parsed->namespaces);
+        parsed->number_rules();
+        // Each `@import` reads the sheet it names, once each, four deep, and
+        // keeps it: the cascade walks it at the import's place and
+        // `CSSImportRule.styleSheet` hands it out (Phase 1179).
+        {
+            std::vector<std::string> path;
+            if (!base_url.empty()) path.push_back(ResourceLoader::resolve_url(base_url, std::string()));
+            resolve_import_sheets(element, parsed, base_url, 0, path);
+        }
+        for (auto& rule : kept) parsed->rules.push_back(std::move(rule));
+        parsed->media_text = element.get_attribute("media");
+        entry.sheet = std::move(parsed);
+        entry.source = text;
+        entry.media_attr_seen = entry.sheet->media_text;
+        entry.connection_epoch = element.sheet_connection_epoch();
+        entry.applied = sheet_is_applied(realm, element);
+        entry.version = Node::tree_version();
+        entry.object = JsValue(); // a new object is made for the new sheet
+    }
+    // The text changed, or a `textContent` write whose text changed made the
+    // browser's sheet again from the text without the connection epoch moving
+    // (the write suppresses the child-list invalidation, and the pending flag
+    // records that the sheet is made again even when a later write brings the
+    // text back to what the entry names): the browser makes the sheet from the
+    // text alone. The rules a script wrote to the old sheet do not survive --
+    // `cssRules` answers the text's rules (suite 1143). A new ParsedSheet is
+    // made so the old CSSOM object's writes reach neither cascade
+    // (`refresh_element_record` skips it: `entry.sheet` is no longer the sheet
+    // the old object holds), and the layout's CSSOM snapshot is forgotten so
+    // the layout reads the element's text. The entry's object is cleared so
+    // `sheet_object` makes a fresh CSSOM object bound to the new rules.
+    if (entry.sheet && (entry.source != text || text_write_pending)) {
+        auto parsed = std::make_shared<ParsedSheet>();
+        parsed->owner_realm_id = realm.id;
+        std::size_t at = 0;
+        parsed->namespaces = scan_namespaces(text);
+        parse_rules(text, at, parsed->rules, false, &parsed->namespaces);
+        parsed->number_rules();
+        {
+            std::vector<std::string> path;
+            if (!base_url.empty()) path.push_back(ResourceLoader::resolve_url(base_url, std::string()));
+            resolve_import_sheets(element, parsed, base_url, 0, path);
+        }
+        parsed->media_text = element.get_attribute("media");
+        if (auto doc = element.owner_document()) doc->forget_cssom_sheet(element);
+        entry.sheet = std::move(parsed);
+        entry.source = text;
+        entry.media_attr_seen = entry.sheet->media_text;
+        entry.applied = sheet_is_applied(realm, element);
+        entry.version = Node::tree_version();
+        entry.object = JsValue(); // a new object is made for the new rules
+    }
     if (!entry.sheet) {
         entry.connection_epoch = element.sheet_connection_epoch();
         entry.sheet = std::make_shared<ParsedSheet>();
@@ -9663,7 +9763,11 @@ JsValue sheet_object(Realm& realm, Element& element) {
     // object handed back is the one made for it.
     std::shared_ptr<ParsedSheet> sheet = sheet_of(realm, element);
     auto found = part.sheet_objects.find(&element);
-    if (found != part.sheet_objects.end() && found->second.object.is_object()) {
+    // A round trip out of and back into the document makes a new CSSOM object:
+    // the object held before the removal is detached, so a write through it is
+    // not the element's sheet any more (suite 1143).
+    if (found != part.sheet_objects.end() && found->second.object.is_object() &&
+        found->second.connection_epoch == element.sheet_connection_epoch()) {
         if (found->second.version != Node::tree_version()) {
             found->second.applied = sheet_is_applied(realm, element);
             found->second.version = Node::tree_version();
@@ -10914,6 +11018,10 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                     found->second.applied = sheet_is_applied(realm, *part.style_elements[i]);
                     found->second.version = Node::tree_version();
                 }
+                // The element's own `disabled` takes the sheet out of the
+                // cascade, as it does in the browser; the setter's word for the
+                // sheet (`part.is_disabled`) is the other way to switch it off.
+                if (owner->has_attribute("disabled")) continue;
                 if (part.is_disabled(part.style_sheets[i].get())) continue;
             }
             // The sheet's own media list decides, through the one evaluator
@@ -11050,6 +11158,10 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                 if (!owner) return true;
                 std::shared_ptr<ParsedSheet> sheet = sheet_of(realm, *owner);
                 if (!sheet) return true;
+                // The element's own `disabled` takes the sheet out of the
+                // cascade, as it does in the browser; the setter's word for the
+                // sheet (`part.is_disabled`) is the other way to switch it off.
+                if (owner->has_attribute("disabled")) return true;
                 if (part.is_disabled(sheet.get())) return true;
                 // The owner's `media` attribute feeds the sheet's list, the
                 // way the document's sheets get it above (Phase 864), so a
@@ -18363,6 +18475,18 @@ void note_style_media_attribute_changed(Realm& realm, Element& element) {
     entry.sheet->media_text = entry.media_attr_seen;
     ++entry.sheet->generation;
     ++s_style_generation;
+}
+
+void note_style_disabled_attribute_changed(Realm& realm, Element& element) {
+    if (!element.is_connected()) return;
+    StylePart* part = realm.find_part<StylePart>();
+    if (!part) return;
+    auto found = part->sheet_objects.find(&element);
+    if (found == part->sheet_objects.end() || !found->second.sheet) return;
+    bool disabled = element.has_attribute("disabled");
+    if (found->second.sheet->disabled == disabled) return;
+    found->second.sheet->disabled = disabled;
+    touch_sheet(found->second.sheet);
 }
 
 JsValue style_sheet(Realm& realm, Element& element) {

@@ -824,6 +824,7 @@ void set_attribute_from_script(Realm& realm, Element& element, const std::string
 // --- DomStyleBindings.cpp ---------------------------------------------------------
 /// A connected stylesheet owner's null-namespace media attribute was written.
 void note_style_media_attribute_changed(Realm& realm, Element& element);
+void note_style_disabled_attribute_changed(Realm& realm, Element& element);
 void register_style_interfaces();
 JsValue inline_style(Realm& realm, Element& element);
 /// `getComputedStyle(element, pseudoElt)`: the element's own computed style,

@@ -926,6 +926,9 @@ void note_attribute_changed(Element& element, const AttributeChange& change) {
         (is_html_element(element, "style") || is_html_element(element, "link"))) {
         note_style_media_attribute_changed(*realm, element);
     }
+    if (!change.namespace_uri && name == "disabled" && is_html_element(element, "style")) {
+        note_style_disabled_attribute_changed(*realm, element);
+    }
     if (element.custom_state() == CustomElementState::Custom) {
         auto definition = definition_for(*realm, element);
         if (definition && observes(*definition, name)) {

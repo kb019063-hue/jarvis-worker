@@ -1011,6 +1011,14 @@ bool DocumentStyles::is_stylesheet_rel(std::string_view rel) {
     return has_stylesheet && !has_alternate;
 }
 
+bool DocumentStyles::is_css_type_attr(std::string_view raw_type) {
+    raw_type = trim_ascii(raw_type);
+    if (raw_type.empty()) return true;
+    auto semi = raw_type.find(';');
+    if (semi != std::string_view::npos) raw_type = trim_ascii(raw_type.substr(0, semi));
+    return ascii_lower_str(raw_type) == "text/css";
+}
+
 bool DocumentStyles::load_linked_stylesheet(
     const Element& link,
     const Document& doc,

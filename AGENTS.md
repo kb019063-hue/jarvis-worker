@@ -960,7 +960,7 @@ was when the last watch ended.
 | | | | |
 | **A calculated number with a repeating fraction prints seventeen digits where Chromium prints six: `calc(1/3)` is `0.3333333333333333` here, `0.333333` there** **Phase 1284** ([phase](docs/phases/1284-six-significant-digits.md)) ([task](docs/tasks/1267-a-calculated-number-with-a-repeating-fraction-prints-seventeen-digits.md)) | | | |
 | | | | |
-| **The layout never reads `aspect-ratio`: a box with a definite width takes no height from its ratio** ([task](docs/tasks/1267-the-layout-never-reads-aspect-ratio.md)) | | | |
+| ~~**The layout never reads `aspect-ratio`: a box with a definite width takes no height from its ratio**~~ **Done in Phase 1279** ([task](docs/tasks/1267-the-layout-never-reads-aspect-ratio.md)) | | | |
 | | | | |
 | | | | |
 | ~~**A cross-realm `RegExp` constructor is accepted by the legacy getters**~~ **Closed in Phase 1290: Chromium 158 answers as the engine does** ([phase](docs/phases/1290-the-browser-does-not-brand-the-legacy-accessors.md)) ([task](docs/tasks/1254-a-cross-realm-constructor-is-not-the-regexp-of-this-realm.md)) | | | |

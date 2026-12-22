@@ -1303,6 +1303,9 @@ std::size_t ComputedStyle::hash() const {
     hash_combine(h, dark_color_scheme ? 1u : 0u);
     hash_combine(h, hash_float(width));
     hash_combine(h, hash_float(height));
+    hash_combine(h, hash_float(aspect_ratio_num));
+    hash_combine(h, hash_float(aspect_ratio_den));
+    hash_combine(h, (aspect_ratio_set ? 1u : 0u) | (aspect_ratio_auto ? 2u : 0u));
     hash_edges(h, margin);
     hash_edges(h, padding);
     hash_combine(h, hash_float(width_percent));
@@ -4983,7 +4986,12 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     // answer, so the box is still measured against its block.
     const bool deferred_keeps_viewport =
         deferred && (prop == "width" || prop == "min-width" || prop == "max-width");
-    if ((!deferred || deferred_keeps_viewport) && val.find('(') != std::string::npos) {
+    // `aspect-ratio`'s sides are numbers, not lengths: `resolve_calc_functions`
+    // would write `calc(8 * 2)` as `16.000000px`, which no number parse takes,
+    // and the ratio would never reach layout (Junco's `syn_calc`, row 155).
+    // The property's own branch evaluates the calculation instead.
+    if ((!deferred || deferred_keeps_viewport) && val.find('(') != std::string::npos &&
+        prop != "aspect-ratio") {
         // A percentage inside a `calc()` is a share of whatever the property
         // is measured against, and only some properties have that in the
         // cascade. A `font-size` percentage is of the inherited font size and
@@ -5714,6 +5722,76 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     } else if (prop == "box-sizing") {
         if (val == "border-box") style.box_sizing = BoxSizing::BorderBox;
         else if (val == "content-box") style.box_sizing = BoxSizing::ContentBox;
+    } else if (prop == "aspect-ratio") {
+        // CSS Sizing 4 §5.1: `auto || <ratio>`, either side, with a number
+        // that may be a math function. Anything that does not parse leaves
+        // the fields as they are — a declaration the grammar already refused
+        // never reaches here, and one whose `var()` failed to resolve has no
+        // ratio to give layout, which then keeps the behaviour it had before
+        // the property was read at all (row 155).
+        const std::string compact = [&] {
+            std::string out;
+            for (char ch : val) {
+                if (!std::isspace(static_cast<unsigned char>(ch))) out.push_back(ch);
+            }
+            return out;
+        }();
+        if (compact == "initial" || compact == "unset" || compact == "revert" ||
+            compact == "revert-layer") {
+            style.aspect_ratio_num = 0.0f;
+            style.aspect_ratio_den = 1.0f;
+            style.aspect_ratio_set = false;
+            style.aspect_ratio_auto = true;
+        } else {
+            std::string body = compact;
+            bool saw_auto = false;
+            auto take_auto = [&]() {
+                const std::size_t at = body.find("auto");
+                if (at == std::string::npos) return;
+                body.erase(at, 4);
+                saw_auto = true;
+            };
+            take_auto();
+            take_auto();
+            auto reset = [&] {
+                style.aspect_ratio_num = 0.0f;
+                style.aspect_ratio_den = 1.0f;
+                style.aspect_ratio_set = false;
+                style.aspect_ratio_auto = true;
+            };
+            if (body.empty()) {
+                // `auto` is the initial value: no preferred ratio, whatever
+                // an earlier declaration in the cascade set.
+                if (saw_auto) reset();
+            } else {
+                // The first `/` outside any brackets: `calc(4/2)` is one
+                // number, not a ratio of two halves that do not parse.
+                std::size_t slash = std::string::npos;
+                int depth = 0;
+                for (std::size_t i = 0; i < body.size(); ++i) {
+                    if (body[i] == '(') ++depth;
+                    else if (body[i] == ')') --depth;
+                    else if (body[i] == '/' && depth == 0) { slash = i; break; }
+                }
+                double num = 0.0;
+                double den = 1.0;
+                const std::string num_text = body.substr(0, slash);
+                const std::string den_text =
+                    slash == std::string::npos ? std::string() : body.substr(slash + 1);
+                CalcContext ctx;
+                const bool num_ok = calc_eval_number(num_text, ctx, num) && num >= 0.0;
+                const bool den_ok = den_text.empty() || calc_eval_number(den_text, ctx, den);
+                // A single number is a ratio over 1 (CSS Values 4 §2.1); an
+                // `auto` may sit on either side of it.
+                const bool one_number = slash == std::string::npos;
+                if (num_ok && den_ok && den > 0.0 && (one_number || den_text.size() > 0)) {
+                    style.aspect_ratio_num = static_cast<float>(num);
+                    style.aspect_ratio_den = static_cast<float>(den);
+                    style.aspect_ratio_set = true;
+                    style.aspect_ratio_auto = saw_auto;
+                }
+            }
+        }
     } else if (prop == "position") {
         if (val == "static") style.position = Position::Static;
         else if (val == "relative") style.position = Position::Relative;

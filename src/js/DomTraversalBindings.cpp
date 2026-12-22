@@ -2079,11 +2079,14 @@ struct Ctx {
             const int fw = style ? style->font_weight : 400;
             const std::string fam = style ? style->font_family : std::string();
             const bool it = style && style->font_style != FontStyle::Normal;
+            const std::string lang = style ? style->lang : std::string();
             const std::size_t upto = std::min(p.offset, chosen->end);
             const std::string slice = frag.is_rtl_visual
                 ? utf8_prefix(ti.units, upto, chosen->end)
                 : utf8_prefix(ti.units, chosen->begin, upto);
-            x_out = frag.rect.x + fonts.measure_text(slice, fs, fw, fam, it, false);
+            x_out = frag.rect.x + fonts.measure_text(slice, fs, fw, fam, it, false,
+                                                     5, true, false, TrueTypeFont::kLigNormal,
+                                                     0u, lang);
             return true;
         }
         float x = ref.line->rect.x;
@@ -2094,14 +2097,17 @@ struct Ctx {
             const int fw = style ? style->font_weight : 400;
             const std::string fam = style ? style->font_family : std::string();
             const bool it = style && style->font_style != FontStyle::Normal;
+            const std::string lang = style ? style->lang : std::string();
             if (piece.text_index == pit->second && p.offset >= piece.begin && p.offset <= piece.end) {
                 const std::size_t upto = std::min(p.offset, piece.end);
                 const std::string prefix = utf8_prefix(ti.units, piece.begin, upto);
-                x += fonts.measure_text(prefix, fs, fw, fam, it, false);
+                x += fonts.measure_text(prefix, fs, fw, fam, it, false,
+                                        5, true, false, TrueTypeFont::kLigNormal, 0u, lang);
                 x_out = x;
                 return true;
             }
-            x += fonts.measure_text(utf8_prefix(ti.units, piece.begin, piece.end), fs, fw, fam, it, false);
+            x += fonts.measure_text(utf8_prefix(ti.units, piece.begin, piece.end), fs, fw, fam, it, false,
+                                    5, true, false, TrueTypeFont::kLigNormal, 0u, lang);
         }
         return false;
     }
@@ -2220,7 +2226,9 @@ struct Ctx {
             const int fw = style ? style->font_weight : 400;
             const std::string fam = style ? style->font_family : std::string();
             const bool ital = style && style->font_style != FontStyle::Normal;
-            const float frag_w = fonts.measure_text(utf8_prefix(ti.units, begin, end), fs, fw, fam, ital, false);
+            const std::string lang = style ? style->lang : std::string();
+            const float frag_w = fonts.measure_text(utf8_prefix(ti.units, begin, end), fs, fw, fam, ital, false,
+                                                    5, true, false, TrueTypeFont::kLigNormal, 0u, lang);
             const bool from_source = fi < ref.line->sources.size();
             const float fx0 = from_source ? frag.rect.x : x;
             const float fx1 = fx0 + frag_w;
@@ -2240,10 +2248,12 @@ struct Ctx {
                     // The piece's logical start sits at its right edge, so a
                     // boundary is the width of the logical tail past it.
                     const std::string tail = utf8_prefix(ti.units, o, end);
-                    px = fx0 + fonts.measure_text(tail, fs, fw, fam, ital, false);
+                    px = fx0 + fonts.measure_text(tail, fs, fw, fam, ital, false,
+                                                  5, true, false, TrueTypeFont::kLigNormal, 0u, lang);
                 } else {
                     const std::string prefix = utf8_prefix(ti.units, begin, o);
-                    px = fx0 + fonts.measure_text(prefix, fs, fw, fam, ital, false);
+                    px = fx0 + fonts.measure_text(prefix, fs, fw, fam, ital, false,
+                                                  5, true, false, TrueTypeFont::kLigNormal, 0u, lang);
                 }
                 out.push_back(LinePoint{px, point, fi, fx0, fx1, from_source && frag.is_rtl_visual});
             }

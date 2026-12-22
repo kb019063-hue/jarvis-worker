@@ -13,6 +13,15 @@
 
 namespace litebird {
 
+/// The OpenType language-system tags a BCP-47 language subtag asks for, in
+/// priority order (Phase 1350): `sr` answers `SRB `, `ro-md` answers `MOL `
+/// then `ROM `, `zh-hant` answers `ZHT `. The mapping is the registry's
+/// common half — a language with no entry answers the empty list, which
+/// selects the script's `defaultLangSys`, the fallback the standard asks for.
+/// Locale and script subtags are matched longest-prefix, case-insensitively.
+std::vector<uint32_t> ot_language_tags(std::string_view bcp47);
+
+
 struct GlyphBitmap {
     int width{0};
     int height{0};
@@ -130,7 +139,8 @@ public:
                                               bool kerning = true,
                                               bool visual_rtl = false,
                                               uint8_t ligature_flags = kLigNormal,
-                                              std::span<const uint32_t> pre_itemized_scripts = {}) const;
+                                              std::span<const uint32_t> pre_itemized_scripts = {},
+                                              std::span<const uint32_t> language_tags = {}) const;
 
     GlyphBitmap rasterize_glyph(uint32_t codepoint, int pixel_size) const;
 
@@ -522,8 +532,21 @@ private:
     };
 
     struct GsubScriptPlan {
+        /// One named language system's resolved feature lookups (`LangSys`
+        /// record, Phase 1350): the run's language selects among these, and a
+        /// language with no record falls back to `lookups` below.
+        struct LangLookups {
+            uint32_t lang_tag{0};
+            std::vector<std::pair<uint16_t, uint32_t>> lookups;
+        };
         uint32_t script_tag{0};
+        /// `defaultLangSys`'s feature lookups.
         std::vector<std::pair<uint16_t, uint32_t>> lookups;
+        std::vector<LangLookups> langs;
+        /// The first `langs` entry whose tag is in `language_tags`, else
+        /// `lookups` (the script's default language system).
+        const std::vector<std::pair<uint16_t, uint32_t>>*
+        lookups_for(std::span<const uint32_t> language_tags) const;
     };
 
     struct GposSubRef {
@@ -547,8 +570,17 @@ private:
             GposLookup::Feature feature{GposLookup::Feature::Other};
             uint32_t feature_mask{kGsubFeatGlobal};
         };
+        /// One named language system's resolved entries, as in `GsubScriptPlan`.
+        struct LangLookups {
+            uint32_t lang_tag{0};
+            std::vector<Entry> lookups;
+        };
         uint32_t script_tag{0};
+        /// `defaultLangSys`'s feature entries.
         std::vector<Entry> lookups;
+        std::vector<LangLookups> langs;
+        const std::vector<Entry>*
+        lookups_for(std::span<const uint32_t> language_tags) const;
     };
 
     struct ShapingGlyph {
@@ -600,7 +632,7 @@ private:
                               int depth,
                               std::size_t max_glyphs,
                               std::size_t& out_next_pos) const;
-    void apply_gsub_plan(const GsubScriptPlan* plan,
+    void apply_gsub_plan(const std::vector<std::pair<uint16_t, uint32_t>>* lookups,
                          std::vector<ShapingGlyph>& run,
                          uint16_t& next_lig_id) const;
     bool apply_gpos_lookup_at(uint16_t lookup_index,
@@ -935,7 +967,8 @@ public:
                        bool kerning = true, int width_class = 5,
                        bool visual_rtl = true, bool pre_reversed = false,
                        uint8_t ligature_flags = TrueTypeFont::kLigNormal,
-                       uint32_t script_context = 0u);
+                       uint32_t script_context = 0u,
+                       std::string_view language = {});
 
     /// Scaled em metrics for `font_size` px: the ascent above the baseline and
     /// the descent below it (positive). Uses the bold font when one is loaded
@@ -1028,7 +1061,8 @@ public:
                                         bool visual_rtl = true,
                                         bool pre_reversed = false, int width_class = 5,
                                         uint8_t ligature_flags = TrueTypeFont::kLigNormal,
-                                        uint32_t script_context = 0u) const;
+                                        uint32_t script_context = 0u,
+                                        std::string_view language = {}) const;
 
     /// `shape_text` for a caller that has a `font-family` list rather than an
     /// id -- the canvas does, because it parses its own `ctx.font`.
@@ -1037,7 +1071,8 @@ public:
                                         bool kerning = true, bool visual_rtl = true,
                                         bool pre_reversed = false, int width_class = 5,
                                         uint8_t ligature_flags = TrueTypeFont::kLigNormal,
-                                        uint32_t script_context = 0u) const;
+                                        uint32_t script_context = 0u,
+                                        std::string_view language = {}) const;
 
     /// The `kern` adjustment between two shaped glyphs, in px. Zero across a
     /// face boundary: a pair split between two fonts is not a pair.
@@ -1071,7 +1106,8 @@ public:
         int width_class = 5,
         uint8_t ligature_flags = TrueTypeFont::kLigNormal,
         float baseline_offset = -1.0f,
-        uint32_t script_context = 0u
+        uint32_t script_context = 0u,
+        std::string_view language = {}
     );
 
     /// The rasterized glyph, cached by (family, size, weight, width class,
@@ -1132,6 +1168,10 @@ private:
         uint32_t script;
         uint8_t ligatures;
         bool italic, kerning, visual_rtl, pre_reversed;
+        /// The run's BCP-47 language (Phase 1350): two runs that differ only
+        /// in language can measure differently, the `locl` forms being of
+        /// different widths in some faces.
+        std::string language;
         bool operator==(const MeasureKey&) const = default;
     };
     struct MeasureHash {
@@ -1141,6 +1181,7 @@ private:
             mix(std::hash<float>{}(key.size)); mix(static_cast<uint32_t>(key.family));
             mix(key.weight); mix(key.width_class); mix(key.script); mix(key.ligatures);
             mix(key.italic); mix(key.kerning); mix(key.visual_rtl); mix(key.pre_reversed);
+            if (!key.language.empty()) mix(std::hash<std::string>{}(key.language));
             return h;
         }
     };

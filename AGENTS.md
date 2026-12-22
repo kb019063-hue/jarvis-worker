@@ -917,3 +917,5 @@ was when the last watch ended.
 | | | | |
 | ~~**A cross-realm `RegExp` constructor is accepted by the legacy getters**~~ **Closed in Phase 1290: Chromium 158 answers as the engine does** ([phase](docs/phases/1290-the-browser-does-not-brand-the-legacy-accessors.md)) ([task](docs/tasks/1254-a-cross-realm-constructor-is-not-the-regexp-of-this-realm.md)) | | | |
 | | | | |
+| ~~**A run is shaped under `defaultLangSys` whatever language the page writes it in**~~ **Done in Phase 1350** ([phase](docs/phases/1350-the-language-a-run-is-written-in-selects-its-language-system.md)) ([task](docs/tasks/1350-a-run-is-shaped-under-the-language-it-is-written-in.md)) | | | |
+| | | | |

@@ -1381,6 +1381,10 @@ std::size_t ComputedStyle::hash() const {
     hash_combine(h, hash_float(font_stretch));
     hash_combine(h, static_cast<std::size_t>(ligature_flags()));
     if (!font_family.empty()) hash_combine(h, std::hash<std::string>{}(font_family));
+    // Part of the key for the reason `font-kerning` is: two runs that differ
+    // only in language can measure differently (`locl` forms), so their styles
+    // may not share one cache entry.
+    if (!lang.empty()) hash_combine(h, std::hash<std::string>{}(lang));
     hash_combine(h, hash_float(line_height));
     hash_combine(h, hash_float(line_height_number));
     const uint32_t flags =
@@ -1712,6 +1716,9 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
     s.font_size = key->font_size;
     s.font_weight = key->font_weight;
     if (!key->font_family.empty()) s.font_family = key->font_family;
+    // The language inherits even when empty: the child of an element with no
+    // language has none, and `defaultLangSys` shapes both alike.
+    s.lang = key->lang;
     // And the slant, for the same reason and by the same argument: it inherits,
     // and this is the style a text box is measured and drawn with. An `<em>`
     // whose font-style stopped at the element would be upright in the box that
@@ -8128,6 +8135,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.font_feature_lig_enable = parent_style->font_feature_lig_enable;
         style.font_feature_lig_disable = parent_style->font_feature_lig_disable;
         if (!parent_style->font_family.empty()) style.font_family = parent_style->font_family;
+        style.lang = parent_style->lang;
         style.text_align = parent_style->text_align;
         // `list-style-type` inherits (CSS Lists 3): an `ol` carries `decimal`
         // from the sheet and its items carry it from the `ol`.
@@ -8842,6 +8850,20 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                 style.unicode_bidi = UnicodeBidi::Isolate;
             }
         }
+    }
+    // Phase 1350: the element's language, as HTML §3.2.5 has it. An element's
+    // own attribute overrides the value inherited above; an empty attribute
+    // is present-and-empty — the element declares its language unknown and
+    // inheritance stops with it, where an absent one keeps the ancestor's.
+    // The document language says which attribute carries it (Phase 735's
+    // measurement: Chrome 158 ignores `xml:lang` in an HTML document), so
+    // HTML reads `lang` alone and XML reads `xml:lang`. The value is BCP-47
+    // as written; the font layer maps it to OpenType language-system tags.
+    if (element) {
+        auto owner = element->owner_document();
+        const std::string* own_lang =
+            element->attribute((!owner || owner->is_html_document()) ? "lang" : "xml:lang");
+        if (own_lang) style.lang = *own_lang;
     }
     settle_axis("writing-mode");
     settle_axis("direction");

@@ -14540,6 +14540,9 @@ struct GeneratedFont {
     bool italic{false};
     bool kerning{true};
     uint8_t ligature_flags{FontVariantLigatures::Normal};
+    /// The originating element's language (Phase 1350): generated text is
+    /// measured and painted under the same language system its element is.
+    std::string lang;
     double line_height{20.0};
     bool wrap{true};
     /// Whether a newline in the text ends a line whatever the width:
@@ -14550,7 +14553,8 @@ struct GeneratedFont {
 double measure_generated(const GeneratedFont& font, const std::string& text) {
     if (text.empty()) return 0.0;
     return FontRenderer::instance().measure_text(text, static_cast<float>(font.size), font.weight, font.family,
-                                                 font.italic, font.kerning, 5, true, false, font.ligature_flags);
+                                                 font.italic, font.kerning, 5, true, false, font.ligature_flags,
+                                                 0u, font.lang);
 }
 
 /// The preferred minimum width of a text: its widest word, for a text that
@@ -14972,6 +14976,7 @@ bool generated_used_size(Realm& realm, const Element& element, const Block& bloc
     if (!generated_box_text(element, content, block.generated_after, text)) return false;
 
     GeneratedFont font;
+    element_language(element, font.lang);
     BoxUnits units;
     units.rem = root_font_size(realm, element);
     units.viewport_width = document->viewport_width();

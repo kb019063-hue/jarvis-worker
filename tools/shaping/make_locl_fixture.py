@@ -27,7 +27,6 @@ reading glyph ids — and the `sr` and `und` run totals differ (3300 vs
 
 Regenerate with:  build/shaping-venv/bin/python tools/shaping/make_locl_fixture.py
 """
-import io
 import sys
 from pathlib import Path
 

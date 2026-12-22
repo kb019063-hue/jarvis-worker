@@ -41,6 +41,11 @@ within the same call.
   differences. `make -j2 -l1 diff-xml`: 0 differences across 4,000
   generated documents, 3,000/3,000 round trips (after installing `lxml`).
 
+- `make -j2 -l1 asan-suite SUITE=tests/suites/1348-euc-jp-restores-byte-after-fatal-stream.cpp`
+  passed; `make -j1 fuzz` passed, including media, network, color and Brotli.
+  `check_suites.py`, `check_docs.py --base origin/main` and `check_numbers.py`
+  passed.
+
 ## Still open
 
 Other encodings' restored bytes after fatal streaming errors are outside this

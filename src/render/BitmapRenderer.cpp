@@ -587,7 +587,7 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                             run.font_kerning,
                             /*visual_rtl=*/true,
                             /*pre_reversed=*/run.is_rtl_visual,
-                            /*width_class=*/5,
+                            run.font_width_class,
                             run.font_ligatures,
                             run.baseline_offset,
                             run.script_context
@@ -1163,7 +1163,7 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                 arg.font_kerning,
                 /*visual_rtl=*/true,
                 /*pre_reversed=*/arg.is_rtl_visual,
-                /*width_class=*/5,
+                arg.font_width_class,
                 arg.font_ligatures,
                 arg.baseline_offset,
                 arg.script_context

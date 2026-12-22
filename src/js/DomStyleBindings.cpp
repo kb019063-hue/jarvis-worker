@@ -259,6 +259,50 @@ std::string trim(const std::string& text) {
     return strip_ascii_space(text);
 }
 
+// A comment between concrete margin components separates tokens; deleting it
+// would join `1px/**/2px` into one invalid dimension. Keep this bounded to
+// top-level separators: comments inside functions and pending substitutions
+// retain their existing token-stream path, not whitespace manufactured here.
+bool margin_comment_separators(const std::string& source, std::string& out) {
+    if (source.find("/*") == std::string::npos || css_holds_var_function(source)) return false;
+    out.clear();
+    int depth = 0;
+    char quote = 0;
+    bool changed = false;
+    for (std::size_t i = 0; i < source.size();) {
+        const char c = source[i];
+        if (c == '\\') {
+            const std::size_t begin = i;
+            std::string ignored;
+            css_consume_escape(source, i, ignored);
+            out.append(source, begin, i - begin);
+            continue;
+        }
+        if (quote) {
+            out += c;
+            ++i;
+            if (c == quote) quote = 0;
+            continue;
+        }
+        if (c == '\'' || c == '"') quote = c;
+        else if (c == '/' && i + 1 < source.size() && source[i + 1] == '*') {
+            if (depth != 0) return false;
+            // One space may terminate a preceding hex escape; a second
+            // still separates the next component after escape decoding.
+            out += "  ";
+            changed = true;
+            const auto end = source.find("*/", i + 2);
+            if (end == std::string::npos) break;
+            i = end + 2;
+            continue;
+        } else if (c == '(' || c == '[' || c == '{') ++depth;
+        else if (c == ')' || c == ']' || c == '}') --depth;
+        out += c;
+        ++i;
+    }
+    return changed && depth == 0 && quote == 0;
+}
+
 bool is_global_keyword(const std::string& lower) {
     return lower == "inherit" || lower == "initial" || lower == "unset" || lower == "revert" || lower == "revert-layer";
 }
@@ -5279,6 +5323,9 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
         for (const auto& part : parts) {
             std::string normalized;
             if (!normalize_value(def.longhands[0], part, normalized, true, true)) return false;
+            // A CSS-wide keyword is the whole margin shorthand, never one
+            // side beside another component. Reuse its normalized spelling.
+            if (name == "margin" && parts.size() > 1 && is_global_keyword(normalized)) return false;
             sides.push_back(normalized);
         }
         const std::string& top = sides[0];
@@ -7523,6 +7570,7 @@ private:
                 for (std::size_t i = 0; i < parts.size(); ++i) {
                     std::string normalized;
                     if (!normalize_value(shorthand.longhands[0], parts[i], normalized, false, true)) return false;
+                    if (shorthand.name == "margin" && parts.size() > 1 && is_global_keyword(normalized)) return false;
                     sides.push_back(normalized);
                 }
                 const std::string& top = sides[0];
@@ -7954,6 +8002,12 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             if (open_calc) declaration.value = source_value;
             else if (rule_comments_as_space && !old_var_path && contains_unclosed_calc(source_value))
                 declaration.value = trim(declaration_without_comments(source_value));
+            // Preserve concrete margin token boundaries before the common
+            // escape/priority processing, rather than joining the tokens when
+            // parse_declarations removes comments from its general buffer.
+            std::string margin_source;
+            if (declaration.name == "margin" && margin_comment_separators(source_value, margin_source))
+                declaration.value = trim(margin_source);
             // "!important", in any case, with or without space after the "!".
             const auto bang = declaration.value.rfind('!');
             // A bang inside a function still open at EOF is part of its
@@ -8221,13 +8275,12 @@ struct SheetRule {
     std::string selector_text;
     /// A style rule: its declaration block.
     std::vector<RawDeclaration> declarations;
-    /// A style rule: the declarations written after its first nested rule. They
-    /// apply to the rule, as the browser's nested declarations do, and are not
-    /// in `declarations`, which is what its `style` reads.
-    std::vector<RawDeclaration> late_declarations;
-    /// A style rule: the style rules nested in it. They style the page, each on
-    /// its own selector, and are not rules of the sheet's list: `cssRules` does
-    /// not count them, and no index of it moves for them.
+    /// A style rule: the style rules nested in it, the nested at-rule groups
+    /// in them, and the declarations rules a run of declarations after the
+    /// first nested item becomes. They style the page, each on its own
+    /// selector or under its own condition, and are not rules of the sheet's
+    /// list: `cssRules` does not count them, and no index of it moves for
+    /// them.
     std::vector<SheetRulePtr> nested;
     /// A `CSSMediaRule`: its query, as written, and the rules inside it.
     /// The cascade applies those only when the query matches the window.
@@ -8574,15 +8627,32 @@ SelectorNamespaces scan_namespaces(const std::string& css) {
 }
 
 // CSS Nesting: a style rule's block may hold style rules, each selecting within
-// the rule that holds it (the same resolution the layout parser makes). What
-// the block declares before its first nested rule goes to `before`, what it
-// declares after it to `after`, and the nested rules, each with its own
-// blocks, to `nested`.
+// the rule that holds it (the same resolution the layout parser makes), and
+// conditional at-rules whose blocks hold more of the same. What the block
+// declares before its first nested item goes to `before` — the rule's own
+// `style`. Every later run of declarations is CSS Nesting's nested declarations
+// rule: a rule of its own on the same subject, in `nested` at its source
+// place, so source order decides a tie against the items it sits between. The
+// nested rules and the at-rule groups go to `nested` too, in source order.
 struct NestedBlock {
     std::string before;
-    std::string after;
     std::vector<SheetRulePtr> nested;
 };
+
+// A rule of declarations alone, on `selector_text`: the nested declarations
+// rule a run of declarations after a nested item becomes, and the one every
+// run inside a nested at-rule's block becomes. It is not a rule of the sheet's
+// list — `cssRules` does not count it — and the cascade matches its selector
+// like any style rule's.
+static SheetRulePtr declarations_rule_of(const std::string& text, const std::string& selector_text,
+                                         const SelectorNamespaces* ns, bool block_shield) {
+    auto rule = std::make_shared<SheetRule>();
+    if (!SelectorList::parse(selector_text, rule->selector, ns)) return nullptr;
+    rule->selector_text = selector_text;
+    rule->declarations = parse_declarations(text, false, false, block_shield);
+    filter_invalid_keyword_declarations(rule->declarations);
+    return rule;
+}
 
 void split_nested_style_rules(const std::string& body, const std::string& parent,
                               const SelectorNamespaces* ns, bool block_shield, NestedBlock& out) {
@@ -8592,7 +8662,12 @@ void split_nested_style_rules(const std::string& body, const std::string& parent
         const std::size_t open = nested_rule_open_brace(body, decl_start);
         if (open == std::string::npos) {
             const std::size_t end = declaration_end(body, decl_start);
-            (seen_nested ? out.after : out.before).append(body, decl_start, end - decl_start);
+            if (seen_nested) {
+                if (auto run = declarations_rule_of(body.substr(decl_start, end - decl_start), parent, ns, block_shield))
+                    out.nested.push_back(std::move(run));
+            } else {
+                out.before.append(body, decl_start, end - decl_start);
+            }
             decl_start = end;
             continue;
         }
@@ -8606,6 +8681,39 @@ void split_nested_style_rules(const std::string& body, const std::string& parent
         prelude.erase(0, lead);
         const std::string inner = body.substr(open + 1, inner_end - open - 1);
         decl_start = close == std::string::npos ? body.size() : close + 1;
+
+        // A nested at-rule (`@media`, `@supports`, `@container`) is a group
+        // rule of the same kind the sheet's own are, nested where it was
+        // written: its condition is asked by the cascade, and its block is
+        // split against the same nesting parent, so its declarations and its
+        // nested rules select what the rule that holds it selects (CSS
+        // Nesting). An at-rule of any other name is dropped with its block,
+        // which is all it ever did here.
+        std::string at_keyword, at_rest;
+        if (nested_at_rule_prelude(prelude, at_keyword, at_rest)) {
+            SheetRule::Kind kind;
+            if (at_keyword == "media") kind = SheetRule::Kind::Media;
+            else if (at_keyword == "supports") kind = SheetRule::Kind::Supports;
+            else if (at_keyword == "container") kind = SheetRule::Kind::Container;
+            else continue;
+            auto group = std::make_shared<SheetRule>();
+            group->kind = kind;
+            if (kind == SheetRule::Kind::Media) group->media_text = at_rest;
+            else if (kind == SheetRule::Kind::Supports) group->supports_text = at_rest;
+            else group->container_text = at_rest;
+            NestedBlock inner_block;
+            split_nested_style_rules(inner, parent, ns, block_shield, inner_block);
+            // The block's first run is conditional as the rest are: a
+            // declarations rule of its own on the enclosing subject.
+            if (!inner_block.before.empty()) {
+                if (auto first = declarations_rule_of(inner_block.before, parent, ns, block_shield))
+                    group->children.push_back(std::move(first));
+            }
+            for (auto& item : inner_block.nested) group->children.push_back(std::move(item));
+            out.nested.push_back(std::move(group));
+            continue;
+        }
+
         const std::string resolved = resolve_nested_selector_list(parent, prelude);
         auto rule = std::make_shared<SheetRule>();
         if (resolved.empty() || !SelectorList::parse(resolved, rule->selector, ns)) continue;
@@ -8613,9 +8721,7 @@ void split_nested_style_rules(const std::string& body, const std::string& parent
         NestedBlock inner_block;
         split_nested_style_rules(inner, resolved, ns, block_shield, inner_block);
         rule->declarations = parse_declarations(inner_block.before, false, false, block_shield);
-        rule->late_declarations = parse_declarations(inner_block.after, false, false, block_shield);
         filter_invalid_keyword_declarations(rule->declarations);
-        filter_invalid_keyword_declarations(rule->late_declarations);
         rule->nested = std::move(inner_block.nested);
         out.nested.push_back(std::move(rule));
     }
@@ -9037,9 +9143,7 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
         NestedBlock block;
         split_nested_style_rules(body, prelude, ns, block_shield, block);
         rule->declarations = parse_declarations(block.before, stray_brace, !closed, block_shield);
-        rule->late_declarations = parse_declarations(block.after, false, false, block_shield);
         filter_invalid_keyword_declarations(rule->declarations);
-        filter_invalid_keyword_declarations(rule->late_declarations);
         rule->nested = std::move(block.nested);
         out.push_back(std::move(rule));
     }
@@ -10538,13 +10642,40 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     // window, or a `@supports` block whose condition holds, the rules inside
     // it: the block is not flattened into the sheet, so the cascade is where
     // the query and the condition are asked.
-    // A style rule's own declarations, then those after its first nested rule,
-    // then the rules nested in it. A nested rule matches on its own selector, so
-    // it is considered whether or not the rule that holds it matches.
+    // A style rule's own declarations, then the items nested in it in source
+    // order — nested rules, nested at-rule groups, and the declarations rules
+    // a later run of declarations becomes. A nested rule matches on its own
+    // selector, so it is considered whether or not the rule that holds it
+    // matches.
     // A generic lambda that calls itself, not a std::function: this runs once
     // per rule of every sheet for every element, and the indirection of a
     // std::function was most of what the cascade cost over a flat sheet.
     auto consider_style = [&](auto& self, const SheetRule& rule, int layer, const std::vector<int>& css_layer) -> void {
+        // A nested at-rule group is asked here as the sheet's own are below:
+        // its condition decides, and its children are looked into where it
+        // was written. A group nested in a group is asked the same way.
+        if (rule.is_media()) {
+            if (media_rule_matches(rule, owner_doc, viewport_width, viewport_height,
+                                   device_width, device_height)) {
+                for (const auto& child : rule.children)
+                    if (child) self(self, *child, layer, css_layer);
+            }
+            return;
+        }
+        if (rule.is_supports()) {
+            if (supports_rule_matches(rule)) {
+                for (const auto& child : rule.children)
+                    if (child) self(self, *child, layer, css_layer);
+            }
+            return;
+        }
+        if (rule.is_container()) {
+            if (container_rule_matches(realm, rule, element)) {
+                for (const auto& child : rule.children)
+                    if (child) self(self, *child, layer, css_layer);
+            }
+            return;
+        }
         // A pseudo-element's cascade takes only the selectors whose subject
         // names it, and matches the originating element by the rest.
         const long specificity = pseudo_element.empty()
@@ -10553,10 +10684,6 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                                                                                      nullptr, tree_host, true);
         if (specificity >= 0) {
             for (const auto& declaration : rule.declarations) {
-                matched.push_back({declaration.important ? layer + 3 : layer, specificity, &declaration});
-                matched.back().css_layer = css_layer;
-            }
-            for (const auto& declaration : rule.late_declarations) {
                 matched.push_back({declaration.important ? layer + 3 : layer, specificity, &declaration});
                 matched.back().css_layer = css_layer;
             }
@@ -10764,12 +10891,35 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         if (const auto& shadow = element.shadow_root()) {
             // The host-selector variant of `consider_style` above.
             auto consider_host = [&](auto& self, const SheetRule& rule) -> void {
+                // A nested at-rule group is asked as `walk_host` asks the
+                // sheet's own: its condition decides, and its children are
+                // looked into where it was written. A group nested in a group
+                // is asked the same way.
+                if (rule.is_media()) {
+                    if (media_rule_matches(rule, owner_doc, viewport_width, viewport_height,
+                                           device_width, device_height)) {
+                        for (const auto& child : rule.children)
+                            if (child) self(self, *child);
+                    }
+                    return;
+                }
+                if (rule.is_supports()) {
+                    if (supports_rule_matches(rule)) {
+                        for (const auto& child : rule.children)
+                            if (child) self(self, *child);
+                    }
+                    return;
+                }
+                if (rule.is_container()) {
+                    if (container_rule_matches(realm, rule, element)) {
+                        for (const auto& child : rule.children)
+                            if (child) self(self, *child);
+                    }
+                    return;
+                }
                 const long specificity = rule.selector.matching_specificity_for_host(element);
                 if (specificity >= 0) {
                     for (const auto& declaration : rule.declarations) {
-                        matched.push_back({declaration.important ? 5 : 1, specificity, &declaration, true});
-                    }
-                    for (const auto& declaration : rule.late_declarations) {
                         matched.push_back({declaration.important ? 5 : 1, specificity, &declaration, true});
                     }
                 }
@@ -13602,6 +13752,29 @@ std::string computed_transition(Realm& realm, const Element& element, const Bloc
     return out;
 }
 
+// CSS Fonts 4 §2.4's `font-stretch`: the nine keywords, or
+// `<percentage [0,∞]>` -- any non-negative percentage, from `0%` to `300%`
+// and beyond. A word that is neither, and a negative percentage, are not
+// values this property can have, and a declaration of one is no declaration
+// at all: the property inherits (Chromium 158 reads `-10%` and `sideways` back
+// as the parent's computed value). The layout cascade drops such a value too
+// (Phase 1325) -- this is the same grammar, asked by the script-facing reader
+// so that the value a page reads back and the face it is drawn in cannot
+// disagree.
+bool is_font_stretch_value(const std::string& text) {
+    const std::string lower = ascii_lower(text);
+    if (one_of(lower, {"ultra-condensed", "extra-condensed", "condensed", "semi-condensed",
+                       "normal", "semi-expanded", "expanded", "extra-expanded",
+                       "ultra-expanded"})) {
+        return true;
+    }
+    if (lower.size() < 2 || !lower.ends_with('%')) return false;
+    const std::string number = lower.substr(0, lower.size() - 1);
+    char* end = nullptr;
+    const double percent = std::strtod(number.c_str(), &end);
+    return end != number.c_str() && *end == '\0' && std::isfinite(percent) && percent >= 0.0;
+}
+
 std::string computed_longhand(Realm& realm, const Element& element, const Block& block, const std::string& name,
                               int depth, const std::string* images_hint) {
     const bool inherited = is_inherited(name);
@@ -13666,6 +13839,82 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
             if (own->value.empty()) return "normal";
         }
     }
+    // Phase 1310, CSS UI 4 §3.2: a border's or an outline's used width is
+    // floored to a whole pixel of the page, and the computed value answers
+    // that in the element's own units -- `border-width: 3px` under `zoom: 0.5`
+    // reads `2px`, and `1.5px` at any zoom reads the whole pixel it paints
+    // in. Only a declared width of a drawn border takes the floor: an
+    // initial `medium` reads `3px` at any zoom and an undrawn border reads
+    // `0px`, which the paths below this say, and answering `medium` here
+    // would put a border where the layout paints none. A value this does not
+    // parse -- a `calc()`, an `em`, a `var()` still waiting on its custom
+    // property -- takes the path it takes today.
+    if (one_of(name, {"outline-width", "outline-offset", "border-top-width", "border-right-width",
+                      "border-bottom-width", "border-left-width"})) {
+        std::string text = value;
+        if (text.empty()) {
+            // An initial outline width is `medium` and paints its floor; an
+            // initial border width is left to the paths below this, which
+            // zero a border that is not drawn.
+            if (name == "outline-width") text = "medium";
+            else if (name == "outline-offset") text = "0px";
+        }
+        bool may_floor = !text.empty();
+        if (may_floor && name.compare(0, 7, "border-") == 0) {
+            // CSS Backgrounds 3 §4.1: a border that is not drawn has no
+            // width, whatever was declared for it.
+            const std::string style_name = name.substr(0, name.size() - 5) + "style";
+            std::string style_text;
+            const Found style_found = declared_in(block, style_name, style_text);
+            if (style_found == Found::No) may_floor = false;
+            else if (style_found == Found::Yes) {
+                const std::string style_lower = ascii_lower(style_text);
+                if (one_of(style_lower, {"none", "hidden", "initial", "unset", "revert", "revert-layer"})) {
+                    may_floor = false;
+                }
+            }
+        }
+        if (may_floor) {
+            double own = 0.0;
+            bool parsed = false;
+            const std::string lower_text = ascii_lower(trim(text));
+            if (lower_text == "thin") { own = 1.0; parsed = true; }
+            else if (lower_text == "medium") { own = 3.0; parsed = true; }
+            else if (lower_text == "thick") { own = 5.0; parsed = true; }
+            else if (!lower_text.empty()) {
+                const char* head = lower_text.c_str();
+                char* end = nullptr;
+                own = std::strtod(head, &end);
+                if (end != head && std::string(end) == "px") parsed = true;
+            }
+            if (parsed) {
+                // The effective zoom rides on the element and is filled when
+                // its style is resolved; a computed read can come first
+                // (Virel's trial of this pull request, 21 December 2026).
+                if (auto document = element.owner_document()) document->ensure_layout();
+                const float zoom = element.effective_zoom();
+                double answer = own;
+                if (zoom > 0.0f) {
+                    // Whole pixels, truncated toward zero: `floor` for a
+                    // positive width, `ceil` for a negative one, so
+                    // `outline-offset: -2.5px` under `zoom: 0.5` reads
+                    // `-2px`.
+                    const double scaled = own * zoom;
+                    const double used = scaled >= 0.0 ? std::floor(scaled) : std::ceil(scaled);
+                    if (used >= 1.0 || used <= -1.0) {
+                        answer = used / zoom;
+                    } else if (own > 0.0 && name != "outline-offset") {
+                        // A drawn width is at least one pixel wide -- `0.4px`
+                        // reads `1px`, and `1px` under `zoom: 0.5` paints one
+                        // pixel and reads `2px`. An offset is a position, not
+                        // a width, and keeps its declared sub-pixel value.
+                        answer = 1.0 / zoom;
+                    }
+                }
+                return px_text(answer);
+            }
+        }
+    }
     if (one_of(name, {"top", "right", "bottom", "left", "inset-block-start", "inset-block-end",
                       "inset-inline-start", "inset-inline-end"})) {
         // A logical inset and its physical side are two spellings of one
@@ -13707,6 +13956,14 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         }
     }
     if (found == Found::Unknown) return std::string();
+    if (name == "font-stretch" && found == Found::Yes && kind_of(value) == 0 &&
+        !is_font_stretch_value(value)) {
+        // Not a value of this property: no declaration of it reached the
+        // cascade, and the property inherits like any other. `kind_of` has
+        // already answered the CSS-wide keywords, so only a plain value
+        // arrives here.
+        found = Found::No;
+    }
     int kind = found == Found::Yes ? kind_of(value) : (inherited ? 1 : 2);
 
     const Element* from = &element;
@@ -14816,6 +15073,14 @@ bool generated_used_size(Realm& realm, const Element& element, const Block& bloc
                                     cb_height_definite)) {
         return false;
     }
+    // Phase 1310: the containing block came from painted pixels, and every
+    // other input this computer reads — a declared length, the font — is in
+    // the element's own units, so the basis comes back to them here and the
+    // answer needs no division of its own.
+    {
+        const float zoom = element.effective_zoom();
+        if (zoom != 1.0f && zoom > 0.0f) { cb_width /= zoom; cb_height /= zoom; }
+    }
 
     // The box's own edges, in px; a percentage is of the containing block's
     // width (CSS 2.1 §8.3). An `auto` margin is worth nothing to the size of
@@ -15149,7 +15414,14 @@ bool used_insets_of(Realm& realm, const Element& element, const Block& block,
     // says `auto`); the cascade is the answer, as it is for a box the layout
     // never placed. Ask it first.
     if (!cascade_keeps_box_out_of_flow(realm, element)) return false;
-    return element.used_insets(out);
+    if (!element.used_insets(out)) return false;
+    // Phase 1310: the stored insets are painted pixels; a script asks in the
+    // element's own units, which is those divided by the effective zoom.
+    const float zoom = element.effective_zoom();
+    if (zoom != 1.0f && zoom > 0.0f) {
+        out[0] /= zoom; out[1] /= zoom; out[2] /= zoom; out[3] /= zoom;
+    }
+    return true;
 }
 
 bool used_content_size(Realm& realm, const Element& element, const Block& block, bool horizontal, float& out) {
@@ -15192,12 +15464,22 @@ bool used_content_size(Realm& realm, const Element& element, const Block& block,
     // `border-box`, and in both the content box is what the declaration sized.
     if (ascii_lower(block.get("box-sizing", true)) == "border-box") {
         out = horizontal ? border_box.width : border_box.height;
+        // Phase 1310: the box is painted pixels; a script asks in the
+        // element's own units, which is those divided by the effective zoom.
+        const float zoom = element.effective_zoom();
+        if (zoom != 1.0f && zoom > 0.0f) out /= zoom;
         return out >= 0.0f;
     }
     const EdgeSizes border = element.layout_border();
     const EdgeSizes padding = element.layout_padding();
     out = horizontal ? border_box.width - border.left - border.right - padding.left - padding.right
                      : border_box.height - border.top - border.bottom - padding.top - padding.bottom;
+    {
+        // Phase 1310: painted pixels again, answered in the element's own
+        // units (the box-sizing branch above divides for the same reason).
+        const float zoom = element.effective_zoom();
+        if (zoom != 1.0f && zoom > 0.0f) out /= zoom;
+    }
     return out >= 0.0f;
 }
 
@@ -15267,6 +15549,9 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
                          : name == "margin-right" ? 2 : 3;
         if (ascii_lower(computed) == "auto" &&
             used_auto_margin_of_box(realm, element, block, side, used)) {
+            // Phase 1310: painted pixels, answered in the element's own units.
+            const float zoom = element.effective_zoom();
+            if (zoom != 1.0f && zoom > 0.0f) used /= zoom;
             return px_text(used);
         }
         return computed;
@@ -15875,10 +16160,15 @@ struct StyleState : JsExotic {
         // is a value, not the empty one that removes the property. A grid
         // property's value keeps its source for GridGrammar, which reads the
         // escapes itself and needs them to tell `\31st` from `1st`.
+        // Separate comments before decoding escapes: an escaped slash or
+        // asterisk is not the start of a source comment.
+        std::string margin_source;
+        const std::string& source = name == "margin" && margin_comment_separators(raw, margin_source)
+                                        ? margin_source : raw;
         const std::string text = (is_grid_property(name) || css_is_custom_name(name) ||
                                   (eof_length_math_property(name) && unclosed_calc_source(raw) &&
                                    !eof_existing_var_path(raw)))
-                                     ? raw : css_decode_escapes(raw);
+                                     ? source : css_decode_escapes(source);
         const bool blank = trim(raw).empty();
         if (font_face()) {
             std::string before = block_text();

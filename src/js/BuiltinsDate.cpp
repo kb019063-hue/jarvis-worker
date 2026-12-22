@@ -99,7 +99,20 @@ double make_time(double year, double month, double day, double hour, double minu
         month_years = std::floor(month / 12.0);
     }
     double y = year + month_years;
-    if (!std::isfinite(y) || std::fabs(y) > 400000) return kNaN;
+    if (!std::isfinite(y)) return kNaN;
+    // Year cutoff (Phase 1343): a balanced year past 400000 was refused
+    // outright, but day and time components can cancel it back inside the
+    // finite time range (year 500000 with a cancelling hour is exactly the
+    // range maximum in the reference engine). Balanced years up to
+    // 400000 keep the Phase 594/1332 behaviour unchanged, huge cancelling
+    // months included. Past that, the measured reference window applies:
+    // raw year within +/-1000000 and raw month within +/-10000000, which
+    // bounds the balanced year to [-1833334, 1833333]; inside it every
+    // intermediate day count is an exact integer in binary64. Outside it
+    // the reference engine answers NaN for the same configurations.
+    const bool reference_window = std::fabs(year) <= 1000000 && std::fabs(month) <= 10000000 &&
+                                  y >= -1833334 && y <= 1833333;
+    if (std::fabs(y) > 400000 && !reference_window) return kNaN;
     // The subtraction month - floor(month / 12) * 12 can overflow or
     // catastrophically cancel for huge finite inputs. fmod keeps the
     // remainder bounded before converting it to an integer.

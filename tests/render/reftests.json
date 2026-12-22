@@ -3076,7 +3076,6 @@
           "describe": "all three boxes fit on exactly one 20px line"
         }
       ],
-      "known_failure": "CSS 2.1 \u00a79.2.2 and the Unicode Bidirectional Algorithm require inline atomic boxes in an RTL embedding to paint in visual order (blue, green, red from left to right); Litebird right-aligns them but leaves their logical order unchanged.",
       "note": "Colored inline-blocks make visual run order exactly measurable without relying on font glyph shapes or system font metrics. The independent PNG reader checks the complete box positions with exact equality."
     },
     {
@@ -3583,6 +3582,89 @@
             }
       ],
       "note": "Phase 1283: the segments of one line meet at the crossing band's far edge from the left segment's side, so no overlap and no gap. Measured on Chromium 158.0.0."
+},
+{
+      "name": "border_currentcolor_resolves_to_the_used_color",
+      "html": "<!doctype html><html><head><style>\n  html, body { margin: 0; background: #ffffff; }\n  /* the initial value: no declaration colours the edge */\n  #a { position: absolute; left: 20px; top: 20px; width: 80px; height: 60px;\n       color: #cc0000; border: 6px solid; background: #ffee88; }\n  /* the keyword read before the colour that answers it */\n  #b { position: absolute; left: 140px; top: 20px; width: 80px; height: 60px;\n       border: 6px solid; border-color: currentcolor; color: #0044cc;\n       background: #ffee88; }\n  /* one edge coloured by its own declaration, the rest the used colour */\n  #c { position: absolute; left: 260px; top: 20px; width: 80px; height: 60px;\n       color: #8800aa; border-top: 6px solid; border-right: 6px solid #ff8800;\n       border-bottom: 6px solid; border-left: 6px solid; background: #ffee88; }\n  /* `initial` is the same value: `currentcolor` */\n  #d { position: absolute; left: 20px; top: 120px; width: 80px; height: 60px;\n       color: #0044cc; border: 6px solid; border-color: initial;\n       background: #ffee88; }\n</style></head>\n<body><div id=\"a\"></div><div id=\"b\"></div><div id=\"c\"></div><div id=\"d\"></div></body></html>\n",
+      "assert": [
+            {
+                  "kind": "pixel",
+                  "x": 60,
+                  "y": 22,
+                  "colour": "#cc0000",
+                  "describe": "the initial border-color paints the used colour on the top edge"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 22,
+                  "y": 50,
+                  "colour": "#cc0000",
+                  "describe": "the left edge is the used colour too"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 60,
+                  "y": 88,
+                  "colour": "#cc0000",
+                  "describe": "and the bottom edge"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 108,
+                  "y": 50,
+                  "colour": "#cc0000",
+                  "describe": "and the right edge, where no declaration named a colour"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 180,
+                  "y": 22,
+                  "colour": "#0044cc",
+                  "describe": "border-color: currentcolor resolves to the colour a later declaration sets"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 142,
+                  "y": 50,
+                  "colour": "#0044cc",
+                  "describe": "the same resolution on the left edge"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 300,
+                  "y": 22,
+                  "colour": "#8800aa",
+                  "describe": "an edge no declaration coloured takes the used colour beside a coloured one"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 348,
+                  "y": 50,
+                  "colour": "#ff8800",
+                  "describe": "the edge with its own declaration keeps it"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 300,
+                  "y": 88,
+                  "colour": "#8800aa",
+                  "describe": "the bottom edge under the coloured right one"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 60,
+                  "y": 122,
+                  "colour": "#0044cc",
+                  "describe": "border-color: initial is the same value: currentcolor"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 22,
+                  "y": 150,
+                  "colour": "#0044cc",
+                  "describe": "on the left edge of the same box"
+            }
+      ]
 }
-  ]
+]
 }

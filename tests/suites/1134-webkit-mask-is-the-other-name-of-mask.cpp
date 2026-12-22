@@ -27,8 +27,10 @@ TEST(webkit_mask_is_the_other_name_of_mask) {
     assert(eval("c.style.WebkitMask") == "linear-gradient(red, blue) round");
     assert(declared("mask-image") == "linear-gradient(red, blue)");
     assert(declared("mask-repeat") == "round");
-    // The two longhands this engine has, and not the six it has not.
-    assert(eval("''+c.style.length") == "2");
+    // The eight longhands `mask` sets since Phase 1288 (Chromium 158 lists a
+    // ninth, its `-webkit-mask-position-x`/`-y` pair, which this engine has no
+    // properties for).
+    assert(eval("''+c.style.length") == "8");
 
     // A longhand by its prefixed name is the plain longhand, and the shorthand
     // was not written, so it reads `""`.
@@ -56,10 +58,13 @@ TEST(webkit_mask_is_the_other_name_of_mask) {
     assert(declared("mask-repeat") == "");
 
     // Removing a longhand by the other name removes that longhand, and the
-    // shorthand, one longhand short, is no shorthand.
+    // shorthand, one longhand short, is no shorthand: the seven longhands it
+    // still sets are written, as Chromium 158 writes them since `mask` has
+    // eight of them.
     assert(eval("c.style.cssText='';c.style.mask=G+' round';"
                 "c.style.removeProperty('-webkit-mask-image');c.style.cssText") ==
-           "mask-repeat: round;");
+           "mask-position: 0% 0%; mask-size: auto; mask-repeat: round; mask-origin: border-box; "
+           "mask-clip: border-box; mask-composite: add; mask-mode: match-source;");
     assert(declared("-webkit-mask-image") == "");
     assert(declared("mask") == "");
 
@@ -93,11 +98,12 @@ TEST(webkit_mask_is_the_other_name_of_mask) {
            "linear-gradient(red, blue) round");
 
     // What the rule computes is what a `mask` rule computes, and both names
-    // answer it.
+    // answer it -- the gradient's colours computed, as Chromium 158 computes
+    // them (`linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255))`).
     assert(eval("getComputedStyle(document.getElementById('r')).getPropertyValue('-webkit-mask')") ==
-           "linear-gradient(red, blue) round");
+           "linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255)) round");
     assert(eval("getComputedStyle(document.getElementById('r')).webkitMaskImage") ==
-           "linear-gradient(red, blue)");
+           "linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255))");
     assert(eval("''+getComputedStyle(document.getElementById('r')).maskRepeat") == "round");
     assert(eval("''+getComputedStyle(document.getElementById('s')).webkitMask") == "space");
     assert(eval("''+getComputedStyle(document.getElementById('s')).webkitMaskRepeat") == "space");

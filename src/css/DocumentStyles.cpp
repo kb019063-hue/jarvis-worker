@@ -179,7 +179,8 @@ void register_font_faces(const StyleSheet& sheet, const std::string& base_url,
 
         if (sources.empty()) continue;
         fr.register_webfont(rule.family, std::move(sources), rule.weight_min,
-                            rule.weight_max, rule.italic, rule.unicode_ranges);
+                            rule.weight_max, rule.italic, rule.unicode_ranges,
+                            rule.width_min, rule.width_max);
         ++count;
     }
 }

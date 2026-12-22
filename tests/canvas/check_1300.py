@@ -76,7 +76,7 @@ def main():
         if label == 'other-paths':
             assert not wrong
         if label == 'new-other-paths':
-            assert set(wrong) == {'html saved roundRect'}
+            assert not wrong
     nav = run(['node', 'tests/canvas/1300-navigation.cjs'], env)
     expected = ['html navigation => false,false,IndexSizeError,true', 'off navigation => true,true,IndexSizeError,true']
     assert nav.splitlines() == expected, nav

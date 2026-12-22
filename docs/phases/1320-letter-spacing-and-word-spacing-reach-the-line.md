@@ -138,7 +138,10 @@ because the table has no room and the work is not this row's:
   fields and the command's two members it asserts did not exist, and the
   before column of the table above is what the width block would have failed
   on.
-- `make -j2 test` — 1160/1160 suites, 114 cross-origin checks.
+- `make -j2 test` — 1178/1178 suites and 114 cross-origin checks, after `main`
+  was merged in (Phase 1325's `font_width_class()` sits at the same
+  `measure_text`/`draw_text` sites these two arguments do, and both are
+  passed there).
 - `diff-computed` 2646 graded answers, `diff-declarations` 5930, `diff-style-api`
   4340 — 0 disagreements, empty ledgers.
 - `make reference-diff` — 36 pages, 321 boxes, 0 disagree.

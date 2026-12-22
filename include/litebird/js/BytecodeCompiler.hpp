@@ -13,6 +13,16 @@ struct Local {
     int depth{-1};
     bool is_predeclared{false};
     bool is_const{false};
+    bool is_captured{false};
+};
+
+struct UpvalueDesc {
+    std::string name;
+    uint8_t index{0};
+    bool is_local{false};
+    bool is_predeclared{false};
+    bool is_const{false};
+    bool is_self{false};
 };
 
 class BytecodeCompiler {
@@ -51,11 +61,17 @@ private:
                                     size_t search_start);
     void emit_local_get(int slot, const std::string& name);
     void emit_local_set(int slot, const std::string& name);
+    int add_upvalue(const std::string& name, uint8_t index, bool is_local,
+                    bool is_predeclared, bool is_const, bool is_self);
+    int resolve_upvalue(const std::string& name);
+    void emit_upvalue_get(int upval, const std::string& name);
+    void emit_upvalue_set(int upval, const std::string& name);
+    bool is_self_name(const std::string& name) const;
+    void emit_self_write_noop_or_throw();
+    bool has_captured_local_from(size_t from_slot) const;
+    void emit_close_upvalues_from(size_t from_slot);
     void emit_function_value(const FunctionNode& node, const std::string* name_hint = nullptr,
                              bool is_function_expr = false);
-    /// Throws a compiler refusal if `name` refers to this named function
-    /// expression's own binding or to any local in an enclosing compiler frame.
-    void reject_enclosing_local(const std::string& name) const;
     /// Finds a function-scoped `var` slot at depth 0 for Annex B.3.3 updates.
     int resolve_var_local(const std::string& name) const;
     /// The BindingIdentifier case of a declarator: `var a = v`, including
@@ -132,12 +148,10 @@ private:
     };
 
     std::shared_ptr<BytecodeFunction> m_function;
-    const BytecodeCompiler* m_parent{nullptr};
+    BytecodeCompiler* m_parent{nullptr};
     std::string m_self_expr_name;
-    // Sibling hoisted function names in the scope currently being instantiated,
-    // visible to earlier sibling functions so self/mutual recursion refuses
-    // instead of silently emitting a global lookup.
-    std::vector<std::string> m_pending_locals;
+    bool m_is_strict{false};
+    std::vector<UpvalueDesc> m_upvalues;
     std::vector<Local> m_locals;
     int m_scope_depth{0};
     bool m_is_function{false};

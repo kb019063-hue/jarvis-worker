@@ -518,14 +518,11 @@ python3 tools/ci/check_pr.py merge N    # when #N is finished: does a watch take
   engine's real-time limit of 10 seconds, which says so on standard error:
   look for that line before you call it chance.
 - **Whoever changes CI or writes a suite**: a suite must not need a suite
-  before it. A suite that measures time gives itself room in the sanitizer
-  build (`#if defined(__SANITIZE_ADDRESS__)`), and a check that measures
-  time is given the machine to itself once before it fails. A new check of
-  the sanitizer build goes into the part of `make asan-core` it belongs
-  with, and `tools/ci/check_ci_parts.py` fails a part that no job runs. What
-  a run takes depends on the machine by a factor of two: read
-  `python3 tools/ci/run_report.py N --times` for several runs before you
-  change anything.
+  before it; one that measures time gives itself room in the sanitizer
+  build (`#if defined(__SANITIZE_ADDRESS__)`) and the machine to itself
+  once before it fails; a new check goes into the part of `make asan-core`
+  it belongs with, which `tools/ci/check_ci_parts.py` fails when no job
+  runs it. A run's time varies twofold: read `run_report.py N --times`.
 
 - **A test with a date written into it fails for everybody on the day the
   clock passes it**: give the tool its "now" from the test.
@@ -585,9 +582,9 @@ python3 tools/ci/check_pr.py merge N    # when #N is finished: does a watch take
   `origin` has everything and the pull request lists it. That is the
   sandbox, not lost work: `git rev-parse HEAD` against
   `git ls-remote origin refs/heads/BRANCH` says so before you redo
-  anything. Nothing reads your tree before it merges — `check_pr.py merge
-  N` asks GitHub, which knows only the pushed commit — so a tree that
-  does not hold what CI tested signs nothing.
+  anything. Nothing reads your tree before it merges (`check_pr.py merge
+  N` asks GitHub), so a tree that does not hold what CI tested signs
+  nothing.
 - **The clone is shallow: `git fetch --unshallow origin` before a merge, a
   `git merge-base` or a `git log`.** "refusing to merge unrelated
   histories", or a commit of `main` that "is not an ancestor", is that and
@@ -667,6 +664,8 @@ was when the last watch ended.
 | | | | |
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
 | | | | |
+| **Comment token boundaries outside concrete margin separators** ([task](docs/tasks/1315-comment-token-boundaries.md)) | | | |
+| | | | |
 | **A stylesheet's rule list, inserted, deleted and read by three implementations** ([task](docs/tasks/853-a-stylesheet-s-rule-list-inserted-and-deleted.md)) | | | |
 | | | | |
 | **A misplaced `@import` throws the wrong error** ([task](docs/tasks/853-a-misplaced-import-throws-the-wrong-error.md)) | | [phase 1179](docs/phases/1179-an-import-is-a-stylesheet-the-page-can-read.md) | mended 35, LOST 0 |
@@ -678,6 +677,8 @@ was when the last watch ended.
 | **A walk of a tree, two objects, by three implementations** ([task](docs/tasks/881-a-walk-of-a-tree-two-objects.md)) | | | |
 | | | | |
 | **A selection, its anchor and its focus, by three implementations** ([task](docs/tasks/894-a-selection-its-anchor-and-its-focus.md)) | | | |
+| | | | |
+| **A `Range`'s rect is measured at the normal width whatever `font-stretch` the page asked for** ([task](docs/tasks/1325-a-range-rect-is-measured-at-the-normal-width.md)) | | [phase 1325](docs/phases/1325-font-stretch-selects-a-face.md) | found by 1325 |
 | | | | |
 | **The objects a tree hands out, by three implementations** ([task](docs/tasks/913-the-objects-a-tree-hands-out.md)) | | | |
 | | | | |
@@ -769,7 +770,7 @@ was when the last watch ended.
 | | | | |
 | ~~**`Reflect.ownKeys` and `Object.getOwnPropertyDescriptors` leave out `Symbol.species` on `Promise`, `Array`, `RegExp`, `Map` and `Set`**~~ **Done in Phase 1187** ([phase](docs/phases/1187-the-rows-that-were-already-done.md), [finding](docs/findings/1187-the-board-offered-finished-work.md)) ([task](docs/tasks/1101-reflect-ownkeys-leaves-out-symbol-species.md)) — done in [Phase 1131](docs/phases/1131-reflect-ownkeys-lists-the-symbol-keys-of-a-native-function.md): the list asked the property cell for the symbols, and a native function keeps its properties loose until a cell is made, so the five constructors listed no symbol key at all | | | |
 | | | | |
-| **What the DOM corpus cannot ask** ([task](docs/tasks/what-the-dom-corpus-cannot-ask.md)) | | | |
+| ~~**What the DOM corpus cannot ask**~~ **Done in Phase 1270** ([phase](docs/phases/1270-a-min-max-clamp-percentage-compares-against-the-containing-block.md), [finding](docs/findings/1270-the-comparison-was-made-against-the-viewport.md)) ([task](docs/tasks/what-the-dom-corpus-cannot-ask.md)) | | | |
 | | | | |
 | **XML serialization writes `xmlns=""` when it means something, since Phase 360** ([task](docs/tasks/xml-serialization-writes-xmlns-when-it-means-something.md)) | | | |
 | | | | |
@@ -803,7 +804,7 @@ was when the last watch ended.
 | | | | |
 | ~~**A canvas pixel that a shape covers in part is not what the browser reads back: 240 of 450, and `fillRect(0.5, 0.5, 4, 4)` leaves its corner pixel clear**~~ **Done in Phase 1260** ([phase](docs/phases/1260-canvas-subpixel-coverage-and-aa.md), [finding](docs/findings/1260-canvas-edge-coverage-and-shader-blending.md)) ([task](docs/tasks/999-a-canvas-pixel-that-a-shape-covers-in-part.md)) | | | |
 | | | | |
-| **The rest of `mask`'s longhands are not properties here, so a layer's position, size, boxes, operator and mode are parsed and dropped, and `mask-border-*` is not reset** ([task](docs/tasks/1100-the-rest-of-masks-longhands.md)) | | | |
+| ~~**The rest of `mask`'s longhands are not properties here, so a layer's position, size, boxes, operator and mode are parsed and dropped, and `mask-border-*` is not reset**~~ **Done in Phase 1288** ([phase](docs/phases/1288-masks-longhands.md)) ([task](docs/tasks/1100-the-rest-of-masks-longhands.md)) | | | |
 | | | | |
 | **The canvas interfaces keep their members on the object** ([task](docs/tasks/the-canvas-interfaces-keep-their-members-on-the-object.md)) | | | |
 | | | | |
@@ -821,7 +822,7 @@ was when the last watch ended.
 | | | | |
 | **A float that comes after text on its line stands a line down and the text after it wraps, and since Phase 940 that reaches a floated `span`, link or inline-block too; an absolutely positioned element with no offsets stands at the start of its line** ([task](docs/tasks/957-a-float-after-text-on-its-line-stands-a-line-down.md)) | | | |
 | | | | |
-| **In an `rtl` container a table, a flex container and an absolutely positioned box with no inset stand at the left, and a block with `margin-inline-start` stands where one with `margin-left` does** ([task](docs/tasks/947-in-an-rtl-container-a-table-a-flex-container-and-a-box-with-no-inset-stand-at-the-left.md)) | | | |
+| ~~**In an `rtl` container a table, a flex container and an absolutely positioned box with no inset stand at the left, and a block with `margin-inline-start` stands where one with `margin-left` does**~~ **Done in Phase 1304** ([phase](docs/phases/1304-rtl-tables-flex-grid-abspos-and-logical-margins.md), [finding](docs/findings/1304-rtl-tables-flex-grid-abspos-and-logical-margins.md)) ([task](docs/tasks/947-in-an-rtl-container-a-table-a-flex-container-and-a-box-with-no-inset-stand-at-the-left.md)) | | | |
 | | | | |
 | **A multi-layer `background` keeps its relative urls, and a `border-image` shorthand is not read back in full** ([task](docs/tasks/963-a-layered-background-and-a-border-image-keep-their-text.md)) | | | |
 | | | | |
@@ -965,7 +966,7 @@ was when the last watch ended.
 | | | | |
 | **`letter-spacing` and `word-spacing` do not reach SVG `<text>`, the terminal grid or the ligature flags** ([task](docs/tasks/1320-the-rest-of-the-two-word-separations.md)) | | | |
 | | | | |
-| **The layout never reads `aspect-ratio`: a box with a definite width takes no height from its ratio** ([task](docs/tasks/1267-the-layout-never-reads-aspect-ratio.md)) | | | |
+| ~~**The layout never reads `aspect-ratio`: a box with a definite width takes no height from its ratio**~~ **Done in Phase 1279** ([task](docs/tasks/1267-the-layout-never-reads-aspect-ratio.md)) | | | |
 | | | | |
 | | | | |
 | ~~**A cross-realm `RegExp` constructor is accepted by the legacy getters**~~ **Closed in Phase 1290: Chromium 158 answers as the engine does** ([phase](docs/phases/1290-the-browser-does-not-brand-the-legacy-accessors.md)) ([task](docs/tasks/1254-a-cross-realm-constructor-is-not-the-regexp-of-this-realm.md)) | | | |

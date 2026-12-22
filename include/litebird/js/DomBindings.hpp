@@ -75,7 +75,22 @@ class Iface;
 /// window is a 1024x768 screen in light mode with a mouse. One evaluator for
 /// every reader — `window.matchMedia`, a `@media` rule, and a stylesheet's
 /// `media` list — so the three cannot drift apart (Phase 857).
-bool evaluate_media_query(const std::string& query);
+bool evaluate_media_query(const std::string& query, const Document* doc = nullptr, bool hover_is_none = false);
+
+/// A media query list as CSSOM §4.2 serialises it, which is what a `MediaList`'s
+/// `mediaText`, `matchMedia`'s `media` and a `@media` rule's prelude read back
+/// as: each alternative canonical — lowercased, one space where whitespace
+/// stands, a feature's colon written `feature: value`, a group left open in
+/// the source closed where the source ends — and joined with `", "`. An
+/// alternative that is empty, and one that does not parse, serialise as
+/// `not all` (Media Queries 4 §3.1); the list that is empty or all whitespace
+/// is the empty string. Chromium 158 answers so on the 32 alternatives of
+/// `docs/phases/1212-...`'s sibling probe and the 22 of the parser's own.
+std::string serialize_media_query_list(const std::string& text);
+
+/// The alternatives `serialize_media_query_list` joins: what a `MediaList`'s
+/// `length` counts and its `item(i)` answers.
+std::vector<std::string> serialize_media_query_list_items(const std::string& text);
 
 
 // ---------------------------------------------------------------------------
@@ -186,6 +201,9 @@ Realm& realm_for_node(const Node& node);
 Realm* realm_if_any(const Node& node);
 /// Ends a realm: called when its interpreter is destroyed.
 void shutdown_realm(JsIntrinsics& intrinsics);
+/// An HTML canvas's drawing lifetime follows its current document, not the
+/// realm of a borrowed operation. Offscreen contexts are independent.
+void discard_canvas_document(const Document& document);
 
 /// Gives a realm its window: `global` becomes a Window showing `document`.
 /// `scope` is the global scope, whose variables are the window's properties.
@@ -260,10 +278,16 @@ void collect_by_qualified_name(Node& root, const std::string& name, std::vector<
 // ---------------------------------------------------------------------------
 
 JsValue make_dom_exception(Realm& realm, const std::string& name, const std::string& message);
+// Create with a traced, already-captured realm prototype (no live Realm required).
+JsValue make_dom_exception_with_prototype(JsObject* prototype, const std::string& name, const std::string& message);
 [[noreturn]] void throw_dom(Realm& realm, const char* name, const std::string& message);
 [[noreturn]] void throw_illegal_invocation(const char* iface);
 /// TypeError unless at least `count` arguments were passed.
 void require_args(Args args, std::size_t count, const char* what);
+/// The `ports` of a dispatched `MessageEvent`: an array that is **frozen**,
+/// as `FrozenArray<MessagePort>` is on a browser (finding 1076; exported
+/// for the worker's own dispatch, #1178).
+JsValue frozen_ports(std::vector<JsValue> ports);
 
 inline JsValue str(std::string_view text) { return JsValue::make_string(text); }
 inline JsValue num(double value) { return JsValue::make_number(value); }
@@ -471,6 +495,10 @@ public:
 /// `style.sheet`: the CSSStyleSheet of a <style> element, the same object
 /// every time, or null when the element is not in a document.
 JsValue style_sheet(Realm& realm, Element& element);
+/// `HTMLStyleElement.sheet`'s counterpart for `HTMLLinkElement` (Phase 1166):
+/// the sheet a `<link rel="stylesheet">` is, and null for a link that has
+/// nothing to read — no `href`, `disabled`, or a rel that is no stylesheet.
+JsValue link_style_sheet(Realm& realm, Element& element);
 /// `document.styleSheets`: the sheets of the document's <style> elements.
 JsValue document_style_sheets(Realm& realm, Document& document);
 /// `document.adoptedStyleSheets` and its setter (CSSOM, adopted style sheets).
@@ -801,7 +829,8 @@ JsValue inline_style(Realm& realm, Element& element);
 /// `getComputedStyle(element, pseudoElt)`: the element's own computed style,
 /// or -- `pseudo_element` being "backdrop" -- the computed style of its
 /// `::backdrop` pseudo-element (CSS Positioned Layout 4 §7.2).
-JsValue computed_style(Realm& realm, Element& element, std::string_view pseudo_element = {});
+JsValue computed_style(Realm& realm, Element& element, std::string_view pseudo_element = {},
+                       bool empty_declaration = false);
 /// `element.style = text`: the text becomes the style attribute's list.
 void set_inline_css_text(Realm& realm, Element& element, const std::string& text);
 
@@ -945,11 +974,16 @@ void run_inserted_script(Realm& realm, Element& script);
 /// True for a <script> whose content is JavaScript to run as a classic
 /// script: no type (and no language), or one of the JavaScript types. A
 /// module, JSON data or a template is not. The type is compared whole:
-/// "text/javascript; charset=utf-8" is not a JavaScript type.
+/// "text/javascript; charset=utf-8" is not a JavaScript type. An
+/// import map (`type=importmap`) is neither: it is parsed into the
+/// document's specifier table and never runs — see
+/// `litebird::dom::ImportMap`, consulted when module specifiers resolve
+/// (tools/importmap), compared case-insensitively like `module`.
 enum class ScriptElementKind {
     Unsupported,
     Classic,
-    Module
+    Module,
+    ImportMap
 };
 
 /// HTML §4.12.1.1 script block type classification:
@@ -958,6 +992,13 @@ enum class ScriptElementKind {
 /// - `Unsupported`: any other `type` or `language`.
 ScriptElementKind classify_script_element(const Element& script);
 bool is_classic_script(const Element& script);
+/// Parses a `<script type=importmap>` element's text into the document's
+/// import map (base = the document's base URL): the first map that parses
+/// is the document's, and a map that is not a map — broken JSON, a
+/// top-level array, `imports` that is not an object — sets nothing,
+/// leaving a later map free to stand. Chromium's answers for each shape:
+/// tools/importmap/probe.py.
+void register_import_map(Realm& realm, Document& document, std::string_view text);
 using ScriptRunner = std::function<void(const std::string& source)>;
 void set_script_runner(Realm& realm, ScriptRunner runner);
 /// Initializes or clears the Document realm's ES module map and installs the
@@ -977,6 +1018,15 @@ void note_iframe_attribute_changed(Realm& realm, Element& iframe, const std::str
 /// HTML §4.12.5.1.1: setting, changing, or removing a `<canvas>` element's
 /// `width` or `height` attribute resizes its bitmap and resets its 2D context.
 void note_canvas_attribute_changed(Realm& realm, Element& canvas);
+/// HTML §4.8.4.3.7 asynchronous `<img>` load state and `complete` attribute.
+void note_image_attribute_changed(Realm& realm, Element& element, const std::string& name);
+void note_image_connected(Element& element);
+void note_image_adopted(Realm& caller_realm, Element& element,
+                        const std::shared_ptr<Document>& old_doc,
+                        const std::shared_ptr<Document>& new_doc);
+void note_image_cloned(Element& element);
+void note_parsed_fragment_images(Node& root);
+bool image_element_complete(const Element& element);
 JsValue iframe_content_window(Realm& caller_realm, Element& iframe);
 JsValue iframe_content_document(Realm& caller_realm, Element& iframe);
 Realm* browsing_realm_of(const Document& document);

@@ -52,7 +52,6 @@ css-backgrounds/background-size-044.html -> css-backgrounds/reference/background
 css-backgrounds/background-size-cover-003.html -> css-backgrounds/background-size-cover-003-ref.html
 css-backgrounds/background-size-percentage-root.html -> css-backgrounds/background-size-percentage-root-ref.html
 css-backgrounds/background-size-with-negative-value.html -> css-backgrounds/reference/background-size-002-ref.html
-css-backgrounds/bg-color-with-gradient.html -> css-backgrounds/bg-color-with-gradient-ref.html
 css-backgrounds/box-shadow-005.html -> css-backgrounds/reference/box-shadow-005-ref.html
 css-backgrounds/box-shadow-039.html -> css-backgrounds/reference/box-shadow-039-ref.html
 css-backgrounds/box-shadow-040.html -> css-backgrounds/reference/box-shadow-040-ref.html
@@ -75,10 +74,8 @@ css-backgrounds/box-shadow-table-border-collapse-001.html -> css-backgrounds/ref
 css-backgrounds/child-move-reveals-parent-background.html -> css-backgrounds/child-move-reveals-parent-background-ref.html
 css-backgrounds/css-box-shadow-001.html -> css-backgrounds/reference/css-box-shadow-ref-001.html
 css-backgrounds/css3-background-origin-border-box.html -> css-backgrounds/reference/css3-background-origin-border-box-ref.html
-css-backgrounds/css3-background-size-001.html -> css-backgrounds/reference/css3-background-size-001-ref.html
 css-backgrounds/css3-box-shadow.html -> css-backgrounds/reference/css3-box-shadow-ref.html
 css-backgrounds/document-canvas-remove-body.html -> css-backgrounds/document-canvas-remove-body-ref.html
-css-backgrounds/fieldset-inset-shadow.html -> css-backgrounds/fieldset-inset-shadow-ref.html
 css-backgrounds/inset-box-shadow-scroll.html -> css-backgrounds/inset-box-shadow-scroll-ref.html
 css-backgrounds/inset-box-shadow-stacking-context-scroll.html -> css-backgrounds/inset-box-shadow-scroll-ref.html
 css-backgrounds/linear-gradient-currentcolor-first-line.html -> css-backgrounds/linear-gradient-currentcolor-first-line-ref.html

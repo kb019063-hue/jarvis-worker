@@ -43,6 +43,29 @@ std::string ascii_lower(std::string_view text) {
     return out;
 }
 
+/// CSS Syntax preprocessing for selector input: CRLF, CR and form feed are
+/// newlines, and a NULL code point is replaced before tokenization. Keeping
+/// this in one place makes selector matching and CSSOM serialization see the
+/// same input, including escaped newlines inside attribute-value strings.
+std::string preprocess_selector_text(std::string_view text) {
+    std::string out;
+    out.reserve(text.size());
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(text[i]);
+        if (c == '\r') {
+            if (i + 1 < text.size() && text[i + 1] == '\n') ++i;
+            out += '\n';
+        } else if (c == '\f') {
+            out += '\n';
+        } else if (c == 0) {
+            out += "\xef\xbf\xbd";
+        } else {
+            out += static_cast<char>(c);
+        }
+    }
+    return out;
+}
+
 // A language tag or range with an empty subtag — `en-`, `-en`, `en--gb` — is
 // not well-formed, and Selectors 4 says a tag or a range that is not valid
 // "do[es] not match anything". Chrome 158 was measured doing exactly that
@@ -85,10 +108,25 @@ struct SelectorParser {
 
     bool at_end() const { return pos >= text.size(); }
     char peek(std::size_t ahead = 0) const { return pos + ahead < text.size() ? text[pos + ahead] : '\0'; }
+    bool starts_comment() const { return peek() == '/' && peek(1) == '*'; }
+
+    void skip_comment() {
+        if (!starts_comment()) return;
+        const std::size_t end = text.find("*/", pos + 2);
+        pos = end == std::string_view::npos ? text.size() : end + 2;
+    }
+
     bool skip_space() {
-        const std::size_t start = pos;
-        while (!at_end() && is_space(text[pos])) ++pos;
-        return pos > start;
+        bool had_space = false;
+        for (;;) {
+            while (!at_end() && is_space(text[pos])) {
+                ++pos;
+                had_space = true;
+            }
+            if (!starts_comment()) break;
+            skip_comment();
+        }
+        return had_space;
     }
 
     // An escape, the backslash already seen to be there.
@@ -459,6 +497,10 @@ struct SelectorParser {
             }
         }
         for (;;) {
+            if (starts_comment()) {
+                skip_comment();
+                continue;
+            }
             char c = peek();
             if (c == '#') {
                 ++pos;
@@ -511,11 +553,27 @@ struct SelectorParser {
         skip_space();
         if (peek() == '*' && peek(1) == '|' && peek(2) != '=') {
             pos += 2;
-            out.any_namespace = true;
+            out.namespace_form = AttributeNamespaceForm::any;
+            if (!read_identifier(out.name)) return false;
         } else if (peek() == '|' && peek(1) != '=') {
             ++pos;
+            out.namespace_form = AttributeNamespaceForm::uri;
+            if (!read_identifier(out.name)) return false;
+        } else {
+            std::string name;
+            if (!read_identifier(name)) return false;
+            if (peek() == '|' && peek(1) != '=') {
+                ++pos;
+                if (!namespaces) return false;
+                const auto found = namespaces->prefixes.find(name);
+                if (found == namespaces->prefixes.end()) return false;
+                out.namespace_form = AttributeNamespaceForm::uri;
+                out.namespace_uri = found->second;
+                if (!read_identifier(out.name)) return false;
+            } else {
+                out.name = std::move(name);
+            }
         }
-        if (!read_identifier(out.name)) return false;
         out.name_lower = ascii_lower(out.name);
         skip_space();
         if (peek() == ']') { ++pos; return true; }
@@ -777,7 +835,8 @@ struct SelectorParser {
 bool SelectorList::parse(std::string_view text, SelectorList& out, const SelectorNamespaces* namespaces) {
     out.m_selectors.clear();
     out.m_parsed_under_default_namespace = namespaces && namespaces->has_default;
-    SelectorParser parser{text};
+    const std::string preprocessed = preprocess_selector_text(text);
+    SelectorParser parser{preprocessed};
     parser.namespaces = namespaces;
     return parser.parse_list(out, false, '\0') && !out.m_selectors.empty();
 }
@@ -1039,8 +1098,10 @@ std::string serialize_selector_text_impl(std::string_view text, const SelectorNa
     std::size_t copied = 0;
     for (std::size_t i = 0; i < text.size();) {
         if (text[i] == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            out.append(text.substr(copied, i - copied));
             auto end = text.find("*/", i + 2);
             i = end == std::string_view::npos ? text.size() : end + 2;
+            copied = i;
             continue;
         }
         if (text[i] == '"' || text[i] == '\'') {
@@ -1121,13 +1182,16 @@ std::string serialize_selector_text_impl(std::string_view text, const SelectorNa
 
         SelectorParser p{text, i + 1};
         p.skip_space();
-        const std::size_t name_start = p.pos;
+        std::size_t name_start = p.pos;
         std::string name;
         if (p.peek() == '*' && p.peek(1) == '|') {
             p.pos += 2;
             if (!p.read_identifier(name)) { ++i; continue; }
         } else if (p.peek() == '|' && p.peek(1) != '=') {
             ++p.pos;
+            // CSSOM serializes an explicitly empty namespace prefix like an
+            // unprefixed no-namespace attribute name.
+            name_start = p.pos;
             if (!p.read_identifier(name)) { ++i; continue; }
         } else {
             if (!p.read_identifier(name)) { ++i; continue; }
@@ -1201,10 +1265,17 @@ std::string serialize_selector_text_impl(std::string_view text, const SelectorNa
 
 } // namespace
 
-// Serialize attribute values and forgiving `:is()` / `:where()` selector lists.
+// Serialize recognized attribute values and forgiving `:is()` / `:where()`
+// selector lists after CSS Syntax preprocessing. The selector stored for
+// matching remains unchanged; the parser independently applies the same pass.
 std::string serialize_selector_attribute_values(std::string_view text,
                                               const SelectorNamespaces* namespaces) {
-    return serialize_selector_text_impl(text, namespaces, false);
+    const std::string preprocessed = preprocess_selector_text(text);
+    if (preprocessed.find("/*") != std::string::npos) {
+        SelectorList parsed;
+        if (!SelectorList::parse(preprocessed, parsed, namespaces)) return preprocessed;
+    }
+    return serialize_selector_text_impl(preprocessed, namespaces, false);
 }
 
 // ---------------------------------------------------------------------------
@@ -1302,7 +1373,7 @@ bool match_attribute(const Element& element, const AttributePart& part) {
     // flag — HTML 4.16.2 folds the values of its own list of names, and the
     // `s` flag folds none of them. The rule is asked once, here.
     const bool fold = attribute_value_folds(element, part.name_lower, part.ignore_case, part.case_sensitive);
-    if (part.any_namespace) {
+    if (part.namespace_form == AttributeNamespaceForm::any) {
         // Any attribute with this local name: what is after the prefix when
         // the attribute has a namespace, and the whole name when it has none.
         for (const auto& attribute : element.attributes()) {
@@ -1311,6 +1382,14 @@ bool match_attribute(const Element& element, const AttributePart& part) {
             // An attribute with a namespace is compared as written (HTML
             // 4.16.2): the folding is for the plain names of the list.
             if (same_name && match_attribute_value(part, attribute.value, !attribute.has_namespace() && fold)) return true;
+        }
+        return false;
+    }
+    if (!part.namespace_uri.empty()) {
+        for (const auto& attribute : element.attributes()) {
+            if (attribute.namespace_uri() == part.namespace_uri && attribute.local_name() == wanted) {
+                return match_attribute_value(part, attribute.value, false);
+            }
         }
         return false;
     }
@@ -1464,6 +1543,22 @@ struct SelectorMatcher {
     static bool compound_answers_host(const Compound& compound, const Element& element) {
         bool names = false;
         return SelectorList::host_question_compound(compound, element, names) == 2 && names;
+    }
+
+    // Whether a `:host`-family part (`:host`, `:host-context`) stands anywhere in
+    // the list or in an argument of any of its pseudo-classes. Only such a part asks the matcher
+    // about the host (`compound_answers_host`), so a list without one answers
+    // the same with no host, and need not walk the element's tree for one.
+    static bool list_may_name_host(const SelectorList& list) {
+        for (const auto& complex : list.m_selectors) {
+            for (const auto& compound : complex.compounds) {
+                for (const auto& pseudo : compound.pseudos) {
+                    if (pseudo.kind == Pseudo::Host || pseudo.kind == Pseudo::HostContext) return true;
+                    if (pseudo.list && list_may_name_host(*pseudo.list)) return true;
+                }
+            }
+        }
+        return false;
     }
 
     bool match_list(const SelectorList& list, const Element& element) const {
@@ -1647,7 +1742,18 @@ struct SelectorMatcher {
                 return index > 0 && nth_matches(part.a, part.b, index);
             }
             case Pseudo::Not: return !match_list(*part.list, element);
-            case Pseudo::Is: return match_list(*part.list, element);
+            case Pseudo::Is: {
+                // `:is(.a)` with one plain compound is that compound: the walk
+                // of match_list and match_complex, with no combinator and no
+                // anchor, does nothing but match it. Taking it directly saves
+                // the calls, and the answer is the same.
+                const SelectorList& list = *part.list;
+                if (list.m_selectors.size() == 1 && list.m_selectors[0].compounds.size() == 1 &&
+                    list.m_selectors[0].compounds[0].pseudo_element.empty()) {
+                    return match_compound(list.m_selectors[0].compounds[0], element);
+                }
+                return match_list(list, element);
+            }
             case Pseudo::Has:
                 // A `:has()` on the tree host asks the shadow tree only
                 // where it stands bare beside a top-level `:host` or
@@ -1834,7 +1940,12 @@ struct SelectorMatcher {
 
 bool SelectorList::matches(const Element& element, const Node* scope, const Element* tree_host,
                            bool tree_host_known) const {
-    return SelectorMatcher{scope, tree_host_known ? tree_host : tree_host_of(element)}.match_list(*this, element);
+    if (tree_host_known) return SelectorMatcher{scope, tree_host}.match_list(*this, element);
+    // A list that names no host never reads the host, so the walk to the
+    // root is not made: `:is(.a)` inside a compound is matched once per
+    // ancestor, and the walk was the cost of each of those matches.
+    if (!SelectorMatcher::list_may_name_host(*this)) return SelectorMatcher{scope, nullptr}.match_list(*this, element);
+    return SelectorMatcher{scope, tree_host_of(element)}.match_list(*this, element);
 }
 
 // Specificity (Selectors 4, section 17). :is(), :not() and :has() count as

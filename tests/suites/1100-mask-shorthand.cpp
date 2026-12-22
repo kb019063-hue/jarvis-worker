@@ -46,17 +46,16 @@ TEST(a_mask_shorthand_sets_its_longhands_and_resets_them) {
     assert(declared("mask") == "repeat-x");
 
     // Two layers: each takes its own repeat, and a layer that writes no image
-    // takes the initial one, `none`. (Chromium 158 declares the keyword
-    // `initial` for that layer and computes it to `none`; this engine keeps
-    // the value it computes, so that the shorthand reads back as text it can
-    // take apart again.)
+    // is the keyword `initial` there, which computes to `none` -- Chromium
+    // 158's answer, which this engine gives since Phase 1288 made the six
+    // other longhands properties (`mask: none, space` is `none, initial`).
     set("none,none");
     assert(declared("mask") == "none, none");
     assert(declared("mask-image") == "none, none");
     assert(declared("mask-repeat") == "repeat, repeat");
     set("none, space");
     assert(declared("mask") == "none, space");
-    assert(declared("mask-image") == "none, none");
+    assert(declared("mask-image") == "none, initial");
     assert(declared("mask-repeat") == "repeat, space");
     assert(computed("mask-image") == "none, none");
     assert(computed("mask-repeat") == "repeat, space");
@@ -72,7 +71,7 @@ TEST(a_mask_shorthand_sets_its_longhands_and_resets_them) {
     // `mask: none` read back.
     set("repeat");
     assert(declared("mask") == "none");
-    assert(declared("mask-image") == "none");
+    assert(declared("mask-image") == "initial");
 
     // A CSS-wide keyword is every longhand's.
     set("inherit");
@@ -91,13 +90,13 @@ TEST(a_mask_shorthand_sets_its_longhands_and_resets_them) {
 
     // A layer of a position alone is a layer: Chromium 158 keeps `mask: 0`
     // and reads it `0px center`, and `mask: cover` -- a size with no position
-    // -- is no declaration at all. The position is not a property of this
-    // engine, so it is taken by the grammar and dropped, and the shorthand
-    // reads back as the layer it can write.
+    // -- is no declaration at all. Since Phase 1288 the position is a property
+    // of this engine too, so the layer keeps it.
     set("0");
-    assert(declared("mask-image") == "none");
+    assert(declared("mask-image") == "initial");
     assert(declared("mask-repeat") == "repeat");
-    assert(declared("mask") == "none");
+    assert(declared("mask-position") == "0px center");
+    assert(declared("mask") == "0px center");
     js.eval("c.style.cssText='';c.style.setProperty('mask','cover')");
     assert(declared("mask") == "");
     assert(declared("mask-image") == "");
@@ -141,12 +140,27 @@ TEST(a_mask_shorthand_sets_its_longhands_and_resets_them) {
     assert(declared("mask-repeat") == "repeat, repeat");
     assert(computed("mask-image") == "none");
     assert(computed("mask-repeat") == "repeat");
-    // `mask` still reads the list it was written with, while the text is the
-    // two longhands: Chromium 158 writes `mask: none, none;` here and computes
-    // `mask-image` as `none` -- its text drops a longhand it keeps -- and this
-    // engine writes what it can read again (Phase 1100).
-    assert(js.eval("c.style.cssText").to_string() == "mask-image: none; mask-repeat: repeat, repeat;");
-    assert(js.eval("c.getAttribute('style')").to_string() == "mask-image: none; mask-repeat: repeat, repeat;");
+    // `mask` still reads the list it was written with, and `cssText` is the
+    // shorthand alone -- Chromium 158's answer, whose text drops a longhand it
+    // keeps. The style attribute *is* the declaration set here, so it cannot:
+    // a copy made from it would compute `mask-image: none, none`. The attribute
+    // writes the shorthand and, after it, the longhand that differs, which
+    // reads back into the same two longhands and the mark (Phase 1100 wrote the
+    // two longhands alone; Phase 1200 wrote the shorthand beside them, and a
+    // copy reads `mask` as the browser does).
+    assert(js.eval("c.style.cssText").to_string() == "mask: none, none;");
+    assert(js.eval("c.getAttribute('style')").to_string() == "mask: none, none; mask-image: none;");
+    // A copy made from that text knows a `mask` was written, and computes the
+    // same two longhands as the element it was copied from.
+    js.eval("var k=c.cloneNode(false);document.body.appendChild(k)");
+    assert(declared("mask") == "none, none");
+    assert(js.eval("k.style.mask").to_string() == "none, none");
+    assert(js.eval("getComputedStyle(k).getPropertyValue('mask-image')").to_string() == "none");
+    assert(js.eval("getComputedStyle(k).getPropertyValue('mask-repeat')").to_string() == "repeat");
+    // Eight longhands, and no ninth: Chromium 158 also lists the position
+    // twice under its `-webkit-mask-position-x`/`-y` names, which this engine
+    // has no properties for.
+    assert(js.eval("k.style.length").to_string() == "8");
 
     // Two longhands set one at a time are two declarations, not a `mask`:
     // `cssText` writes them, and the shorthand reads `""` -- Chromium 158's

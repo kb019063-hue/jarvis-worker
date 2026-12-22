@@ -27,3 +27,8 @@ ECMA-262 §14.2.1 (`LexicallyDeclaredNames`, `VarDeclaredNames`), §14.1.2, §16
 ## Note
 
 **The information was there; the question was not.** The parser had everything §14.2.1 needs and no check that used it, which is why the fix adds no parsing — it reads back what was already recorded. The cost surfaced as stale tests: a test that records *which layer* refused something becomes wrong the moment the layer above learns the rule.
+
+## Struck in Phase 1225
+
+`make verify-done-rows` asks this row's question of the engine — `THROW SyntaxError` — and that is
+Node v22.22.3's answer. The row of `AGENTS.md` is struck through ([phase](../phases/1225-rows-done-again.md), [finding](../findings/1225-rows-done-again.md)).

@@ -2,12 +2,14 @@
 
 #include "litebird/dom/Node.hpp"
 #include "litebird/dom/Element.hpp"
+#include "litebird/dom/ImportMap.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <string>
 #include <string_view>
 #include <memory>
+#include <utility>
 #include <vector>
 #include <unordered_map>
 
@@ -112,6 +114,19 @@ public:
     /// script made.
     const std::string& url() const { return m_url; }
     void set_url(std::string url) { m_url = std::move(url); }
+    /// The document's import map — `<script type=importmap>` text parsed
+    /// by `register_import_map` — or an empty one while the document has
+    /// none. The first map that parses is the document's; a text that is
+    /// not a map (broken JSON, a top-level array, `imports` that is not
+    /// an object) sets nothing, so a later map still counts. Chromium's
+    /// answers for each shape: tools/importmap/probe.py.
+    const dom::ImportMap& import_map() const { return m_import_map; }
+    bool has_import_map() const { return m_has_import_map; }
+    void set_import_map(dom::ImportMap map) {
+        if (m_has_import_map) return;
+        m_import_map = std::move(map);
+        m_has_import_map = true;
+    }
     /// "loading", "interactive" or "complete".
     const std::string& ready_state() const { return m_ready_state; }
     void set_ready_state(std::string state) { m_ready_state = std::move(state); }
@@ -276,10 +291,45 @@ public:
             m_viewport_width = width;
             m_viewport_height = height;
             m_layout_tree_version = 0;
+            m_layout_dom_version = 0;
         }
     }
     float viewport_width() const { return m_viewport_width; }
     float viewport_height() const { return m_viewport_height; }
+    void set_parent_document(std::shared_ptr<Document> parent) {
+        if (parent.get() == this) {
+            m_parent_document.reset();
+            return;
+        }
+        m_parent_document = std::move(parent);
+    }
+    std::shared_ptr<Document> parent_document() const { return m_parent_document.lock(); }
+    const Document* root_viewport_document() const {
+        const Document* cur = this;
+        std::shared_ptr<Document> keep[64];
+        int depth = 0;
+        while (depth < 64) {
+            auto p = cur->m_parent_document.lock();
+            if (!p || p.get() == this) break;
+            bool seen = false;
+            for (int i = 0; i < depth; ++i) {
+                if (keep[i].get() == p.get()) { seen = true; break; }
+            }
+            if (seen) break;
+            keep[depth++] = p;
+            cur = p.get();
+        }
+        return cur;
+    }
+    float device_width() const { return root_viewport_document()->viewport_width(); }
+    float device_height() const { return root_viewport_document()->viewport_height(); }
+    void set_frame_box_missing(bool missing) { m_frame_box_missing = missing; }
+    bool frame_box_missing() const { return m_frame_box_missing; }
+    void register_frame_element(const std::shared_ptr<Element>& frame);
+    std::vector<std::shared_ptr<Element>> live_frame_elements();
+    void ensure_parent_layout() {
+        if (!m_parent_document.expired()) ensure_parent_layout_impl();
+    }
     void set_scroll_offset(float x, float y) {
         m_scroll_x = x;
         m_scroll_y = y;
@@ -290,10 +340,28 @@ public:
     void set_layout_updater(LayoutUpdater updater) {
         m_layout_updater = std::move(updater);
         m_layout_tree_version = 0;
+        m_layout_dom_version = 0;
     }
     bool has_layout_updater() const { return static_cast<bool>(m_layout_updater); }
+    bool in_layout_update() const { return m_in_layout_update; }
+    struct LayoutUpdateGuard {
+        Document* doc{nullptr};
+        bool prev{false};
+        explicit LayoutUpdateGuard(Document* d) : doc(d), prev(d ? d->m_in_layout_update : false) {
+            if (doc) doc->m_in_layout_update = true;
+        }
+        ~LayoutUpdateGuard() {
+            if (doc) doc->m_in_layout_update = prev;
+        }
+    };
     void mark_layout_clean();
-    void invalidate_layout() { m_layout_tree_version = 0; }
+    void invalidate_layout() {
+        m_layout_tree_version = 0;
+        m_layout_dom_version = 0;
+    }
+    void bump_dom_version() {
+        if (++m_dom_version == 0) ++m_dom_version;
+    }
     /// Runs `m_layout_updater` if attached and the DOM/style tree has mutated
     /// since the last layout pass. No-op on standalone unit-test documents
     /// without a layout updater.
@@ -370,6 +438,11 @@ private:
     QuirksMode m_quirks_mode{QuirksMode::NoQuirks};
     std::shared_ptr<DocumentTypeNode> m_doctype_node;
     std::string m_url{"about:blank"};
+    /// The parsed import map of the document's first
+    /// `<script type=importmap>`; `m_has_import_map` says one parsed
+    /// (an empty map still counts — it beats any map after it).
+    dom::ImportMap m_import_map;
+    bool m_has_import_map{false};
     std::string m_ready_state{"complete"};
     std::weak_ptr<Element> m_focused;
     std::weak_ptr<Element> m_modal_dialog;
@@ -398,11 +471,19 @@ private:
 
     float m_viewport_width{1024.0f};
     float m_viewport_height{768.0f};
+    float m_layout_device_width{-1.0f};
+    float m_layout_device_height{-1.0f};
     float m_scroll_x{0.0f};
     float m_scroll_y{0.0f};
     LayoutUpdater m_layout_updater;
     uint64_t m_layout_tree_version{0};
+    uint64_t m_dom_version{1};
+    uint64_t m_layout_dom_version{0};
     bool m_in_layout_update{false};
+    bool m_frame_box_missing{false};
+    std::weak_ptr<Document> m_parent_document;
+    std::vector<std::weak_ptr<Element>> m_frame_elements;
+    void ensure_parent_layout_impl();
 
     /// The stylesheets a script built and the document adopted, in order
     /// (`document.adoptedStyleSheets`). They live here rather than in the JS

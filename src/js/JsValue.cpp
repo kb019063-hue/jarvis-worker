@@ -1,4 +1,5 @@
 #include "litebird/js/JsValue.hpp"
+#include "litebird/js/BigInt.hpp"
 #include "litebird/js/Heap.hpp"
 #include "litebird/js/JsOps.hpp"
 #include "litebird/js/DomBindings.hpp"
@@ -19,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 
 namespace litebird {
 
@@ -771,6 +773,21 @@ JsValue JsValue::make_symbol(std::string key, std::string description) {
     return v;
 }
 
+JsValue JsValue::make_bigint(std::shared_ptr<const BigIntData> data) {
+    JsValue v;
+    v.type = JsType::BigInt;
+    v.mutable_extra().payload = std::move(data);
+    return v;
+}
+
+const BigIntData* JsValue::big_int_value() const {
+    if (!m_extra) return nullptr;
+    if (auto digits = std::get_if<std::shared_ptr<const BigIntData>>(&m_extra->payload)) {
+        return digits->get();
+    }
+    return nullptr;
+}
+
 const void* JsValue::identity() const {
     if (type == JsType::Function || type == JsType::NativeFunction) {
         // The payload is shared by every copy of a function value and is never
@@ -802,6 +819,12 @@ bool strict_equals(const JsValue& a, const JsValue& b) {
             return a.string_val == b.string_val;
         case JsType::Symbol:
             return a.string_val == b.string_val;   // the unique key is the identity
+        case JsType::BigInt: {
+            // Mathematical equality, never identity: 1000n === 10n ** 3n.
+            const BigIntData* lhs = a.big_int_value();
+            const BigIntData* rhs = b.big_int_value();
+            return lhs && rhs && bigint_equal(*lhs, *rhs);
+        }
         case JsType::Object:
             // Reference identity, never structural equality.
             return a.object_val == b.object_val;
@@ -824,6 +847,9 @@ bool JsValue::is_truthy() const {
             return number_val != 0.0 && !std::isnan(number_val);
         case JsType::String:
             return !string_val.empty();
+        case JsType::BigInt:
+            // Truthy exactly when non-zero, like any other number.
+            return big_int_value() && !big_int_value()->is_zero();
         case JsType::Object:
         case JsType::Function:
         case JsType::NativeFunction:
@@ -881,6 +907,27 @@ void JsObject::Holes::shift(size_t from, std::ptrdiff_t delta) {
     bits = std::move(moved);
 }
 
+void JsObject::account_array_hole_growth(size_t old_words) {
+    if (!array_holes) return;
+    const size_t old_estimate = std::bit_floor(old_words);
+    const size_t estimate = std::bit_floor(array_holes->bits.size());
+    if (estimate <= old_estimate) return;
+    const size_t added_words = estimate - old_estimate;
+    const size_t bytes = added_words > std::numeric_limits<size_t>::max() / sizeof(uint64_t)
+        ? std::numeric_limits<size_t>::max() : added_words * sizeof(uint64_t);
+    array_elements.account_aux_growth(bytes);
+}
+
+void JsObject::set_array_hole_bit(size_t index) {
+    if (!array_holes) {
+        array_holes = std::make_unique<Holes>();
+        array_elements.account_aux_growth(sizeof(Holes));
+    }
+    const size_t old_words = array_holes->bits.size();
+    array_holes->set(index);
+    account_array_hole_growth(old_words);
+}
+
 bool JsValue::is_array_hole(size_t index) const {
     if (!object_val || !object_val->is_array || !object_val->array_holes) return false;
     return object_val->array_holes->empty_slot(index);
@@ -891,16 +938,17 @@ bool JsValue::is_array_hole(size_t index) const {
 /// were inserted are elements, not holes.
 static void move_holes(JsObject* cell, size_t from, std::ptrdiff_t delta) {
     if (!cell || !cell->array_holes || delta == 0) return;
+    const size_t old_words = cell->array_holes->bits.size();
     cell->array_holes->shift(from, delta);
+    cell->account_array_hole_growth(old_words);
 }
 
 void JsValue::set_array_hole(size_t index) {
     JsObject* cell = object_val.get();
     if (!cell || !cell->is_array) return;
-    if (!cell->array_holes) cell->array_holes = std::make_unique<JsObject::Holes>();
     if (index >= cell->array_elements.size()) cell->array_elements.resize(index + 1, JsValue::make_undefined());
     cell->array_elements[index] = JsValue::make_undefined();
-    cell->array_holes->set(index);
+    cell->set_array_hole_bit(index);
 }
 
 void JsValue::clear_array_hole(size_t index) {
@@ -1024,6 +1072,10 @@ std::string JsValue::to_string() const {
         case JsType::Boolean: return bool_val ? "true" : "false";
         case JsType::Number: return js_number_to_string(number_val);
         case JsType::String: return string_val.str();
+        case JsType::BigInt: {
+            const BigIntData* digits = big_int_value();
+            return digits ? bigint_to_string(*digits) : "0";
+        }
         case JsType::Symbol: {
             return "Symbol(" + symbol_description_text() + ")";
         }
@@ -1081,6 +1133,11 @@ std::string JsValue::to_string() const {
 
 std::string JsValue::inspect() const {
     if (type == JsType::Number && number_val == 0.0 && std::signbit(number_val)) return "-0";
+    if (type == JsType::BigInt) {
+        // Node's console prints a BigInt with the literal's `n` suffix.
+        const BigIntData* digits = big_int_value();
+        if (digits) return bigint_to_string(*digits) + "n";
+    }
     if (type == JsType::Object && object_val && object_val->is_array) {
         if (t_to_string_depth > 64) return "[...]";
         struct Depth { Depth() { ++t_to_string_depth; } ~Depth() { --t_to_string_depth; } } depth;
@@ -1106,6 +1163,13 @@ double JsValue::to_number() const {
         case JsType::Number: return number_val;
         case JsType::String: {
             try { return std::stod(string_val.str()); } catch (...) { return 0.0; }
+        }
+        case JsType::BigInt: {
+            // The nearest double, the way Number() converts one — host code
+            // never wants this to be NaN, and script arithmetic has its own
+            // js_to_number that throws for a BigInt.
+            const BigIntData* digits = big_int_value();
+            return digits ? bigint_to_double(*digits) : 0.0;
         }
         default: return 0.0;
     }
@@ -1175,7 +1239,12 @@ bool js_set_with_receiver(JsObject* start, const std::string& name, const JsValu
                 setter->call_with_this(receiver, {value});
                 return true;
             }
-            if (!(it->flags & PropertyMap::Writable)) return false;
+            // A frozen object keeps its property map's `writable` bits as
+            // they were and answers `writable: false` from the bit on the
+            // object, so the walk asks that bit too: without it a frozen
+            // property on the prototype let the receiver grow an own one,
+            // where §10.1.9.1 step 2.b.i refuses the write (Phase 1268).
+            if (!(it->flags & PropertyMap::Writable) || obj->frozen) return false;
             break;
         }
         if (obj->exotic && obj->exotic->has(obj, name)) {
@@ -1330,6 +1399,7 @@ bool JsValue::has_property(const std::string& name) const {
         case JsType::Number: proto = intrinsics.number_proto; break;
         case JsType::Boolean: proto = intrinsics.boolean_proto; break;
         case JsType::Symbol: proto = intrinsics.symbol_proto; break;
+        case JsType::BigInt: proto = intrinsics.bigint_proto; break;
         default: proto = prototype_object(); break;
     }
     int guard = 0;
@@ -1629,11 +1699,10 @@ void JsValue::define_accessor(const std::string& name, const JsValue& getter, co
             if (index > elements.size() + (1u << 24)) {
                 js_throw_range_error("Array index too far past the end of the array");
             }
-            if (!cell->array_holes) cell->array_holes = std::make_unique<JsObject::Holes>();
             const size_t previous = elements.size();
             if (index >= previous) elements.resize(index + 1, JsValue::make_undefined());
             else elements[index] = JsValue::make_undefined();
-            for (size_t i = std::min(previous, index); i <= index; ++i) cell->array_holes->set(i);
+            for (size_t i = std::min(previous, index); i <= index; ++i) cell->set_array_hole_bit(i);
         }
     } else {
         map = loose_properties(true);
@@ -1813,10 +1882,13 @@ JsValue JsValue::get_property(const std::string& name) const {
         if (lookup_chain(JsIntrinsics::get().string_proto, name, *this, found)) return found;
         return JsValue::make_undefined();
     }
-    if (type == JsType::Number || type == JsType::Boolean || type == JsType::Symbol) {
+    if (type == JsType::Number || type == JsType::Boolean || type == JsType::Symbol ||
+        type == JsType::BigInt) {
         const auto& intrinsics = JsIntrinsics::get();
         JsObject* proto = type == JsType::Number ? intrinsics.number_proto
-                        : type == JsType::Boolean ? intrinsics.boolean_proto : intrinsics.symbol_proto;
+                        : type == JsType::Boolean ? intrinsics.boolean_proto
+                        : type == JsType::Symbol ? intrinsics.symbol_proto
+                                                 : intrinsics.bigint_proto;
         JsValue found;
         if (lookup_chain(proto, name, *this, found)) return found;
         return JsValue::make_undefined();
@@ -2161,6 +2233,7 @@ std::string set_refusal_object_name(const JsValue& value) {
             case JsType::Number: return "[object Number]";
             case JsType::Boolean: return "[object Boolean]";
             case JsType::Symbol: return "[object Symbol]";
+            case JsType::BigInt: return "[object BigInt]";
             default: return "[object Object]";
         }
     }
@@ -2305,6 +2378,7 @@ std::string set_refusal_type_name(const JsValue& value) {
         case JsType::String: return "string";
         case JsType::Boolean: return "boolean";
         case JsType::Symbol: return "symbol";
+        case JsType::BigInt: return "bigint";
         case JsType::Undefined: return "undefined";
         case JsType::Null: return "object";
         default: return value.is_function() ? "function" : "object";
@@ -2338,7 +2412,8 @@ SetRefusal refusal_of(const JsValue& receiver, const std::string& name) {
         // as `#<Object>` (a strict `undefined = 1`).
         out.named = JsValue();
         if (receiver.type == JsType::String || receiver.type == JsType::Number ||
-            receiver.type == JsType::Boolean || receiver.type == JsType::Symbol) {
+            receiver.type == JsType::Boolean || receiver.type == JsType::Symbol ||
+            receiver.type == JsType::BigInt) {
             // V8's kCreateOnPrimitive, and the two halves of it are different
             // sentences. A character or a `length` a primitive string already
             // has stays "Cannot assign to read only property '0' of string
@@ -2527,6 +2602,15 @@ std::string JsValue::set_failure_message(const JsValue& named, const std::string
 // Returns false when the write was refused — nothing was stored, and a
 // strict-mode assignment must throw a TypeError, as [[Set]]'s false requires.
 bool JsValue::set_property(const std::string& name, JsValue val) {
+    // What a colour attribute takes: Canvas 2D §4.12.5.1 gives `fillStyle` and
+    // `strokeStyle` a CSS colour, and the assignment is ignored when the string
+    // it is given is not one. `Color::parse` cannot fail — it answers black for
+    // anything — so validity is asked of the CSS parser, and the assignment
+    // returns before the colour, the paint or the object's own mirror changes.
+    const auto colour_parses = [](const std::string& text) {
+        CssColor parsed;
+        return CssColor::parse(text, parsed);
+    };
     if (canvas_context()) {
         if (name == "fillStyle") {
             // A style is exactly one of the three: a colour, a gradient or a
@@ -2541,10 +2625,12 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                 canvas_context()->fill_gradient = nullptr;
                 canvas_context()->fill_paint = val;
             } else {
+                const std::string text = val.to_string();
+                if (!colour_parses(text)) return true;
                 canvas_context()->fill_gradient = nullptr;
                 canvas_context()->fill_pattern = nullptr;
                 canvas_context()->fill_paint = JsValue();
-                canvas_context()->fill_style = Color::parse(val.to_string());
+                canvas_context()->fill_style = Color::parse(text);
             }
         } else if (name == "strokeStyle") {
             if (val.canvas_gradient_value()) {
@@ -2556,15 +2642,23 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                 canvas_context()->stroke_gradient = nullptr;
                 canvas_context()->stroke_paint = val;
             } else {
+                const std::string text = val.to_string();
+                if (!colour_parses(text)) return true;
                 canvas_context()->stroke_pattern = nullptr;
                 canvas_context()->stroke_gradient = nullptr;
                 canvas_context()->stroke_paint = JsValue();
-                canvas_context()->stroke_style = Color::parse(val.to_string());
+                canvas_context()->stroke_style = Color::parse(text);
             }
         } else if (name == "lineWidth") {
-            canvas_context()->line_width = static_cast<float>(val.to_number());
+            // §4.12.5.1.11: zero, negative, NaN and infinite widths are
+            // ignored, and the attribute keeps the width it had.
+            const double width = val.to_number();
+            if (!std::isfinite(width) || width <= 0) return true;
+            canvas_context()->line_width = static_cast<float>(width);
         } else if (name == "globalCompositeOperation") {
-            canvas_context()->global_composite_operation = val.to_string();
+            const std::string operation = val.to_string();
+            if (!CanvasRenderingContext2D::is_composite_operation_name(operation)) return true;
+            canvas_context()->set_global_composite_operation(operation);
         }
     }
 
@@ -2808,14 +2902,12 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                     // between.
                     const size_t previous = obj->array_elements.size();
                     if (index > previous + kMaxDenseGap) {
-                        if (!obj->array_holes) obj->array_holes = std::make_unique<JsObject::Holes>();
                         for (size_t i = previous; i < previous + kMaxDenseGap && i < index; ++i) {
-                            obj->array_holes->set(i);
+                            obj->set_array_hole_bit(i);
                         }
                     } else {
                         obj->array_elements.resize(index + 1, JsValue::make_undefined());
-                        if (!obj->array_holes) obj->array_holes = std::make_unique<JsObject::Holes>();
-                        for (size_t i = previous; i < index; ++i) obj->array_holes->set(i);
+                        for (size_t i = previous; i < index; ++i) obj->set_array_hole_bit(i);
                     }
                 }
                 if (index < obj->array_elements.size()) {
@@ -2888,7 +2980,11 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
         // A setter inherited from a prototype (a class `set x(v)`) runs instead
         // of creating an own property, and a non-writable data property refuses
         // the write (the prototypes.dat case: `o = Object.create(p)` where
-        // `p` has `ro` as `{value:1}` should not create `o.ro`).
+        // `p` has `ro` as `{value:1}` should not create `o.ro`). A frozen
+        // prototype is non-writable too, and keeps its `writable` bits as they
+        // were: `Object.freeze({ x: 1 })` leaves the map's bit set and answers
+        // `writable: false` from the object, so the walk asks both bits
+        // (Phase 1268).
         int guard = 0;
         for (JsObject* proto = obj->prototype; proto && guard < kMaxPrototypeChain; proto = proto->prototype, ++guard) {
             if (proto->exotic && proto->exotic->blocks_prototype(proto, name)) {
@@ -2900,12 +2996,30 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                 break;
             }
             auto pit = proto->properties.find(name);
-            if (pit == proto->properties.end()) continue;
+            if (pit == proto->properties.end()) {
+                // An array keeps its elements beside the property map, and the
+                // `length` of a frozen one may not be in the map either: the
+                // walk has to see both, or a frozen array on the prototype lets
+                // the receiver grow an own index or `length` (Phase 1268). A
+                // hole is no property, and a writable element or length lets
+                // the receiver shadow it, as a plain data property does.
+                if (proto->is_array) {
+                    std::size_t index = 0;
+                    const bool element =
+                        parse_array_index(name, index) && index < proto->array_elements.size() &&
+                        !(proto->array_holes && proto->array_holes->empty_slot(index));
+                    if (element || name == "length") {
+                        if (proto->frozen) return false;
+                        break;
+                    }
+                }
+                continue;
+            }
             if (pit->flags & PropertyMap::Accessor) {
                 if (pit->setter && pit->setter->is_function()) { pit->setter->call_with_this(*this, {val}); return true; }
                 return false;
             }
-            if (!(pit->flags & PropertyMap::Writable)) return false;
+            if (!(pit->flags & PropertyMap::Writable) || proto->frozen) return false;
             break;
         }
 
@@ -2949,7 +3063,7 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                 if (pit->setter && pit->setter->is_function()) { pit->setter->call_with_this(*this, {val}); return true; }
                 return false;
             }
-            if (!(pit->flags & PropertyMap::Writable)) return false;
+            if (!(pit->flags & PropertyMap::Writable) || proto->frozen) return false;
             break;
         }
     }
@@ -2999,14 +3113,12 @@ bool JsValue::create_data_property(const std::string& name, JsValue val) {
         const size_t previous = cell->array_elements.size();
         if (index >= previous) {
             if (index > previous + kMaxDenseGap) {
-                if (!cell->array_holes) cell->array_holes = std::make_unique<JsObject::Holes>();
-                for (size_t i = previous; i < previous + kMaxDenseGap && i < index; ++i) {
-                    cell->array_holes->set(i);
+                    for (size_t i = previous; i < previous + kMaxDenseGap && i < index; ++i) {
+                    cell->set_array_hole_bit(i);
                 }
             } else {
                 cell->array_elements.resize(index + 1, JsValue::make_undefined());
-                if (!cell->array_holes) cell->array_holes = std::make_unique<JsObject::Holes>();
-                for (size_t i = previous; i < index; ++i) cell->array_holes->set(i);
+                    for (size_t i = previous; i < index; ++i) cell->set_array_hole_bit(i);
             }
         }
 

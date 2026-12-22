@@ -6,6 +6,8 @@
 #include "litebird/dom/Element.hpp"
 #include "litebird/css/StyleSheet.hpp"
 #include "litebird/render/ImageFilter.hpp"
+#include "litebird/render/FontRenderer.hpp"
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -41,6 +43,15 @@ enum class Display : uint8_t {
     Grid,
     None,
     InlineBlock,
+    /// CSS Display 3 §2.1: `inline flex` -- an inline-level flex container.
+    /// It participates in its parent's line as an atomic inline-level box
+    /// (like `inline-block`), while its children lay out as a flex
+    /// formatting context.
+    InlineFlex,
+    /// CSS Display 3 §2.1: `inline grid` -- the inline-level grid
+    /// container, the same atomic participation with a grid formatting
+    /// context inside.
+    InlineGrid,
     Table,
     TableRow,
     TableCell,
@@ -53,7 +64,12 @@ enum class Display : uint8_t {
     /// element had been replaced by them. It is not `None` -- `None` throws the
     /// children away too -- and it is not `Block`, which is what the engine used
     /// to fall back to because the value was never parsed.
-    Contents
+    Contents,
+    /// CSS Display 3: `list-item` -- a block-level principal box that also
+    /// generates a marker box outside it (CSS Lists 3). Layout keeps the value
+    /// distinct from `Block` so the marker is made where layout builds the box,
+    /// and the principal box itself lays out as a block.
+    ListItem
 };
 
 /// CSS `overflow` values (only "does this establish a BFC" matters to layout).
@@ -544,8 +560,26 @@ struct BackgroundImageLayer {
 /// `==` and the hash both answer for it.
 inline constexpr float kNoPercent = -std::numeric_limits<float>::infinity();
 
+/// The `list-style-type` keywords layout draws (CSS Lists 3 §3): the four the
+/// row names plus `none`, which draws no marker at all. Any other keyword
+/// leaves the field `Other` -- a marker whose glyph is the keyword's own text
+/// (the alphabets, the CJK styles) is not part of this change.
+enum class ListStyleType : uint8_t {
+    Disc,
+    Circle,
+    Square,
+    Decimal,
+    None,
+    Other
+};
+
 struct ComputedStyle {
     Display display{Display::Inline};
+    /// `inline-flex` and `inline-grid`: set together with `Display::InlineFlex`
+    /// and `Display::InlineGrid` (Phase 1181) — their outside is inline, so
+    /// they are atomic inline boxes in a line (CSS Display 3 §2), and
+    /// `is_inline_block()` answers true for them.
+    bool inline_outside{false};
     /// CSS Generated Content 3 `content`. Only a string value is represented:
     /// empty means `normal`/`none` (no box is generated), which is what the
     /// property computes to when the page says nothing. Phase 215 makes
@@ -636,7 +670,21 @@ struct ComputedStyle {
     EdgeSizes border_width{0.0f};
     /// `border-style`, one per edge, parallel to `border_width`.
     EdgeStyles border_style{};
-    Color border_color{Color::black()};
+    /// `border-color`, one per edge, parallel to `border_width` and
+    /// `border_style` (Phase 1262): `border-left-color` and `border-top-color`
+    /// are different declarations and Chromium keeps their values apart, where
+    /// one colour field let the last one written paint all four edges.
+    EdgeColors border_color{Color::black()};
+    /// Which edges' `border-color` is still the keyword `currentcolor` — one
+    /// bit per edge (top, right, bottom, left), which is also the initial
+    /// value (CSS Backgrounds 3 §2.1): an edge no declaration coloured is
+    /// `currentcolor`, and it resolves against the cascade's *final* `color`,
+    /// after every declaration has been read, in any order. A declaration
+    /// that colours the edge clears its bit; `currentcolor`, `initial` and
+    /// `unset` set it back; the final pass of `resolve_style` paints the
+    /// keyword against the final `color` and zeroes the whole mask, so a
+    /// style the cascade has finished carries no keyword (finding 1302).
+    uint8_t border_color_currentcolor{0x0F};
     /// `outline`, which a box draws around its border box without taking any
     /// room (`outline-offset` moves it out; a negative one pulls it in). It is
     /// not part of the box model, so it is not an `EdgeSizes`: it is one ring
@@ -729,6 +777,10 @@ struct ComputedStyle {
     std::string writing_mode{"horizontal-tb"};
     UnicodeBidi unicode_bidi{UnicodeBidi::Normal};
     WhiteSpace white_space{WhiteSpace::Normal};
+    // Break opportunities used by intrinsic sizing. The line breaker does
+    // not yet implement these properties (see finding 1164).
+    bool word_break_all{false};
+    bool overflow_wrap_anywhere{false};
     VerticalAlign vertical_align{VerticalAlign::Baseline};
     Visibility visibility{Visibility::Visible};
 
@@ -784,7 +836,14 @@ struct ComputedStyle {
     float effective_line_height() const {
         if (line_height_number >= 0.0f) return line_height_number * font_size;
         if (line_height >= 0.0f) return line_height;
-        return font_size * 1.25f;
+        // `normal` (nothing stated, or the keyword itself) is the face's own
+        // metrics — ascent, descent and line gap, each rounded to a whole
+        // pixel — not a flat 1.25em of the font size: Chromium draws a 16px
+        // DejaVu line 19 high and a 100px one 117, where 1.25em says 20 and
+        // 125 (Phase 1198; the row of `docs/tasks/1070-an-open-dialog-…`).
+        return FontRenderer::instance().normal_line_height(font_size, font_weight,
+                                                           font_family,
+                                                           font_style != FontStyle::Normal);
     }
 
     /// The percentage-free part of a `calc()` length that also carries a
@@ -811,10 +870,59 @@ struct ComputedStyle {
         EdgeSizes padding{};
         EdgeSizes inset{};
 
+        // A `min()`, `max()` or `clamp()` that compares a percentage against a
+        // length: the comparison is a magnitude comparison, and a percentage
+        // is not a magnitude until it has the containing block to be a share
+        // of (CSS Values 4 §10.1). The cascade has no such block, so the
+        // expression is kept whole here -- its canonical text -- and
+        // `LayoutBox::resolve_percentages` answers it where the block is
+        // named. One record for the whole style, empty (and usually null) for
+        // a style with no such value, so the common style carries only the
+        // pointer and the `calc()` length parts above stay the whole cost of
+        // the ordinary case.
+        struct Deferred {
+            enum Slot : std::size_t {
+                kWidth, kHeight, kMinWidth, kMaxWidth, kMinHeight, kMaxHeight,
+                kMarginTop, kMarginRight, kMarginBottom, kMarginLeft,
+                kPaddingTop, kPaddingRight, kPaddingBottom, kPaddingLeft,
+                kInsetTop, kInsetRight, kInsetBottom, kInsetLeft,
+                kTextIndent, kCount
+            };
+            std::array<std::string, kCount> expr{};
+
+            bool empty() const {
+                for (const auto& text : expr) {
+                    if (!text.empty()) return false;
+                }
+                return true;
+            }
+            bool operator==(const Deferred& other) const = default;
+        };
+        std::shared_ptr<const Deferred> deferred;
+
+        // Copy-on-write: a style is built by one declaration at a time, and
+        // the record is shared between the styles that inherit it.
+        void set_deferred(Deferred::Slot slot, std::string text) {
+            auto record = std::make_shared<Deferred>();
+            if (deferred) *record = *deferred;
+            record->expr[slot] = std::move(text);
+            deferred = record;
+        }
+
         // Part of the style's identity: two boxes whose `calc()` length parts
         // differ must not share one cached style, and the pool compares with
         // this (the hash below is a key, not a proof).
-        bool operator==(const CalcParts& other) const = default;
+        bool operator==(const CalcParts& other) const {
+            if (width != other.width || height != other.height || min_width != other.min_width ||
+                max_width != other.max_width || min_height != other.min_height ||
+                max_height != other.max_height || margin != other.margin || padding != other.padding ||
+                inset != other.inset) {
+                return false;
+            }
+            if (deferred.get() == other.deferred.get()) return true;
+            if (!deferred || !other.deferred) return false;
+            return *deferred == *other.deferred;
+        }
     };
     CalcParts calc_parts{};
 
@@ -825,7 +933,8 @@ struct ComputedStyle {
                margin_percent.top != kNoPercent || margin_percent.right != kNoPercent ||
                margin_percent.bottom != kNoPercent || margin_percent.left != kNoPercent ||
                padding_percent.top != kNoPercent || padding_percent.right != kNoPercent ||
-               padding_percent.bottom != kNoPercent || padding_percent.left != kNoPercent;
+               padding_percent.bottom != kNoPercent || padding_percent.left != kNoPercent ||
+               (calc_parts.deferred && !calc_parts.deferred->empty());
     }
 
     // Floats and clearance (CSS 2.1, sections 9.5 and 9.5.2)
@@ -995,7 +1104,11 @@ struct ComputedStyle {
     bool contains_size() const { return (containment & static_cast<uint8_t>(Containment::Size)) != 0; }
 
     bool is_block() const { return display == Display::Block; }
-    bool is_inline_block() const { return display == Display::InlineBlock; }
+    bool is_inline_block() const {
+        return display == Display::InlineBlock ||
+               (inline_outside && (display == Display::Flex || display == Display::Grid ||
+                                   display == Display::InlineFlex || display == Display::InlineGrid));
+    }
     bool is_table() const { return display == Display::Table; }
     bool is_table_row() const { return display == Display::TableRow; }
     bool is_table_cell() const { return display == Display::TableCell; }
@@ -1009,19 +1122,38 @@ struct ComputedStyle {
     }
     /// True for boxes that participate as block-level boxes in normal flow.
     bool is_block_level() const {
-        return display == Display::Block || display == Display::Flex ||
+        if (inline_outside && (display == Display::Flex || display == Display::Grid ||
+                               display == Display::InlineFlex || display == Display::InlineGrid)) return false;
+        return display == Display::Block || display == Display::ListItem ||
+               display == Display::Flex ||
                display == Display::Grid || display == Display::Table ||
                display == Display::TableRow || display == Display::TableCell ||
                display == Display::TableRowGroup;
     }
     bool is_floated() const { return float_type != FloatType::None; }
     bool is_inline() const { return display == Display::Inline; }
-    bool is_flex() const { return display == Display::Flex; }
-    bool is_grid() const { return display == Display::Grid; }
+    /// Any flex container, `inline flex` included: what lays out as a flex
+    /// formatting context (the box type follows this in `build_boxes`).
+    bool is_flex() const { return display == Display::Flex || display == Display::InlineFlex; }
+    bool is_grid() const { return display == Display::Grid || display == Display::InlineGrid; }
+    bool is_inline_flex() const { return display == Display::InlineFlex; }
+    bool is_inline_grid() const { return display == Display::InlineGrid; }
+    /// An atomic inline-level box: `inline-block`, `inline flex` or `inline
+    /// grid` (CSS Display 3 §2.1). Whether a box takes part in its parent's
+    /// line as one unbreakable piece asks this, not the box type -- the same
+    /// reason as `is_block_level_box` in `LayoutTree.cpp`.
+    bool is_atomic_inline() const {
+        return display == Display::InlineBlock || display == Display::InlineFlex ||
+               display == Display::InlineGrid;
+    }
     bool is_none() const { return display == Display::None; }
     /// `display: contents` -- no box of its own, children spliced into the
     /// parent. See `Display::Contents`.
     bool is_contents() const { return display == Display::Contents; }
+    /// `list-item` -- a block-level principal box with a marker box outside it
+    /// (CSS Lists 3). The principal box lays out as a block; `is_block_level`
+    /// says so for every question that is only about the level.
+    bool is_list_item() const { return display == Display::ListItem; }
 
     bool is_positioned() const { return position != Position::Static; }
     bool is_out_of_flow() const { return position == Position::Absolute || position == Position::Fixed; }
@@ -1033,6 +1165,9 @@ struct ComputedStyle {
     // property that every such box silently took from another (font_style,
     // when Phase 78 met Phase 71). hash() is still by hand, and a member
     // missing there costs a longer bucket and nothing else.
+    /// The `list-style-type` the marker box of a `list-item` draws (CSS Lists
+    /// 3 §3). It inherits, and its initial value is `disc`.
+    ListStyleType list_style_type = ListStyleType::Disc;
     bool operator==(const ComputedStyle& other) const = default;
     std::size_t hash() const;
 };
@@ -1103,6 +1238,9 @@ public:
     void set_viewport(float w, float h) { m_viewport_width = w; m_viewport_height = h; }
     float viewport_width() const { return m_viewport_width; }
     float viewport_height() const { return m_viewport_height; }
+    void set_device_viewport(float w, float h) { m_device_width = w; m_device_height = h; }
+    float device_width() const { return m_device_width >= 0.0f ? m_device_width : m_viewport_width; }
+    float device_height() const { return m_device_height >= 0.0f ? m_device_height : m_viewport_height; }
 
     /// `flat_parent`, when given, is the computed style of the element's parent
     /// in the flat tree where that parent makes no box of its own (a
@@ -1110,6 +1248,13 @@ public:
     /// `inherit` reads it. Null means the parent is `parent_style`.
     ComputedStyle resolve_style(const std::shared_ptr<Element>& element, const ComputedStyle* parent_style = nullptr,
                                 const ComputedStyle* flat_parent = nullptr) const;
+
+    /// A length as a declaration writes one, in pixels: `50%` answers its
+    /// share (`50`), which is what the HTML `width` and `height` attributes of
+    /// a replaced element need when they carry one — `width="50%"` is half the
+    /// containing block and not fifty pixels. Public because layout reads the
+    /// attribute, which no declaration wrote.
+    float length_value(std::string_view val, float default_val = 0.0f) const { return parse_length(val, default_val); }
 
     /// The style of `element`'s `::before` (`which` 1) or `::after` (`which` 2)
     /// box, computed against the element's own style: what the standard calls
@@ -1159,9 +1304,16 @@ public:
     /// Counter-aware evaluation: `counter()` and `counters()` are resolved
     /// against `counters` (each counter is a stack of ints for nesting).
     /// When `counters` is null, counter items are skipped (Phase 364 compat).
+    /// `plain`, when given, is set to false when the list holds anything but
+    /// the text components -- strings, `attr()`, `counter()`, `counters()` and
+    /// the quote keywords: an unknown ident or function, a `url()`, a `var()`
+    /// that was not substituted, or a stray character. The text is still
+    /// evaluated as before; a reader that cannot stand behind a list it does
+    /// not understand asks for this (Phase 1249).
     std::string evaluate_content(const std::string& raw, const Element* element,
                                  const std::unordered_map<std::string, std::string>& vars,
-                                 const std::unordered_map<std::string, std::vector<int>>* counters) const;
+                                 const std::unordered_map<std::string, std::vector<int>>* counters,
+                                 bool* plain = nullptr) const;
     /// Parse `counter-*` properties into `ComputedStyle` (Phase 379).
     static std::vector<CounterOp> parse_counter_ops(const std::string& raw, int default_value);
 
@@ -1226,11 +1378,21 @@ private:
     /// `name`, whatever its `container-type`: what a `@container` with a name
     /// and no condition asks for.
     bool has_named_container_ancestor(const std::shared_ptr<Element>& element, const std::string& name) const;
-    ContainerType fast_container_type(const Element& el) const;
+    /// The type of a query container, read fast: its own declarations first,
+    /// then the author sheets, each rule asked of the element by its
+    /// selectors (an id in one is the quick answer the #820 nest needs; the
+    /// matcher covers a class, a type and every other way of naming it).
+    ContainerType fast_container_type(const std::shared_ptr<Element>& el) const;
     /// The `container-name` of `element`, read as `fast_container_type` reads
     /// its type: its own declarations first, then the author sheets.
-    std::vector<std::string> fast_container_names(const Element& el) const;
-    float fast_width_px(const Element& el) const;
+    std::vector<std::string> fast_container_names(const std::shared_ptr<Element>& el) const;
+    /// The inline size of `el` as its `width` declares it: a length as
+    /// written, a percentage of its containing block's own width, and
+    /// `auto` — the containing block's width (its decoration is not
+    /// subtracted: the row's cases have none) — each resolved up the tree,
+    /// the initial containing block being the viewport. -1 when the chain
+    /// holds a width this does not read (finding 1275).
+    float fast_width_px(const std::shared_ptr<Element>& el) const;
     bool get_inline_property(const Element& el, const std::string& prop, std::string& out) const;
 
     // The legacy UA sheet declares an opaque white body, although the initial
@@ -1251,6 +1413,8 @@ private:
     std::size_t m_next_author_selector_order{0};
     float m_viewport_width{800.0f};
     float m_viewport_height{600.0f};
+    float m_device_width{-1.0f};
+    float m_device_height{-1.0f};
     // Font size used to resolve em/ex/ch units for the element being resolved.
     mutable float m_em_base{16.0f};
     // The style `inherit` takes a value from while the element is cascaded:

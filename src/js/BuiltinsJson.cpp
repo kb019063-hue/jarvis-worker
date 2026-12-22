@@ -494,7 +494,7 @@ void quote_into(std::string& out, std::string_view s) {
 /// steps 4-5 make on `[[NumberData]]`, `[[StringData]]` and `[[BooleanData]]`,
 /// and the replacer list's step 4 makes on `[[NumberData]]` and
 /// `[[StringData]]` alone.
-enum class WrapperKind { None, Number, String, Boolean, Symbol };
+enum class WrapperKind { None, Number, String, Boolean, Symbol, BigInt };
 
 WrapperKind wrapper_kind(const JsValue& value) {
     if (value.type != JsType::Object || !value.object_val) return WrapperKind::None;
@@ -503,6 +503,7 @@ WrapperKind wrapper_kind(const JsValue& value) {
         case ObjectClass::String: return WrapperKind::String;
         case ObjectClass::Boolean: return WrapperKind::Boolean;
         case ObjectClass::Symbol: return WrapperKind::Symbol;
+        case ObjectClass::BigInt: return WrapperKind::BigInt;
         default: return WrapperKind::None;
     }
 }
@@ -565,7 +566,10 @@ public:
 
     bool write_value(const JsValue& holder, const std::string& key, JsValue value, std::string& out) {
         if (stack_is_exhausted()) js_throw_range_error("Value is nested too deeply to serialise");
-        if (value.is_object_like()) {
+        // `toJSON` is asked of an object — and of a BigInt primitive too:
+        // V8 runs `BigInt.prototype.toJSON` before it refuses to serialise
+        // one, so a prototype that answers replaces the refusal entirely.
+        if (value.is_object_like() || value.type == JsType::BigInt) {
             JsValue to_json = value.get_property("toJSON");
             if (to_json.is_function()) value = to_json.call_with_this(value, {JsValue::make_string(key)});
         }
@@ -591,6 +595,7 @@ public:
             case WrapperKind::Number: value = JsValue::make_number(js_to_number(value)); break;
             case WrapperKind::String: value = JsValue::make_string(js_to_string(value)); break;
             case WrapperKind::Boolean:
+            case WrapperKind::BigInt:
                 if (const JsValue* inner = js_wrapped_primitive(value)) value = *inner;
                 break;
             case WrapperKind::Symbol:
@@ -605,6 +610,11 @@ public:
             case JsType::Number:
                 out += std::isfinite(value.number_val) ? js_number_to_string(value.number_val) : "null";
                 return true;
+            case JsType::BigInt:
+                // §25.5.2 has no serialisation for one, wrapper or not:
+                // `JSON.stringify(1n)` and `JSON.stringify(Object(1n))` both
+                // refuse in V8, in these words.
+                js_throw_type_error("Do not know how to serialize a BigInt");
             case JsType::Undefined:
             case JsType::Symbol:
             case JsType::Function:

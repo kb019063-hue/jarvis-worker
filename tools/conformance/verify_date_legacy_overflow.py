@@ -30,10 +30,11 @@ def cases():
         zeros = '0' * length
         add(f'Mar 5 2024 10:{zeros}:00 GMT', BASE)
         add(f'Mar 5 2024 10:00:{zeros} GMT', BASE)
-        add(f'Mar 5 2024 10:00:00 GMT+{zeros}', BASE)
-    # Largest signed-int offset is safe to accumulate and still time-clip safe.
-    add('Mar 5 2024 10:00:00 GMT+2147483647', BASE - (21474836 * 60 + 47) * 60000)
-    add('Mar 5 2024 10:00:00 GMT-2147483647', BASE + (21474836 * 60 + 47) * 60000)
+        # The browser accepts at most four digits without a colon, even zeroes.
+        add(f'Mar 5 2024 10:00:00 GMT+{zeros}', BASE if length <= 4 else None)
+    # The old signed-int boundary controls are outside the browser's grammar.
+    add('Mar 5 2024 10:00:00 GMT+2147483647', None)
+    add('Mar 5 2024 10:00:00 GMT-2147483647', None)
     return result
 
 

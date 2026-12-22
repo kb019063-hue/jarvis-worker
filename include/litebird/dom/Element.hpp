@@ -34,6 +34,13 @@ enum class CustomElementState : uint8_t {
     FailedUpgrade
 };
 
+/// Asynchronous image request state for an HTML `<img>` element (HTML §4.8.4.3).
+enum class ImageLoadState : uint8_t {
+    Unset = 0,
+    Loading = 1,
+    Complete = 2,
+};
+
 /// Namespace of an element, per the WHATWG DOM standard.
 enum class ElementNamespace {
     HTML,
@@ -142,6 +149,44 @@ public:
         rare().used_insets = {left, top, right, bottom};
         rare().has_used_insets = true;
     }
+    // The margins the layout resolved: `auto` margins solved to the lengths it
+    // split the free space into (row 825, Phase 1291), for CSSOM's resolved
+    // value.
+    bool used_margins(std::array<float, 4>& out) const {
+        if (!m_rare || !m_rare->has_used_margins) return false;
+        out = m_rare->used_margins;
+        return true;
+    }
+    void set_used_margins(float left, float top, float right, float bottom) {
+        rare().used_margins = {left, top, right, bottom};
+        rare().has_used_margins = true;
+    }
+    /// The text of this element's `::before` (`which` 0) or `::after`
+    /// (`which` 1) box as the layout evaluated it. `false` when the layout
+    /// made no box with text in it, or has not run since the element changed.
+    bool generated_text(int which, std::string& out, bool& plain) const {
+        if (!m_rare || which < 0 || which > 1 || !m_rare->has_generated_text[static_cast<std::size_t>(which)]) return false;
+        const auto index = static_cast<std::size_t>(which);
+        out = m_rare->generated_text[index];
+        plain = m_rare->generated_text_plain[index];
+        return true;
+    }
+    void set_generated_text(int which, std::string text, bool plain) {
+        if (which < 0 || which > 1) return;
+        const auto index = static_cast<std::size_t>(which);
+        Rare& r = rare();
+        r.generated_text[index] = std::move(text);
+        r.has_generated_text[index] = true;
+        r.generated_text_plain[index] = plain;
+    }
+    /// Forgets both generated boxes' text, as the start of a layout pass does
+    /// for every element it visits.
+    void clear_generated_text() {
+        if (!m_rare) return;
+        m_rare->has_generated_text = {};
+        m_rare->generated_text_plain = {};
+        m_rare->generated_text = {};
+    }
     void clear_layout_box() {
         m_bounding_box = Rect();
         m_has_layout_box = false;
@@ -153,7 +198,9 @@ public:
             m_rare->layout_border = EdgeSizes();
             m_rare->layout_padding = EdgeSizes();
             m_rare->has_used_insets = false;
+            m_rare->has_used_margins = false;
         }
+        clear_generated_text();
     }
     void set_layout_box(const Rect& border_box, const EdgeSizes& border = EdgeSizes(),
                         const EdgeSizes& padding = EdgeSizes()) {
@@ -441,6 +488,20 @@ public:
     bool image_source_cross_origin() const { return m_image_source_cross_origin; }
     void set_image_source_cross_origin(bool cross) const { m_image_source_cross_origin = cross; }
 
+    /// Whether layout wrote the picture's own width and height into this
+    /// `<img>`'s style because the page declared neither (CSS 2.1 §10.3.2).
+    /// `img.width` and `img.height` answer the intrinsic size in that case and
+    /// the used content box otherwise (HTML §4.8.17's "density-corrected
+    /// intrinsic width and height"); without this flag the two are the same
+    /// style and cannot be told apart.
+    bool image_intrinsic_size_written() const { return m_image_intrinsic_size_written; }
+    void set_image_intrinsic_size_written(bool written) const { m_image_intrinsic_size_written = written; }
+
+    ImageLoadState image_load_state() const { return m_image_load_state; }
+    void set_image_load_state(ImageLoadState state) { m_image_load_state = state; }
+    uint64_t image_load_generation() const { return m_rare ? m_rare->image_load_generation : 0; }
+    uint64_t bump_image_load_generation() { return ++rare().image_load_generation; }
+
     /// The element's animation, when its image source decoded as one (today
     /// only an animated GIF). Kept in Rare — almost no `<img>` animates — and
     /// read by the layout box's paint through the element, so LayoutBox pays
@@ -469,10 +530,7 @@ public:
     std::shared_ptr<Document> content_document() const {
         return m_rare ? m_rare->content_document.lock() : nullptr;
     }
-    void set_content_document(const std::shared_ptr<Document>& doc) {
-        if (!doc && !m_rare) return;
-        rare().content_document = doc;
-    }
+    void set_content_document(const std::shared_ptr<Document>& doc);
 
 protected:
     void dump_open(std::ostream& os, const std::string& indent, bool has_content) const override;
@@ -502,12 +560,15 @@ public:
     /// CORS-same-origin; read by `drawImage` to decide whether drawing it
     /// taints the destination canvas.
     mutable bool m_image_source_cross_origin{false};
+    mutable bool m_image_intrinsic_size_written{false};
+    ImageLoadState m_image_load_state{ImageLoadState::Unset};
     std::shared_ptr<ShadowRoot> m_shadow_root;
     CustomElementState m_custom_state{CustomElementState::Uncustomized};
     /// What almost no element has, kept out of the element itself: a page of
     /// 800,000 elements should not pay for three empty strings each.
     struct Rare {
         uint64_t sheet_connection_epoch{0};
+        uint64_t image_load_generation{0};
         bool suppress_sheet_children{false};
         std::string is_value;
         std::string prefix;
@@ -532,6 +593,21 @@ public:
         /// four are kept rather than only the two that were written.
         std::array<float, 4> used_insets{};
         bool has_used_insets{false};
+        std::array<float, 4> used_margins{};
+        bool has_used_margins{false};
+        /// The text the layout put in this element's `::before` (0) and
+        /// `::after` (1) boxes, as it evaluated the `content` list: counters
+        /// against the counter state of the place the box stands in, the quote
+        /// keywords, and `var()` substituted. A generated box has no node of
+        /// its own, so nothing else keeps what it holds; CSSOM's resolved
+        /// `width` and `height` for the pseudo-element are read back from here
+        /// (Phase 1249). `plain` is false when the list held anything this
+        /// engine's evaluator does not read as text -- an unknown ident or
+        /// function, a `url()`, a `var()` that was not substituted -- so a
+        /// reader knows when the text is not one it can stand behind.
+        std::array<std::string, 2> generated_text;
+        std::array<bool, 2> has_generated_text{};
+        std::array<bool, 2> generated_text_plain{};
     };
     /// Mutable so a const method can arm what an element rarely has (the
     /// pointee is not const even through the const element).

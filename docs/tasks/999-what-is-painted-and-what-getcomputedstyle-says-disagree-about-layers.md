@@ -27,6 +27,15 @@ Eleven of 32 cascades asked; the other 21 (specificity, order, `!important`,
 rule, a layered `!important` against an inline one) are painted and
 computed as Chromium has them.
 
+**Re-measured on `9cdd652`**, twenty-five days after the table above, with
+`build/litebird --run-script` for the computed colour and `--dump-paint` for the
+painted one: nine of these eleven rows are still wrong, and not the same nine.
+Computed is wrong on rows 1, 2, 3, 4, 5, 6, 7, 10 and 11; painted is wrong on
+rows 8, 9 and 11. Row 10 (`@layer a{@layer c{…} .p{…}}`) now paints as
+Chromium does, and rows 8 and 9 now compute as Chromium does — but no row whose
+answer the layers decide has moved: every one of them is still right on one
+side and wrong on the other, or wrong on both.
+
 So the two do not run one cascade. What is painted knows the layers and
 their order, and does not know `revert-layer` in a sheet with no layer nor
 `revert` with `!important`. What is computed knows those two, and in these
@@ -41,8 +50,17 @@ build/litebird --run-script /tmp/l.js /tmp/l.html    # rgb(10, 4, 0); Chromium: 
 build/litebird --dump-paint /tmp/l.html | grep q1x    # Color: #0a0200, as Chromium paints it
 ```
 
-**Still open:** one cascade for what is painted and what is computed: the
-layers and their order in `getComputedStyle`; `revert-layer` where there is
-no layer, and `revert` with `!important`, in what is painted; a layer
-inside a layer against its parent layer's own rule, in both; and the value
-of an animation that is paused, in both.
+**Phase 1218** ([phase](../phases/1218-getcomputedstyle-ranks-a-rule-by-its-layer.md),
+[finding](../findings/1218-the-computed-cascade-did-not-know-the-layers.md))
+gives `getComputedStyle` the layers and their order: the document's layers are
+ranked in the order they first appear, a layered declaration below an unlayered
+one of the same origin (above it for `!important`), an earlier layer below a
+later one, and a layer's own declarations above the layers nested in it — and
+it answers `revert` and `revert-layer` where the painting cascade settles
+`color`, so that rows 8 and 9 roll back out of the author origin there too.
+Ten of the eleven rows above are Chromium's answer in both cascades now: rows 1,
+2, 3, 4, 5, 6, 7, 8, 9 and 10. One remains.
+
+**Still open:** the value of an animation that is paused, in both (row 11): an
+animation paused at its start has applied its keyframe's value, and neither
+cascade consults the animation's effect stack at all.

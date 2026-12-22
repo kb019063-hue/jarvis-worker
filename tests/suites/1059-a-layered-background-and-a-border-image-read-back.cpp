@@ -138,6 +138,10 @@ TEST(a_layered_background_and_a_border_image_read_back) {
                "none");
         assert(page.js.eval("document.getElementById('border-reset-image').style.cssText").to_string() ==
                "border: 2px solid red;");
+        page.js.eval("document.getElementById('b').style.removeProperty('border-image-source')");
+        assert(declared("b", "border-image").empty());
+        assert(page.js.eval("document.getElementById('b').style.cssText").to_string().find("border-image:") ==
+               std::string::npos);
         assert(declared("border-image-important", "border-image").empty());
         // `all` erases the earlier border-image block in both an inline style
         // and a rule. A `border` shorthand reset does not invent a

@@ -1297,6 +1297,7 @@ bool parse_font_feature_ligatures(std::string_view val, uint8_t& out_enable, uin
 
 std::size_t ComputedStyle::hash() const {
     std::size_t h = static_cast<std::size_t>(display);
+    h = h * 7u + static_cast<std::size_t>(list_style_type);
     hash_color(h, color);
     hash_color(h, background_color);
     hash_combine(h, dark_color_scheme ? 1u : 0u);
@@ -1327,12 +1328,24 @@ std::size_t ComputedStyle::hash() const {
     hash_edges(h, calc_parts.margin);
     hash_edges(h, calc_parts.padding);
     hash_edges(h, calc_parts.inset);
+    // A `min()`/`max()`/`clamp()` kept whole for layout: the same reason as
+    // the length parts above -- two styles that differ only in one must not
+    // land in the same bucket.
+    if (calc_parts.deferred) {
+        hash_combine(h, 1u);
+        for (const auto& text : calc_parts.deferred->expr) {
+            hash_combine(h, std::hash<std::string>{}(text));
+        }
+    }
     hash_edges(h, border_width);
     hash_combine(h, static_cast<std::size_t>(border_style.top));
     hash_combine(h, static_cast<std::size_t>(border_style.right));
     hash_combine(h, static_cast<std::size_t>(border_style.bottom));
     hash_combine(h, static_cast<std::size_t>(border_style.left));
-    hash_color(h, border_color);
+    hash_color(h, border_color.top);
+    hash_color(h, border_color.right);
+    hash_color(h, border_color.bottom);
+    hash_color(h, border_color.left);
     hash_combine(h, hash_float(border_radius));
     hash_combine(h, hash_float(border_radius_percent));
     // The outline is part of the key: two boxes that differ only in it paint
@@ -1384,7 +1397,9 @@ std::size_t ComputedStyle::hash() const {
     hash_combine(h, (static_cast<std::size_t>(text_underline_position) << 4) |
                     static_cast<std::size_t>(text_underline_offset_kind));
     hash_combine(h, hash_float(text_underline_offset));
-    hash_combine(h, (static_cast<std::size_t>(white_space) << 8) |
+    hash_combine(h, (static_cast<std::size_t>(white_space) << 10) |
+                    (static_cast<std::size_t>(word_break_all) << 9) |
+                    (static_cast<std::size_t>(overflow_wrap_anywhere) << 8) |
                     (static_cast<std::size_t>(vertical_align) << 4) |
                     static_cast<std::size_t>(visibility));
     if (has_background_image) {
@@ -1456,7 +1471,7 @@ std::size_t ComputedStyle::hash() const {
         hash_combine(h, (margin_top_auto ? 1u : 0u) | (margin_bottom_auto ? 2u : 0u) |
                         (margin_left_auto ? 4u : 0u) | (margin_right_auto ? 8u : 0u));
     }
-    if (display == Display::Flex || display == Display::Grid ||
+    if (is_flex() || is_grid() ||
         flex_grow != 0.0f || flex_shrink != 1.0f ||
         flex_basis >= 0.0f || gap != 0.0f ||
         align_self != AlignSelf::Auto ||
@@ -1668,6 +1683,16 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
 
     ComputedStyle s;
     s.display = display;
+    // This style has no cascade: its border colour is not a `currentcolor`
+    // waiting for one, so the mask is zeroed — and the ring it carries is
+    // the parent's resolved one. `border-color` does not inherit, but this
+    // style's border width stays 0 (nothing here paints a border), and the
+    // pool interns by value: a text style that kept the initial black while
+    // the box it sits in resolved its `currentcolor` would split from that
+    // box in every intern (finding 1302, the `shared_computed_style`
+    // suite's count).
+    s.border_color_currentcolor = 0;
+    s.border_color = key->border_color;
     s.color = key->color;
     s.font_size = key->font_size;
     s.font_weight = key->font_weight;
@@ -1704,6 +1729,8 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
     s.writing_mode = key->writing_mode;
     s.unicode_bidi = key->unicode_bidi;
     s.white_space = key->white_space;
+    s.word_break_all = key->word_break_all;
+    s.overflow_wrap_anywhere = key->overflow_wrap_anywhere;
     s.visibility = key->visibility;
     s.border_collapse = key->border_collapse;
     s.border_spacing_x = key->border_spacing_x;
@@ -1738,10 +1765,16 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
         td, th { display: table-cell; }
         th { font-weight: 700; text-align: center; }
 
-        html, body, div, p, h1, h2, h3, h4, h5, h6, ul, ol, li,
-        section, article, header, footer, nav, main, pre, blockquote, details, summary {
+        html, body, div, p, h1, h2, h3, h4, h5, h6, ul, ol,
+        section, article, header, footer, nav, main, pre, blockquote, details, summary,
+        form, aside, figure, figcaption, fieldset, legend, dl, dt, dd, address,
+        center, hgroup, menu, dir, search, listing, hr {
             display: block;
         }
+        li { display: list-item; }
+        ol { list-style-type: decimal; }
+        :is(ol, ul, menu, dir) :is(ul, menu, dir) { list-style-type: circle; }
+        :is(ol, ul, menu, dir) :is(ol, ul, menu, dir) :is(ul, menu, dir) { list-style-type: square; }
         span, a, strong, b, em, i, code {
             display: inline;
         }
@@ -1775,21 +1808,20 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
             color: #222222;
             font-size: 16px;
         }
-        h1 {
-            font-size: 28px;
+        /* HTML §Rendering 15.3.1: the six headings are bold, sized and
+           margined in em of the heading's own font (0.67em of 2em's 32px is
+           the 21.44px the standard's sheet answers). The old fixed 28/22/18px
+           sizes and 16/12/10px margins were the numbers of an older survey;
+           h4, h5 and h6 were left 16px, upright and unmargined. */
+        h1, h2, h3, h4, h5, h6 {
             font-weight: 700;
-            margin: 16px 0;
         }
-        h2 {
-            font-size: 22px;
-            font-weight: 700;
-            margin: 12px 0;
-        }
-        h3 {
-            font-size: 18px;
-            font-weight: 700;
-            margin: 10px 0;
-        }
+        h1 { font-size: 2em; margin: 0.67em 0; }
+        h2 { font-size: 1.5em; margin: 0.83em 0; }
+        h3 { font-size: 1.17em; margin: 1em 0; }
+        h4 { margin: 1.33em 0; }
+        h5 { font-size: 0.83em; margin: 1.67em 0; }
+        h6 { font-size: 0.67em; margin: 2.33em 0; }
         /* HTML's Rendering section gives `p` `margin-block: 1em`, resolved
            against the element's own font size: 16px at the default text size,
            and 10px inside a `font-size:10px` block, which is what Chromium
@@ -1802,23 +1834,55 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
         }
         /* HTML §Rendering: a list has the margins of a block and its indent is
            its padding, so `<ul><li>` is indented as a browser draws it, not two
-           bare lines at the page's edge (Phase 1130). */
-        ul, ol {
-            margin: 16px 0;
+           bare lines at the page's edge (Phase 1130); the margin is 1em of the
+           list's own font, and `menu` and `dir` are lists the same way
+           (Phase 1299). */
+        ul, ol, menu, dir {
+            margin: 1em 0;
             padding-left: 40px;
         }
-        /* HTML §Rendering: a list inside a list has no vertical margin. */
-        ul ul, ul ol, ol ul, ol ol {
+        /* HTML §Rendering: a list inside a list has no vertical margin. The
+           :is() form is the standard's sheet's own rule and covers every
+           pairing of the four list elements, not only ul and ol (Phase 1299). */
+        :is(ol, ul, menu, dir) :is(ol, ul, menu, dir) {
             margin-top: 0;
             margin-bottom: 0;
         }
-        /* HTML §Rendering: a blockquote is indented on both sides and a pre has
-           a block's vertical margin; both were drawn with none (Phase 1146). */
-        blockquote {
-            margin: 16px 40px;
+        /* HTML §Rendering: a blockquote and a figure are indented on both
+           sides and carry a block's vertical margin; a pre, a listing and a
+           dl carry the vertical margin alone; they were drawn with none
+           (Phase 1146, Phase 1299). */
+        blockquote, figure {
+            margin: 1em 40px;
         }
-        pre {
-            margin: 16px 0;
+        pre, listing, dl {
+            margin: 1em 0;
+        }
+        /* HTML §Rendering: a dd is indented by its definition list's 40px,
+           where the layout drew it at the page's edge (Phase 1299). */
+        dd {
+            margin-left: 40px;
+        }
+        /* HTML §Rendering 15.3.1: the relative sizes of the standard's sheet.
+           The keywords compose -- a small inside a small is smaller again --
+           where a fixed pixel size would not (Phase 1299). */
+        small, sub, sup {
+            font-size: smaller;
+        }
+        big {
+            font-size: larger;
+        }
+        /* HTML §Rendering 15.3.11: a fieldset keeps 2px of margin on its
+           sides and its own padding inside its border, and a legend 2px of
+           padding on its sides; the layout drew none of it (Phase 1299). */
+        fieldset {
+            margin-left: 2px;
+            margin-right: 2px;
+            padding: 0.35em 0.75em 0.625em;
+        }
+        legend {
+            padding-left: 2px;
+            padding-right: 2px;
         }
         dialog p {
             margin: 16px 0;
@@ -2176,30 +2240,48 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
     // Match pseudo-classes
     if (!sel.pseudo_classes.empty()) {
         auto parent = element->parent();
+        // The sibling list is materialized only when a pseudo-class asks for
+        // it. Building it eagerly cost one walk of the parent's children per
+        // rule per element: a page whose elements share one parent of 120,000
+        // children paid that walk for the sheet's own `:is()` rules, and the
+        // cascade was quadratic in the page's element count (Phase 1238: the
+        // list-nesting rules were the first sheet rules with a
+        // pseudo-class). What a branch reads below is what it read before.
         std::vector<std::shared_ptr<Element>> sibling_elements;
-        if (parent) {
-            for (const auto& child : parent->children()) {
-                if (auto el_child = std::dynamic_pointer_cast<Element>(child)) {
-                    sibling_elements.push_back(el_child);
+        bool sibling_elements_ready = false;
+        auto the_sibling_elements = [&]() -> const std::vector<std::shared_ptr<Element>>& {
+            if (!sibling_elements_ready) {
+                if (parent) {
+                    for (const auto& child : parent->children()) {
+                        if (auto el_child = std::dynamic_pointer_cast<Element>(child)) {
+                            sibling_elements.push_back(el_child);
+                        }
+                    }
                 }
+                sibling_elements_ready = true;
             }
-        }
+            return sibling_elements;
+        };
 
         for (const auto& pc : sel.pseudo_classes) {
             const std::string& name = pc.name;
             const std::string& arg = pc.argument;
 
             if (name == "first-child") {
+                const auto& sibling_elements = the_sibling_elements();
                 if (sibling_elements.empty() || sibling_elements.front() != element) return false;
             } else if (name == "last-child") {
+                const auto& sibling_elements = the_sibling_elements();
                 if (sibling_elements.empty() || sibling_elements.back() != element) return false;
             } else if (name == "only-child") {
+                const auto& sibling_elements = the_sibling_elements();
                 if (sibling_elements.size() != 1 || sibling_elements.front() != element) return false;
             } else if (name == "nth-child" || name == "nth-last-child") {
                 if (pc.compiled_arg) {
                     if (!pc.compiled_arg->matches(*element)) return false;
                     continue;
                 }
+                const auto& sibling_elements = the_sibling_elements();
                 int idx = 1;
                 bool found = false;
                 for (size_t i = 0; i < sibling_elements.size(); ++i) {
@@ -2214,20 +2296,20 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
                 if (!found || !match_nth_formula(idx, arg)) return false;
             } else if (name == "first-of-type") {
                 std::shared_ptr<Element> first;
-                for (const auto& sib : sibling_elements) {
+                for (const auto& sib : the_sibling_elements()) {
                     if (sib->tag_name() == element->tag_name()) { first = sib; break; }
                 }
                 if (first != element) return false;
             } else if (name == "last-of-type") {
                 std::shared_ptr<Element> last;
-                for (const auto& sib : sibling_elements) {
+                for (const auto& sib : the_sibling_elements()) {
                     if (sib->tag_name() == element->tag_name()) last = sib;
                 }
                 if (last != element) return false;
             } else if (name == "only-of-type") {
                 int count = 0;
                 bool mine = false;
-                for (const auto& sib : sibling_elements) {
+                for (const auto& sib : the_sibling_elements()) {
                     if (sib->tag_name() == element->tag_name()) {
                         ++count;
                         if (sib == element) mine = true;
@@ -2236,7 +2318,7 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
                 if (!mine || count != 1) return false;
             } else if (name == "nth-of-type" || name == "nth-last-of-type") {
                 std::vector<std::shared_ptr<Element>> of_type;
-                for (const auto& sib : sibling_elements) {
+                for (const auto& sib : the_sibling_elements()) {
                     if (sib->tag_name() == element->tag_name()) of_type.push_back(sib);
                 }
                 int idx = 1;
@@ -2459,7 +2541,7 @@ bool StyleResolver::matches_selector_for_pseudo(const std::shared_ptr<Element>& 
     // `::before` in a non-subject position is not a selector for this element.
     if (!plain.parts.empty()) {
         auto& pcs = plain.parts.back().pseudo_classes;
-        const char* name = which == 1 ? "before" : which == 2 ? "after" : "backdrop";
+        const char* name = which == 1 ? "before" : which == 2 ? "after" : which == 4 ? "first-letter" : "backdrop";
         for (std::size_t i = pcs.size(); i > 0; --i) {
             if (pcs[i - 1].name == name) { pcs.erase(pcs.begin() + static_cast<long>(i - 1)); break; }
         }
@@ -2884,31 +2966,115 @@ static bool defers_its_percentage(std::string_view prop) {
     return false;
 }
 
+/// The slot of `CalcParts::Deferred` a property's kept expression goes in, or
+/// `kCount` for a property that keeps none. The name is the physical one: the
+/// caller passes the `side` a logical property was resolved to.
+static ComputedStyle::CalcParts::Deferred::Slot deferred_slot(const std::string& name) {
+    using Slot = ComputedStyle::CalcParts::Deferred::Slot;
+    if (name == "width") return Slot::kWidth;
+    if (name == "height") return Slot::kHeight;
+    if (name == "min-width") return Slot::kMinWidth;
+    if (name == "max-width") return Slot::kMaxWidth;
+    if (name == "min-height") return Slot::kMinHeight;
+    if (name == "max-height") return Slot::kMaxHeight;
+    if (name == "margin-top") return Slot::kMarginTop;
+    if (name == "margin-right") return Slot::kMarginRight;
+    if (name == "margin-bottom") return Slot::kMarginBottom;
+    if (name == "margin-left") return Slot::kMarginLeft;
+    if (name == "padding-top") return Slot::kPaddingTop;
+    if (name == "padding-right") return Slot::kPaddingRight;
+    if (name == "padding-bottom") return Slot::kPaddingBottom;
+    if (name == "padding-left") return Slot::kPaddingLeft;
+    if (name == "top") return Slot::kInsetTop;
+    if (name == "right") return Slot::kInsetRight;
+    if (name == "bottom") return Slot::kInsetBottom;
+    if (name == "left") return Slot::kInsetLeft;
+    if (name == "text-indent") return Slot::kTextIndent;
+    return Slot::kCount;
+}
+
+// Whether a calculation mentions a percentage at all. A `min()` of two
+// lengths beside a `%` in a unit this evaluator does not know is not a basis
+// question, and the cascade's own `resolve_calc_functions` still answers it.
+static bool calc_has_percentage(const litebird::CalcNode& node) {
+    if (node.kind == litebird::CalcNode::Dimension && node.unit == "%") return true;
+    for (const auto& child : node.children) {
+        if (calc_has_percentage(child)) return true;
+    }
+    return false;
+}
+
+/// Rewrites the font-relative units of a kept expression into the pixels they
+/// stand for on the element being cascaded: `em` is its own font size, `rem`
+/// the root element's. Both are known here, at the only place the cascade sees
+/// them; layout, which answers the expression, has only the box and its
+/// containing block.
+static void resolve_font_units(litebird::CalcNode& node, float em, float rem) {
+    if (node.kind == litebird::CalcNode::Dimension) {
+        if (node.unit == "em") {
+            node.number *= em;
+            node.unit = "px";
+        } else if (node.unit == "rem") {
+            node.number *= rem;
+            node.unit = "px";
+        }
+        return;
+    }
+    for (auto& child : node.children) resolve_font_units(child, em, rem);
+}
+
 /// Splits a math function that carries a percentage into the length part it
 /// already knows and the share it is waiting on a containing block for
 /// (CSS Values 4 §10.1: `calc(50% + 2px)` is both at once). `em` and `rem` are
 /// what those two units mean here.
 ///
-/// False -- and the caller then answers the value the way it always has -- for
-/// anything that cannot be split without a basis this does not have: no math
-/// function, no percentage in it, a unit nothing here resolves (a viewport
-/// unit, a font metric), or a `min()`/`max()`/`clamp()` comparing a percentage
-/// against a length, which needs the basis before it can compare at all.
+/// A `min()`/`max()`/`clamp()` comparing a percentage against a length has no
+/// such split -- the comparison needs the basis -- so `deferred` comes back
+/// holding the expression's canonical text and the two numbers are zero; the
+/// caller keeps it and layout answers it. False, and the caller answers the
+/// value the way it always has, for anything else this cannot resolve without
+/// a basis it does not have: no math function, no percentage in it, or a unit
+/// nothing here resolves (a viewport unit, a font metric).
 static bool split_calc_percentage(std::string_view value, float em, float rem,
-                                  float& pixels, float& percent) {
+                                  float& pixels, float& percent, std::string& deferred) {
     litebird::CalcNode node;
     if (!litebird::calc_parse(std::string(value), node)) return false;
     litebird::CalcContext ctx;
     ctx.em = em;
     ctx.rem = rem;
     litebird::CalcTriple triple;
+    if (litebird::calc_eval(node, ctx, triple) && triple.dimension) {
+        // A calculation with no percentage left in it is a length, and a
+        // length is the cascade's to answer -- `resolve_calc_functions` does
+        // it, and does it for every property, not only these.
+        if (triple.percent == 0.0) return false;
+        pixels = static_cast<float>(triple.px);
+        percent = static_cast<float>(triple.percent);
+        return true;
+    }
+    // A `min()`, `max()` or `clamp()` comparing a percentage against a length
+    // is the one thing this split cannot do: the comparison is of magnitudes
+    // and a percentage is not one until it has the containing block to be a
+    // share of (CSS Values 4 §10.1). Give the evaluator a basis -- any basis
+    // -- and it resolves; that is the test for "this is a basis question".
+    // Anything else that fails here (a viewport unit, a font metric) is left
+    // to `resolve_calc_functions`, which has the viewport.
+    if (!calc_has_percentage(node)) return false;
+    ctx.percent_basis = 100.0;
     if (!litebird::calc_eval(node, ctx, triple) || !triple.dimension) return false;
-    // A calculation with no percentage left in it is a length, and a length is
-    // the cascade's to answer -- `resolve_calc_functions` does it, and does it
-    // for every property, not only these.
-    if (triple.percent == 0.0) return false;
-    pixels = static_cast<float>(triple.px);
-    percent = static_cast<float>(triple.percent);
+    // The kept expression is answered at layout, against a containing block
+    // the cascade does not have -- but `em` and `rem` are not of the block:
+    // they are the element's own font size and the root's, both of which the
+    // cascade has just settled. Rewrite them to the pixels they stand for
+    // before the text is stored, or `width: min(50%, 10em)` is compared
+    // against 16px wherever the box is laid out (the element's 25px font
+    // made Chromium's 250 where the engine answered 160).
+    litebird::CalcNode kept = node;
+    resolve_font_units(kept, em, rem);
+    deferred = litebird::calc_detail::serialize_root(kept);
+    if (deferred.empty()) return false;
+    pixels = 0.0f;
+    percent = 0.0f;
     return true;
 }
 
@@ -3424,6 +3590,44 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         return Color::looks_like_color(token);
     };
 
+    // CSS Lists 3 §3: `list-style` is `<'list-style-position'> ||
+    // <'list-style-image'> || <'list-style-type'>`, in any order, any of the
+    // three omitted. `none` alone sets the image and the type both to `none`
+    // (CSS Lists 3 §3: "if one `none` is present, it sets both"). The layout
+    // draws the type, so the expansion reaches `list-style-type` at least;
+    // the position and the image are set from what the value named so an
+    // author declaration cannot leave them at the initial by accident.
+    if (prop == "list-style") {
+        const auto tokens = split_tokens(val);
+        std::string type, image, position;
+        int nones = 0;
+        for (const auto& token : tokens) {
+            std::string low = token;
+            for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (low == "inside" || low == "outside") {
+                position = low;
+            } else if (low.rfind("url(", 0) == 0 || low == "none") {
+                // A `url()` names the image; a bare `none` is kept for the
+                // both-of-them rule below.
+                if (low.rfind("url(", 0) == 0) image = token;
+                else ++nones;
+            } else {
+                type = token;
+            }
+        }
+        if (nones > 0 && type.empty() && image.empty()) {
+            type = "none";
+            image = "none";
+        } else if (nones > 0) {
+            // `none url(x)` or `none disc`: the `none` is the image's.
+            if (image.empty()) image = "none";
+        }
+        out.emplace_back("list-style-type", type.empty() ? (nones > 0 ? "none" : "disc") : type);
+        out.emplace_back("list-style-image", image.empty() ? "none" : image);
+        out.emplace_back("list-style-position", position.empty() ? "outside" : position);
+        return true;
+    }
+
     // One-to-four value box shorthands: top, right, bottom, left.
     if (prop == "margin" || prop == "padding" || prop == "border-width" || prop == "border-color" ||
         prop == "border-style" || prop == "inset") {
@@ -3843,6 +4047,18 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
     // family empty, so the element was laid out in the default face however
     // emphatically the shorthand had asked for something else.
     if (prop == "font") {
+        std::string whole(trim(val));
+        for (char& c : whole) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (whole == "inherit" || whole == "unset" || whole == "initial") {
+            // Expand a CSS-wide value to each implemented font longhand. The
+            // cascade handles `revert` separately because it needs the UA tier.
+            for (const char* name : {"font-size", "line-height", "font-family", "font-weight",
+                                     "font-style", "font-kerning", "font-variant-ligatures",
+                                     "font-feature-settings"}) {
+                out.emplace_back(name, whole);
+            }
+            return true;
+        }
         std::string family;
         bool saw_size = false;
         for (const auto& token : split_tokens(trim(val))) {
@@ -4313,10 +4529,17 @@ std::string StyleResolver::evaluate_content(const std::string& raw_in,
 std::string StyleResolver::evaluate_content(const std::string& raw_in,
                                             const Element* element,
                                             const std::unordered_map<std::string, std::string>& vars,
-                                            const std::unordered_map<std::string, std::vector<int>>* counters) const {
+                                            const std::unordered_map<std::string, std::vector<int>>* counters,
+                                            bool* plain) const {
+    if (plain) *plain = true;
     std::string raw = raw_in;
     if (raw.find("var(") != std::string::npos && !vars.empty()) {
-        raw = resolve_var_functions(raw, vars);
+        // A reference that is not set and has no fallback makes the
+        // declaration invalid at computed-value time (CSS Variables 1 §3): the
+        // text is evaluated as before, and a reader is told.
+        bool invalid = false;
+        raw = resolve_var_functions(raw, vars, 0, &invalid);
+        if (invalid && plain) *plain = false;
     }
     std::string trimmed = css_trim_copy(raw);
     std::string lower = css_to_lower(trimmed);
@@ -4336,6 +4559,7 @@ std::string StyleResolver::evaluate_content(const std::string& raw_in,
             if (css_decode_string_at(raw, i, text)) {
                 result += text;
             } else {
+                if (plain) *plain = false;
                 ++i;
             }
             continue;
@@ -4373,8 +4597,13 @@ std::string StyleResolver::evaluate_content(const std::string& raw_in,
                 } else if (lower_ident == "counters") {
                     result += eval_counters_function(inner, counters);
                 } else if (lower_ident == "url") {
+                    if (plain) *plain = false;
                 } else if (lower_ident == "var") {
+                    // A `var()` the substitution did not take out: there were
+                    // no custom properties to substitute it with.
+                    if (plain) *plain = false;
                 } else {
+                    if (plain) *plain = false;
                 }
                 i = k;
                 continue;
@@ -4383,9 +4612,16 @@ std::string StyleResolver::evaluate_content(const std::string& raw_in,
             else if (lower_ident == "close-quote") result += "\"";
             else if (lower_ident == "no-open-quote" || lower_ident == "no-close-quote") { }
             else if (lower_ident == "normal" || lower_ident == "none") { }
-            else { }
+            else {
+                // An ident that is no component of a content list: the
+                // declaration is not one (CSS Generated Content 3 §2).
+                if (plain) *plain = false;
+            }
             continue;
         }
+        // A character that is no part of a component -- the `/` of an
+        // alternative text, say, which this evaluator does not read.
+        if (plain) *plain = false;
         ++i;
     }
     return result;
@@ -4732,11 +4968,22 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     bool deferred = false;
     float deferred_pixels = 0.0f;
     float deferred_percent = -1.0f;
+    std::string deferred_expr;
     if (val.find('(') != std::string::npos && defers_its_percentage(prop) &&
-        split_calc_percentage(val, m_em_base, m_root_font_size, deferred_pixels, deferred_percent)) {
+        split_calc_percentage(val, m_em_base, m_root_font_size, deferred_pixels, deferred_percent,
+                              deferred_expr)) {
         deferred = true;
     }
-    if (!deferred && val.find('(') != std::string::npos) {
+    // A deferred `width`, `min-width` or `max-width` keeps the cascade's
+    // viewport answer in the style as well as the expression: the table
+    // algorithm reads a cell child's width to size its column *before* layout
+    // resolves it, and an `auto` there collapses the column (a `<td>` with
+    // `<div style="width:min(50%,400px)">` was 12 wide where Chromium makes
+    // the column 400). Layout overwrites the field with the containing block's
+    // answer, so the box is still measured against its block.
+    const bool deferred_keeps_viewport =
+        deferred && (prop == "width" || prop == "min-width" || prop == "max-width");
+    if ((!deferred || deferred_keeps_viewport) && val.find('(') != std::string::npos) {
         // A percentage inside a `calc()` is a share of whatever the property
         // is measured against, and only some properties have that in the
         // cascade. A `font-size` percentage is of the inherited font size and
@@ -4762,6 +5009,9 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     for (char& c : val_lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 
     if (prop == "display") {
+        // `inherit` keeps the flag of the parent's copy; every other value sets
+        // it below, so a later `display` does not keep an earlier `inline-flex`.
+        if (val_lower != "inherit") style.inline_outside = false;
         // The CSS-wide keywords, before everything else. `display` does not
         // inherit, so `initial`, `unset`, `revert` and `revert-layer` are all
         // its initial value `inline`; `inherit` keeps what the copy of the
@@ -4802,10 +5052,13 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             style.display = Display::Block;
         } else if (val_lower == "inline ruby" || val_lower == "inline list-item" || val_lower == "ruby") {
             style.display = Display::Inline;
-        } else if (val_lower == "block" || val_lower == "list-item") style.display = Display::Block;
+        } else if (val_lower == "block") style.display = Display::Block;
+        else if (val_lower == "list-item") style.display = Display::ListItem;
         else if (val_lower == "inline") style.display = Display::Inline;
-        else if (val_lower == "flex" || val_lower == "inline-flex") style.display = Display::Flex;
-        else if (val_lower == "grid" || val_lower == "inline-grid") style.display = Display::Grid;
+        else if (val_lower == "flex") style.display = Display::Flex;
+        else if (val_lower == "inline-flex") { style.display = Display::InlineFlex; style.inline_outside = true; }
+        else if (val_lower == "grid") style.display = Display::Grid;
+        else if (val_lower == "inline-grid") { style.display = Display::InlineGrid; style.inline_outside = true; }
         else if (val_lower == "none") style.display = Display::None;
         else if (val_lower == "inline-block") style.display = Display::InlineBlock;
         else if (val_lower == "table") style.display = Display::Table;
@@ -4994,9 +5247,17 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         if (val == "auto") {
             style.column_count = 0;
         } else {
+            // A math function is a count too, and a count is at least one
+            // column: Chromium 158 reads `column-count: calc(0)` as one column
+            // and `calc(1.5)` as two.
+            double number = 0;
             char* end = nullptr;
             const long n = std::strtol(val.c_str(), &end, 10);
-            if (end && *end == '\0' && n > 0) style.column_count = static_cast<int>(n);
+            if (litebird::calc_integer_round(val, number)) {
+                style.column_count = static_cast<int>(std::max(number, 1.0));
+            } else if (end && *end == '\0' && n > 0) {
+                style.column_count = static_cast<int>(n);
+            }
         }
     } else if (prop == "columns") {
         // CSS Multi-column 1 §7: `<count> || <width>`, in either order, either
@@ -5096,22 +5357,22 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         std::string part1, part2;
         ss >> part1;
         if (ss >> part2) {
-            style.grid_row_gap = parse_length(part1, 0.0f);
-            style.grid_column_gap = parse_length(part2, 0.0f);
+            style.grid_row_gap = std::max(0.0f, parse_length(part1, 0.0f));
+            style.grid_column_gap = std::max(0.0f, parse_length(part2, 0.0f));
             style.gap = style.grid_row_gap;
             style.grid_row_gap_percent = gap_percent_of(part1);
             style.grid_column_gap_percent = gap_percent_of(part2);
             style.gap_percent = style.grid_row_gap_percent;
         } else {
-            style.gap = style.grid_column_gap = style.grid_row_gap = parse_length(val, 0.0f);
+            style.gap = style.grid_column_gap = style.grid_row_gap = std::max(0.0f, parse_length(val, 0.0f));
             style.gap_percent = style.grid_column_gap_percent =
                 style.grid_row_gap_percent = gap_percent_of(val);
         }
     } else if (prop == "column-gap" || prop == "grid-column-gap") {
-        style.grid_column_gap = parse_length(val, 0.0f);
+        style.grid_column_gap = std::max(0.0f, parse_length(val, 0.0f));   // Snipe: no gap is negative
         style.grid_column_gap_percent = gap_percent_of(val);
     } else if (prop == "row-gap" || prop == "grid-row-gap") {
-        style.grid_row_gap = parse_length(val, 0.0f);
+        style.grid_row_gap = std::max(0.0f, parse_length(val, 0.0f));   // Snipe: no gap is negative
         style.grid_row_gap_percent = gap_percent_of(val);
     } else if (prop == "flex-grow") {
         try { style.flex_grow = std::stof(val); } catch (...) {}
@@ -5416,11 +5677,30 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             *pixels = -1.0f;
             *percent = deferred_percent;
             *calc_static = deferred_pixels;
+            if (!deferred_expr.empty()) {
+                // A `min()`/`max()`/`clamp()` of a percentage and a length:
+                // the comparison is layout's, so the expression is kept whole
+                // and no share is carried (CSS Values 4 §10.1). A width keeps
+                // the viewport answer the cascade just computed as a fallback
+                // for the intrinsic sizing that reads the style before layout;
+                // `resolve_percentages` overwrites it with the block's answer.
+                *percent = kNoPercent;
+                if (deferred_keeps_viewport) *pixels = parse_length(val, -1.0f);
+                style.calc_parts.set_deferred(deferred_slot(prop), std::move(deferred_expr));
+            }
         } else {
             const bool pct = is_percentage_value(val);
-            const float length = parse_length(val, -1.0f);
+            // Snipe: -1 is this stage's `auto`, and a `calc()` that makes a
+            // negative width is not that: the browser lays the box out at the
+            // zero it clamps to (`width: calc(1px - 3px)` was 800px wide here
+            // and 0px wide in Chromium 158). The value is read against a
+            // sentinel that no calculation makes, so `calc(-1 * 1px)` is not
+            // mistaken for the keyword.
+            constexpr float kAutoSentinel = -1.0e9f;
+            const float probed = parse_length(val, kAutoSentinel);
+            const float length = probed == kAutoSentinel ? -1.0f : std::max(0.0f, probed);
             if (pct) {
-                *percent = non_negative_share(length);
+                *percent = non_negative_share(parse_length(val, 0.0f));
                 *pixels = -1.0f;
             } else {
                 *pixels = length;
@@ -5463,6 +5743,14 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                 px = 0.0f;
                 percent = deferred_percent;
                 calc_static = deferred_pixels;
+                if (!deferred_expr.empty()) {
+                    // The comparison is layout's, so the expression is kept
+                    // whole. `used_insets` adds `inset_percent` straight into
+                    // the answer and has no `kNoPercent` case, so the share is
+                    // zero here and the whole answer is the length part.
+                    percent = 0.0f;
+                    style.calc_parts.set_deferred(deferred_slot(side), deferred_expr);
+                }
                 return;
             }
             const float number = parse_length(val, 0.0f);
@@ -5475,10 +5763,21 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         else if (side == "bottom") inset(style.bottom, style.inset_percent.bottom, style.has_bottom, style.calc_parts.inset.bottom);
         else inset(style.left, style.inset_percent.left, style.has_left, style.calc_parts.inset.left);
     } else if (prop == "z-index") {
-        try {
-            style.z_index = std::stoi(val);
+        // CSS Values 4 §10.1: a math function stands where an `<integer>` may,
+        // so `z-index: calc(1.5)` is a stack at 2 and `calc(2147483648)` is the
+        // ceiling an `int` holds — Chromium 158 rounds half up and clamps. A
+        // value that does not resolve (a `var()` still to substitute) leaves
+        // the declaration as the integer parser found it: nothing.
+        double number = 0;
+        if (litebird::calc_integer_round(val, number)) {
+            style.z_index = static_cast<int>(std::min(std::max(number, -2147483648.0), 2147483647.0));
             style.has_z_index = true;
-        } catch (...) {}
+        } else {
+            try {
+                style.z_index = std::stoi(val);
+                style.has_z_index = true;
+            } catch (...) {}
+        }
     } else if (prop == "margin") {
         std::stringstream mss(val);
         std::vector<std::string> tokens;
@@ -5542,6 +5841,12 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                 *percent = deferred_percent;   // the share is layout's
                 *pixels = 0.0f;
                 *calc_static = deferred_pixels;
+                if (!deferred_expr.empty()) {
+                    // The comparison is layout's, so the expression is kept
+                    // whole and no share is carried (CSS Values 4 §10.1).
+                    *percent = kNoPercent;
+                    style.calc_parts.set_deferred(deferred_slot(side), deferred_expr);
+                }
             } else if (is_percentage_value(val)) {
                 *percent = parse_length(val, 0.0f);   // resolved by layout
                 *pixels = 0.0f;
@@ -5552,6 +5857,11 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         }
     } else if (prop == "padding") {
         style.padding = parse_box_edges(val, &style.padding_percent);
+        // Snipe: a padding has no negative, and a `calc()` that makes one is
+        // the zero the browser lays out (`padding-left: calc(1px - 3px)` was a
+        // -2px edge here and a 0px one in Chromium 158).
+        style.padding = EdgeSizes(std::max(0.0f, style.padding.top), std::max(0.0f, style.padding.right),
+                                  std::max(0.0f, style.padding.bottom), std::max(0.0f, style.padding.left));
         style.padding_percent = EdgeSizes(non_negative_share(style.padding_percent.top),
                                           non_negative_share(style.padding_percent.right),
                                           non_negative_share(style.padding_percent.bottom),
@@ -5580,11 +5890,19 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             *percent = deferred_percent;   // the share is layout's
             *pixels = 0.0f;
             *calc_static = deferred_pixels;
+            if (!deferred_expr.empty()) {
+                // The comparison is layout's, so the expression is kept whole
+                // and no share is carried (CSS Values 4 §10.1).
+                *percent = kNoPercent;
+                style.calc_parts.set_deferred(deferred_slot(side), deferred_expr);
+            }
         } else if (is_percentage_value(val)) {
             *percent = non_negative_share(parse_length(val, 0.0f));   // resolved by layout
             *pixels = 0.0f;
         } else {
-            *pixels = parse_length(val, 0.0f);
+            // Snipe: the longhand's side has no negative either (see the
+            // `padding` shorthand above).
+            *pixels = std::max(0.0f, parse_length(val, 0.0f));
             *percent = kNoPercent;
         }
     } else if (prop == "border-radius") {
@@ -5740,7 +6058,7 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             Color parsed;
             if (Color::looks_like_color(part) &&
                 Color::try_parse(part, parsed, style.color, style.dark_color_scheme)) {
-                style.border_color = parsed;
+                style.border_color = EdgeColors(parsed);
             } else if (std::isdigit(static_cast<unsigned char>(part[0]))) {
                 style.border_width = EdgeSizes(parse_length(part, 0.0f));
             }
@@ -5768,9 +6086,39 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         style.border_width.left = parse_length(val, 0.0f);
     } else if (prop == "border-color" || prop == "border-top-color" || prop == "border-right-color" ||
                prop == "border-bottom-color" || prop == "border-left-color") {
+        // `currentcolor` is the initial value of `border-color` (CSS
+        // Backgrounds 3 §2.1), and `initial`/`unset` are that value too: the
+        // keyword resolves against the cascade's final `color`, after every
+        // declaration has been read, in whatever order — so it is kept here
+        // as the keyword (a bit on `border_color_currentcolor`) and resolved
+        // in `resolve_style`'s final pass, not against the `color` this
+        // declaration happens to find. An edge no declaration coloured keeps
+        // its bit from the initial state and paints the used colour, where
+        // the engine painted the initial black (finding 1302).
+        const bool keyword =
+            val_lower == "currentcolor" || val_lower == "initial" || val_lower == "unset";
         Color parsed;
-        if (Color::try_parse(val, parsed, style.color, style.dark_color_scheme)) {
-            style.border_color = parsed;
+        if (keyword || Color::try_parse(val, parsed, style.color, style.dark_color_scheme)) {
+            // One value for `border-color` (the one-to-four split reached the
+            // longhands through expand_shorthand first); a longhand colours
+            // its own edge and leaves the other three as they are.
+            const bool all_four = prop == "border-color";
+            uint8_t bit = 0x0F;
+            if (prop == "border-top-color") bit = 0x01;
+            else if (prop == "border-right-color") bit = 0x02;
+            else if (prop == "border-bottom-color") bit = 0x04;
+            else if (prop == "border-left-color") bit = 0x08;
+            if (keyword) {
+                if (all_four) style.border_color_currentcolor = 0x0F;
+                else style.border_color_currentcolor |= bit;
+            } else {
+                style.border_color_currentcolor &= static_cast<uint8_t>(~bit);
+                if (prop == "border-top-color") style.border_color.top = parsed;
+                else if (prop == "border-right-color") style.border_color.right = parsed;
+                else if (prop == "border-bottom-color") style.border_color.bottom = parsed;
+                else if (prop == "border-left-color") style.border_color.left = parsed;
+                else style.border_color = EdgeColors(parsed);
+            }
         }
     } else if (prop == "border-style" || prop == "border-top-style" || prop == "border-right-style" ||
                prop == "border-bottom-style" || prop == "border-left-style") {
@@ -5795,7 +6143,7 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         }
     } else if (prop == "font-size") {
         if (val_lower == "inherit" || val_lower == "unset") {
-            // Inherited from parent via initial copy
+            style.font_size = m_inherit_parent ? m_inherit_parent->font_size : 16.0f;
         } else if (val_lower == "initial" || val_lower == "medium") {
             style.font_size = 16.0f;
         } else if (val_lower == "xx-small") {
@@ -5833,7 +6181,10 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                 is_number = consumed == text.size();
             } catch (...) {}
         }
-        if (val_lower == "normal") {
+        if (val_lower == "inherit" || val_lower == "unset") {
+            style.line_height = m_inherit_parent ? m_inherit_parent->line_height : -1.0f;
+            style.line_height_number = m_inherit_parent ? m_inherit_parent->line_height_number : -1.0f;
+        } else if (val_lower == "normal" || val_lower == "initial") {
             style.line_height = -1.0f;
             style.line_height_number = -1.0f;
         } else if (is_percentage_value(text)) {
@@ -5859,10 +6210,12 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         // in the same rule has set it, which is the cascade working correctly.
         // They used to be synonyms for `bold` and `normal`, so `bolder` inside
         // a 300 caption was bold rather than regular.
-        if (val_lower == "bolder") style.font_weight = relative_font_weight(style.font_weight, true);
+        if (val_lower == "inherit" || val_lower == "unset")
+            style.font_weight = m_inherit_parent ? m_inherit_parent->font_weight : 400;
+        else if (val_lower == "bolder") style.font_weight = relative_font_weight(style.font_weight, true);
         else if (val_lower == "lighter") style.font_weight = relative_font_weight(style.font_weight, false);
         else if (val_lower == "bold") style.font_weight = 700;
-        else if (val_lower == "normal") style.font_weight = 400;
+        else if (val_lower == "normal" || val_lower == "initial") style.font_weight = 400;
         else {
             // CSS Fonts 4: the scale is 1..1000 and a number outside it is
             // clamped to it, not taken as written.
@@ -5873,7 +6226,9 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         // it is, and `@font-face { font-style: oblique }` has to find the
         // oblique face. When neither can be had the two are answered alike:
         // both are synthesised by the same shear.
-        if (val_lower == "italic") style.font_style = FontStyle::Italic;
+        if (val_lower == "inherit" || val_lower == "unset")
+            style.font_style = m_inherit_parent ? m_inherit_parent->font_style : FontStyle::Normal;
+        else if (val_lower == "italic") style.font_style = FontStyle::Italic;
         else if (val_lower.starts_with("oblique")) style.font_style = FontStyle::Oblique;
         else style.font_style = FontStyle::Normal;
     } else if (prop == "font-kerning") {
@@ -5881,23 +6236,30 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         // `none` stops them. Anything else is not a value of this property and
         // leaves the inherited one alone, which is what dropping the
         // declaration amounts to.
-        if (val_lower == "none") style.font_kerning = FontKerning::None;
+        if (val_lower == "inherit" || val_lower == "unset")
+            style.font_kerning = m_inherit_parent ? m_inherit_parent->font_kerning : FontKerning::Auto;
+        else if (val_lower == "none") style.font_kerning = FontKerning::None;
         else if (val_lower == "normal") style.font_kerning = FontKerning::Normal;
-        else if (val_lower == "auto") style.font_kerning = FontKerning::Auto;
+        else if (val_lower == "auto" || val_lower == "initial") style.font_kerning = FontKerning::Auto;
     } else if (prop == "font-variant-ligatures") {
-        if (val_lower == "initial") {
+        if (val_lower == "inherit" || val_lower == "unset") {
+            style.font_variant_ligatures = m_inherit_parent ? m_inherit_parent->font_variant_ligatures : FontVariantLigatures::Normal;
+        } else if (val_lower == "initial") {
             style.font_variant_ligatures = FontVariantLigatures::Normal;
-        } else if (val_lower != "inherit" && val_lower != "unset") {
+        } else {
             uint8_t parsed = FontVariantLigatures::Normal;
             if (parse_font_variant_ligatures(val_lower, parsed)) {
                 style.font_variant_ligatures = parsed;
             }
         }
     } else if (prop == "font-feature-settings") {
-        if (val_lower == "initial") {
+        if (val_lower == "inherit" || val_lower == "unset") {
+            style.font_feature_lig_enable = m_inherit_parent ? m_inherit_parent->font_feature_lig_enable : 0u;
+            style.font_feature_lig_disable = m_inherit_parent ? m_inherit_parent->font_feature_lig_disable : 0u;
+        } else if (val_lower == "initial") {
             style.font_feature_lig_enable = 0u;
             style.font_feature_lig_disable = 0u;
-        } else if (val_lower != "inherit" && val_lower != "unset") {
+        } else {
             uint8_t en = 0u, dis = 0u;
             if (parse_font_feature_ligatures(val_lower, en, dis)) {
                 style.font_feature_lig_enable = en;
@@ -5908,11 +6270,13 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         // Stored as written. `font-family` was on the list of known properties
         // for a long time and nothing ever read the value back — it is read
         // now, by FontRenderer, at the point a string is measured and drawn.
-        // `initial` resets to default (empty), while `inherit`/`unset` keep
-        // the inherited value (or the copy restored by `all`).
-        if (val_lower == "initial") {
+        // An explicit inherited value must override a lower cascade tier,
+        // such as the user-agent family on a form control.
+        if (val_lower == "inherit" || val_lower == "unset") {
+            style.font_family = m_inherit_parent ? m_inherit_parent->font_family : std::string{};
+        } else if (val_lower == "initial") {
             style.font_family.clear();
-        } else if (val_lower != "inherit" && val_lower != "unset") {
+        } else {
             style.font_family = val;
         }
     } else if (prop == "text-align") {
@@ -5935,6 +6299,12 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                 style.text_indent = 0.0f;
                 style.text_indent_percent = deferred_percent;
                 style.text_indent_calc = deferred_pixels;
+                if (!deferred_expr.empty()) {
+                    // The comparison is layout's, so the expression is kept
+                    // whole and no share is carried (CSS Values 4 §10.1).
+                    style.text_indent_percent = kNoPercent;
+                    style.calc_parts.set_deferred(deferred_slot("text-indent"), deferred_expr);
+                }
             } else if (is_percentage_value(val)) {
                 style.text_indent = 0.0f;
                 style.text_indent_percent = parse_length(val, 0.0f);
@@ -6068,11 +6438,49 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                 style.text_underline_offset = value;
             }
         }
+    } else if (prop == "list-style-type") {
+        if (val_lower == "inherit" || val_lower == "unset") {
+            style.list_style_type =
+                m_inherit_parent ? m_inherit_parent->list_style_type : ListStyleType::Disc;
+        } else if (val_lower == "initial") {
+            style.list_style_type = ListStyleType::Disc;
+        } else if (val_lower == "disc") {
+            style.list_style_type = ListStyleType::Disc;
+        } else if (val_lower == "circle") {
+            style.list_style_type = ListStyleType::Circle;
+        } else if (val_lower == "square") {
+            style.list_style_type = ListStyleType::Square;
+        } else if (val_lower == "decimal") {
+            style.list_style_type = ListStyleType::Decimal;
+        } else if (val_lower == "none") {
+            style.list_style_type = ListStyleType::None;
+        } else {
+            // A keyword whose glyph is its own text (the alphabets, the CJK
+            // styles) is recognised by the computed style's sheet but is not
+            // drawn here: this change covers the four the row names.
+            style.list_style_type = ListStyleType::Other;
+        }
     } else if (prop == "white-space") {
         if (val_lower == "initial") {
             style.white_space = WhiteSpace::Normal;
         } else if (val_lower != "inherit" && val_lower != "unset") {
             parse_white_space(val_lower, style.white_space);
+        }
+    } else if (prop == "word-break") {
+        if (val_lower == "inherit" || val_lower == "unset") {
+            style.word_break_all = m_inherit_parent && m_inherit_parent->word_break_all;
+        } else if (val_lower == "initial" || val_lower == "normal" || val_lower == "keep-all") {
+            style.word_break_all = false;
+        } else if (val_lower == "break-all" || val_lower == "break-word") {
+            style.word_break_all = true;
+        }
+    } else if (prop == "overflow-wrap" || prop == "word-wrap") {
+        if (val_lower == "inherit" || val_lower == "unset") {
+            style.overflow_wrap_anywhere = m_inherit_parent && m_inherit_parent->overflow_wrap_anywhere;
+        } else if (val_lower == "initial" || val_lower == "normal" || val_lower == "break-word") {
+            style.overflow_wrap_anywhere = false;
+        } else if (val_lower == "anywhere") {
+            style.overflow_wrap_anywhere = true;
         }
     } else if (prop == "vertical-align") {
         if (val_lower == "initial" || val_lower == "unset") {
@@ -6422,13 +6830,44 @@ std::string StyleResolver::resolve_var_functions(
         }
         result.append(value, pos, var_pos - pos);
         const std::size_t content_start = var_pos + 4;
-        const std::size_t content_end = closes_at[var_pos + 3];
+        std::size_t content_end = closes_at[var_pos + 3];
+        // A `<declaration-value>` holds no top-level `!` (CSS Syntax 3 §5.4.6),
+        // so a var-function whose name or fallback carries one is invalid:
+        // `#t { width: var(--u, 3px !important` declares nothing, and the
+        // layout must not read `--u` out of it.
+        {
+            char quote_in_var = '\0';
+            for (std::size_t i = content_start; i < (content_end == kNotClosed ? value.size() : content_end); ++i) {
+                const char d = value[i];
+                if (quote_in_var) {
+                    if (d == '\\' && i + 1 < value.size()) ++i;
+                    else if (d == quote_in_var) quote_in_var = '\0';
+                    continue;
+                }
+                if (d == '\'' || d == '"') { quote_in_var = d; continue; }
+                if (d == '!') return std::string();
+            }
+        }
         if (content_end == kNotClosed) {
-            // Never closed: the text stays, and a var( inside it may still
-            // be a complete one.
-            result.append("var(");
-            pos = content_start;
-            continue;
+            // The end of the input closes it (CSS Syntax 3 §4.3.9): the name
+            // and the fallback after a comma are read as written, so
+            // `margin-left: var(--n` with no `--n` is invalid at computed-value
+            // time (0px, Chromium 158's answer) and `var(--n, 5px` is 5px.
+            // What a sheet leaves in it is no part of the value, though: a `}`
+            // that nothing opens, or a `;`, ends the declaration, and a
+            // var-function holding one is invalid (`#t { width: var(--u, 3px }`
+            // declares nothing, as Chromium 158 has it).
+            int braces = 0;
+            for (std::size_t i = content_start; i < value.size(); ++i) {
+                if (value[i] == '{') ++braces;
+                else if (value[i] == '}') {
+                    if (braces == 0) return std::string();
+                    --braces;
+                } else if (value[i] == ';') {
+                    return std::string();
+                }
+            }
+            content_end = value.size();
         }
 
         // The name ends at the first comma that is not inside parentheses;
@@ -6462,7 +6901,8 @@ std::string StyleResolver::resolve_var_functions(
         } else if (invalid) {
             *invalid = true;
         }
-        pos = content_end + 1;
+        // One past the close -- or the end, when the input closed it.
+        pos = content_end + 1 <= value.size() ? content_end + 1 : value.size();
     }
     return result;
 }
@@ -6775,6 +7215,25 @@ static bool inherits_from_a_slot(const Element& el) {
     return tag == "details" || tag == "marquee" || tag == "object";
 }
 
+// CSS Backgrounds 3 §2.1: `border-color`'s initial value is `currentcolor`,
+// and `currentcolor` resolves against the element's used `color` — the
+// cascade's final one, after every declaration has been read, in whatever
+// order (finding 1302: an edge no declaration coloured painted the initial
+// black where Chromium 158 painted the used colour). The cascade keeps the
+// keyword as a bit per edge on `border_color_currentcolor`; this paints it
+// against the final `color` and zeroes the mask, so a style the cascade has
+// finished holds no keyword — every later reader (paint, the collapsed-border
+// resolver, `getComputedStyle`) sees the resolved colour.
+static void resolve_currentcolor_borders(ComputedStyle& style) {
+    if (!style.border_color_currentcolor) return;
+    const uint8_t mask = style.border_color_currentcolor;
+    if (mask & 0x01) style.border_color.top = style.color;
+    if (mask & 0x02) style.border_color.right = style.color;
+    if (mask & 0x04) style.border_color.bottom = style.color;
+    if (mask & 0x08) style.border_color.left = style.color;
+    style.border_color_currentcolor = 0;
+}
+
 ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Element>& element, int which,
                                                  const ComputedStyle& base,
                                                  const ComputedStyle* inherit_from) const {
@@ -6813,10 +7272,16 @@ ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Elemen
     // `inline`, and an inline box with no text in it is not generated outside
     // a flex or grid container: such a box had none at all
     // (docs/tasks/1106-a-generated-box-with-no-text-that-is-positioned-or-floated-has-no-box.md).
-    if ((pseudo.is_out_of_flow() || pseudo.is_floated()) &&
-        (pseudo.display == Display::Inline || pseudo.display == Display::InlineBlock)) {
-        pseudo.display = Display::Block;
+    if (pseudo.is_out_of_flow() || pseudo.is_floated()) {
+        if (pseudo.display == Display::Inline || pseudo.display == Display::InlineBlock) {
+            pseudo.display = Display::Block;
+        } else if (pseudo.display == Display::InlineFlex) {
+            pseudo.display = Display::Flex;
+        } else if (pseudo.display == Display::InlineGrid) {
+            pseudo.display = Display::Grid;
+        }
     }
+    if ((pseudo.is_out_of_flow() || pseudo.is_floated()) && pseudo.inline_outside) pseudo.inline_outside = false;
     // CSS 2.1 §9.7: "if 'position' has the value 'absolute' or 'fixed', the
     // box is absolutely positioned, the computed value of 'float' is 'none'".
     // `resolve_style` does that for an element once its cascade is over; a
@@ -6826,6 +7291,7 @@ ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Elemen
     // where Chromium 158 leaves the word where it was
     // (docs/tasks/1151-an-absolutely-positioned-box-keeps-its-float.md).
     if (pseudo.is_out_of_flow()) pseudo.float_type = FloatType::None;
+    resolve_currentcolor_borders(pseudo);
     return pseudo;
 }
 
@@ -6898,7 +7364,7 @@ bool StyleResolver::get_inline_property(const Element& el, const std::string& pr
     return found;
 }
 
-ContainerType StyleResolver::fast_container_type(const Element& el) const {
+ContainerType StyleResolver::fast_container_type(const std::shared_ptr<Element>& el) const {
     // Inline style has highest priority (except !important which we ignore for container-type)
     std::string inline_val;
     ContainerType result = ContainerType::Normal;
@@ -6910,42 +7376,43 @@ ContainerType StyleResolver::fast_container_type(const Element& el) const {
             if (!rule.container_queries.empty()) continue;
             if (!rule.media_queries.empty()) {
                 bool media_ok = true;
-                for (const auto& mq : rule.media_queries) if (!mq.matches(m_viewport_width, m_viewport_height)) { media_ok=false; break; }
+                for (const auto& mq : rule.media_queries) if (!mq.matches(m_viewport_width, m_viewport_height, "screen", device_width(), device_height())) { media_ok=false; break; }
                 if (!media_ok) continue;
             }
             // Check if any declaration is container-type/container
             bool has_ct_decl = false;
             for (const auto& d : rule.declarations) if (d.property == "container-type" || d.property == "container") { has_ct_decl = true; break; }
             if (!has_ct_decl) continue;
-            // We need to know if rule matches el. Use matches_selector if we can get shared_ptr.
-            // Try to get shared_ptr via element's parent's children list? Heavy.
-            // Instead, we will conservatively assume that if there's only one id selector and it matches el's id, it's a match.
-            // This is sufficient for the test suite where container is #container.
+            // Does the rule match el? A selector carrying the element's id is
+            // the quick answer the #820 nest of fourteen `div`s was made fast
+            // on; what that cannot say — a class, a type selector, any other
+            // way of naming the container — the matcher says (finding 1275).
             for (const auto& sel : rule.selectors) {
-                // Quick id check
+                bool match = false;
                 for (const auto& part : sel.parts) {
-                    if (!part.id.empty() && part.id == el.get_attribute("id")) {
-                        // Consider it a match and apply its declarations
-                        for (const auto& d : rule.declarations) {
-                            if (d.property == "container-type") {
-                                std::string v = d.value;
-                                for (char& c: v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                                if (v.find("inline-size") != std::string::npos) { result = ContainerType::InlineSize; has_result = true; }
-                                else if (v.find("size") != std::string::npos) { result = ContainerType::Size; has_result = true; }
-                                else if (v.find("normal") != std::string::npos || v.find("none") != std::string::npos) { result = ContainerType::Normal; has_result = true; }
-                            } else if (d.property == "container") {
-                                std::string v = d.value;
-                                for (char& c: v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                                if (v.find("inline-size") != std::string::npos) { result = ContainerType::InlineSize; has_result = true; }
-                                else if (v.find("size") != std::string::npos) { result = ContainerType::Size; has_result = true; }
-                            }
-                        }
+                    if (!part.id.empty() && part.id == el->get_attribute("id")) { match = true; break; }
+                }
+                if (!match) match = matches_selector(el, sel);
+                if (!match) continue;
+                // Consider it a match and apply its declarations
+                for (const auto& d : rule.declarations) {
+                    if (d.property == "container-type") {
+                        std::string v = d.value;
+                        for (char& c: v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                        if (v.find("inline-size") != std::string::npos) { result = ContainerType::InlineSize; has_result = true; }
+                        else if (v.find("size") != std::string::npos) { result = ContainerType::Size; has_result = true; }
+                        else if (v.find("normal") != std::string::npos || v.find("none") != std::string::npos) { result = ContainerType::Normal; has_result = true; }
+                    } else if (d.property == "container") {
+                        std::string v = d.value;
+                        for (char& c: v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                        if (v.find("inline-size") != std::string::npos) { result = ContainerType::InlineSize; has_result = true; }
+                        else if (v.find("size") != std::string::npos) { result = ContainerType::Size; has_result = true; }
                     }
                 }
             }
         }
     }
-    if (get_inline_property(el, "container-type", inline_val)) {
+    if (get_inline_property(*el, "container-type", inline_val)) {
         std::string v = inline_val;
         for (char& c: v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         if (v.find("inline-size") != std::string::npos) return ContainerType::InlineSize;
@@ -6953,7 +7420,7 @@ ContainerType StyleResolver::fast_container_type(const Element& el) const {
         if (v.find("normal") != std::string::npos || v.find("none") != std::string::npos) return ContainerType::Normal;
         return ContainerType::Normal;
     }
-    if (get_inline_property(el, "container", inline_val)) {
+    if (get_inline_property(*el, "container", inline_val)) {
         std::string v = inline_val;
         for (char& c: v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         if (v.find("inline-size") != std::string::npos) return ContainerType::InlineSize;
@@ -6963,35 +7430,69 @@ ContainerType StyleResolver::fast_container_type(const Element& el) const {
     return ContainerType::Normal;
 }
 
-float StyleResolver::fast_width_px(const Element& el) const {
+float StyleResolver::fast_width_px(const std::shared_ptr<Element>& el) const {
+    // The width the box declares: its inline style first, then the last
+    // author rule that names it and declares one.
+    std::string declared;
+    bool have = false;
     std::string inline_val;
-    if (get_inline_property(el, "width", inline_val)) {
-        float w = parse_length(inline_val, -1.0f);
-        if (w >= 0) return w;
-        // try directly parsing px
-        try { std::string low=inline_val; for(char& c:low) c=std::tolower((unsigned char)c); size_t pos=low.find("px"); if(pos!=std::string::npos){ return std::stof(low.substr(0,pos)); } } catch(...){}
-    }
-    // Author sheets: last matching width wins
-    float found = -1;
-    for (const auto& sheet : m_author_sheets) {
-        for (const auto& rule : sheet.rules) {
-            if (!rule.container_queries.empty()) continue;
-            if (!rule.media_queries.empty()) {
-                bool ok=true; for(auto& mq: rule.media_queries) if(!mq.matches(m_viewport_width,m_viewport_height)){ ok=false; break; } if(!ok) continue;
-            }
-            bool has_w=false; for(auto& d: rule.declarations) if(d.property=="width") has_w=true; if(!has_w) continue;
-            for (const auto& sel : rule.selectors) {
-                for (const auto& part : sel.parts) if(!part.id.empty() && part.id==el.get_attribute("id")) {
-                    for(auto& d: rule.declarations) if(d.property=="width"){ float w=parse_length(d.value,-1); if(w>=0) found=w; }
+    if (get_inline_property(*el, "width", inline_val)) {
+        declared = inline_val;
+        have = true;
+    } else {
+        // Author sheets: last matching width wins
+        for (const auto& sheet : m_author_sheets) {
+            for (const auto& rule : sheet.rules) {
+                if (!rule.container_queries.empty()) continue;
+                if (!rule.media_queries.empty()) {
+                    bool ok=true; for(auto& mq: rule.media_queries) if(!mq.matches(m_viewport_width,m_viewport_height,"screen",device_width(),device_height())){ ok=false; break; } if(!ok) continue;
+                }
+                bool has_w=false; for(auto& d: rule.declarations) if(d.property=="width") has_w=true; if(!has_w) continue;
+                for (const auto& sel : rule.selectors) {
+                    // The id quick answer first, the matcher for what it
+                    // cannot say — a class, a type selector, the rest
+                    // (finding 1275).
+                    bool match = false;
+                    for (const auto& part : sel.parts) if(!part.id.empty() && part.id==el->get_attribute("id")) { match = true; break; }
+                    if (!match) match = matches_selector(el, sel);
+                    if (!match) continue;
+                    for(auto& d: rule.declarations) if(d.property=="width"){ declared = d.value; have = true; }
                 }
             }
         }
     }
-    if (found >=0) return found;
-    return -1;
+    // A percentage and `auto` resolve against the containing block's own
+    // inline size, itself read the same way up the tree, the initial
+    // containing block being the viewport. `auto` is the containing block's
+    // width: the box's own decoration is not subtracted from it — the row's
+    // cases have none (finding 1275).
+    const auto containing = [&]() -> float {
+        std::shared_ptr<Node> up = el->parent();
+        while (up && !up->is_element()) up = up->parent();
+        if (!up) return m_viewport_width;
+        return fast_width_px(std::dynamic_pointer_cast<Element>(up));
+    };
+    if (!have) return containing();
+    std::string value = declared;
+    for (char& c : value) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    value = std::string(css_trim_view(value));
+    if (!value.empty() && value.back() == '%') {
+        // A percentage of the containing block's width.
+        try {
+            const float pct = std::stof(value.substr(0, value.size() - 1));
+            const float base = containing();
+            return (base >= 0.0f) ? base * pct / 100.0f : -1.0f;
+        } catch (...) { return -1.0f; }
+    }
+    if (value.empty() || value == "auto" || value == "normal" || value == "none") return containing();
+    float w = parse_length(declared, -1.0f);
+    if (w >= 0) return w;
+    // try directly parsing px
+    try { size_t pos=value.find("px"); if(pos!=std::string::npos){ return std::stof(value.substr(0,pos)); } } catch(...){}
+    return -1.0f;
 }
 
-std::vector<std::string> StyleResolver::fast_container_names(const Element& el) const {
+std::vector<std::string> StyleResolver::fast_container_names(const std::shared_ptr<Element>& el) const {
     // The names of a query container, read the way `fast_container_type`
     // reads its type: the element's own `container-name` or `container`
     // shorthand first, then the author sheets, last match wins.
@@ -7016,15 +7517,15 @@ std::vector<std::string> StyleResolver::fast_container_names(const Element& el) 
         return names;
     };
     std::string inline_val;
-    if (get_inline_property(el, "container-name", inline_val)) return names_of(inline_val, false);
-    if (get_inline_property(el, "container", inline_val)) return names_of(inline_val, true);
+    if (get_inline_property(*el, "container-name", inline_val)) return names_of(inline_val, false);
+    if (get_inline_property(*el, "container", inline_val)) return names_of(inline_val, true);
     std::vector<std::string> result;
     for (const auto& sheet : m_author_sheets) {
         for (const auto& rule : sheet.rules) {
             if (!rule.container_queries.empty()) continue;
             if (!rule.media_queries.empty()) {
                 bool media_ok = true;
-                for (const auto& mq : rule.media_queries) if (!mq.matches(m_viewport_width, m_viewport_height)) { media_ok = false; break; }
+                for (const auto& mq : rule.media_queries) if (!mq.matches(m_viewport_width, m_viewport_height, "screen", device_width(), device_height())) { media_ok = false; break; }
                 if (!media_ok) continue;
             }
             bool has_name_decl = false;
@@ -7032,16 +7533,18 @@ std::vector<std::string> StyleResolver::fast_container_names(const Element& el) 
                 if (d.property == "container-name" || d.property == "container") { has_name_decl = true; break; }
             }
             if (!has_name_decl) continue;
-            // The same approximation `fast_container_type` makes: a selector
-            // that names the element's id is taken to match it.
+            // The id quick answer, then the matcher — the same two steps
+            // `fast_container_type` takes (finding 1275).
             for (const auto& sel : rule.selectors) {
+                bool match = false;
                 for (const auto& part : sel.parts) {
-                    if (!part.id.empty() && part.id == el.get_attribute("id")) {
-                        for (const auto& d : rule.declarations) {
-                            if (d.property == "container-name") result = names_of(d.value, false);
-                            else if (d.property == "container") result = names_of(d.value, true);
-                        }
-                    }
+                    if (!part.id.empty() && part.id == el->get_attribute("id")) { match = true; break; }
+                }
+                if (!match) match = matches_selector(el, sel);
+                if (!match) continue;
+                for (const auto& d : rule.declarations) {
+                    if (d.property == "container-name") result = names_of(d.value, false);
+                    else if (d.property == "container") result = names_of(d.value, true);
                 }
             }
         }
@@ -7064,19 +7567,19 @@ float StyleResolver::query_container_inline_size(const std::shared_ptr<Element>&
     auto parent = element->parent();
     while (parent) {
         if (parent->is_element()) {
-            auto* raw = static_cast<Element*>(parent.get());
-            ContainerType ct = fast_container_type(*raw);
+            auto raw = std::dynamic_pointer_cast<Element>(parent);
+            ContainerType ct = fast_container_type(raw);
             if (ct == ContainerType::InlineSize || ct == ContainerType::Size) {
                 // A name filters the query containers to those of that name
                 // (CSS Containment 3 §4.4); an unnamed query takes the nearest.
                 bool named_ok = name.empty();
                 if (!named_ok) {
-                    for (const auto& candidate : fast_container_names(*raw)) {
+                    for (const auto& candidate : fast_container_names(raw)) {
                         if (candidate == name) { named_ok = true; break; }
                     }
                 }
                 if (named_ok) {
-                    float w = fast_width_px(*raw);
+                    float w = fast_width_px(raw);
                     float res = (w >= 0 ? w : -1.0f);
                     if (named) (*named)[name] = res;
                     else m_container_inline_cache[key] = res;
@@ -7096,8 +7599,8 @@ bool StyleResolver::has_named_container_ancestor(const std::shared_ptr<Element>&
     auto parent = element->parent();
     while (parent) {
         if (parent->is_element()) {
-            auto* raw = static_cast<Element*>(parent.get());
-            for (const auto& candidate : fast_container_names(*raw)) {
+            auto raw = std::dynamic_pointer_cast<Element>(parent);
+            for (const auto& candidate : fast_container_names(raw)) {
                 if (candidate == name) return true;
             }
         }
@@ -7209,7 +7712,7 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
         for (const auto& rule : sheet.rules) {
             bool media_matches = true;
             for (const auto& mq : rule.media_queries) {
-                if (!mq.matches(m_viewport_width, m_viewport_height)) { media_matches = false; break; }
+                if (!mq.matches(m_viewport_width, m_viewport_height, "screen", device_width(), device_height())) { media_matches = false; break; }
             }
             if (!media_matches) continue;
             if (!container_queries_match(element, rule.container_queries)) continue;
@@ -7269,6 +7772,17 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
             apply_declaration(style, m.decl->property, m.decl->value);
         }
     }
+    // CSS Transforms 1 §3: a transform other than `none` paints the box
+    // transformed. `resolve_style` turns the declared `transform` into
+    // `transform_matrix` once an element's cascade is over; a pseudo-element's
+    // cascade ends here, and until it did the same here the painter found the
+    // identity matrix on every generated box, so the box was painted where it
+    // would stand without a transform and a block-level one painted no picture
+    // (docs/tasks/1106-a-generated-box-that-has-a-transform-paints-no-picture.md).
+    if (style.has_transform && !style.transform_str.empty()) {
+        style.transform_matrix = parse_transform_matrix(style.transform_str);
+    }
+    resolve_currentcolor_borders(style);
     return style;
 }
 
@@ -7350,6 +7864,9 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.font_feature_lig_disable = parent_style->font_feature_lig_disable;
         if (!parent_style->font_family.empty()) style.font_family = parent_style->font_family;
         style.text_align = parent_style->text_align;
+        // `list-style-type` inherits (CSS Lists 3): an `ol` carries `decimal`
+        // from the sheet and its items carry it from the `ol`.
+        style.list_style_type = parent_style->list_style_type;
         style.text_indent = parent_style->text_indent;
         style.text_indent_percent = parent_style->text_indent_percent;
         style.text_indent_calc = parent_style->text_indent_calc;
@@ -7359,6 +7876,8 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.direction = parent_style->direction;
         style.writing_mode = parent_style->writing_mode;
         style.white_space = parent_style->white_space;
+        style.word_break_all = parent_style->word_break_all;
+        style.overflow_wrap_anywhere = parent_style->overflow_wrap_anywhere;
         style.visibility = parent_style->visibility;
         if (!parent_style->custom_properties.empty()) style.custom_properties = parent_style->custom_properties;
         // empty-cells and caption-side inherit per CSS 2.1 17.5.1.2 and 17.4.1.
@@ -7434,6 +7953,15 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         // Scoped styling: Only stylesheets defined within this ShadowRoot match
         for (const auto& sheet : shadow_scope->parsed_stylesheets()) {
             for (const auto& rule : sheet.rules) {
+                bool media_matches = true;
+                for (const auto& mq : rule.media_queries) {
+                    if (!mq.matches(m_viewport_width, m_viewport_height, "screen", device_width(), device_height())) {
+                        media_matches = false;
+                        break;
+                    }
+                }
+                if (!media_matches) continue;
+                if (!container_queries_match(element, rule.container_queries)) continue;
                 for (const auto& sel : rule.selectors) {
                     Specificity spec;
                     if (match_selector_impl(element, sel, &spec)) {
@@ -7452,7 +7980,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             const auto& rule = m_author_sheets[candidate.sheet_index].rules[candidate.rule_index];
             bool media_matches = true;
             for (const auto& mq : rule.media_queries) {
-                if (!mq.matches(m_viewport_width, m_viewport_height)) {
+                if (!mq.matches(m_viewport_width, m_viewport_height, "screen", device_width(), device_height())) {
                     media_matches = false;
                     break;
                 }
@@ -7483,6 +8011,15 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         if (element->shadow_root()) {
             for (const auto& sheet : element->shadow_root()->parsed_stylesheets()) {
                 for (const auto& rule : sheet.rules) {
+                    bool media_matches = true;
+                    for (const auto& mq : rule.media_queries) {
+                        if (!mq.matches(m_viewport_width, m_viewport_height, "screen", device_width(), device_height())) {
+                            media_matches = false;
+                            break;
+                        }
+                    }
+                    if (!media_matches) continue;
+                    if (!container_queries_match(element, rule.container_queries)) continue;
                     for (const auto& sel : rule.selectors) {
                         Specificity spec;
                         if (match_selector_impl(element, sel, &spec)) {
@@ -7517,12 +8054,6 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         if (a.spec == b.spec) return a.order < b.order;
         return a.spec < b.spec;
     });
-
-    auto apply_all = [&](const std::vector<const Declaration*>& declarations) {
-        for (const auto* declaration : declarations) {
-            apply_declaration(style, declaration->property, declaration->value);
-        }
-    };
 
     std::vector<const Declaration*> normal_author;
     std::vector<const Declaration*> important_author;
@@ -7681,10 +8212,49 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     const uint8_t inherited_font_variant_ligatures = style.font_variant_ligatures;
     const uint8_t inherited_font_feature_lig_enable = style.font_feature_lig_enable;
     const uint8_t inherited_font_feature_lig_disable = style.font_feature_lig_disable;
+    // Reverting an inherited font property with no UA declaration inherits
+    // from the parent; `initial` would instead discard that inherited value.
+    auto revert_font_longhand = [&](const char* name) {
+        const auto found = ua_values.find(name);
+        apply_longhand(style, name, found == ua_values.end() ? "inherit" : found->second);
+    };
+    auto is_font_revert = [](const std::string& raw) {
+        std::string value(css_trim_view(raw));
+        for (char& c : value) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return value == "revert";
+    };
+    auto resolve_font_value = [&](const std::string& raw) {
+        if (raw.find("var(") == std::string::npos) return raw;
+        // A custom property's bare CSS-wide keyword is not literal text:
+        // `initial` makes it guaranteed-invalid, while `inherit` and `unset`
+        // select the parent's value. Treat author `revert` likewise when the
+        // UA origin has no custom property. An invalid font at computed-value
+        // time has the inherited value, even over a UA or earlier author font.
+        auto properties = style.custom_properties;
+        for (auto it = properties.begin(); it != properties.end();) {
+            std::string keyword(css_trim_view(it->second));
+            for (char& c : keyword) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (keyword == "initial") {
+                it = properties.erase(it);
+            } else if (keyword == "inherit" || keyword == "unset" || keyword == "revert") {
+                const auto* p = m_inherit_parent;
+                const auto found = p ? p->custom_properties.find(it->first) : properties.end();
+                if (!p || found == p->custom_properties.end() || css_trim_view(found->second) == "initial")
+                    it = properties.erase(it);
+                else { it->second = found->second; ++it; }
+            } else {
+                ++it;
+            }
+        }
+        bool invalid = false;
+        std::string value = resolve_var_functions(raw, properties, 0, &invalid);
+        return (invalid || css_trim_view(value).empty()) ? std::string("inherit") : value;
+    };
     for (const auto* declaration : font_decls) {
-        std::string value = declaration->value;
-        if (value.find("var(") != std::string::npos) {
-            value = resolve_var_functions(value, style.custom_properties);
+        const std::string value = resolve_font_value(declaration->value);
+        if (is_font_revert(value)) {
+            revert_font_longhand("font-size");
+            continue;
         }
         std::vector<std::pair<std::string, std::string>> longhands;
         if (expand_shorthand(declaration->property, value, longhands)) {
@@ -7700,8 +8270,6 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     }
     m_em_base = style.font_size;
     const bool inherited_dark_color_scheme = style.dark_color_scheme;
-    apply_all(scheme_decls);
-    apply_all(color_decls);
     // ...and then the block in source order, once, with the size left out of it
     // because it has just been settled above. Everything else about a `font`
     // shorthand travels with it, so the shorthand lands where it was written
@@ -7771,6 +8339,94 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         return keyword;
     };
 
+    // `color` and `color-scheme` are settled before the block, so a `revert` or
+    // a `revert-layer` written among them is answered here rather than in the
+    // loop below: the keyword rolls the property back to the user-agent
+    // sheet's answer, or to its initial value when that sheet has none — for
+    // `color`, black, which is what Chromium 158 paints for a sheet that wrote
+    // the colour and then reverted it (rows 8 and 9 of task 999's table).
+    // Where each declaration stands in the cascade, so a `revert-layer` can tell
+    // whether the value already applied came from below it: the tier the sort
+    // above gave it (0 the user-agent sheet, 1 a layer, 2 no layer, 4 and 5 the
+    // same two for `!important`) and its place in the layer order, reversed for
+    // `!important`. A declaration of the style attribute is in no sheet — it is
+    // a step of its own above every declaration of the sheets for normal, and
+    // the highest of the author origin's for `!important` (CSS Cascade 5 §6.1) —
+    // and no rule of a sheet takes those two numbers.
+    constexpr int kInlineNormal = 3;
+    constexpr int kInlineImportant = 6;
+    std::unordered_map<const Declaration*, std::pair<int, int>> settled_rank;
+    for (const auto& m : matched) settled_rank[m.decl] = {m.tier, m.layer_key};
+    const auto rank_of = [&](const Declaration* declaration) {
+        const auto found = settled_rank.find(declaration);
+        if (found != settled_rank.end()) return found->second;
+        return std::pair<int, int>{declaration->important ? kInlineImportant : kInlineNormal, 0};
+    };
+    // Whether `a` stands below `b` in the order the sort above put them in.
+    const auto ranks_below = [](const std::pair<int, int>& a, const std::pair<int, int>& b) {
+        return a.first < b.first || (a.first == b.first && a.second < b.second);
+    };
+    // The value the property has when a rollback leaves the author origin.
+    // CSS Cascade 5 §7.3.1: where the earlier origin says nothing the property
+    // is `unset`, and both of these are inherited, so it is the parent's value
+    // -- which `apply_longhand`'s `inherit` no longer finds once a declaration
+    // of this block has been applied over it (finding 893's trap, again: a
+    // span under a parent whose colour is not the body's read black).
+    const auto revert_settled = [&](const std::string& property) {
+        const auto found = ua_values.find(property);
+        if (found != ua_values.end()) {
+            apply_declaration(style, property, found->second);
+        } else if (property == "color") {
+            style.color = inherited_color;
+        } else if (property == "color-scheme") {
+            style.dark_color_scheme = inherited_dark_color_scheme;
+        }
+    };
+    const auto settle_settled = [&](const std::vector<const Declaration*>& declarations) {
+        // What this pass has applied, in cascade order and one list per
+        // importance, so that `revert-layer` can put back the value *below* it
+        // rather than only look at the last one: `@layer b { #p { color: red }
+        // #p { color: revert-layer } }` rolls the second rule back past the
+        // first, to `@layer a`'s colour. An important declaration rolls back
+        // among important declarations only; the normal ones it outranks are
+        // not what it lands on.
+        struct Applied {
+            std::pair<int, int> rank;
+            const Declaration* declaration;
+        };
+        std::vector<Applied> applied_normal, applied_important;
+        for (const auto* declaration : declarations) {
+            std::vector<Applied>& applied = declaration->important ? applied_important : applied_normal;
+            const std::string keyword = keyword_of(declaration->value);
+            if (keyword == "revert-layer") {
+                // Everything at or above this declaration's own place rolls
+                // back with it -- the keyword's layer, and its own tier -- and
+                // what is left is the nearest value strictly below, if any.
+                // Two rules of no layer at all leave nothing, and so does a
+                // declaration with nothing under it: they roll past the author
+                // origin to what the parent has.
+                const auto here = rank_of(declaration);
+                while (!applied.empty() && !ranks_below(applied.back().rank, here)) applied.pop_back();
+                if (applied.empty()) {
+                    revert_settled(declaration->property);
+                } else {
+                    const auto& below = *applied.back().declaration;
+                    apply_declaration(style, below.property, below.value);
+                }
+                continue;
+            }
+            if (keyword == "revert") {
+                revert_settled(declaration->property);
+                applied.clear();
+                continue;
+            }
+            apply_declaration(style, declaration->property, declaration->value);
+            applied.push_back({rank_of(declaration), declaration});
+        }
+    };
+    settle_settled(scheme_decls);
+    settle_settled(color_decls);
+
     auto reapply_after = [&](const Declaration* at, const char* name) {
         bool seen = false;
         for (const auto* declaration : cascade_order) {
@@ -7797,6 +8453,11 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         }
     };
     auto reapply_font_size_after = [&](const Declaration* at) {
+        // Replaying a later font-size must use the parent's size for em and
+        // percentage values, just as the initial font-size pass does. At this
+        // point m_em_base normally holds the element's already-settled size.
+        const float saved_em_base = m_em_base;
+        m_em_base = m_inherit_parent ? m_inherit_parent->font_size : 16.0f;
         bool seen = false;
         for (const auto* declaration : cascade_order) {
             if (declaration == at) {
@@ -7806,15 +8467,16 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             if (!seen) continue;
             const std::string& name = declaration->property;
             if (name != "font-size" && name != "font") continue;
-            std::string value = declaration->value;
-            if (value.find("var(") != std::string::npos) {
-                value = resolve_var_functions(value, style.custom_properties);
-            }
+            const std::string value = resolve_font_value(declaration->value);
             std::string keyword;
             for (char ch : value) {
                 if (!std::isspace(static_cast<unsigned char>(ch))) {
                     keyword.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
                 }
+            }
+            if (keyword == "revert") {
+                revert_font_longhand("font-size");
+                continue;
             }
             if (name == "font-size") {
                 if (is_revert(keyword)) {
@@ -7831,6 +8493,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                 }
             }
         }
+        m_em_base = saved_em_base;
     };
     // `writing-mode` and `direction` are settled before the block is applied:
     // a logical inset is mapped to its physical side as the cascade applies
@@ -8034,6 +8697,11 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                     style.border_width = inline_base->border_width;
                     style.border_style = inline_base->border_style;
                     style.border_color = inline_base->border_color;
+                    // With it, which edges are still `currentcolor`: the
+                    // restored colours are the base's resolved ones, and a
+                    // bit left set would resolve them against this element's
+                    // own `color` in the final pass (finding 1302).
+                    style.border_color_currentcolor = inline_base->border_color_currentcolor;
                     style.border_collapse = inline_base->border_collapse;
                 } else {
                     for (const auto& hint : table_hints) apply_declaration(style, hint.property, hint.value);
@@ -8045,9 +8713,14 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             continue;
         }
         if (prop == "font") {
-            std::string value = declaration->value;
-            if (value.find("var(") != std::string::npos) {
-                value = resolve_var_functions(value, style.custom_properties);
+            const std::string value = resolve_font_value(declaration->value);
+            if (is_font_revert(value)) {
+                for (const char* name : {"line-height", "font-family", "font-weight", "font-style",
+                                         "font-kerning", "font-variant-ligatures", "font-feature-settings"}) {
+                    revert_font_longhand(name);
+                }
+                reapply_font_size_after(declaration);
+                continue;
             }
             std::vector<std::pair<std::string, std::string>> longhands;
             if (expand_shorthand(prop, value, longhands)) {
@@ -8110,6 +8783,13 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                 }
                 continue;
             }
+            if (keyword == "revert" &&
+                (prop == "line-height" || prop == "font-family" || prop == "font-weight" ||
+                 prop == "font-style" || prop == "font-kerning" || prop == "font-variant-ligatures" ||
+                 prop == "font-feature-settings")) {
+                revert_font_longhand(prop.c_str());
+                continue;
+            }
             if (is_revert(keyword)) {
                 // `revert` on its own, outside `all`: roll the property back to
                 // the user-agent sheet's declaration, or its initial value when
@@ -8168,16 +8848,30 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     // an out-of-flow or floated box is **blockified**, and `inline` computes
     // to `block`. It runs after the whole cascade, when `display` and
     // `position` are both final, because the two declarations may come in
-    // any order. The engine's `Display` enum has no separate `inline-flex`
-    // or `inline-grid` (both parse to the block-level keyword), so the two
-    // inline forms of box are the ones that change here: without it a
+    // any order. Phase 1181 gives `inline-flex` and `inline-grid` their own
+    // `Display` values; blockified they become `Flex` and `Grid` and the
+    // `inline_outside` set with them is cleared, so the inline forms of box
+    // are the ones that change here: without it a
     // `position: absolute` span stayed `Display::Inline`, `build_boxes`
     // made it an `InlineNode`, and a block child split the span out of the
     // tree -- Chromium 158 reports `display: block` and a real box for the
     // same element (finding 940).
-    if ((style.is_out_of_flow() || style.is_floated()) &&
-        (style.display == Display::Inline || style.display == Display::InlineBlock)) {
-        style.display = Display::Block;
+    if (style.is_out_of_flow() || style.is_floated()) {
+        // CSS Display 3 §2.7: an inline-level box that is blockified becomes
+        // its block-level counterpart -- `inline`/`inline-block` to `block`,
+        // `inline flex` to `flex`, `inline grid` to `grid` (an absolutely
+        // positioned or floated flex/grid container lays out as one).
+        if (style.display == Display::Inline || style.display == Display::InlineBlock) {
+            style.display = Display::Block;
+        } else if (style.display == Display::InlineFlex) {
+            style.display = Display::Flex;
+        } else if (style.display == Display::InlineGrid) {
+            style.display = Display::Grid;
+        }
+    }
+    // Blockified: `inline-flex` and `inline-grid` become `flex` and `grid`.
+    if ((style.is_out_of_flow() || style.is_floated()) && style.inline_outside) {
+        style.inline_outside = false;
     }
     // CSS 2.1 §9.7: "if 'position' has the value 'absolute' or 'fixed', the
     // box is absolutely positioned, the computed value of 'float' is 'none'".
@@ -8230,6 +8924,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         }
     }
 
+    resolve_currentcolor_borders(style);
     return style;
 }
 
@@ -8265,7 +8960,10 @@ void StyleResolver::interpolate_styles(ComputedStyle& target, const ComputedStyl
     target.opacity = lerp_f(from.opacity, to.opacity, t);
     target.color = lerp_color(from.color, to.color, t);
     target.background_color = lerp_color(from.background_color, to.background_color, t);
-    target.border_color = lerp_color(from.border_color, to.border_color, t);
+    target.border_color = EdgeColors(lerp_color(from.border_color.top, to.border_color.top, t),
+                                     lerp_color(from.border_color.right, to.border_color.right, t),
+                                     lerp_color(from.border_color.bottom, to.border_color.bottom, t),
+                                     lerp_color(from.border_color.left, to.border_color.left, t));
 
     if (from.width >= 0.0f && to.width >= 0.0f) target.width = lerp_f(from.width, to.width, t);
     if (from.height >= 0.0f && to.height >= 0.0f) target.height = lerp_f(from.height, to.height, t);

@@ -15,3 +15,5 @@
 ## Note
 
 Found while checking `pop` of an accessor that is not configurable, which does throw. Whether the code is strict is known where the operator is evaluated
+
+From the row of `AGENTS.md`, moved into this file by the landing session on 18 December 2026: a string's characters were not refused at all, an array helper named "object", and `defineProperty` past a read-only length said a sentence no engine says

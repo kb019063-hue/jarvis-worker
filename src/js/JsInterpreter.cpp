@@ -1,5 +1,6 @@
 #include "litebird/js/JsInterpreter.hpp"
 #include "litebird/common/TerminalText.hpp"
+#include "litebird/js/BuiltinsIntl.hpp"
 #include "litebird/js/TypedArray.hpp"
 #include "litebird/dom/Element.hpp"
 #include "litebird/dom/Event.hpp"
@@ -205,6 +206,27 @@ void JsInterpreter::notify_window_resized() {
     fire_window_event("resize");
 }
 
+namespace {
+// What Chromium 158 refuses to run as a classic script, measured case by
+// case in tools/nosniff/matrix.py: a JavaScript MIME type runs whatever the
+// headers say; a blockable type (image/, audio/, video/, text/csv) never
+// runs, with or without X-Content-Type-Options: nosniff; any other type --
+// including no Content-Type at all -- runs unless the response is nosniff,
+// whose value is compared without regard to case. A refusal is a failed
+// fetch: no source, and the element's error event, as a 404's.
+bool classic_script_refused(const ResourceResponse& resp) {
+    if (WorkerObject::is_javascript_mime_type(resp.content_type)) return false;
+    MimeType mime;
+    if (MimeType::parse(resp.content_type, mime)) {
+        if (mime.type == "image" || mime.type == "audio" || mime.type == "video" ||
+            (mime.type == "text" && mime.subtype == "csv")) {
+            return true;
+        }
+    }
+    return ResourceLoader::has_nosniff(resp);
+}
+}  // namespace
+
 void JsInterpreter::load_page(std::string_view html, bool scripting,
                               const std::function<void(const std::string& source)>& before,
                               const std::string* source_bytes,
@@ -288,6 +310,7 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
 
         ResourceResponse resp = ResourceLoader::load_for_page(raw_src, ctx);
         if (!resp.success) return false;
+        if (classic_script_refused(resp)) return false;
 
         record_out.has_script = true;
         record_out.base_url = !resp.url.empty() ? resp.url : ctx.base_url;
@@ -334,6 +357,13 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
         if (!script->is_connected() || script->owner_document() != document) return;
         const dom::ScriptElementKind kind = dom::classify_script_element(*script);
         if (kind == dom::ScriptElementKind::Unsupported) return;
+        if (kind == dom::ScriptElementKind::ImportMap) {
+            // `<script type=importmap>` parses into the document's import
+            // map — it never runs (tools/importmap).
+            dom::Realm& realm = dom::realm_of(*m_realm);
+            dom::register_import_map(realm, *document, script->text_content());
+            return;
+        }
 
         if (kind == dom::ScriptElementKind::Module) {
             dom::Realm& realm = dom::realm_of(*m_realm);
@@ -487,6 +517,7 @@ void JsInterpreter::navigate_document(std::shared_ptr<Document> doc) {
     JsIntrinsics* prev = &JsIntrinsics::get();
     JsIntrinsics::set_current(m_realm.get());
     if (m_document && m_document->browsing_realm_id() == dom::realm_of(*m_realm).id) {
+        dom::discard_canvas_document(*m_document);
         m_document->set_browsing_realm_id(0);
     }
     m_load_notified = false;
@@ -620,6 +651,7 @@ bool JsInterpreter::load_xml_page(std::string_view xml_bytes, const std::string&
 
         ResourceResponse resp = ResourceLoader::load_for_page(raw_src, ctx);
         if (!resp.success) return false;
+        if (classic_script_refused(resp)) return false;
 
         record_out.has_script = true;
         record_out.base_url = !resp.url.empty() ? resp.url : ctx.base_url;
@@ -664,6 +696,14 @@ bool JsInterpreter::load_xml_page(std::string_view xml_bytes, const std::string&
         if (!script->is_connected() || script->owner_document() != document) continue;
         const dom::ScriptElementKind kind = dom::classify_script_element(*script);
         if (kind == dom::ScriptElementKind::Unsupported) continue;
+        if (kind == dom::ScriptElementKind::ImportMap) {
+            // `<script type=importmap>` parses into the document's import
+            // map — it never runs; XHTML registers it the same way
+            // (tools/importmap).
+            dom::Realm& realm = dom::realm_of(*m_realm);
+            dom::register_import_map(realm, *document, script->text_content());
+            continue;
+        }
 
         if (kind == dom::ScriptElementKind::Module) {
             dom::Realm& realm = dom::realm_of(*m_realm);
@@ -1064,13 +1104,23 @@ void JsInterpreter::init_builtins() {
         const auto elapsed = EventLoop::default_loop().now() - time_origin;
         return std::chrono::duration<double, std::milli>(elapsed).count();
     };
-    JsValue raf = js_make_native("requestAnimationFrame", 1, [elapsed_ms](const std::vector<JsValue>& args) {
+    auto timer_alive = m_alive;
+    auto* timer_realm = m_realm.get();
+    auto timer_doc = m_document;
+    auto window_document_active = [timer_alive, timer_realm, timer_doc]() -> bool {
+        if (!timer_alive->load(std::memory_order_relaxed)) return false;
+        if (!timer_doc) return true;
+        return dom::browsing_realm_of(*timer_doc) == timer_realm->dom_realm;
+    };
+    JsValue raf = js_make_native("requestAnimationFrame", 1, [elapsed_ms, window_document_active](const std::vector<JsValue>& args) {
         const JsValue callback = js_arg(args, 0);
         if (!callback.is_function()) js_throw_type_error("requestAnimationFrame: the callback is not a function");
+        if (!window_document_active()) return JsValue::make_number(0);
         // A frame is a timer of its own kind: a host that paints a page may
         // give the page a number of frames and stop, which it cannot do by
         // counting timeouts (findings 1030 and 1049).
-        uint32_t id = EventLoop::default_loop().set_animation_frame([callback, elapsed_ms]() {
+        uint32_t id = EventLoop::default_loop().set_animation_frame([callback, elapsed_ms, window_document_active]() {
+            if (!window_document_active()) return;
             callback.call({JsValue::make_number(elapsed_ms())});
         }, 16, {js_roots({callback})});
         return JsValue::make_number(id);
@@ -1107,21 +1157,29 @@ void JsInterpreter::init_builtins() {
     // setTimeout(callback, delay, ...args) and setInterval(callback, delay, ...args).
     // The callback and its arguments sit in a std::function while they wait,
     // where the collector cannot see them, so they are handed over as roots.
-    auto make_timer = [](const char* name, bool repeating) {
-        return js_make_native(name, 2, [repeating](const std::vector<JsValue>& args) {
+    auto make_timer = [window_document_active](const char* name, bool repeating) {
+        return js_make_native(name, 2, [repeating, window_document_active](const std::vector<JsValue>& args) {
             const JsValue callback = js_arg(args, 0);
             // Browsers also accept a string of code here. That form is an
             // eval() in disguise and is not supported.
-            if (!callback.is_function()) return JsValue::make_number(0);
+            if (!callback.is_function() || !window_document_active()) return JsValue::make_number(0);
             std::vector<JsValue> extra;
             if (args.size() > 2) extra.assign(args.begin() + 2, args.end());
             auto roots = std::make_shared<std::vector<JsValue>>(extra);
             roots->push_back(callback);
-            auto fire = [callback, extra]() { callback.call(extra); };
+            auto id_slot = std::make_shared<uint32_t>(0);
+            auto fire = [callback, extra, repeating, id_slot, window_document_active]() {
+                if (!window_document_active()) {
+                    if (repeating && *id_slot) EventLoop::default_loop().clear_timer(*id_slot);
+                    return;
+                }
+                callback.call(extra);
+            };
             const int delay = timer_delay_from(js_arg(args, 1));
             auto& loop = EventLoop::default_loop();
             const uint32_t id = repeating ? loop.set_interval(fire, delay, {roots})
                                           : loop.set_timeout(fire, delay, {roots});
+            *id_slot = id;
             return JsValue::make_number(id);
         });
     };
@@ -1137,7 +1195,8 @@ void JsInterpreter::init_builtins() {
 
     // Function values produced by the bytecode compiler have no native entry
     // point; this runs their body on the tree-walker.
-    JsValue::set_function_caller([this](const JsValue& fn, const std::vector<JsValue>& args, const JsValue* this_val) {
+    JsValue::set_function_caller([this, timer_alive](const JsValue& fn, const std::vector<JsValue>& args, const JsValue* this_val) {
+        if (!timer_alive->load(std::memory_order_relaxed)) return JsValue::make_undefined();
         if (m_vm.running() && fn.function_bytecode()) return m_vm.call_compiled(fn, args, this_val);
         return call_legacy_function(fn, args, this_val);
     });
@@ -1175,6 +1234,9 @@ void JsInterpreter::init_builtins() {
     // TextDecoder and TextEncoder need the typed arrays: `encode()` answers a
     // Uint8Array and `decode()` takes an ArrayBufferView.
     install_text_codec_builtins(*m_global_env);
+    // `Intl` needs nothing above it: it reads a Number and answers a string
+    // (Phase 1311, a bounded NumberFormat).
+    install_intl_builtins(*m_global_env);
 
     m_global_env->define("Headers", HeadersObject::create_constructor());
     m_global_env->define("Response", ResponseObject::create_constructor());

@@ -711,6 +711,7 @@ std::shared_ptr<Node> parse_fragment(Realm& realm, Element& context, const std::
         xml::XmlError error;
         auto parsed = xml::parse_xml_fragment(document, context, markup, error);
         if (!parsed) throw_dom(realm, "SyntaxError", "The markup is not well-formed XML: " + error.describe() + ".");
+        note_parsed_fragment_images(*parsed);
         return parsed;
     }
     auto fragment = std::make_shared<Node>(NodeType::DocumentFragment);
@@ -719,6 +720,7 @@ std::shared_ptr<Node> parse_fragment(Realm& realm, Element& context, const std::
     // Elements made from markup become instances of their definitions when
     // the call that parsed the markup returns, in the document or not.
     upgrade_subtree(realm, *fragment);
+    note_parsed_fragment_images(*fragment);
     return fragment;
 }
 
@@ -733,6 +735,7 @@ void set_inner_markup(Realm& realm, Node& node, const std::string& markup) {
         }
         batch.commit(node.children(), removed, nullptr, nullptr);
         upgrade_subtree(realm, node);
+        note_parsed_fragment_images(node);
         return;
     }
     if (!node.is_element()) return;
@@ -754,6 +757,11 @@ void set_inner_markup(Realm& realm, Node& node, const std::string& markup) {
         // A template's contents belong to a document of their own.
         if (auto document = document_of(realm, element)) {
             target.set_owner_document(document->template_document());
+        }
+    } else if (auto document = document_of(realm, element)) {
+        for (const auto& ch : parsed) {
+            ch->set_owner_document(document);
+            note_parsed_fragment_images(*ch);
         }
     }
     replace_all_children(realm, target, parsed);

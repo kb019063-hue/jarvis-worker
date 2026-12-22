@@ -1,18 +1,41 @@
 # The widest word is estimated at 0.55em a character, so a min-content width is narrower than the word
 
-**Still open:** `longest_word_width` in `src/layout/FloatTableLayout.cpp`
-multiplies a word's letters by `font_size * 0.55`, where the layout
-measures `host` in `font: 16px/20px monospace` as `38.5312px`. A float or
-a table cell that cannot have its content width is then narrower than its
-widest word: `<div style="float:left">host</div>` in a block `30px` wide is
-`35.2px` wide in the engine and `38.53px` in Chromium 158.0.8127.0, and
-`<td>host</td>` in a table in the same block `35.2px` against `40.53px`.
-Measured on 10 December 2026 on `86fbc10e3`.
+**Phase 1164:** `longest_word_width` now measures shaped words with their
+font instead of multiplying UTF-8 byte count by 0.55em. The `host` float in
+a 30px parent is 38.53px, as in Chromium 158; before it was 35.2px. A cell
+with the default 1px padding on each side is 40.53px, also as in Chromium.
+The phase and finding document browser comparisons and regressions avoided.
+
+**Still open:** the minimum is not a full line-breaking implementation.
+Unicode opportunities, grapheme clusters, nowrap/pre whitespace, style
+boundaries and spacing need work.
+
+**Phase 1216** ([phase](../phases/1216-break-all-and-anywhere-break-a-word-inside-itself.md),
+[finding](../findings/1216-the-breaker-had-no-opportunity-inside-a-word.md))
+mends the line breaker's half of `break-all` and `anywhere`: a text item under
+`word-break: break-all` becomes one item per code point before the breaker, and
+one under `overflow-wrap: anywhere` is split only as the emergency CSS Text 4
+§5.5 makes it — where the word is first on a line and still does not fit, so a
+word that fits, or that fits after a break at the space before it, is never cut.
+A 50px block holding `abcdefghij` is two lines under both, as Chromium 158
+paints it; a no-break character still glues under `break-all` and does not
+under `anywhere`, and `nowrap` still has no opportunity. An independent
+216-case page loses nothing and mends 35 lines (finding 1216).
+
+What that leaves here: `overflow-wrap: break-word` still does not break
+(it is the same emergency as `anywhere` once the value is kept),
+because the computed style keeps neither `normal` nor `break-word`; a hyphen
+and a CJK ideograph are still not opportunities for the breaker, though
+`longest_word_width` reads both; and the row's own zero-width float is still
+19px against Chromium's 80px for a different reason — a zero-width block lays
+its lines out in an 800px fallback (`available_width <= 0.0f`), so the word
+fits and nothing breaks.
 
 ## Files
 
 `src/layout/FloatTableLayout.cpp` (`char_width`, `longest_word_width`,
-`min_content_width`), `tests/suites/`
+`min_content_width`), `src/layout/LayoutBox.cpp` (`split_text_at_code_points` and the
+line breaker's opportunities, Phase 1216), `tests/suites/`
 
 ## Described in
 

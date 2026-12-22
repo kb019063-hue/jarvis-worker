@@ -1071,9 +1071,18 @@ ModuleTransform transform_module_source(const std::string& source, std::size_t& 
 // HTML §8.1.3.8.1 "resolve a module specifier": a valid absolute URL, or a
 // relative URL string starting with `/`, `./`, or `../` resolved against
 // `base_url`. Bare specifiers (`"pkg"`) fail without an import map.
+// With an import map (HTML §6.5.3) the map is asked first — exact key,
+// longest prefix key, longest matching scope — and only a miss falls
+// through to the URL rules; Chromium answers each shape in
+// tools/importmap/probe.py.
 bool resolve_module_specifier(std::string_view specifier,
                               std::string_view base_url,
-                              std::string& resolved_out) {
+                              std::string& resolved_out,
+                              const dom::ImportMap* import_map) {
+    if (import_map &&
+        dom::import_map_resolve(*import_map, specifier, base_url, resolved_out)) {
+        return true;
+    }
     Url parsed;
     if (Url::parse(specifier, nullptr, parsed)) {
         resolved_out = parsed.href();
@@ -1466,9 +1475,15 @@ private:
 
         JsValue specifier_error{JsValue::make_undefined()};
         bool has_specifier_error = false;
+        // The importing module's own import map resolves its dependencies
+        // first (tools/importmap); a worker's document is none, so it
+        // passes nothing.
+        const dom::ImportMap* dep_map =
+            m_interpreter.document() ? &m_interpreter.document()->import_map() : nullptr;
         for (const ModuleDependency& dependency : record->transform.dependencies) {
             std::string resolved_dep;
-            if (!resolve_module_specifier(dependency.specifier, base_url, resolved_dep)) {
+            if (!resolve_module_specifier(dependency.specifier, base_url, resolved_dep,
+                                          dep_map)) {
                 if (!has_specifier_error) {
                     has_specifier_error = true;
                     (void)js_capture_throw([&] {
@@ -2327,8 +2342,9 @@ std::function<bool(std::function<void()>)> post_to_current_agent() {
 
 bool resolve_module_specifier_url(std::string_view specifier,
                                   std::string_view base_url,
-                                  std::string& resolved_out) {
-    return resolve_module_specifier(specifier, base_url, resolved_out);
+                                  std::string& resolved_out,
+                                  const dom::ImportMap* import_map) {
+    return resolve_module_specifier(specifier, base_url, resolved_out, import_map);
 }
 
 struct ScriptModuleGraph::Impl {
@@ -2686,7 +2702,10 @@ void WorkerObject::dispatch_page_message(const std::shared_ptr<JsStructuredClone
     event.set_property("origin", JsValue::make_string(origin));
     event.set_property("lastEventId", JsValue::make_string(""));
     event.set_property("source", JsValue::make_null());
-    event.set_property("ports", JsValue::make_array({}));
+    // `ports` is a `FrozenArray<MessagePort>` even when the packet carried
+    // none: the browser's array is frozen on every dispatch (row 94's item
+    // of task 1076, #1178; `frozen_ports` is DomEventBindings's, exported).
+    event.set_property("ports", dom::frozen_ports({}));
     event.set_property("target", target);
     event.set_property("currentTarget", target);
     attach_event_methods(event, control, /*cancelable=*/false);

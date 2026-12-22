@@ -1,13 +1,23 @@
 # An `inline-flex` or `inline-grid` box is laid out as a block-level box: it is as wide as its containing block
 
-**Still open:** `<div style="display:inline-flex">x</div>` in a block 300px
-wide with `font: 10px/12px monospace` is `300px` wide in the engine and
-`6.03px` in Chromium 158.0.8127.0; `display: inline-grid` the same, and
-`<div style="display:inline-flex"><span>a</span></div>` with an inline
-`::before` of `content: "x"` `300px` against `19.28px`. `getComputedStyle`
-answers `inline-flex` and `inline-grid` in both since Phase 848, and the layout
-reads `Display::Flex` and `Display::Grid`: the engine's `Display` has no inline
-form of the two. Measured on 11 December 2026 on this pull request's head and
+**Done in Phase 1181** ([phase](../phases/1181-inline-flex-and-inline-grid-are-laid-out-as-block-level-boxes.md),
+[finding](../findings/1181-inline-flex-and-inline-grid-are-laid-out-as-block-level-boxes.md)):
+the box is an atomic inline-level one on its parent's line, as wide as its
+content — `6.02` against Chromium 158.0.8127.0's `6.03` on all four width
+cases (the font advance's hundredth, the same the `inline-block` control
+gives), `19.27` against `19.28` for the box with the inline `::before` — and
+the line that holds one is at least as high as the block's `line-height`.
+Re-measured and claimed 17 December 2026; the cause below was still in the
+engine this morning.
+
+**Still open:** the box's height through an inline element it holds: with
+`font: 10px/12px monospace` in the block, `<div style="display:inline-flex">
+<span>s</span></div>` is `12.5px` high in the engine and `12px` in Chromium
+158.0.8127.0 — the item's own line boxes, the same on a `display: flex`
+container, so a line-height of an inline element that is a flex item and not
+the box's outside display. Measured 17 December 2026 on this pull request's
+head. The width cases above were `300px` against `6.03px` and `300px`
+against `19.28px` until Phase 1181; they were measured on 11 December 2026
 on `main`.
 
 ## Files

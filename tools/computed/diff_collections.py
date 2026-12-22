@@ -10,11 +10,11 @@ questions about those objects and grades an answer only where the two references
 agree.
 
     make diff-collections              # the lane, against the ledger
-    make diff-ranges-write        # write the ledger from a run
-    make diff-collections-mutation     # the control: a text node changes, the lane must name it
+    make diff-collections-write        # write the ledger from a run
+    make diff-collections-mutation     # token, toggle, HTML and style iterator controls must be named
     python3 tools/computed/diff_collections.py --self-test
 
-The corpus is `tools/computed/ranges.py`; the grading, the ledger and the report
+The corpus is `tools/computed/collection_objects.py`; the grading, the ledger and the report
 are `tools/computed/grading.py`, shared with the four CSSOM lanes so that what
 "the two references agree" means is written down once.
 """
@@ -22,6 +22,7 @@ are `tools/computed/grading.py`, shared with the four CSSOM lanes so that what
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 import tempfile
@@ -85,7 +86,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.limit:
         cases = cases[:args.limit]
     if args.mutation:
-        return mutation(args, cases)
+        print("class-token control:", flush=True)
+        if mutation(args, cases):
+            return 1
+        print("toggleAttribute control:", flush=True)
+        if mutation(args, toggle_mutations(cases)):
+            return 1
+        print("HTMLCollection iterator control:", flush=True)
+        if mutation(args, iteration_mutations(cases)):
+            return 1
+        print("CSSStyleDeclaration iterator control:", flush=True)
+        return mutation(args, style_mutations(cases))
     tally, raws = run(args, cases)
     # A question that throws in *all three* implementations measures nothing: it is
     # a question the corpus asked wrongly — a helper it does not have, a call that
@@ -117,8 +128,38 @@ def main(argv: list[str] | None = None) -> int:
     return grading.report(tally, ledger, args.verbose)
 
 
+def toggle_mutations(cases: list[dict]) -> list[dict]:
+    """Force the first toggle to be a no-op on the engine's page only."""
+    return [dict(case, perturb={
+        "field": "code",
+        "old": "var a = e.toggleAttribute('data-flag');",
+        "new": "var a = e.toggleAttribute('data-flag', false);",
+        "asks": [["col", "read:toggle-cycle"]],
+    }) for case in cases]
+
+
+def iteration_mutations(cases: list[dict]) -> list[dict]:
+    """Snapshot the collection before the append on the engine's page only."""
+    return [dict(case, perturb={
+        "field": "code",
+        "old": "var growing = list[Symbol.iterator]();",
+        "new": "var growing = Array.from(list)[Symbol.iterator]();",
+        "asks": [["col", "read:hc-append-before-next"]],
+    }) for case in cases]
+
+
+def style_mutations(cases: list[dict]) -> list[dict]:
+    """Snapshot one style collection before a write on the engine's page only."""
+    return [dict(case, perturb={
+        "field": "code",
+        "old": "var styleIt = style[Symbol.iterator]();",
+        "new": "var styleIt = Array.from(style)[Symbol.iterator]();",
+        "asks": [["col", "read:csd-append-before-next"]],
+    }) for case in cases]
+
+
 def mutation(args: argparse.Namespace, cases: list[dict]) -> int:
-    """Change one comment node on the page the engine alone reads.
+    """Perturb a token, toggle or iterator on the page the engine alone reads.
 
     The references read the page as written and the engine reads the page with
     one element carrying another list of the same group (a second value its
@@ -215,8 +256,7 @@ def mutation(args: argparse.Namespace, cases: list[dict]) -> int:
 
 
 def self_test() -> int:
-    """Five judgements about this lane's own corpus; the grading is Phases 806
-    and 814's, and their controls cover it."""
+    """The corpus, its isolation and controls; grading is shared with Phase 814."""
     failures = 0
 
     def check(number: int, what: str, ok: bool) -> None:
@@ -269,7 +309,125 @@ def self_test() -> int:
                           grading.Tally(), collection_objects.CANARY)
     check(5, "three answers that agree, canaries included, are graded and clean",
           tally.graded == 1 and not tally.disagreements and not tally.refusals)
-    print(f"self-test: {5 - failures} of 5 controls passed")
+    toggle_keys = {f"col:read:{name}" for name, _ in collection_objects.TOGGLE_READS}
+    toggle_keys.update(f"col:err:{name}" for name, _ in collection_objects.TOGGLE_ERRORS)
+    check(6, "all toggle questions appear exactly once in every page and in the vocabulary",
+          all(toggle_keys <= {f"{e}:{p}" for e, p in case["asks"]}
+              and len(case["asks"]) == len({tuple(ask) for ask in case["asks"]})
+              for case in cases)
+          and {key.split(":", 2)[2] for key in toggle_keys}
+          <= {entry["text"] for entry in collection_objects.vocabulary()})
+
+    iteration_keys = {f"col:read:{name}" for name, _ in collection_objects.ITERATION_READS}
+    style_keys = {f"col:read:{name}" for name, _ in collection_objects.STYLE_READS}
+    followup_keys = toggle_keys | iteration_keys | style_keys
+    # Golden digest of the original 200 cases at seed 1, on main 82135bd.
+    # Remove only the appended follow-ups: all old HTML, code, questions and
+    # mutation scopes must stay byte-for-byte the same, not just keep a count.
+    legacy = []
+    for case in collection_objects.make_cases(200, 1):
+        old = dict(case)
+        old["asks"] = [[e, p] for e, p in case["asks"] if f"{e}:{p}" not in followup_keys]
+        old["decl"] = {k: v for k, v in case["decl"].items() if k not in followup_keys}
+        old["code"] = "\n".join(line for line in case["code"].splitlines()
+                                  if not any(line.startswith(f"OUT('{key} | hits=")
+                                             for key in followup_keys)) + "\n"
+        legacy.append(old)
+    digest = hashlib.sha256(json.dumps(legacy, sort_keys=True).encode()).hexdigest()
+    check(7, "the original 200 seeded programmes, fixtures and mutation scopes are unchanged",
+          digest == "da3d4a4fca8b08edd5b690b0f180b5be25628151e0750e4a9a8f163be47cd87e")
+
+    moved = toggle_mutations(cases)
+    check(8, "the toggle control changes one call and scopes only its answer",
+          all(case["code"].count(case["perturb"]["old"]) == 1
+              and case["perturb"]["asks"] == [["col", "read:toggle-cycle"]]
+              for case in moved))
+    toggle_case = {"name": "toggle-control", "asks": [["col", "read:toggle-cycle"]],
+                   "decl": {"col:read:toggle-cycle": "toggle-cycle"}}
+    good_toggle = answer({**canaries, "col:read:toggle-cycle": 'true|""|false|null'})
+    bad_toggle = answer({**canaries, "col:read:toggle-cycle": 'false|null|true|'})
+    tally = grading.grade([toggle_case], {"toggle-control": bad_toggle},
+                          {"toggle-control": good_toggle}, {"toggle-control": good_toggle},
+                          grading.Tally(), collection_objects.CANARY)
+    check(9, "a wrong toggle result is reported as a disagreement",
+          tally.keys == ["toggle-control :: col:read:toggle-cycle"])
+    throwing = {"toggle-control": answer({**canaries, "col:read:toggle-cycle": "!TypeError"})}
+    check(10, "a toggle read that throws everywhere is refused as vacuous",
+          grading.vacuous([toggle_case], throwing, throwing, throwing)
+          == ["toggle-control :: col:read:toggle-cycle"])
+    check(11, "every page asks all isolated iteration questions once, and the vocabulary names them",
+          all(iteration_keys <= {f"{e}:{p}" for e, p in c["asks"]}
+              and len(c["asks"]) == len({tuple(ask) for ask in c["asks"]})
+              and all(c["code"].count(f"OUT('{key} | hits=") == 1 for key in iteration_keys)
+              for c in cases)
+          and {name for name, _ in collection_objects.ITERATION_READS}
+          <= {entry["text"] for entry in collection_objects.vocabulary()})
+    previous = []
+    for c in collection_objects.make_cases(200, 1):
+        old = dict(c)
+        old["asks"] = [[e, p] for e, p in c["asks"] if f"{e}:{p}" not in iteration_keys | style_keys]
+        old["decl"] = {k: v for k, v in c["decl"].items() if k not in iteration_keys | style_keys}
+        old["code"] = "\n".join(line for line in c["code"].splitlines()
+                                  if not any(line.startswith(f"OUT('{key} | hits=")
+                                             for key in iteration_keys | style_keys)) + "\n"
+        previous.append(old)
+    digest = hashlib.sha256(json.dumps(previous, sort_keys=True).encode()).hexdigest()
+    check(12, "the 200 seeded-plus-toggle cases from main 66cf073 are unchanged",
+          digest == "b0ef8bfdebcfc084b19e03beeacf64f19237fa38af9999f24c3d3838cf400896")
+    moved = iteration_mutations(cases)
+    check(13, "the iterator control snapshots one call and scopes only its answer",
+          all(c["code"].count(c["perturb"]["old"]) == 1
+              and c["perturb"]["asks"] == [["col", "read:hc-append-before-next"]]
+              for c in moved))
+    iter_case = {"name": "iterator-control", "asks": [["col", "read:hc-append-before-next"]]}
+    good_iter = {"iterator-control": answer({**canaries, "col:read:hc-append-before-next": "a,b,c,d"})}
+    bad_iter = {"iterator-control": answer({**canaries, "col:read:hc-append-before-next": "a,b,c"})}
+    tally = grading.grade([iter_case], bad_iter, good_iter, good_iter, grading.Tally(),
+                          collection_objects.CANARY)
+    check(14, "a snapshot iterator missing the appended child is reported",
+          tally.keys == ["iterator-control :: col:read:hc-append-before-next"])
+    throwing = {"iterator-control": answer({**canaries, "col:read:hc-append-before-next": "!TypeError"})}
+    check(15, "an iteration question throwing everywhere is refused as vacuous",
+          grading.vacuous([iter_case], throwing, throwing, throwing)
+          == ["iterator-control :: col:read:hc-append-before-next"])
+    check(16, "every page asks every isolated style question once, named in the vocabulary",
+          all(style_keys <= {f"{e}:{p}" for e, p in c["asks"]}
+              and len(c["asks"]) == len({tuple(ask) for ask in c["asks"]})
+              and all(c["code"].count(f"OUT('{key} | hits=") == 1 for key in style_keys)
+              for c in cases)
+          and {name for name, _ in collection_objects.STYLE_READS}
+          <= {entry["text"] for entry in collection_objects.vocabulary()})
+    previous = []
+    for c in collection_objects.make_cases(200, 1):
+        old = dict(c)
+        old["asks"] = [[e, p] for e, p in c["asks"] if f"{e}:{p}" not in style_keys]
+        old["decl"] = {k: v for k, v in c["decl"].items() if k not in style_keys}
+        old["code"] = "\n".join(line for line in c["code"].splitlines()
+                                  if not any(line.startswith(f"OUT('{key} | hits=")
+                                             for key in style_keys)) + "\n"
+        previous.append(old)
+    digest = hashlib.sha256(json.dumps(previous, sort_keys=True).encode()).hexdigest()
+    check(17, "all 200 cases from main aaa30ff, including toggle and HTML iterators, are unchanged",
+          digest == "0f8ec8ffff646652374e1914fb0453875576d2d05fb57fb7233e0bfa633a8369")
+    moved = style_mutations(cases)
+    check(18, "the style iterator control snapshots one call and scopes only its answer",
+          all(c["code"].count(c["perturb"]["old"]) == 1
+              and c["perturb"]["asks"] == [["col", "read:csd-append-before-next"]]
+              for c in moved))
+    style_case = {"name": "style-control", "asks": [["col", "read:csd-rule-collection"]]}
+    good_style = {"style-control": answer({**canaries, "col:read:csd-rule-collection":
+                                           "color,width|true|3|color,width,height"})}
+    bad_style = {"style-control": answer({**canaries, "col:read:csd-rule-collection":
+                                          "color,width|false|3|color,width,height"})}
+    tally = grading.grade([style_case], bad_style, good_style, good_style, grading.Tally(),
+                          collection_objects.CANARY)
+    check(19, "a rule that hands out a different style object is reported",
+          tally.keys == ["style-control :: col:read:csd-rule-collection"])
+    throwing = {"style-control": answer({**canaries, "col:read:csd-rule-collection": "!TypeError"})}
+    check(20, "a style collection read throwing everywhere is refused as vacuous",
+          grading.vacuous([style_case], throwing, throwing, throwing)
+          == ["style-control :: col:read:csd-rule-collection"])
+    print(f"self-test: {20 - failures} of 20 controls passed")
     if failures:
         print(f"FAIL: {failures} control(s) failed")
         return 1

@@ -1,0 +1,30 @@
+<!DOCTYPE html><html><head><style>
+html,body{margin:0;padding:0}html{font:10px/12px monospace}
+.cf::after { content: ""; display: block; clear: both }
+</style></head><body><pre id="o" style="display:none">PENDING</pre><script>
+document.body.setAttribute('style','width:800px');
+function el(tag, attrs, text) { var e=document.createElement(tag); for (var k in attrs) e.setAttribute(k, attrs[k]); if (text!==undefined) e.textContent=text; return e; }
+function st(s){ var e=el('style',{},s); document.head.appendChild(e); return e; }
+var out = [];
+function measure(name, build) {
+  var w = el('div',{style:'width:800px;position:relative;display:flow-root'});
+  var host = build(w);
+  w.appendChild(host);
+  document.body.appendChild(w);
+  var r = host.getBoundingClientRect();
+  out.push(name + ' => host ' + r.x + ',' + r.y + ' ' + r.width + 'x' + r.height);
+}
+var K = 0;
+measure('clearfix', function(w){ w.appendChild(el('style',{}, '.x'+K+'::after { content: ""; display: block; clear: both }')); var h = el('div',{class:'x'+(K++)}); h.appendChild(el('div',{style:'float:left;width:50px;height:40px'})); return h; });
+measure('block-before', function(w){ st('.a1::before { content: "x"; display: block }'); var h = el('div',{class:'a1'}); h.appendChild(el('div',{},'one')); return h; });
+measure('block-after-hw', function(w){ st('.a2::after { content: "y"; display: block; height: 30px; width: 50px }'); var h = el('div',{class:'a2'}); h.appendChild(el('div',{},'one')); return h; });
+measure('block-before-h', function(w){ st('.a3::before { content: ""; display: block; height: 20px }'); var h = el('div',{class:'a3'}); h.appendChild(el('div',{},'one')); return h; });
+measure('block-before-m', function(w){ st('.a4::before { content: "m"; display: block; margin: 10px 0; text-align: right }'); var h = el('div',{class:'a4'}); h.appendChild(el('div',{},'one')); return h; });
+measure('list-item', function(w){ st('.a5::before { content: "li"; display: list-item }'); var h = el('div',{class:'a5'}); h.appendChild(el('div',{},'one')); return h; });
+measure('table', function(w){ st('.a6::before { content: "tb"; display: table }'); var h = el('div',{class:'a6'}); h.appendChild(el('div',{},'one')); return h; });
+measure('inline-block', function(w){ st('.a7::before { content: "ib"; display: inline-block; width: 40px; height: 20px }'); return el('div',{class:'a7'}); });
+measure('flexhost', function(w){ st('.a8::before { content: "1" } .a8::after { content: "3" }'); var h = el('div',{class:'a8',style:'display:flex'}); return h; });
+measure('abs', function(w){ st('.a9::after { content: "ab"; position: absolute; right: 0; top: 0 }'); var h = el('div',{class:'a9'}); return h; });
+measure('floated', function(w){ st('.b1::before { content: "fl"; float: right }'); var h = el('div',{class:'b1'}); h.appendChild(el('div',{},'one')); return h; });
+document.getElementById('o').textContent = out.join('\n');
+</script></body></html>

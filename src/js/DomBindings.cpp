@@ -2,6 +2,7 @@
 // a node, DOMException and the conversions everything else uses. See
 // DomBindings.hpp for the design.
 
+#include "litebird/css/CssParser.hpp"
 #include "litebird/js/DomBindings.hpp"
 #include "litebird/js/DomLive.hpp"
 #include "litebird/dom/ProcessingInstruction.hpp"
@@ -11,6 +12,7 @@
 
 #include <cmath>
 #include <deque>
+#include <limits>
 #include <mutex>
 
 namespace litebird {
@@ -35,764 +37,58 @@ namespace dom {
 // at the end of input; CSS comments are whitespace wherever whitespace
 // stands (Phase 949: `not` used to be read as nothing, and any type or
 // feature the evaluator did not know matched).
-bool evaluate_media_query(const std::string& query) {
-    // The window the page asks about: the realm's viewport where there is
-    // one, the start-up screen where there is not. The device is this
-    // window too — there is no other screen behind it — and 800x600 is
-    // 4:3 exactly.
+bool evaluate_media_query(const std::string& query, const Document* doc, bool hover_is_none) {
+    // The window the page asks about: the given document's (or active realm's)
+    // viewport where there is one, the start-up screen where there is not.
+    // The device size comes from the root ancestor viewport (the top-level
+    // browsing context), so nested iframes see the screen rather than their own box.
     double window_w = 1024.0;
     double window_h = 768.0;
-    {
+    double device_w = 1024.0;
+    double device_h = 768.0;
+    const Document* target_doc = doc;
+    if (!target_doc) {
         Realm& realm = current_realm();
-        if (realm.alive && realm.document) {
-            window_w = realm.document->viewport_width();
-            window_h = realm.document->viewport_height();
-        }
+        if (realm.alive && realm.document) target_doc = realm.document.get();
     }
-    const double k_window_w = window_w;
-    const double k_window_h = window_h;
-    const double k_device_w = window_w;
-    const double k_device_h = window_h;
-    const double k_dppx = 1.0;                        // a 96 dpi screen
-    const double k_ratio = window_w / window_h;       // 4:3 at 800x600
-    const double k_color_bits = 8.0;                  // an sRGB screen
-
-    // The three answers a condition gives (Media Queries 4 §3.2): an
-    // unknown feature is not false — `or` with a true answer is true, `and`
-    // with a false one is false, and a `not` leaves it unknown — and a
-    // query that ends unknown does not match.
-    enum class MediaAnswer { False, True, Unknown };
-    auto answer_of = [](bool ok) { return ok ? MediaAnswer::True : MediaAnswer::False; };
-    auto negate = [](MediaAnswer a) {
-        return a == MediaAnswer::True ? MediaAnswer::False
-             : a == MediaAnswer::False ? MediaAnswer::True : MediaAnswer::Unknown;
-    };
-    auto combine_and = [](MediaAnswer a, MediaAnswer b) {
-        if (a == MediaAnswer::False || b == MediaAnswer::False) return MediaAnswer::False;
-        if (a == MediaAnswer::Unknown || b == MediaAnswer::Unknown) return MediaAnswer::Unknown;
-        return MediaAnswer::True;
-    };
-    auto combine_or = [](MediaAnswer a, MediaAnswer b) {
-        if (a == MediaAnswer::True || b == MediaAnswer::True) return MediaAnswer::True;
-        if (a == MediaAnswer::Unknown || b == MediaAnswer::Unknown) return MediaAnswer::Unknown;
-        return MediaAnswer::False;
-    };
-
-    // A cursor over one query's text. `failed` is the query that does not
-    // parse: it poisons the whole query to `not all`, false whatever a
-    // leading `not` says.
-    struct Cursor {
-        const std::string& s;
-        std::size_t i{0};
-        bool failed{false};
-
-        static bool is_space(char c) {
-            return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
-        }
-        void skip_ws() {
-            // CSS comments are whitespace wherever whitespace stands; one
-            // the text ends inside ends with the text.
-            for (;;) {
-                while (i < s.size() && is_space(s[i])) ++i;
-                if (i + 1 < s.size() && s[i] == '/' && s[i + 1] == '*') {
-                    i += 2;
-                    while (i + 1 < s.size() && !(s[i] == '*' && s[i + 1] == '/')) ++i;
-                    if (i < s.size()) i += 2;
-                    continue;
-                }
-                return;
-            }
-        }
-        bool at_end() { skip_ws(); return i >= s.size(); }
-        bool peek(char c) { skip_ws(); return i < s.size() && s[i] == c; }
-        // One ident: a letter, a hyphen or an underscore to start, then
-        // those plus digits.
-        std::string ident() {
-            skip_ws();
-            std::size_t start = i;
-            if (i < s.size() && (isalpha(static_cast<unsigned char>(s[i])) ||
-                                 s[i] == '-' || s[i] == '_')) {
-                ++i;
-                while (i < s.size() && (isalnum(static_cast<unsigned char>(s[i])) ||
-                                        s[i] == '-' || s[i] == '_')) {
-                    ++i;
-                }
-            }
-            return s.substr(start, i - start);
-        }
-        // A keyword of the grammar: the ident, with whitespace or the end
-        // behind it — `not(` is a function token, not the keyword, and the
-        // query it opens does not parse.
-        bool keyword(const char* w) {
-            std::size_t save = i;
-            if (ascii_lower(ident()) != w) {
-                i = save;
-                return false;
-            }
-            if (i < s.size() && s[i] == '(') {
-                failed = true;
-                i = save;
-                return false;
-            }
-            return true;
-        }
-        // The text from the cursor to the `)` that closes the group the
-        // caller has already taken, balanced over nested parens. Where the
-        // text ends with the group still open, the group is closed where
-        // the text ends — a CSS token stream closes its constructs at the
-        // end of input, and the query is the one that results, not a
-        // malformed one (the landing watch's matrix, 8 December 2026:
-        // `screen and (min-width: 100px` and `((color)` match).
-        std::string balanced_inner() {
-            std::string out;
-            int depth = 0;
-            while (i < s.size()) {
-                const char ch = s[i];
-                if (ch == '(') {
-                    ++depth;
-                } else if (ch == ')') {
-                    if (depth == 0) return out;
-                    --depth;
-                }
-                out += ch;
-                ++i;
-            }
-            return out;
-        }
-    };
-
-    // A `<length>`: a number and the unit it names, as px — 0 may stand
-    // without a unit — a `calc()` of such lengths added and subtracted, or
-    // the viewport units `vw`/`vh`/`vmin`/`vmax`. A `calc(` the text ends
-    // inside is closed where the text ends.
-    auto parse_length = [&](const std::string& raw, double& out) {
-        const std::string text = strip_ascii_space(raw);
-        if (text.empty()) return false;
-        if (ascii_lower(text).rfind("calc(", 0) == 0) {
-            std::string body = text.substr(5);
-            if (!body.empty() && body.back() == ')') body.pop_back();
-            // else the text ends inside the calc: closed there.
-            double total = 0;
-            double sign = 1.0;
-            bool have_term = false;
-            std::size_t j = 0;
-            while (j < body.size()) {
-                if (Cursor::is_space(body[j])) { ++j; continue; }
-                if (body[j] == '+') { sign = 1.0; ++j; continue; }
-                if (body[j] == '-') { sign = -1.0; ++j; continue; }
-                const std::size_t start = j;
-                while (j < body.size() && !Cursor::is_space(body[j]) &&
-                       body[j] != '+' && body[j] != '-') {
-                    ++j;
-                }
-                const std::string term = body.substr(start, j - start);
-                char* end = nullptr;
-                const double number = std::strtod(term.c_str(), &end);
-                if (end == term.c_str()) return false;
-                const std::string unit = ascii_lower(std::string(end));
-                double px = number;
-                if (unit == "px" || (number == 0 && unit.empty())) {
-                } else if (unit == "em" || unit == "rem") px = number * 16.0;
-                else if (unit == "pt") px = number * 96.0 / 72.0;
-                else if (unit == "in") px = number * 96.0;
-                else if (unit == "cm") px = number * 96.0 / 2.54;
-                else if (unit == "mm") px = number * 96.0 / 25.4;
-                else if (unit == "q") px = number * 96.0 / 101.6;
-                else if (unit == "vw") px = number * k_window_w / 100.0;
-                else if (unit == "vh") px = number * k_window_h / 100.0;
-                else if (unit == "vmin") px = number * std::min(k_window_w, k_window_h) / 100.0;
-                else if (unit == "vmax") px = number * std::max(k_window_w, k_window_h) / 100.0;
-                else return false;
-                total += sign * px;
-                sign = 1.0;
-                have_term = true;
-            }
-            if (!have_term) return false;
-            out = total;
-            return true;
-        }
-        char* end = nullptr;
-        const double number = std::strtod(text.c_str(), &end);
-        if (end == text.c_str()) return false;
-        const std::string unit = ascii_lower(std::string(end));
-        if (unit.empty()) {
-            if (number != 0) return false;
-            out = 0;
-            return true;
-        }
-        if (unit == "px") { out = number; return true; }
-        if (unit == "em" || unit == "rem") { out = number * 16.0; return true; }
-        if (unit == "pt") { out = number * 96.0 / 72.0; return true; }
-        if (unit == "in") { out = number * 96.0; return true; }
-        if (unit == "cm") { out = number * 96.0 / 2.54; return true; }
-        if (unit == "mm") { out = number * 96.0 / 25.4; return true; }
-        if (unit == "q") { out = number * 96.0 / 101.6; return true; }
-        if (unit == "vw") { out = number * k_window_w / 100.0; return true; }
-        if (unit == "vh") { out = number * k_window_h / 100.0; return true; }
-        if (unit == "vmin") { out = number * std::min(k_window_w, k_window_h) / 100.0; return true; }
-        if (unit == "vmax") { out = number * std::max(k_window_w, k_window_h) / 100.0; return true; }
-        return false;
-    };
-
-    // A `<ratio>`: two numbers around a `/`, or one bare number.
-    auto parse_ratio = [](const std::string& raw, double& out) {
-        const std::string text = strip_ascii_space(raw);
-        const std::size_t slash = text.find('/');
-        if (slash == std::string::npos) {
-            char* end = nullptr;
-            const double number = std::strtod(text.c_str(), &end);
-            if (end != text.c_str() && *end == '\0' && number > 0) {
-                out = number;
-                return true;
-            }
-            return false;
-        }
-        const std::string w_text = text.substr(0, slash);
-        const std::string h_text = text.substr(slash + 1);
-        char* end = nullptr;
-        const double w = std::strtod(w_text.c_str(), &end);
-        if (end != w_text.c_str() + w_text.size() || w <= 0) return false;
-        const double h = std::strtod(h_text.c_str(), &end);
-        if (end != h_text.c_str() + h_text.size() || h <= 0) return false;
-        out = w / h;
-        return true;
-    };
-
-    // A `<resolution>`: dpi, dpcm, dppx or the `x` shorthand, as dppx.
-    auto parse_resolution = [](const std::string& raw, double& out) {
-        const std::string text = strip_ascii_space(raw);
-        char* end = nullptr;
-        const double number = std::strtod(text.c_str(), &end);
-        if (end == text.c_str()) return false;
-        const std::string unit = ascii_lower(std::string(end));
-        if (unit == "dpi") { out = number / 96.0; return true; }
-        if (unit == "dpcm") { out = number * 2.54 / 96.0; return true; }
-        if (unit == "dppx" || unit == "x") { out = number; return true; }
-        return false;
-    };
-
-    // A bare number, with no unit behind it.
-    auto parse_number = [](const std::string& raw, double& out) {
-        const std::string text = strip_ascii_space(raw);
-        char* end = nullptr;
-        const double number = std::strtod(text.c_str(), &end);
-        if (end == text.c_str() || *end != '\0') return false;
-        out = number;
-        return true;
-    };
-
-    auto is_min = [](const std::string& name) { return name.rfind("min-", 0) == 0; };
-    auto is_max = [](const std::string& name) { return name.rfind("max-", 0) == 0; };
-    auto bare_name = [&](const std::string& name) {
-        return (is_min(name) || is_max(name)) ? name.substr(4) : name;
-    };
-
-    // One feature, with `""` as its value in the boolean context. Unknown is
-    // the answer for a feature the engine does not know and for a value that
-    // does not fit the feature's grammar — a browser that knows neither
-    // answers the same way (Media Queries 4 §3.2).
-    auto eval_feature = [&](const std::string& raw_name,
-                            const std::string& raw_value) -> MediaAnswer {
-        std::string name = ascii_lower(strip_ascii_space(raw_name));
-        // The -webkit device-pixel-ratio family: the prefix stands before
-        // the min- and max- the bare name is read through.
-        if (name.rfind("-webkit-", 0) == 0) name = name.substr(8);
-        const std::string value = strip_ascii_space(raw_value);
-        const bool bool_ctx = value.empty();
-        const std::string bare = bare_name(name);
-        const bool want_min = is_min(name);
-        const bool want_max = is_max(name);
-
-        auto compare = [&](double wanted, double actual) -> MediaAnswer {
-            if (want_min) return answer_of(actual >= wanted);
-            if (want_max) return answer_of(actual <= wanted);
-            return answer_of(std::abs(actual - wanted) < 1e-6);
-        };
-
-        // Width, height and their device cousins, with min- and max-.
-        if (bare == "width" || bare == "inline-size") {
-            if (bool_ctx) return MediaAnswer::True;
-            double wanted = 0;
-            if (!parse_length(value, wanted)) return MediaAnswer::Unknown;
-            return compare(wanted, k_window_w);
-        }
-        if (bare == "height" || bare == "block-size") {
-            if (bool_ctx) return MediaAnswer::True;
-            double wanted = 0;
-            if (!parse_length(value, wanted)) return MediaAnswer::Unknown;
-            return compare(wanted, k_window_h);
-        }
-        if (bare == "device-width") {
-            if (bool_ctx) return MediaAnswer::True;
-            double wanted = 0;
-            if (!parse_length(value, wanted)) return MediaAnswer::Unknown;
-            return compare(wanted, k_device_w);
-        }
-        if (bare == "device-height") {
-            if (bool_ctx) return MediaAnswer::True;
-            double wanted = 0;
-            if (!parse_length(value, wanted)) return MediaAnswer::Unknown;
-            return compare(wanted, k_device_h);
-        }
-        // A ratio, and the device one.
-        if (bare == "aspect-ratio" || bare == "device-aspect-ratio") {
-            if (bool_ctx) return MediaAnswer::True;
-            double wanted = 0;
-            if (!parse_ratio(value, wanted)) return MediaAnswer::Unknown;
-            return compare(wanted, k_ratio);
-        }
-        // A resolution, and the -webkit device-pixel-ratio beside it.
-        if (bare == "resolution") {
-            if (bool_ctx) return MediaAnswer::True;
-            double wanted = 0;
-            if (!parse_resolution(value, wanted)) return MediaAnswer::Unknown;
-            return compare(wanted, k_dppx);
-        }
-        if (bare == "device-pixel-ratio") {
-            if (bool_ctx) return MediaAnswer::True;
-            double wanted = 0;
-            if (!parse_number(value, wanted)) return MediaAnswer::Unknown;
-            return compare(wanted, k_dppx);
-        }
-        // What kind of surface the engine is, and how it behaves.
-        if (name == "orientation") {
-            if (bool_ctx) return MediaAnswer::True;
-            const std::string v = ascii_lower(value);
-            if (v == "landscape") return answer_of(k_window_w >= k_window_h);
-            if (v == "portrait") return answer_of(k_window_h >= k_window_w);
-            return MediaAnswer::Unknown;
-        }
-        if (name == "prefers-color-scheme") {
-            if (bool_ctx) return MediaAnswer::True;
-            const std::string v = ascii_lower(value);
-            if (v == "light") return MediaAnswer::True;
-            if (v == "dark") return MediaAnswer::False;
-            return MediaAnswer::Unknown;
-        }
-        if (name == "prefers-reduced-motion") {
-            if (bool_ctx) return MediaAnswer::True;
-            const std::string v = ascii_lower(value);
-            if (v == "no-preference") return MediaAnswer::True;
-            if (v == "reduce") return MediaAnswer::False;
-            return MediaAnswer::Unknown;
-        }
-        if (name == "prefers-reduced-transparency") {
-            if (bool_ctx) return MediaAnswer::True;
-            if (ascii_lower(value) == "no-preference") return MediaAnswer::True;
-            return MediaAnswer::Unknown;
-        }
-        if (name == "prefers-contrast") {
-            if (bool_ctx) return MediaAnswer::True;
-            const std::string v = ascii_lower(value);
-            if (v == "no-preference") return MediaAnswer::True;
-            if (v == "more" || v == "less" || v == "custom") return MediaAnswer::False;
-            return MediaAnswer::Unknown;
-        }
-        if (name == "inverted-colors") {
-            if (bool_ctx) return MediaAnswer::True;
-            if (ascii_lower(value) == "none") return MediaAnswer::True;
-            return MediaAnswer::Unknown;
-        }
-        if (name == "forced-colors") {
-            if (bool_ctx) return MediaAnswer::True;
-            const std::string v = ascii_lower(value);
-            if (v == "none") return MediaAnswer::True;
-            if (v == "active") return MediaAnswer::False;
-            return MediaAnswer::Unknown;
-        }
-        if (name == "dynamic-range" || name == "video-dynamic-range") {
-            if (bool_ctx) return MediaAnswer::True;
-            const std::string v = ascii_lower(value);
-            if (v == "standard") return MediaAnswer::True;
-            if (v == "high") return MediaAnswer::False;
-            return MediaAnswer::Unknown;
-        }
-        if (name == "display-mode") {
-            if (bool_ctx) return MediaAnswer::True;
-            if (ascii_lower(value) == "browser") return MediaAnswer::True;
-            return MediaAnswer::Unknown;
-        }
-        if (name == "scripting") {
-            if (bool_ctx) return MediaAnswer::True;
-            const std::string v = ascii_lower(value);
-            if (v == "enabled") return MediaAnswer::True;
-            if (v == "none" || v == "initial-only") return MediaAnswer::False;
-            return MediaAnswer::Unknown;
-        }
-        if (name == "color-gamut") {
-            if (bool_ctx) return MediaAnswer::True;
-            const std::string v = ascii_lower(value);
-            if (v == "srgb") return MediaAnswer::True;
-            if (v == "p3" || v == "rec2020") return MediaAnswer::False;
-            return MediaAnswer::Unknown;
-        }
-        if (bare == "color") {
-            if (bool_ctx) return MediaAnswer::True;
-            double wanted = 0;
-            if (!parse_number(value, wanted)) return MediaAnswer::Unknown;
-            return compare(wanted, k_color_bits);
-        }
-        if (bare == "color-index") {
-            // No indexed palette here: the boolean context is false, so
-            // `not (color-index)` matches (the watch's matrix).
-            if (bool_ctx) return MediaAnswer::False;
-            double wanted = 0;
-            if (!parse_number(value, wanted)) return MediaAnswer::Unknown;
-            return compare(wanted, 0.0);
-        }
-        if (bare == "monochrome") {
-            // Not a monochrome screen: the boolean context is false, so
-            // `(monochrome)` does not match and `not (monochrome)` does.
-            if (bool_ctx) return MediaAnswer::False;
-            double wanted = 0;
-            if (!parse_number(value, wanted)) return MediaAnswer::Unknown;
-            return compare(wanted, 0.0);
-        }
-        if (name == "grid") {
-            if (bool_ctx) return MediaAnswer::True;
-            double wanted = 0;
-            if (!parse_number(value, wanted)) return MediaAnswer::Unknown;
-            if (wanted == 0) return MediaAnswer::True;
-            if (wanted == 1) return MediaAnswer::False;
-            return MediaAnswer::Unknown;
-        }
-        if (name == "update") {
-            if (bool_ctx) return MediaAnswer::True;
-            const std::string v = ascii_lower(value);
-            if (v == "fast") return MediaAnswer::True;
-            if (v == "slow" || v == "none") return MediaAnswer::False;
-            return MediaAnswer::Unknown;
-        }
-        if (name == "overflow-block" || name == "overflow-inline") {
-            if (bool_ctx) return MediaAnswer::True;
-            const std::string v = ascii_lower(value);
-            if (v == "scroll") return MediaAnswer::True;
-            if (v == "visible" || v == "none" || v == "clip") return MediaAnswer::False;
-            return MediaAnswer::Unknown;
-        }
-        if (name == "hover" || name == "any-hover") {
-            if (bool_ctx) return MediaAnswer::True;
-            const std::string v = ascii_lower(value);
-            if (v == "hover") return MediaAnswer::True;
-            if (v == "none") return MediaAnswer::False;
-            return MediaAnswer::Unknown;
-        }
-        // The headless screen has no pointing device: `none` is its answer,
-        // and neither `fine` nor `coarse` is.
-        if (name == "pointer" || name == "any-pointer") {
-            if (bool_ctx) return MediaAnswer::True;
-            const std::string v = ascii_lower(value);
-            if (v == "none") return MediaAnswer::True;
-            if (v == "fine" || v == "coarse") return MediaAnswer::False;
-            return MediaAnswer::Unknown;
-        }
-        if (name == "scan") {
-            if (bool_ctx) return MediaAnswer::True;
-            if (ascii_lower(value) == "progressive") return MediaAnswer::True;
-            return MediaAnswer::Unknown;
-        }
-        if (name == "environment-blending") {
-            if (bool_ctx) return MediaAnswer::True;
-            if (ascii_lower(value) == "opaque") return MediaAnswer::True;
-            return MediaAnswer::Unknown;
-        }
-        // A feature this engine does not know: unknown, not false.
-        return MediaAnswer::Unknown;
-    };
-
-    // The answer a feature family gives here, for the modern range form:
-    // the family's value, or whether the name is one the range form takes.
-    auto range_value = [&](const std::string& name, double& out) {
-        const std::string bare = bare_name(ascii_lower(name));
-        if (bare == "width" || bare == "inline-size") { out = k_window_w; return true; }
-        if (bare == "height" || bare == "block-size") { out = k_window_h; return true; }
-        if (bare == "device-width") { out = k_device_w; return true; }
-        if (bare == "device-height") { out = k_device_h; return true; }
-        if (bare == "aspect-ratio" || bare == "device-aspect-ratio") { out = k_ratio; return true; }
-        if (bare == "resolution" || bare == "device-pixel-ratio") { out = k_dppx; return true; }
-        if (bare == "color") { out = k_color_bits; return true; }
-        if (bare == "color-index" || bare == "monochrome") { out = 0.0; return true; }
-        return false;
-    };
-    auto range_side = [&](const std::string& side, const std::string& bare, double& out) {
-        if (bare == "width" || bare == "inline-size" || bare == "height" ||
-            bare == "block-size" || bare == "device-width" || bare == "device-height") {
-            return parse_length(side, out);
-        }
-        if (bare == "aspect-ratio" || bare == "device-aspect-ratio") return parse_ratio(side, out);
-        if (bare == "resolution") return parse_resolution(side, out);
-        if (bare == "device-pixel-ratio" || bare == "color" || bare == "color-index" ||
-            bare == "monochrome") {
-            return parse_number(side, out);
-        }
-        return false;
-    };
-    // One comparison of the range form: the token is `<` or `<=` when it
-    // reads toward the smaller side (`less_than`), and the name sits on one
-    // side of it — `name < wanted`, `wanted < name`, and the inclusive
-    // forms of both.
-    auto range_compare = [&](bool name_on_left, bool less_than, bool inclusive,
-                             bool equality, double wanted, double actual) {
-        if (equality) {
-            // `=`: equality, whichever side the name sat on.
-            return answer_of(std::abs(actual - wanted) < 1e-6);
-        }
-        bool ok;
-        if (name_on_left) {
-            ok = less_than ? (inclusive ? actual <= wanted : actual < wanted)
-                           : (inclusive ? actual >= wanted : actual > wanted);
-        } else {
-            ok = less_than ? (inclusive ? actual >= wanted : actual > wanted)
-                           : (inclusive ? actual <= wanted : actual < wanted);
-        }
-        return answer_of(ok);
-    };
-
-    // One `(...)` group the cursor stands at: the text between its
-    // parentheses, read balanced. A group the text ends inside is closed
-    // where the text ends; anything else standing where the group ends is
-    // a query that does not parse.
-    auto read_group = [](Cursor& c) -> std::string {
-        c.skip_ws();
-        if (c.i >= c.s.size() || c.s[c.i] != '(') {
-            c.failed = true;
-            return std::string();
-        }
-        ++c.i;
-        const std::string inner = c.balanced_inner();
-        if (!c.failed) {
-            c.skip_ws();
-            if (c.i < c.s.size()) {
-                if (c.s[c.i] == ')') ++c.i;
-                else c.failed = true;
-            }
-            // The text ending inside the group is no failure: the group is
-            // closed there and the query read as it stands.
-        }
-        return inner;
-    };
-
-    // One `(...)` group, from its inner text: a feature, a modern range
-    // around one, or a media condition nested inside.
-    std::function<MediaAnswer(const std::string&)> eval_condition_text;
-    auto eval_group_inner = [&](const std::string& inner) -> MediaAnswer {
-        const std::string text = strip_ascii_space(inner);
-        if (text.empty()) return MediaAnswer::Unknown;  // `()` does not hold a question
-        // A nested condition: it opens with a group, or with the `not` of
-        // `not (…)` — a condition has no other way to begin.
-        if (text.front() == '(') return eval_condition_text(text);
-        {
-            Cursor probe{text, 0, false};
-            const std::string first = probe.ident();
-            probe.skip_ws();
-            if (ascii_lower(first) == "not" && probe.i < text.size() && text[probe.i] == '(') {
-                return eval_condition_text(text);
-            }
-        }
-        // A feature with its value, split at the top-level colon.
-        {
-            int depth = 0;
-            std::size_t colon = std::string::npos;
-            for (std::size_t j = 0; j < text.size(); ++j) {
-                if (text[j] == '(') ++depth;
-                else if (text[j] == ')') { if (depth > 0) --depth; }
-                else if (text[j] == ':' && depth == 0) { colon = j; break; }
-            }
-            if (colon != std::string::npos) {
-                const std::string name = text.substr(0, colon);
-                const std::string value = text.substr(colon + 1);
-                if (strip_ascii_space(value).empty()) return MediaAnswer::Unknown;
-                return eval_feature(name, value);
-            }
-        }
-        // The modern range form: `name >= value`, `value <= name <= value`,
-        // and the other ways, with `<` and `>` strict.
-        {
-            std::size_t op_at = std::string::npos;
-            bool inclusive = true;
-            bool less_than = true;
-            bool equality = false;
-            int depth = 0;
-            for (std::size_t j = 0; j < text.size(); ++j) {
-                if (text[j] == '(') ++depth;
-                else if (text[j] == ')') { if (depth > 0) --depth; }
-                else if (depth == 0 && (text[j] == '<' || text[j] == '>' || text[j] == '=')) {
-                    op_at = j;
-                    less_than = text[j] == '<';
-                    equality = text[j] == '=';
-                    inclusive = equality || (j + 1 < text.size() && text[j + 1] == '=');
-                    break;
-                }
-            }
-            if (op_at != std::string::npos) {
-                const std::string left = strip_ascii_space(text.substr(0, op_at));
-                const std::string after = strip_ascii_space(text.substr(op_at + (inclusive ? 2 : 1)));
-                // A second operator makes it a chain `a <= name <= b`, with
-                // the name in the middle.
-                std::size_t op2_at = std::string::npos;
-                bool inclusive2 = true;
-                bool equality2 = false;
-                for (std::size_t j = 0; j < after.size(); ++j) {
-                    if (after[j] == '<' || after[j] == '>' || after[j] == '=') {
-                        op2_at = j;
-                        equality2 = after[j] == '=';
-                        inclusive2 = equality2 || (j + 1 < after.size() && after[j + 1] == '=');
-                        break;
-                    }
-                }
-                // Which side the name sits on: an ident opens the text, or
-                // the chain puts it in the middle.
-                const bool name_on_left = !left.empty() &&
-                                          isalpha(static_cast<unsigned char>(left.front()));
-                double actual = 0;
-                if (op2_at != std::string::npos && !equality && !equality2) {
-                    const std::string name = ascii_lower(strip_ascii_space(after.substr(0, op2_at)));
-                    if (!range_value(name, actual)) return MediaAnswer::Unknown;
-                    const std::string bare = bare_name(name);
-                    // One value on each side of the name, each operator its
-                    // own direction and inclusiveness: the first operator
-                    // has the name on its right, the second on its left.
-                    const std::string high_side = strip_ascii_space(after.substr(op2_at + (inclusive2 ? 2 : 1)));
-                    double low = 0;
-                    double high = 0;
-                    if (!range_side(left, bare, low) || !range_side(high_side, bare, high)) {
-                        return MediaAnswer::Unknown;
-                    }
-                    const bool less_than2 = after[op2_at] == '<';
-                    const MediaAnswer low_ok = range_compare(false, less_than, inclusive, equality, low, actual);
-                    const MediaAnswer high_ok = range_compare(true, less_than2, inclusive2, equality2, high, actual);
-                    return combine_and(low_ok, high_ok);
-                }
-                const std::string name = ascii_lower(name_on_left ? left : after);
-                const std::string side = name_on_left ? after : left;
-                if (!range_value(name, actual)) return MediaAnswer::Unknown;
-                double wanted = 0;
-                if (!range_side(side, bare_name(name), wanted)) return MediaAnswer::Unknown;
-                // The name sat on the left of the operator when it opened
-                // the text, and on the right otherwise.
-                return range_compare(name_on_left, less_than, inclusive, equality, wanted, actual);
-            }
-        }
-        // A bare feature: the boolean context.
-        {
-            Cursor probe{text, 0, false};
-            const std::string name = probe.ident();
-            probe.skip_ws();
-            if (!probe.at_end() || name.empty()) return MediaAnswer::Unknown;
-            return eval_feature(name, "");
-        }
-    };
-
-    // One media query — no commas in it: `[only | not]? media-type
-    // [and group]*`, or a media condition: `not`? group [and group]*
-    // [or group]*. The `not` of a type query negates the whole of it; the
-    // `not` of a condition negates its first group (Media Queries 4 §3.1).
-    eval_condition_text = [&](const std::string& text) -> MediaAnswer {
-        Cursor c{text, 0, false};
-        bool modifier_not = false;
-        bool modifier_only = false;
-        if (c.keyword("not")) modifier_not = true;
-        else if (c.keyword("only")) modifier_only = true;
-        c.skip_ws();
-        if (c.at_end()) {
-            // An empty query matches everything; a bare `not` or `only` does
-            // not parse.
-            if (modifier_not || modifier_only) c.failed = true;
-            return c.failed ? MediaAnswer::False : MediaAnswer::True;
-        }
-
-        MediaAnswer first = MediaAnswer::Unknown;
-        bool type_form = false;
-        if (!c.peek('(')) {
-            // A media type. `only` is its modifier; a second modifier (`not
-            // only screen`) does not parse.
-            const std::string type = ascii_lower(c.ident());
-            if (type.empty()) {
-                c.failed = true;
-                return MediaAnswer::False;
-            }
-            type_form = true;
-            if (modifier_not && modifier_only) c.failed = true;
-            // Known types answer; `screen` is what this engine is, `all` is
-            // every device, and every other name — `print`, `speech`, the
-            // legacy ones, or one no browser knows — is valid and matches
-            // nothing, so `not bogus` matches.
-            first = (type == "all" || type == "screen") ? MediaAnswer::True : MediaAnswer::False;
-        } else {
-            if (modifier_only) c.failed = true;   // `only (color)` is not a query
-            first = eval_group_inner(read_group(c));
-        }
-        if (modifier_not && !type_form) first = negate(first);
-
-        // The conjunctions: `and` groups first, then `or` groups — an `and`
-        // after an `or` began does not parse, and nothing but those two may
-        // follow.
-        MediaAnswer acc = first;
-        bool or_phase = false;
-        std::vector<MediaAnswer> ors;
-        while (!c.at_end()) {
-            // An operand may carry its own `not`, before its group: `screen
-            // and not (monochrome)` is screen and (not (monochrome)).
-            auto operand = [&]() -> MediaAnswer {
-                if (!c.peek('(') && c.keyword("not")) {
-                    return negate(eval_group_inner(read_group(c)));
-                }
-                return eval_group_inner(read_group(c));
-            };
-            if (c.keyword("and")) {
-                if (or_phase) {
-                    c.failed = true;
-                    break;
-                }
-                acc = combine_and(acc, operand());
-            } else if (c.keyword("or")) {
-                if (type_form) {
-                    // `screen or print`: no `or` behind a media type.
-                    c.failed = true;
-                    break;
-                }
-                or_phase = true;
-                ors.push_back(operand());
-            } else {
-                c.failed = true;
-                break;
-            }
-        }
-        for (const MediaAnswer o : ors) acc = combine_or(acc, o);
-        if (modifier_not && type_form) acc = negate(acc);
-        if (c.failed) return MediaAnswer::False;
-        return acc;
-    };
-
-    // The comma list: any of its alternatives matching is the list matching
-    // (an empty query matches everything; an empty alternative is `not all`).
-    const std::string trimmed = strip_ascii_space(query);
-    if (trimmed.empty()) return true;
-    std::size_t start = 0;
-    int depth = 0;
-    bool any = false;
-    bool have = false;
-    for (std::size_t j = 0; j <= trimmed.size(); ++j) {
-        if (j == trimmed.size() || (trimmed[j] == ',' && depth == 0)) {
-            const std::string alternative = strip_ascii_space(trimmed.substr(start, j - start));
-            start = j + 1;
-            if (alternative.empty()) {
-                // An empty alternative is `not all`: it does not match.
-                have = true;
-                continue;
-            }
-            have = true;
-            if (eval_condition_text(alternative) == MediaAnswer::True) {
-                any = true;
-                break;
-            }
-            continue;
-        }
-        if (trimmed[j] == '(') ++depth;
-        else if (trimmed[j] == ')') { if (depth > 0) --depth; }
+    if (target_doc) {
+        window_w = target_doc->viewport_width();
+        window_h = target_doc->viewport_height();
+        device_w = target_doc->device_width();
+        device_h = target_doc->device_height();
     }
-    return any;
+    // The one evaluator every reader asks (Phase 1234): the grammar and
+    // the answers live in `media_query_text_matches` (CssParser.cpp), the
+    // window and the device this wrapper extracted from the page's own
+    // document (or the frame's), and the hover answer beside them.
+    return media_query_text_matches(query, window_w, window_h, "screen", device_w, device_h,
+                                    hover_is_none);
 }
+
+// ---------------------------------------------------------------------------
+// The text of a media query list
+// ---------------------------------------------------------------------------
+//
+// What a `MediaList` and a `MediaQueryList` read back: CSSOM §4.2's
+// "serialize a media query list", which is the list the page gets when it asks
+// for `mediaText`, `matchMedia(q).media` or a `@media` rule's prelude. The
+// evaluator above answers whether a list matches; this answers what it says,
+// and the two are asked of the same grammar so a query the engine cannot match
+// does not read back as one it could — a query that does not parse is
+// `not all` (Media Queries 4 §3.1), as is an empty alternative of a list.
+
+std::vector<std::string> serialize_media_query_list_items(const std::string& raw) {
+    // The one canonicaliser every reader asks (Phase 1234): the laws live in
+    // CssParser.cpp beside the query's parser — a comment is whitespace, a
+    // list that is nothing at all has no items, a hole where an alternative
+    // stood is an item that reads `not all`.
+    return canonical_media_list_items(raw);
+}
+
+std::string serialize_media_query_list(const std::string& text) {
+    return canonical_media_text(text);
+}
+
 
 // ---------------------------------------------------------------------------
 // The table of interfaces
@@ -967,6 +263,7 @@ void shutdown_realm(JsIntrinsics& intrinsics) {
         t_last_realm_id = 0;
     }
     realm->alive = false;
+    if (realm->document) discard_canvas_document(*realm->document);
     // Everything the realm held is let go. The objects themselves are freed
     // by the next collection.
     auto parts = std::move(realm->parts);
@@ -1181,7 +478,26 @@ void hook_character_data_changed(Node& node, const std::string& old_value) {
     note_character_data_changed(node, old_value);
 }
 
+void discard_disconnected_frame_documents(Element& root) {
+    if (!is_html_element(root, "iframe")) return;
+    std::vector<std::shared_ptr<Document>> work;
+    if (auto doc = root.content_document()) work.push_back(std::move(doc));
+    while (!work.empty()) {
+        std::shared_ptr<Document> doc = std::move(work.back());
+        work.pop_back();
+        discard_canvas_document(*doc);
+        for_each_descendant(*doc, [&](Node& node) {
+            if (is_html_element(node, "iframe")) {
+                if (auto sub = static_cast<Element&>(node).content_document())
+                    work.push_back(std::move(sub));
+            }
+            return true;
+        });
+    }
+}
+
 void hook_connected(Element& element, bool connected) {
+    if (!connected) discard_disconnected_frame_documents(element);
     note_connected(element, connected);
 }
 
@@ -1536,6 +852,13 @@ JsValue construct_dom_exception(Realm& realm, const InterfaceDef&, Args args, co
 
 } // namespace
 
+JsValue make_dom_exception_with_prototype(JsObject* prototype, const std::string& name, const std::string& message) {
+    JsValue error = JsValue::make_object();
+    error.object_val->prototype = prototype;
+    fill_dom_exception(error, name, message);
+    return error;
+}
+
 JsValue make_dom_exception(Realm& realm, const std::string& name, const std::string& message) {
     Realm* owner = nullptr;
     if (const JsValue& self = JsValue::current_this(); self.is_object_like()) {
@@ -1553,13 +876,30 @@ void throw_dom(Realm& realm, const char* name, const std::string& message) {
     js_throw(make_dom_exception(realm, name, message));
 }
 
-void throw_illegal_invocation(const char* iface) {
-    js_throw_type_error(std::string("Illegal invocation: the receiver is not a valid instance of ") + iface);
+void throw_illegal_invocation(const char* /*iface*/) {
+    // Chromium says the two words and nothing more (measured, 158; the row
+    // of task 1076 that #1178 takes). The callers keep naming the interface
+    // they wanted; it is not part of the sentence a page catches.
+    js_throw_type_error("Illegal invocation");
 }
 
 void require_args(Args args, std::size_t count, const char* what) {
     if (args.size() >= count) return;
-    js_throw_type_error(std::string("Failed to execute '") + what + "': " + std::to_string(count) +
+    // The browser's sentence names the operation and the interface that has
+    // it — `Failed to execute 'initMessageEvent' on 'MessageEvent': 1 argument
+    // required, but only 0 present.` — and a constructor says `Failed to
+    // construct 'File': …` (measured, Chromium 158; task 1076's row, the
+    // item #1178 takes). A dotted `what` is a method of its interface; a
+    // bare one is a constructor that names itself.
+    const std::string name(what);
+    const std::string::size_type dot = name.rfind('.');
+    std::string sentence;
+    if (dot == std::string::npos) {
+        sentence = "Failed to construct '" + name + "': ";
+    } else {
+        sentence = "Failed to execute '" + name.substr(dot + 1) + "' on '" + name.substr(0, dot) + "': ";
+    }
+    js_throw_type_error(sentence + std::to_string(count) +
                         " argument" + (count == 1 ? "" : "s") + " required, but only " +
                         std::to_string(args.size()) + " present.");
 }

@@ -2,8 +2,11 @@
 // navigator, screen and storage; the load events; scripts a script inserts;
 // and the handful of interfaces that hang off the window and nothing else.
 
+#include "litebird/css/CssParser.hpp"
+#include "litebird/css/DocumentStyles.hpp"
 #include "litebird/js/DomBindings.hpp"
 #include "litebird/js/ImageBitmap.hpp"
+#include "litebird/render/AnimatedImage.hpp"
 #include "litebird/render/Canvas2D.hpp"
 #include "litebird/render/ImageDecoder.hpp"
 #include "litebird/dom/Selector.hpp"
@@ -25,6 +28,7 @@
 #include <deque>
 #include <optional>
 #include <thread>
+#include <unordered_set>
 
 namespace litebird {
 namespace dom {
@@ -41,6 +45,7 @@ struct ChildFrameEntry {
     std::shared_ptr<JsInterpreter> interpreter;
     uint64_t navigation_generation{0};
     bool delaying_parent_load{false};
+    bool exposed{false};
 };
 
 struct WindowPart : RealmPart {
@@ -57,17 +62,108 @@ struct WindowPart : RealmPart {
     bool dcl_fired{false};
     bool load_fired{false};
     bool pending_window_load{false};
+    bool detached{false};
     int delaying_load_count{0};
     int frame_depth{0};
     uint64_t parent_realm_id{0};
     std::weak_ptr<Element> frame_element;
     std::function<void()> on_window_load_complete;
     std::unordered_map<const Element*, ChildFrameEntry> child_frames;
+    std::vector<std::shared_ptr<JsInterpreter>> detached_frames;
+    std::unordered_set<std::string> available_images;
+    std::unordered_map<const Element*, uint64_t> delaying_image_loads;
 };
 
 static constexpr int kMaxNestedFrameDepth = 16;
 
+// A detached realm the page kept is held on the root realm so its accessors
+// keep running (finding 1182). A realm carries a heap and its bindings, so a
+// page holds at most this many of them: the oldest beyond the cap is stamped
+// `closed` and released, the way `main` released every one of them at once.
+static constexpr size_t kMaxDetachedFrames = 32;
+
+void release_oldest_detached_frames(Realm& keeper) {
+    auto& held = keeper.part<WindowPart>().detached_frames;
+    while (held.size() > kMaxDetachedFrames) {
+        std::shared_ptr<JsInterpreter> oldest = std::move(held.front());
+        held.erase(held.begin());
+        if (!oldest) continue;
+        if (oldest->dom_realm().alive) {
+            JsValue w = oldest->global_object();
+            if (w.is_object() && w.object_val) {
+                // `closed` answers through an own accessor the rest of the
+                // time; the released window's is a plain, stamped answer, and
+                // `operator[]` would write into the accessor's getter slot.
+                w.define_property("closed", boolean(true), 0);
+            }
+        }
+        oldest.reset();
+    }
+}
+
 void finish_window_load_if_ready(Realm& realm);
+
+Realm& root_keeper_realm(Realm& start) {
+    Realm* cur = &start;
+    for (int hops = 0; hops <= kMaxNestedFrameDepth; ++hops) {
+        WindowPart* part = cur->find_part<WindowPart>();
+        if (!part || part->parent_realm_id == 0) break;
+        Realm* parent = find_realm(part->parent_realm_id);
+        if (!parent || !parent->alive || !parent->find_part<WindowPart>()) break;
+        cur = parent;
+    }
+    return *cur;
+}
+
+void detach_child_frame_entry(Realm& keeper, ChildFrameEntry& entry) {
+    ++entry.navigation_generation;
+    if (auto el = entry.element.lock()) {
+        if (auto doc = el->content_document()) {
+            doc->set_viewport_size(0.0f, 0.0f);
+            doc->set_frame_box_missing(true);
+            doc->set_parent_document(nullptr);
+        }
+        el->set_content_document(nullptr);
+    }
+    if (!entry.interpreter) return;
+    Realm& child_realm = entry.interpreter->dom_realm();
+    if (child_realm.document) {
+        child_realm.document->set_viewport_size(0.0f, 0.0f);
+        child_realm.document->set_frame_box_missing(true);
+        child_realm.document->set_parent_document(nullptr);
+    }
+    if (child_realm.alive) {
+        if (WindowPart* child_part = child_realm.find_part<WindowPart>()) {
+            child_part->detached = true;
+            child_part->on_window_load_complete = nullptr;
+            auto nested = std::move(child_part->child_frames);
+            child_part->child_frames.clear();
+            for (auto& [_, sub_entry] : nested) detach_child_frame_entry(keeper, sub_entry);
+            if (&keeper != &child_realm) {
+                auto& dst = keeper.part<WindowPart>().detached_frames;
+                for (auto& held : child_part->detached_frames) {
+                    if (held) dst.push_back(std::move(held));
+                }
+                child_part->detached_frames.clear();
+            }
+        }
+    }
+    if (entry.exposed && keeper.alive) {
+        keeper.part<WindowPart>().detached_frames.push_back(std::move(entry.interpreter));
+    } else {
+        entry.interpreter.reset();
+    }
+    release_oldest_detached_frames(keeper);
+}
+
+void detach_all_child_frames(Realm& realm) {
+    WindowPart* part = realm.find_part<WindowPart>();
+    if (!part || part->child_frames.empty()) return;
+    Realm& keeper = root_keeper_realm(realm);
+    auto children = std::move(part->child_frames);
+    part->child_frames.clear();
+    for (auto& [_, entry] : children) detach_child_frame_entry(keeper, entry);
+}
 
 } // namespace
 
@@ -91,18 +187,40 @@ void* find_interpreter_for_realm(uint64_t realm_id) {
 }
 
 namespace {
+std::size_t count_child_frame_windows(Realm& realm) {
+    if (!realm.alive || !realm.document) return 0;
+    WindowPart* part = realm.find_part<WindowPart>();
+    if (!part || part->detached || part->child_frames.empty()) return 0;
+    std::size_t count = 0;
+    for_each_descendant(*realm.document, [&](Node& node) {
+        if (is_html_element(node, "iframe")) {
+            auto& el = static_cast<Element&>(node);
+            auto it = part->child_frames.find(&el);
+            if (it != part->child_frames.end() && it->second.interpreter &&
+                it->second.interpreter->global_object().is_object()) {
+                ++count;
+            }
+        }
+        return true;
+    });
+    return count;
+}
+
 std::vector<JsValue> collect_child_frame_windows(Realm& realm) {
     std::vector<JsValue> out;
     if (!realm.alive || !realm.document) return out;
     WindowPart* part = realm.find_part<WindowPart>();
-    if (!part || part->child_frames.empty()) return out;
+    if (!part || part->detached || part->child_frames.empty()) return out;
     for_each_descendant(*realm.document, [&](Node& node) {
         if (is_html_element(node, "iframe")) {
             auto& el = static_cast<Element&>(node);
             auto it = part->child_frames.find(&el);
             if (it != part->child_frames.end() && it->second.interpreter) {
                 const JsValue& w = it->second.interpreter->global_object();
-                if (w.is_object()) out.push_back(w);
+                if (w.is_object()) {
+                    it->second.exposed = true;
+                    out.push_back(w);
+                }
             }
         }
         return true;
@@ -113,7 +231,7 @@ std::vector<JsValue> collect_child_frame_windows(Realm& realm) {
 JsValue find_named_child_frame_window(Realm& realm, const std::string& target_name) {
     if (target_name.empty() || !realm.alive || !realm.document) return undefined();
     WindowPart* part = realm.find_part<WindowPart>();
-    if (!part || part->child_frames.empty()) return undefined();
+    if (!part || part->detached || part->child_frames.empty()) return undefined();
     JsValue match = undefined();
     for_each_descendant(*realm.document, [&](Node& node) {
         if (!is_html_element(node, "iframe")) return true;
@@ -125,6 +243,7 @@ JsValue find_named_child_frame_window(Realm& realm, const std::string& target_na
         const std::string* attr_name = el.attribute("name");
         const std::string effective_name = !win_name.empty() ? win_name : (attr_name ? *attr_name : std::string());
         if (effective_name == target_name) {
+            it->second.exposed = true;
             match = it->second.interpreter->global_object();
             return false;
         }
@@ -188,7 +307,23 @@ JsValue css_namespace(Realm& realm) {
     }), kMemberFlags);
     css.define_property("supports", make_function(realm, "supports", 1, [](Realm&, Args args) {
         require_args(args, 1, "CSS.supports");
-        return boolean(args.size() >= 2 && !to_str(args[1]).empty());
+        // CSSOM §3.2: the two-argument form asks whether one declaration is
+        // understood, and the one-argument form takes a whole
+        // `<supports-condition>`. Both are read by the evaluator `@supports`
+        // itself uses -- until Phase 922 this was `args.size() >= 2 &&
+        // !value.empty()`, which said yes to every property and value and no
+        // to every condition, so a page that features a rule and then writes it
+        // took the branch the engine would not apply.
+        if (args.size() >= 2) {
+            // CSSOM's two-argument form asks about a declaration, and an empty
+            // value declares nothing: `CSS.supports('--x', '')` is false in
+            // Chromium 158, while `(--x:)` -- the condition form -- is true.
+            // The empty string alone declares nothing; a space is a value
+            // (`CSS.supports('--x', ' ')` is true in Chromium 158).
+            if (to_str(args[1]).empty()) return boolean(false);
+            return boolean(CssParser::supports_declaration_text(to_str(args[0]) + ": " + to_str(args[1])));
+        }
+        return boolean(CssParser::supports_condition(to_str(args[0])));
     }), kMemberFlags);
     css.define_property("@@toStringTag", str("CSS"), PropertyMap::Configurable);
     return css;
@@ -357,6 +492,13 @@ struct WindowExotic : JsExotic {
         }
         auto found = part.ids.find(name);
         return found == part.ids.end() ? nullptr : found->second.lock();
+    }
+
+    void trace(Heap& heap) override {
+        if (!realm || !realm->alive) return;
+        if (WindowPart* part = realm->find_part<WindowPart>()) {
+            for (const auto& [el, _] : part->delaying_image_loads) trace_node(heap, el);
+        }
     }
 };
 
@@ -535,44 +677,51 @@ JsValue branded(Realm& realm, const char* iface) {
     return object;
 }
 
+void require_history(Realm& r) {
+    require_brand("History");
+    if (!r.document || !browsing_realm_of(*r.document)) {
+        throw_dom(r, "SecurityError", "The associated Document is not fully active.");
+    }
+}
+
 void setup_history(Iface& I) {
     I.getter("length", [](Realm& r) {
-        require_brand("History");
+        require_history(r);
         return num(static_cast<double>(std::max<std::size_t>(r.part<WindowPart>().history.size(), 1)));
     });
     I.getter("state", [](Realm& r) {
-        require_brand("History");
+        require_history(r);
         WindowPart& part = r.part<WindowPart>();
         return part.history.empty() ? null() : part.history[part.history_index].state;
     });
     I.accessor("scrollRestoration",
-        [](Realm&) {
-            require_brand("History");
+        [](Realm& r) {
+            require_history(r);
             return str("auto");
         },
-        [](Realm&, const JsValue&) { require_brand("History"); });
+        [](Realm& r, const JsValue&) { require_history(r); });
     I.method("pushState", 2, [](Realm& r, Args args) {
-        require_brand("History");
+        require_history(r);
         set_history_state(r, args, false, "pushState");
         return undefined();
     });
     I.method("replaceState", 2, [](Realm& r, Args args) {
-        require_brand("History");
+        require_history(r);
         set_history_state(r, args, true, "replaceState");
         return undefined();
     });
     I.method("back", 0, [](Realm& r, Args) {
-        require_brand("History");
+        require_history(r);
         traverse_history(r, -1);
         return undefined();
     });
     I.method("forward", 0, [](Realm& r, Args) {
-        require_brand("History");
+        require_history(r);
         traverse_history(r, 1);
         return undefined();
     });
     I.method("go", 0, [](Realm& r, Args args) {
-        require_brand("History");
+        require_history(r);
         traverse_history(r, js_arg(args, 0).is_undefined() ? 0 : to_long(args[0]));
         return undefined();
     });
@@ -1021,12 +1170,26 @@ JsValue storage_object(Realm& realm, const char* slot_name, Storage& storage) {
 
 struct MediaQueryState : JsExotic {
     std::string media;
-    bool matches{false};
+    std::weak_ptr<Document> doc;
+    uint64_t realm_id{0};
 };
 
 void setup_media_query_list(Iface& I) {
     I.getter("media", [](Realm&) { return str(this_state<MediaQueryState>("MediaQueryList").media); });
-    I.getter("matches", [](Realm&) { return boolean(this_state<MediaQueryState>("MediaQueryList").matches); });
+    I.getter("matches", [](Realm& r) {
+        auto& st = this_state<MediaQueryState>("MediaQueryList");
+        if (st.realm_id != 0) {
+            Realm* owner = find_realm(st.realm_id);
+            if (!owner || !owner->alive) return boolean(false);
+            if (const WindowPart* wp = owner->find_part<WindowPart>(); wp && wp->detached) {
+                return boolean(false);
+            }
+        }
+        auto doc = st.doc.lock();
+        if (!doc) doc = r.document;
+        if (doc) doc->ensure_parent_layout();
+        return boolean(evaluate_media_query(st.media, doc.get()));
+    });
     I.accessor("onchange",
         [](Realm& r) { return get_event_handler(r, JsValue::current_this(), "change"); },
         [](Realm& r, const JsValue& value) { set_event_handler(r, JsValue::current_this(), "change", value); });
@@ -1665,6 +1828,7 @@ void setup_window(Iface& I) {
     I.getter("parent", [](Realm& r) {
         Realm& wr = resolve_window_realm(r);
         WindowPart& part = wr.part<WindowPart>();
+        if (part.detached) return null();
         if (part.parent_realm_id != 0) {
             Realm* parent = find_realm(part.parent_realm_id);
             auto fe = part.frame_element.lock();
@@ -1678,6 +1842,7 @@ void setup_window(Iface& I) {
         Realm* cur = &wr;
         for (int hops = 0; hops <= kMaxNestedFrameDepth; ++hops) {
             WindowPart& part = cur->part<WindowPart>();
+            if (part.detached) return null();
             if (part.parent_realm_id == 0) return cur->window;
             Realm* parent = find_realm(part.parent_realm_id);
             auto fe = part.frame_element.lock();
@@ -1755,6 +1920,7 @@ void setup_window(Iface& I) {
     I.getter("closed", [](Realm& r) {
         Realm& wr = resolve_window_realm(r);
         WindowPart& part = wr.part<WindowPart>();
+        if (part.detached) return boolean(true);
         if (part.parent_realm_id != 0) {
             Realm* parent = find_realm(part.parent_realm_id);
             auto fe = part.frame_element.lock();
@@ -1764,7 +1930,7 @@ void setup_window(Iface& I) {
     });
     I.getter("length", [](Realm& r) {
         Realm& wr = resolve_window_realm(r);
-        return num(static_cast<double>(collect_child_frame_windows(wr).size()));
+        return num(static_cast<double>(count_child_frame_windows(wr)));
     });
     I.accessor("opener", [](Realm&) { return null(); }, [](Realm&, const JsValue&) {});
     I.getter("frameElement", [](Realm& r) {
@@ -1774,7 +1940,7 @@ void setup_window(Iface& I) {
             throw_dom(caller, "SecurityError", "Blocked a frame from accessing a cross-origin frameElement.");
         }
         WindowPart& part = wr.part<WindowPart>();
-        if (part.parent_realm_id == 0) return null();
+        if (part.detached || part.parent_realm_id == 0) return null();
         Realm* parent = find_realm(part.parent_realm_id);
         auto fe = part.frame_element.lock();
         if (!parent || !parent->alive || !fe || !fe->is_connected()) return null();
@@ -1796,12 +1962,14 @@ void setup_window(Iface& I) {
         return current_event(r);
     });
     auto viewport_w_getter = [](Realm& r) {
-        require_window(r);
-        return num(r.document ? std::round(r.document->viewport_width()) : 1024.0);
+        Realm& wr = resolve_window_realm(r);
+        if (wr.document) wr.document->ensure_parent_layout();
+        return num(wr.document ? std::round(wr.document->viewport_width()) : 1024.0);
     };
     auto viewport_h_getter = [](Realm& r) {
-        require_window(r);
-        return num(r.document ? std::round(r.document->viewport_height()) : 768.0);
+        Realm& wr = resolve_window_realm(r);
+        if (wr.document) wr.document->ensure_parent_layout();
+        return num(wr.document ? std::round(wr.document->viewport_height()) : 768.0);
     };
     I.getter("innerWidth", viewport_w_getter);
     I.getter("outerWidth", viewport_w_getter);
@@ -1815,7 +1983,8 @@ void setup_window(Iface& I) {
         I.getter(entry.first, [value](Realm&) { return num(value); });
     }
     auto scroll_getter = [](Realm& r, const char* name) {
-        if (auto doc = r.document) {
+        Realm& wr = resolve_window_realm(r);
+        if (auto doc = wr.document) {
             if (std::string(name) == "scrollX" || std::string(name) == "pageXOffset") return num(std::round(doc->scroll_x()));
             if (std::string(name) == "scrollY" || std::string(name) == "pageYOffset") return num(std::round(doc->scroll_y()));
         }
@@ -1827,7 +1996,7 @@ void setup_window(Iface& I) {
 
     I.method("getComputedStyle", 1, [](Realm& r, Args args) {
         require_window(r);
-        require_args(args, 1, "getComputedStyle");
+        require_args(args, 1, "Window.getComputedStyle");
         Node* node = node_ptr(args[0]);
         if (!node || !node->is_element()) {
             js_throw_type_error("Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.");
@@ -1840,21 +2009,39 @@ void setup_window(Iface& I) {
         // legacy single-colon spellings (Selectors 4 §3.6.1), as this
         // engine's own selector parser does.
         std::string pseudo_element;
+        bool empty_declaration = false;
         if (args.size() > 1 && !args[1].is_nullish() && args[1].type == JsType::String) {
             const std::string text = ascii_lower(to_str(args[1]));
             if (text == "::backdrop") pseudo_element = "backdrop";
             else if (text == "::before" || text == ":before") pseudo_element = "before";
             else if (text == "::after" || text == ":after") pseudo_element = "after";
+            // CSSOM explicitly excludes ::part() and ::slotted(). Even a
+            // malformed argument beginning with either function cannot
+            // name a computable pseudo-element. Do not turn it into the
+            // originating element's style. Other pseudo syntax is separate.
+            else if (text.rfind("::part(", 0) == 0 || text.rfind("::slotted(", 0) == 0)
+                empty_declaration = true;
         }
-        return computed_style(r, static_cast<Element&>(*node), pseudo_element);
+        return computed_style(r, static_cast<Element&>(*node), pseudo_element, empty_declaration);
     });
     I.method("matchMedia", 1, [](Realm& r, Args args) {
-        require_window(r);
-        require_args(args, 1, "matchMedia");
+        Realm& wr = resolve_window_realm(r);
+        require_args(args, 1, "Window.matchMedia");
+        if (const WindowPart* wp = wr.find_part<WindowPart>(); wp && wp->detached) {
+            return null();
+        }
+        if (wr.document) wr.document->ensure_parent_layout();
         auto state = std::make_shared<MediaQueryState>();
-        state->media = to_str(args[0]);
-        state->matches = evaluate_media_query(state->media);
-        return r.make("MediaQueryList", state);
+        // What reads back is the list as the one canonicaliser writes it
+        // (Phase 1234): `matchMedia('SCREEN , (MIN-WIDTH:1px)')` is
+        // `screen, (min-width: 1px)`, and a query that does not parse is
+        // `not all` (`matchMedia('screen or print')`). `matches` is asked of
+        // the same text and answers what the raw text did -- a canonical
+        // `not all` matches nothing, as its raw form matched nothing.
+        state->media = serialize_media_query_list(to_str(args[0]));
+        state->doc = wr.document;
+        state->realm_id = wr.id;
+        return wr.make("MediaQueryList", state);
     });
     I.method("getSelection", 0, [](Realm& r, Args) {
         require_window(r);
@@ -1871,7 +2058,7 @@ void setup_window(Iface& I) {
     I.method("postMessage", 1, [](Realm& r, Args args) {
         Realm& target_wr = resolve_window_realm(r);
         Realm& sender_wr = caller_realm_or(r);
-        require_args(args, 1, "postMessage");
+        require_args(args, 1, "Window.postMessage");
         std::string target_origin_arg = "*";
         JsValue transfer = undefined();
         if (args.size() >= 2 && !args[1].is_undefined()) {
@@ -1905,6 +2092,7 @@ void setup_window(Iface& I) {
         EventLoop::default_loop().post_task([target_id, sender_id, message = std::move(message), sender_origin, required_origin, same_sender_target]() {
             Realm* target = find_realm(target_id);
             if (!target || !target->alive || !target->window.is_object()) return;
+            if (const WindowPart* wp = target->find_part<WindowPart>(); wp && wp->detached) return;
             if (!required_origin.empty()) {
                 const std::string actual = effective_origin_string(*target);
                 if (required_origin == "null") {
@@ -1937,12 +2125,12 @@ void setup_window(Iface& I) {
     });
     I.method("requestIdleCallback", 1, [](Realm& r, Args args) {
         require_window(r);
-        require_args(args, 1, "requestIdleCallback");
+        require_args(args, 1, "Window.requestIdleCallback");
         const JsValue callback = args[0];
         if (!callback.is_function()) js_throw_type_error("requestIdleCallback: the callback is not a function");
         Realm* realm = &r;
         const uint32_t id = EventLoop::default_loop().set_timeout([realm, callback]() {
-            if (!realm->alive) return;
+            if (!realm->alive || realm->part<WindowPart>().detached) return;
             JsValue deadline = JsValue::make_object();
             deadline.set_property("didTimeout", boolean(false));
             deadline.define_property("timeRemaining", make_function(*realm, "timeRemaining", 0, [](Realm&, Args) {
@@ -2204,7 +2392,7 @@ void setup_window(Iface& I) {
         return undefined();
     });
     I.method("btoa", 1, [](Realm& r, Args args) {
-        require_args(args, 1, "btoa");
+        require_args(args, 1, "Window.btoa");
         const std::u16string text = js_utf8_to_utf16(to_str(args[0]));
         std::string bytes;
         for (char16_t unit : text) {
@@ -2224,7 +2412,7 @@ void setup_window(Iface& I) {
         return str(out);
     });
     I.method("atob", 1, [](Realm& r, Args args) {
-        require_args(args, 1, "atob");
+        require_args(args, 1, "Window.atob");
         std::string text;
         for (char c : to_str(args[0])) {
             if (!is_ascii_space(c)) text += c;
@@ -2362,7 +2550,12 @@ void reset_module_graph(Realm& realm, JsInterpreter* interpreter) {
             ctx.mode = RequestMode::Cors;
 
             std::string resolved_url;
-            if (!resolve_module_specifier_url(specifier, referrer_base, resolved_url)) {
+            // The document's import map resolves the specifier first
+            // (tools/importmap); `referrer_base` is the importing
+            // module's URL, which is what a scope matches against.
+            const ImportMap* dyn_map = &r->document->import_map();
+            if (!resolve_module_specifier_url(specifier, referrer_base, resolved_url,
+                                              dyn_map)) {
                 return Promise::make_rejected(js_make_error(
                     JsErrorKind::TypeError,
                     "Failed to resolve module specifier '" + specifier +
@@ -2443,7 +2636,7 @@ bool request_child_frame_navigation(Realm& child, const Url& target, const std::
 }
 
 void navigate(Realm& realm, const Url& target, bool replace) {
-    if (!realm.document || !realm.window.is_object()) return;
+    if (!realm.document || !realm.window.is_object() || realm.part<WindowPart>().detached) return;
     const std::string old_url = realm.document->url();
     Url current;
     if (!Url::parse(old_url, nullptr, current)) return;
@@ -2587,10 +2780,32 @@ ScriptElementKind classify_script_element(const Element& script) {
     const std::string* type = script.attribute("type");
     // HTML §4.12.1.1 step 11: `type` is compared to `"module"` ASCII
     // case-insensitively without stripping surrounding whitespace.
+    if (type && !type->empty() && ascii_lower(*type) == "importmap") {
+        // An import map is not a script that runs: it is parsed into the
+        // document's specifier table (same ASCII-lowercase comparison as
+        // the `module` branch, without stripping surrounding whitespace).
+        return ScriptElementKind::ImportMap;
+    }
     if (type && !type->empty() && ascii_lower(*type) == "module") {
         return ScriptElementKind::Module;
     }
     return ScriptElementKind::Unsupported;
+}
+
+void register_import_map(Realm& realm, Document& document, std::string_view text) {
+    if (document.has_import_map()) return;
+    // The map's addresses resolve against the document's base URL: the
+    // `<base>`-aware one, or the address the document came from — with
+    // srcdoc/blank falling to the inherited origin, as requests do.
+    std::string base_url = document.url();
+    if ((base_url == "about:srcdoc" || base_url == "about:blank") &&
+        !document.inherited_origin_url().empty() && !document.has_opaque_origin()) {
+        base_url = document.inherited_origin_url();
+    }
+    Url base;
+    if (document_base_url(realm, document, base)) base_url = base.href();
+    ImportMap map;
+    if (parse_import_map(text, base_url, map)) document.set_import_map(std::move(map));
 }
 
 ResourceRequestContext make_module_request_context(Realm& realm, const Document& document, const Element& script) {
@@ -2747,6 +2962,20 @@ void run_inserted_script(Realm& realm, Element& script) {
     if (!slot(object, "runnable")) return;          // from markup, or it has run already
     const ScriptElementKind kind = classify_script_element(script);
     if (kind == ScriptElementKind::Unsupported) return;
+
+    if (kind == ScriptElementKind::ImportMap) {
+        // The map is inline text — a `src` map is not fetched — and, like
+        // an inline module, may still be given text and register then.
+        std::string source;
+        for (const auto& child : script.children()) {
+            if (child->is_text()) source += character_data(*child);
+        }
+        if (source.empty()) return;
+        clear_slot(object, "runnable");
+        if (document_of(realm, script) != realm.document) return;
+        register_import_map(realm, *realm.document, source);
+        return;
+    }
 
     if (kind == ScriptElementKind::Module) {
         // HTML §4.12.1.1: `nomodule` is ignored on module scripts; dynamically
@@ -2932,15 +3161,15 @@ IframeSandboxFlags parse_iframe_sandbox(const Element& iframe) {
     return flags;
 }
 
-void init_iframe_document_context(Realm& parent_realm, const Element& iframe, Document& child_doc,
+void init_iframe_document_context(Realm& parent_realm, Element& iframe, Document& child_doc,
                                   const IframeSandboxFlags& sandbox) {
     float vw = 300.0f;
     float vh = 150.0f;
     long parsed_dim = 0;
-    if (const std::string* w = iframe.attribute("width"); w && parse_html_integer(*w, parsed_dim) && parsed_dim > 0) {
+    if (const std::string* w = iframe.attribute("width"); w && parse_html_integer(*w, parsed_dim) && parsed_dim >= 0) {
         vw = static_cast<float>(parsed_dim);
     }
-    if (const std::string* h = iframe.attribute("height"); h && parse_html_integer(*h, parsed_dim) && parsed_dim > 0) {
+    if (const std::string* h = iframe.attribute("height"); h && parse_html_integer(*h, parsed_dim) && parsed_dim >= 0) {
         vh = static_cast<float>(parsed_dim);
     }
     child_doc.set_viewport_size(vw, vh);
@@ -2949,6 +3178,10 @@ void init_iframe_document_context(Realm& parent_realm, const Element& iframe, Do
         child_doc.set_opaque_origin(true);
     }
     if (parent_realm.document) {
+        child_doc.set_parent_document(parent_realm.document);
+        if (auto frame_el = std::dynamic_pointer_cast<Element>(iframe.weak_from_this().lock())) {
+            parent_realm.document->register_frame_element(frame_el);
+        }
         const std::string& pu = parent_realm.document->url();
         const std::string origin_src =
             ((pu == "about:blank" || pu == "about:srcdoc" || pu.rfind("data:", 0) == 0) &&
@@ -2965,7 +3198,7 @@ void init_iframe_document_context(Realm& parent_realm, const Element& iframe, Do
     }
 }
 
-std::shared_ptr<Document> create_blank_frame_document(Realm& parent_realm, const Element& iframe,
+std::shared_ptr<Document> create_blank_frame_document(Realm& parent_realm, Element& iframe,
                                                       const IframeSandboxFlags& sandbox,
                                                       const std::string& blank_url = "about:blank") {
     auto doc = std::make_shared<Document>();
@@ -3051,6 +3284,7 @@ void schedule_iframe_navigation(Realm& parent_realm, Element& iframe, bool initi
         // Otherwise `srcdoc` takes precedence over `src` whenever present.
         const std::string* srcdoc = navigation_url.empty() ? iframe_ptr->attribute("srcdoc") : nullptr;
         if (srcdoc) {
+            if (sandbox.allow_scripts) found->second.exposed = true;
             const std::string markup = *srcdoc;
             auto new_doc = std::make_shared<Document>();
             new_doc->set_url("about:srcdoc");
@@ -3110,6 +3344,7 @@ void schedule_iframe_navigation(Realm& parent_realm, Element& iframe, bool initi
 
         if (target_url.scheme == "javascript") {
             if (sandbox.allow_scripts && same_effective_origin(*pr, child_realm)) {
+                found->second.exposed = true;
                 std::string code_pct = target_url.pathname() + target_url.search();
                 // Evaluate javascript: URL in child realm; if result is string, replace document.
                 JsIntrinsics* prev = &JsIntrinsics::get();
@@ -3203,6 +3438,7 @@ void schedule_iframe_navigation(Realm& parent_realm, Element& iframe, bool initi
         new_doc->set_referrer_url(ResourceLoader::referrer_for_request(
             ctx.referrer_url, final_url, ctx.referrer_policy));
         init_iframe_document_context(*pr, *iframe_ptr, *new_doc, sandbox);
+        if (sandbox.allow_scripts) found->second.exposed = true;
         iframe_ptr->set_content_document(new_doc);
         child_interp->navigate_document(new_doc);
         child_interp->dom_realm().part<WindowPart>().on_window_load_complete = std::move(saved_cb);
@@ -3284,7 +3520,7 @@ bool request_child_frame_navigation(Realm& child, const Url& target, const std::
 void fire_load_events(Realm& realm) {
     if (!realm.alive || !realm.document || !realm.window.is_object()) return;
     WindowPart& part = realm.part<WindowPart>();
-    if (part.load_fired) return;
+    if (part.detached || part.load_fired) return;
 
     JsIntrinsics* prev = &JsIntrinsics::get();
     if (realm.intrinsics) JsIntrinsics::set_current(realm.intrinsics);
@@ -3401,6 +3637,7 @@ void attach_window(Realm& realm, const JsValue& global, const std::shared_ptr<Do
     }
 
     WindowPart& part = realm.part<WindowPart>();
+    detach_all_child_frames(realm);
     part.history.clear();
     part.history_index = 0;
     part.ids.clear();
@@ -3408,10 +3645,14 @@ void attach_window(Realm& realm, const JsValue& global, const std::shared_ptr<Do
     part.dcl_fired = false;
     part.load_fired = false;
     part.pending_window_load = false;
+    part.detached = false;
     part.delaying_load_count = 0;
     part.on_window_load_complete = nullptr;
     part.module_graph.reset();
     part.child_frames.clear();
+    part.available_images.clear();
+    part.delaying_image_loads.clear();
+    if (part.parent_realm_id == 0) part.detached_frames.clear();
     if (document) {
         document->set_has_window(true);
         document->set_browsing_realm_id(realm.id);
@@ -3424,11 +3665,16 @@ void attach_window(Realm& realm, const JsValue& global, const std::shared_ptr<Do
         // cannot replace it.
         JsValue object = wrap(realm, document);
         define_accessor_value(object.object_val, "location",
-            make_function(realm, "location", 0, [](Realm& r, Args) -> JsValue {
-                return r.window.is_object() ? r.window.get_property("location") : null();
+            make_function(realm, "location", 0, [](Realm&, Args) -> JsValue {
+                auto& d = static_cast<Document&>(
+                    Iface::receiver([](const Node& n) { return n.is_document(); }, "Document"));
+                Realm* view = browsing_realm_of(d);
+                return (view && view->window.is_object()) ? view->window.get_property("location") : null();
             }),
-            make_function(realm, "location", 1, [](Realm& r, Args args) -> JsValue {
-                navigate_to(r, js_arg(args, 0), false);
+            make_function(realm, "location", 1, [](Realm&, Args args) -> JsValue {
+                auto& d = static_cast<Document&>(
+                    Iface::receiver([](const Node& n) { return n.is_document(); }, "Document"));
+                if (Realm* view = browsing_realm_of(d)) navigate_to(*view, js_arg(args, 0), false);
                 return undefined();
             }));
     }
@@ -3438,6 +3684,7 @@ void attach_window(Realm& realm, const JsValue& global, const std::shared_ptr<Do
 Realm* browsing_realm_of(const Document& document) {
     Realm* r = find_realm(document.browsing_realm_id());
     if (!r || !r->alive || r->document.get() != &document || !r->window.is_object()) return nullptr;
+    if (const WindowPart* part = r->find_part<WindowPart>(); part && part->detached) return nullptr;
     return r;
 }
 
@@ -3470,19 +3717,11 @@ void note_iframe_connected(Realm& realm, Element& iframe, bool connected) {
     if (!connected) {
         auto it = part.child_frames.find(&iframe);
         if (it == part.child_frames.end()) return;
-        ++it->second.navigation_generation;
-        if (it->second.interpreter) {
-            JsValue w = it->second.interpreter->global_object();
-            if (w.is_object() && w.object_val) {
-                // `closed` answers through an own accessor the rest of the
-                // time; the detached window's is a plain, stamped answer, and
-                // `operator[]` would write into the accessor's getter slot.
-                w.define_property("closed", boolean(true), 0);
-            }
-        }
-        iframe.set_content_document(nullptr);
         const bool was_delaying = it->second.delaying_parent_load;
+        ChildFrameEntry entry = std::move(it->second);
         part.child_frames.erase(it);
+        iframe.set_content_document(nullptr);
+        detach_child_frame_entry(root_keeper_realm(realm), entry);
         if (was_delaying) {
             if (part.delaying_load_count > 0) --part.delaying_load_count;
             finish_window_load_if_ready(realm);
@@ -3491,8 +3730,10 @@ void note_iframe_connected(Realm& realm, Element& iframe, bool connected) {
     }
 
     // Only an `<iframe>` connected to an active browsing-context Document gets a
-    // nested browsing context (never inside `<template>` or `DOMParser`).
-    if (!realm.window.is_object() || !realm.document || !iframe.is_connected()) return;
+    // nested browsing context (never inside `<template>`, `DOMParser`, or a
+    // detached frame's retained document).
+    if (part.detached || !realm.window.is_object() || !realm.document || !iframe.is_connected()) return;
+    if (browsing_realm_of(*realm.document) != &realm) return;
     if (document_of(realm, iframe) != realm.document) return;
     if (part.frame_depth >= kMaxNestedFrameDepth) return;
     if (part.child_frames.count(&iframe) != 0) return;
@@ -3526,6 +3767,7 @@ void note_iframe_connected(Realm& realm, Element& iframe, bool connected) {
 void note_iframe_attribute_changed(Realm& realm, Element& iframe, const std::string& name) {
     if (!realm.alive || !realm.window.is_object() || !realm.document || !iframe.is_connected()) return;
     WindowPart& part = realm.part<WindowPart>();
+    if (part.detached || browsing_realm_of(*realm.document) != &realm) return;
     auto it = part.child_frames.find(&iframe);
     if (it == part.child_frames.end() || !it->second.interpreter) return;
 
@@ -3550,16 +3792,311 @@ void note_iframe_attribute_changed(Realm& realm, Element& iframe, const std::str
     }
 }
 
+namespace {
+
+bool starts_with_data_scheme_ci(std::string_view text) {
+    return text.size() >= 5 &&
+           (text[0] == 'd' || text[0] == 'D') &&
+           (text[1] == 'a' || text[1] == 'A') &&
+           (text[2] == 't' || text[2] == 'T') &&
+           (text[3] == 'a' || text[3] == 'A') &&
+           text[4] == ':';
+}
+
+std::string first_srcset_candidate_url(std::string_view srcset) {
+    std::size_t i = 0;
+    while (i < srcset.size() && (is_ascii_space(srcset[i]) || srcset[i] == ',')) ++i;
+    const std::size_t start = i;
+    while (i < srcset.size() && !is_ascii_space(srcset[i])) ++i;
+    std::string url(srcset.substr(start, i - start));
+    if (!starts_with_data_scheme_ci(url)) {
+        while (!url.empty() && url.back() == ',') url.pop_back();
+    }
+    return url;
+}
+
+std::string image_cors_prefix(const Element& el) {
+    if (!el.has_attribute("crossorigin")) return "nocors|";
+    const std::string co = ascii_lower(strip_ascii_space(el.get_attribute("crossorigin")));
+    return co == "use-credentials" ? "cors-cred|" : "cors-anon|";
+}
+
+struct ImageSourceInfo {
+    bool has_source{false};
+    bool empty_src_attr{false};
+    bool is_data_url{false};
+    bool from_srcset{false};
+    std::string raw;
+    std::string cache_key;
+};
+
+ImageSourceInfo compute_image_source_info(Realm& realm, const Document& doc, const Element& el) {
+    ImageSourceInfo info;
+    const std::string* src = el.attribute("src");
+    const std::string* srcset = el.attribute("srcset");
+    const bool has_non_empty_src = src && !src->empty();
+    const bool has_non_empty_srcset = srcset && !srcset->empty();
+
+    if (!has_non_empty_src && has_non_empty_srcset) {
+        info.has_source = true;
+        info.from_srcset = true;
+        info.raw = first_srcset_candidate_url(*srcset);
+    } else if (has_non_empty_src) {
+        info.has_source = true;
+        info.from_srcset = false;
+        info.raw = strip_ascii_space(*src);
+    } else if (src && src->empty()) {
+        info.has_source = true;
+        info.empty_src_attr = true;
+    } else {
+        return info;
+    }
+
+    if (info.empty_src_attr || info.raw.empty()) return info;
+
+    info.is_data_url = starts_with_data_scheme_ci(info.raw);
+    if (info.is_data_url) {
+        info.cache_key = "data|" + info.raw;
+    } else {
+        const std::string prefix = image_cors_prefix(el);
+        Url base;
+        const std::string base_href = document_base_url(realm, el, base) ? base.href() : doc.url();
+        const std::string resolved = ResourceLoader::resolve_url(base_href, info.raw);
+        if (!resolved.empty()) info.cache_key = prefix + resolved;
+    }
+    return info;
+}
+
+std::shared_ptr<ImageData> decode_image_url_for_element(Document& doc, const Element& element, const std::string& raw) {
+    if (doc.is_windowless() || raw.empty()) return nullptr;
+    if (starts_with_data_scheme_ci(raw)) {
+        MimeType mime;
+        std::string body;
+        if (!process_data_url(raw, mime, body)) return nullptr;
+        return ImageDecoder::decode_bytes(
+            reinterpret_cast<const std::uint8_t*>(body.data()), body.size(), mime.essence());
+    }
+    RequestMode mode = RequestMode::NoCors;
+    bool creds = false;
+    if (element.has_attribute("crossorigin")) {
+        mode = RequestMode::Cors;
+        if (ascii_lower(strip_ascii_space(element.get_attribute("crossorigin"))) == "use-credentials") {
+            creds = true;
+        }
+    }
+    ResourceRequestContext ctx = DocumentStyles::request_context(doc, mode, creds);
+    ctx.referrer_policy = Document::element_referrer_policy(element, doc);
+    const std::string resolved = ResourceLoader::resolve_url(ctx.base_url, raw);
+    if (resolved.empty()) return nullptr;
+    bool in_cache = false;
+    auto cached = doc.find_cached_image(resolved, in_cache);
+    if (in_cache) return cached;
+    if (!doc.allow_external_image_fetch()) return nullptr;
+    ResourceResponse resp = ResourceLoader::load_for_page(raw, ctx);
+    std::shared_ptr<ImageData> decoded = nullptr;
+    if (resp.success && !resp.body.empty()) {
+        const auto* bytes = reinterpret_cast<const std::uint8_t*>(resp.body.data());
+        decoded = ImageDecoder::decode_bytes(bytes, resp.body.size(), resp.content_type);
+        bool animation_cached = false;
+        (void)doc.find_cached_animation(resolved, animation_cached);
+        if (!animation_cached) {
+            if (auto anim = ImageDecoder::decode_animation(bytes, resp.body.size(), resp.content_type)) {
+                doc.store_cached_animation(resolved, std::move(anim));
+            }
+        }
+        element.set_image_source_cross_origin(resp.cross_origin);
+    }
+    doc.store_cached_image(resolved, decoded);
+    return decoded;
+}
+
+void release_image_load_delay(Realm& realm, const Element& el) {
+    WindowPart* part = realm.find_part<WindowPart>();
+    if (!part) return;
+    auto it = part->delaying_image_loads.find(&el);
+    if (it == part->delaying_image_loads.end()) return;
+    part->delaying_image_loads.erase(it);
+    if (part->delaying_load_count > 0) --part->delaying_load_count;
+    finish_window_load_if_ready(realm);
+}
+
+void arm_image_load_delay(Realm& realm, const Element& el, uint64_t gen) {
+    WindowPart& part = realm.part<WindowPart>();
+    if (part.load_fired) return;
+    auto [it, inserted] = part.delaying_image_loads.emplace(&el, gen);
+    if (inserted) {
+        ++part.delaying_load_count;
+    } else {
+        it->second = gen;
+    }
+}
+
+void schedule_image_load(Element& el, bool allow_sync_data) {
+    const uint64_t gen = el.bump_image_load_generation();
+    std::shared_ptr<Document> doc = el.owner_document();
+    Realm* realm = (doc && !doc->is_windowless()) ? browsing_realm_of(*doc) : nullptr;
+    if (!realm) {
+        el.set_image_load_state(ImageLoadState::Unset);
+        return;
+    }
+
+    const ImageSourceInfo info = compute_image_source_info(*realm, *doc, el);
+    if (!info.has_source) {
+        el.set_image_load_state(ImageLoadState::Complete);
+        release_image_load_delay(*realm, el);
+        return;
+    }
+
+    WindowPart& part = realm->part<WindowPart>();
+    const bool from_available = !info.empty_src_attr && !info.cache_key.empty() &&
+                                part.available_images.count(info.cache_key) != 0;
+
+    bool sync_done = false;
+    bool sync_ok = false;
+    if (info.empty_src_attr) {
+        sync_done = true;
+        sync_ok = false;
+    } else if (from_available) {
+        sync_done = true;
+        sync_ok = true;
+    } else if (allow_sync_data && info.is_data_url && !info.from_srcset) {
+        std::shared_ptr<ImageData> decoded = load_image_for_element(el);
+        sync_done = true;
+        sync_ok = decoded && decoded->is_valid();
+        if (sync_ok && !info.cache_key.empty()) {
+            part.available_images.insert(info.cache_key);
+        }
+    }
+
+    el.set_image_load_state(sync_done ? ImageLoadState::Complete : ImageLoadState::Loading);
+    arm_image_load_delay(*realm, el, gen);
+
+    const uint64_t realm_id = realm->id;
+    std::shared_ptr<Element> el_ref = shared(el);
+    std::weak_ptr<Document> weak_doc = doc;
+    std::vector<JsRootSet> roots;
+    if (el.script_object()) {
+        roots.push_back(js_roots({JsValue::make_object(static_cast<JsObject*>(el.script_object()))}));
+    }
+
+    EventLoop::default_loop().post_task(
+        [realm_id, weak_doc, el_ref, gen, sync_done, sync_ok, info]() {
+            Realm* r = find_realm(realm_id);
+            auto orig_doc = weak_doc.lock();
+            if (!r || !r->alive || !orig_doc || r->document != orig_doc ||
+                browsing_realm_of(*orig_doc) != r) {
+                return;
+            }
+            if (el_ref->image_load_generation() != gen || el_ref->owner_document() != orig_doc) {
+                return;
+            }
+
+            bool ok = sync_ok;
+            if (!sync_done) {
+                std::shared_ptr<ImageData> decoded = info.from_srcset
+                    ? decode_image_url_for_element(*orig_doc, *el_ref, info.raw)
+                    : load_image_for_element(*el_ref);
+                ok = decoded && decoded->is_valid();
+                if (el_ref->image_load_generation() != gen || el_ref->owner_document() != orig_doc) {
+                    return;
+                }
+                el_ref->set_image_load_state(ImageLoadState::Complete);
+                if (ok && !info.cache_key.empty()) {
+                    r->part<WindowPart>().available_images.insert(info.cache_key);
+                }
+            }
+
+            {
+                JsIntrinsics* prev = &JsIntrinsics::get();
+                if (r->intrinsics) JsIntrinsics::set_current(r->intrinsics);
+                struct Restore { JsIntrinsics* p; ~Restore() { JsIntrinsics::set_current(p); } } guard{prev};
+                JsScriptScope scope;
+                fire(*r, *el_ref, ok ? "load" : "error");
+            }
+
+            if (r->alive && r->document == orig_doc) {
+                WindowPart& p = r->part<WindowPart>();
+                auto it = p.delaying_image_loads.find(el_ref.get());
+                if (it != p.delaying_image_loads.end() && it->second == gen) {
+                    p.delaying_image_loads.erase(it);
+                    if (p.delaying_load_count > 0) --p.delaying_load_count;
+                    finish_window_load_if_ready(*r);
+                }
+            }
+        },
+        std::move(roots));
+}
+
+} // namespace
+
+void note_image_attribute_changed(Realm&, Element& element, const std::string&) {
+    schedule_image_load(element, /*allow_sync_data=*/false);
+}
+
+void note_image_connected(Element& element) {
+    if (element.image_load_state() != ImageLoadState::Unset) return;
+    if (!element.has_attribute("src") && !element.has_attribute("srcset")) return;
+    schedule_image_load(element, /*allow_sync_data=*/true);
+}
+
+void note_image_adopted(Realm&, Element& element,
+                        const std::shared_ptr<Document>& old_doc,
+                        const std::shared_ptr<Document>& new_doc) {
+    if (old_doc) {
+        if (Realm* old_realm = browsing_realm_of(*old_doc)) {
+            release_image_load_delay(*old_realm, element);
+        }
+    }
+    if (new_doc && !new_doc->is_windowless() && browsing_realm_of(*new_doc) != nullptr &&
+        (element.has_attribute("src") || element.has_attribute("srcset"))) {
+        schedule_image_load(element, /*allow_sync_data=*/false);
+        return;
+    }
+    element.bump_image_load_generation();
+    element.set_image_load_state(ImageLoadState::Unset);
+}
+
+void note_image_cloned(Element& element) {
+    if (!element.has_attribute("src") && !element.has_attribute("srcset")) return;
+    schedule_image_load(element, /*allow_sync_data=*/false);
+}
+
+void note_parsed_fragment_images(Node& root) {
+    auto handle = [](Node& node) {
+        if (!is_html_element(node, "img")) return;
+        auto& el = static_cast<Element&>(node);
+        if (el.image_load_state() != ImageLoadState::Unset) return;
+        if (!el.has_attribute("src") && !el.has_attribute("srcset")) return;
+        schedule_image_load(el, /*allow_sync_data=*/false);
+    };
+    handle(root);
+    for_each_descendant(root, [&](Node& node) {
+        handle(node);
+        return true;
+    });
+}
+
+bool image_element_complete(const Element& element) {
+    std::shared_ptr<Document> doc = element.owner_document();
+    if (!doc || doc->is_windowless()) return true;
+    if (element.image_load_state() == ImageLoadState::Loading && browsing_realm_of(*doc) != nullptr) {
+        return false;
+    }
+    return true;
+}
+
 JsValue iframe_content_window(Realm& caller_realm, Element& iframe) {
     if (!iframe.is_connected()) return null();
     Realm* owner_realm = realm_if_any(iframe);
     if (!owner_realm || !owner_realm->alive) owner_realm = &caller_realm;
     WindowPart* part = owner_realm->find_part<WindowPart>();
-    if (!part) return null();
+    if (!part || part->detached) return null();
     auto it = part->child_frames.find(&iframe);
     if (it == part->child_frames.end() || !it->second.interpreter) return null();
     const JsValue& w = it->second.interpreter->global_object();
-    return w.is_object() ? w : null();
+    if (!w.is_object()) return null();
+    it->second.exposed = true;
+    return w;
 }
 
 JsValue iframe_content_document(Realm& caller_realm, Element& iframe) {
@@ -3567,12 +4104,13 @@ JsValue iframe_content_document(Realm& caller_realm, Element& iframe) {
     Realm* owner_realm = realm_if_any(iframe);
     if (!owner_realm || !owner_realm->alive) owner_realm = &caller_realm;
     WindowPart* part = owner_realm->find_part<WindowPart>();
-    if (!part) return null();
+    if (!part || part->detached) return null();
     auto it = part->child_frames.find(&iframe);
     if (it == part->child_frames.end() || !it->second.interpreter) return null();
     Realm& child_realm = it->second.interpreter->dom_realm();
     Realm& effective_caller = caller_realm_or(caller_realm);
     if (!same_effective_origin(effective_caller, child_realm) || !child_realm.document) return null();
+    it->second.exposed = true;
     return wrap(child_realm, child_realm.document);
 }
 

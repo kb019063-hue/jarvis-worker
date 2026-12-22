@@ -519,6 +519,12 @@ void adopt_node(Realm& realm, Node& node, const std::shared_ptr<Document>& to) {
         std::shared_ptr<Document> new_doc;
     };
     std::vector<AdoptedCustom> custom;
+    struct AdoptedImage {
+        std::shared_ptr<Element> element;
+        std::shared_ptr<Document> old_doc;
+        std::shared_ptr<Document> new_doc;
+    };
+    std::vector<AdoptedImage> adopted_images;
     struct Frame {
         Node* current;
         std::shared_ptr<Document> target_doc;
@@ -533,6 +539,9 @@ void adopt_node(Realm& realm, Node& node, const std::shared_ptr<Document>& to) {
             auto& element = static_cast<Element&>(*current);
             if (element.custom_state() == CustomElementState::Custom) {
                 custom.push_back({shared(element), old_doc, target_doc});
+            }
+            if (is_html_element(element, "img")) {
+                adopted_images.push_back({shared(element), old_doc, target_doc});
             }
         }
         const auto& children = current->children();
@@ -550,6 +559,7 @@ void adopt_node(Realm& realm, Node& node, const std::shared_ptr<Document>& to) {
         }
     }
     node.set_owner_document(to);
+    for (const auto& item : adopted_images) note_image_adopted(realm, *item.element, item.old_doc, item.new_doc);
     for (const auto& item : custom) note_adopted(realm, *item.element, item.old_doc, item.new_doc);
 }
 
@@ -609,6 +619,7 @@ std::shared_ptr<Node> nodes_from_arguments(Realm& realm, Node& context, Args arg
 
 std::shared_ptr<Node> clone_node(Realm& realm, const Node& node, bool deep, const std::shared_ptr<Document>& into) {
     std::vector<std::shared_ptr<Element>> custom;
+    std::vector<std::shared_ptr<Element>> cloned_images;
     // (source, copy) pairs whose children are still to be copied.
     std::vector<std::pair<const Node*, std::shared_ptr<Node>>> pending;
     auto copy_one = [&](const Node& source, const std::shared_ptr<Document>& target_doc) -> std::shared_ptr<Node> {
@@ -645,6 +656,9 @@ std::shared_ptr<Node> clone_node(Realm& realm, const Node& node, bool deep, cons
                 // upgraded like one that was just created.
                 if (!from.is_foreign() && (from.tag_name().find('-') != std::string::npos || !from.is_value().empty())) {
                     custom.push_back(element);
+                }
+                if (is_html_element(*element, "img")) {
+                    cloned_images.push_back(element);
                 }
                 copy = element;
                 break;
@@ -705,6 +719,7 @@ std::shared_ptr<Node> clone_node(Realm& realm, const Node& node, bool deep, cons
             }
         }
     }
+    for (const auto& img : cloned_images) note_image_cloned(*img);
     for (const auto& element : custom) try_upgrade(realm, *element);
     return result;
 }
@@ -849,11 +864,18 @@ void define_parent_node(Iface& I, bool (*accepts)(const Node&)) {
         return undefined();
     });
     I.node_method(accepts, "querySelector", 1, [](Realm& r, Node& self, Args args) {
-        require_args(args, 1, "querySelector");
+        // The sentence names the interface the receiver actually is
+        // (`on 'Document'`, `on 'Element'`, `on 'DocumentFragment'` — a
+        // shadow root answers the fragment's, Chromium 158, #1178).
+        const char* iface = self.is_document() ? "Document"
+                            : self.is_document_fragment() ? "DocumentFragment" : "Element";
+        require_args(args, 1, (std::string(iface) + ".querySelector").c_str());
         return wrap(r, query_first(r, self, to_str(args[0])));
     });
     I.node_method(accepts, "querySelectorAll", 1, [](Realm& r, Node& self, Args args) {
-        require_args(args, 1, "querySelectorAll");
+        const char* iface = self.is_document() ? "Document"
+                            : self.is_document_fragment() ? "DocumentFragment" : "Element";
+        require_args(args, 1, (std::string(iface) + ".querySelectorAll").c_str());
         return make_static_list(r, query_all(r, self, to_str(args[0])));
     });
 }

@@ -24,7 +24,7 @@ class Node;
 enum class ObjectClass : uint8_t {
     Plain, Array, Function, Error, DOMException, Date, RegExp, Map, Set, WeakMap, WeakSet,
     Boolean, Number, String, Symbol, Arguments, Promise, Generator, Iterator,
-    ModuleImportEnvironment
+    ModuleImportEnvironment, BigInt
 };
 
 /// What a host object does beyond storing properties.
@@ -245,6 +245,9 @@ public:
         void shift(size_t from, ptrdiff_t delta);
     };
     std::unique_ptr<Holes> array_holes;
+    /// Ensure and account the optional hole bitmap, and grow it for one index.
+    void set_array_hole_bit(size_t index);
+    void account_array_hole_growth(size_t old_words);
     bool is_array{false};
     bool extensible{true};          // false after Object.preventExtensions/seal/freeze
     bool frozen{false};             // Object.freeze: no writes at all
@@ -423,7 +426,8 @@ public:
     bool auto_gc_enabled() const { return m_auto_gc_enabled.load(std::memory_order_relaxed); }
     void set_auto_gc_min_threshold(size_t min_cells);
     size_t auto_gc_min_threshold() const { return m_auto_min_threshold.load(std::memory_order_relaxed); }
-    // Called when an array's backing store grows, and — since Phase 1158 — by
+    // Called when an array's estimated backing store grows (places, deque
+    // bookkeeping and hole bitmap), and — since Phase 1158 — by
     // `heap_account_spill` for storage that is not a cell at all: a property
     // map's entries, a string's buffer. This only arms the owning agent's
     // pending flag; it must never collect while a value is half built.

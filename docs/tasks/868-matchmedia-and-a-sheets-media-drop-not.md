@@ -29,10 +29,33 @@ where there is no realm, so `matchMedia`, a sheet's `media` and the parser's `@m
 `tests/suites/949-matchmedia-honours-not-only-and-refuses-the-unknown.cpp` holds both tables, the malformed
 queries, the keep-true list, the sheets read through the cascade, and the 22 on a page 800 by 600.
 
-**Still open since Phase 949:**
+**Done in Phase 1244** ([phase](../phases/1244-a-media-query-list-reads-back-as-cssom-serialises-it.md),
+[finding](../findings/1244-a-media-query-list-is-not-the-text-that-was-typed.md)):
+the canonical `MediaList` serialisation and the empty-alternative reads are the
+one item Phase 949 left open here. `matchMedia(q).media`, a sheet's
+`mediaText`/`length`/`item(i)`, a `@media` rule's list and its `cssText`
+prelude, and `appendMedium`/`deleteMedium` all read through one canonicaliser
+that asks the evaluator's own grammar: an empty alternative and one that does
+not parse are `not all` and still count (`screen,,print` is
+`screen, not all, print`, length 3; `,` is two `not all`s), a CSS comment
+is whitespace wherever it stands, a group left open is closed where the text
+ends (`((width)` is `((width))`), `all` before a condition is not written, and
+the list that is all whitespace is empty with a length of 0. A group's own
+content is read the same way (`((min-width:100px) and (max-width:900px))` is
+`((min-width: 100px) and (max-width: 900px))`), a group Chromium cannot read is
+`<general-enclosed>` and reads back as typed, and `and(` with no space is a
+function token, so `(min-width:1px)and(max-width:9px)` is `not all`. 131 of 132
+cases agree with Chromium 158.
 
-- the canonical `MediaList` serialisation and the empty-alternative reads of the parsing row's task
-  ([915-a-malformed-media-query-matches](915-a-malformed-media-query-matches.md)).
+**Done in Phase 1307** ([phase](../phases/1307-media-preludes-consume-component-values.md),
+[finding](../findings/1307-the-media-prelude-stopped-inside-a-group.md)):
+the CSSOM reader consumes groups in a media prelude before looking for its
+block. An open group can consume the apparent block and subsequent rules to
+EOF, leaving no rule; a group that closes can be followed by a real block or
+statement.
+
+**Still open:** some balanced nested-block `insertRule` and independent paint
+parser recovery cases remain outside the slice, as recorded in the phase.
 
 What was open before, as measured:
 

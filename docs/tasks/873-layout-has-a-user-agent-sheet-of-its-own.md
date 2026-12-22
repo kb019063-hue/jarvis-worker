@@ -46,19 +46,22 @@ Neither sheet has two things the standard's has: `center` does not centre
 (`text-align` is `start` in both), and `q` has no quotation marks
 (`getComputedStyle(q, '::before').content` is `normal`).
 
-**Still open:** all of it. One sheet is the end: layout reads what
-`getComputedStyle` reads. The steps that can each land alone:
+**Still open:** the lines and colours (step 4) and `hr`'s border (step 5).
+One sheet is the end: layout reads what `getComputedStyle` reads. The steps
+that can each land alone:
 
-1. the elements that are blocks in the standard are blocks in layout (`form`,
+1. ~~the elements that are blocks in the standard are blocks in layout (`form`,
    `aside`, `figure`, `fieldset`, `dl`, `dt`, `dd`, `address`, `hr` and the
-   rest of the second and third rows of the table);
-2. the margins, the padding and the type sizes of the standard, for headings,
-   `p`, `blockquote`, `pre`, lists, `dd`, `small` and the others. Every page
-   of the corpora that has a heading or a paragraph moves with this one, so
-   the reference numbers are measured again in the same pull request;
-3. a list item has a marker: `display: list-item` makes the marker box,
+   rest of the second and third rows of the table)~~ — **done in Phase 1229**;
+2. ~~the margins, the padding and the type sizes of the standard, for
+   headings, `p`, `blockquote`, `pre`, lists, `dd`, `small` and the others.
+   Every page of the corpora that has a heading or a paragraph moves with
+   this one, so the reference numbers are measured again in the same pull
+   request~~ — **done in Phase 1299**;
+3. ~~a list item has a marker: `display: list-item` makes the marker box,
    `list-style-type` says what is in it (`disc`, `circle`, `square`,
-   `decimal`, the nesting rules of the sheet), outside the principal box;
+   `decimal`, the nesting rules of the sheet), outside the principal box~~ —
+   **done in Phase 1238**;
 4. `u`, `ins`, `s`, `del` are drawn with their lines, `mark` with its
    background, `a[href]` in the standard's colour, `code` without one;
 5. `hr` is a box with its border.
@@ -108,3 +111,34 @@ would is one page asked both ways, as above.
 **Done in Phase 1130:** the lists of step 2: `ul` and `ol` have the standard's 16px vertical margins and 40px indent in layout, and a list inside a list has no vertical margin (see [phase 1130](../phases/1130-a-list-has-the-standards-indent-in-layout.md)). Still open: the markers, `dl`, `dd` and the other elements of step 1 and 2.
 
 **Done in Phase 1146:** `blockquote` has its 16px vertical margin and 40px side margins in layout, and `pre` has its 16px vertical margin (see [phase 1146](../phases/1146-a-blockquote-and-a-pre-have-the-standards-margins.md)). Still open: the headings' layout sizes, `dl`, `dd`, `small` and the others of step 2, the markers, and step 1.
+
+**Done in Phase 1229:** step 1: `form`, `aside`, `figure`, `figcaption`,
+`fieldset`, `legend`, `dl`, `dt`, `dd`, `address`, `center`, `hgroup`, `menu`,
+`dir`, `search`, `listing` and `hr` are blocks in layout — two of the same
+element after each other stand one line apart, `dt` stands above `dd`, and `hr`
+has a box in the flow (see [phase 1229](../phases/1229-the-elements-the-standard-makes-blocks-are-blocks-in-layout.md)).
+Still open: their margins and padding and the rest of step 2, the markers, and
+steps 3, 4 and 5.
+
+**Done in Phase 1238:** step 3: a list item has a marker — the layout sheet
+says `list-item` for `li` and carries the standard's list-style rules, the
+marker box stands outside the principal box (its inline-end edge at the item's
+border edge, on the item's first line), `disc`, `circle`, `square` and
+`decimal` are drawn with the sheet's nesting rules and the list-item counter,
+`none` draws nothing, and `list-style` is a shorthand the layout cascade now
+expands (see [phase 1238](../phases/1238-a-list-item-has-a-marker.md)).
+Still open: the margins and padding and the rest of step 2, the keywords
+whose marker is their own text (`lower-alpha` and the rest), and steps 4
+and 5.
+
+**Done in Phase 1299:** step 2: the margins, the padding and the type sizes —
+the six headings carry the standard's em sizes, em margins and bold, `figure`,
+`dl`, `dd`, `menu` and `dir` their margins and indents, the nested-list
+margin rule is the standard's `:is()` form, `small`/`sub`/`sup` and `big`
+carry the relative keywords, and `fieldset` and `legend` their padding (see
+[phase 1299](../phases/1299-the-layout-sheet-carries-the-standards-margins-and-type-sizes.md)
+and [finding 1299](../findings/1299-the-sheet-gap-was-narrower-than-the-table-said.md) —
+the 7 December table's gap had already been half closed by Phases 1070,
+1130 and 1146, and `td`/`th` already had their 1px from the cellpadding
+hint). The corpora moved not at all: the reference pages pin their styles.
+Still open: steps 4 and 5.

@@ -23,6 +23,7 @@ SRCS = src/common/Color.cpp \
        src/dom/Selector.cpp \
        src/dom/FormState.cpp \
        src/dom/Document.cpp \
+       src/dom/ImportMap.cpp \
        src/dom/Comment.cpp \
        src/dom/ShadowRoot.cpp \
        src/dom/CustomElementRegistry.cpp \
@@ -70,6 +71,7 @@ SRCS = src/common/Color.cpp \
        src/render/BitmapRenderer.cpp \
        src/render/ImageFilter.cpp \
        src/js/JsValue.cpp \
+       src/js/BigInt.cpp \
        src/js/JsString.cpp \
        src/js/JsLexer.cpp \
        src/js/JsParser.cpp \
@@ -88,9 +90,11 @@ SRCS = src/common/Color.cpp \
        src/js/BuiltinsString.cpp \
        src/js/StringUnicodeTables.cpp \
        src/js/BuiltinsNumber.cpp \
+       src/js/BuiltinsBigInt.cpp \
        src/js/BuiltinsCollections.cpp \
        src/js/BuiltinsJson.cpp \
        src/js/BuiltinsRegExp.cpp \
+       src/js/BuiltinsIntl.cpp \
        src/js/RegExpUnicodeTables.cpp \
        src/js/BuiltinsDate.cpp \
        src/js/Json.cpp \
@@ -153,7 +157,7 @@ XML_FLOOR ?= 1718
 # Subtests of the web-platform-tests in tests/wpt that must pass. Each of the
 # others is listed with its reason in tests/wpt/expected-failures.txt; the
 # runner also fails on one that fails and is not listed.
-WPT_FLOOR ?= 9570
+WPT_FLOOR ?= 10123
 # Generated documents for `make diff-xml`, and trees for its round trip; the
 # sanitizer build runs fewer of each.
 XML_DIFF_COUNT ?= 4000
@@ -219,6 +223,11 @@ $(BUILD_DIR)/relative_navigation_fixture: $(OBJS) tools/conformance/relative_nav
 .PHONY: verify-text-codec
 verify-text-codec: $(TARGET)
 	@python3 tools/conformance/verify_text_codec.py $(TARGET)
+
+## The rows of "Open tasks" that Phase 1201 verified are done: one question a
+## row, and the answer Node v22.22.3 gives it. `--node` asks Node too.
+verify-done-rows: $(TARGET)
+	@python3 tools/conformance/verify_done_rows.py --binary $(TARGET)
 
 ## The test262 runner's own reading of a file: line terminators, and the
 ## `includes:` block of a test written with CR alone. No engine, no suite.

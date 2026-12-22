@@ -771,6 +771,15 @@ struct ComputedStyle {
     /// Whether the pair adjustments of the face are applied to this text.
     bool kerning_enabled() const { return font_kerning != FontKerning::None; }
 
+    /// `letter-spacing` (CSS Text 3 §3.1) in px; `normal` is 0. Inherited with
+    /// the rest of the font group, and it is space *after* every character --
+    /// the last one included, which is how Chromium 158 measures it: `abc` at
+    /// `10px` is 30px wider, not 20.
+    float letter_spacing_px{0.0f};
+    /// `word-spacing` in px, added to a space's own advance on top of
+    /// `letter-spacing`; `normal` is 0.
+    float word_spacing_px{0.0f};
+
     /// CSS `font-variant-ligatures` and `font-feature-settings` ligature toggles.
     /// Inherited, matching the rest of the font group (`Normal` = Common | Contextual).
     uint8_t font_variant_ligatures{FontVariantLigatures::Normal};

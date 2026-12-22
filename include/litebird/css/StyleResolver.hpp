@@ -26,6 +26,14 @@ enum class Containment : uint8_t {
     Paint = 1 << 1,
     Size = 1 << 2,
     Style = 1 << 3,
+    /// CSS Containment 3's `inline-size`: the element's inline size does not
+    /// depend on its contents, a narrower form of `size`. Chromium 158 takes
+    /// it beside `layout`, `style` and `paint` and refuses it beside `size`,
+    /// which already covers the inline axis. It is a containment of its own
+    /// for the canvas question -- `contain: inline-size` on the root or the
+    /// body keeps the body's background off the canvas -- and implies none of
+    /// the four above.
+    InlineSize = 1 << 4,
     Strict = Layout | Paint | Size,
     Content = Layout | Paint | Style
 };

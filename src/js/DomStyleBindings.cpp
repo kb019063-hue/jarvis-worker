@@ -1906,7 +1906,22 @@ bool normalize_contain(const std::string& value, std::string& out) {
         if (!one_of(part, {"size", "inline-size", "layout", "style", "paint"})) return false;
         if (!seen.insert(part).second) return false;
     }
-    out = join_strings(parts, " ");
+    // `size` and `inline-size` are two spellings of one choice of axes, not two
+    // keywords that may stand together: Chromium 158 refuses `contain:
+    // inline-size size` (it reads the declaration as `none`), and takes the
+    // pair in either order as the same refusal.
+    if (seen.count("size") != 0 && seen.count("inline-size") != 0) return false;
+    // The standard's order, not the author's: Chromium 158 reads `paint
+    // layout` back as `layout paint` and `size layout style paint` as it was
+    // written, so the five keywords have one canonical order.
+    static const char* const kOrder[] = {"size", "inline-size", "layout", "style", "paint"};
+    std::string ordered;
+    for (const char* word : kOrder) {
+        if (seen.count(word) == 0) continue;
+        if (!ordered.empty()) ordered += " ";
+        ordered += word;
+    }
+    out = ordered;
     return true;
 }
 

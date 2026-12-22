@@ -1365,6 +1365,11 @@ std::size_t ComputedStyle::hash() const {
         hash_color(h, box_shadow.color);
     }
     hash_combine(h, hash_float(font_size));
+    // Phase 1310: two styles that hold the same painted pixels but stand at
+    // different effective zooms answer `getComputedStyle` differently — the
+    // reader divides by this — so they may not share a cached style.
+    hash_combine(h, hash_float(zoom));
+    hash_combine(h, hash_float(effective_zoom));
     hash_combine(h, static_cast<std::size_t>(font_weight));
     hash_combine(h, static_cast<std::size_t>(font_style));
     // Part of the key, not decoration: two boxes that differ only in
@@ -1696,6 +1701,10 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
     // suite's count).
     s.border_color_currentcolor = 0;
     s.border_color = key->border_color;
+    // Phase 1310: the copy below is in the parent's painted pixels, and a
+    // generated or anonymous box lays out at the same zoom its parent does.
+    s.zoom = key->zoom;
+    s.effective_zoom = key->effective_zoom;
     s.color = key->color;
     s.font_size = key->font_size;
     s.font_weight = key->font_weight;
@@ -6394,6 +6403,54 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                 style.text_indent_calc = 0.0f;
             }
         }
+    } else if (prop == "zoom") {
+        // CSS Viewport 1 §5.3 (Phase 1310): the number this element's subtree
+        // lays out at. `normal` and `initial` are 1, a percentage is its share,
+        // and anything that is not a positive finite number lays out as 1 —
+        // which is what a zoom of zero or less is (Phase 1259 wrote the rule
+        // for the computed value; the grammar table already refuses a negative
+        // one before it is a declaration at all). The declaration's text still
+        // answers `getComputedStyle().zoom` as written; `style.zoom` is the
+        // number the layout half scales by.
+        if (val_lower == "inherit" || val_lower == "unset") {
+            style.zoom = m_inherit_parent ? m_inherit_parent->zoom : 1.0f;
+        } else if (val_lower == "initial" || val_lower == "normal") {
+            style.zoom = 1.0f;
+        } else {
+            std::string value = val_lower;
+            if (value.find("calc(") != std::string::npos || value.find("min(") != std::string::npos ||
+                value.find("max(") != std::string::npos || value.find("clamp(") != std::string::npos) {
+                // A calculation that folds to a number or a percentage is a
+                // zoom (Phase 1259); one that will not fold is no zoom.
+                value = resolve_calc_functions(value, m_viewport_width);
+            }
+            const char* text = value.c_str();
+            char* end = nullptr;
+            const double number = std::strtod(text, &end);
+            const bool numeric_end =
+                end != text && (*end == '\0' || std::isspace(static_cast<unsigned char>(*end)));
+            const bool percent_end =
+                end != text && *end == '%' && (end[1] == '\0' || std::isspace(static_cast<unsigned char>(end[1])));
+            if (end == text) {
+                // `bogus` and every other token that is not a number: not a
+                // declaration this branch applies. CssParser does not filter
+                // through the grammar table, so it reaches here, and writing
+                // `1` over the zoom the cascade already holds would let an
+                // invalid `zoom: -1` undo a valid `zoom: 0.5` before it
+                // (Virel's trial of this pull request, 21 December 2026).
+            } else if (number == 0.0 && (numeric_end || percent_end)) {
+                // A zoom of zero lays out as one (Phase 1259).
+                style.zoom = 1.0f;
+            } else if (number < 0.0 || !std::isfinite(number)) {
+                // A negative or unbounded number is no declaration either.
+            } else if (percent_end) {
+                style.zoom = static_cast<float>(number / 100.0);
+            } else if (numeric_end) {
+                style.zoom = static_cast<float>(number);
+            }
+            // A dimension (`10px`) or trailing junk is not a number, and the
+            // zoom the cascade holds stands.
+        }
     } else if (prop == "direction") {
         // Inherited, so `inherit`/`unset` need no branch: the value copied
         // from the parent is already here. `initial` is ltr (CSS Writing
@@ -7732,8 +7789,62 @@ bool StyleResolver::container_queries_match(const std::shared_ptr<Element>& elem
 // 4 unlayered author `!important`, 5 layered author `!important`, 6 UA
 // `!important` -- the order of CSS Cascade 5 §6.1 with no user sheet, where
 // the UA sheet is asked only for `::backdrop`.
+// Phase 1310, CSS Viewport 1 §5.3: every length of a style is stored in the
+// pixels the page paints — the declared value times the element's effective
+// zoom — so layout works in painted pixels without reading `zoom` anywhere.
+// A negative sentinel (`auto`, `normal`, `fit-content`) keeps its sign, a
+// percentage is a share and does not scale, `line_height_number` is a
+// multiplier, and the translation half of a transform scales with the rest
+// of the subtree while the rotation and scale halves do not change.
+void scale_lengths(ComputedStyle& s, float factor) {
+    if (factor == 1.0f) return;
+    auto px = [factor](float& v) { if (v >= 0.0f) v *= factor; };
+    auto edges = [&px](EdgeSizes& e) { px(e.top); px(e.right); px(e.bottom); px(e.left); };
+    px(s.width); px(s.height);
+    px(s.min_width); px(s.max_width); px(s.min_height); px(s.max_height);
+    edges(s.margin); edges(s.padding); edges(s.border_width);
+    px(s.outline_width); px(s.outline_offset);
+    px(s.border_radius);
+    px(s.font_size);
+    px(s.line_height); // -1 is `normal`, a multiplier is `line_height_number`
+    px(s.text_indent); px(s.text_indent_calc);
+    px(s.text_decoration_thickness); px(s.text_underline_offset);
+    px(s.border_spacing_x); px(s.border_spacing_y);
+    px(s.top); px(s.right); px(s.bottom); px(s.left);
+    px(s.gap); px(s.flex_basis); // -1 is `auto`
+    px(s.column_width);
+    px(s.grid_column_gap); px(s.grid_row_gap);
+    px(s.calc_parts.width); px(s.calc_parts.height);
+    px(s.calc_parts.min_width); px(s.calc_parts.max_width);
+    px(s.calc_parts.min_height); px(s.calc_parts.max_height);
+    edges(s.calc_parts.margin); edges(s.calc_parts.padding); edges(s.calc_parts.inset);
+    px(s.box_shadow.x_offset); px(s.box_shadow.y_offset); px(s.box_shadow.blur);
+    for (auto& c : s.background_position_x_layers) if (!c.percent) px(c.value);
+    for (auto& c : s.background_position_y_layers) if (!c.percent) px(c.value);
+    for (auto& l : s.background_size_layers) {
+        if (!l.w.percent && !l.w.auto_size) px(l.w.value);
+        if (!l.h.percent && !l.h.auto_size) px(l.h.value);
+    }
+    // The matrix is parsed from the declared text above this call, so its
+    // translation is still in the element's own units (Transforms 1 §2.2).
+    s.transform_matrix.e *= factor;
+    s.transform_matrix.f *= factor;
+}
+
 ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Element>& element, int which,
                                                     ComputedStyle style, bool with_user_agent_sheet) const {
+    // Phase 1310: the style handed in is the originating element's, already
+    // in painted pixels; a generated box's own declarations are in its own
+    // units, so the copy comes back to declared units first and the whole
+    // style goes back to painted pixels when the cascade is over, at the
+    // originating element's effective zoom (`zoom` does not inherit, and a
+    // declaration of it on a generated box is not a thing this engine
+    // scales by).
+    const float pseudo_effective_zoom = style.effective_zoom;
+    if (pseudo_effective_zoom > 0.0f && pseudo_effective_zoom != 1.0f) {
+        scale_lengths(style, 1.0f / pseudo_effective_zoom);
+        style.effective_zoom = 1.0f;
+    }
     struct Matched {
         int tier;
         int layer_key;
@@ -7864,6 +7975,10 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
         style.transform_matrix = parse_transform_matrix(style.transform_str);
     }
     resolve_currentcolor_borders(style);
+    // Phase 1310: back to the originating element's painted pixels, with
+    // this box's declarations scaled by them (the entry above divided).
+    style.effective_zoom = pseudo_effective_zoom;
+    scale_lengths(style, pseudo_effective_zoom);
     return style;
 }
 
@@ -7930,7 +8045,14 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.display = element->has_attribute("open") ? Display::Block : Display::None;
     }
     // Relative (em/ex/ch) lengths resolve against the inherited font size.
-    m_em_base = parent_style ? parent_style->font_size : 16.0f;
+    // Relative (em/ex/ch) lengths resolve against the inherited font size,
+    // in this element's own units: the parent's style holds painted pixels
+    // (Phase 1310), and the whole style is multiplied by the effective zoom
+    // once the cascade is over, so the basis comes back to declared units
+    // here first.
+    m_em_base = parent_style && parent_style->effective_zoom > 0.0f
+                    ? parent_style->font_size / parent_style->effective_zoom
+                    : (parent_style ? parent_style->font_size : 16.0f);
 
     // Inherit properties from parent
     if (parent_style) {
@@ -7982,6 +8104,21 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         if (parent_style->unicode_bidi == UnicodeBidi::BidiOverride ||
             parent_style->unicode_bidi == UnicodeBidi::IsolateOverride) {
             style.unicode_bidi = parent_style->unicode_bidi;
+        }
+        // Phase 1310: the copy above is in the parent's painted pixels, and
+        // the declarations applied below are in this element's own units, so
+        // the inherited lengths come back to declared units here. Everything
+        // is multiplied by this element's effective zoom once the cascade is
+        // over, which puts the inherited values back where the parent's
+        // effective zoom left them and scales the declarations by this
+        // element's own.
+        if (parent_style->effective_zoom > 0.0f && parent_style->effective_zoom != 1.0f) {
+            const float inv = 1.0f / parent_style->effective_zoom;
+            style.font_size *= inv;
+            style.text_indent *= inv;
+            style.text_indent_calc *= inv;
+            style.text_underline_offset *= inv;
+            if (style.line_height >= 0.0f) style.line_height *= inv;
         }
     }
 
@@ -9004,6 +9141,21 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     }
 
     resolve_currentcolor_borders(style);
+    // Phase 1310, CSS Viewport 1 §5.3: the cascade is over, so the style is
+    // in this element's own units — declarations as written, inherited
+    // lengths back where the parent's zoom left them — and everything of a
+    // length is now multiplied by the effective zoom of the element's
+    // subtree, which is the pixels layout works in from here. The computed
+    // style divides by the same number again (finding 1310).
+    style.effective_zoom = (parent_style ? parent_style->effective_zoom : 1.0f) * style.zoom;
+    if (!(style.effective_zoom > 0.0f)) style.effective_zoom = 1.0f;
+    scale_lengths(style, style.effective_zoom);
+    // The used-size reader, `offsetWidth` and `clientWidth` answer in the
+    // element's own units, which is the painted pixels divided by this, and
+    // they reach the element, not its style, so the number rides along here
+    // (finding 1310).
+    if (element) element->set_effective_zoom(style.effective_zoom);
+
     return style;
 }
 

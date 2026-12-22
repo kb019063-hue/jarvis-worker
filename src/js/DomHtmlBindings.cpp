@@ -487,21 +487,24 @@ void setup_html_element(Iface& I) {
         auto document = document_of(r, el);
         return wrap(r, document ? document->body() : nullptr);
     });
+    // Phase 1310: the box is painted pixels, and these four answer in the
+    // element's own units — the painted pixels divided by its effective
+    // zoom, which is what a browser reads under `zoom`.
     H.getter("offsetTop", [ensure_html_layout](Realm& r, Element& el) {
         if (!ensure_html_layout(r, el)) return num(0);
-        return num(std::round(el.bounding_box().y));
+        return num(std::round(el.bounding_box().y / el.effective_zoom()));
     });
     H.getter("offsetLeft", [ensure_html_layout](Realm& r, Element& el) {
         if (!ensure_html_layout(r, el)) return num(0);
-        return num(std::round(el.bounding_box().x));
+        return num(std::round(el.bounding_box().x / el.effective_zoom()));
     });
     H.getter("offsetWidth", [ensure_html_layout](Realm& r, Element& el) {
         if (!ensure_html_layout(r, el)) return num(0);
-        return num(std::round(el.bounding_box().width));
+        return num(std::round(el.bounding_box().width / el.effective_zoom()));
     });
     H.getter("offsetHeight", [ensure_html_layout](Realm& r, Element& el) {
         if (!ensure_html_layout(r, el)) return num(0);
-        return num(std::round(el.bounding_box().height));
+        return num(std::round(el.bounding_box().height / el.effective_zoom()));
     });
     define_common_element_members(I, &is_html_node);
 }

@@ -36,6 +36,9 @@ unchanged.
   suites both pass with the change.
 - `make -j2 BUILD_DIR=build-pippin test` passes: **1,184 engine suites** and
   **114 cross-origin checks**, with no failures.
+- `python3 tools/conformance/run_js_conformance.py --binary build-pippin/litebird --jobs 2`
+  passes at **1201/1203**; `bigint.dat` is **45/45**, and the two pre-existing
+  failures are unchanged.
 - A deterministic Node v22.22.3 differential probe compared 162 binary,
   octal, hexadecimal, and decimal values through both string conversion and
   a literal: **324 readings, identical output**. The permanent regression

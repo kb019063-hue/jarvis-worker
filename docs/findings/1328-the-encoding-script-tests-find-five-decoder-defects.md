@@ -111,6 +111,11 @@ sanitizer job 600. That is about half a millisecond for one `assert_equals` in
 this engine's interpreter and harness — a speed boundary, not a behaviour one,
 so the file is vendored and its timeout listed as the truth of the day.
 
+## EUC-JP restoration resolved
+
+Phase 1348 preserves the ASCII byte restored before a fatal streaming throw;
+the EUC-JP subtest now passes. See [phase 1348](../phases/1348-euc-jp-restores-the-byte-after-a-fatal-error.md).
+
 ## What it means
 
 Five of these are the decoder's own logic and not the tables: the tables were
@@ -118,7 +123,7 @@ already checked byte for byte by the pages that were vendored before this
 (Phase 47), and every failing vector here decodes correctly in one call and
 wrongly across two. That is the half of the Encoding Standard the script tests
 exist for: the decoder's *state* — what it holds between calls, what it
-restores after an error, and in what order it converts its arguments. Nothing
-here is fixed; all six lines stand in `tests/wpt/expected-failures.txt` with
+restores after an error, and in what order it converts its arguments. At the
+time of this measurement none had been fixed; all six lines stood in `tests/wpt/expected-failures.txt` with
 their word, and a fix takes its line with it (the runner fails a listed
 subtest that passes).

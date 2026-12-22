@@ -36,11 +36,21 @@ struct ModuleEvalResult {
     JsValue evaluation_promise{JsValue::make_undefined()};
 };
 
+namespace dom {
+struct ImportMap;
+}
 /// Resolves an ES module specifier (`https://...`, `/...`, `./...`, `../...`)
 /// against `base_url` per HTML §8.1.3.8.1. Returns false for bare specifiers.
+/// With `import_map` — the document's `<script type=importmap>` table
+/// (tools/importmap) — the map is asked first: an exact key, else the
+/// longest prefix key, else the longest matching scope; only a miss falls
+/// through to the URL rules. The map's addresses were resolved against
+/// the base when the map was parsed. A worker has no document and passes
+/// none.
 bool resolve_module_specifier_url(std::string_view specifier,
                                   std::string_view base_url,
-                                  std::string& resolved_out);
+                                  std::string& resolved_out,
+                                  const dom::ImportMap* import_map = nullptr);
 
 /// A poster for the calling thread's own agent: runs `task` on that agent's
 /// event loop and wakes the loop if it waits. The worker thread's poster

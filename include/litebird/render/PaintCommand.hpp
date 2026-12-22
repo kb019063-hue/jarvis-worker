@@ -118,6 +118,12 @@ struct DrawTextCommand {
     /// painter must draw the text layout measured, and `font-kerning: none`
     /// changes the width of a run, not only its appearance.
     bool font_kerning{true};
+    /// `font-stretch` reduced to the `OS/2.usWidthClass` rung (1..9, 5 normal)
+    /// the face was chosen by. Carried for the same reason as the family, the
+    /// slant and the kerning: layout measured the run with the face this width
+    /// class selects, so a painter that chose its own would draw a different
+    /// face into the box layout made for this one.
+    int font_width_class{5};
     /// Active OpenType ligature flags (`TrueTypeFont::LigatureFlags` /
     /// `FontVariantLigatures` bits: `Common | Contextual` = `normal`).
     uint8_t font_ligatures{0x03u};

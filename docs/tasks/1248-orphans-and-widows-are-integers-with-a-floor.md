@@ -58,14 +58,10 @@ calculation of no type (`calc(1 + 50%)`) and one that makes a length are no
 zoom. 95 readings over four pages read whole in Chromium 158.0.0: 76 differed
 on `main`, 6 differ with the phase (a length divided by a length, `1e400`,
 `calc(1e400)` and `calc(1/0)` are refused here where the browser keeps them,
-and one number's formatting), and `zoom` still does not scale the box — the
-layout half is a row of its own.
+and one number's formatting). `zoom` scales the box, its readers and its
+borders now (Phase 1310).
 
 **Still open:**
-
-- `zoom`'s layout half: a box under `zoom: 2` is still its own size here (100 by
-  20 where Chromium paints 200 by 40). The declaration and the computed value
-  are mended (Phase 1259); nothing scales.
 - A length divided by a length (`zoom: calc(2px / 1em)`) is a number in both
   references and is refused here, as `line-height` refuses it: the calculator
   has no quotient of two lengths.

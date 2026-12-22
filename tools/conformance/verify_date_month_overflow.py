@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check Date month normalization boundaries against integer calendar arithmetic."""
 import argparse
+import random
 import subprocess
 import sys
 
@@ -24,16 +25,33 @@ def cases():
     # Large exact powers: cancel the correctly rounded year quotient, then
     # calculate the integer modulo independently. Node's implementation may
     # reject these; the MakeDay intermediate is year zero and within range.
-    for exponent in (53, 54, 55, 56, 57, 58, 59, 60):
+    # Phase 1332 took the negative exponents Phase 594 excluded: on the
+    # integer-valued doubles the engine receives, the binary64 division and
+    # the exact integer quotient rounded to a double agree (measured there
+    # over cancelling cases to 2^119, both signs, both doors), so no sign
+    # is excluded any longer.
+    cancelling = []
+
+    def add_cancelling(month_exact):
+        quotient = int(float(month_exact // 12))
+        cancelling.append((-quotient, str(month_exact)))
+
+    for exponent in range(53, 71):
         for sign in (-1, 1):
-            # For large negative quotients the existing double-precision
-            # division has a separate rounding limitation, not fixed here.
-            if sign < 0 and exponent >= 56:
-                continue
-            month = sign * (2 ** exponent)
-            quotient = int(float(month // 12))
-            year = -quotient
-            result.append((year, str(month), str(days_from_civil(0, month % 12 + 1, 1) * 86400000), False))
+            add_cancelling(sign * (2 ** exponent))
+    # Sampled cancelling months at the widths the division path serves
+    # (|month| >= 2^63), both signs, fixed seed: the month the engine
+    # receives is the double the literal rounds to, and the oracle inverts
+    # that same double, never the wider integer it was sampled from.
+    rng = random.Random(1332)
+    for bits in (63, 80, 100, 119):
+        for _ in range(6):
+            sampled = rng.getrandbits(bits) | (1 << (bits - 1))
+            for sign in (1, -1):
+                add_cancelling(int(float(sign * sampled)))
+    for year, month in cancelling:
+        month_exact = int(month)
+        result.append((year, month, str(days_from_civil(0, month_exact % 12 + 1, 1) * 86400000), False))
     for month in ('1e308', '-1e308', '1.7976931348623157e308', '-1.7976931348623157e308'):
         result.append((2000, month, 'NaN', True))
     return result

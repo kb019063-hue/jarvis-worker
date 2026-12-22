@@ -88,10 +88,14 @@ ignored (4).
   `--render-png` path and pins the pixels the writer emits to the pixels the
   renderer painted, the in-memory `encode_png`/`decode_png` pair beside it, and
   a file that is not a PNG to fail to decode — what Phase 704's
-  `tests/suites/704-*.cpp` did for `--dump-layout`. What is left of this bullet:
-  an 800×600 page costs 1.9 MB of stored deflate to write (`src/net/Deflate.cpp`
-  does not beat "store" at that size), which is still unpinned and worth a look
-  on its own.
+  `tests/suites/704-*.cpp` did for `--dump-layout`. **Phase 1308**
+  ([phase](../phases/1308-render-png-stored-deflate-output.md),
+  [finding](../findings/1308-the-render-png-stored-deflate-cost-was-unpinned.md))
+  pins the separate output-size contract: an 800×600 RGBA image has 1,920,600
+  scanline bytes, 30 stored blocks, a 1,920,756-byte IDAT, and a 1,920,813-byte
+  PNG. `tests/suites/1308-render-png-stored-deflate-output.cpp` checks its
+  dimensions, IDAT header and size. It measures and pins the current cost; it
+  does not change the encoder or reduce the file size.
 - **Re-vendoring is manual.** `WPT_REF` is an environment default of `master`,
   and `MANIFEST.txt` records the sha actually read; nothing asks whether the
   pinned commit is the one the ledger was written against, so a re-vendor must

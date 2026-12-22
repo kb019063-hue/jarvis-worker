@@ -572,8 +572,7 @@ struct TypedArrayRealm {
 // each get their own ArrayBuffer/TypedArray prototypes without racing on one
 // process-wide struct. The map is process-lifetime (raw non-owning pointers,
 // rooted by each realm's global environment) so exit never races heap teardown.
-TypedArrayRealm& realm() {
-    const JsIntrinsics* key = &JsIntrinsics::get();
+TypedArrayRealm& typed_array_realm_for(const JsIntrinsics* key) {
     thread_local const JsIntrinsics* cached_key = nullptr;
     thread_local TypedArrayRealm* cached_val = nullptr;
     if (cached_key == key && cached_val) return *cached_val;
@@ -585,6 +584,8 @@ TypedArrayRealm& realm() {
     cached_val = &entry;
     return entry;
 }
+
+TypedArrayRealm& realm() { return typed_array_realm_for(&JsIntrinsics::get()); }
 
 JsValue allocate_buffer_object(const std::shared_ptr<ArrayBufferData>& bytes) {
     JsObject* cell = Heap::default_heap().allocate_object();
@@ -734,7 +735,13 @@ JsValue construct_view(Args args, ElementType self_type) {
             cell->exotic = std::make_shared<TypedArrayView>(data);
             return JsValue::make_object(cell);
         }
-        JsObject* proto = realm().protos[static_cast<int>(type)];
+        // §23.2.5.1 through §10.1.14: the default prototype is the kind's
+        // intrinsic of the realm the newTarget names (or the callee's, or
+        // the current one), not whichever realm is current when the view is
+        // made.
+        JsObject* proto = typed_array_realm_for(JsValue::default_proto_realm())
+                              .protos[static_cast<int>(type)];
+        if (!proto) proto = realm().protos[static_cast<int>(type)];
         return make_view_object(std::move(data), proto);
     };
 
@@ -1113,7 +1120,10 @@ JsValue construct_data_view(Args args) {
         return JsValue::make_object(cell);
     }
     JsObject* cell = Heap::default_heap().allocate_object();
-    cell->prototype = realm().dataview_proto;
+    // §25.3.2.1 step 10 through §10.1.14: %DataView.prototype% of the realm
+    // the newTarget names when its own `prototype` was not usable.
+    JsObject* default_proto = typed_array_realm_for(JsValue::default_proto_realm()).dataview_proto;
+    cell->prototype = default_proto ? default_proto : realm().dataview_proto;
     cell->exotic = std::make_shared<DataViewHolder>(data);
     return JsValue::make_object(cell);
 }
@@ -1394,7 +1404,16 @@ void install_array_buffer(JsIntrinsics& intrinsics, JsEnvironment& global) {
             cell->exotic = std::make_shared<ArrayBufferHolder>(bytes);
             return JsValue::make_object(cell);
         }
-        return make_buffer_object(bytes);
+        JsValue buffer = make_buffer_object(bytes);
+        // §25.1.2.1 through §10.1.14: when new.target's `prototype` was read
+        // and was not an object, %ArrayBuffer.prototype% comes from
+        // new.target's realm — the buffer's own realm otherwise.
+        if (JsObject* cell = buffer.object_val) {
+            JsObject* default_proto =
+                typed_array_realm_for(JsValue::default_proto_realm()).array_buffer_proto;
+            if (default_proto) cell->prototype = default_proto;
+        }
+        return buffer;
     });
     constructor.define_property("prototype", proto_value, 0);
     realm().array_buffer_ctor_cell = constructor.as_prototype();

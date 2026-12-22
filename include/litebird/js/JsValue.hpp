@@ -61,6 +61,7 @@ class JsObject;
 class PropertyMap;
 class Heap;
 class ArrayElements;
+struct JsIntrinsics;
 
 /// Base of every garbage-collected cell.
 class HeapObject {
@@ -198,6 +199,12 @@ public:
         /// ECMA-262 §10.2.3 [[ScriptOrModule]] captured via GetActiveScriptOrModule()
         /// when the function was created, used as the referrer by dynamic `import()`.
         ScriptOrModuleRecord script_or_module;
+        /// §10.2.4 the function's [[Realm]]: the realm whose code created it.
+        /// GetPrototypeFromConstructor asks it (through JsValue::function_realm)
+        /// for the intrinsic a default prototype comes from, so a cross-realm
+        /// `newTarget` whose `prototype` is not an object does not borrow the
+        /// current realm's. Null where nothing has recorded one.
+        JsIntrinsics* realm{nullptr};
     };
     struct Extra {
         Extra() = default;
@@ -244,6 +251,12 @@ public:
         /// A shared reference, because this class is declared inside JsValue
         /// itself.
         std::shared_ptr<JsValue> bound_target;
+        /// §10.2.4 [[Realm]] of a native function: the realm that was current
+        /// when js_make_native made it — its install realm for a built-in.
+        /// The pair of FunctionData::realm; a native's payload is the
+        /// std::function itself, so this lives here. Null where nothing has
+        /// recorded one (a function made by make_native_function directly).
+        JsIntrinsics* realm{nullptr};
         using Payload = std::variant<std::monostate, FunctionData, NativeFn,
                                      std::shared_ptr<Node>,
                                      std::shared_ptr<CanvasRenderingContext2D>,
@@ -542,6 +555,14 @@ public:
     /// `super(...)` or named by `Reflect.construct`). Null otherwise. Read it
     /// before calling anything: the next call has a context of its own.
     static const JsValue* current_new_target();
+
+    /// §10.1.14 GetPrototypeFromConstructor's realm, in one answer: the
+    /// newTarget's own realm when it is a function that knows one, else the
+    /// realm of the function running (the callee), else the current realm.
+    /// Every built-in that picks a default prototype asks this instead of
+    /// JsIntrinsics::get(), so the pick does not drift with whichever realm's
+    /// code ran last.
+    static JsIntrinsics* default_proto_realm();
     /// Hands `super(...)` an object of its own to make `this`: the element an
     /// upgrade is building, which is not the object `new` made and is not to be
     /// copied into it. The interface has to have been asked for it already
@@ -665,6 +686,16 @@ public:
     /// Function.prototype alone: its cell is there before any function is,
     /// and it is a function itself.
     JsObject* function_cell(JsObject* adopt = nullptr) const;
+    /// §10.2.4 GetFunctionRealm for this value: the realm recorded when the
+    /// function was made (FunctionData::realm for a script function,
+    /// Extra::realm for a native), the target's realm for a bound function.
+    /// Null when nothing recorded one — a raw make_native_function — and
+    /// null for anything that is not a function.
+    JsIntrinsics* function_realm() const;
+    /// Records `realm` as this function's [[Realm]]: the point of creation,
+    /// so a later GetFunctionRealm answers with it. Does nothing when the
+    /// value is not a function.
+    void record_realm(JsIntrinsics* realm);
     /// The cell that stands for this value in a prototype chain, for
     /// `Object.create(value)`, `Object.setPrototypeOf(x, value)`, `class X
     /// extends value`. For an object, its cell. For a function, its cell,

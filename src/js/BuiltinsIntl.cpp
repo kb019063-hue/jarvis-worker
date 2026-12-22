@@ -528,7 +528,14 @@ JsValue construct_call(Args args, JsObject* fallback) {
     JsObject* prototype = fallback;
     if (target && target->is_object_like()) {
         const JsValue candidate = target->get_property("prototype");
-        if (candidate.is_object_like()) prototype = candidate.object_val.get();
+        if (candidate.is_object_like()) {
+            prototype = candidate.object_val.get();
+        } else if (JsIntrinsics* realm = target->function_realm()) {
+            // §10.1.14 step 4: not an object, so the intrinsic comes from
+            // newTarget's realm — this realm's NumberFormat.prototype when
+            // the realms are the same object, the other's when they are not.
+            if (realm->intl_numberformat_proto) prototype = realm->intl_numberformat_proto;
+        }
     }
     return construct_number_format(args, prototype);
 }
@@ -541,6 +548,10 @@ void install_intl_builtins(JsEnvironment& global) {
     // ---- Intl.NumberFormat -------------------------------------------------
     JsObject* proto = Heap::default_heap().allocate_object();
     proto->prototype = intrinsics.object_proto;
+    // Recorded for GetPrototypeFromConstructor's fallback (construct_call):
+    // a cross-realm newTarget without a usable `prototype` asks its own
+    // realm for this object.
+    intrinsics.intl_numberformat_proto = proto;
     JsValue constructor = js_make_native("NumberFormat", 0, [proto](Args args) {
         return construct_call(args, proto);
     });

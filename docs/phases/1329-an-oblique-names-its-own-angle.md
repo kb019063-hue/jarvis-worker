@@ -89,7 +89,7 @@ Chromium does too.
 - **`@font-face { font-style: oblique 10deg }`** is still read as a keyword by
   the descriptor grammar, so a face's own angle does not reach face selection.
   Chromium keeps it and echoes `"oblique 10deg"`. Recorded in
-  [`docs/tasks/a-font-face-oblique-descriptor-names-no-angle.md`](../tasks/a-font-face-oblique-descriptor-names-no-angle.md).
+  [`docs/tasks/1329-a-font-face-oblique-descriptor-names-no-angle.md`](../tasks/1329-a-font-face-oblique-descriptor-names-no-angle.md).
 - **`italic <angle>`** (the draft's second way to name a slant) is not a value
   here and is not one in Chromium 158 either.
 - The unstaged shear is **0.25**, not `tan(14deg)` = 0.2493: that is the

@@ -99,7 +99,7 @@ leaning would look correct. The pages are `/tmp/ob/slant.html` and
 - **`@font-face { font-style: oblique 10deg }`** is read as a keyword by the
   descriptor grammar, so the angle of a face's own descriptor does not reach
   face selection (Chromium keeps it). It is
-  [`docs/tasks/a-font-face-oblique-descriptor-names-no-angle.md`](../tasks/a-font-face-oblique-descriptor-names-no-angle.md).
+  [`docs/tasks/1329-a-font-face-oblique-descriptor-names-no-angle.md`](../tasks/1329-a-font-face-oblique-descriptor-names-no-angle.md).
 - **Canvas 2D keeps its behaviour on purpose**: `ctx.font = "oblique 10deg 16px
   serif"` drops the angle and `ctx.font` reads back `16px serif`, which is what
   Chromium 158 does. A canvas that kept it would be the odd one out.

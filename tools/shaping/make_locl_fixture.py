@@ -95,6 +95,10 @@ def build(path: Path, fea: str, family: str) -> None:
     fb.setupNameTable({"familyName": family, "styleName": "Regular"})
     fb.setupOS2()
     fb.setupPost()
+    # Fixed timestamps: regeneration is byte-for-byte reproducible.
+    fb.font.recalcTimestamp = False
+    fb.font["head"].created = 3800000000
+    fb.font["head"].modified = 3800000000
     import tempfile
     with tempfile.NamedTemporaryFile("w", suffix=".fea", delete=False) as f:
         f.write(fea)

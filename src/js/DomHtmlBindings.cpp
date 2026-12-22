@@ -487,21 +487,24 @@ void setup_html_element(Iface& I) {
         auto document = document_of(r, el);
         return wrap(r, document ? document->body() : nullptr);
     });
+    // Phase 1310: the box is painted pixels, and these four answer in the
+    // element's own units — the painted pixels divided by its effective
+    // zoom, which is what a browser reads under `zoom`.
     H.getter("offsetTop", [ensure_html_layout](Realm& r, Element& el) {
         if (!ensure_html_layout(r, el)) return num(0);
-        return num(std::round(el.bounding_box().y));
+        return num(std::round(el.bounding_box().y / el.effective_zoom()));
     });
     H.getter("offsetLeft", [ensure_html_layout](Realm& r, Element& el) {
         if (!ensure_html_layout(r, el)) return num(0);
-        return num(std::round(el.bounding_box().x));
+        return num(std::round(el.bounding_box().x / el.effective_zoom()));
     });
     H.getter("offsetWidth", [ensure_html_layout](Realm& r, Element& el) {
         if (!ensure_html_layout(r, el)) return num(0);
-        return num(std::round(el.bounding_box().width));
+        return num(std::round(el.bounding_box().width / el.effective_zoom()));
     });
     H.getter("offsetHeight", [ensure_html_layout](Realm& r, Element& el) {
         if (!ensure_html_layout(r, el)) return num(0);
-        return num(std::round(el.bounding_box().height));
+        return num(std::round(el.bounding_box().height / el.effective_zoom()));
     });
     define_common_element_members(I, &is_html_node);
 }
@@ -3265,6 +3268,12 @@ struct HtmlPaintMirrors : JsExotic {
             if (name == names[i]) author_defined[i] = true;
         return Definition::NotMine;
     }
+    bool is_author_defined_property(JsObject* self, const std::string& name) const override {
+        if (!self || !self->properties.count(name)) return false;
+        for (size_t i = 0; i < names.size(); ++i)
+            if (name == names[i]) return author_defined[i];
+        return false;
+    }
     SetResult set(JsObject* self, const std::string& name, const JsValue&) override {
         if (!self->properties.count(name)) {
             for (size_t i = 0; i < names.size(); ++i)
@@ -3433,6 +3442,12 @@ struct OffscreenPaintMirrors : JsExotic {
             if (name == names[i]) author_defined[i] = true;
         return Definition::NotMine;
     }
+    bool is_author_defined_property(JsObject* self, const std::string& name) const override {
+        if (!self || !self->properties.count(name)) return false;
+        for (size_t i = 0; i < names.size(); ++i)
+            if (name == names[i]) return author_defined[i];
+        return false;
+    }
     SetResult set(JsObject* self, const std::string& name, const JsValue&) override {
         // A deleted shadow followed by assignment is an engine mirror again.
         if (!self->properties.count(name)) {
@@ -3503,8 +3518,8 @@ void install_offscreen_canvas_save_restore(Realm& r, JsValue object) {
                     // converted here, so save() cannot call valueOf again.
                     const double width = js_to_number(own->second);
                     const float native = context->line_width;
-                    if (std::isfinite(width) && width > 0 && std::isfinite(native) &&
-                        native > 0 && static_cast<float>(width) == native)
+                    if (std::isfinite(width) && width >= 0 && std::isfinite(native) &&
+                        native >= 0 && static_cast<float>(width) == native)
                         frame[i] = num(native);
                 } else if (i == 3 && own->second.type == JsType::String) {
                     static const std::array<const char*, 26> operations = {
@@ -4782,6 +4797,150 @@ struct CanvasCoordinateLifetime : JsExotic {
 };
 thread_local std::vector<std::weak_ptr<CanvasCoordinateLifetime>> canvas_coordinate_lifetimes;
 
+struct ScopedJsRoots {
+    explicit ScopedJsRoots(std::initializer_list<const JsValue*> values) : values(values) {
+        for (const JsValue* value : this->values) Heap::default_heap().register_root(const_cast<JsValue*>(value));
+    }
+    ~ScopedJsRoots() {
+        for (auto it = values.rbegin(); it != values.rend(); ++it) Heap::default_heap().unregister_root(const_cast<JsValue*>(*it));
+    }
+    ScopedJsRoots(const ScopedJsRoots&) = delete;
+    ScopedJsRoots& operator=(const ScopedJsRoots&) = delete;
+private:
+    std::vector<const JsValue*> values;
+};
+
+struct RoundRectCornerInput {
+    double x{};
+    double y{};
+    bool point{false};
+};
+
+[[noreturn]] void throw_round_rect_range(JsObject* range_prototype, const std::string& message) {
+    JsValue error = js_make_error(JsErrorKind::RangeError, message);
+    if (range_prototype) error.property_cell()->prototype = range_prototype;
+    js_throw(std::move(error));
+}
+
+double round_rect_to_number(const JsValue& value, JsObject* type_error_prototype, const char* interface_name, bool prefix_symbol_error) {
+    if (prefix_symbol_error && value.type == JsType::Symbol) {
+        js_throw_type_error(std::string("Failed to execute 'roundRect' on '") + interface_name +
+                            "': Cannot convert a Symbol value to a number", type_error_prototype);
+    }
+    return js_to_number(value, type_error_prototype);
+}
+
+// Chromium's DOMPointInit conversion for a corner reads the dictionary members
+// w, x, y and z (only x/y are used geometrically), with undefined members
+// taking their dictionary defaults. The w/z conversions are observable through
+// getters/valueOf and can throw, so they are deliberately not skipped.
+RoundRectCornerInput round_rect_dictionary_corner(const JsValue& value, JsObject* type_error_prototype, const char* interface_name) {
+    RoundRectCornerInput corner;
+    corner.point = true;
+    for (const char* key : {"w", "x", "y", "z"}) {
+        JsValue member = value.get_property(key);
+        if (member.is_undefined()) continue;
+        const double converted = round_rect_to_number(member, type_error_prototype, interface_name, true);
+        if (std::string_view(key) == "x") corner.x = converted;
+        else if (std::string_view(key) == "y") corner.y = converted;
+    }
+    return corner;
+}
+
+RoundRectCornerInput round_rect_item_corner(const JsValue& value, JsObject* type_error_prototype, const char* interface_name) {
+    if (value.is_array()) {
+        // The engine's existing [x, y] corner spelling (Phases 443/454). Reads
+        // go through js_array_get so holes, accessors and prototype indices
+        // follow ordinary array reads; a missing second axis defaults to 0.
+        RoundRectCornerInput corner;
+        corner.point = true;
+        const double length = round_rect_to_number(value.get_property("length"), type_error_prototype, interface_name, false);
+        if (length > 0) corner.x = round_rect_to_number(js_array_get(value, 0), type_error_prototype, interface_name, true);
+        if (length > 1) corner.y = round_rect_to_number(js_array_get(value, 1), type_error_prototype, interface_name, true);
+        return corner;
+    }
+    if (value.is_object_like()) return round_rect_dictionary_corner(value, type_error_prototype, interface_name);
+    const double radius = round_rect_to_number(value, type_error_prototype, interface_name, true);
+    return {radius, radius, false};
+}
+
+std::vector<RoundRectCornerInput> round_rect_corners(const JsValue& radii, JsObject* type_error_prototype,
+                                                     JsObject* range_prototype, const char* interface_name) {
+    if (radii.is_nullish()) return {{0.0, 0.0, false}};
+    if (!radii.is_object_like()) return {round_rect_item_corner(radii, type_error_prototype, interface_name)};
+
+    if (radii.is_array() && js_iterates_as_builtin(radii)) {
+        // The installed array iterator would read these places directly; doing
+        // the same here avoids allocating an iterator for the common radii
+        // array while keeping length/index reads at the same points.
+        ScopedJsRoots roots{&radii};
+        std::vector<RoundRectCornerInput> corners;
+        size_t index = 0;
+        while (true) {
+            const double length = round_rect_to_number(radii.get_property("length"), type_error_prototype, interface_name, false);
+            const size_t count = !std::isfinite(length) || length <= 0 ? 0 :
+                length >= static_cast<double>(std::numeric_limits<size_t>::max()) ? std::numeric_limits<size_t>::max() :
+                static_cast<size_t>(length);
+            if (index >= count) break;
+            JsValue item = js_array_get(radii, index++);
+            ScopedJsRoots item_roots{&item};
+            corners.push_back(round_rect_item_corner(item, type_error_prototype, interface_name));
+        }
+        if (corners.empty() || corners.size() > 4) {
+            throw_round_rect_range(range_prototype,
+                std::string("Failed to execute 'roundRect' on '") + interface_name + "': " +
+                std::to_string(corners.size()) + " radii provided. Between one and four radii are necessary.");
+        }
+        return corners;
+    }
+
+    JsValue method = radii.get_property(kIteratorKey);
+    ScopedJsRoots roots{&radii, &method};
+    if (method.is_nullish()) {
+        // Not a sequence: the object itself is one DOMPointInit corner. An
+        // array whose iterator was removed therefore reads x/y/z/w dictionary
+        // members (absent on a plain array), not its elements.
+        if (radii.is_array()) return {round_rect_dictionary_corner(radii, type_error_prototype, interface_name)};
+        return {round_rect_item_corner(radii, type_error_prototype, interface_name)};
+    }
+    if (!method.is_function()) {
+        js_throw_type_error(std::string("Failed to execute 'roundRect' on '") + interface_name +
+                            "': @@iterator must be a function", type_error_prototype);
+    }
+    JsValue iterator = method.call_with_this(radii, {});
+    ScopedJsRoots iterator_roots{&iterator};
+    if (!iterator.is_object_like()) {
+        js_throw_type_error("Result of the Symbol.iterator method is not an object", type_error_prototype);
+    }
+    JsValue next = iterator.get_property("next");
+    ScopedJsRoots next_roots{&next};
+    if (!next.is_function()) {
+        js_throw_type_error(js_describe_thrown(next) + " is not a function", type_error_prototype);
+    }
+
+    std::vector<RoundRectCornerInput> corners;
+    // Blink reads and converts sequence items one by one until `done`; the
+    // count error is raised only after that final step. Neither the count
+    // error nor an item-conversion failure closes the iterator (Chromium 158).
+    while (true) {
+        JsValue step = js_call(next, iterator, {});
+        ScopedJsRoots step_roots{&step};
+        if (!step.is_object_like()) {
+            js_throw_type_error("Iterator result " + js_describe_thrown(step) + " is not an object", type_error_prototype);
+        }
+        if (step.get_property("done").is_truthy()) break;
+        JsValue item = step.get_property("value");
+        ScopedJsRoots item_roots{&item};
+        corners.push_back(round_rect_item_corner(item, type_error_prototype, interface_name));
+    }
+    if (corners.empty() || corners.size() > 4) {
+        throw_round_rect_range(range_prototype,
+            std::string("Failed to execute 'roundRect' on '") + interface_name + "': " +
+            std::to_string(corners.size()) + " radii provided. Between one and four radii are necessary.");
+    }
+    return corners;
+}
+
 // The owner is a traced JS edge, not a native lambda capture or the renderer's
 // weak direction-inheritance owner. It keeps a detached canvas's wrapper alive
 // while its context is reachable, and lets the collector reclaim the cycle.
@@ -4797,7 +4956,7 @@ void setup_canvas_2d_context(Iface& I) {
         if (!receiver.canvas_context() || !owner) throw_illegal_invocation(interface_name);
         return *owner;
     });
-    for (const char* name : {"moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse"}) {
+    for (const char* name : {"moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse", "roundRect"}) {
         const bool move = std::string_view(name) == "moveTo";
         const bool rect = std::string_view(name) == "rect";
         const bool bezier = std::string_view(name) == "bezierCurveTo";
@@ -4805,13 +4964,14 @@ void setup_canvas_2d_context(Iface& I) {
         const bool arc = std::string_view(name) == "arc";
         const bool arc_to = std::string_view(name) == "arcTo";
         const bool ellipse = std::string_view(name) == "ellipse";
-        const int count = ellipse ? 7 : bezier ? 6 : (arc || arc_to) ? 5 : (rect || quadratic) ? 4 : 2;
+        const bool round_rect = std::string_view(name) == "roundRect";
+        const int count = ellipse ? 7 : bezier ? 6 : (arc || arc_to) ? 5 : (rect || quadratic || round_rect) ? 4 : 2;
         // Numeric CanvasPath operations need no native Realm. In particular a
         // saved function remains callable after its originating frame ends;
         // receiver validation/conversion and OffscreenCanvas drawing still run.
         // Retain no interpreter pointer and use the usual method descriptors.
         JsValue operation = js_make_method(name, count,
-            [owner_slot, interface_name, name, move, rect, bezier, quadratic, arc, arc_to, ellipse, count, offscreen](Args args) {
+            [owner_slot, interface_name, name, move, rect, bezier, quadratic, arc, arc_to, ellipse, round_rect, count, offscreen](Args args) {
             const JsValue receiver = JsValue::current_this();
             // This JS edge is traced with the function, including after realm
             // shutdown. Never capture a raw interpreter or an entire context.
@@ -4852,6 +5012,48 @@ void setup_canvas_2d_context(Iface& I) {
                         "': The " + axis + "radius provided (" + radius + ") is negative."));
                 }
             }
+            std::vector<Point> round_corners;
+            if (round_rect) {
+                JsObject* range_prototype = JsValue::current_captured()[1].property_cell();
+                const JsValue radii = args.size() >= 5 ? args[4] : JsValue::make_undefined();
+                const std::vector<RoundRectCornerInput> inputs =
+                    round_rect_corners(radii, error_prototype, range_prototype, interface_name);
+                const float coordinates[4] = {static_cast<float>(values[0]), static_cast<float>(values[1]),
+                                              static_cast<float>(values[2]), static_cast<float>(values[3])};
+                if (!std::isfinite(coordinates[0]) || !std::isfinite(coordinates[1]) ||
+                    !std::isfinite(coordinates[2]) || !std::isfinite(coordinates[3])) return undefined();
+                const auto radius_text = [](float value) {
+                    char text[64];
+                    std::snprintf(text, sizeof(text), "%g", static_cast<double>(value));
+                    return std::string(text);
+                };
+                // Validate the radii as supplied, in order. A corner with a
+                // non-finite float axis stops the call silently; a finite
+                // negative axis throws before any later corner is considered.
+                for (const RoundRectCornerInput& input : inputs) {
+                    const float rx = static_cast<float>(input.x);
+                    const float ry = static_cast<float>(input.y);
+                    if (!std::isfinite(rx) || !std::isfinite(ry)) return undefined();
+                    if (rx < 0.0f) {
+                        throw_round_rect_range(range_prototype,
+                            std::string("Failed to execute 'roundRect' on '") + interface_name + "': " +
+                            (input.point ? "X-radius value " : "Radius value ") + radius_text(rx) + " is negative.");
+                    }
+                    if (ry < 0.0f) {
+                        throw_round_rect_range(range_prototype,
+                            std::string("Failed to execute 'roundRect' on '") + interface_name + "': " +
+                            (input.point ? "Y-radius value " : "Radius value ") + radius_text(ry) + " is negative.");
+                    }
+                }
+                std::vector<RoundRectCornerInput> spread;
+                if (inputs.size() == 1) spread = {inputs[0], inputs[0], inputs[0], inputs[0]};
+                else if (inputs.size() == 2) spread = {inputs[0], inputs[1], inputs[0], inputs[1]};
+                else if (inputs.size() == 3) spread = {inputs[0], inputs[1], inputs[2], inputs[1]};
+                else spread = inputs;
+                round_corners.reserve(spread.size());
+                for (const RoundRectCornerInput& input : spread)
+                    round_corners.push_back(Point{static_cast<float>(input.x), static_cast<float>(input.y)});
+            }
             // HTML drawing state is lost when its document is discarded, not
             // when this function's realm ends. Check after conversion: authored
             // valueOf may remove/navigate the receiver's frame. Offscreen state
@@ -4862,7 +5064,10 @@ void setup_canvas_2d_context(Iface& I) {
                     std::dynamic_pointer_cast<CanvasCoordinateLifetime>(value->property_cell()->exotic) : nullptr;
                 if (state && state->lost) return undefined();
             }
-            if (ellipse) context->ellipse(arc_values[0], arc_values[1], arc_values[2], arc_values[3],
+            if (round_rect) context->round_rect(static_cast<float>(values[0]), static_cast<float>(values[1]),
+                                                static_cast<float>(values[2]), static_cast<float>(values[3]),
+                                                round_corners[0], round_corners[1], round_corners[2], round_corners[3]);
+            else if (ellipse) context->ellipse(arc_values[0], arc_values[1], arc_values[2], arc_values[3],
                                           arc_values[4], arc_values[5], arc_values[6],
                                           args.size() >= 8 && args[7].is_truthy());
             else if (arc_to) context->arc_to(arc_values[0], arc_values[1], arc_values[2], arc_values[3], arc_values[4]);
@@ -4881,7 +5086,9 @@ void setup_canvas_2d_context(Iface& I) {
         });
         const JsValue type_error_prototype = JsValue::make_object(
             I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
-        if (arc || arc_to || ellipse) operation.set_payload_captured({type_error_prototype, JsValue::make_object(I.realm.proto("DOMException"))});
+        if (round_rect) operation.set_payload_captured({type_error_prototype, JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::RangeError)])});
+        else if (arc || arc_to || ellipse) operation.set_payload_captured({type_error_prototype, JsValue::make_object(I.realm.proto("DOMException"))});
         else operation.set_payload_captured({type_error_prototype});
         define_method_value(I.proto, name, std::move(operation));
     }
@@ -4949,7 +5156,7 @@ void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& ca
     // The renderer's standalone JS bridge still supplies its legacy methods;
     // DOM contexts expose only the realm's shared operations, never those
     // captured-owner closures. Do not disturb other legacy context members.
-    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse"})
+    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse", "roundRect"})
         context.property_cell()->properties.erase(name);
 }
 

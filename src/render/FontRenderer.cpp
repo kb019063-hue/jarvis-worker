@@ -6886,7 +6886,7 @@ FontRenderer::FaceEntry FontRenderer::describe(const std::string& path) {
     const int weight = names.weight > 0 ? names.weight : named_weight;
     e.weight_min = weight;
     e.weight_max = weight;
-    e.width_class = names.width_class > 0 ? names.width_class : 5;
+    e.width_min_class = e.width_max_class = names.width_class > 0 ? names.width_class : 5;
     e.italic = names.italic || named_slant;
     return e;
 }
@@ -6964,11 +6964,15 @@ int FontRenderer::register_font_file(const std::string& path) {
 
 int FontRenderer::register_webfont(std::string family, std::vector<WebfontFetcher> sources,
                                    int weight_min, int weight_max, bool italic,
-                                   std::vector<std::pair<uint32_t, uint32_t>> unicode_ranges) {
+                                   std::vector<std::pair<uint32_t, uint32_t>> unicode_ranges,
+                                   int width_min_class, int width_max_class) {
     const std::string key = family_key(family);
     if (key.empty() || sources.empty()) return kNoFamily;
 
     if (weight_min > weight_max) std::swap(weight_min, weight_max);
+    width_min_class = std::clamp(width_min_class, 1, 9);
+    width_max_class = std::clamp(width_max_class, 1, 9);
+    if (width_min_class > width_max_class) std::swap(width_min_class, width_max_class);
 
     FaceEntry entry;
     // No path: the bytes are not on disk, they are wherever the URL points.
@@ -6979,6 +6983,8 @@ int FontRenderer::register_webfont(std::string family, std::vector<WebfontFetche
     entry.key = key;
     entry.weight_min = weight_min;
     entry.weight_max = weight_max;
+    entry.width_min_class = width_min_class;
+    entry.width_max_class = width_max_class;
     entry.italic = italic;
     entry.webfont = true;
     entry.sources = std::move(sources);
@@ -7021,7 +7027,8 @@ std::vector<FontRenderer::FaceFacts> FontRenderer::family_face_facts(
     if (id < 0 || static_cast<std::size_t>(id) >= m_families.size()) return facts;
     for (const std::size_t index : m_families[static_cast<std::size_t>(id)].faces) {
         const FaceEntry& e = m_face_entries[index];
-        facts.push_back(FaceFacts{e.weight_min, e.weight_max, e.italic, e.webfont});
+        facts.push_back(FaceFacts{e.weight_min, e.weight_max, e.italic, e.webfont,
+                                  e.width_min_class, e.width_max_class});
     }
     return facts;
 }
@@ -7097,18 +7104,28 @@ std::size_t FontRenderer::pick_face(const Family& family, int weight, bool bold,
     // CSS Fonts 4 searches width classes directionally, not by absolute
     // distance. At or below normal it tries narrower classes first; above
     // normal it tries wider classes first. Class 5 is normal on both sides.
-    const auto width_rank = [wanted_width](int candidate) {
+    //
+    // A face may answer a *range* of widths (`font-stretch: 50% 200%` in its
+    // rule, or a variable font's own axis), so what is ranked is the interval
+    // the face covers: a width inside it is the exact answer, and one outside
+    // it is as far away as the nearer end.
+    const auto width_rank = [wanted_width](int low, int high) {
+        if (high < low) std::swap(low, high);
+        if (wanted_width >= low && wanted_width <= high) return std::pair{0, 0};
         if (wanted_width <= 5) {
-            if (candidate <= wanted_width) return std::pair{0, wanted_width - candidate};
-            return std::pair{1, candidate - wanted_width};
+            if (high < wanted_width) return std::pair{0, wanted_width - high};
+            return std::pair{1, low - wanted_width};
         }
-        if (candidate >= wanted_width) return std::pair{0, candidate - wanted_width};
-        return std::pair{1, wanted_width - candidate};
+        if (low > wanted_width) return std::pair{0, low - wanted_width};
+        return std::pair{1, wanted_width - high};
+    };
+    const auto face_width_rank = [&width_rank](const FaceEntry& entry) {
+        return width_rank(std::clamp(entry.width_min_class, 1, 9),
+                          std::clamp(entry.width_max_class, 1, 9));
     };
     std::pair<int, int> best_width_rank{std::numeric_limits<int>::max(), std::numeric_limits<int>::max()};
     for (const std::size_t index : family.faces) {
-        const int candidate = std::clamp(m_face_entries[index].width_class, 1, 9);
-        best_width_rank = std::min(best_width_rank, width_rank(candidate));
+        best_width_rank = std::min(best_width_rank, face_width_rank(m_face_entries[index]));
     }
 
     // Stretch is matched before style and weight. Within the preferred width
@@ -7118,7 +7135,7 @@ std::size_t FontRenderer::pick_face(const Family& family, int weight, bool bold,
     bool class_has_slant = false;
     for (const std::size_t index : family.faces) {
         const FaceEntry& entry = m_face_entries[index];
-        if (width_rank(std::clamp(entry.width_class, 1, 9)) == best_width_rank && entry.italic) {
+        if (face_width_rank(entry) == best_width_rank && entry.italic) {
             class_has_slant = true;
             break;
         }
@@ -7126,7 +7143,7 @@ std::size_t FontRenderer::pick_face(const Family& family, int weight, bool bold,
     bool class_has_upright = false;
     for (const std::size_t index : family.faces) {
         const FaceEntry& entry = m_face_entries[index];
-        if (width_rank(std::clamp(entry.width_class, 1, 9)) == best_width_rank && !entry.italic) {
+        if (face_width_rank(entry) == best_width_rank && !entry.italic) {
             class_has_upright = true;
             break;
         }
@@ -7157,7 +7174,7 @@ std::size_t FontRenderer::pick_face(const Family& family, int weight, bool bold,
     bool best_is_webfont = false;
     for (const std::size_t index : family.faces) {
         const FaceEntry& e = m_face_entries[index];
-        if (width_rank(std::clamp(e.width_class, 1, 9)) != best_width_rank) continue;
+        if (face_width_rank(e) != best_width_rank) continue;
         // Keep the existing style fallback, but only among faces at the
         // preferred stretch: don't trade the requested width for another slant.
         if (!italic && e.italic && class_has_upright) continue;
@@ -7181,7 +7198,7 @@ std::size_t FontRenderer::pick_face(const Family& family, int weight, bool bold,
     // different typeface or width.
     if (best == static_cast<std::size_t>(-1)) {
         for (const std::size_t index : family.faces) {
-            if (width_rank(std::clamp(m_face_entries[index].width_class, 1, 9)) == best_width_rank) {
+            if (face_width_rank(m_face_entries[index]) == best_width_rank) {
                 best = index;
                 break;
             }
@@ -7217,7 +7234,8 @@ const TrueTypeFont* FontRenderer::family_face(int family_id, int weight, bool bo
         const FaceEntry& entry = m_face_entries[index];
         if (entry.webfont != style.webfont || entry.italic != style.italic ||
             entry.weight_min != style.weight_min || entry.weight_max != style.weight_max ||
-            entry.width_class != style.width_class) continue;
+            entry.width_min_class != style.width_min_class ||
+            entry.width_max_class != style.width_max_class) continue;
         const auto covers = [&entry](uint32_t cp) {
             return std::any_of(entry.unicode_ranges.begin(), entry.unicode_ranges.end(),
                                [cp](const auto& r) { return cp >= r.first && cp <= r.second; });

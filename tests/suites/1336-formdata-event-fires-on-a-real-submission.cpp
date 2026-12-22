@@ -1,0 +1,86 @@
+// Phase 1336, finding 1336: the formdata event on a real, un-canceled
+// submission. Recorded from Chromium 158 (the oracle) with the probe in
+// the phase notes: submit fires first whatever the listener order, the
+// entry list is the clone handed to every listener (mutating it in one
+// listener is visible to the next), an empty form still fires, a
+// method=dialog form does not, and FormDataEvent carries no submitter
+// property. jsdom never fires the event at all, so the lane can only
+// grade the canceled path — these answers live here.
+TEST(formdata_event_fires_on_a_real_submission) {
+    TestPage page;
+    JsInterpreter& js = page.js;
+    std::string got = js.eval(
+        "(function () {"
+        " function snap(fd) { var o = []; fd.forEach(function (v, k) { o.push(k + '=' + v); });"
+        "   return o.join('|'); }"
+        " var out = [];"
+        " var f = document.createElement('form');"
+        " f.innerHTML = '<input name=a value=x><input name=b value=y>';"
+        " document.body.appendChild(f);"
+        " var seq = [];"
+        " f.addEventListener('submit', function (e) {"
+        "   seq.push('submit:' + (e.submitter === null ? 'null' : e.submitter.tagName)); });"
+        " f.addEventListener('formdata', function (e) {"
+        "   seq.push('formdata:' + snap(e.formData) + ':fd=' + (e.formData instanceof FormData)"
+        "     + ':has-submitter-prop=' + ('submitter' in e) + ':sub=' + e.submitter); });"
+        " f.requestSubmit();"
+        " out.push('basic | ' + seq.join(' , '));"
+        " var f2 = document.createElement('form');"
+        " f2.innerHTML = '<button id=go name=go value=1>go</button>';"
+        " document.body.appendChild(f2);"
+        " var seq2 = [];"
+        " var btn = f2.querySelector('#go');"
+        " f2.addEventListener('submit', function (e) {"
+        "   seq2.push('submit:sub=' + (e.submitter === btn ? 'btn' : String(e.submitter))); });"
+        " f2.addEventListener('formdata', function (e) {"
+        "   seq2.push('formdata:has=' + ('submitter' in e) + ':sub=' + e.submitter); });"
+        " f2.requestSubmit(btn);"
+        " out.push('submitter | ' + seq2.join(' , '));"
+        " var f3 = document.createElement('form');"
+        " f3.innerHTML = '<input name=a value=1>';"
+        " document.body.appendChild(f3);"
+        " var seq3 = [];"
+        " f3.addEventListener('submit', function () { seq3.push('submit'); });"
+        " f3.addEventListener('formdata', function (e) {"
+        "   seq3.push('first:' + snap(e.formData));"
+        "   e.formData.append('late', '2');"
+        "   seq3.push('after-append:' + snap(e.formData) + ':has-late=' + e.formData.has('late')); });"
+        " f3.addEventListener('formdata', function (e) {"
+        "   seq3.push('second:' + snap(e.formData)); });"
+        " f3.requestSubmit();"
+        " out.push('mutation | ' + seq3.join(' , '));"
+        " var f4 = document.createElement('form');"
+        " document.body.appendChild(f4);"
+        " var seq4 = [];"
+        " f4.addEventListener('submit', function () { seq4.push('submit'); });"
+        " f4.addEventListener('formdata', function (e) {"
+        "   seq4.push('formdata:' + (snap(e.formData) === '' ? 'empty' : snap(e.formData))); });"
+        " f4.requestSubmit();"
+        " out.push('empty-form | ' + seq4.join(' , '));"
+        " var f5 = document.createElement('form');"
+        " f5.method = 'dialog';"
+        " f5.innerHTML = '<input name=a value=1>';"
+        " document.body.appendChild(f5);"
+        " var seq5 = [];"
+        " f5.addEventListener('submit', function () { seq5.push('submit'); });"
+        " f5.addEventListener('formdata', function () { seq5.push('formdata'); });"
+        " try { f5.requestSubmit(); seq5.push('after'); } catch (x) { seq5.push('!' + x.name); }"
+        " out.push('dialog-method | ' + seq5.join(' , '));"
+        " var f6 = document.createElement('form');"
+        " f6.innerHTML = '<input name=a value=x>';"
+        " document.body.appendChild(f6);"
+        " var seq6 = [];"
+        " f6.addEventListener('formdata', function (e) { seq6.push('pre-submit-during:' + snap(e.formData)); });"
+        " f6.addEventListener('submit', function () { seq6.push('submit'); });"
+        " f6.requestSubmit();"
+        " out.push('listener-order-formdata-first | ' + seq6.join(' , '));"
+        " return out.join(' ; ');"
+        "})()").to_string();
+    assert(got ==
+        "basic | submit:null , formdata:a=x|b=y:fd=true:has-submitter-prop=false:sub=undefined ; "
+        "submitter | submit:sub=btn , formdata:has=false:sub=undefined ; "
+        "mutation | submit , first:a=1 , after-append:a=1|late=2:has-late=true , second:a=1|late=2 ; "
+        "empty-form | submit , formdata:empty ; "
+        "dialog-method | submit , after ; "
+        "listener-order-formdata-first | submit , pre-submit-during:a=x");
+}

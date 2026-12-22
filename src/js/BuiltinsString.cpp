@@ -1503,8 +1503,9 @@ void install_string_builtins(JsIntrinsics& realm) {
         } else {
             text = JsValue::make_string(js_to_js_string(args[0]));
         }
-        // `new String("a")` is an object that wraps the string.
-        return construct ? js_to_object(text) : text;
+        // `new String("a")` is an object that wraps the string. Its prototype
+        // is §10.1.14's question (the newTarget's realm), not the current's.
+        return construct ? js_to_object(text, JsValue::default_proto_realm()) : text;
     });
     string_ctor.define_property("prototype", js_object_value(sp), 0);
     js_define_hidden(sp, "constructor", string_ctor);

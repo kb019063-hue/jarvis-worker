@@ -904,6 +904,18 @@ uint32_t timer_id_from(const JsValue& value) {
     return static_cast<uint32_t>(id);
 }
 
+/// The %Function.prototype% a function of this kind hangs under (§20.2.3.2,
+/// §27.3.3.2), of `realm`: the kind's own prototype for an async function, a
+/// generator or an async generator, the ordinary one for everything else.
+JsObject* kind_prototype_of(const JsValue& fn, JsIntrinsics& realm) {
+    const JsValue::FunctionData* fd = fn.function_data();
+    if (!fd) return realm.function_proto;
+    if (fd->is_generator && fd->is_async) return realm.async_generator_function_proto;
+    if (fd->is_generator) return realm.generator_function_proto;
+    if (fd->is_async) return realm.async_function_proto;
+    return realm.function_proto;
+}
+
 } // namespace
 
 void JsInterpreter::init_builtins() {
@@ -1515,13 +1527,28 @@ void JsInterpreter::init_language_builtins() {
         const JsValue* new_target = nullptr;
         bool is_construct = false;
         JsValue::take_call_context(this_val, is_construct, &callee, &new_target);
+        // The function this constructor makes belongs to the constructor's
+        // own realm (§10.3.3: GetFunctionRealm of Function), whichever realm
+        // called it: `new other.Function()` makes an other-realm function,
+        // and a default prototype later asked of that function finds it.
+        JsIntrinsics* own_realm = callee.function_realm();
+        struct RestoreRealm {
+            JsIntrinsics* prev;
+            ~RestoreRealm() { if (prev) JsIntrinsics::set_current(prev); }
+        } restore_realm{own_realm ? &JsIntrinsics::get() : nullptr};
+        if (own_realm) JsIntrinsics::set_current(own_realm);
         try {
             JsValue fn = run("(function anonymous(" + params + "\n) {\n" + body + "\n})");
             if (new_target && new_target->is_function() && new_target->identity() != callee.identity()) {
                 JsValue target_proto = new_target->get_property("prototype");
-                if (target_proto.is_object_like()) {
-                    if (JsObject* cell = fn.property_cell(/*create=*/true)) {
+                if (JsObject* cell = fn.property_cell(/*create=*/true)) {
+                    if (target_proto.is_object_like()) {
                         cell->prototype = target_proto.as_prototype();
+                    } else {
+                        // §10.1.14 step 4: not an object, so the intrinsic
+                        // comes from newTarget's realm — the function's own
+                        // kind of prototype, of that realm.
+                        cell->prototype = kind_prototype_of(fn, *JsValue::default_proto_realm());
                     }
                 }
             }
@@ -1559,6 +1586,15 @@ void JsInterpreter::init_language_builtins() {
             const JsValue* new_target = nullptr;
             bool is_construct = false;
             JsValue::take_call_context(this_val, is_construct, &callee, &new_target);
+            // As Function's own constructor above: the function this dynamic
+            // constructor makes belongs to its realm (§10.3.3), not the
+            // caller's.
+            JsIntrinsics* own_realm = callee.function_realm();
+            struct RestoreRealm {
+                JsIntrinsics* prev;
+                ~RestoreRealm() { if (prev) JsIntrinsics::set_current(prev); }
+            } restore_realm{own_realm ? &JsIntrinsics::get() : nullptr};
+            if (own_realm) JsIntrinsics::set_current(own_realm);
 
             auto parse_single_fn = [&](const std::string& src) {
                 auto text = std::make_shared<const std::string>(src);
@@ -1584,9 +1620,13 @@ void JsInterpreter::init_language_builtins() {
                 JsValue fn = run(full);
                 if (new_target && new_target->is_function() && new_target->identity() != callee.identity()) {
                     JsValue target_proto = new_target->get_property("prototype");
-                    if (target_proto.is_object_like()) {
-                        if (JsObject* cell = fn.property_cell(/*create=*/true)) {
+                    if (JsObject* cell = fn.property_cell(/*create=*/true)) {
+                        if (target_proto.is_object_like()) {
                             cell->prototype = target_proto.as_prototype();
+                        } else {
+                            // §10.1.14 step 4: the intrinsic of newTarget's
+                            // realm, of the kind this constructor makes.
+                            cell->prototype = kind_prototype_of(fn, *JsValue::default_proto_realm());
                         }
                     }
                 }

@@ -103,7 +103,12 @@ after:  Web Platform Tests: 10135/10390 subtests pass in 208 files; 255 fail as 
 
 The `euc-jp-restore` line left `expected-failures.txt` because the subtest
 passes now, and `WPT_FLOOR` went from 10,128 to 10,135. `make -j2 test` has
-every suite it had plus this one.
+every suite it had plus this one: 1,194 suites, and 114 cross-origin checks.
+The rest of the set passes unchanged — `make conformance` 1,973/1,973,
+`make js-conformance` 1,201/1,203, `make dom-conformance` 678/678,
+`make url-conformance` 1,188/1,188, `make xml-conformance` 1,718/1,718,
+`make diff-trees` (1,500 trees, 0 differ) and `make diff-xml` (4,000 documents,
+3,000 round trips). `make fuzz` needs the sanitizer binary, which is CI's.
 
 ## What is still open
 

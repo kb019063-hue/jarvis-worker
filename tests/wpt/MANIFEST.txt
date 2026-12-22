@@ -254,11 +254,11 @@ f896b511c7119a4e8f030bbb7db77cfd198dc3d1  encoding/resources/utf-32-little-endia
 6e77025a0bb4c2afbeb43076e2c03ee134525830  encoding/textdecoder-arguments.any.js
 3c2ce6e98d722a9237296c4f0936695c8b5a4f65  encoding/textdecoder-byte-order-marks.any.js
 da610a4df30e79e2f1b3cc5b9e296baf5ee1cf91  encoding/textdecoder-eof.any.js
-872962fbd014a0068e365834980f19a5241f53e1  encoding/textdecoder-fatal-streaming.any.js
+78a7219d74820d7821e93cb31856f77f9402f035  encoding/textdecoder-fatal-streaming.any.js
 320ae6ec81917848144d6ea30dfd9a660af26f0c  encoding/textdecoder-fatal.any.js
 c1862b77e4de5a90799463c0d3320fe25d43894a  encoding/textdecoder-ignorebom.any.js
 efc4ae2d2ea586cf15d2e89369c9bb337b765cfa  encoding/textdecoder-labels.any.js
-83e016eeb45efd2a6d726711c3b60637b102222b  encoding/textdecoder-mistakes.any.js
+a81c1f362f3a8d1c6d7d1be627cee52763650109  encoding/textdecoder-mistakes.any.js
 59a50424cc074136c10badec3a0cce88226d2441  encoding/textdecoder-utf16-surrogates.any.js
 c7136da4dcec995af4593a35252c726e5d4c9e03  encoding/textencoder-constructor-non-utf.any.js
 b7294f314745d2dd3b95cf10197294f972696bca  encoding/textencoder-utf16-surrogates.any.js

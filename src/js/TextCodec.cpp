@@ -119,10 +119,6 @@ struct DecoderState : JsExotic {
     /// crosses a chunk boundary (§11.1.1), because an escape sequence governs
     /// the bytes after it and those can arrive later.
     int iso_mode{0};
-    /// Whether `iso_mode` is a mode a *fatal throw* died in, which is the one
-    /// thing §7.2 does not clear with "do not flush": a one-shot `decode()`
-    /// after it still starts in that mode, once (finding 1337).
-    bool iso_mode_kept{false};
 };
 
 /// The exotic of an object, or null: the same test `state_of` makes in
@@ -398,14 +394,10 @@ void strip_byte_order_mark(DecoderState& state, std::string& out) {
 void restart_decoder(DecoderState& state) {
     state.stream_bytes.clear();
     state.bom_seen = false;
-    // A new decoder starts in ASCII — unless the last one died in an
-    // ISO-2022-JP mode with a fatal throw, which is the state the standard
-    // keeps and the next call must start from, once (finding 1337).
-    if (state.iso_mode_kept) {
-        state.iso_mode_kept = false;
-    } else {
-        state.iso_mode = 0;
-    }
+    // A new decoder starts in ASCII. Since 18 November 2026 a throw resets the
+    // decoder too (§7.2's error step sets "do not flush" to false), so a mode
+    // an error died in does not reach the next call either (finding 1353).
+    state.iso_mode = 0;
 }
 
 JsValue make_decoder(const DecoderState& state, const JsValue* derived) {
@@ -525,13 +517,8 @@ void setup_decoder(JsObject* proto, JsValue& constructor) {
             // §7.2 step 5: "do not flush" is cleared before the throw, so the
             // next call starts a new decoder rather than continuing a stream
             // that has already failed.
-            const int mode_died_in = state->iso_mode;
             state->do_not_flush = false;
             restart_decoder(*state);
-            if (state->encoding == EncodingId::Iso2022Jp) {
-                state->iso_mode = mode_died_in;
-                state->iso_mode_kept = true;
-            }
             js_throw_type_error("Failed to execute 'decode' on 'TextDecoder': The encoded data was not valid.");
         }
         strip_byte_order_mark(*state, out);

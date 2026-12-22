@@ -5070,6 +5070,7 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         else if (val_lower == "none") style.display = Display::None;
         else if (val_lower == "inline-block") style.display = Display::InlineBlock;
         else if (val_lower == "table") style.display = Display::Table;
+        else if (val_lower == "inline-table") { style.display = Display::InlineTable; style.inline_outside = true; }
         else if (val_lower == "table-row") style.display = Display::TableRow;
         else if (val_lower == "table-cell") style.display = Display::TableCell;
         else if (val_lower == "table-row-group" || val_lower == "table-header-group" ||
@@ -7357,6 +7358,8 @@ ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Elemen
             pseudo.display = Display::Flex;
         } else if (pseudo.display == Display::InlineGrid) {
             pseudo.display = Display::Grid;
+        } else if (pseudo.display == Display::InlineTable) {
+            pseudo.display = Display::Table;
         }
     }
     if ((pseudo.is_out_of_flow() || pseudo.is_floated()) && pseudo.inline_outside) pseudo.inline_outside = false;
@@ -8612,6 +8615,34 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             apply_declaration(style, p, value);
         }
     };
+    // The `dir` attribute is a presentational hint: below every author
+    // declaration (the `direction_declared` / `unicode_bidi_declared` guards
+    // — a declared `direction`, `inherit` included, wins over the element's
+    // own attribute), above plain inheritance (it beats the value copied from
+    // the parent). Settling `style.direction` from `dir` here, before
+    // `settle_axis("direction")` and the declaration loop below, ensures that
+    // logical properties (`margin-inline-start`, `padding-inline-start`,
+    // `inset-inline-start`, etc.) on `<div dir="rtl">` resolve using the
+    // element's final direction (CSS Logical 1 §4).
+    if (element && !element->is_foreign() && (!direction_declared || !unicode_bidi_declared)) {
+        const std::string dir = element->get_attribute("dir");
+        const bool is_ltr = ascii_iequals(dir, "ltr");
+        const bool is_rtl = !is_ltr && ascii_iequals(dir, "rtl");
+        const bool is_auto = !is_ltr && !is_rtl && ascii_iequals(dir, "auto");
+        if (is_ltr || is_rtl || is_auto) {
+            if (!direction_declared) {
+                if (is_ltr) style.direction = Direction::Ltr;
+                else if (is_rtl) style.direction = Direction::Rtl;
+                else {
+                    const int level = bidi_paragraph_utf8(element->text_content(), -1).base_level;
+                    style.direction = level == 1 ? Direction::Rtl : Direction::Ltr;
+                }
+            }
+            if (!unicode_bidi_declared && element->tag_name() != "bdo") {
+                style.unicode_bidi = UnicodeBidi::Isolate;
+            }
+        }
+    }
     settle_axis("writing-mode");
     settle_axis("direction");
     const auto cell_hint = element ? table_cell_padding_hint(*element) : std::nullopt;
@@ -8945,9 +8976,11 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             style.display = Display::Flex;
         } else if (style.display == Display::InlineGrid) {
             style.display = Display::Grid;
+        } else if (style.display == Display::InlineTable) {
+            style.display = Display::Table;
         }
     }
-    // Blockified: `inline-flex` and `inline-grid` become `flex` and `grid`.
+    // Blockified: `inline-flex`, `inline-grid`, and `inline-table` become `flex`, `grid`, and `table`.
     if ((style.is_out_of_flow() || style.is_floated()) && style.inline_outside) {
         style.inline_outside = false;
     }
@@ -8968,38 +9001,6 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
 
     if (style.has_transform && !style.transform_str.empty()) {
         style.transform_matrix = parse_transform_matrix(style.transform_str);
-    }
-
-    // The `dir` attribute is a presentational hint: below every author
-    // declaration (the `direction_declared` / `unicode_bidi_declared` guards
-    // — a declared `direction`, `inherit` included, wins over the element's
-    // own attribute), above plain inheritance (it beats the value copied from
-    // the parent). It is applied here, after the cascade, because
-    // `apply_longhand` has no parent to answer `inherit` with; the inheritance
-    // copy above already ran. `dir` is an HTML enumerated attribute: ASCII
-    // case-insensitive, and a value that is none of the three means no hint at
-    // all. `auto` resolves once, over the element's whole text (HTML §3.2.5's
-    // element-level first strong character), not per paragraph. Per HTML
-    // §15.3.5, any element with a valid `dir` attribute (other than `<bdo>`,
-    // whose UA rule keeps `bidi-override`) also isolates its content.
-    if (element && !element->is_foreign() && (!direction_declared || !unicode_bidi_declared)) {
-        const std::string dir = element->get_attribute("dir");
-        const bool is_ltr = ascii_iequals(dir, "ltr");
-        const bool is_rtl = !is_ltr && ascii_iequals(dir, "rtl");
-        const bool is_auto = !is_ltr && !is_rtl && ascii_iequals(dir, "auto");
-        if (is_ltr || is_rtl || is_auto) {
-            if (!direction_declared) {
-                if (is_ltr) style.direction = Direction::Ltr;
-                else if (is_rtl) style.direction = Direction::Rtl;
-                else {
-                    const int level = bidi_paragraph_utf8(element->text_content(), -1).base_level;
-                    style.direction = level == 1 ? Direction::Rtl : Direction::Ltr;
-                }
-            }
-            if (!unicode_bidi_declared && element->tag_name() != "bdo") {
-                style.unicode_bidi = UnicodeBidi::Isolate;
-            }
-        }
     }
 
     resolve_currentcolor_borders(style);

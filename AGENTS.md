@@ -705,7 +705,7 @@ was when the last watch ended.
 | | | | |
 | **The `background` read after a later `background-color` shows only the colour** ([task](docs/tasks/910-a-background-read-after-a-later-colour-shows-only-the-colour.md)) | `src/js/DomStyleBindings.cpp` | [phase 1000](docs/phases/1000-a-computed-background-composes-every-longhand.md), [finding 1000](docs/findings/1000-the-six-answers-a-computed-background-gave-short.md) | |
 | | | | |
-| **`all` resets nothing** — it resets every property it covers since Phase 817, in the cascade and in the read-back path both ([task](docs/tasks/806-all-resets-nothing.md)) | | | |
+| ~~**`all` resets nothing**~~ **Done in Phase 1338** ([phase](docs/phases/1338-all-resets-through-a-var-as-through-a-keyword.md), [finding](docs/findings/1338-an-all-that-carried-a-var-was-no-declaration.md)) ([task](docs/tasks/806-all-resets-nothing.md)) | | | |
 | | | | |
 | **`all: revert` and `all: unset` leave an earlier `font-size`, `color` or `background-color` of the same rule drawn** ([task](docs/tasks/861-all-revert-and-all-unset-leave-an-earlier-declaration-drawn.md)) | | | |
 | | | | |

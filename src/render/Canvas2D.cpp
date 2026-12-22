@@ -866,6 +866,15 @@ void CanvasRenderingContext2D::apply_text_spacing(std::vector<FontRenderer::Shap
     const bool counts_agree = (run.size() == cps.size());
     float running = 0.0f;
     std::size_t char_index = 0;
+    // Canvas 2D puts the gap **between** characters: after one, before the one
+    // that follows. The pen reaches the next glyph through the advance of the
+    // glyph that ended the character before it, so the gap of a character that
+    // has just ended goes on the glyph that ended the one before it. Adding it
+    // to the character's own last glyph — where this started — measures the
+    // same width but paints the first gap one character too late, and a pair
+    // of letters paints with no gap at all.
+    std::size_t previous_end = std::string::npos;
+    float previous_add = 0.0f;
     for (std::size_t i = 0; i < run.size(); ++i) {
         // Is this glyph the end of its character? Yes unless the next glyph is a
         // mark that belongs to it.
@@ -876,20 +885,24 @@ void CanvasRenderingContext2D::apply_text_spacing(std::vector<FontRenderer::Shap
         running += run[i].advance;
         if (!last_of_character) continue;
 
+        if (previous_end != std::string::npos && previous_add != 0.0f) {
+            // Widening that glyph's advance moves the pen and leaves the ink
+            // where it was, which is exactly what spacing is: the character
+            // does not stretch, the distance after it does.
+            run[previous_end].advance += previous_add;
+            running += previous_add;
+        }
+
         // Which character ended here, for the space test.
         const bool is_space = counts_agree ? (cps[i] == 0x20)
                                            : (char_index < cps.size() && cps[char_index] == 0x20);
         ++char_index;
-        // The first character never takes a space, whichever kind.
-        if (char_index == 1) continue;
-        float add = letter_px;
-        if (is_space) add += word_px;
-        if (add == 0.0f) continue;
-        // Widening the last glyph's advance moves the pen and leaves the ink
-        // where it was, which is exactly what letter spacing is: the character
-        // does not stretch, the distance after it does.
-        run[i].advance += add;
-        running += add;
+        // A space in the first position is not a word separator for this
+        // purpose: it takes the letter spacing and no word spacing. The last
+        // character of the run has no gap after it at all.
+        previous_end = i;
+        previous_add = letter_px;
+        if (is_space && char_index > 1) previous_add += word_px;
     }
 }
 

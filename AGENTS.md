@@ -735,8 +735,6 @@ was when the last watch ended.
 | | | | |
 | **An array's places are not counted by the collector's threshold** ([task](docs/tasks/1051-an-array-s-places-are-not-counted-by-the-collector.md)) | | | |
 | | | | |
-| ~~**`Array.fromAsync` reads its source lazily**~~ **Done in Phase 1187** ([phase](docs/phases/1187-the-rows-that-were-already-done.md), [finding](docs/findings/1187-the-board-offered-finished-work.md)) ([task](docs/tasks/1103-array-fromasync-reads-its-source-lazily.md)) | | | |
-| | | | |
 | **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
 | | | | |
 | **`$262.detachArrayBuffer` throws on a buffer the test already detached** ([task](docs/tasks/1317-a-detach-already-done-throws.md)) | | | |

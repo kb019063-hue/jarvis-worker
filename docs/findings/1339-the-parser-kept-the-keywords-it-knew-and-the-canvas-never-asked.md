@@ -57,7 +57,7 @@ canvas pixel for all 23 `contain` values probed (13 inline, 10 declared) and
 on the body-box pixel for every one except `strict` and `size style paint
 layout`, where Chromium's size containment empties the body's box. `make
 reftests` is 134 pairs (was 135) with `background-color-body-propagation-008`
-fixed; `make -j2 test` runs 1169 suites and 114 cross-origin checks, 0
+fixed; `make -j2 test` runs 1178 suites and 114 cross-origin checks, 0
 failures.
 
 ## What is still open

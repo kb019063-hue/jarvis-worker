@@ -77,7 +77,7 @@ the reference's is 10, a different defect.
   `paint layout inline-size` now reads back as `inline-size layout paint`,
   and `inline-size size` is refused.
 - `make reftests` → **ledger 134** (was 135); `-008` fixed, `-009` unchanged.
-- `make -j2 test` → **1169 engine suites, 114 cross-origin checks, 0
+- `make -j2 test` → **1178 engine suites, 114 cross-origin checks, 0
   failures.**
 - Chromium 158 pixel matrix: the engine's (0,0) and (400,10) agree with
   `build/reference` on all 23 `contain` values probed (13 inline, 10

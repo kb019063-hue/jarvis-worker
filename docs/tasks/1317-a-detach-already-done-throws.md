@@ -1,16 +1,16 @@
 # `$262.detachArrayBuffer` throws on a buffer the test already detached
 
 Found by Phase 1317 ([phase](../phases/1317-arraybuffer-slice-to-immutable.md))
-while it added the second half of the immutable-buffer proposal. The runner's
-`$262.detachArrayBuffer` is the standard's own `buffer.transfer()`, which is
-right for a live buffer and throws `TypeError: ... the buffer is already
-detached` for one that is not. The suite's host hook is asked to detach a
-buffer, and a detach that has already happened is not an error it can make:
-`harness/detachArrayBuffer.js`'s `$DETACHBUFFER` is called on a buffer a
-method has just detached, and a host that throws there fails a test the engine
-answers correctly.
+while it added the second half of the immutable-buffer proposal. Before this
+row was fixed, the runner's `$262.detachArrayBuffer` was the standard's own
+`buffer.transfer()`, which is right for a live buffer and throws
+`TypeError: ... the buffer is already detached` for one that is not. The
+suite's host hook is asked to detach a buffer, and a detach that has already
+happened is not an error it can make: `harness/detachArrayBuffer.js`'s
+`$DETACHBUFFER` is called on a buffer a method has just detached, and a host
+that throws there fails a test the engine answers correctly.
 
-Two tests fail for exactly this and nothing else:
+Before the fix, two tests failed for exactly this and nothing else:
 
 - `built-ins/ArrayBuffer/prototype/immutable/return-immutable.js` —
   `transferToImmutable()` detaches its receiver, then the test calls
@@ -19,9 +19,20 @@ Two tests fail for exactly this and nothing else:
   detaches the buffer, and the test's own `$DETACHBUFFER` comes after.
 
 A quiet detach of an already-detached buffer is what the other hosts do, and
-the change is the runner's: the member should answer `undefined` for a buffer
-that is an `ArrayBuffer` and already detached, and go on throwing for anything
+the change is the runner's: the member answers `undefined` for a buffer that
+is an `ArrayBuffer` and already detached, and goes on throwing for anything
 that is not one.
+
+**Done in PR #1353 (no phase, no finding):** the runner reads the intrinsic
+`ArrayBuffer.prototype.detached` accessor and returns without calling
+`transfer()` when that accessor says the buffer is already detached. A live
+buffer, including a zero-length one, still goes through the native transfer;
+a non-`ArrayBuffer` receiver still throws from the native brand check. The two
+pinned regressions moved from **0/2 to 2/2** (two gained, none lost), and
+direct controls covered live, repeated, zero-length, immutable-source and
+invalid-receiver detach calls.
+
+**Still open:** nothing from this row.
 
 ## Files
 
@@ -36,5 +47,5 @@ members the prelude already had.
 
 ## Note
 
-The second of the two is not a detach at all on the engine's side: `sort` over
-an immutable or detached buffer is right, and the harness helper is what fails.
+The second of the two was not a detach at all on the engine's side: `sort` over
+an immutable or detached buffer is right, and the harness helper was what failed.

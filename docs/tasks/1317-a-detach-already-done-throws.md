@@ -30,7 +30,10 @@ buffer, including a zero-length one, still goes through the native transfer;
 a non-`ArrayBuffer` receiver still throws from the native brand check. The two
 pinned regressions moved from **0/2 to 2/2** (two gained, none lost), and
 direct controls covered live, repeated, zero-length, immutable-source and
-invalid-receiver detach calls.
+invalid-receiver detach calls. The broader ArrayBuffer/TypedArray-sort
+comparison ran **257 tests**: **231 passed after, 229 before**, again two
+gained and none lost. `make -j2 test` passed all **1,193 engine suites** and
+**114 cross-origin checks**; the runner's **14 self-tests** passed.
 
 **Still open:** nothing from this row.
 

@@ -6898,28 +6898,52 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         if (v.find("inline-size") != std::string::npos) style.container_type = ContainerType::InlineSize;
         else if (v.find("size") != std::string::npos) style.container_type = ContainerType::Size;
     } else if (prop == "contain") {
-        uint8_t flags = 0;
-        std::stringstream ss(val);
-        std::string tok;
-        while (ss >> tok) {
-            if (tok == "none") {
-                flags = 0;
-                break;
-            } else if (tok == "strict") {
-                flags = static_cast<uint8_t>(Containment::Strict);
-            } else if (tok == "content") {
-                flags = static_cast<uint8_t>(Containment::Content);
-            } else if (tok == "layout") {
-                flags |= static_cast<uint8_t>(Containment::Layout);
-            } else if (tok == "paint") {
-                flags |= static_cast<uint8_t>(Containment::Paint);
-            } else if (tok == "size") {
-                flags |= static_cast<uint8_t>(Containment::Size);
-            } else if (tok == "style") {
-                flags |= static_cast<uint8_t>(Containment::Style);
-            }
+        // CSS Containment 3 §3: `none | strict | content | [ size || layout ||
+        // style || paint || inline-size ]`. `strict` and `content` are whole
+        // values and take no companion, `size` and `inline-size` name the same
+        // two axes and cannot both appear, and no keyword repeats. A value the
+        // grammar refuses drops the declaration, which is what Chromium 158
+        // does: asked with `contain: paint bogus` on the root it left the
+        // body's background on the canvas, where `contain: paint` took it off,
+        // and `contain: inline-size size` read as `none`. The loop before this
+        // took every keyword it knew and quietly dropped the rest, so one
+        // unknown word narrowed the value instead of refusing it -- and it read
+        // `val`, not `val_lower`, so `contain: PAINT` was ignored outright.
+        std::vector<std::string> tokens;
+        {
+            std::stringstream ss(val_lower);
+            std::string tok;
+            while (ss >> tok) tokens.push_back(tok);
         }
-        style.containment = flags;
+        uint8_t flags = 0;
+        bool valid = !tokens.empty();
+        for (const std::string& tok : tokens) {
+            if (tok == "none" || tok == "strict" || tok == "content") {
+                if (tokens.size() != 1) { valid = false; break; }
+                flags = tok == "none" ? 0
+                     : tok == "strict" ? static_cast<uint8_t>(Containment::Strict)
+                                       : static_cast<uint8_t>(Containment::Content);
+                continue;
+            }
+            uint8_t bit = 0;
+            if (tok == "layout") bit = static_cast<uint8_t>(Containment::Layout);
+            else if (tok == "paint") bit = static_cast<uint8_t>(Containment::Paint);
+            else if (tok == "style") bit = static_cast<uint8_t>(Containment::Style);
+            else if (tok == "size") bit = static_cast<uint8_t>(Containment::Size);
+            else if (tok == "inline-size") bit = static_cast<uint8_t>(Containment::InlineSize);
+            else { valid = false; break; }
+            if ((flags & bit) != 0) { valid = false; break; }   // a keyword twice
+            if (((bit == static_cast<uint8_t>(Containment::Size)) &&
+                 (flags & static_cast<uint8_t>(Containment::InlineSize)) != 0) ||
+                ((bit == static_cast<uint8_t>(Containment::InlineSize)) &&
+                 (flags & static_cast<uint8_t>(Containment::Size)) != 0)) {
+                valid = false; break;                            // the two axes are one choice
+            }
+            flags |= bit;
+        }
+        // A refused value leaves the style as it was, the way a declaration
+        // the parser drops never reaches the cascade.
+        if (valid) style.containment = flags;
     }
 }
 

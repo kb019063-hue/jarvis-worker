@@ -396,7 +396,7 @@ void restart_decoder(DecoderState& state) {
     state.bom_seen = false;
     // A new decoder starts in ASCII. Since 18 November 2026 a throw resets the
     // decoder too (§7.2's error step sets "do not flush" to false), so a mode
-    // an error died in does not reach the next call either (finding 1353).
+    // an error died in does not reach the next call either (finding 1357).
     state.iso_mode = 0;
 }
 

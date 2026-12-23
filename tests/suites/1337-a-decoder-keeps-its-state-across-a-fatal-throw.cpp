@@ -58,16 +58,28 @@ TEST(a_decoder_keeps_its_state_across_a_fatal_throw) {
     }
 
     {
-        // ISO-2022-JP is the one decoder whose mode §7.2 does not clear with a
-        // fatal throw: `ESC ( J` put it in Roman, 0xFF made it throw in stream
-        // mode, and the next call still reads 0x7E as U+203E.
+        // ISO-2022-JP's mode is cleared by a fatal throw like every other piece
+        // of decoder state: `ESC ( J` put it in Roman, 0xFF made it throw in
+        // stream mode, and the next call starts in ASCII and reads 0x7E as
+        // U+007E. This block was written the other way round in Phase 1337
+        // (U+203E), on the vendored copy of 13 November 2026; the standard made
+        // a throw reset the decoder on 18 November and upstream rewrote the
+        // subtest on the 20th, so Phase 1357 re-vendored the file and turned
+        // this round (finding 1357).
         assert(ask("var d = new TextDecoder('iso-2022-jp', {fatal: true});"
                    " var before = cps(d.decode(Uint8Array.of(0x7e)));"
                    " var threw = '';"
                    " try { d.decode(Uint8Array.of(0x1b, 0x28, 0x4a, 0xff), {stream: true}); }"
                    " catch (e) { threw = e.name; }"
                    " var after = cps(d.decode(Uint8Array.of(0x7e)));"
-                   " return before + '|' + threw + '|' + after;") == "U+007E|TypeError|U+203E");
+                   " return before + '|' + threw + '|' + after;") == "U+007E|TypeError|U+007E");
+        assert(ask("var d = new TextDecoder('iso-2022-jp', {fatal: true});"
+                   " var before = cps(d.decode(Uint8Array.of(0x42)));"
+                   " var threw = '';"
+                   " try { d.decode(Uint8Array.of(0x1b, 0x28, 0x49, 0xff), {stream: true}); }"
+                   " catch (e) { threw = e.name; }"
+                   " var after = cps(d.decode(Uint8Array.of(0x42)));"
+                   " return before + '|' + threw + '|' + after;") == "U+0042|TypeError|U+0042");
     }
 
     {

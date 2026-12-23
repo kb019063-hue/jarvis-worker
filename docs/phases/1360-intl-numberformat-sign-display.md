@@ -18,7 +18,9 @@ patterns as finite values; a percent sign or currency is not lost.
 - `TRY_LOT=build/litebird tools/watch/try.sh tests/dom/1360-intl-number-sign`:
   Chromium 158, 975 readings, 459 mended, LOST 0. Four locales, three styles,
   five modes, rounded zero, both infinities, NaN, invalid values and getters;
-  Node's independently recorded outputs agree with the browser.
+  Node v22.22.3's independently recorded outputs agree with the browser.
+  The post-merge baseline uses the same objects with `BuiltinsIntl.cpp` from
+  main `51daeef48`; the result was unchanged after merging main.
 - `make -j2 -l1 suite SUITE=tests/suites/1360-intl-numberformat-sign-display.cpp`:
   one suite passed, covering all five modes, negative and rounded zero,
   non-finite values, percent and currency affixes, validation and getters.
@@ -26,11 +28,13 @@ patterns as finite values; a percent sign or currency is not lost.
 - `python3 tools/conformance/run_test262.py --jobs 2 --binary before=/tmp/watch/pm/litebird --binary now=build/litebird intl402/NumberFormat`:
   73 → 86 / 251 pass, 13 gained and 0 lost on pinned test262 `2e58f87d8350`.
 
-- `make -j2 -l1 test`: 1,196 suites and 114 cross-origin checks pass.
+- After merging main `51daeef48`, `make -j2 -l1 test`: 1,203 suites and
+  114 cross-origin checks pass.
   Tree construction: 1,973/1,973; JS: 1,201/1,203; DOM: 678/678;
   URL: 1,188/1,188; XML: 1,718/1,718. `make -j2 -l1 wpt`:
   10,128/10,384, 256 listed failures, 0 unlisted; `diff-trees` gives
-  6,000 equal trees against corrected parse5.
+  6,000 equal trees against corrected parse5. `diff-xml`: 0 differences on
+  4,000 documents, and 3,000/3,000 round trips (requires `lxml`).
 
 ## Still open
 

@@ -3666,6 +3666,31 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         prop == "border-style" || prop == "inset") {
         auto tokens = split_tokens(trim(val));
         if (tokens.empty()) return true;
+        if (prop == "border-color") {
+            // CSS Backgrounds 3 §2.1: `border-color` is `<color>{1,4}` and
+            // is one declaration, so an invalid value invalidates it whole
+            // (CSS Syntax 3 §4.1.4): a width beside a colour colours no
+            // edge, a fifth value is not four, and a CSS-wide keyword is
+            // the whole value and never one side of it. The split below
+            // used to take the first four tokens and colour whichever
+            // parsed, where Chromium 158 paints `currentcolor` on all four
+            // (finding 1344). A token is accepted exactly where
+            // `apply_longhand` would accept it on its own.
+            if (tokens.size() > 4) return false;
+            for (const auto& token : tokens) {
+                std::string lower;
+                for (char c : token)
+                    lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+                if (lower == "inherit" || lower == "initial" || lower == "unset" ||
+                    lower == "revert" || lower == "revert-layer") {
+                    if (tokens.size() > 1) return false;
+                    continue;
+                }
+                if (lower == "currentcolor") continue;
+                Color parsed;
+                if (!Color::try_parse(token, parsed, Color(), false)) return false;
+            }
+        }
         std::string top, right, bottom, left;
         if (prop == "margin" || prop == "padding") {
             top = prop + "-top"; right = prop + "-right";

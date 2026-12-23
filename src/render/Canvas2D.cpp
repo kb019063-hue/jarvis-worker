@@ -866,6 +866,15 @@ void CanvasRenderingContext2D::apply_text_spacing(std::vector<FontRenderer::Shap
     const bool counts_agree = (run.size() == cps.size());
     float running = 0.0f;
     std::size_t char_index = 0;
+    // Canvas 2D puts the gap **between** characters: after one, before the one
+    // that follows. The pen reaches the next glyph through the advance of the
+    // glyph that ended the character before it, so the gap of a character that
+    // has just ended goes on the glyph that ended the one before it. Adding it
+    // to the character's own last glyph — where this started — measures the
+    // same width but paints the first gap one character too late, and a pair
+    // of letters paints with no gap at all.
+    std::size_t previous_end = std::string::npos;
+    float previous_add = 0.0f;
     for (std::size_t i = 0; i < run.size(); ++i) {
         // Is this glyph the end of its character? Yes unless the next glyph is a
         // mark that belongs to it.
@@ -876,20 +885,24 @@ void CanvasRenderingContext2D::apply_text_spacing(std::vector<FontRenderer::Shap
         running += run[i].advance;
         if (!last_of_character) continue;
 
+        if (previous_end != std::string::npos && previous_add != 0.0f) {
+            // Widening that glyph's advance moves the pen and leaves the ink
+            // where it was, which is exactly what spacing is: the character
+            // does not stretch, the distance after it does.
+            run[previous_end].advance += previous_add;
+            running += previous_add;
+        }
+
         // Which character ended here, for the space test.
         const bool is_space = counts_agree ? (cps[i] == 0x20)
                                            : (char_index < cps.size() && cps[char_index] == 0x20);
         ++char_index;
-        // The first character never takes a space, whichever kind.
-        if (char_index == 1) continue;
-        float add = letter_px;
-        if (is_space) add += word_px;
-        if (add == 0.0f) continue;
-        // Widening the last glyph's advance moves the pen and leaves the ink
-        // where it was, which is exactly what letter spacing is: the character
-        // does not stretch, the distance after it does.
-        run[i].advance += add;
-        running += add;
+        // A space in the first position is not a word separator for this
+        // purpose: it takes the letter spacing and no word spacing. The last
+        // character of the run has no gap after it at all.
+        previous_end = i;
+        previous_add = letter_px;
+        if (is_space && char_index > 1) previous_add += word_px;
     }
 }
 
@@ -2180,6 +2193,66 @@ Color compose_pixel_impl(const Color& src, const Color& dst, const float* fracti
             lowp_compose<Op>(sp, dp, out);
         }
     }
+    // Phase 1334: coverage completes here, in the browser's two forms.
+    // `clear` is the one operation shape coverage does not scale into the
+    // source — its result is the destination scaled by (1 - shape): a clear
+    // over a half-covered pixel halves the destination instead of erasing
+    // it, which the zeroing branch above got wrong at every partial edge.
+    if constexpr (Op == CompositeOp::Clear) {
+        const int keep = 255 - static_cast<int>(metadata.shape_coverage);
+        for (int i = 0; i < 4; ++i) {
+            out[i] = static_cast<uint8_t>(clamp_i255(div255_acc(dp[i] * keep)));
+        }
+    }
+    // Clip coverage lerps the destination toward the blended result, in
+    // premultiplied bytes — measured against Chromium 158 under half-pixel
+    // clips (finding 1334). Source-over never reaches this: its coverage
+    // path above already carries the clip. For the blend modes the lerp and
+    // the old fold-into-source agree, so only the Porter-Duff operations
+    // move; `copy` is the exception that does not lerp at all (below).
+    if (metadata.clip_coverage != 255) {
+        const int clip = metadata.clip_coverage;
+        if constexpr (Op == CompositeOp::Copy) {
+            // Copy under a clip is the coverage-scaled source composited
+            // over the uncovered destination, not a lerp toward it: the
+            // destination keeps the share (1-clip)(1-clip/2) under a
+            // translucent source and (1-clip)^2 under an opaque one — the
+            // browser's opaque-shader pipeline answers differently there.
+            uint8_t scaled_s[4];
+            for (int i = 0; i < 4; ++i) {
+                scaled_s[i] = static_cast<uint8_t>(clamp_i255(div255_acc(out[i] * clip)));
+            }
+            if (metadata.clip_is_mask) {
+                // Under a rasterised mask clip (a path clip, not a rect) the
+                // destination is scaled by (1-clip) first and the scaled
+                // source lerps over what remains: s·clip + d·(1-clip)^2,
+                // premultiplied — measured against Chromium 158 under a
+                // diagonal mask clip (finding 1334).
+                const int dst_coef = (255 - clip) * (255 - clip);
+                for (int i = 0; i < 4; ++i) {
+                    const int dm = (dp[i] * dst_coef + 32512) / 65025;
+                    out[i] = static_cast<uint8_t>(clamp_i255(scaled_s[i] + dm));
+                }
+            } else if (metadata.original_alpha == 255) {
+                for (int i = 0; i < 4; ++i) {
+                    const int dm = div255_acc(dp[i] * (255 - clip));
+                    out[i] = static_cast<uint8_t>(clamp_i255(
+                        scaled_s[i] + div255_acc(dm * (255 - scaled_s[3]))));
+                }
+            } else {
+                const int dst_coef = (255 - clip) * (510 - clip);
+                for (int i = 0; i < 4; ++i) {
+                    const int dm = (dp[i] * dst_coef + 65025) / 130050;
+                    out[i] = static_cast<uint8_t>(clamp_i255(scaled_s[i] + dm));
+                }
+            }
+        } else {
+            for (int i = 0; i < 4; ++i) {
+                out[i] = static_cast<uint8_t>(
+                    clamp_i255(div255_acc(out[i] * clip + dp[i] * (255 - clip))));
+            }
+        }
+    }
     if (out[3] == 0) return Color(0, 0, 0, 0);
     const double alpha = out[3];
     const auto unpremul = [alpha](uint8_t channel) {
@@ -3180,7 +3253,13 @@ void CanvasRenderingContext2D::composite_pixel_at(long long x, long long y, Colo
     const Color dst = Color::from_argb(m_image->pixels[idx]);
     if (ga != 1.0f) {
         const Color unscaled = c;
-        const float coverage_scale = static_cast<float>(eff_cov) / 255.0f;
+        // Phase 1334: shape coverage scales the source here; clip coverage
+        // does not — it lerps the destination toward the blend afterwards, in
+        // the compositor (see `compose_pixel_impl`). Folding the clip into
+        // the source (what `eff_cov` did) is right for source-over and the
+        // blend modes, where the two forms agree, and wrong for the
+        // Porter-Duff operations.
+        const float coverage_scale = static_cast<float>(shape_coverage) / 255.0f;
         const float scale = ga * coverage_scale;
         float source_alpha = static_cast<float>(unscaled.a) * scale;
         // Lowp image shaders quantize globalAlpha to an 8-bit scale before
@@ -3211,16 +3290,20 @@ void CanvasRenderingContext2D::composite_pixel_at(long long x, long long y, Colo
             }
         }
         const detail::CanvasCompositePixelMetadata metadata{
-            ga, unscaled.a, shape_coverage, clip_share};
+            ga, unscaled.a, shape_coverage, clip_share,
+            clip_share != 255 && !m_clip_is_single_rect};
         m_image->pixels[idx] = global_composite_operation.compositor()(
             c, dst, source_premul, source_alpha, true, image_source, metadata).to_argb();
         return;
     }
 
+    // Shape coverage only (Phase 1334, above); the clip is applied in the
+    // compositor.
     c.a = static_cast<uint8_t>(std::clamp(
-        std::lround(static_cast<float>(c.a) * (static_cast<float>(eff_cov) / 255.0f)), 0l, 255l));
+        std::lround(static_cast<float>(c.a) * (static_cast<float>(shape_coverage) / 255.0f)), 0l, 255l));
     const detail::CanvasCompositePixelMetadata metadata{
-        ga, original_alpha, shape_coverage, clip_share};
+        ga, original_alpha, shape_coverage, clip_share,
+        clip_share != 255 && !m_clip_is_single_rect};
     m_image->pixels[idx] = global_composite_operation.compositor()(
         c, dst, nullptr, static_cast<float>(c.a), false, image_source, metadata).to_argb();
 }
@@ -3234,23 +3317,35 @@ void CanvasRenderingContext2D::set_pixel_shader_cov(long long x, long long y, Co
         return;
     }
     if (x < 0 || x >= m_width || y < 0 || y >= m_height) return;
+    // Phase 1334: the clip share travels separately from the shape coverage
+    // (`cov_f`) to the compositor, which lerps by it — folding it into
+    // `cov_f` scaled the source by clip as well, which is the wrong form for
+    // the Porter-Duff operations (see `composite_pixel_at`). Source-over
+    // keeps the folded float, where the two forms agree.
+    float clip_f = 1.0f;
     if (!clip_handled && !m_clip_mask.empty()) {
         if (!m_clip_is_single_rect) {
             set_pixel_safe(x, y, c, cov_u8, false);
             return;
         }
-        cov_f *= rect_aa_coverage(m_clip_x0, m_clip_y0, m_clip_x1, m_clip_y1,
+        clip_f = rect_aa_coverage(m_clip_x0, m_clip_y0, m_clip_x1, m_clip_y1,
                                   static_cast<int>(x), static_cast<int>(y));
-        if (cov_f <= 0.0f) return;
+        if (clip_f <= 0.0f) return;
     }
-    if (cov_f >= 1.0f) {
+    if (cov_f >= 1.0f && clip_f >= 1.0f) {
         composite_pixel_at(x, y, c, 255, 255, 255, false);
         return;
     }
     if (global_composite_operation != "source-over") {
-        const uint8_t final_u8 = static_cast<uint8_t>(std::clamp(std::lround(cov_f * 255.0f), 0l, 255l));
-        if (final_u8 == 0) return;
-        composite_pixel_at(x, y, c, final_u8, final_u8, 255, false);
+        const uint8_t shape_u8 = static_cast<uint8_t>(std::clamp(std::lround(cov_f * 255.0f), 0l, 255l));
+        const uint8_t clip_u8 = static_cast<uint8_t>(std::clamp(std::lround(clip_f * 255.0f), 0l, 255l));
+        if (shape_u8 == 0 || clip_u8 == 0) return;
+        composite_pixel_at(x, y, c, shape_u8, shape_u8, clip_u8, false);
+        return;
+    }
+    cov_f *= clip_f;
+    if (cov_f >= 1.0f) {
+        composite_pixel_at(x, y, c, 255, 255, 255, false);
         return;
     }
     const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(m_width) + static_cast<size_t>(x);
@@ -3569,6 +3664,25 @@ static float catmull_rom(float t) {
     return 0.0f;
 }
 
+/// Phase 1334: the colour a filter returns from premultiplied sums — each
+/// texel weighted premultiplied (`channel * alpha / 255`), the sums divided
+/// back out by the alpha sum. The browser filters in premultiplied space, so
+/// a translucent red beside an opaque blue blends toward the blue; filtering
+/// the straight channels (what this engine did until now) answers their
+/// midpoint instead. Single-texel weights (a 1:1 draw, a pixel centre) return
+/// that texel exactly, and a fully transparent neighbourhood is transparent
+/// black, which is the only colour an alpha of zero can be read back as.
+static Color filtered_color(double pr, double pg, double pb, double a) {
+    if (!(a > 0.0)) return Color(0, 0, 0, 0);
+    const double alpha = std::clamp(a, 0.0, 255.0);
+    auto channel = [alpha](double p) {
+        const double v = p * 255.0 / alpha;
+        return static_cast<uint8_t>(std::clamp(std::floor(v + 0.5), 0.0, 255.0));
+    };
+    return Color(channel(pr), channel(pg), channel(pb),
+                 static_cast<uint8_t>(std::clamp(std::floor(alpha + 0.5), 0.0, 255.0)));
+}
+
 Color CanvasPattern::sample_bilinear(float x, float y) const {
     // A point half a pixel off a pixel's centre is exactly that pixel; the
     // half-pixel shift is what makes a 1:1 draw reproduce the tile rather than
@@ -3591,15 +3705,23 @@ Color CanvasPattern::sample_bilinear(float x, float y) const {
     const Color c01 = sample_at(ix, iy + 1);
     const Color c11 = sample_at(ix + 1, iy + 1);
     // Weights sum to 1, so a flat tile comes out its own colour exactly and a
-    // two-colour tile gives every intermediate value as it is crossed.
-    auto mix = [&](unsigned char a, unsigned char b, unsigned char c, unsigned char d) {
-        const float top = a + (b - a) * tx;
-        const float bottom = c + (d - c) * tx;
-        const float value = top + (bottom - top) * ty;
-        return static_cast<unsigned char>(std::clamp(std::lround(value), 0l, 255l));
+    // two-colour tile gives every intermediate value as it is crossed. The
+    // blend itself is premultiplied (Phase 1334, `filtered_color`).
+    double pr = 0.0, pg = 0.0, pb = 0.0, a = 0.0;
+    const auto add = [&](const Color& c, double w) {
+        const double af = static_cast<double>(c.a) * (1.0 / 255.0);
+        pr += static_cast<double>(c.r) * af * w;
+        pg += static_cast<double>(c.g) * af * w;
+        pb += static_cast<double>(c.b) * af * w;
+        a += static_cast<double>(c.a) * w;
     };
-    return Color(mix(c00.r, c10.r, c01.r, c11.r), mix(c00.g, c10.g, c01.g, c11.g),
-                 mix(c00.b, c10.b, c01.b, c11.b), mix(c00.a, c10.a, c01.a, c11.a));
+    const double dx = static_cast<double>(tx);
+    const double dy = static_cast<double>(ty);
+    add(c00, (1.0 - dx) * (1.0 - dy));
+    add(c10, dx * (1.0 - dy));
+    add(c01, (1.0 - dx) * dy);
+    add(c11, dx * dy);
+    return filtered_color(pr, pg, pb, a);
 }
 
 /// The smallest mip level whose footprint is inside a two-pixel window —
@@ -3653,17 +3775,15 @@ Color CanvasPattern::sample_box(float x, float y, float fw, float fh) const {
                     for (int sy = y0; sy < y1; ++sy) {
                         for (int sx = x0; sx < x1; ++sx) {
                             const Color c = Color::from_argb(cur[static_cast<size_t>(sy) * w + sx]);
-                            r += c.r;
-                            g += c.g;
-                            b += c.b;
+                            const double af = static_cast<double>(c.a) * (1.0 / 255.0);
+                            r += static_cast<double>(c.r) * af;
+                            g += static_cast<double>(c.g) * af;
+                            b += static_cast<double>(c.b) * af;
                             a += c.a;
                             ++n;
                         }
                     }
-                    auto channel = [n](double v) {
-                        return static_cast<uint8_t>(std::clamp(std::lround(v / n), 0L, 255L));
-                    };
-                    const Color c(channel(r), channel(g), channel(b), channel(a));
+                    const Color c = filtered_color(r / n, g / n, b / n, a / n);
                     next.pixels[static_cast<size_t>(y) * next.width + x] = c.to_argb();
                 }
             }
@@ -3700,19 +3820,17 @@ Color CanvasPattern::sample_box(float x, float y, float fw, float fh) const {
                 if (ox <= 0.0f) continue;
                 const Color c = tile_color(repetition, mip.width, mip.height, mip.pixels, px, py);
                 const double weight = static_cast<double>(ox) * static_cast<double>(oy);
-                r += static_cast<double>(c.r) * weight;
-                g += static_cast<double>(c.g) * weight;
-                b += static_cast<double>(c.b) * weight;
+                const double af = static_cast<double>(c.a) * (1.0 / 255.0);
+                r += static_cast<double>(c.r) * af * weight;
+                g += static_cast<double>(c.g) * af * weight;
+                b += static_cast<double>(c.b) * af * weight;
                 a += static_cast<double>(c.a) * weight;
                 total += weight;
             }
         }
         if (total <= 0.0) return tile_color(repetition, mip.width, mip.height, mip.pixels,
                                             static_cast<int>(std::floor(mx)), static_cast<int>(std::floor(my)));
-        auto channel = [](double v) {
-            return static_cast<unsigned char>(std::clamp(std::lround(v), 0L, 255L));
-        };
-        return Color(channel(r / total), channel(g / total), channel(b / total), channel(a / total));
+        return filtered_color(r / total, g / total, b / total, a / total);
     }
     const float hw = std::min(fw, 64.0f) * 0.5f;
     const float hh = std::min(fh, 64.0f) * 0.5f;
@@ -3733,18 +3851,16 @@ Color CanvasPattern::sample_box(float x, float y, float fw, float fh) const {
             if (ox <= 0.0f) continue;
             const Color c = sample_at(px, py);
             const double weight = static_cast<double>(ox) * static_cast<double>(oy);
-            r += static_cast<double>(c.r) * weight;
-            g += static_cast<double>(c.g) * weight;
-            b += static_cast<double>(c.b) * weight;
+            const double af = static_cast<double>(c.a) * (1.0 / 255.0);
+            r += static_cast<double>(c.r) * af * weight;
+            g += static_cast<double>(c.g) * af * weight;
+            b += static_cast<double>(c.b) * af * weight;
             a += static_cast<double>(c.a) * weight;
             total += weight;
         }
     }
     if (total <= 0.0) return sample_at(static_cast<int>(std::floor(x)), static_cast<int>(std::floor(y)));
-    auto channel = [](double v) {
-        return static_cast<unsigned char>(std::clamp(std::lround(v), 0l, 255l));
-    };
-    return Color(channel(r / total), channel(g / total), channel(b / total), channel(a / total));
+    return filtered_color(r / total, g / total, b / total, a / total);
 }
 
 Color CanvasPattern::sample_bicubic(float x, float y) const {
@@ -3767,16 +3883,14 @@ Color CanvasPattern::sample_bicubic(float x, float y) const {
         for (int i = 0; i < 4; ++i) {
             const Color c = sample_at(ix + i - 1, iy + j - 1);
             const double weight = static_cast<double>(wx[i]) * static_cast<double>(wy[j]);
-            r += static_cast<double>(c.r) * weight;
-            g += static_cast<double>(c.g) * weight;
-            b += static_cast<double>(c.b) * weight;
+            const double af = static_cast<double>(c.a) * (1.0 / 255.0);
+            r += static_cast<double>(c.r) * af * weight;
+            g += static_cast<double>(c.g) * af * weight;
+            b += static_cast<double>(c.b) * af * weight;
             a += static_cast<double>(c.a) * weight;
         }
     }
-    auto channel = [](double v) {
-        return static_cast<unsigned char>(std::clamp(std::lround(v), 0l, 255l));
-    };
-    return Color(channel(r), channel(g), channel(b), channel(a));
+    return filtered_color(r, g, b, a);
 }
 
 Color CanvasPattern::sample_at(int px, int py) const {
@@ -3930,7 +4044,21 @@ bool CanvasRenderingContext2D::fill_axis_aligned_rect_shader(
     }
 
     bool clip_handled = m_clip_mask.empty();
-    if (m_clip_is_single_rect) {
+    // Phase 1334: clamping the rect to a single-rect clip turns clip coverage
+    // into shape coverage, which is the wrong form for the operations whose
+    // blend a clip must lerp after rather than scale the source by (copy and
+    // the destination/source Porter-Duff six). For those, leave the bounds
+    // alone and let the per-pixel paths apply the clip share. Clear stays on
+    // the clamped path: its coverage is the geometric intersection, which
+    // the clamped rect's edge coverage is exactly.
+    const bool clip_sensitive_op =
+        global_composite_operation == "copy" ||
+        global_composite_operation == "source-in" ||
+        global_composite_operation == "source-out" ||
+        global_composite_operation == "destination-in" ||
+        global_composite_operation == "destination-out" ||
+        global_composite_operation == "destination-atop";
+    if (m_clip_is_single_rect && !clip_sensitive_op) {
         x0 = std::max(x0, m_clip_x0);
         x1 = std::min(x1, m_clip_x1);
         y0 = std::max(y0, m_clip_y0);
@@ -5887,14 +6015,22 @@ static Color sample_image_bilinear(const ImageData& img, float x, float y, bool 
     const Color c10 = at(ix + 1, iy);
     const Color c01 = at(ix, iy + 1);
     const Color c11 = at(ix + 1, iy + 1);
-    auto mix = [&](unsigned char a, unsigned char b, unsigned char c, unsigned char d) {
-        const float top = static_cast<float>(a) + (static_cast<float>(b) - static_cast<float>(a)) * tx;
-        const float bottom = static_cast<float>(c) + (static_cast<float>(d) - static_cast<float>(c)) * tx;
-        const float value = top + (bottom - top) * ty;
-        return static_cast<unsigned char>(std::clamp(std::lround(value), 0l, 255l));
+    // Premultiplied, as the pattern sampler — see `filtered_color` (Phase 1334).
+    double pr = 0.0, pg = 0.0, pb = 0.0, a = 0.0;
+    const auto add = [&](const Color& c, double w) {
+        const double af = static_cast<double>(c.a) * (1.0 / 255.0);
+        pr += static_cast<double>(c.r) * af * w;
+        pg += static_cast<double>(c.g) * af * w;
+        pb += static_cast<double>(c.b) * af * w;
+        a += static_cast<double>(c.a) * w;
     };
-    return Color(mix(c00.r, c10.r, c01.r, c11.r), mix(c00.g, c10.g, c01.g, c11.g),
-                 mix(c00.b, c10.b, c01.b, c11.b), mix(c00.a, c10.a, c01.a, c11.a));
+    const double dx = static_cast<double>(tx);
+    const double dy = static_cast<double>(ty);
+    add(c00, (1.0 - dx) * (1.0 - dy));
+    add(c10, dx * (1.0 - dy));
+    add(c01, (1.0 - dx) * dy);
+    add(c11, dx * dy);
+    return filtered_color(pr, pg, pb, a);
 }
 
 /// A box (area-average) sample of `img`: the mean of the source pixels under
@@ -5931,17 +6067,15 @@ static std::vector<ImageMip> build_image_mips(int width, int height,
                 for (int sy = y0; sy < y1; ++sy) {
                     for (int sx = x0; sx < x1; ++sx) {
                         const Color c = Color::from_argb(cur[static_cast<size_t>(sy) * w + sx]);
-                        r += c.r;
-                        g += c.g;
-                        b += c.b;
+                        const double af = static_cast<double>(c.a) * (1.0 / 255.0);
+                        r += static_cast<double>(c.r) * af;
+                        g += static_cast<double>(c.g) * af;
+                        b += static_cast<double>(c.b) * af;
                         a += c.a;
                         ++n;
                     }
                 }
-                auto channel = [n](double v) {
-                    return static_cast<uint8_t>(std::clamp(std::lround(v / n), 0L, 255L));
-                };
-                const Color c(channel(r), channel(g), channel(b), channel(a));
+                const Color c = filtered_color(r / n, g / n, b / n, a / n);
                 next.pixels[static_cast<size_t>(y) * next.width + x] = c.to_argb();
             }
         }
@@ -5975,18 +6109,16 @@ static Color sample_mip_box(const ImageMip& mip, float cx, float cy, float scale
             if (ox <= 0.0f) continue;
             const Color c = mip.at(px, py);
             const double weight = static_cast<double>(ox) * static_cast<double>(oy);
-            r += static_cast<double>(c.r) * weight;
-            g += static_cast<double>(c.g) * weight;
-            b += static_cast<double>(c.b) * weight;
+            const double af = static_cast<double>(c.a) * (1.0 / 255.0);
+            r += static_cast<double>(c.r) * af * weight;
+            g += static_cast<double>(c.g) * af * weight;
+            b += static_cast<double>(c.b) * af * weight;
             a += static_cast<double>(c.a) * weight;
             total += weight;
         }
     }
     if (total <= 0.0) return mip.at(static_cast<int>(std::floor(cx)), static_cast<int>(std::floor(cy)));
-    auto channel = [](double v) {
-        return static_cast<unsigned char>(std::clamp(std::lround(v), 0L, 255L));
-    };
-    return Color(channel(r / total), channel(g / total), channel(b / total), channel(a / total));
+    return filtered_color(r / total, g / total, b / total, a / total);
 }
 
 static Color sample_image_box(const ImageData& img, float cx, float cy, float scalex, float scaley) {
@@ -6009,19 +6141,17 @@ static Color sample_image_box(const ImageData& img, float cx, float cy, float sc
             if (ox <= 0.0f) continue;
             const Color c = img.get_pixel_color(std::clamp(px, 0, w - 1), std::clamp(py, 0, h - 1));
             const double weight = static_cast<double>(ox) * static_cast<double>(oy);
-            r += static_cast<double>(c.r) * weight;
-            g += static_cast<double>(c.g) * weight;
-            b += static_cast<double>(c.b) * weight;
+            const double af = static_cast<double>(c.a) * (1.0 / 255.0);
+            r += static_cast<double>(c.r) * af * weight;
+            g += static_cast<double>(c.g) * af * weight;
+            b += static_cast<double>(c.b) * af * weight;
             a += static_cast<double>(c.a) * weight;
             total += weight;
         }
     }
     if (total <= 0.0) return img.get_pixel_color(std::clamp(static_cast<int>(std::floor(cx)), 0, w - 1),
                                                  std::clamp(static_cast<int>(std::floor(cy)), 0, h - 1));
-    auto channel = [](double v) {
-        return static_cast<unsigned char>(std::clamp(std::lround(v), 0l, 255l));
-    };
-    return Color(channel(r / total), channel(g / total), channel(b / total), channel(a / total));
+    return filtered_color(r / total, g / total, b / total, a / total);
 }
 
 /// A bicubic sample of `img` at a point in image coordinates: the Catmull-Rom
@@ -6050,16 +6180,14 @@ static Color sample_image_bicubic(const ImageData& img, float x, float y) {
         for (int i = 0; i < 4; ++i) {
             const Color c = at(ix + i - 1, iy + j - 1);
             const double weight = static_cast<double>(wx[i]) * static_cast<double>(wy[j]);
-            r += static_cast<double>(c.r) * weight;
-            g += static_cast<double>(c.g) * weight;
-            b += static_cast<double>(c.b) * weight;
+            const double af = static_cast<double>(c.a) * (1.0 / 255.0);
+            r += static_cast<double>(c.r) * af * weight;
+            g += static_cast<double>(c.g) * af * weight;
+            b += static_cast<double>(c.b) * af * weight;
             a += static_cast<double>(c.a) * weight;
         }
     }
-    auto channel = [](double v) {
-        return static_cast<unsigned char>(std::clamp(std::lround(v), 0l, 255l));
-    };
-    return Color(channel(r), channel(g), channel(b), channel(a));
+    return filtered_color(r, g, b, a);
 }
 
 void CanvasRenderingContext2D::draw_image(const std::shared_ptr<ImageData>& img, float dx, float dy, float dw, float dh) {
@@ -6072,6 +6200,71 @@ void CanvasRenderingContext2D::draw_image(const std::shared_ptr<ImageData>& img,
     if (dest_wf <= 0.0f || dest_hf <= 0.0f) return;
 
     if (m_ctm.is_identity()) {
+        // Phase 1334: a fractional destination rect is painted at fractional
+        // coverage — each edge pixel takes the share of it the rect covers,
+        // sampled at its centre — instead of being rounded to whole pixels,
+        // which snapped `drawImage(img, 2.5, 0, 3, 4)` to x=3 and never
+        // painted x=2 at all. An integral destination keeps the scan below
+        // bit for bit.
+        const bool integral_dest =
+            dx == std::floor(dx) && dy == std::floor(dy) &&
+            dest_wf == std::floor(dest_wf) && dest_hf == std::floor(dest_hf);
+        if (!integral_dest) {
+            const float fsx_scale = static_cast<float>(img->width) / dest_wf;
+            const float fsy_scale = static_cast<float>(img->height) / dest_hf;
+            const bool fdownscaling = fsx_scale > 1.0f || fsy_scale > 1.0f;
+            const bool fuse_box = image_smoothing_enabled && image_smoothing_quality != "low" && fdownscaling;
+            const bool fuse_bicubic = image_smoothing_enabled && image_smoothing_quality == "high" && !fdownscaling;
+            std::vector<ImageMip> fmips;
+            if (fuse_box && (fsx_scale > 64.0f || fsy_scale > 64.0f)) {
+                fmips = build_image_mips(img->width, img->height, img->pixels, fsx_scale, fsy_scale);
+            }
+            std::vector<std::pair<long long, long long>> frow_iv;
+            capture_axis_intervals(false, frow_iv);
+            std::vector<std::pair<long long, long long>> fcol_iv;
+            capture_axis_intervals(true, fcol_iv);
+            // Unclamped to the canvas: the intervals above already bound the
+            // scan to the canvas and its capture bands, and `set_pixel_safe`
+            // sorts on-canvas pixels from recorded off-canvas sources.
+            const long long fy_lo = canvas_llfloor_clamped(dy);
+            const long long fy_hi = canvas_llceil_clamped(dy + dest_hf) - 1;
+            const long long fx_lo = canvas_llfloor_clamped(dx);
+            const long long fx_hi = canvas_llceil_clamped(dx + dest_wf) - 1;
+            for (const auto& row : frow_iv) {
+                const long long py_lo = std::max(row.first, fy_lo);
+                const long long py_hi = std::min(row.second - 1, fy_hi);
+                for (long long py = py_lo; py <= py_hi; ++py) {
+                    const float iy = (static_cast<float>(py) + 0.5f - dy) * fsy_scale;
+                    for (const auto& col : fcol_iv) {
+                        const long long px_lo = std::max(col.first, fx_lo);
+                        const long long px_hi = std::min(col.second - 1, fx_hi);
+                        for (long long px = px_lo; px <= px_hi; ++px) {
+                            const float cov = rect_aa_coverage(dx, dy, dx + dest_wf, dy + dest_hf,
+                                                               static_cast<int>(px), static_cast<int>(py));
+                            if (cov <= 0.0f) continue;
+                            const float ix = (static_cast<float>(px) + 0.5f - dx) * fsx_scale;
+                            Color c;
+                            if (!fmips.empty()) {
+                                const ImageMip& mip = fmips.back();
+                                const float kx = static_cast<float>(mip.width) / static_cast<float>(img->width);
+                                const float ky = static_cast<float>(mip.height) / static_cast<float>(img->height);
+                                c = sample_mip_box(mip, ix * kx, iy * ky, fsx_scale * kx, fsy_scale * ky);
+                            } else if (fuse_box) {
+                                c = sample_image_box(*img, ix, iy, fsx_scale, fsy_scale);
+                            } else if (fuse_bicubic) {
+                                c = sample_image_bicubic(*img, ix, iy);
+                            } else {
+                                c = sample_image_bilinear(*img, ix, iy, image_smoothing_enabled);
+                            }
+                            set_pixel_safe(px, py, c,
+                                           static_cast<uint8_t>(std::clamp(std::lround(cov * 255.0f), 0l, 255l)),
+                                           true);
+                        }
+                    }
+                }
+            }
+            return;
+        }
         const int dest_w = std::max(1, static_cast<int>(std::round(dest_wf)));
         const int dest_h = std::max(1, static_cast<int>(std::round(dest_hf)));
         const int base_x = static_cast<int>(std::round(dx));

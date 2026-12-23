@@ -3076,7 +3076,6 @@
           "describe": "all three boxes fit on exactly one 20px line"
         }
       ],
-      "known_failure": "CSS 2.1 \u00a79.2.2 and the Unicode Bidirectional Algorithm require inline atomic boxes in an RTL embedding to paint in visual order (blue, green, red from left to right); Litebird right-aligns them but leaves their logical order unchanged.",
       "note": "Colored inline-blocks make visual run order exactly measurable without relying on font glyph shapes or system font metrics. The independent PNG reader checks the complete box positions with exact equality."
     },
     {
@@ -3666,6 +3665,318 @@
                   "describe": "on the left edge of the same box"
             }
       ]
-}
+},
+{
+      "name": "border_corner_split_diagonal",
+      "title": "Where two border colours meet at a corner the square splits along the inner-to-outer diagonal",
+      "html": "<!doctype html>\n<html><head><style>\n  html, body { margin: 0; background: #ffffff; }\n  /* four colours, four corners (the probe of Finding 1262) */\n  #a { position: absolute; left: 20px; top: 20px; width: 80px; height: 60px;\n       border-top: 6px solid #cc2222; border-left: 6px solid #2244aa;\n       border-bottom: 6px solid #00aa00; border-right: 6px solid #ffcc00;\n       background: #ffee88; }\n  /* right thinner than top: the diagonal leans with the widths */\n  #b { position: absolute; left: 140px; top: 20px; width: 80px; height: 60px;\n       border-top: 6px solid #cc2222; border-right: 4px solid #2244aa;\n       border-bottom: 6px solid #cc2222; border-left: 6px solid #cc2222;\n       background: #ffee88; }\n  /* only top and right draw */\n  #e { position: absolute; left: 500px; top: 20px; width: 80px; height: 60px;\n       border-top: 6px solid #cc2222; border-right: 6px solid #2244aa;\n       border-bottom-style: none; border-left-style: none;\n       background: #ffee88; }\n  /* #b and #e are measured as border boxes: their corners are where the\n     widths say they are, not 6px further out */\n  #b, #e { box-sizing: border-box; }\n</style></head>\n<body><div id=\"a\"></div><div id=\"b\"></div><div id=\"e\"></div></body></html>",
+      "assert": [
+            {
+                  "kind": "pixel",
+                  "x": 20,
+                  "y": 20,
+                  "colour": "#773366",
+                  "tolerance": 4,
+                  "describe": "the top-left corner square splits on the diagonal: this pixel is half top red and half left blue"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 25,
+                  "y": 25,
+                  "colour": "#773366",
+                  "tolerance": 4,
+                  "describe": "the split runs to the inner corner where the two 6px bands end"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 21,
+                  "y": 20,
+                  "colour": "#cc2222",
+                  "describe": "above the diagonal the square is the top edge's colour"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 20,
+                  "y": 21,
+                  "colour": "#2244aa",
+                  "describe": "below it it is the left edge's"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 111,
+                  "y": 20,
+                  "colour": "#e67711",
+                  "tolerance": 4,
+                  "describe": "the top-right corner splits the same way, red against yellow"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 106,
+                  "y": 25,
+                  "colour": "#e67711",
+                  "tolerance": 4,
+                  "describe": "down the diagonal to the inner corner"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 106,
+                  "y": 20,
+                  "colour": "#cc2222",
+                  "describe": "the top edge keeps its colour on its side of the line"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 111,
+                  "y": 25,
+                  "colour": "#ffcc00",
+                  "describe": "the right edge keeps yellow on its own"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 20,
+                  "y": 91,
+                  "colour": "#117755",
+                  "tolerance": 4,
+                  "describe": "the bottom-left corner splits green against blue"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 25,
+                  "y": 86,
+                  "colour": "#117755",
+                  "tolerance": 4,
+                  "describe": "the diagonal from the outer corner (20,92) to the inner (26,86)"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 20,
+                  "y": 90,
+                  "colour": "#2244aa",
+                  "describe": "the left edge's colour above-left of the line"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 21,
+                  "y": 91,
+                  "colour": "#00aa00",
+                  "describe": "the bottom edge's green below-right of it"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 219,
+                  "y": 20,
+                  "colour": "#8f2e53",
+                  "tolerance": 6,
+                  "describe": "with a 6px top and 4px right the diagonal leans with the width ratio, and this pixel carries the area each colour covers, not half"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 216,
+                  "y": 20,
+                  "colour": "#cc2222",
+                  "describe": "the top edge owns the pixels on its side of that line"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 219,
+                  "y": 25,
+                  "colour": "#2244aa",
+                  "describe": "and the right edge the ones on its side"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 579,
+                  "y": 20,
+                  "colour": "#773366",
+                  "tolerance": 4,
+                  "describe": "a corner whose bottom and left edges draw nothing still splits top against right"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 574,
+                  "y": 25,
+                  "colour": "#773366",
+                  "tolerance": 4,
+                  "describe": "down that diagonal to the inner corner"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 574,
+                  "y": 20,
+                  "colour": "#cc2222",
+                  "describe": "the top edge's colour above the line"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 579,
+                  "y": 25,
+                  "colour": "#2244aa",
+                  "describe": "the right edge's below it"
+            }
+      ],
+      "note": "Phase 1326: CSS Backgrounds 3 \u00a75.1 divides a corner square where two borders of different colours meet along the diagonal from the inner corner to the outer corner, each side taking the colour of the edge it continues with the area it covers. Measured on Chromium 158.0.0: the four-colour probe's 126 corner pixels (72 after Phase 1302) are gone, the equal-width blends are exact, and the fractional pixels carry a tolerance of 4-6/255 for the two rasterizers rounding the same area differently."
+},
+    {
+      "name": "border_multi_value_parse_invalidates_the_declaration",
+      "title": "An invalid value in a multi-value border-color colours no edge",
+      "html": "<!doctype html>\n<html><head><style>\n  html, body { margin: 0; background: #ffffff; }\n  div { position: absolute; box-sizing: border-box; width: 80px; height: 60px;\n        border-width: 5px; border-style: solid; color: #336699; }\n  #v4 { left: 20px; top: 20px; border-color: red green blue yellow; }\n  #i1 { left: 20px; top: 105px; border-color: red 5px; }\n  #i2 { left: 20px; top: 190px; border-color: red green blue yellow black; }\n  #i5 { left: 20px; top: 275px; border-color: blue; border-color: red 5px; }\n  #v5 { left: 20px; top: 360px; border-color: red currentcolor blue green; }\n  #i4 { left: 20px; top: 445px; border-color: red green notacolor; }\n  #i3 { left: 20px; top: 530px; border-color: red inherit; }\n</style></head><body>\n<div id=\"v4\"></div><div id=\"i1\"></div><div id=\"i2\"></div>\n<div id=\"i5\"></div><div id=\"v5\"></div><div id=\"i4\"></div><div id=\"i3\"></div>\n</body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 22,
+          "colour": "#ff0000",
+          "describe": "the valid four-value declaration colours the top edge red"
+        },
+        {
+          "kind": "pixel",
+          "x": 97,
+          "y": 50,
+          "colour": "#008000",
+          "describe": "its right edge green"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 77,
+          "colour": "#0000ff",
+          "describe": "its bottom edge blue"
+        },
+        {
+          "kind": "pixel",
+          "x": 22,
+          "y": 50,
+          "colour": "#ffff00",
+          "describe": "its left edge yellow"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 107,
+          "colour": "#336699",
+          "describe": "a width beside a colour: red 5px colours no edge, the top is currentcolor"
+        },
+        {
+          "kind": "pixel",
+          "x": 97,
+          "y": 135,
+          "colour": "#336699",
+          "describe": "the right too"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 162,
+          "colour": "#336699",
+          "describe": "and the bottom"
+        },
+        {
+          "kind": "pixel",
+          "x": 22,
+          "y": 135,
+          "colour": "#336699",
+          "describe": "and the left"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 192,
+          "colour": "#336699",
+          "describe": "a fifth value is not four: the whole declaration is invalid"
+        },
+        {
+          "kind": "pixel",
+          "x": 22,
+          "y": 220,
+          "colour": "#336699",
+          "describe": "so no edge takes one of the four colours"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 277,
+          "colour": "#0000ff",
+          "describe": "an invalid later declaration applies nothing: the blue written before it stands"
+        },
+        {
+          "kind": "pixel",
+          "x": 97,
+          "y": 305,
+          "colour": "#0000ff",
+          "describe": "on the right as well"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 332,
+          "colour": "#0000ff",
+          "describe": "and the bottom"
+        },
+        {
+          "kind": "pixel",
+          "x": 22,
+          "y": 305,
+          "colour": "#0000ff",
+          "describe": "and the left"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 362,
+          "colour": "#ff0000",
+          "describe": "currentcolor among colours is a colour: the valid mixed declaration still splits"
+        },
+        {
+          "kind": "pixel",
+          "x": 97,
+          "y": 390,
+          "colour": "#336699",
+          "describe": "the currentcolor edge resolves to the element's color"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 417,
+          "colour": "#0000ff",
+          "describe": "the bottom is blue"
+        },
+        {
+          "kind": "pixel",
+          "x": 22,
+          "y": 390,
+          "colour": "#008000",
+          "describe": "the left green"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 447,
+          "colour": "#336699",
+          "describe": "one token that is not a colour invalidates the declaration beside two that are"
+        },
+        {
+          "kind": "pixel",
+          "x": 22,
+          "y": 475,
+          "colour": "#336699",
+          "describe": "no edge takes the valid colours either"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 532,
+          "colour": "#336699",
+          "describe": "a CSS-wide keyword beside a colour is not a value: the declaration is invalid"
+        },
+        {
+          "kind": "pixel",
+          "x": 22,
+          "y": 560,
+          "colour": "#336699",
+          "describe": "the left is currentcolor too"
+        }
+      ],
+      "note": "border-color is <color>{1,4} (CSS Backgrounds 3 \u00a72.1) and is one declaration, so an invalid value invalidates it whole (CSS Syntax 3 \u00a74.1.4): Chromium 158.0.0 paints currentcolor on all four edges of i1, i2, i3 and i4, keeps the earlier blue under i5, and colours v4 and v5 per edge; measured against that browser on 22 December 2026."
+    }
 ]
 }

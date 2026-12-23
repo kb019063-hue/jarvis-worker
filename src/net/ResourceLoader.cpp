@@ -2744,9 +2744,13 @@ bool auth_digest_value(const AuthChallenge& challenge,
     std::string nonce = param("nonce");
     const std::string opaque = param("opaque");
     if (nonce.empty()) return false;
-    // RFC 7616 §4: `charset` may only be "UTF-8", and this client only has
-    // UTF-8 octets to offer; anything else is a server it cannot talk to.
-    if (param("charset") != "" && ascii_lower(param("charset")) != "utf-8") return false;
+    // The `charset` parameter (RFC 7616 §3.3, whose only allowed value is
+    // "UTF-8") does not change the encoding here: the credential is always
+    // digested in NFC UTF-8 (Phase 184), which is what the reference
+    // implementations do with every charset spelling — Chromium's digest
+    // handler drops the parameter unrecognised, and libcurl measured
+    // against a loopback server answers them all in UTF-8. Refusing the
+    // challenge instead only failed loads both accept (Phase 1358).
     const bool hash_username = ascii_lower(param("userhash")) == "true";
 
     // A `qop` list is a comma-separated set of tokens; `auth-int` is preferred
@@ -2819,8 +2823,6 @@ bool auth_digest_challenge_promptable(const AuthChallenge& challenge) {
     const auto nonce = challenge.params.find("nonce");
     if (nonce == challenge.params.end() || nonce->second.empty() ||
         !is_safe_header_value(nonce->second)) return false;
-    const auto charset = challenge.params.find("charset");
-    if (charset != challenge.params.end() && ascii_lower(charset->second) != "utf-8") return false;
     const auto realm = challenge.params.find("realm");
     if (realm != challenge.params.end() && !is_safe_header_value(realm->second)) return false;
     const auto opaque = challenge.params.find("opaque");

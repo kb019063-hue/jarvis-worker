@@ -218,6 +218,131 @@ std::shared_ptr<Element> stand_in_body(Realm& realm, const Node& near) {
     return body;
 }
 
+/// CSS Overflow 3 §2.2's *scrollable overflow* of an element's box, measured
+/// from its padding-box origin and without the padding box itself: how far, to
+/// the right and to the bottom, the boxes this one lays out reach. In-flow,
+/// floating and absolutely positioned descendants all count — each is this
+/// box's content as far as scrolling goes — and the walk stops at a descendant
+/// that clips its content, because what overflows a scroll container is
+/// reachable by scrolling *it*, never by scrolling an ancestor. Only the
+/// bottom-right extent is kept: Chromium 158 ignores content past the top or
+/// the left edge when it answers `scrollWidth`/`scrollHeight` (measured on
+/// 5 December 2026).
+///
+/// A descendant's *border* box is what counts, not its margin box: the layout
+/// resolves a block that is wider than its containing block by giving it a
+/// negative margin, and the used margin is not what the browser's answer
+/// reflects (same session: a 200px child in a 100px box is 200, and the same
+/// child with `margin-left: 99.6px` is 110).
+///
+/// Measured at query time rather than stored, because the extent is a walk of
+/// the element's descendants' final boxes, which is what the query has in hand
+/// once the layout has run (Phase 1295).
+static Rect content_overflow(const Element& element) {
+    const Rect pad = element.padding_box();
+    float width = 0.0f;
+    float height = 0.0f;
+    struct Frame {
+        std::shared_ptr<Node> node;
+        bool positioned_ancestor;   // an ancestor inside this measurement is the containing block
+    };
+    // An out-of-flow box belongs to its containing block — the nearest
+    // positioned ancestor — so only a *positioned* element owns one: a static
+    // box answers its in-flow content and its floats, and the absolutely
+    // positioned boxes written inside it are the business of whoever is
+    // positioned above (Chromium 158 answers `100x60` for a static `100x60`
+    // wrapper holding an absolutely positioned box at `left:200px`, measured
+    // 21 December 2026).
+    const bool owns_out_of_flow = element.layout_position() != 0;
+    std::vector<Frame> pending;
+    for (const auto& child : element.children()) pending.push_back({child, !owns_out_of_flow});
+    while (!pending.empty()) {
+        Frame frame = std::move(pending.back());
+        pending.pop_back();
+        if (!frame.node || !frame.node->is_element()) continue;
+        const auto descendant = std::static_pointer_cast<Element>(frame.node);
+        if (!descendant->has_layout_box()) continue;
+        // `Position`: 0 static, 1 relative, 2 absolute, 3 fixed.
+        const uint8_t position = descendant->layout_position();
+        // An out-of-flow box belongs to its containing block: the nearest
+        // positioned ancestor. Inside a static wrapper that ancestor is this
+        // element, so the box counts; one level further in, it is the wrapper
+        // and the box is not this box's content (CSS Overflow 3 §2.2). A
+        // `position: fixed` box belongs to the viewport and never counts.
+        if (position == 3) continue;
+        const bool out_of_flow = position == 2;
+        if (out_of_flow && frame.positioned_ancestor) continue;
+        const Rect box = descendant->bounding_box();
+        width = std::max(width, box.right() - pad.x);
+        height = std::max(height, box.bottom() - pad.y);
+        if (descendant->layout_clips()) continue;
+        // A form control's inner boxes are its own: the browser answers the
+        // control's box, not what its value or its arrow area reach
+        // (`<input style="width:100px">` is 100, not 112 — measured 21 December
+        // 2026, and the engine's own inner box is 12px wider than the control).
+        const std::string& tag = descendant->tag_name();
+        if (tag == "input" || tag == "select") continue;
+        const bool positioned_here = position != 0;
+        for (const auto& child : descendant->children()) {
+            pending.push_back({child, frame.positioned_ancestor || positioned_here});
+        }
+    }
+    return Rect(pad.x, pad.y, width, height);
+}
+
+struct ScrollArea {
+    float width;
+    float height;
+};
+
+// `scrollWidth`/`scrollHeight` in the element's own pixels — one place for
+// both the getters and the offsets, which clamp against exactly what they
+// answer. Phase 1295's rules, unchanged: the padding box is the floor, the
+// content box decides whether anything overflows, a scroll container adds its
+// trailing padding and `overflow: visible` does not, only the bottom-right
+// extent counts, rounded to nearest, and the boxes are divided by the zoom they
+// were laid out at.
+ScrollArea scroll_area(const Element& element) {
+    const EdgeSizes padding = element.layout_padding();
+    const Rect pad = element.padding_box();
+    const Rect content = content_overflow(element);
+    const bool scrolls = element.layout_clips();
+    auto axis = [scrolls](float pad_size, float content_size, float padding_sum, float trailing) {
+        const float content_box = std::max(0.0f, pad_size - padding_sum);
+        if (content_size > content_box) return std::lround(content_size + (scrolls ? trailing : 0.0f));
+        return std::lround(pad_size);
+    };
+    const float zoom = element.effective_zoom();
+    return ScrollArea{
+        static_cast<float>(
+            std::round(axis(pad.width, content.width, padding.left + padding.right, padding.right) / zoom)),
+        static_cast<float>(
+            std::round(axis(pad.height, content.height, padding.top + padding.bottom, padding.bottom) / zoom))};
+}
+
+
+// The sum of every ancestor element's scroll offset, in layout pixels. The
+// layout's boxes are absolute, so this is what moves a descendant up and to the
+// left when its container scrolls: CSSOM View measures `getBoundingClientRect`
+// in viewport coordinates, and a scroll offset is applied on the way out.
+void ancestor_scroll_offset(const Element& element, float& x, float& y) {
+    x = 0.0f;
+    y = 0.0f;
+    std::shared_ptr<Node> at = element.parent();
+    while (at) {
+        if (at->is_element()) {
+            const auto& ancestor = static_cast<const Element&>(*at);
+            if (ancestor.has_layout_box()) {
+                const float zoom = ancestor.effective_zoom();
+                x += ancestor.scroll_left() * zoom;
+                y += ancestor.scroll_top() * zoom;
+            }
+        }
+        at = at->parent();
+    }
+}
+
+
 void setup_element(Iface& I) {
     El E(I);
     E.getter("namespaceURI", [](Realm&, Element& el) {
@@ -512,13 +637,19 @@ void setup_element(Iface& I) {
         if (svg_element_screen_bbox(shared(el), drawn)) {
             float sx = 0.0f, sy = 0.0f;
             if (auto doc = document_of(r, el)) { sx = doc->scroll_x(); sy = doc->scroll_y(); }
-            return make_rect(r, drawn.x - sx, drawn.y - sy, drawn.width, drawn.height);
+            float ax = 0.0f, ay = 0.0f;
+            ancestor_scroll_offset(el, ax, ay);
+            return make_rect(r, drawn.x - sx - ax, drawn.y - sy - ay, drawn.width, drawn.height);
         }
         if (!el.has_layout_box()) return make_rect(r, 0, 0, 0, 0);
         const Rect box = el.bounding_box();
         float sx = 0.0f, sy = 0.0f;
         if (auto doc = document_of(r, el)) { sx = doc->scroll_x(); sy = doc->scroll_y(); }
-        return make_rect(r, box.x - sx, box.y - sy, box.width, box.height);
+        // A scrolled ancestor moves the box up and to the left, in viewport
+        // coordinates — what a browser's scroll offset is (Phase N).
+        float ax = 0.0f, ay = 0.0f;
+        ancestor_scroll_offset(el, ax, ay);
+        return make_rect(r, box.x - sx - ax, box.y - sy - ay, box.width, box.height);
     });
     E.method("getClientRects", 0, [ensure_element_layout](Realm& r, Element& el, Args) {
         if (!ensure_element_layout(r, el)) return JsValue::make_array();
@@ -526,45 +657,193 @@ void setup_element(Iface& I) {
         const Rect box = el.bounding_box();
         float sx = 0.0f, sy = 0.0f;
         if (auto doc = document_of(r, el)) { sx = doc->scroll_x(); sy = doc->scroll_y(); }
+        float ax = 0.0f, ay = 0.0f;
+        ancestor_scroll_offset(el, ax, ay);
         std::vector<JsValue> rects;
-        if (box.width > 0 || box.height > 0) rects.push_back(make_rect(r, box.x - sx, box.y - sy, box.width, box.height));
+        if (box.width > 0 || box.height > 0)
+            rects.push_back(make_rect(r, box.x - sx - ax, box.y - sy - ay, box.width, box.height));
         return JsValue::make_array(rects);
     });
+    // Phase 1310: these read the layout's boxes, which are painted pixels,
+    // and answer in the element's own units — the painted pixels divided by
+    // its effective zoom. The document element's viewport branch is the
+    // viewport, which no element's zoom scales.
     E.getter("clientWidth", [ensure_element_layout](Realm& r, Element& el) {
         if (!ensure_element_layout(r, el)) return num(0);
         if (auto doc = document_of(r, el); doc && doc->document_element().get() == &el && doc->has_layout_updater()) {
             return num(std::round(doc->viewport_width()));
         }
-        return num(std::round(el.padding_box().width));
+        return num(std::round(el.padding_box().width / el.effective_zoom()));
     });
     E.getter("clientHeight", [ensure_element_layout](Realm& r, Element& el) {
         if (!ensure_element_layout(r, el)) return num(0);
         if (auto doc = document_of(r, el); doc && doc->document_element().get() == &el && doc->has_layout_updater()) {
             return num(std::round(doc->viewport_height()));
         }
-        return num(std::round(el.padding_box().height));
+        return num(std::round(el.padding_box().height / el.effective_zoom()));
     });
     E.getter("clientTop", [ensure_element_layout](Realm& r, Element& el) {
         if (!ensure_element_layout(r, el)) return num(0);
-        return num(std::round(el.layout_border().top));
+        return num(std::round(el.layout_border().top / el.effective_zoom()));
     });
     E.getter("clientLeft", [ensure_element_layout](Realm& r, Element& el) {
         if (!ensure_element_layout(r, el)) return num(0);
-        return num(std::round(el.layout_border().left));
+        return num(std::round(el.layout_border().left / el.effective_zoom()));
     });
+    // CSSOM View §7.2: `scrollWidth` and `scrollHeight` answer the element's
+    // *scrolling area*, which is its scrollable overflow (Phase 1295).
+    //
+    // Three rules, measured in Chromium 158 of 21 December 2026 on `div`s of
+    // known size, so that no font's metrics enter them:
+    //
+    //   The padding box is the floor: content that fits answers the box.
+    //   Content that overflows answers the content, and a *scroll container*
+    //   answers the content plus its trailing padding — the padding on the far
+    //   edge is part of the area it scrolls over. `overflow: visible` does not
+    //   add it: there is no scrolling area to hold it, and the browser answers
+    //   `205x60` for `padding: 5px` around a 200x10 child where
+    //   `overflow: hidden` answers `210x60` (the same pair for `padding-bottom`
+    //   is `100x100` and `100x105`).
+    //   Only the bottom-right extent counts, rounded to nearest.
+    // The floor is the padding box, but whether the content *overflows* is
+    // measured against the content box: a 130px child in a `width:100px` box
+    // with `padding-right:30px` overflows even though the padding box is 130
+    // wide, and a scroll container answers 160 for it.
     E.getter("scrollWidth", [ensure_element_layout](Realm& r, Element& el) {
         if (!ensure_element_layout(r, el)) return num(0);
-        return num(std::round(el.padding_box().width));
+        return num(std::round(scroll_area(el).width));
     });
     E.getter("scrollHeight", [ensure_element_layout](Realm& r, Element& el) {
         if (!ensure_element_layout(r, el)) return num(0);
-        return num(std::round(el.padding_box().height));
+        return num(std::round(scroll_area(el).height));
     });
-    // Nothing scrolls: the offsets stay zero whatever is assigned.
-    E.accessor("scrollTop", [](Realm&, Element&) { return num(0); }, [](Realm&, Element&, const JsValue&) {});
-    E.accessor("scrollLeft", [](Realm&, Element&) { return num(0); }, [](Realm&, Element&, const JsValue&) {});
-    for (const char* name : {"scrollIntoView", "scroll", "scrollTo", "scrollBy", "setPointerCapture",
-                             "releasePointerCapture", "requestPointerLock"}) {
+    // --- Scrolling (Phase N): an offset that moves what the box holds ---
+    // CSSOM View §7. The offsets are CSS pixels clamped to what the box can
+    // scroll; a box that is not a scroll container keeps 0 (Chromium leaves
+    // `scrollTop` at 0 for `overflow: visible` and `clip` whatever is
+    // assigned, and `hidden` does scroll programmatically). The document
+    // element scrolls the viewport instead, which is what `window.scrollY`
+    // reads. Nothing in the layout moves: the offset is applied where the box's
+    // descendants are measured and painted, as a browser's is.
+    struct ScrollTarget {
+        Document* viewport{nullptr};
+        ScrollArea limits{0.0f, 0.0f};
+    };
+    auto target_of = [ensure_element_layout](Realm& r, Element& el) -> ScrollTarget {
+        ScrollTarget target;
+        if (!ensure_element_layout(r, el)) return target;
+        auto doc = document_of(r, el);
+        const bool viewport =
+            doc && doc->document_element().get() == &el && doc->has_layout_updater();
+        if (viewport) target.viewport = doc.get();
+        const ScrollArea area = scroll_area(el);
+        ScrollArea client;
+        if (viewport) {
+            client = ScrollArea{static_cast<float>(std::round(doc->viewport_width())),
+                                static_cast<float>(std::round(doc->viewport_height()))};
+        } else {
+            if (!el.layout_clips()) return target;
+            client = ScrollArea{std::round(el.padding_box().width / el.effective_zoom()),
+                                std::round(el.padding_box().height / el.effective_zoom())};
+        }
+        target.limits = ScrollArea{std::max(0.0f, area.width - client.width),
+                                   std::max(0.0f, area.height - client.height)};
+        return target;
+    };
+    auto offset_of = [](const Element& el, const ScrollTarget& target, bool vertical) -> double {
+        if (target.viewport) return vertical ? target.viewport->scroll_y() : target.viewport->scroll_x();
+        return vertical ? el.scroll_top() : el.scroll_left();
+    };
+    auto store = [offset_of](Element& el, const ScrollTarget& target, double left, double top) -> bool {
+        auto clamp = [](double want, float hi) {
+            if (!std::isfinite(want) || want <= 0.0) return 0.0;
+            return std::min(want, static_cast<double>(hi));
+        };
+        const double new_left = clamp(left, target.limits.width);
+        const double new_top = clamp(top, target.limits.height);
+        const double old_left = offset_of(el, target, false);
+        const double old_top = offset_of(el, target, true);
+        if (target.viewport) {
+            target.viewport->set_scroll_offset(static_cast<float>(new_left), static_cast<float>(new_top));
+        } else {
+            el.set_scroll_left(static_cast<float>(new_left));
+            el.set_scroll_top(static_cast<float>(new_top));
+        }
+        return new_left != old_left || new_top != old_top;
+    };
+    // One `scroll` at the element per change, as a task: Chromium fires it at
+    // the next rendering step, not inside the assignment.
+    auto note_scroll = [](Realm& r, Element& el, bool changed) {
+        if (!changed) return;
+        Realm* realm = &r;
+        std::shared_ptr<Element> self = shared(el);
+        EventLoop::default_loop().post_task([realm, self]() {
+            if (!realm->alive) return;
+            JsValue event = make_event(*realm, "Event", "scroll", false, false, {}, true);
+            dispatch(*realm, wrap(*realm, *self), event, false);
+        });
+    };
+    E.accessor("scrollTop",
+        [target_of, offset_of](Realm& r, Element& el) {
+            return num(std::round(offset_of(el, target_of(r, el), true)));
+        },
+        [target_of, offset_of, store, note_scroll](Realm& r, Element& el, const JsValue& value) {
+            const ScrollTarget target = target_of(r, el);
+            const bool changed = store(el, target, offset_of(el, target, false), to_double(value));
+            note_scroll(r, el, changed);
+        });
+    E.accessor("scrollLeft",
+        [target_of, offset_of](Realm& r, Element& el) {
+            return num(std::round(offset_of(el, target_of(r, el), false)));
+        },
+        [target_of, offset_of, store, note_scroll](Realm& r, Element& el, const JsValue& value) {
+            const ScrollTarget target = target_of(r, el);
+            const bool changed = store(el, target, to_double(value), offset_of(el, target, true));
+            note_scroll(r, el, changed);
+        });
+    // `scroll(x, y)` and `scrollTo(x, y)`, or one `{left, top, behavior}`
+    // dictionary, whose members move the box only when they are present.
+    // `scrollBy(dx, dy)` adds to where the box is. `behavior: "smooth"` arrives
+    // at once: there is no animation clock to spread it over yet (Chromium
+    // still answers the old offset to a synchronous read).
+    for (const std::string name : {"scroll", "scrollTo", "scrollBy"}) {
+        const bool relative = name == "scrollBy";
+        E.method(name.c_str(), 2, [target_of, offset_of, store, note_scroll, relative](
+                                      Realm& r, Element& el, Args args) {
+            const ScrollTarget target = target_of(r, el);
+            double left = offset_of(el, target, false);
+            double top = offset_of(el, target, true);
+            if (args.size() >= 2 && !args[0].is_object()) {
+                left = to_double(args[0]);
+                top = to_double(args[1]);
+                if (relative) {
+                    left += offset_of(el, target, false);
+                    top += offset_of(el, target, true);
+                }
+            } else if (!args.empty() && args[0].is_object()) {
+                // A member the caller left out does not move the box: Chromium
+                // keeps `scrollLeft` at 120 for `scrollTo({top: 40})`, so the
+                // two are read only when present (CSSOM View's "if present").
+                const JsValue want_left = args[0].get_property("left");
+                const JsValue want_top = args[0].get_property("top");
+                if (!want_left.is_undefined()) left = to_double(want_left);
+                if (!want_top.is_undefined()) top = to_double(want_top);
+                if (relative) {
+                    left += offset_of(el, target, false);
+                    top += offset_of(el, target, true);
+                }
+            }
+            // One argument that is not a pair and not a dictionary moves
+            // nothing: WebIDL converts the number to `ScrollOptions`, whose
+            // members are then absent, and Chromium keeps both offsets for
+            // `scrollTo(5)` and for `scrollTo({left: 7})` alike.
+            const bool changed = store(el, target, left, top);
+            note_scroll(r, el, changed);
+            return undefined();
+        });
+    }
+    for (const char* name : {"scrollIntoView", "setPointerCapture", "releasePointerCapture",
+                             "requestPointerLock"}) {
         E.method(name, 0, [](Realm&, Element&, Args) { return undefined(); });
     }
     E.method("hasPointerCapture", 1, [](Realm&, Element&, Args) { return boolean(false); });

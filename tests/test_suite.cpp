@@ -14337,14 +14337,15 @@ TEST(percentage_lengths_resolve_against_containing_block) {
     assert(std::abs(capped->dimensions.content.width - 100.0f) < 0.5f);
     assert(std::abs(tall->dimensions.content.height - 100.0f) < 0.5f);
 
-    // Table cells take percentage widths against the table's own width.
+    // Table cells take percentage widths against the table's column track area
+    // (300 - 5*2px UA border-spacing = 290px, so 25% is 72.5px, matching Chromium 158).
     auto table_root = build_doc(
         "<table style='width: 300px'><tr>"
         "  <td id='quarter' style='width: 25%; padding: 0'>a</td><td>b</td><td>c</td><td>d</td>"
         "</tr></table>");
     auto quarter = find_box_by_id(table_root, "quarter");
     assert(quarter);
-    assert(std::abs(quarter->dimensions.margin_box().width - 75.0f) < 1.0f);
+    assert(std::abs(quarter->dimensions.margin_box().width - 72.5f) < 1.0f);
 }
 
 TEST(compound_assignment_and_update_operators) {

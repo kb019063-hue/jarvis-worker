@@ -31,6 +31,13 @@ and the runner checks the files against it before every run. Do not edit a
 test. To take a newer copy, replace the files and write the manifest again
 from upstream's tree.
 
+Two of them are not that commit's copy: `encoding/textdecoder-mistakes.any.js`
+and `encoding/textdecoder-fatal-streaming.any.js` are upstream's of
+`f0045110fe` (20 November 2026), taken in Phase 1357 because the standard
+changed under the pinned copy — the section on the encoding script tests
+below says what and why. `MANIFEST.txt`'s first line names the commit, and
+the line of each of the two files names its own.
+
 | | Files | About |
 | :--- | ---: | :--- |
 | `domparsing/` | 27 test files, 8 support files | `DOMParser` for XML and HTML (including cross-frame URL and `pushState` provenance), XHTML `innerHTML` / `insertAdjacentHTML` / `createContextualFragment`, the `parsererror` document, CDATA, doctypes, entities, `XMLSerializer`, a round trip |
@@ -129,9 +136,9 @@ with `--quiet`.
 The runner fails when a subtest fails that is not listed, and when a listed
 one passes, so the list stays what is true today.
 
-**10,123 of 10,384 subtests pass. 261 are listed:** the 7 below from the DOM
-suites, the 7 of the encoding suite's script tests (a section of its own,
-under this one), and these 247 from the CSS parsing suites.
+**10,128 of 10,384 subtests pass. 256 are listed:** the 7 below from the DOM
+suites, the 2 of the encoding suite's script tests (a section of its own, under
+this one), and these 247 from the CSS parsing suites.
 
 | Reason | Subtests | What it is |
 | :--- | ---: | :--- |
@@ -143,23 +150,52 @@ under this one), and these 247 from the CSS parsing suites.
 | `test-checks-parent-global` | 1 | `domparsing/innerhtml-05.xhtml` calls `assert_throws_dom('SyntaxError', …)` without `window[0].DOMException` when setting `innerHTML` on an element from `window[0]`. The engine throws `window[0]`'s exception, as browsers do: a node's realm is its document's, so the binding's current realm is `window[0]`'s. The same rule is what `dom/nodes/Document-createElement.html` asks of 240 subtests that name the frame's constructor, and no implementation passes both. See [`docs/findings/68-the-realm-of-a-domexception.md`](../../docs/findings/68-the-realm-of-a-domexception.md) |
 | the three below | 6 | Where the test and the standard, or the test and XML, disagree: `serializer-standard-moved` ×2 (the vendored test predates the 2026-09-01 standard change), `serializer-not-well-formed` ×3 (one, the issue-44 attribute case; two, `xml-serialization.xhtml` doctype subtests expecting unquoted `"""` inside a `PUBLIC` literal), `serializer-another-tree` ×1 (issue 45). The section below says which of these is the engine's doing |
 
-### The encoding script tests: five decoder defects, one slow page
+### The encoding script tests: what the standard changed under them
 
 Phase 1328 vendored `encoding/*.any.js` and the runner made pages of them: 560
-subtests, 553 of which pass. The 7 below do not, and each was measured on its
-own through the engine rather than guessed at from the test:
+subtests. Seven failed, and Phase 1337 fixed five of them — the argument
+conversion order, GBK's lead byte, ISO-2022-JP's mode across a fatal throw, and
+the two `streaming-reprocess` subtests, all four measured through the engine
+before and after (the write-up is
+[`docs/phases/1337-four-decoder-states-the-script-tests-read-wrong.md`](../../docs/phases/1337-four-decoder-states-the-script-tests-read-wrong.md)).
+Of the other two, the page too slow for the runner was a speed boundary; the
+EUC-JP row was not a defect at all.
+
+**What happened.** The copy this directory pinned is 14 November 2026. Five
+days later the standard's `decode()` gained a step: when it throws, it sets
+"do not flush" to false, so the next call builds a new decoder and a new I/O
+queue and continues nothing ([whatwg/encoding commit `7d2e3e08e1`](https://github.com/whatwg/encoding/commit/7d2e3e08e1),
+"Reset TextDecoder when decode() throws", 18 November 2026, closing issues 358
+and 359). Two subtests had been written against the older rule and were
+rewritten on 20 November ([web-platform-tests commit `f0045110fe`](https://github.com/web-platform-tests/wpt/commit/f0045110fe)):
+the EUC-JP one now expects the decoder *not* to carry the restored byte into
+the next call, and the ISO-2022-JP one the other way round from the copy here.
+So this directory was holding the engine to a rule the standard had dropped,
+and two of Phase 1328's seven rows and half of Phase 1337's ISO-2022-JP work
+were measured against it.
+
+**What Phase 1357 did.** It re-vendored those two files at `f0045110fe`, wrote
+their blob ids into `MANIFEST.txt`, and took the engine back to what the newer
+files ask (§7.2's error step resets the decoder, so an ISO-2022-JP mode does
+not outlive a throw), measured before and after: the six subtests upstream
+added pass, the EUC-JP row left the list because it passes rather than because
+it was fixed, and `WPT_FLOOR` went 10,128 → 10,135 with the total 10,384 →
+10,390. The writes-up are
+[`docs/phases/1357-the-standard-moved-under-the-vendored-tests.md`](../../docs/phases/1357-the-standard-moved-under-the-vendored-tests.md)
+and
+[`docs/findings/1357-the-standard-moved-under-the-vendored-tests.md`](../../docs/findings/1357-the-standard-moved-under-the-vendored-tests.md).
+
+One row is what is left:
 
 | Word | Subtests | What it is |
 | :--- | ---: | :--- |
-| `streaming-reprocess` | 2 | A byte that ends an incomplete UTF-8 sequence is not reprocessed until the stream ends. `d = new TextDecoder(); d.decode(Uint8Array.of(0xF0, 0x9F), {stream: true})` is `""` (right), and then `d.decode(Uint8Array.of(0x41), {stream: true})` is `""` where the decoder's algorithms say `"\uFFFDA"`: 0x41 is not a continuation byte, so the standard's UTF-8 decoder emits U+FFFD and puts 0x41 back in the queue. The bytes are not lost — a following `d.decode()` answers `"\uFFFDA"` — so the decoder holds them one call too long: it only re-examines the byte that broke the sequence when the stream ends. The two subtests are `textdecoder-eof.any.js`'s *end-of-queue handling using stream: true* and `textdecoder-mistakes.any.js`'s *stream: utf-8* |
-| `argument-conversion-order` | 1 | `decoder.decode(arr, options)` where `options`'s `get stream()` detaches `arr`'s buffer: WebIDL converts the buffer source before the dictionary, so the bytes are taken and the answer is `""`. Litebird throws `TypeError: The provided value is not of type '(ArrayBuffer or ArrayBufferView)'` — it looks at the view after the getter has run. One subtest, `textdecoder-arguments.any.js`'s *array buffer detached during arg conversion* |
-| `euc-jp-restore` | 1 | EUC-JP's decoder has a *restore byte* step on its JIS0212 path: the byte that ended a bad sequence leads the next `decode()`. After `new TextDecoder('euc-jp', {fatal: true}).decode(Uint8Array.of(0x8F, 0xA2, 0x20), {stream: true})` throws, `decode(Uint8Array.of(0xA1, 0xA1))` is `" \u3000"` — a space and an ideographic space. Litebird answers `"\u3000"`: the restored byte is dropped. One subtest, `textdecoder-mistakes.any.js`'s *EUC-JP JIS0212 state after a fatal streaming error* |
-| `gbk-streaming` | 1 | GBK's decoder is gb18030's with the four-byte form refused, so a lead byte must be held between calls. `new TextDecoder('gbk').decode(Uint8Array.of(0x81), {stream: true})` answers `"\uFFFD"` where it must answer `""`, and the next call answers `"\uFFFD"` where it must answer `"\u4E97"`. The same two bytes in one call decode to `"\u4E97"` (right), and `gb18030` streams them correctly, so it is the `gbk` streaming path's lead byte and not the table. One subtest, `textdecoder-mistakes.any.js`'s *stream: gbk* |
-| `iso-2022-jp-state-after-fatal` | 1 | ISO-2022-JP is the one decoder whose state the standard does not clear before a `fatal` error is thrown in streaming mode: after `ESC ( J` puts it in Roman state and `0xFF` makes it throw, a following `0x7E` is U+203E, not U+007E. Litebird's Roman mapping is right — `decode(Uint8Array.of(0x1B, 0x28, 0x4A, 0x7E))` is `"\u203E"`, and a loose decoder keeps the state across the error (`"\uFFFD\u203E"`) — but the decoder that throws has been reset to ASCII. One subtest, `textdecoder-mistakes.any.js`'s *fatal stream: iso-2022-jp* |
 | `too-slow-for-the-runner` | 1 | `encodeInto-tail-unmodified.any.js` calls `assert_equals` once per byte the encoder did not write, which is somewhere near two million of them, and this engine's interpreter and harness take about half a millisecond for one: a run with the first 4 of its 70 prefix lengths takes 28 seconds, and the whole page had not finished after 20 minutes, where the runner allows 60 seconds (600 in the sanitizer job). It is a speed boundary and not a behaviour one; the `(harness)` row it reports is the runner's own `TIMEOUT` |
 
-All five decoder defects are open, are not fixed here, and are written up in
-[`docs/findings/1328-the-encoding-script-tests-find-five-decoder-defects.md`](../../docs/findings/1328-the-encoding-script-tests-find-five-decoder-defects.md).
+The five defects Phase 1337 did find are written up in
+[`docs/findings/1328-the-encoding-script-tests-find-five-decoder-defects.md`](../../docs/findings/1328-the-encoding-script-tests-find-five-decoder-defects.md)
+and
+[`docs/findings/1337-the-mode-and-the-byte-a-decoder-keeps.md`](../../docs/findings/1337-the-mode-and-the-byte-a-decoder-keeps.md),
+whose ISO-2022-JP half finding 1357 turned back.
 
 ### `XMLSerializer`: the subtests Litebird fails on purpose
 

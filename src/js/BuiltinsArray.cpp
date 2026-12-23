@@ -1281,6 +1281,10 @@ void install_array_builtins(JsIntrinsics& realm) {
             // 100000000 and allocates nothing, because a hole is not storage.
             //
             JsValue created = JsValue::make_array();
+            // §10.1.14's default: the realm the newTarget names when its
+            // `prototype` did not answer with an object (js_construct takes
+            // the property when it does).
+            created.object_val->prototype = JsValue::default_proto_realm()->array_proto;
             if (length > 0) {
                 PropertyMap::Entry& entry = created.object_val->properties.entry("length");
                 entry.second = JsValue::make_number(length);
@@ -1288,7 +1292,9 @@ void install_array_builtins(JsIntrinsics& realm) {
             }
             return created;
         }
-        return JsValue::make_array(args);
+        JsValue made = JsValue::make_array(args);
+        made.object_val->prototype = JsValue::default_proto_realm()->array_proto;
+        return made;
     });
     array_ctor.define_property("prototype", js_object_value(ap), 0);
     js_define_hidden(ap, "constructor", array_ctor);

@@ -1,12 +1,22 @@
 # A nested at-rule in a style rule is dropped with its block
 
-Nested style rules are fixed in Phase 1120 ([phase](docs/phases/1120-nested-style-rules-are-rules.md),
-[finding](docs/findings/1120-nested-style-rules-are-rules.md)). What is left is the at-rule case below.
+**Fixed in Phase 1322** ([phase](../phases/1322-a-nested-at-rule-in-a-style-rule-applies.md),
+[finding](../findings/1322-a-nested-at-rule-in-a-style-rule-is-dropped-with-its-block.md)):
+`@media`, `@supports` and `@container` written inside a style rule apply what
+they hold — their declarations on the rule that holds them, their nested rules
+within it, and a run of declarations after one is a declarations rule of its
+own, so source order decides a tie. Both cascades ask the condition; `cssRules`
+still counts the holding rule alone. The trial against Chromium 158.0.0 reads
+`mended 13, LOST 0` over 18 lines, and the suite of the phase asks both paths.
 
-Nested style rules (CSS Nesting) now work. A rule written inside a style rule is
+Nested style rules were fixed in Phase 1120 ([phase](docs/phases/1120-nested-style-rules-are-rules.md),
+[finding](docs/findings/1120-nested-style-rules-are-rules.md)); this file
+recorded what it left, the at-rule case. As it stood:
+
+Nested style rules (CSS Nesting) work. A rule written inside a style rule is
 its own rule, selecting within the one that holds it, so `width`, `min-width`
 and `max-width` apply to the nested element as they do in a plain rule. Before
-this change the nested block was read as declarations of the enclosing rule:
+that change the nested block was read as declarations of the enclosing rule:
 `.p { width: 40px; height: 40px; .c { width: 10px; height: 10px; background:
 red } }` painted a red 40 by 10 box for `.p` and nothing for `.c`, and the
 nested `width`, `min-width` and `max-width` were lost. The layout parser and the
@@ -18,11 +28,13 @@ What works now: the bare form (`.c` inside `.p` is `:is(.p) .c`), the `&` forms
 and declarations after a nested rule. Measured: the nested page paints the same
 as the same rules written flat.
 
-**Still open:** an at-rule written inside a style rule. `@media`, `@supports`
-and `@container` nested in a rule are dropped with their block, and their
-declarations do not apply. Measured: `.p { width: 40px; height: 40px; @media
-(min-width: 1px) { .c { ... red } } }` paints no child, and `@media (min-width:
-1px) { background: blue }` nested in `.p` paints no blue.
+**What that left, measured and now fixed:** an at-rule written inside a style
+rule. `@media`, `@supports` and `@container` nested in a rule were dropped
+with their block, and their declarations did not apply. Measured: `.p {
+width: 40px; height: 40px; @media (min-width: 1px) { .c { ... red } } }`
+painted no child, and `@media (min-width: 1px) { background: blue }` nested in
+`.p` painted no blue. Phase 1322's trial mends all thirteen such lines of
+`/tmp/w1322/p1322` with nothing lost.
 
 **Limit:** nested style rules are resolved to 64 levels (`kMaxNestedRuleDepth`). A
 block nested deeper is skipped whole, so a page nested 65 deep loses its deeper

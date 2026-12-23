@@ -111,6 +111,15 @@ sanitizer job 600. That is about half a millisecond for one `assert_equals` in
 this engine's interpreter and harness — a speed boundary, not a behaviour one,
 so the file is vendored and its timeout listed as the truth of the day.
 
+## What became of them
+
+Four of the five are fixed in Phase 1337
+([`docs/phases/1337-four-decoder-states-the-script-tests-read-wrong.md`](../phases/1337-four-decoder-states-the-script-tests-read-wrong.md),
+[finding 1337](1337-the-mode-and-the-byte-a-decoder-keeps.md)) and their lines
+are no longer in `tests/wpt/expected-failures.txt`. Still open: the EUC-JP
+restored byte (1), whose decoders keep their input queue inside the call, and
+the page too slow for the runner (1).
+
 ## What it means
 
 Five of these are the decoder's own logic and not the tables: the tables were

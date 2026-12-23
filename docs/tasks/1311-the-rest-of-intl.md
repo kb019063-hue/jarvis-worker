@@ -10,30 +10,37 @@ added `Intl.DateTimeFormat` with `dateStyle`/`timeStyle`, `formatToParts`,
 `resolvedOptions` and `supportedLocalesOf` over the same four locales, and
 [phase 1354](../phases/1354-intl-datetimeformat-at-the-ends-of-a-date-s-range.md)
 took the three answers its trial left: the proleptic year, the clip bounds and
-`en-GB`'s `Sept`.
+`en-GB`'s `Sept`, and
+[phase 1364](../phases/1364-the-component-options-answer-their-own-patterns.md)
+the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
+`minute`, `second` and `timeZoneName` — which 1321 refused.
 
 **Still open:** all of the following, and each stands on its own:
 
-- **The component options on `Intl.DateTimeFormat`** — `weekday`, `year`,
-  `month` (`numeric`/`2-digit`/`long`/`short`/`narrow`), `day`, `dayPeriod`,
-  `hour`, `minute`, `second`, `timeZoneName` and the folders that combine them.
-  [Phase 1321](../phases/1321-intl-datetimeformat-answers-a-date-the-way-the-browser-does.md)
-  carries `dateStyle`/`timeStyle` over four locale patterns and **raises a
-  `RangeError` that names the option** for every one of these rather than
-  answering a guess; CLDR's field-combination patterns (and the `-u-fw-`
-  first-day-of-week, the hour cycle of a locale) are the work left.
+- **The rest of the component options on `Intl.DateTimeFormat`** — done in
+  [phase 1364](../phases/1364-the-component-options-answer-their-own-patterns.md)
+  for `weekday`, `era`, `year`, `month` (all five widths), `day`, `hour`,
+  `minute`, `second` and `timeZoneName` (`short`/`long`), over CLDR's available
+  formats for the four locales. What that phase still refuses, each by name:
+  `dayPeriod` (`in the morning`), `fractionalSecondDigits`, `hourCycle`, the
+  `shortOffset`/`longOffset`/`shortGeneric`/`longGeneric` zone names,`hour12`
+  against a `timeStyle`, and a field set it has no pattern for (its
+  `RangeError` names the set). The `-u-fw-` first-day-of-week and a locale's
+  other hour cycles are the work left here.
 - **The time-zone database** — `DateTimeFormat` answers `UTC` and the process's
   own zone, and a `RangeError` for anything else, because this engine has only
   the C library's offsets (the same limit Phase 615 names). `America/New_York`
   on a January date needs IANA's rules, not an offset.
-- **`hour12` where it disagrees with the locale's clock**, other calendars
+- **`hour12` where it disagrees with a `timeStyle`**, other calendars
   (`-u-ca-buddhist`, `japanese`, `islamic`), and a fifth locale's patterns.
 - **What a date prints before year 1** — done in
   [phase 1354](../phases/1354-intl-datetimeformat-at-the-ends-of-a-date-s-range.md):
   the proleptic year (`1 - year` at and before year 0, so `-8.64e15` is
   `April 20, 271822`), the ±8.64e15 `TimeClip` bounds as a `RangeError`, and
-  `en-GB`'s `Sept`. The era (`G`/`GGGG`, so that `1 BC` can be printed) is the
-  remaining gap there, because no `dateStyle` pattern here carries it.
+  `en-GB`'s `Sept`. The era (`G`/`GGGG`, so that `1 BC` can be printed) landed
+  with the component options in
+  [phase 1364](../phases/1364-the-component-options-answer-their-own-patterns.md);
+  no `dateStyle` pattern carries it.
 - **`formatRange` and `formatRangeToParts`**; `formatToParts` exists on
   `DateTimeFormat` since phase 1321 and on `NumberFormat` not yet.
 - **Notation** (`scientific`, `engineering`, `compact`), **significant
@@ -57,7 +64,8 @@ took the three answers its trial left: the proleptic year, the clip bounds and
 `src/js/BuiltinsIntl.cpp`, `include/litebird/js/BuiltinsIntl.hpp`,
 `tests/suites/1311-intl-numberformat.cpp`,
 `tests/suites/1321-intl-datetimeformat.cpp`,
-`tests/suites/1354-intl-datetimeformat-bce-years-and-clip-bounds.cpp`
+`tests/suites/1354-intl-datetimeformat-bce-years-and-clip-bounds.cpp`,
+`tests/suites/1364-component-options-answer-their-own-patterns.cpp`
 
 ## Described in
 

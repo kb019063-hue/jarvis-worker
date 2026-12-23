@@ -152,4 +152,18 @@ finding 1328's text, which still says the byte "is still to do".
 - **Another lane's pull request, #1348**, was open when this phase finished,
   doing the byte-carry this finding argues against, with its own Chromium
   measurements against the old copy. It was told in a comment what the two
-  commits above say, so that the person can decide which of the two lands.
+  commits above say, so that the person can decide which of the two lands; its
+  agent read the commits, checked them itself, and withdrew it.
+- **Chromium 158 has not taken the change of 18 November**, so on the two
+  ISO-2022-JP lines the standard and the reference browser part and `main` was
+  the one that agreed with the browser. The landing session measured it
+  (`docs/rules/landing.md`, "Where the standard leads": 8 lines, differing
+  from the browser on `main` 2, with this change 4, LOST 2) and sent the phase
+  back for that section's three conditions rather than for a mend. Conditions
+  1 and 2 are in the phase doc — web-platform-tests run with both binaries asks
+  the new answer, and the cost to a page is a mode it no longer starts in after
+  a call whose output was discarded anyway. Condition 3, the row in that
+  section's table and the page's `.standard` pattern, is the landing session's
+  record of the decision, so it is not this phase's to write: the pull request
+  waits as a draft until the person or the landing session says which answer
+  stands.

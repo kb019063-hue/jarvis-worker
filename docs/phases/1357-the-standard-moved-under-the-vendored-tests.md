@@ -110,6 +110,60 @@ The rest of the set passes unchanged — `make conformance` 1,973/1,973,
 `make diff-trees` (1,500 trees, 0 differ) and `make diff-xml` (4,000 documents,
 3,000 round trips). `make fuzz` needs the sanitizer binary, which is CI's.
 
+## Where the standard leads the browser
+
+Chromium 158 has not taken the change of 18 November, so on these two lines the
+standard and the reference browser part: Chromium keeps the ISO-2022-JP mode
+across a throw, and `main` agreed with it. The landing session measured that
+(`docs/rules/landing.md`, "Where the standard leads") and sent the phase back
+for the decision: 8 lines, differing from the browser on `main` 2 and with this
+change 4, mended 0 and **LOST 2** — the two ISO-2022-JP cases below. The three
+conditions of that section, in the order it gives them:
+
+**1. The standard is settled, and something other than this engine says what it
+asks.** The rule was added to the standard by
+[whatwg/encoding `7d2e3e08e1`](https://github.com/whatwg/encoding/commit/7d2e3e08e1)
+on 18 November 2026, closing issues 358 and 359, and it is in the December 2026
+Review Draft (`f250f23fc0`, 21 December). The second measure is web-platform-tests
+run with **both binaries**, which is the measure that section names first:
+
+```text
+                          main 1c0aa93's engine   this branch
+textdecoder-mistakes.any.js        107/108            108/108
+  fatal stream: iso-2022-jp          FAIL   expected "~" but got "‾"
+textdecoder-fatal-streaming.any.js    8/8                8/8
+```
+
+So the two lines the browser loses are the two lines upstream's own test asks
+the other way round, and every other subtest of the two re-vendored files passes
+on both builds — the change moves nothing else.
+
+**2. It is not risky for a page.** What it costs a page that relied on the old
+rule: a page that decodes again after a `fatal` `ISO-2022-JP` `decode()` threw
+used to start in the mode it died in, and now starts in ASCII, so `0x7E` is
+`"~"` rather than `"‾"` and `0x42` is `"B"` rather than `"ヂ"`. Nothing a reader
+sees gets worse: the output of the call that threw was never returned, and the
+standard's reset is for exactly that reason ("continuing from there is not
+useful"). No script runs twice; no other state — the held bytes, the BOM seen —
+changes by this phase, because §7.2 already reset those.
+
+**3. How we test stays whole.** The lines need a pattern in the list in
+`docs/rules/landing.md` and a `NAME.standard` file beside the page that asks
+them, so `tools/watch/compare.py` counts them neither lost nor mended. Two
+patterns name exactly these two questions and nothing else:
+
+```text
+^ISO-2022-JP, .ESC \( J. and 0xFF in one .\{stream: true\}. chunk, then 0x7E$
+^ISO-2022-JP, .ESC \( I. and 0xFF in one .\{stream: true\}. chunk, then 0x42$
+```
+
+The row in that table, and the `.standard` file beside the trial page, are the
+landing session's record of the decision — "Lander's decision, told to the
+person" is how that table's own rows read — so this phase does not write them,
+and its pull request stays a draft until the person or the landing session has
+said which of the two answers stands. What is written here is what a decision
+would be made on.
+
 ## What is still open
 
 **One page too slow for the runner** (`too-slow-for-the-runner`):

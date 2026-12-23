@@ -591,6 +591,8 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                             run.font_ligatures,
                             run.baseline_offset,
                             run.script_context,
+                            run.font_oblique_skew,
+                            0.0f, 0.0f,  // the mask path carries no spacing (as `main`)
                             run.language
                         );
                     }
@@ -1361,6 +1363,9 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                 arg.font_ligatures,
                 arg.baseline_offset,
                 arg.script_context,
+                arg.font_oblique_skew,
+                arg.letter_spacing,
+                arg.word_spacing,
                 arg.language
             );
         } else if constexpr (std::is_same_v<T, DrawImageCommand>) {

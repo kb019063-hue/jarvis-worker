@@ -105,6 +105,13 @@ struct DrawTextCommand {
     /// reason: the painter has to draw the face layout measured with, and a
     /// synthesised oblique is a different bitmap of the same glyph.
     bool font_italic{false};
+    /// How far a synthesised oblique leans, px of run per px of height above
+    /// the baseline -- `tan` of the angle `font-style: oblique <angle>` names,
+    /// and `tan(14deg)` for a bare `oblique` (CSS Fonts 4 §2.3). Carried
+    /// beside `font_italic` for the same reason: the drawn glyph has to lean by
+    /// the angle the style asked for, and the cache holds one bitmap per skew
+    /// because the skew changes the ink (Phase 1329).
+    float font_oblique_skew{0.25f};
     /// `font-kerning` reduced to the question the painter asks: whether the
     /// face's pair adjustments are applied to this run. Carried rather than
     /// re-resolved for the same reason as the family and the slant — the
@@ -120,6 +127,12 @@ struct DrawTextCommand {
     /// Active OpenType ligature flags (`TrueTypeFont::LigatureFlags` /
     /// `FontVariantLigatures` bits: `Common | Contextual` = `normal`).
     uint8_t font_ligatures{0x03u};
+    /// `letter-spacing` and `word-spacing` in px, carried for the same reason
+    /// as the family, the slant and the kerning flag: layout measured the run
+    /// with them, so the painter must move the pen with them, or the last
+    /// glyph of a spaced line lands somewhere the box was not sized for.
+    float letter_spacing{0.0f};
+    float word_spacing{0.0f};
     /// True when UAX #9 bidi already wrote this run's characters in visual
     /// left-to-right order (mirrored and reversed); `FontRenderer` restores
     /// logical order for OpenType shaping before reordering clusters visually.

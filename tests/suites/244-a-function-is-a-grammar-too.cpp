@@ -40,7 +40,12 @@ TEST(a_function_or_list_value_outside_the_grammar_is_not_a_declaration) {
     assert(accepts_self("contain", "content"));
     assert(accepts_self("contain", "size"));
     assert(accepts_self("contain", "layout style"));
-    assert(accepts_self("contain", "paint layout inline-size"));
+    // The five keywords read back in the standard's order, not the author's:
+    // Chromium 158 stores `paint layout inline-size` as `inline-size layout
+    // paint`.
+    assert(accepts("contain", "paint layout inline-size", "inline-size layout paint"));
+    assert(accepts_self("contain", "inline-size layout paint"));
+    assert(refuses("contain", "inline-size size"));   // the two axes are one choice
     assert(refuses("contain", "everything"));
     assert(refuses("contain", "none layout"));   // `none` stands alone
     assert(refuses("contain", "layout layout")); // no component twice

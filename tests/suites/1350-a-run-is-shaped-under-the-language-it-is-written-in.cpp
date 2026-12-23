@@ -152,10 +152,10 @@ TEST(a_run_is_shaped_under_the_language_it_is_written_in) {
     // measure_text: 3100 vs 3300 font units * 20px / 1000 upem = 62 vs 66.
     const float w_sr = fr.measure_text(text, 20, 400, "locl1350", false, true,
                                        5, true, false, TrueTypeFont::kLigNormal,
-                                       0u, "sr");
+                                       0u, 0.0f, 0.0f, "sr");
     const float w_ru = fr.measure_text(text, 20, 400, "locl1350", false, true,
                                        5, true, false, TrueTypeFont::kLigNormal,
-                                       0u, "ru");
+                                       0u, 0.0f, 0.0f, "ru");
     const float w_und = fr.measure_text(text, 20, 400, "locl1350", false, true,
                                         5, true, false, TrueTypeFont::kLigNormal);
     assert(std::fabs(w_sr - 66.0f) < 0.01f);
@@ -164,10 +164,10 @@ TEST(a_run_is_shaped_under_the_language_it_is_written_in) {
     // shape_text: the first shaped glyph says which form was chosen.
     const auto sh_sr = fr.shape_text(text, 20, 400, "locl1350", false, true,
                                      true, false, 5, TrueTypeFont::kLigNormal,
-                                     0u, "sr");
+                                     0u, kSyntheticObliqueSkew, "sr");
     const auto sh_ru = fr.shape_text(text, 20, 400, "locl1350", false, true,
                                      true, false, 5, TrueTypeFont::kLigNormal,
-                                     0u, "ru");
+                                     0u, kSyntheticObliqueSkew, "ru");
     assert(!sh_sr.empty() && !sh_ru.empty());
     assert(std::fabs(sh_sr[0].advance - 18.0f) < 0.01f);   // belocl 900 * 20/1000
     assert(std::fabs(sh_ru[0].advance - 10.0f) < 0.01f);   // be 500 * 20/1000

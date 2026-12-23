@@ -2169,6 +2169,20 @@ bool TrueTypeFont::load_ligatures(uint32_t gsub_offset, uint32_t gsub_length) {
                 fmask |= kGsubFeatDlig;
             } else if (ftag == ot_tag('h', 'l', 'i', 'g')) {
                 fmask |= kGsubFeatHlig;
+            } else if (ftag == ot_tag('s', 'm', 'c', 'p')) {
+                // CSS Fonts 4 §6.2's caps features. None of them is required,
+                // so each is on only where `font-variant-caps` asked for it.
+                fmask |= kGsubFeatSmcp;
+            } else if (ftag == ot_tag('c', '2', 's', 'c')) {
+                fmask |= kGsubFeatC2sc;
+            } else if (ftag == ot_tag('p', 'c', 'a', 'p')) {
+                fmask |= kGsubFeatPcap;
+            } else if (ftag == ot_tag('c', '2', 'p', 'c')) {
+                fmask |= kGsubFeatC2pc;
+            } else if (ftag == ot_tag('u', 'n', 'i', 'c')) {
+                fmask |= kGsubFeatUnic;
+            } else if (ftag == ot_tag('t', 'i', 't', 'l')) {
+                fmask |= kGsubFeatTitl;
             } else if (ftag == ot_tag('l', 'j', 'm', 'o')) {
                 fmask |= kGsubFeatLjmo;
             } else if (ftag == ot_tag('v', 'j', 'm', 'o')) {
@@ -3740,7 +3754,7 @@ bool TrueTypeFont::apply_gpos_lookup_at(uint16_t lookup_index,
 std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
     const std::vector<uint32_t>& original, bool kerning, bool visual_rtl,
     uint8_t ligature_flags, std::span<const uint32_t> pre_itemized_scripts,
-    std::span<const uint32_t> language_tags) const {
+    uint8_t caps_flags, std::span<const uint32_t> language_tags) const {
     std::vector<PositionedGlyph> result;
     if (!m_loaded || original.empty()) return result;
 
@@ -4725,13 +4739,23 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
         }
         if (allow_discretionary) base_feat_mask |= kGsubFeatDlig;
         if (allow_historical) base_feat_mask |= kGsubFeatHlig;
+        // CSS Fonts 4 §6.2: the caps features are per-run, like the ligature
+        // ones, and a page that asked for neither costs nothing.
+        if ((caps_flags & kCapsSmallCaps) != 0u) base_feat_mask |= kGsubFeatSmcp;
+        if ((caps_flags & kCapsCapsToSmallCaps) != 0u) base_feat_mask |= kGsubFeatC2sc;
+        if ((caps_flags & kCapsPetiteCaps) != 0u) base_feat_mask |= kGsubFeatPcap;
+        if ((caps_flags & kCapsCapsToPetiteCaps) != 0u) base_feat_mask |= kGsubFeatC2pc;
+        if ((caps_flags & kCapsUnicase) != 0u) base_feat_mask |= kGsubFeatUnic;
+        if ((caps_flags & kCapsTitlingCaps) != 0u) base_feat_mask |= kGsubFeatTitl;
         std::vector<uint32_t> feat_masks;
         if (script_tag == kTagArab || script_tag == kTagNko || script_tag == kTagSyrc) {
             feat_masks = compute_arabic_feature_masks(codepoints, run_start, run_end);
             const uint32_t arab_extra =
                 (allow_common ? (kGsubFeatLiga | kGsubFeatClig) : 0u) |
                 (allow_discretionary ? kGsubFeatDlig : 0u) |
-                (allow_historical ? kGsubFeatHlig : 0u);
+                (allow_historical ? kGsubFeatHlig : 0u) |
+                (base_feat_mask & (kGsubFeatSmcp | kGsubFeatC2sc | kGsubFeatPcap |
+                                   kGsubFeatC2pc | kGsubFeatUnic | kGsubFeatTitl));
             for (uint32_t& m : feat_masks) {
                 m |= arab_extra;
                 if (!allow_contextual) m &= ~static_cast<uint32_t>(kGsubFeatCalt);
@@ -7853,6 +7877,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                                                                 uint8_t ligature_flags,
                                                                 uint32_t script_context,
                                                                 float oblique_skew,
+                                                                uint8_t caps_flags,
                                                                 std::string_view language) const {
     std::vector<ShapedGlyph> out;
     if (utf8_text.empty()) return out;
@@ -8126,7 +8151,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
             const float scale = (upem > 0.0f) ? (font_size / upem) : 0.0f;
             const std::vector<TrueTypeFont::PositionedGlyph> positioned =
                 fr.face->shape_glyphs(fr.cps, kerning, face_visual_rtl, ligature_flags,
-                                      fr.scripts, lang_tags);
+                                      fr.scripts, caps_flags, lang_tags);
             fr.glyphs.reserve(positioned.size());
             for (const TrueTypeFont::PositionedGlyph& pg : positioned) {
                 ShapedGlyph shaped;
@@ -8214,11 +8239,12 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                                                                uint8_t ligature_flags,
                                                                uint32_t script_context,
                                                                float oblique_skew,
+                                                               uint8_t caps_flags,
                                                                std::string_view language) const {
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     return shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
                       visual_rtl, pre_reversed, width_class, ligature_flags, script_context,
-                      oblique_skew, language);
+                      oblique_skew, caps_flags, language);
 }
 
 float FontRenderer::kerning_px_shaped(const ShapedGlyph& left, const ShapedGlyph& right,
@@ -8320,7 +8346,7 @@ float FontRenderer::measure_text(std::string_view utf8_text, float font_size, in
                                  std::string_view css_family, bool italic, bool kerning,
                                  int width_class, bool visual_rtl, bool pre_reversed,
                                  uint8_t ligature_flags, uint32_t script_context,
-                                 float letter_spacing, float word_spacing,
+                                 float letter_spacing, float word_spacing, uint8_t caps_flags,
                                  std::string_view language) {
     if (utf8_text.empty() || font_size <= 0.0f) return 0.0f;
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
@@ -8330,16 +8356,18 @@ float FontRenderer::measure_text(std::string_view utf8_text, float font_size, in
     MeasureKey key;
     if (cacheable) {
         key = MeasureKey{std::string(utf8_text), font_size, family_id, font_weight,
-                         width_class, script_context, ligature_flags, italic, kerning,
-                         visual_rtl, pre_reversed, letter_spacing, word_spacing,
+                         width_class, script_context, ligature_flags, caps_flags, italic,
+                         kerning, visual_rtl, pre_reversed, letter_spacing, word_spacing,
                          std::string(language)};
         const auto found = m_measure_cache.find(key);
         if (found != m_measure_cache.end()) return found->second;
     }
+    // The slant is a painting choice and changes no advance, so the measurement
+    // asks the shaper for the default one and reads the widths it already had.
     std::vector<ShapedGlyph> shaped =
         shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
                    visual_rtl, pre_reversed, width_class, ligature_flags, script_context,
-                   kSyntheticObliqueSkew, language);
+                   kSyntheticObliqueSkew, caps_flags, language);
     // CSS adds the spacing of the last character as well; see
     // `apply_char_spacing`. Measured here, drawn by `draw_text` with the same
     // call, so the box is sized for the ink that lands in it.
@@ -8405,6 +8433,7 @@ void FontRenderer::draw_text(
     float oblique_skew,
     float letter_spacing,
     float word_spacing,
+    uint8_t caps_flags,
     std::string_view language
 ) {
     if (utf8_text.empty() || font_size <= 0.0f) return;
@@ -8447,7 +8476,7 @@ void FontRenderer::draw_text(
     std::vector<ShapedGlyph> shaped =
         shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
                    visual_rtl, pre_reversed, width_class, ligature_flags, script_context,
-                   oblique_skew, language);
+                   oblique_skew, caps_flags, language);
     // The same words `measure_text` widened, widened the same way: the pen
     // lands where layout said the next glyph goes, not where the face alone
     // would have put it.

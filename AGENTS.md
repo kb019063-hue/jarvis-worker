@@ -682,7 +682,11 @@ was when the last watch ended.
 | | | | |
 | **A selection, its anchor and its focus, by three implementations** ([task](docs/tasks/894-a-selection-its-anchor-and-its-focus.md)) | | | |
 | | | | |
-| **A `Range`'s rect is measured at the normal width whatever `font-stretch` the page asked for** ([task](docs/tasks/1325-a-range-rect-is-measured-at-the-normal-width.md)) | | [phase 1325](docs/phases/1325-font-stretch-selects-a-face.md) | found by 1325 |
+| ~~**`Selection.modify` measures line-movement caret columns at normal width**~~ **Done in Phase 1346** ([phase](docs/phases/1346-selection-modify-uses-fragment-font-width.md), [finding](docs/findings/1346-selection-modify-used-normal-width-for-caret-columns.md)) ([task](docs/tasks/1325-a-range-rect-is-measured-at-the-normal-width.md)) | | | |
+| | | | |
+| **A non-empty `Range` has no client rectangles or bounding box** ([task](docs/tasks/1346-range-rectangles-return-empty-geometry.md)) | | | |
+| | | | |
+| **A font with no `smcp` gets no small caps: Chromium uppercases and shrinks, and `ctx.fontVariantCaps` and `font-feature-settings: "smcp" 1` select no face either** ([task](docs/tasks/1349-small-caps-a-font-does-not-have.md)) | | [phase 1349](docs/phases/1349-font-variant-caps-asks-the-font-for-its-caps.md) | found by 1349 |
 | | | | |
 | **The objects a tree hands out, by three implementations** ([task](docs/tasks/913-the-objects-a-tree-hands-out.md)) | | | |
 | | | | |
@@ -691,6 +695,8 @@ was when the last watch ended.
 | **A dispatch, its three phases and its listeners, by three implementations** ([task](docs/tasks/925-a-dispatch-its-phases-and-its-listeners.md)) | | | |
 | | | | |
 | **A form's state, its validity and its data, by three implementations** ([task](docs/tasks/945-a-forms-state-its-validity-and-its-data.md)) | | | |
+| | | | |
+| **TodoMVC's completion checkbox center hits its sibling label** ([task](docs/tasks/1365-todomvc-checkbox-hit-target.md)) | | | |
 | | | | |
 | **When a DOM call throws, and with what, by three implementations** ([task](docs/tasks/969-when-a-dom-call-throws.md)) | | | |
 | | | | |
@@ -725,9 +731,13 @@ was when the last watch ended.
 | | | | |
 | **General ES-module semantics and transferable messaging remain open; a transferred `MessagePort` crosses agents and a failed read is `messageerror` since Phase 824** ([task](docs/tasks/general-es-module-semantics-and-transferable-messaging.md)) ([phase](docs/phases/824-transferred-messageports-cross-agents.md), [finding](docs/findings/824-a-port-rides-the-packet.md)) | | | |
 | | | | |
+| **The worker multiply result stays at zero after input changes** ([task](docs/tasks/1365-worker-multiply-result-after-input-change.md)) | | | |
+| | | | |
 | **The exception a `DOMException` is made in is the receiver's realm** ([task](docs/tasks/the-exception-a-domexception-is-made-in-is-the-receivers.md)) | | | |
 | | | | |
 | **`TextDecoder` and `TextEncoder` reach script, and the decoder reads in pieces since Phase 163.** ([task](docs/tasks/textdecoder-and-textencoder-reach-script-and-the-decoder.md)) | | | |
+| | | | |
+| **A vendored copy of the tests can be older than the standard without saying so** ([task](docs/tasks/1357-a-vendored-copy-of-the-tests-can-be-older-than-the-standard.md)) | | | |
 | | | | |
 | **A global declaration is a property of the global object, and now has a descriptor, since Phase 199** ([task](docs/tasks/a-global-declaration-is-a-property-of-the-global-object-and.md)) | | | |
 | | | | |
@@ -739,7 +749,7 @@ was when the last watch ended.
 | | | | |
 | **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
 | | | | |
-| **`$262.detachArrayBuffer` throws on a buffer the test already detached** ([task](docs/tasks/1317-a-detach-already-done-throws.md)) | | | |
+| ~~**`$262.detachArrayBuffer` throws on a buffer the test already detached**~~ **Done in PR #1353 (no phase, no finding)** ([task](docs/tasks/1317-a-detach-already-done-throws.md)) | | | |
 | | | | |
 | **A definition names the function it makes, and a spread of a method definition's `name` was `[object Object]`.** ([task](docs/tasks/a-definition-names-the-function-it-makes-and-a-spread-of-a.md)) | | | |
 | | | | |
@@ -804,6 +814,8 @@ was when the last watch ended.
 | | | | |
 | **HTML canvas restore rewrites translucent colours and author-defined shadows** ([task](docs/tasks/1043-html-restore-rewrites-colours-and-own-shadows.md)) | | | |
 | | | | |
+| **A canvas operation that reads the destination stops at the shape: `copy` leaves what the shape misses, and `source-in`, `source-out`, `destination-in`, `destination-atop` do the same** — since Phase 1380 the five are applied over the whole clip region of a draw, with the empty-source result where the shape has no coverage, and the shape's own pixels compose against the pre-draw bitmap; the antialiased edge the old row had wondered about agrees with Chromium 158 already. A draw with a visible shadow keeps the covered-pixels-only behaviour, and a full-bitmap snapshot per draw on a large canvas is not measured ([task](docs/tasks/1380-a-destination-reading-operation-stops-at-its-shape.md), [phase](docs/phases/1380-a-destination-reading-operation-covers-the-clip.md), [finding](docs/findings/1380-the-empty-source-stopped-at-the-shape.md)) | | | |
+| | | | |
 | **Offscreen restore leaves stale colour, width and composite mirrors** — an invalid drawing-state assignment is ignored since Phase 1246 ([phase](docs/phases/1246-an-invalid-canvas-assignment-is-ignored.md), [finding](docs/findings/1246-an-invalid-assignment-corrupted-the-drawing-state.md)), so the state a `save()` copies is one the browser could have had; the width-conversion, `currentColor` and prototype pieces stay open ([task](docs/tasks/1043-offscreen-colour-mirrors-remain-stale.md)) | | | |
 | | | | |
 | **A float that comes after text on its line stands a line down and the text after it wraps, and since Phase 940 that reaches a floated `span`, link or inline-block too; an absolutely positioned element with no offsets stands at the start of its line** ([task](docs/tasks/957-a-float-after-text-on-its-line-stands-a-line-down.md)) | | | |
@@ -839,6 +851,8 @@ was when the last watch ended.
 | **The geometry a script reads disagrees with the painted layout.** ([task](docs/tasks/the-geometry-a-script-reads-disagrees-with-the-painted.md)) | | | |
 | | | | |
 | **`<dialog>` gets its UA box and centring since Phase 223** ([task](docs/tasks/dialog-gets-its-ua-box-and-centring-since-phase-223.md)) | | | |
+| | | | |
+| **A declarative popover is visible before Show and after Hide** ([task](docs/tasks/1365-declarative-popover-visibility.md)) | | | |
 | | | | |
 | **A shadow tree's `:host` rules do not reach the host element's own style** ([task](docs/tasks/799-a-shadow-trees-host-rules-do-not-reach-the-host-elements-own-style.md)) | | | |
 | | | | |
@@ -876,7 +890,7 @@ was when the last watch ended.
 | | | | |
 | ~~**Layout and paint find a query container by its id or its `style` attribute only, and `getComputedStyle` reads a container query another way**~~ **Done in Phase 1275** ([phase](docs/phases/1275-a-query-container-is-found-however-its-rule-names-it.md), [finding](docs/findings/1275-a-query-container-is-found-by-its-id-only.md)) ([task](docs/tasks/861-a-query-container-is-found-by-its-id-only.md)) | | | |
 | | | | |
-| **An image takes no margin, and a percentage in its width is dropped** ([task](docs/tasks/898-an-image-takes-no-margin-and-no-percentage-width.md)) | | | |
+| **An image takes no margin, and a percentage in its width is dropped** — a percentage height on an inline-level box is the containing block's share even where a block sibling split the line since Phase 1375 ([phase](docs/phases/1375-a-percentage-height-survives-the-block-in-inline-split.md), [finding](docs/findings/1375-the-split-box-swallowed-the-share.md)); `object-fit` and `object-position` paint nothing differently yet ([task](docs/tasks/898-an-image-takes-no-margin-and-no-percentage-width.md)) | | | |
 | | | | |
 | **`matchMedia` and a sheet's `media` attribute honour `not` and `only` since Phase 949, an unknown media type matches nothing (`not bogus` matches) and an unknown or malformed feature cannot match — the landing session's keep-true tables kept, a query that ends inside a parenthesis closed where the text ends, and the window the evaluator asks is the page's own viewport.** ([task](docs/tasks/868-matchmedia-and-a-sheets-media-drop-not.md)) | | | |
 | | | | |

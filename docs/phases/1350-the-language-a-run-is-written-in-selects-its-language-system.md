@@ -37,8 +37,11 @@ tag. Serbian `б` and Russian `б` were one glyph even in DejaVuSans, whose
   DomStyleBindings' `GeneratedFont`, and DomTraversalBindings' range
   measurement. Main's own additions share these signatures — `oblique_skew`
   on `shape_text`/`draw_text`, `letter_spacing`/`word_spacing` on
-  `measure_text`/`draw_text` (Phases 1320/1329) — each before the language,
-  which stays last; `MeasureKey` carries spacing and language.
+  `measure_text`/`draw_text` (Phases 1320/1329), and `caps_flags` on all
+  three plus `shape_glyphs` (Phase 1349) — each before the language,
+  which stays last; `MeasureKey` carries caps, spacing and language.
+  The mask path of a layered `draw_text` follows main as it now stands:
+  same slant, separations and caps as the fill, and the same language.
 
 ## How it was verified
 
@@ -60,3 +63,13 @@ tag. Serbian `б` and Russian `б` were one glyph even in DejaVuSans, whose
   trial caught the phase's one wrong assumption first (that `xml:lang` sets
   the language in HTML; Phase 735 had measured the opposite for `:lang()`).
 - `make check` and `make -j1 asan-suite SUITE=tests/suites/1350-…cpp` green.
+- Merged `main` twice as it moved under the phase: first at `2fcd5e95f`
+  (1329's `oblique_skew`, 1320's two separations), then at `16932b77f`
+  (1349's `caps_flags` beside the language parameter, 1346's
+  `font_width_class` at DomTraversal's caret and range measurements — kept
+  as main has it, caps left at its default there, only the language
+  appended). On the second merge the whole plain build passed (1,219
+  suites, cross-origin 114/0), the shaping-oracle self-test passed with
+  the probe's `--lang` and `--caps=` flags side by side, and the trial,
+  main rebuilt at `16932b77f`, again answered **25 lines; main 6, branch 0;
+  mended 6, LOST 0**.

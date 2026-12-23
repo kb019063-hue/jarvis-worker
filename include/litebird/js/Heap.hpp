@@ -23,6 +23,7 @@ class Node;
 /// and lets built-in methods check that `this` is the right kind of object.
 enum class ObjectClass : uint8_t {
     Plain, Array, Function, Error, DOMException, Date, RegExp, Map, Set, WeakMap, WeakSet,
+    WeakRef, FinalizationRegistry,
     Boolean, Number, String, Symbol, Arguments, Promise, Generator, Iterator,
     ModuleImportEnvironment, BigInt
 };

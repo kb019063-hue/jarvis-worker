@@ -642,6 +642,7 @@ DrawTextCommand fragment_text_command(const InlineFragment& frag) {
     text_cmd.font_kerning = fs.kerning_enabled();
     text_cmd.font_width_class = fs.font_width_class();
     text_cmd.font_ligatures = fs.ligature_flags();
+    text_cmd.font_caps = fs.caps_flags();
     text_cmd.letter_spacing = fs.letter_spacing_px;
     text_cmd.word_spacing = fs.word_spacing_px;
     text_cmd.is_rtl_visual = frag.is_rtl_visual;
@@ -709,6 +710,7 @@ void collect_text_clip_runs(const std::shared_ptr<LayoutBox>& box, std::vector<D
                 cmd.word_spacing = fs.word_spacing_px;
                 cmd.font_width_class = fs.font_width_class();
                 cmd.font_ligatures = fs.ligature_flags();
+                cmd.font_caps = fs.caps_flags();
                 cmd.is_rtl_visual = frag.is_rtl_visual;
                 cmd.script_context = frag.script_context;
                 out.push_back(std::move(cmd));
@@ -743,6 +745,7 @@ void collect_text_clip_runs(const std::shared_ptr<LayoutBox>& box, std::vector<D
                 cmd.word_spacing = s.word_spacing_px;
                 cmd.font_width_class = s.font_width_class();
                 cmd.font_ligatures = s.ligature_flags();
+                cmd.font_caps = s.caps_flags();
                 out.push_back(std::move(cmd));
             }
         } else if (!box->text.empty()) {
@@ -764,6 +767,7 @@ void collect_text_clip_runs(const std::shared_ptr<LayoutBox>& box, std::vector<D
             cmd.word_spacing = s.word_spacing_px;
             cmd.font_width_class = s.font_width_class();
             cmd.font_ligatures = s.ligature_flags();
+            cmd.font_caps = s.caps_flags();
             out.push_back(std::move(cmd));
         }
         return;
@@ -1316,6 +1320,7 @@ if (!box->line_boxes.empty()) {
         cmd.word_spacing = ms.word_spacing_px;
         cmd.font_width_class = ms.font_width_class();
         cmd.font_ligatures = ms.ligature_flags();
+        cmd.font_caps = ms.caps_flags();
         list.add(std::move(cmd));
     }
     // Block decorations propagate to in-flow descendants even though
@@ -1867,6 +1872,7 @@ if (box->box_type == BoxType::TextNode) {
             cmd.letter_spacing = s.letter_spacing_px;
             cmd.word_spacing = s.word_spacing_px;
             cmd.font_ligatures = s.ligature_flags();
+            cmd.font_caps = s.caps_flags();
             list.add(cmd);
             // A text node outside an inline formatting context used to get no
             // decoration at all; it is one line, so the line is the node's.
@@ -1891,6 +1897,7 @@ if (box->box_type == BoxType::TextNode) {
         cmd.letter_spacing = s.letter_spacing_px;
         cmd.word_spacing = s.word_spacing_px;
         cmd.font_ligatures = s.ligature_flags();
+        cmd.font_caps = s.caps_flags();
         list.add(cmd);
         emit_text_decoration(
             s,

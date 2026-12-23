@@ -4,6 +4,7 @@
 // validation, and the exact wording V8 answers with.
 
 #include "litebird/js/BigInt.hpp"
+#include "litebird/js/BuiltinsIntl.hpp"
 #include "litebird/js/JsBuiltins.hpp"
 #include "litebird/js/Heap.hpp"
 #include "litebird/js/JsOps.hpp"
@@ -86,11 +87,9 @@ void install_bigint_builtins(JsIntrinsics& realm) {
     // Defined in the order the standard lists them (§32.6.3), which is the
     // order V8's ownKeys answers in: constructor, toLocaleString, toString,
     // valueOf.
-    js_define_method(bp, "toLocaleString", 0, [](Args) {
-        // The plain digits: no locale grouping here, so a corpus run never
-        // depends on the build's ICU data.
-        const BigIntData& digits = *this_bigint("toLocaleString").big_int_value();
-        return JsValue::make_string(bigint_to_string(digits));
+    js_define_method(bp, "toLocaleString", 0, [](Args args) {
+        const JsValue receiver = this_bigint("toLocaleString");
+        return intl_to_locale_string_number(receiver, js_arg(args, 0), js_arg(args, 1));
     });
     js_define_method(bp, "toString", 0, [](Args args) {
         const BigIntData& digits = *this_bigint("toString").big_int_value();

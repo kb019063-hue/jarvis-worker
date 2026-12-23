@@ -3,20 +3,30 @@
 namespace litebird {
 
 class JsEnvironment;
+class JsValue;
 
-/// `Intl`, a deliberately bounded subset (Phase 1311).
+enum class DateLocaleMode {
+    AnyAll,
+    DateOnly,
+    TimeOnly,
+};
+
+/// `Intl`, a deliberately bounded subset (Phases 1311, 1321, 1354, 1360, 1364, 1384).
 ///
-/// `Intl.getCanonicalLocales`, `Intl.NumberFormat` with the `decimal`,
-/// `percent` and `currency` styles for the four locale patterns this engine
-/// carries (`en-US`, `en-GB`, `fr-FR`, `de-DE`), `supportedLocalesOf`,
-/// `resolvedOptions` and `format`. Not here, and named as open in
-/// `docs/tasks/1311-the-rest-of-intl.md`: `DateTimeFormat`, `Collator`,
-/// `PluralRules`, `Segmenter`, `DisplayNames`, `ListFormat`, `RelativeTimeFormat`,
-/// `formatToParts`, `formatRange`, notation, significant digits, `signDisplay`,
-/// locale negotiation beyond an exact language match, and the Unicode extension
-/// keywords. No CLDR data of its own is carried: the separators, the currency
-/// placement and the four percent gaps below are the ones Node v22.22.3 answers
-/// for those four locales, pinned in the suite.
+/// `Intl.getCanonicalLocales`, `Intl.NumberFormat` (decimal, percent, currency,
+/// `signDisplay`, Number and BigInt), `Intl.DateTimeFormat` (`dateStyle`/`timeStyle`
+/// and component options), and `Intl.ListFormat`, plus `toLocaleString` routing
+/// for `Number`, `BigInt`, and `Date` over the four locale patterns (`en-US`,
+/// `en-GB`, `fr-FR`, `de-DE`). See `docs/tasks/1311-the-rest-of-intl.md` for
+/// remaining `Intl` items.
 void install_intl_builtins(JsEnvironment& global);
+
+/// Formats a Number or BigInt value via `Intl.NumberFormat(locales, options)`.
+JsValue intl_to_locale_string_number(const JsValue& value, const JsValue& locales, const JsValue& options);
+
+/// Formats a finite Date epoch millisecond timestamp via `ToDateTimeOptions`
+/// and `Intl.DateTimeFormat(locales, options)`.
+JsValue intl_to_locale_string_date(double time_ms, const JsValue& locales, const JsValue& options,
+                                   DateLocaleMode mode);
 
 } // namespace litebird

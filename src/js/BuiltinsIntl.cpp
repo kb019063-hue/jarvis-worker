@@ -40,6 +40,7 @@
 
 #include "litebird/js/BuiltinsIntl.hpp"
 
+#include "litebird/js/BigInt.hpp"
 #include "litebird/js/Heap.hpp"
 #include "litebird/js/JsOps.hpp"
 #include "litebird/js/JsBuiltins.hpp"
@@ -61,6 +62,27 @@ namespace litebird {
 namespace {
 
 using Args = const std::vector<JsValue>&;
+
+struct ListWalkRoots {
+    std::vector<const JsValue*> values;
+    std::vector<std::vector<JsValue>*> lists;
+    ListWalkRoots(std::initializer_list<const JsValue*> v,
+                  std::initializer_list<std::vector<JsValue>*> l = {})
+        : values(v), lists(l) {
+        Heap::default_heap().add_root_provider(this, [this](std::vector<JsValue*>& roots) {
+            for (const JsValue* value : values) {
+                if (value) roots.push_back(const_cast<JsValue*>(value));
+            }
+            for (std::vector<JsValue>* list : lists) {
+                if (!list) continue;
+                for (JsValue& item : *list) roots.push_back(&item);
+            }
+        });
+    }
+    ~ListWalkRoots() { Heap::default_heap().remove_root_provider(this); }
+    ListWalkRoots(const ListWalkRoots&) = delete;
+    ListWalkRoots& operator=(const ListWalkRoots&) = delete;
+};
 
 // ---------------------------------------------------------------------------
 // The four locale patterns
@@ -219,14 +241,33 @@ std::string canonicalize_locale(const std::string& tag) {
 /// The locales a script passed: a string, an array-like of strings, or nothing.
 std::vector<std::string> locale_list(const JsValue& locales) {
     std::vector<std::string> out;
-    if (locales.is_undefined() || locales.is_nullish()) return out;
-    if (!locales.is_object_like() || locales.is_function()) {
-        out.push_back(js_to_string(locales));
+    if (locales.is_undefined()) return out;
+    if (locales.type == JsType::Null) {
+        js_throw_type_error("Cannot convert undefined or null to object");
+    }
+    if (locales.type == JsType::String) {
+        out.push_back(locales.to_string());
         return out;
     }
-    const std::size_t length = static_cast<std::size_t>(std::max(0.0, js_to_number(locales.get_property("length"))));
+    if (!locales.is_object_like()) {
+        // Number / Boolean / Symbol / BigInt box to wrappers with no own length.
+        return out;
+    }
+    JsValue loc_root = locales;
+    ListWalkRoots roots({&loc_root});
+    const double raw_len = js_to_number(loc_root.get_property("length"));
+    const std::size_t length = (std::isnan(raw_len) || raw_len <= 0.0)
+                                   ? 0
+                                   : static_cast<std::size_t>(std::min(raw_len, 9007199254740991.0));
     for (std::size_t i = 0; i < length; ++i) {
-        out.push_back(js_to_string(locales.get_property(std::to_string(i))));
+        const std::string key = std::to_string(i);
+        if (!loc_root.has_property(key)) continue;
+        JsValue elem = loc_root.get_property(key);
+        if (elem.type != JsType::String && !elem.is_object_like()) {
+            js_throw_type_error("Language ID should be string or object.");
+        }
+        ListWalkRoots elem_root({&elem});
+        out.push_back(js_to_string(elem));
     }
     return out;
 }
@@ -414,9 +455,53 @@ std::string group_integer(const std::string& integer, const char* separator) {
     return out;
 }
 
+std::string apply_number_affixes(const NumberFormatState& state, const LocaleData& locale,
+                                 const std::string& number, bool negative, bool zero, bool nan) {
+    // NaN has no sign category even if its floating-point sign bit is set.
+    // `always` still supplies a plus; `exceptZero` does not.
+    std::string out;
+    switch (state.sign_display) {
+    case SignDisplay::Auto: if (negative) out = "-"; break;
+    case SignDisplay::Always: out = negative ? "-" : "+"; break;
+    case SignDisplay::Never: break;
+    case SignDisplay::ExceptZero: if (!zero && !nan) out = negative ? "-" : "+"; break;
+    case SignDisplay::Negative: if (negative && !zero) out = "-"; break;
+    }
+    std::string suffix;
+    if (state.style == NumberStyle::Currency) {
+        const std::string text = currency_text(state.locale, state.currency, state.currency_as_code);
+        const char* gap = state.currency_as_code ? locale.currency_gap : "";
+        if (locale.currency_before) {
+            out += text + std::string(gap);
+        } else {
+            suffix = std::string(locale.currency_gap) + text;
+        }
+    }
+    out += number + suffix;
+    if (state.style == NumberStyle::Percent) out += std::string(locale.percent_gap) + "%";
+    return out;
+}
+
 std::string format_number(const NumberFormatState& state, const JsValue& argument) {
     const LocaleData& locale = locale_data(state.locale);
-    double value = js_to_number(argument);
+    JsValue prim = argument.is_object_like() ? js_to_primitive(argument, JsPrimitiveHint::Number) : argument;
+    if (prim.type == JsType::BigInt) {
+        const BigIntData& data = *prim.big_int_value();
+        const bool negative = data.negative;
+        const bool zero = data.is_zero();
+        std::string integer = bigint_to_string(data);
+        if (negative) integer.erase(0, 1);
+        if (state.style == NumberStyle::Percent && !zero) integer += "00";
+        while (static_cast<int>(integer.size()) < state.min_integer) integer.insert(integer.begin(), '0');
+        if (state.grouping) integer = group_integer(integer, locale.group);
+        std::string number = integer;
+        if (state.min_fraction > 0) {
+            number += std::string(locale.decimal) + std::string(static_cast<std::size_t>(state.min_fraction), '0');
+        }
+        return apply_number_affixes(state, locale, number, negative, zero, false);
+    }
+
+    double value = js_to_number(prim);
     const bool nan = std::isnan(value);
     const bool negative = !nan && std::signbit(value);
     const bool infinity = std::isinf(value);
@@ -443,30 +528,7 @@ std::string format_number(const NumberFormatState& state, const JsValue& argumen
         number = integer;
         if (!fraction.empty()) number += std::string(locale.decimal) + fraction;
     }
-
-    // NaN has no sign category even if its floating-point sign bit is set.
-    // `always` still supplies a plus; `exceptZero` does not.
-    std::string out;
-    switch (state.sign_display) {
-    case SignDisplay::Auto: if (negative) out = "-"; break;
-    case SignDisplay::Always: out = negative ? "-" : "+"; break;
-    case SignDisplay::Never: break;
-    case SignDisplay::ExceptZero: if (!zero && !nan) out = negative ? "-" : "+"; break;
-    case SignDisplay::Negative: if (negative && !zero) out = "-"; break;
-    }
-    std::string suffix;
-    if (state.style == NumberStyle::Currency) {
-        const std::string text = currency_text(state.locale, state.currency, state.currency_as_code);
-        const char* gap = state.currency_as_code ? locale.currency_gap : "";
-        if (locale.currency_before) {
-            out += text + std::string(gap);
-        } else {
-            suffix = std::string(locale.currency_gap) + text;
-        }
-    }
-    out += number + suffix;
-    if (state.style == NumberStyle::Percent) out += std::string(locale.percent_gap) + "%";
-    return out;
+    return apply_number_affixes(state, locale, number, negative, zero, nan);
 }
 
 // ---------------------------------------------------------------------------
@@ -481,8 +543,21 @@ JsValue make_number_format(const NumberFormatState& state, JsObject* prototype) 
 }
 
 /// Reads the options object into `state`, throwing where the standard throws.
-void apply_options(const JsValue& options, NumberFormatState& state) {
-    if (!options.is_object_like()) return;
+void apply_options(const JsValue& options_in, NumberFormatState& state) {
+    if (options_in.is_undefined()) return;
+    if (options_in.type == JsType::Null) {
+        js_throw_type_error("Cannot convert undefined or null to object");
+    }
+    JsValue options = options_in.is_object_like() ? options_in : js_to_object(options_in);
+    ListWalkRoots roots({&options});
+
+    const JsValue matcher = options.get_property("localeMatcher");
+    if (!matcher.is_undefined()) {
+        const std::string text = js_to_string(matcher);
+        if (text != "lookup" && text != "best fit") {
+            js_throw_range_error("Value " + text + " out of range for Intl.NumberFormat options property localeMatcher");
+        }
+    }
 
     const JsValue style = options.get_property("style");
     if (!style.is_undefined()) {
@@ -1242,8 +1317,27 @@ std::string read_zone_name(const JsValue& options) {
     return {};
 }
 
-void apply_date_options(const JsValue& options, DateFormatState& state) {
+void apply_date_options(const JsValue& options_in, DateFormatState& state) {
+    if (!options_in.is_undefined() && options_in.type == JsType::Null) {
+        js_throw_type_error("Cannot convert undefined or null to object");
+    }
+    const bool has_options = !options_in.is_undefined();
+    JsValue options = has_options ? (options_in.is_object_like() ? options_in : js_to_object(options_in))
+                                  : options_in;
+    ListWalkRoots roots({&options});
     const bool object = options.is_object_like();
+
+    if (object) {
+        const JsValue matcher = options.get_property("localeMatcher");
+        if (!matcher.is_undefined()) {
+            const std::string text = js_to_string(matcher);
+            if (text != "lookup" && text != "best fit") {
+                js_throw_range_error(
+                    "Value " + text + " out of range for Intl.DateTimeFormat options property localeMatcher");
+            }
+        }
+    }
+
     const JsValue zone = object ? options.get_property("timeZone") : JsValue::make_undefined();
     if (!zone.is_undefined()) {
         const std::string text = js_to_string(zone);
@@ -1288,6 +1382,15 @@ void apply_date_options(const JsValue& options, DateFormatState& state) {
     const std::string minute = read_component(options, "minute", {"numeric", "2-digit"});
     const std::string second = read_component(options, "second", {"numeric", "2-digit"});
     const std::string zone_name = read_zone_name(options);
+
+    const JsValue format_matcher = options.get_property("formatMatcher");
+    if (!format_matcher.is_undefined()) {
+        const std::string text = js_to_string(format_matcher);
+        if (text != "basic" && text != "best fit") {
+            js_throw_range_error(
+                "Value " + text + " out of range for Intl.DateTimeFormat options property formatMatcher");
+        }
+    }
 
     const bool any_date = !weekday.empty() || !era.empty() || !year.empty() || !month.empty() || !day.empty();
     const bool any_time = !hour.empty() || !minute.empty() || !second.empty() || !zone_name.empty();
@@ -1374,10 +1477,11 @@ void apply_date_options(const JsValue& options, DateFormatState& state) {
                 js_throw_range_error("Intl.DateTimeFormat has no pattern for the time fields " + key + " in " +
                                      state.locale + ": see docs/tasks/1311-the-rest-of-intl.md");
             }
-            // A 24-hour clock pads its hour (`03:04`), with one exception:
-            // beside a date and with seconds in the pattern ICU answers
-            // `2 January 2026 at 3:04:05`, and `03:04` without the seconds.
-            const bool unpadded = any_date && !second.empty();
+            // A 24-hour clock pads its hour (`03:04`), with one exception in
+            // the non-US locales: when seconds AND a timeZoneName are present
+            // (`2 January 2026 at 3:04:05 UTC`), ICU drops the leading zero;
+            // without a timeZoneName (`02/01/2026, 03:04:05`), it stays `03`.
+            const bool unpadded = !second.empty() && !zone_name.empty() && !state.clock12 && state.locale != "en-US";
             const int hour_run = state.clock12 || unpadded ? run_for(hour, 1, 2, 0, 0, 0) : 2;
             state.time_pattern = widen_pattern(base, 0, 0, 0, 0, 0, hour_run,
                                                run_for(minute, 1, 2, 0, 0, 0),
@@ -1555,27 +1659,6 @@ struct ListFormatState : JsExotic {
 struct ListPart {
     const char* type;
     std::string value;
-};
-
-struct ListWalkRoots {
-    std::vector<const JsValue*> values;
-    std::vector<std::vector<JsValue>*> lists;
-    ListWalkRoots(std::initializer_list<const JsValue*> v,
-                  std::initializer_list<std::vector<JsValue>*> l = {})
-        : values(v), lists(l) {
-        Heap::default_heap().add_root_provider(this, [this](std::vector<JsValue*>& roots) {
-            for (const JsValue* value : values) {
-                if (value) roots.push_back(const_cast<JsValue*>(value));
-            }
-            for (std::vector<JsValue>* list : lists) {
-                if (!list) continue;
-                for (JsValue& item : *list) roots.push_back(&item);
-            }
-        });
-    }
-    ~ListWalkRoots() { Heap::default_heap().remove_root_provider(this); }
-    ListWalkRoots(const ListWalkRoots&) = delete;
-    ListWalkRoots& operator=(const ListWalkRoots&) = delete;
 };
 
 std::string canonicalize_list_locale(const std::string& tag) {
@@ -1834,7 +1917,97 @@ std::string format_list_items(const ListFormatState& state, const std::vector<st
     return out;
 }
 
+/// ECMA-402 §11.1.1 ToDateTimeOptions(options, required, defaults).
+JsValue to_date_time_options(const JsValue& options, DateLocaleMode mode) {
+    if (options.is_undefined()) {
+        JsObject* out = Heap::default_heap().allocate_object();
+        JsValue out_val = JsValue::make_object(out);
+        if (mode == DateLocaleMode::AnyAll || mode == DateLocaleMode::DateOnly) {
+            out_val.define_property("year", JsValue::make_string("numeric"), PropertyMap::Default);
+            out_val.define_property("month", JsValue::make_string("numeric"), PropertyMap::Default);
+            out_val.define_property("day", JsValue::make_string("numeric"), PropertyMap::Default);
+        }
+        if (mode == DateLocaleMode::AnyAll || mode == DateLocaleMode::TimeOnly) {
+            out_val.define_property("hour", JsValue::make_string("numeric"), PropertyMap::Default);
+            out_val.define_property("minute", JsValue::make_string("numeric"), PropertyMap::Default);
+            out_val.define_property("second", JsValue::make_string("numeric"), PropertyMap::Default);
+        }
+        return out_val;
+    }
+    if (options.type == JsType::Null) {
+        js_throw_type_error("Cannot convert undefined or null to object");
+    }
+    JsValue src = options.is_object_like() ? options : js_to_object(options);
+    JsObject* out = Heap::default_heap().allocate_object();
+    out->prototype = src.as_prototype();
+    JsValue out_val = JsValue::make_object(out);
+    ListWalkRoots roots({&src, &out_val});
+
+    bool need_defaults = true;
+    auto probe = [&](const char* name) {
+        const JsValue v = src.get_property(name);
+        out_val.define_property(name, v, PropertyMap::Default);
+        if (!v.is_undefined()) need_defaults = false;
+    };
+    if (mode == DateLocaleMode::AnyAll || mode == DateLocaleMode::DateOnly) {
+        for (const char* prop : {"weekday", "year", "month", "day"}) probe(prop);
+    }
+    if (mode == DateLocaleMode::AnyAll || mode == DateLocaleMode::TimeOnly) {
+        for (const char* prop : {"dayPeriod", "hour", "minute", "second", "fractionalSecondDigits"}) probe(prop);
+    }
+    const JsValue date_style = src.get_property("dateStyle");
+    out_val.define_property("dateStyle", date_style, PropertyMap::Default);
+    const JsValue time_style = src.get_property("timeStyle");
+    out_val.define_property("timeStyle", time_style, PropertyMap::Default);
+    if (!date_style.is_undefined() || !time_style.is_undefined()) need_defaults = false;
+    if (mode == DateLocaleMode::DateOnly && !time_style.is_undefined()) {
+        js_throw_type_error("Invalid option : timeStyle");
+    }
+    if (mode == DateLocaleMode::TimeOnly && !date_style.is_undefined()) {
+        js_throw_type_error("Invalid option : dateStyle");
+    }
+    if (need_defaults) {
+        if (mode == DateLocaleMode::AnyAll || mode == DateLocaleMode::DateOnly) {
+            for (const char* prop : {"year", "month", "day"}) {
+                out_val.define_property(prop, JsValue::make_string("numeric"), PropertyMap::Default);
+            }
+        }
+        if (mode == DateLocaleMode::AnyAll || mode == DateLocaleMode::TimeOnly) {
+            for (const char* prop : {"hour", "minute", "second"}) {
+                out_val.define_property(prop, JsValue::make_string("numeric"), PropertyMap::Default);
+            }
+        }
+    }
+    return out_val;
+}
+
 } // namespace
+
+JsValue intl_to_locale_string_number(const JsValue& value, const JsValue& locales, const JsValue& options) {
+    JsValue val_root = value;
+    JsValue loc_root = locales;
+    JsValue opt_root = options;
+    ListWalkRoots roots({&val_root, &loc_root, &opt_root});
+    NumberFormatState state;
+    const std::vector<std::string> requested = canonical_locales(loc_root);
+    apply_options(opt_root, state);
+    state.locale = resolve_locale(requested);
+    return JsValue::make_string(format_number(state, val_root));
+}
+
+JsValue intl_to_locale_string_date(double time_ms, const JsValue& locales, const JsValue& options,
+                                   DateLocaleMode mode) {
+    JsValue loc_root = locales;
+    JsValue opt_root = options;
+    JsValue resolved_opts = JsValue::make_undefined();
+    ListWalkRoots roots({&loc_root, &opt_root, &resolved_opts});
+    DateFormatState state;
+    const std::vector<std::string> requested = canonical_locales(loc_root);
+    state.locale = resolve_locale(requested);
+    resolved_opts = to_date_time_options(opt_root, mode);
+    apply_date_options(resolved_opts, state);
+    return JsValue::make_string(format_date(state, JsValue::make_number(time_ms), nullptr));
+}
 
 void install_intl_builtins(JsEnvironment& global) {
     JsIntrinsics& intrinsics = JsIntrinsics::get();

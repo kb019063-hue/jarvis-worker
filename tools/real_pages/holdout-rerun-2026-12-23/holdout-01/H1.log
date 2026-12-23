@@ -1,0 +1,8 @@
+stage: open
+READ	Getting Started
+HIT	a[aria-label='Next chapter'] @ 735,342.5 -> i#
+[33m[WARN] Could not find the language 'powershell', did you forget to load/include a language module? [0m
+[33m[WARN] Falling back to no-highlight mode for this block. [object HTMLElement] [0m
+READ	/ch01-01-installation.html
+READ	Installation
+END

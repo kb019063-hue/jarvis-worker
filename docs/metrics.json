@@ -79,11 +79,11 @@
    "note": "the web-platform-tests url resources in tests/url: 904 parsing cases and 284 setter cases; re-measured 3 December 2026 on the tree of Phase 722 (#732): 1,188 of 1,188, unchanged"
   },
   "wpt": {
-   "pass": 10135,
-   "of": 10390,
+   "pass": 11512,
+   "of": 11770,
    "command": "make wpt",
-   "date": "2026-12-22",
-   "note": "dom/nodes, domparsing, encoding, css-flexbox and css-grid subtests; the 255 that fail are listed with a reason in tests/wpt; css-grid track resolution through a linked support sheet remains the largest bucket, and Phase 360 took serializer-redundant-xmlns off the list; Phase 1328 vendored the encoding suite's .any.js script tests (18 files and the 3 resources they include), which the runner now makes a page of, and Phase 1337 fixed four of the five decoder defects that run found: 10,123 before it; Phase 1357 re-vendored textdecoder-mistakes.any.js and textdecoder-fatal-streaming.any.js at f0045110fe (20 November 2026), ten days after the copy this repository pinned, because the standard made a decode that throws reset the decoder on 18 November: the six subtests upstream added pass, the EUC-JP restored byte row is gone because the newer test no longer asks for it, and the ISO-2022-JP mode across a throw reads the other way, 10,128 and 256 listed before it, and one page too slow for the runner's wall clock is what is left"
+   "date": "2026-12-23",
+   "note": "dom/nodes, domparsing, encoding, streams, fetch/api/response, css-flexbox and css-grid subtests; the 258 that fail are listed with a reason in tests/wpt; css-grid track resolution through a linked support sheet remains the largest bucket, and Phase 360 took serializer-redundant-xmlns off the list; Phase 1328 vendored the encoding suite's .any.js script tests (18 files and the 3 resources they include), which the runner now makes a page of, and Phase 1337 fixed four of the five decoder defects that run found: 10,123 before it; Phase 1357 re-vendored textdecoder-mistakes.any.js and textdecoder-fatal-streaming.any.js at f0045110fe (20 November 2026), ten days after the copy this repository pinned, because the standard made a decode that throws reset the decoder on 18 November: the six subtests upstream added pass, the EUC-JP restored byte row is gone because the newer test no longer asks for it, and the ISO-2022-JP mode across a throw reads the other way, 10,128 and 256 listed before it, and one page too slow for the runner's wall clock is what is left; Phase 1389 vendored 68 files of streams/, 10 of encoding/streams and 11 of fetch/api/response with the Streams API: 1,377 of their 1,380 pass"
   }
  }
 }

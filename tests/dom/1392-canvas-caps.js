@@ -1,4 +1,5 @@
 function OUT(s) { console.log(s); }
+document.getElementById("pre").getBoundingClientRect();
 var modes=['normal','small-caps','all-small-caps','petite-caps','all-petite-caps','unicase','titling-caps'];
 var words=['abfAB','cdCD','eE','Ff','xyz','ab\u200bfAB','ab\u05d0AB'];
 function fixed(n) { return (Math.round(n*100)/100).toFixed(2); }

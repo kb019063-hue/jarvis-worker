@@ -9,6 +9,7 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <limits>
 #include <sstream>
@@ -293,6 +294,19 @@ bool parse_paint_server(std::string_view raw, PaintServer& out, const Color& cur
     return false;
 }
 
+// `letter-spacing` and `word-spacing`, in the two parts a computed value has:
+// the pixels it already is, and the multiple of the element's own font size it
+// is. Resolving the second at use, and not where the declaration was read, is
+// what makes a `1em` spacing independent of whether `font-size` was written
+// before it in the same `style` attribute (CSS resolves it against the
+// computed font size of the element).
+struct SvgSpacing {
+    float px{0.0f};
+    float em{0.0f};
+    float resolve(float font_size) const { return px + em * font_size; }
+    bool is_zero() const { return px == 0.0f && em == 0.0f; }
+};
+
 struct SvgStyle {
     Color color{Color::black()};
     PaintServer fill{PaintServer::Kind::Solid, Color::black(), {}, false, Color::black()};
@@ -312,9 +326,36 @@ struct SvgStyle {
     std::string font_family{"sans-serif"};
     std::string font_style{"normal"};
     std::string text_anchor{"start"};
+    SvgSpacing letter_spacing{};
+    SvgSpacing word_spacing{};
     bool display_none{false};
     bool visible{true};
 };
+
+// One spacing declaration. `normal` is zero; a length may be unitless (user
+// units, which are pixels here), `px`, `em` (folded, see `SvgSpacing`) or a
+// percentage of the element's own font size, as CSS Text 3 asks.
+bool parse_svg_spacing(std::string_view raw, SvgSpacing& out) {
+    std::string val = to_lower_ascii(trim_wsp(raw));
+    if (val.empty()) return false;
+    if (val == "normal") { out = SvgSpacing{}; return true; }
+    char* end = nullptr;
+    const double value = std::strtod(val.c_str(), &end);
+    if (end == val.c_str() || !std::isfinite(value)) return false;
+    const std::string unit = to_lower_ascii(trim_wsp(std::string_view(end)));
+    SvgSpacing sp;
+    if (unit.empty() || unit == "px") sp.px = static_cast<float>(value);
+    else if (unit == "em") sp.em = static_cast<float>(value);
+    else if (unit == "%") sp.em = static_cast<float>(value) / 100.0f;
+    else if (unit == "pt") sp.px = static_cast<float>(value * (96.0 / 72.0));
+    else if (unit == "pc") sp.px = static_cast<float>(value * 16.0);
+    else if (unit == "in") sp.px = static_cast<float>(value * 96.0);
+    else if (unit == "cm") sp.px = static_cast<float>(value * (96.0 / 2.54));
+    else if (unit == "mm") sp.px = static_cast<float>(value * (96.0 / 25.4));
+    else return false;
+    out = sp;
+    return true;
+}
 
 void apply_style_property(SvgStyle& style, std::string_view prop_raw, std::string_view val_raw, float ref_size) {
     std::string prop = to_lower_ascii(trim_wsp(prop_raw));
@@ -404,6 +445,12 @@ void apply_style_property(SvgStyle& style, std::string_view prop_raw, std::strin
     } else if (prop == "font-style") {
         if (val_lower == "normal" || val_lower == "italic" || val_lower == "oblique")
             style.font_style = val_lower;
+    } else if (prop == "letter-spacing") {
+        SvgSpacing spacing;
+        if (parse_svg_spacing(val, spacing)) style.letter_spacing = spacing;
+    } else if (prop == "word-spacing") {
+        SvgSpacing spacing;
+        if (parse_svg_spacing(val, spacing)) style.word_spacing = spacing;
     } else if (prop == "text-anchor") {
         if (val_lower == "start" || val_lower == "middle" || val_lower == "end")
             style.text_anchor = val_lower;
@@ -443,7 +490,7 @@ SvgStyle resolve_element_style(
         "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray",
         "stroke-dashoffset", "opacity", "fill-opacity", "stroke-opacity",
         "fill-rule", "font-size", "font-family", "font-weight", "font-style",
-        "text-anchor", "display", "visibility"
+        "letter-spacing", "word-spacing", "text-anchor", "display", "visibility"
     };
     std::string attr_val;
     for (const char* name : kPresAttrs) {
@@ -1790,9 +1837,45 @@ struct TextSegment {
     float width{0.0f};
 };
 
+// The element's own spacing, resolved. CSS Text 3 §3.1 makes both inherited
+// properties of the CSS text layout, and SVG 2 text is that layout.
+float svg_letter_spacing(const SvgStyle& style) { return style.letter_spacing.resolve(style.font_size); }
+float svg_word_spacing(const SvgStyle& style) { return style.word_spacing.resolve(style.font_size); }
+
 void set_svg_canvas_font(CanvasRenderingContext2D& ctx, const SvgStyle& style) {
     ctx.font = style.font_style + " " + std::to_string(style.font_weight) + " " +
                std::to_string(style.font_size) + "px " + style.font_family;
+    // The context shapes and paints, so it is the one that applies the spacing
+    // to the ink. Its rule is the Canvas 2D one — between characters — and
+    // `svg_text_advance` corrects the advance to the CSS one.
+    ctx.letter_spacing_px = svg_letter_spacing(style);
+    ctx.word_spacing_px = svg_word_spacing(style);
+}
+
+// The width a run of text leaves the pen at, as CSS Text 3 counts it: the
+// spacing comes after every typographic character, the last one included. A
+// Canvas 2D context applies it from the second character on, and never to a
+// first-character space, so the difference is exactly the last character's
+// spacing (letter spacing, and word spacing when that character is a space) and
+// a word spacing the context skipped on a leading space. The ink is unaffected:
+// spacing widens the distance after a character, not the character.
+float svg_text_advance(CanvasRenderingContext2D& ctx, const SvgStyle& style, std::string_view text) {
+    float width = ctx.measure_text(std::string(text)).width;
+    if (!std::isfinite(width)) width = 0.0f;
+    if (text.empty()) return width;
+    const std::vector<std::string> units = split_utf8_codepoints(text);
+    if (units.empty()) return width;
+    const float letter = svg_letter_spacing(style);
+    const float word = svg_word_spacing(style);
+    if (letter != 0.0f) width += letter;
+    if (word != 0.0f) {
+        if (units.back() == " ") width += word;
+        // The context applies no word spacing after the first character; CSS
+        // has no such exception. When the text is one space it is the trailing
+        // term above that counts it, once.
+        if (units.size() > 1 && units.front() == " ") width += word;
+    }
+    return width;
 }
 
 void paint_text_segment(CanvasRenderingContext2D& ctx, const SvgDocumentContext& doc_ctx,
@@ -1810,6 +1893,8 @@ void paint_text_segment(CanvasRenderingContext2D& ctx, const SvgDocumentContext&
     if (seg.text.empty()) return;
 
     ctx.save();
+    // Each segment carries its own style: its face, its size and its spacing.
+    set_svg_canvas_font(ctx, style);
     if (seg.has_transform) {
         // A <tspan transform> applies to the run it wraps, exactly as the
         // element's own transform would.
@@ -1887,9 +1972,9 @@ void paint_text(CanvasRenderingContext2D& ctx, const SvgDocumentContext& doc_ctx
             float total = 0.0f;
             for (size_t i = begin; i < end; ++i) {
                 const TextGlyph& glyph = layout.glyphs[i];
-                set_svg_canvas_font(ctx, layout.styles[static_cast<size_t>(glyph.style)]);
-                float width = ctx.measure_text(glyph.utf8).width;
-                if (!std::isfinite(width)) width = 0.0f;
+                const SvgStyle& glyph_style = layout.styles[static_cast<size_t>(glyph.style)];
+                set_svg_canvas_font(ctx, glyph_style);
+                const float width = svg_text_advance(ctx, glyph_style, glyph.utf8);
                 widths.push_back(width);
                 total += width;
             }
@@ -1934,9 +2019,9 @@ void paint_text(CanvasRenderingContext2D& ctx, const SvgDocumentContext& doc_ctx
                 seg.x = open_x;
                 seg.y = open_y;
                 give_transform(seg);
-                set_svg_canvas_font(ctx, layout.styles[static_cast<size_t>(seg.style)]);
-                float width = ctx.measure_text(seg.text).width;
-                if (!std::isfinite(width)) width = 0.0f;
+                const SvgStyle& seg_style = layout.styles[static_cast<size_t>(seg.style)];
+                set_svg_canvas_font(ctx, seg_style);
+                const float width = svg_text_advance(ctx, seg_style, seg.text);
                 seg.width = width;
                 cursor_x = seg.x + width;
                 cursor_y = seg.y;
@@ -1967,9 +2052,9 @@ void paint_text(CanvasRenderingContext2D& ctx, const SvgDocumentContext& doc_ctx
                     seg.rotated = true;
                     seg.rotate = glyph.rotate;
                     give_transform(seg);
-                    set_svg_canvas_font(ctx, layout.styles[static_cast<size_t>(seg.style)]);
-                    float width = ctx.measure_text(seg.text).width;
-                    if (!std::isfinite(width)) width = 0.0f;
+                    const SvgStyle& seg_style = layout.styles[static_cast<size_t>(seg.style)];
+                    set_svg_canvas_font(ctx, seg_style);
+                    const float width = svg_text_advance(ctx, seg_style, seg.text);
                     seg.width = width;
                     cursor_x += width;
                     segments.push_back(std::move(seg));

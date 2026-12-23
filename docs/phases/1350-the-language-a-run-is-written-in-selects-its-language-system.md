@@ -35,7 +35,10 @@ tag. Serbian `б` and Russian `б` were one glyph even in DejaVuSans, whose
   attribute stops inheritance) is threaded through PaintCommand's
   `DrawTextCommand.language`, BitmapRenderer, LayoutBox, FloatTableLayout,
   DomStyleBindings' `GeneratedFont`, and DomTraversalBindings' range
-  measurement.
+  measurement. Main's own additions share these signatures — `oblique_skew`
+  on `shape_text`/`draw_text`, `letter_spacing`/`word_spacing` on
+  `measure_text`/`draw_text` (Phases 1320/1329) — each before the language,
+  which stays last; `MeasureKey` carries spacing and language.
 
 ## How it was verified
 

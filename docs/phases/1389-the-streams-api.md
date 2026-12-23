@@ -32,14 +32,18 @@ Measured 23 December 2026, before = `16932b77f`.
   `encoding/streams/` 78 files are here and all 1,284 subtests pass; of
   `fetch/api/response` 93 of 96, the 3 for want of `formData()`. The same 89 files
   with a collection about every eighth allocation (`--gc-stress=7:8`): the same.
-- The whole of test262: @T262@
+- The whole of test262: 47,967 run, 40,954 → **40,955**, 1 gained and 0 lost.
 - A probe of 39 answers (interfaces, bodies, blobs, codecs, abort, microtask
   order) here and in Node v22.22.3. Three differ. Two are Node's names for the
   codec streams; the third is when a pipe's first write starts, which is a
   microtask after the read here, as WPT's `general-addition.any.js` asks.
 - A page and a server: 300,000 bytes through `body.getReader()`, a three-chunk
   stream posted, a stream that errors rejecting its `fetch()`.
-- @TESTS@
+- `make test`: 1,219 suites. Suite 276, which asserted that the stream classes
+  are absent so that it would fail on this day, asserts them now.
+- js-conformance 1,201 / 1,203, dom 678 / 678, url 1,188 / 1,188;
+  `verify-gc-stress`, `gc-oracle`, `verify-bytecode`, `verify-text-codec`,
+  `diff-trees`: pass, 0 differ.
 - 20,000 chunks through a `TransformStream` in a `for await`: 0.77 s, Node 0.17 s.
   A 20 MB blob through a `Response`: 0.16 s, Node 0.10 s.
 

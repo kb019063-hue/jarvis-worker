@@ -16,7 +16,7 @@ In `src/js/BytecodeCompiler.cpp`, `can_jump_to_loop` rejected script-level `brea
 
 ## How it was verified
 
-Verified against Node v22.22.3, Litebird's AST interpreter, and Litebird's bytecode VM using `make verify-bytecode`, `make suite SUITE=tests/suites/1369-script-try-jump-completion.cpp`, and `make -j2 asan-suite SUITE=tests/suites/1369-script-try-jump-completion.cpp`. Differential testing also surfaced an unrelated pre-existing bug in `JsEval.cpp::exec_switch` (filed separately as `docs/tasks/1369-switch-break-through-finally-loses-completion.md`).
+Verified against Node v22.22.3, Litebird's AST interpreter, and Litebird's bytecode VM using `make verify-bytecode` (`1007/1007 agree`, `10/10 still refused, 0 no longer refused`), `make -j2 suite SUITE=tests/suites/1369-script-try-jump-completion.cpp` (plus updated suites `592`, `623`, `637`, `692` and existing suites `259`, `601`, `908`, `936`, `958`, `1312`), and all 11 non-skipped PR CI jobs on commit `9a37b253d` (run `51258659167`). Full sanitizer jobs run in the landing lot; local `make -j2 asan-suite` was not run in the sandbox. Differential testing also surfaced an unrelated pre-existing bug in `JsEval.cpp::exec_switch` (filed separately as `docs/tasks/1369-switch-break-through-finally-loses-completion.md`).
 
 ## What is still open
 

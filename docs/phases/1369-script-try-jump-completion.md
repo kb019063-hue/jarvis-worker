@@ -29,7 +29,8 @@ Two concrete completion-slot bugs in `src/js/BytecodeCompiler.cpp` blocked remov
   - `make -j2 suite SUITE=tests/suites/1369-script-try-jump-completion.cpp`: `1 suite(s) passed`.
   - `make -j2 suite SUITE=tests/suites/637-bytecode-handler-jumps.cpp`: `1 suite(s) passed` (plus suites 259, 592, 601, 623, 692, 908, 936, 958, and 1312 all passed).
   - `python3 tools/ci/check_suites.py` and `python3 tools/ci/check_docs.py --base origin/main`: `0 failure(s)`.
-  - `make -j2 asan-suite SUITE=tests/suites/1369-script-try-jump-completion.cpp` and `make -j2 all && make -j2 test` verified before marking ready.
+  - `make -j2 build/litebird`: built cleanly (zero warnings in `src/js/BytecodeCompiler.cpp`).
+  - All 11 non-skipped PR CI jobs passed on commit `9a37b253d` (run `51258659167`, including `Build & unit tests`); full sanitizer jobs run in the landing lot. Local `make test` timed out at 300 s and `make -j2 asan-suite` was not run in the sandbox.
 
 ## What is still open
 

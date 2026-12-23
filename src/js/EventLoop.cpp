@@ -192,6 +192,7 @@ void EventLoop::collect_gc_roots(std::vector<JsValue*>& roots) const {
     for (const auto& task : m_task_queue) add(task.roots);
     for (const auto& task : m_microtask_queue) add(task.roots);
     for (const auto& timer : m_timers) add(timer.roots);
+    for (const auto& [identity, value] : m_kept_alive) roots.push_back(const_cast<JsValue*>(&value));
     add(m_in_flight_roots);
 }
 
@@ -224,6 +225,13 @@ void EventLoop::run_callback(QueuedCallback& callback) {
     js_run_guarded(callback.run);
 }
 
+void EventLoop::keep_during_job(const JsValue& value) {
+    const void* identity = value.identity();
+    if (!identity) return;              // a symbol: nothing collects it
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_kept_alive.try_emplace(identity, value);
+}
+
 size_t EventLoop::run_microtasks(bool nested) {
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -233,11 +241,18 @@ size_t EventLoop::run_microtasks(bool nested) {
     DepthScope depth(m_mutex, m_drain_depth);
 
     size_t count = 0;
+    // ClearKeptObjects, the last step of a microtask checkpoint: only once no
+    // script is left on the stack, which a nested drain or a blocking `await`
+    // cannot say. Declared here so that the values go with the lock off.
+    std::unordered_map<const void*, JsValue> released;
     while (true) {
         QueuedCallback job;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
-            if (m_microtask_queue.empty()) break;
+            if (m_microtask_queue.empty()) {
+                if (!nested && m_script_depth.load() == 0 && !m_kept_alive.empty()) released.swap(m_kept_alive);
+                break;
+            }
             job = std::move(m_microtask_queue.front());
             m_microtask_queue.pop_front();
         }
@@ -530,6 +545,7 @@ void EventLoop::clear() {
     m_timers.clear();
     m_task_queue.clear();
     m_microtask_queue.clear();
+    m_kept_alive.clear();
 }
 
 } // namespace litebird

@@ -92,6 +92,7 @@ SRCS = src/common/Color.cpp \
        src/js/BuiltinsNumber.cpp \
        src/js/BuiltinsBigInt.cpp \
        src/js/BuiltinsCollections.cpp \
+       src/js/BuiltinsWeakRef.cpp \
        src/js/BuiltinsJson.cpp \
        src/js/BuiltinsRegExp.cpp \
        src/js/BuiltinsIntl.cpp \

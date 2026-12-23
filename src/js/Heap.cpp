@@ -577,7 +577,9 @@ bool Heap::mark_value_reporting(const JsValue& value) {
     bool was_new = false;
     if (value.object_val) was_new |= !value.object_val->is_marked;
     if (const JsObject* own = value.payload_cell()) was_new |= !own->is_marked;
-    if (!was_new && value.type != JsType::Function) return false;
+    // Any function may have something to mark without having a cell: a bound
+    // function's target and `this`, what a native one captures, a closure.
+    if (!was_new && !value.is_function()) return false;
     mark_value(value);
     return was_new;
 }
@@ -592,10 +594,10 @@ bool Heap::first_visit(const void* storage) {
 /// count is a memory question, the mark is the reach question, and a weak key
 /// is asked the second (Phase 931).
 bool Heap::is_marked_reachable(const JsValue& value) const {
-    if (value.type == JsType::Function) {
-        if (const JsObject* own = value.payload_cell()) {
-            if (own->is_marked) return true;
-        }
+    // Native and bound functions as much as script ones: a weak target is
+    // given its cell when it is stored (ensure_weak_identity, finding 1371).
+    if (const JsObject* own = value.payload_cell()) {
+        if (own->is_marked) return true;
     }
     if (value.object_val) return value.object_val->is_marked;
     // A symbol is not a cell: its identity is the shared extra block that
@@ -707,6 +709,9 @@ GCStats Heap::collect_garbage(const std::vector<JsValue*>& roots) {
     std::vector<HeapObject*> garbage;
     std::vector<void*> dead_scopes;
     std::unordered_map<void*, ScopeInfo> scopes;
+    // The weak entries of this pass. One of them can be the last owner of a
+    // function whose captures run destructors, so they go with the lock off.
+    std::vector<Ephemeron> settled;
     size_t agent_alive = 0;
     size_t weighted_live_bytes = 0;
 
@@ -821,7 +826,7 @@ GCStats Heap::collect_garbage(const std::vector<JsValue*>& roots) {
                 s_weak_entry_dropper.drop(entry.owner, entry.key);
             }
         }
-        m_ephemerons.clear();
+        settled.swap(m_ephemerons);
         m_draining_ephemerons = false;
 
         // 4. Take the garbage off the cell list and note the dead scopes. Both
@@ -870,6 +875,7 @@ GCStats Heap::collect_garbage(const std::vector<JsValue*>& roots) {
     //    thread), and those may call back into the heap, so the lock is not
     //    held here. Every garbage cell stays allocated, and every dead scope
     //    stays alive, until all of them are empty: they refer to each other.
+    settled.clear();
     for (void* scope : dead_scopes) g_environment_tracer.clear(scope);
     for (HeapObject* cell : garbage) cell->release_contents();
     scopes.clear();

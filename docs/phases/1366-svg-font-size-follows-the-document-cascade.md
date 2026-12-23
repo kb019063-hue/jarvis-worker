@@ -27,8 +27,9 @@ stylesheet, but `resolve_element_style` never asked it. Thus
   adopted sheets through the document's stylesheet APIs and cache. Parsed
   document sheets are shared across SVG roots, with live checks for style text,
   CSSOM, adopted sheets and tree changes; hints and SVG selector spelling stay
-  local to each root. Simple presentation lengths avoid a second style parse;
-  an SVG with no element children needs no font cascade.
+  local to each root. Hints are keyed by element, not positional selectors that
+  scan wide sibling lists; simple presentation lengths avoid a second style
+  parse. An SVG with no element children needs no font cascade.
   Standalone SVG has its own root `rem` basis. Invalid font-size values are
   ignored at parse time; an invalid substituted variable inherits instead of
   becoming 16px.

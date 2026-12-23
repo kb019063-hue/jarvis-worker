@@ -14,7 +14,9 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <mutex>
 #include <type_traits>
+#include <unordered_map>
 
 namespace litebird::wasm {
 
@@ -47,11 +49,6 @@ namespace {
 /// What one thread needs to run. A suspended script frame (a generator's) is
 /// a thread of its own and so has one of its own.
 struct ThreadState {
-    int activations{0};
-    std::deque<JsValue> kept;
-    std::vector<std::unique_ptr<JsValue>> adopted;
-    JsObject* last_owner{nullptr};
-
     static constexpr size_t kCells = size_t{1} << 19;
     static constexpr size_t kFrames = 50000;
     struct Frame {
@@ -71,34 +68,58 @@ ThreadState& state() {
     return the_state;
 }
 
+/// What the activations of one agent keep. It is the agent's and not the
+/// thread's: an import can resume a generator, whose thread then takes out of a
+/// table what the caller's stack still holds. One thread of an agent runs at a
+/// time, so only finding it takes a lock.
+struct Kept {
+    int activations{0};
+    std::deque<JsValue> values;
+    std::vector<std::unique_ptr<JsValue>> adopted;
+    JsObject* last_owner{nullptr};
+};
+Kept& kept() {
+    static thread_local Kept* mine = nullptr;
+    static thread_local uint32_t mine_of = 0;
+    const uint32_t agent = Heap::current_agent();
+    if (mine && mine_of == agent) return *mine;
+    static std::mutex lock;
+    static std::unordered_map<uint32_t, std::unique_ptr<Kept>> all;
+    const std::lock_guard<std::mutex> guard(lock);
+    std::unique_ptr<Kept>& entry = all[agent];
+    if (!entry) entry = std::make_unique<Kept>();
+    mine_of = agent;
+    return *(mine = entry.get());
+}
+
 [[noreturn]] void trap(TrapKind kind) { throw Trap{kind}; }
 
 }  // namespace
 
-Activation::Activation() { ++state().activations; }
+Activation::Activation() { ++kept().activations; }
 Activation::~Activation() {
-    ThreadState& here = state();
+    Kept& here = kept();
     if (--here.activations > 0) return;
     here.last_owner = nullptr;
     // Letting go of the last handle on a value can run code of its own.
-    std::deque<JsValue> kept;
+    std::deque<JsValue> values;
     std::vector<std::unique_ptr<JsValue>> adopted;
-    kept.swap(here.kept);
+    values.swap(here.values);
     adopted.swap(here.adopted);
 }
-bool Activation::running() { return state().activations > 0; }
+bool Activation::running() { return kept().activations > 0; }
 Cell Activation::keep(const JsValue& value) {
-    std::deque<JsValue>& kept = state().kept;
-    kept.push_back(value);
-    return static_cast<Cell>(reinterpret_cast<uintptr_t>(&kept.back()));
+    std::deque<JsValue>& values = kept().values;
+    values.push_back(value);
+    return static_cast<Cell>(reinterpret_cast<uintptr_t>(&values.back()));
 }
 void Activation::keep_owner(JsObject* owner) {
-    ThreadState& here = state();
+    Kept& here = kept();
     if (!owner || owner == here.last_owner) return;
     here.last_owner = owner;
-    here.kept.push_back(JsValue::make_object(owner));
+    here.values.push_back(JsValue::make_object(owner));
 }
-void Activation::adopt(std::unique_ptr<JsValue> value) { state().adopted.push_back(std::move(value)); }
+void Activation::adopt(std::unique_ptr<JsValue> value) { kept().adopted.push_back(std::move(value)); }
 
 namespace {
 JsValue* as_value(Cell cell) { return reinterpret_cast<JsValue*>(static_cast<uintptr_t>(cell)); }

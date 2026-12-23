@@ -283,7 +283,7 @@ struct MemoryRefused {
 };
 const char* trap_message(TrapKind kind);
 
-/// While one of these stands, WebAssembly is running on this thread. A
+/// While one of these stands, WebAssembly is running in this agent. A
 /// reference on the interpreter's stack is a plain pointer the collector does
 /// not see, and what it points at can lose its last holder meanwhile
 /// (`table.set` over the slot it was read from, then an import that

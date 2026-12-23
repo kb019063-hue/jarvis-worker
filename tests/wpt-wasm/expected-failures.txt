@@ -1,7 +1,6 @@
 # The subtests of tests/wpt-wasm that fail today, and why. Three fields separated
 # by tabs, read as tests/wpt/expected-failures.txt is; README.md, next to this
 # file, says what each reason means. A listed subtest that passes fails the run.
-wasm/jsapi/memory/constructor.any.js	Proxy descriptor	no-proxy
 wasm/jsapi/memory/grow.any.js	Growing shared memory does not detach old buffer	no-shared-memory
 wasm/jsapi/memory/to-fixed-length-buffer-shared.any.js	toFixedLengthBuffer caching behavior	no-shared-memory
 wasm/jsapi/memory/to-fixed-length-buffer.any.js	API surface	no-resizable-memory
@@ -14,8 +13,6 @@ wasm/jsapi/memory/to-resizable-buffer.any.js	toResizableBuffer caching behavior	
 wasm/jsapi/memory/to-resizable-buffer.any.js	toResizableBuffer max size	no-resizable-memory
 wasm/jsapi/memory/to-resizable-buffer.any.js	Resizing a Memory's resizable buffer	no-resizable-memory
 wasm/jsapi/memory/to-resizable-buffer.any.js	Resizable buffers from Memory cannot be detached by JS	no-resizable-memory
-wasm/jsapi/proto-from-ctor-realm.html	(harness)	no-proxy
-wasm/jsapi/table/constructor.any.js	Proxy descriptor	no-proxy
 wasm/webapi/body.any.js	compileStreaming after consumption	no-response-body-state
 wasm/webapi/body.any.js	compileStreaming before consumption	no-response-body-state
 wasm/webapi/body.any.js	instantiateStreaming after consumption	no-response-body-state

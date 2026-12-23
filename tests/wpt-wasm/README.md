@@ -27,7 +27,6 @@ change the same lines. What the instructions themselves do is
 | `no-streams` | 4 | there is no `ReadableStream` in the engine |
 | `no-response-blob` | 4 | `Response` has no `blob()` |
 | `no-response-body-state` | 4 | the body of a `Response` can be read any number of times; the second reading should be refused |
-| `no-proxy` | 3 | the test builds a `Proxy`; when the engine has one, take these lines out |
 
 ## What was left out
 

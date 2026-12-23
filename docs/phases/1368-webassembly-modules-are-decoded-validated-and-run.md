@@ -49,7 +49,7 @@ that uses anything else is a `CompileError`, never something half done.
 ```text
 $ make wasm-conformance
 WebAssembly specification: 27284/27292 commands pass in 87 scripts; 0 fail and are not listed
-Web Platform Tests: 1095/1128 subtests pass in 46 files; 33 fail as listed, 0 fail and are not listed
+Web Platform Tests: 1206/1236 subtests pass in 46 files; 30 fail as listed, 0 fail and are not listed
 ```
 
 - **The specification's own scripts** (`tests/wasm-spec`), every module, call and
@@ -98,9 +98,10 @@ a benchmark; Node's times moved by a factor of two and three between runs.
 
 [The task](../tasks/1368-webassembly-runs-since-phase-1368.md): SIMD, threads, the
 proposals of 3.0, resizable memories, a `Response` whose body is read once,
-compiling while loading, a JIT. Three listed subtests want a `Proxy`: whichever
-of this and that lands second takes them out of
-`tests/wpt-wasm/expected-failures.txt`.
+compiling while loading, a JIT.
+
+Before `Proxy` (Phase 1323) was on `main` the web-platform-tests were 1095 of 1128:
+three listed subtests wanted one, and one of them was a file that then ran whole.
 
 A loop that never ends hangs the page, as `for (;;) {}` in a script does.
 

@@ -6,7 +6,7 @@
 a module is decoded, validated and turned into an internal code in one pass, and
 an interpreter runs it; the JavaScript interface and the streaming functions are
 there. `make wasm-conformance` passes 27,284 of 27,292 commands of the
-specification's own scripts and 1,095 of 1,128 subtests of web-platform-tests.
+specification's own scripts and 1,206 of 1,236 subtests of web-platform-tests.
 
 **Still open**, each a piece of work that can land alone:
 

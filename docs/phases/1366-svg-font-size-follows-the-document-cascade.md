@@ -37,8 +37,14 @@ stylesheet, but `resolve_element_style` never asked it. Thus
 
     make -j2 suite SUITE=tests/suites/1366-svg-font-size-follows-the-document-cascade.cpp
         1 suite passed, each alone: svg_font_size_follows_the_document_cascade
+    make -j2 asan-suite SUITE=tests/suites/1366-svg-font-size-follows-the-document-cascade.cpp
+        1 suite passed, each alone: svg_font_size_follows_the_document_cascade
+    make -j2 test
+        1203 engine test suites passed; 114 cross-origin checks, 0 failures
     python3 tools/ci/check_suites.py
         813 suite(s) are files of their own; 0 failures
+    python3 tools/ci/check_docs.py --base origin/main
+        0 failures
 
 Chromium 158.0.0, through `tools/watch/chrome.sh`, confirmed that a normal
 inline 29px beats a normal stylesheet 24px; an author `!important` 37px beats

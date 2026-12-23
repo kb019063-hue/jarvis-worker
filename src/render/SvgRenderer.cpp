@@ -1027,7 +1027,9 @@ private:
     std::shared_ptr<ComputedStyle> resolve_element(const std::shared_ptr<Element>& el,
                                                    const ComputedStyle* parent) const {
         SvgInlineFontGuard guard(el);
+        const float old_zoom = el->effective_zoom();
         auto style = std::make_shared<ComputedStyle>(m_resolver.resolve_style(el, parent));
+        el->set_effective_zoom(old_zoom);
         auto probe = style->custom_properties.find(kSvgFontProbe);
         std::optional<std::string> value;
         if (probe != style->custom_properties.end() && probe->second.size() > 2 &&

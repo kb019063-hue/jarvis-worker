@@ -21,6 +21,10 @@ or zero values. Run it with:
 
     make -j2 suite SUITE=tests/suites/1366-svg-font-size-follows-the-document-cascade.cpp
         1 suite passed, each alone: svg_font_size_follows_the_document_cascade
+    make -j2 asan-suite SUITE=tests/suites/1366-svg-font-size-follows-the-document-cascade.cpp
+        1 suite passed, each alone: svg_font_size_follows_the_document_cascade
+    make -j2 test
+        1203 engine test suites passed; 114 cross-origin checks, 0 failures
 
 The stylesheet `letter-spacing` in the original oracle is still open, as are
 other SVG presentation properties and SVG text geometry APIs. The font-size

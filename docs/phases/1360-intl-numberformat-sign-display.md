@@ -26,6 +26,12 @@ patterns as finite values; a percent sign or currency is not lost.
 - `python3 tools/conformance/run_test262.py --jobs 2 --binary before=/tmp/watch/pm/litebird --binary now=build/litebird intl402/NumberFormat`:
   73 → 86 / 251 pass, 13 gained and 0 lost on pinned test262 `2e58f87d8350`.
 
+- `make -j2 -l1 test`: 1,196 suites and 114 cross-origin checks pass.
+  Tree construction: 1,973/1,973; JS: 1,201/1,203; DOM: 678/678;
+  URL: 1,188/1,188; XML: 1,718/1,718. `make -j2 -l1 wpt`:
+  10,128/10,384, 256 listed failures, 0 unlisted; `diff-trees` gives
+  6,000 equal trees against corrected parse5.
+
 ## Still open
 
 This is limited to the existing four locale patterns and existing decimal,

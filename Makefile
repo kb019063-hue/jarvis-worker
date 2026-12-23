@@ -97,6 +97,7 @@ SRCS = src/common/Color.cpp \
        src/js/BuiltinsIntl.cpp \
        src/js/RegExpUnicodeTables.cpp \
        src/js/BuiltinsDate.cpp \
+       src/js/BuiltinsWeakRef.cpp \
        src/js/Json.cpp \
        src/js/Promise.cpp \
        src/js/Storage.cpp \

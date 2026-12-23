@@ -116,7 +116,8 @@ TEST(webassembly_runs_in_a_page) {
     assert(Heap::default_heap().stats().alive_cells <= settled + 64);
 
     // A module cut short or with a byte changed is refused or is another
-    // module. It is never run: some of these loop for ever.
+    // module (41 and 52 are the ends of the first two sections, which are a
+    // module by themselves). It is never run: some of these loop for ever.
     says("var refused = 0, odd = '';"
          "for (var i = 0; i < bytes.length; i++) {"
          "  if (i > 8 && WebAssembly.validate(bytes.slice(0, i))) odd += i + ' ';"
@@ -128,7 +129,7 @@ TEST(webassembly_runs_in_a_page) {
          "    if (made !== (valid ? 'answered undefined' : 'CompileError')) odd += i + '=' + value + ':' + made + ' ';"
          "  });"
          "}"
-         "odd + (refused > bytes.length ? 'most refused' : 'only ' + refused)", "most refused");
+         "odd + (refused > bytes.length ? 'most refused' : 'only ' + refused)", "41 52 most refused");
 
     // The streaming functions: the content type, the status, the bytes.
     js.eval("var answers = {}, asked = 0, answered = 0;"
@@ -146,9 +147,9 @@ TEST(webassembly_runs_in_a_page) {
             "ask('missing', bytes, { status: 404, headers: type('application/wasm') });"
             "ask('damaged', bytes.slice(0, 30), { headers: type('application/wasm') });");
     settle(js, "answered === asked");
-    says("Object.keys(answers).map(function (k) { return k + ' ' + answers[k]; }).join(', ')",
-         "right Module, buffer Module, blob Module, parameter TypeError, other TypeError, none TypeError, "
-         "missing TypeError, damaged CompileError");
+    says("Object.keys(answers).sort().map(function (k) { return k + ' ' + answers[k]; }).join(', ')",
+         "blob Module, buffer Module, damaged CompileError, missing TypeError, none TypeError, "
+         "other TypeError, parameter TypeError, right Module");
 
     // In a worker, over bytes the page posted.
     js.eval("var reply = null; var worker = new Worker('data:text/javascript,' + encodeURIComponent("

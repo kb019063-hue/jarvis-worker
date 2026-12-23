@@ -2003,14 +2003,33 @@ void setup_svg_text_positioning_element(Iface& I) {
     }
 }
 
+// `textLength` (SVG 2 §10.3.4) is an SVGAnimatedLength on `text` and
+// `tspan`: the declared total advance of the element's glyphs, the value
+// `layout_text_chunks` adjusts them to.
+void setup_svg_text_length_attribute(Iface& I) {
+    I.node_getter(&is_svg_node, "textLength", [](Realm& realm, Node& node) {
+        auto& element = static_cast<Element&>(node);
+        const std::string tag = element.tag_name();
+        if (tag != "text" && tag != "tspan") return JsValue();
+        return cached(wrap(realm, node), "svgLen:textLength", [&]() {
+            auto state = std::make_shared<SvgAnimatedLengthState>();
+            state->element = shared(element);
+            state->attribute_name = "textLength";
+            return realm.make("SVGAnimatedLength", state);
+        });
+    });
+}
+
 void setup_svg_text_element(Iface& I) {
     setup_svg_length_attributes(I);
     setup_svg_text_positioning_element(I);
+    setup_svg_text_length_attribute(I);
 }
 
 void setup_svg_tspan_element(Iface& I) {
     setup_svg_length_attributes(I);
     setup_svg_text_positioning_element(I);
+    setup_svg_text_length_attribute(I);
 }
 
 void setup_svg_text_path_element(Iface& I) {

@@ -34,7 +34,7 @@ Measured 23 December 2026, before = `2fcd5e95f`.
 - The whole of test262 (`built-ins language annexB`, 47,967 run): 40,870 → **40,952**,
   82 gained and 0 lost. `built-ins/WeakRef`, `FinalizationRegistry`, `WeakMap` and
   `WeakSet`: 226 → **302 / 302**.
-- Two probes run in Node v22.22.3 and here: 48 answers about the interfaces, of
+- Two probes run in Node v22.22.3 and here: 47 answers about the interfaces, of
   which only the receiver words below, `Proxy` and the name in "is not a
   constructor" differ; 19 about lifetimes (20,000 targets among them), all equal.
 - `make test`: 1,203 suites. Suite 1371 also covers a worker.

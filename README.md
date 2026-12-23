@@ -736,7 +736,8 @@ twice.
   Unicode 17.0 `\p`/`\P` property escapes & Properties of Strings, `v`-mode
   set operations `--`/`&&`/`\q{...}`, `match.indices`, ES2025 `(?ims-ims:...)`
   modifiers, duplicate named groups, `RegExp.escape()`, and `Symbol.*`
-  dispatch), `Map`, `Set`, `WeakMap`, `WeakSet`, `Reflect`, the `Error` family,
+  dispatch), `Map`, `Set`, `WeakMap`, `WeakSet`, `WeakRef`,
+  `FinalizationRegistry`, `Reflect`, the `Error` family,
   `structuredClone`, `globalThis`, `eval` and `Function`. Methods live on
   shared prototypes; each interpreter has its own set (a realm). The
   `Array.prototype` methods that move or copy places inside an array —

@@ -1,0 +1,34 @@
+# Phase 1360: Intl.NumberFormat sign display
+
+ROADMAP.md Wave 2 row 10; [finding 1360](../findings/1360-numberformat-ignored-sign-display.md).
+
+## What was wrong and what changed
+
+`Intl.NumberFormat` ignored `signDisplay`, so a requested plus was absent,
+`never` still printed a minus, invalid values did not throw, and
+`resolvedOptions()` omitted the option. It now reads and validates `auto`,
+`always`, `never`, `exceptZero`, and `negative`, exposes the selected value,
+and selects the sign after the number has been rounded. The last two modes
+therefore suppress a minus on negative zero, including a negative number
+rounded to zero. NaN and infinities go through the same sign and style
+patterns as finite values; a percent sign or currency is not lost.
+
+## Verification
+
+- `TRY_LOT=build/litebird tools/watch/try.sh tests/dom/1360-intl-number-sign`:
+  Chromium 158, 975 readings, 459 mended, LOST 0. Four locales, three styles,
+  five modes, rounded zero, both infinities, NaN, invalid values and getters;
+  Node's independently recorded outputs agree with the browser.
+- `make -j2 -l1 suite SUITE=tests/suites/1360-intl-numberformat-sign-display.cpp`:
+  one suite passed, covering all five modes, negative and rounded zero,
+  non-finite values, percent and currency affixes, validation and getters.
+
+- `python3 tools/conformance/run_test262.py --jobs 2 --binary before=/tmp/watch/pm/litebird --binary now=build/litebird intl402/NumberFormat`:
+  73 → 86 / 251 pass, 13 gained and 0 lost on pinned test262 `2e58f87d8350`.
+
+## Still open
+
+This is limited to the existing four locale patterns and existing decimal,
+percent and currency styles. Notation, significant digits, unit and accounting
+formats, newer rounding options, `formatToParts`, and wider locale support
+remain in [the Intl task](../tasks/1311-the-rest-of-intl.md).

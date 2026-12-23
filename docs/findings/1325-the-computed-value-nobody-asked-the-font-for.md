@@ -82,6 +82,9 @@ half hid the other.
 - It does not say the canvas path was wrong. `ctx.fontStretch` was and remains
   correct; this phase added the CSS half beside it and left the canvas half
   alone, including its own keyword-only parser.
-- It does not claim `Range.getClientRects()` is fixed. The range metrics
-  `DomTraversalBindings` computes still measure at the normal width; that is
-  task 1325, filed by this phase and left open on purpose.
+- The first draft of this finding called six `Selection.modify` caret/line
+  measurements Range metrics. They are not: Phase 1346 passes each fragment's
+  font-width class through those measurements. `Range.getClientRects()` still
+  returns `[]`, and `getBoundingClientRect()` returns an empty rect; they are
+  stubs with no metrics to fix. That separate implementation task is
+  [1346](../tasks/1346-range-rectangles-return-empty-geometry.md).

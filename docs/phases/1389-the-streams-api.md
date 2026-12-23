@@ -44,6 +44,10 @@ Measured 23 December 2026, before = `16932b77f`.
 - js-conformance 1,201 / 1,203, dom 678 / 678, url 1,188 / 1,188;
   `verify-gc-stress`, `gc-oracle`, `verify-bytecode`, `verify-text-codec`,
   `diff-trees`: pass, 0 differ.
+- `BuiltinsStreams`, `TextCodec`, `Fetch` and `Promise` built with
+  `-fsanitize=address,undefined` in an otherwise ordinary binary, with
+  `--gc-stress=5:20`: the 89 WPT files and the probe, no report. The whole
+  sanitizer build was not run here.
 - 20,000 chunks through a `TransformStream` in a `for await`: 0.77 s, Node 0.17 s.
   A 20 MB blob through a `Response`: 0.16 s, Node 0.10 s.
 

@@ -98,6 +98,21 @@ shadow.innerHTML = '<div id="inside" style="width:10px;height:10px"></div>';
 shadow.querySelector('#inside').scrollIntoView();
 OUT('shadow => '+sp.port.scrollLeft+'/'+sp.port.scrollTop);
 sp.host.remove();
+// The viewport is the outermost port. Ask edge relations instead of assuming
+// a particular viewport size in either engine's command-line shell.
+for (var vi = 0; vi < 3; vi++) {
+ document.body.style.cssText = 'margin:0;width:2600px;height:2600px;position:relative';
+ var vt = document.createElement('div');
+ vt.style.cssText = 'position:absolute;left:1100px;top:1200px;width:30px;height:20px';
+ document.body.appendChild(vt);
+ document.documentElement.scrollTop = 0; document.documentElement.scrollLeft = 0;
+ vt.scrollIntoView({block:['start','end','center'][vi],inline:'start'});
+ var vr = vt.getBoundingClientRect();
+ var vy = vi === 0 ? vr.top === 0 : vi === 1 ? vr.bottom === innerHeight : (vr.top+vr.bottom) / 2 === innerHeight / 2;
+ OUT('viewport:'+vi+' => '+[vr.left === 0,vy,window.scrollY > 0].join('/'));
+ document.documentElement.scrollTop = 0; document.documentElement.scrollLeft = 0;
+ vt.remove(); document.body.style.cssText = 'margin:0';
+}
 
 globalThis.makeCase = makeCase; return results.join('\n');
 })())JS").to_string();
@@ -649,6 +664,9 @@ globalThis.makeCase = makeCase; return results.join('\n');
         "\nlifecycle:2 => 0"
         "\nlifecycle:3 => 0"
         "\nshadow => 70/150"
+        "\nviewport:0 => true/true/true"
+        "\nviewport:1 => true/true/true"
+        "\nviewport:2 => true/true/true"
         ;
     assert(got == expected);
 
@@ -665,6 +683,16 @@ globalThis.makeCase = makeCase; return results.join('\n');
     )JS").to_string() == "function");
     EventLoop::default_loop().run_microtasks();
     assert(page.js.eval("conversions.join('/')").to_string() == "TypeError/true/false");
+
+    // A repeated alignment that changes nothing must not queue another event.
+    page.js.eval(R"JS(
+        var eventCase = makeCase({}), scrollEvents = 0;
+        eventCase.port.addEventListener('scroll',function(){scrollEvents++;});
+        eventCase.target.scrollIntoView(); eventCase.target.scrollIntoView();
+    )JS");
+    EventLoop::default_loop().run_until_idle(std::chrono::milliseconds(100));
+    assert(page.js.eval("scrollEvents").to_number() == 1);
+    page.js.eval("eventCase.host.remove()");
 
     // Smooth movement is asynchronous here, but currently one queued jump,
     // not an interpolated animation. The promise must not settle before it.

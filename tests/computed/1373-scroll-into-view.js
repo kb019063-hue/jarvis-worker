@@ -90,3 +90,18 @@ shadow.innerHTML = '<div id="inside" style="width:10px;height:10px"></div>';
 shadow.querySelector('#inside').scrollIntoView();
 OUT('shadow => '+sp.port.scrollLeft+'/'+sp.port.scrollTop);
 sp.host.remove();
+// The viewport is the outermost port. Ask edge relations instead of assuming
+// a particular viewport size in either engine's command-line shell.
+for (var vi = 0; vi < 3; vi++) {
+ document.body.style.cssText = 'margin:0;width:2600px;height:2600px;position:relative';
+ var vt = document.createElement('div');
+ vt.style.cssText = 'position:absolute;left:1100px;top:1200px;width:30px;height:20px';
+ document.body.appendChild(vt);
+ document.documentElement.scrollTop = 0; document.documentElement.scrollLeft = 0;
+ vt.scrollIntoView({block:['start','end','center'][vi],inline:'start'});
+ var vr = vt.getBoundingClientRect();
+ var vy = vi === 0 ? vr.top === 0 : vi === 1 ? vr.bottom === innerHeight : (vr.top+vr.bottom) / 2 === innerHeight / 2;
+ OUT('viewport:'+vi+' => '+[vr.left === 0,vy,window.scrollY > 0].join('/'));
+ document.documentElement.scrollTop = 0; document.documentElement.scrollLeft = 0;
+ vt.remove(); document.body.style.cssText = 'margin:0';
+}

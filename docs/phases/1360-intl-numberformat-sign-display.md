@@ -36,6 +36,12 @@ patterns as finite values; a percent sign or currency is not lost.
   6,000 equal trees against corrected parse5. `diff-xml`: 0 differences on
   4,000 documents, and 3,000/3,000 round trips (requires `lxml`).
 
+- `make -j2 -l1 asan-suite SUITE=tests/suites/1360-intl-numberformat-sign-display.cpp`
+  and `make -j1 fuzz` pass, including 2,400 media cases. `check_suites.py`,
+  `check_docs.py --base origin/main` and `check_numbers.py` pass. Main later
+  moved from `51daeef48` to `2fcd5e95f` only in README counts; the tested
+  engine and suite sources did not change.
+
 ## Still open
 
 This is limited to the existing four locale patterns and existing decimal,

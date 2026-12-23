@@ -592,6 +592,18 @@ shaping-oracle: $(BUILD_DIR)/shaping-probe
 shaping-oracle-self-test:
 	python3 tools/shaping/compare.py --self-test
 
+## CSS `font-variant-caps` against HarfBuzz, on one fixture whose substituted
+## glyphs have advances of their own: each value's features are asked of the
+## same bytes by both implementations and the glyph arrays must agree exactly.
+## Needs tools/shaping/requirements.txt in a venv, like `shaping-oracle`.
+.PHONY: verify-caps-features verify-caps-features-self-test
+verify-caps-features: $(BUILD_DIR)/shaping-probe
+	$(SHAPING_PYTHON) tools/shaping/verify_caps_features.py --probe $(BUILD_DIR)/shaping-probe \
+		--output $(BUILD_DIR)/caps-report.json
+
+verify-caps-features-self-test:
+	python3 tools/shaping/verify_caps_features.py --self-test
+
 ## GC oracle: the collector's answer through the CLI, the way a page meets it.
 ## Cycles must be reclaimed, repeating churn must not grow the live set, what
 ## a global names must stay intact, and collected_cells must end above zero.

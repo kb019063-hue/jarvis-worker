@@ -26,7 +26,7 @@
 //
 // The limits, said plainly:
 //   - no notation (scientific, engineering, compact), no significant-digit
-//     options, no `signDisplay`, no `formatToParts`, no `formatRange`, no
+//     options, no `formatToParts`, no `formatRange`, no
 //     `unit`/`currencySign`;
 //   - locale matching is a lookup: an exact tag this engine knows, else the
 //     language's default (`en` -> `en-US`), else `en-US`. `localeMatcher` and
@@ -269,10 +269,23 @@ std::string resolve_locale(const std::vector<std::string>& requested) {
 // ---------------------------------------------------------------------------
 
 enum class NumberStyle { Decimal, Percent, Currency };
+enum class SignDisplay { Auto, Always, Never, ExceptZero, Negative };
+
+const char* sign_display_name(SignDisplay sign) {
+    switch (sign) {
+    case SignDisplay::Auto: return "auto";
+    case SignDisplay::Always: return "always";
+    case SignDisplay::Never: return "never";
+    case SignDisplay::ExceptZero: return "exceptZero";
+    case SignDisplay::Negative: return "negative";
+    }
+    return "auto";
+}
 
 struct NumberFormatState : JsExotic {
     std::string locale{"en-US"};
     NumberStyle style{NumberStyle::Decimal};
+    SignDisplay sign_display{SignDisplay::Auto};
     std::string currency;
     bool currency_as_code{false};
     bool grouping{true};
@@ -404,27 +417,43 @@ std::string group_integer(const std::string& integer, const char* separator) {
 std::string format_number(const NumberFormatState& state, const JsValue& argument) {
     const LocaleData& locale = locale_data(state.locale);
     double value = js_to_number(argument);
-    const bool negative = std::signbit(value);
-    if (std::isnan(value)) return "NaN";
-    if (std::isinf(value)) return negative ? "-\xE2\x88\x9E" : "\xE2\x88\x9E";
-    value = std::fabs(value);
-    if (state.style == NumberStyle::Percent) value *= 100.0;
+    const bool nan = std::isnan(value);
+    const bool negative = !nan && std::signbit(value);
+    const bool infinity = std::isinf(value);
+    std::string number;
+    bool zero = false;
+    if (nan) {
+        number = "NaN";
+    } else if (infinity) {
+        number = "\xE2\x88\x9E";
+    } else {
+        value = std::fabs(value);
+        if (state.style == NumberStyle::Percent) value *= 100.0;
 
-    // Every `double` at or above 2^53 is an integer: its text has no fraction
-    // for the rounding to look at.
-    const std::string digits = round_fraction(shortest_decimal(value), state.max_fraction,
-                                              state.min_fraction);
+        // Sign selection is based on the rounded magnitude, not the original
+        // input: -0.49 formatted with zero fraction digits is negative zero.
+        const std::string digits = round_fraction(shortest_decimal(value), state.max_fraction,
+                                                  state.min_fraction);
+        zero = digits.find_first_not_of("0.") == std::string::npos;
+        const std::size_t point = digits.find('.');
+        std::string integer = point == std::string::npos ? digits : digits.substr(0, point);
+        const std::string fraction = point == std::string::npos ? std::string() : digits.substr(point + 1);
+        while (static_cast<int>(integer.size()) < state.min_integer) integer.insert(integer.begin(), '0');
+        if (state.grouping) integer = group_integer(integer, locale.group);
+        number = integer;
+        if (!fraction.empty()) number += std::string(locale.decimal) + fraction;
+    }
 
-    const std::size_t point = digits.find('.');
-    std::string integer = point == std::string::npos ? digits : digits.substr(0, point);
-    const std::string fraction = point == std::string::npos ? std::string() : digits.substr(point + 1);
-    while (static_cast<int>(integer.size()) < state.min_integer) integer.insert(integer.begin(), '0');
-    if (state.grouping) integer = group_integer(integer, locale.group);
-
-    std::string number = integer;
-    if (!fraction.empty()) number += std::string(locale.decimal) + fraction;
-
-    std::string out = negative ? "-" : "";
+    // NaN has no sign category even if its floating-point sign bit is set.
+    // `always` still supplies a plus; `exceptZero` does not.
+    std::string out;
+    switch (state.sign_display) {
+    case SignDisplay::Auto: if (negative) out = "-"; break;
+    case SignDisplay::Always: out = negative ? "-" : "+"; break;
+    case SignDisplay::Never: break;
+    case SignDisplay::ExceptZero: if (!zero && !nan) out = negative ? "-" : "+"; break;
+    case SignDisplay::Negative: if (negative && !zero) out = "-"; break;
+    }
     std::string suffix;
     if (state.style == NumberStyle::Currency) {
         const std::string text = currency_text(state.locale, state.currency, state.currency_as_code);
@@ -509,6 +538,17 @@ void apply_options(const JsValue& options, NumberFormatState& state) {
     if (state.min_fraction > state.max_fraction) {
         js_throw_range_error(
             "Value minimumFractionDigits is greater than maximumFractionDigits");
+    }
+
+    const JsValue sign = options.get_property("signDisplay");
+    if (!sign.is_undefined()) {
+        const std::string text = js_to_string(sign);
+        if (text == "auto") state.sign_display = SignDisplay::Auto;
+        else if (text == "always") state.sign_display = SignDisplay::Always;
+        else if (text == "never") state.sign_display = SignDisplay::Never;
+        else if (text == "exceptZero") state.sign_display = SignDisplay::ExceptZero;
+        else if (text == "negative") state.sign_display = SignDisplay::Negative;
+        else js_throw_range_error("Value " + text + " out of range for Intl.NumberFormat options property signDisplay");
     }
 }
 
@@ -1000,6 +1040,8 @@ void install_intl_builtins(JsEnvironment& global) {
         // when it is off, which is what Node v22.22.3 answers.
         out.define_property("useGrouping",
                             state->grouping ? JsValue::make_string("auto") : JsValue::make_boolean(false),
+                            PropertyMap::Default);
+        out.define_property("signDisplay", JsValue::make_string(sign_display_name(state->sign_display)),
                             PropertyMap::Default);
         return out;
     });

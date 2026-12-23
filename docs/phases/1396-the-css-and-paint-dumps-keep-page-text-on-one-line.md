@@ -59,6 +59,15 @@ than claimed here. Text-node fields keep their newlines deliberately
   **10135/10390**, 255 listed, **0 unlisted**. `make -j2 diff-trees`: 6,000
   random pages and fragments, 0 differ. `make -j2 diff-xml`: round trip
   **3000/3000**. `make -j2 security-https`: **71/71** cases, 0 failures.
+- Sanitizers: suite `1370-terminal-comment-line-safety` — the library
+  consumer of `terminal_safe_line` — alone under ASan+UBSan by
+  `make -j1 asan-suite SUITE=tests/suites/1370-terminal-comment-line-safety.cpp`
+  (run serially here: two sanitizer compiles side by side OOM-kill this
+  sandbox, as earlier phases found; `make asan` itself refuses here), and
+  the extended verifier run against the resulting ASan binary passes
+  **16/16**, so the changed `main.cpp` lines run under sanitizers too.
+- `make -j1 fuzz`: every part clean (parser, media 2,400 cases, colour,
+  brotli, network 57 curated + 150 mutations, 0 findings).
 
 ## Still open
 

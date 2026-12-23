@@ -1053,6 +1053,11 @@ JsValue js_construct(const JsValue& ctor, const std::vector<JsValue>& args, cons
     if (!js_is_constructor(ctor)) {
         js_throw_type_error((!fd || fd->name.empty() ? std::string("function") : fd->name) + " is not a constructor");
     }
+    // A proxy answers for its own construction: the construct trap (or the
+    // target's, when there is none) is the whole of [[Construct]], and none of
+    // the instance bookkeeping below may run ahead of it — a prototype read
+    // through the proxy would be a get trap the language never asks here.
+    if (js_value_is_proxy(ctor)) return js_proxy_construct(ctor, args, new_target);
     if (new_target) {
         // It has to be something `new` could be used on as well.
         if (!js_is_constructor(*new_target)) {
@@ -2704,6 +2709,7 @@ void JsIntrinsics::install() {
     install_date_builtins(*this);
     install_json_builtins(*this);
     install_promise_builtins(*this);
+    install_proxy_builtins(*this);
 
     t_current_realm = previous;
     m_ready.store(true);

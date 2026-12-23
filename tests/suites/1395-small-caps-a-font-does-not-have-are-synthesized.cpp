@@ -25,8 +25,6 @@
 // A/B/F at 14px -- 14 + 11.2 + 12.6 = 37.8px, and 37.813 as the browser lays it
 // out, the extra 1/64 being its LayoutUnit snapping that this engine does not
 // do. The browser's own numbers are written beside every expectation here.
-#include <array>
-
 TEST(small_caps_a_font_does_not_have_are_synthesized) {
     using namespace litebird;
 

@@ -6570,6 +6570,20 @@ public:
             if (!e) return std::string();
             if (i == 0) first_imp = e->important;
             else if (e->important != first_imp) return std::string();
+            // A `mask` longhand set to `initial` holds its initial value: the
+            // shorthand composes the same text for it (`mask: none` with
+            // `mask-size: initial`), as the browser does.
+            if (name == "mask" && ascii_lower(trim(e->value)) == "initial") {
+                const std::string& lh = def.longhands[i];
+                values.push_back(lh == "mask-image" ? std::string("none")
+                                 : lh == "mask-position" ? std::string("0% 0%")
+                                 : lh == "mask-size" ? std::string("auto")
+                                 : lh == "mask-repeat" ? std::string("repeat")
+                                 : lh == "mask-origin" || lh == "mask-clip" ? std::string("border-box")
+                                 : lh == "mask-composite" ? std::string("add")
+                                 : std::string("match-source"));
+                continue;
+            }
             values.push_back(e->value);
         }
         // A shorthand whose longhands all carry the same CSS-wide keyword is

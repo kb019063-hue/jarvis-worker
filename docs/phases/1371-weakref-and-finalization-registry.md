@@ -44,10 +44,8 @@ Measured 23 December 2026, before = `2fcd5e95f`.
   `make diff-trees`: 0 differ.
 - Ten `gc()` calls over 200,000 kept objects:
   3.20, 3.45, 3.44 s before and 3.31, 3.35, 3.76 s after, which is the machine's noise.
-- Not finished here: suite 1371 in the sanitizer build (28 files compiled in half
-  an hour; stopped). CI runs it.
-- Not run here: `make diff-xml` (the sandbox's Python has an expat it refuses) and
-  `make fuzz` (needs the sanitizer build). CI has both.
+- Suite 1371 in the sanitizer build: pass (`make -j1 asan-suite`; with `-j2` the
+  compiler was killed for memory). `make fuzz`: 0 findings. `make diff-xml`: 0 differ.
 
 ## Still open
 

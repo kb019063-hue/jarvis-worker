@@ -578,7 +578,16 @@ struct DateLocale {
     bool hour12;
     const char* months_long[12];
     const char* months_short[12];
+    const char* months_narrow[12];
     const char* weekdays_long[7];   ///< Sunday first, as `tm_wday` is
+    const char* weekdays_short[7];
+    const char* weekdays_narrow[7];
+    /// The two eras these patterns can print: the common one, then the one
+    /// before it (`AD`/`BC`, `ap. J.-C.`/`av. J.-C.`, `n. Chr.`/`v. Chr.`).
+    const char* era_ce_short;
+    const char* era_bce_short;
+    const char* era_ce_long;
+    const char* era_bce_long;
     const char* am;
     const char* pm;
     const char* zone_short;
@@ -593,45 +602,77 @@ struct DateLocale {
     const char* verbose_join;
     const char* compact_join;
     const char* short_join;
+    /// CLDR keeps a stand-alone set of the short month and weekday names where
+    /// they differ from the ones a date prints: German asks for `Jan` in
+    /// `{month: "short"}` but `Jan.` inside `2. Jan. 2026`. `nullptr` means the
+    /// two sets are the same, as they are in the other three locales here.
+    const char* const* months_short_alone;
+    const char* const* weekdays_short_alone;
+    /// `{era: "narrow"}` is `A` and `B` in English and falls back to the
+    /// abbreviated names in French and German, which have no narrow form.
+    const char* era_ce_narrow;
+    const char* era_bce_narrow;
 };
+
+/// The stand-alone German names: `{month: "short"}` answers `Jan` and
+/// `{weekday: "short"}` answers `Fr`, where a date prints `Jan.` and `Fr.`.
+constexpr const char* kDeMonthsShortAlone[12] = {"Jan", "Feb", "Mär", "Apr", "Mai", "Jun",
+                                                 "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"};
+constexpr const char* kDeWeekdaysShortAlone[7] = {"So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"};
 
 constexpr DateLocale kDateLocales[] = {
     {"en-US", true,
      {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
       "November", "December"},
      {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"},
+     {"J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"},
      {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"},
+     {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"},
+     {"S", "M", "T", "W", "T", "F", "S"},
+     "AD", "BC", "Anno Domini", "Before Christ",
      "AM", "PM", "UTC", "Coordinated Universal Time",
      {"EEEE, MMMM d, y", "MMMM d, y", "MMM d, y", "M/d/yy"},
      {"h:mm:ss a ZZZZ", "h:mm:ss a Z", "h:mm:ss a", "h:mm a"},
-     " at ", ", ", ", "},
+     " at ", ", ", ", ", nullptr, nullptr, "A", "B"},
     {"en-GB", false,
      {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
       "November", "December"},
      {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sept", "Oct", "Nov", "Dec"},
+     {"J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"},
      {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"},
+     {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"},
+     {"S", "M", "T", "W", "T", "F", "S"},
+     "AD", "BC", "Anno Domini", "Before Christ",
      "am", "pm", "UTC", "Coordinated Universal Time",
      {"EEEE, d MMMM y", "d MMMM y", "d MMM y", "dd/MM/y"},
      {"HH:mm:ss ZZZZ", "HH:mm:ss Z", "HH:mm:ss", "HH:mm"},
-     " at ", ", ", ", "},
+     " at ", ", ", ", ", nullptr, nullptr, "A", "B"},
     {"fr-FR", false,
      {"janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre",
       "novembre", "décembre"},
      {"janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."},
+     {"J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"},
      {"dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"},
+     {"dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."},
+     {"D", "L", "M", "M", "J", "V", "S"},
+     "ap. J.-C.", "av. J.-C.", "après Jésus-Christ", "avant Jésus-Christ",
      "AM", "PM", "UTC", "temps universel coordonné",
      {"EEEE d MMMM y", "d MMMM y", "d MMM y", "dd/MM/y"},
      {"HH:mm:ss ZZZZ", "HH:mm:ss Z", "HH:mm:ss", "HH:mm"},
-     " à ", ", ", " "},
+     " à ", ", ", " ", nullptr, nullptr},
     {"de-DE", false,
      {"Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober",
       "November", "Dezember"},
      {"Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.", "Dez."},
+     {"J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"},
      {"Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"},
+     {"So.", "Mo.", "Di.", "Mi.", "Do.", "Fr.", "Sa."},
+     {"S", "M", "D", "M", "D", "F", "S"},
+     "n. Chr.", "v. Chr.", "n. Chr.", "v. Chr.",
      "AM", "PM", "UTC", "Koordinierte Weltzeit",
      {"EEEE, d. MMMM y", "d. MMMM y", "dd.MM.y", "dd.MM.yy"},
      {"HH:mm:ss ZZZZ", "HH:mm:ss Z", "HH:mm:ss", "HH:mm"},
-     " um ", ", ", ", "},
+     " um ", ", ", ", ", kDeMonthsShortAlone, kDeWeekdaysShortAlone, nullptr, nullptr},
 };
 
 const DateLocale& date_locale(const std::string& name) {
@@ -656,6 +697,25 @@ struct DateFormatState : JsExotic {
     TimeStyle time_style{TimeStyle::Medium};
     bool utc{false};
     std::string time_zone{"UTC"};
+
+    // What the component options asked for, when any were given: two patterns
+    // (a date one and a time one, either may be empty) and the widths, which
+    // `resolvedOptions` echoes back exactly as read.
+    bool component_date{false};
+    bool component_time{false};
+    bool text_month{false};
+    bool clock12{true};
+    std::string date_pattern;
+    std::string time_pattern;
+    std::string weekday_opt;
+    std::string era_opt;
+    std::string year_opt;
+    std::string month_opt;
+    std::string day_opt;
+    std::string hour_opt;
+    std::string minute_opt;
+    std::string second_opt;
+    std::string zone_name_opt;
 };
 
 /// The pieces a pattern is rendered from.
@@ -752,6 +812,10 @@ std::string render_pattern(const DateLocale& locale, const std::string& pattern,
                            const std::string& zone_short, const std::string& zone_long,
                            std::vector<DateText>* parts) {
     std::string out;
+    // A pattern that is one field is CLDR's "stand-alone" form, whose short
+    // names can differ from the ones a longer date prints: `{month: "short"}`
+    // is `Jan` in German where `2. Jan. 2026` prints `Jan.`.
+    const bool stand_alone = !pattern.empty() && pattern.find_first_not_of(pattern[0]) == std::string::npos;
     auto emit = [&](const std::string& type, const std::string& value) {
         out += value;
         push_part(parts, type, value);
@@ -781,8 +845,11 @@ std::string render_pattern(const DateLocale& locale, const std::string& pattern,
                 break;
             }
             case 'M':
-                if (run >= 4) emit("month", locale.months_long[fields.month]);
-                else if (run == 3) emit("month", locale.months_short[fields.month]);
+                if (run >= 5) emit("month", locale.months_narrow[fields.month]);
+                else if (run == 4) emit("month", locale.months_long[fields.month]);
+                else if (run == 3)
+                    emit("month", stand_alone && locale.months_short_alone ? locale.months_short_alone[fields.month]
+                                                                          : locale.months_short[fields.month]);
                 else if (run == 2) emit("month", two_digits(fields.month + 1));
                 else emit("month", std::to_string(fields.month + 1));
                 break;
@@ -790,8 +857,30 @@ std::string render_pattern(const DateLocale& locale, const std::string& pattern,
                 emit("day", run == 2 ? two_digits(fields.day) : std::to_string(fields.day));
                 break;
             case 'E':
-                emit("weekday", locale.weekdays_long[fields.weekday]);
+                if (run >= 5) emit("weekday", locale.weekdays_narrow[fields.weekday]);
+                else if (run == 3)
+                    emit("weekday", stand_alone && locale.weekdays_short_alone
+                                        ? locale.weekdays_short_alone[fields.weekday]
+                                        : locale.weekdays_short[fields.weekday]);
+                else emit("weekday", locale.weekdays_long[fields.weekday]);
                 break;
+            case 'G': {
+                const bool before = fields.year <= 0;
+                const char* name = nullptr;
+                if (run >= 5) {
+                    // A narrow era with no name of its own falls back to the
+                    // abbreviated one, not the long one: French answers
+                    // `ap. J.-C.` where English answers `A`.
+                    name = before ? locale.era_bce_narrow : locale.era_ce_narrow;
+                    if (name == nullptr) name = before ? locale.era_bce_short : locale.era_ce_short;
+                } else if (run >= 4) {
+                    name = before ? locale.era_bce_long : locale.era_ce_long;
+                } else {
+                    name = before ? locale.era_bce_short : locale.era_ce_short;
+                }
+                emit("era", name);
+                break;
+            }
             case 'H':
                 emit("hour", run == 2 ? two_digits(fields.hour) : std::to_string(fields.hour));
                 break;
@@ -815,6 +904,191 @@ std::string render_pattern(const DateLocale& locale, const std::string& pattern,
                 break;
         }
         i += run;
+    }
+    return out;
+}
+
+
+/// The patterns a formatter built from component options renders, one set per
+/// locale: the date field sets first, then the time ones. They are CLDR's
+/// "available formats" for these four locales, read out of Node v22.22.3 one
+/// option set at a time and reduced to a single run per field — the width the
+/// caller asked for widens the run (`M` to `MMMM`) and never narrows it, which
+/// is why `en-GB`'s `{year, month, day}` keeps its two-digit day in `dd/MM/y`.
+///
+/// A field set that is not in the table is a `RangeError` naming it: a guessed
+/// pattern prints a date in an order the browser would not, and the four sets
+/// a page asks for most (`yMd`, `yMMMd`, `yMMMMd`, `Hm`) are here in both
+/// classes of month width.
+struct ComponentPattern {
+    const char* key;
+    const char* pattern;
+};
+
+/// `E` weekday, `G` era, `y` year, `n`/`t` month (numeric or text), `d` day.
+constexpr ComponentPattern kDatePatterns[4][12] = {
+    {{"y", "y"},
+     {"n", "M"},
+     {"d", "d"},
+     {"E", "E"},
+     {"yn", "M'/'y"},
+     {"yt", "M' 'y"},
+     {"nd", "M'/'d"},
+     {"td", "M' 'd"},
+     {"ynd", "M'/'d'/'y"},
+     {"ytd", "M' 'd', 'y"},
+     {"Eynd", "E', 'M'/'d'/'y"},
+     {"Eytd", "E', 'M' 'd', 'y"}},
+    {{"y", "y"},
+     {"n", "M"},
+     {"d", "d"},
+     {"E", "E"},
+     {"yn", "MM'/'y"},
+     {"yt", "M' 'y"},
+     {"nd", "dd'/'MM"},
+     {"td", "d' 'M"},
+     {"ynd", "dd'/'MM'/'y"},
+     {"ytd", "d' 'M' 'y"},
+     {"Eynd", "E', 'dd'/'MM'/'y"},
+     {"Eytd", "E', 'd' 'M' 'y"}},
+    {{"y", "y"},
+     {"n", "M"},
+     {"d", "d"},
+     {"E", "E"},
+     {"yn", "MM'/'y"},
+     {"yt", "M' 'y"},
+     {"nd", "dd'/'MM"},
+     {"td", "d' 'M"},
+     {"ynd", "dd'/'MM'/'y"},
+     {"ytd", "d' 'M' 'y"},
+     {"Eynd", "E' 'dd'/'MM'/'y"},
+     {"Eytd", "E' 'd' 'M' 'y"}},
+    {{"y", "y"},
+     {"n", "M"},
+     {"d", "d"},
+     {"E", "E"},
+     {"yn", "M'/'y"},
+     {"yt", "M' 'y"},
+     {"nd", "d'.'M'.'"},
+     {"td", "d'. 'M"},
+     {"ynd", "d'.'M'.'y"},
+     {"ytd", "d'. 'M' 'y"},
+     {"Eynd", "E', 'd'.'M'.'y"},
+     {"Eytd", "E', 'd'. 'M' 'y"}},
+};
+
+/// `H`/`h` hour (24- or 12-hour clock), `m` minute, `s` second, `a` day period.
+/// A German hour alone is `HH' Uhr'` and a French one `HH' h'`; a 24-hour
+/// locale asked for `hour12` renders `h' 'a` like the rest.
+constexpr ComponentPattern kTimePatterns[4][9] = {
+    {{"h", "h' 'a"}, {"H", "H"}, {"m", "m"}, {"s", "s"}, {"hm", "h':'mm' 'a"}, {"Hm", "H':'mm"}, {"hms", "h':'mm':'ss' 'a"}, {"Hms", "H':'mm':'ss"},
+     {"ms", "mm':'ss"}},
+    {{"h", "h' 'a"}, {"H", "H"}, {"m", "m"}, {"s", "s"}, {"hm", "h':'mm' 'a"}, {"Hm", "H':'mm"}, {"hms", "h':'mm':'ss' 'a"}, {"Hms", "H':'mm':'ss"},
+     {"ms", "mm':'ss"}},
+    {{"h", "h' 'a"}, {"H", "H' h'"}, {"m", "m"}, {"s", "s"}, {"hm", "h':'mm' 'a"}, {"Hm", "H':'mm"}, {"hms", "h':'mm':'ss' 'a"}, {"Hms", "H':'mm':'ss"},
+     {"ms", "mm':'ss"}},
+    {{"h", "h' 'a"}, {"H", "H' Uhr'"}, {"m", "m"}, {"s", "s"}, {"hm", "h':'mm' 'a"}, {"Hm", "H':'mm"}, {"hms", "h':'mm':'ss' 'a"}, {"Hms", "H':'mm':'ss"},
+     {"ms", "mm':'ss"}},
+};
+
+/// The era-bearing field sets ICU does not spell as "the rest, then the era":
+/// a French or German month and day put the era first (`ap. J.-C. 02/01`), and
+/// a German `G y M d` pads the day and month (`02.01.2026 n. Chr.`) where the
+/// same set without an era is `2.1.2026`.
+constexpr ComponentPattern kEraPatterns[6] = {
+    {"en-GB|GEynd", "E', 'd'/'M'/'y' 'G"},
+    {"fr-FR|Gnd", "G' 'dd'/'MM"},
+    {"de-DE|G", "dd'.'MM'.'y' 'G"},
+    {"de-DE|GEynd", "E', 'dd'.'MM'.'y' 'G"},
+    {"de-DE|Gnd", "G' 'd'.'M'.'"},
+    {"de-DE|Gynd", "dd'.'MM'.'y' 'G"},
+};
+
+const char* era_pattern(const std::string& locale, const std::string& key) {
+    const std::string wanted = locale + "|" + key;
+    for (const ComponentPattern& entry : kEraPatterns) {
+        if (wanted == entry.key) return entry.pattern;
+    }
+    return nullptr;
+}
+
+int locale_index(const std::string& name) {
+    for (int i = 0; i < 4; ++i) {
+        if (name == kDateLocales[i].name) return i;
+    }
+    return 0;
+}
+
+const char* component_pattern(const ComponentPattern (&table)[12], const std::string& key) {
+    for (const ComponentPattern& entry : table) {
+        if (key == entry.key) return entry.pattern;
+    }
+    return nullptr;
+}
+
+const char* component_time_pattern(const ComponentPattern (&table)[9], const std::string& key) {
+    for (const ComponentPattern& entry : table) {
+        if (key == entry.key) return entry.pattern;
+    }
+    return nullptr;
+}
+
+/// The run a letter has in a finished pattern, which is the width
+/// `resolvedOptions` reports back: `en-GB` asked for a numeric month answers
+/// `2-digit`, because `02/01/2026` is what it prints.
+int pattern_run(const std::string& pattern, char letter) {
+    for (std::size_t i = 0; i < pattern.size();) {
+        if (pattern[i] == '\'') {
+            const std::size_t end = pattern.find('\'', i + 1);
+            i = end == std::string::npos ? pattern.size() : end + 1;
+            continue;
+        }
+        std::size_t run = 1;
+        while (i + run < pattern.size() && pattern[i + run] == pattern[i]) ++run;
+        if (pattern[i] == letter) return static_cast<int>(run);
+        i += run;
+    }
+    return 0;
+}
+
+/// Widens each field's run in a pattern to what the caller asked for. A run
+/// never shrinks: `en-GB`'s `dd/MM/y` prints `02/01/2026` for a request of
+/// `{"numeric", "numeric", "numeric"}`, because that is what the browser prints.
+std::string widen_pattern(const std::string& base, int month_run, int day_run, int year_run, int weekday_run,
+                          int era_run, int hour_run, int minute_run, int second_run) {
+    auto asked = [&](char c) -> int {
+        switch (c) {
+            case 'M': return month_run;
+            case 'd': return day_run;
+            case 'y': return year_run;
+            case 'E': return weekday_run;
+            case 'G': return era_run;
+            case 'h':
+            case 'H': return hour_run;
+            case 'm': return minute_run;
+            case 's': return second_run;
+            default: return 0;
+        }
+    };
+    std::string out;
+    for (std::size_t i = 0; i < base.size();) {
+        if (base[i] == '\'') {
+            const std::size_t end = base.find('\'', i + 1);
+            const std::size_t stop = end == std::string::npos ? base.size() : end + 1;
+            out.append(base, i, stop - i);
+            i = stop;
+            continue;
+        }
+        const char c = base[i];
+        std::size_t run = 1;
+        while (i + run < base.size() && base[i + run] == c) ++run;
+        // The widened run is what prints; the run the pattern had is what the
+        // scan steps over, or a widened `M` would swallow what follows it.
+        const std::size_t original = run;
+        const int want = asked(c);
+        if (want > 0 && static_cast<std::size_t>(want) > run) run = static_cast<std::size_t>(want);
+        out.append(run, c);
+        i += original;
     }
     return out;
 }
@@ -847,21 +1121,35 @@ std::string format_date(const DateFormatState& state, const JsValue& argument, s
                                                  : state.locale == "de-DE" ? 3
                                                                            : 1];
         out += render_pattern(locale, pattern, fields, zone_short, zone_long, parts);
+        if (state.component_time) {
+            const bool french = state.locale == "fr-FR";
+            append("literal", french ? locale.short_join : locale.compact_join);
+            out += render_pattern(locale, state.time_pattern, fields, zone_short, zone_long, parts);
+        }
         return out;
     }
-    if (state.has_date) {
-        out += render_pattern(locale, locale.date[static_cast<int>(state.date_style)], fields, zone_short,
-                              zone_long, parts);
+    if (state.component_date) {
+        out += render_pattern(locale, state.date_pattern, fields, zone_short, zone_long, parts);
+    } else if (state.has_date) {
+        out += render_pattern(locale, locale.date[static_cast<int>(state.date_style)], fields, zone_short, zone_long,
+                              parts);
     }
-    if (state.has_date && state.has_time) {
-        const bool verbose = state.date_style == DateStyle::Full || state.date_style == DateStyle::Long;
-        append("literal", verbose ? locale.verbose_join
-                                  : state.date_style == DateStyle::Short ? locale.short_join
-                                                                        : locale.compact_join);
+    if ((state.component_date || state.has_date) && (state.component_time || state.has_time)) {
+        // A component date is "textual" when its month is a name: `en-US` joins
+        // that with ` at ` (`Friday, January 2, 2026 at 03:04`) and a numeric
+        // one with `, `. A French numeric date joins with a bare space, as its
+        // short `dateStyle` does. A date with no component keeps the join its
+        // style asks for, even beside a component time.
+        const bool verbose = state.component_date ? state.text_month
+                                                  : state.date_style == DateStyle::Full || state.date_style == DateStyle::Long;
+        const bool short_join = state.component_date ? state.locale == "fr-FR" : state.date_style == DateStyle::Short;
+        append("literal", verbose ? locale.verbose_join : short_join ? locale.short_join : locale.compact_join);
     }
-    if (state.has_time) {
-        out += render_pattern(locale, locale.time[static_cast<int>(state.time_style)], fields, zone_short,
-                              zone_long, parts);
+    if (state.component_time) {
+        out += render_pattern(locale, state.time_pattern, fields, zone_short, zone_long, parts);
+    } else if (state.has_time) {
+        out += render_pattern(locale, locale.time[static_cast<int>(state.time_style)], fields, zone_short, zone_long,
+                              parts);
     }
     return out;
 }
@@ -877,9 +1165,42 @@ int read_style_option(const JsValue& options, const char* name, int fallback) {
     js_throw_range_error("Value " + text + " out of range for Intl.DateTimeFormat options property " + name);
 }
 
-constexpr const char* kDateComponents[] = {"weekday", "era", "year", "month", "day", "dayPeriod",
-                                           "hour", "minute", "second", "fractionalSecondDigits",
-                                           "timeZoneName"};
+/// Reads one component option: the width as ECMA-402 spells it, or the empty
+/// string when the caller did not ask for the field. A width outside the set
+/// the spec allows is a `RangeError`, with the browser's wording.
+std::string read_component(const JsValue& options, const char* name, std::initializer_list<const char*> allowed) {
+    const JsValue value = options.get_property(name);
+    if (value.is_undefined()) return {};
+    const std::string text = js_to_string(value);
+    std::string list;
+    for (const char* candidate : allowed) {
+        if (text == candidate) return text;
+        if (!list.empty()) list += ", ";
+        list += std::string("\"") + candidate + "\"";
+    }
+    js_throw_range_error(std::string("Value \"") + text +
+                         "\" out of range for Intl.DateTimeFormat options property " + name +
+                         "; must be one of: " + list);
+    return {};
+}
+
+/// `timeZoneName`, whose two rendered widths are `short` and `long`. The
+/// generic (`shortGeneric`, day-one text like `Los Angeles Time`) and offset
+/// (`shortOffset`, `GMT+2`) spellings need data this engine has no table for,
+/// and are refused by name rather than answered with a lie.
+std::string read_zone_name(const JsValue& options) {
+    const JsValue value = options.get_property("timeZoneName");
+    if (value.is_undefined()) return {};
+    const std::string text = js_to_string(value);
+    if (text == "short" || text == "long") return text;
+    if (text == "shortOffset" || text == "longOffset" || text == "shortGeneric" || text == "longGeneric") {
+        js_throw_range_error("Intl.DateTimeFormat timeZoneName: \"" + text +
+                             "\" is not implemented in this engine: use \"short\" or \"long\"");
+    }
+    js_throw_range_error("Value \"" + text +
+                         "\" out of range for Intl.DateTimeFormat options property timeZoneName");
+    return {};
+}
 
 void apply_date_options(const JsValue& options, DateFormatState& state) {
     const bool object = options.is_object_like();
@@ -905,17 +1226,130 @@ void apply_date_options(const JsValue& options, DateFormatState& state) {
         return;
     }
 
-    for (const char* component : kDateComponents) {
-        const JsValue value = options.get_property(component);
-        if (!value.is_undefined()) {
-            js_throw_range_error(std::string("Intl.DateTimeFormat component options are not implemented in this "
-                                             "engine (") + component +
-                                 "): use dateStyle/timeStyle and see docs/tasks/1311-the-rest-of-intl.md");
+    const DateLocale& locale = date_locale(state.locale);
+
+    // The four shapes this engine cannot lay out yet, refused by name: a
+    // `dayPeriod` and a `fractionalSecondDigits` need a pattern of their own,
+    // an `hourCycle` a clock other than the locale's two, and the generic and
+    // offset zone names spellings no time-zone table here carries.
+    for (const char* component : {"dayPeriod", "fractionalSecondDigits", "hourCycle"}) {
+        if (!options.get_property(component).is_undefined()) {
+            js_throw_range_error(std::string("Intl.DateTimeFormat option ") + component +
+                                 " is not implemented in this engine: see docs/tasks/1311-the-rest-of-intl.md");
         }
     }
 
+    const std::string weekday = read_component(options, "weekday", {"long", "short", "narrow"});
+    const std::string era = read_component(options, "era", {"long", "short", "narrow"});
+    const std::string year = read_component(options, "year", {"numeric", "2-digit"});
+    const std::string month = read_component(options, "month", {"numeric", "2-digit", "long", "short", "narrow"});
+    const std::string day = read_component(options, "day", {"numeric", "2-digit"});
+    const std::string hour = read_component(options, "hour", {"numeric", "2-digit"});
+    const std::string minute = read_component(options, "minute", {"numeric", "2-digit"});
+    const std::string second = read_component(options, "second", {"numeric", "2-digit"});
+    const std::string zone_name = read_zone_name(options);
+
+    const bool any_date = !weekday.empty() || !era.empty() || !year.empty() || !month.empty() || !day.empty();
+    const bool any_time = !hour.empty() || !minute.empty() || !second.empty() || !zone_name.empty();
+
     const bool has_date_style = !options.get_property("dateStyle").is_undefined();
     const bool has_time_style = !options.get_property("timeStyle").is_undefined();
+    if (has_date_style && any_date) {
+        js_throw_range_error("Can't set option dateStyle when a date component is used");
+    }
+    if (has_time_style && any_time) {
+        js_throw_range_error("Can't set option timeStyle when a time component is used");
+    }
+
+    // `hour12` picks the clock, as it does in a browser: it is not a request
+    // the locale's own clock can refuse, so `en-GB` asked for `hour12: true`
+    // renders `3:04 am` and `en-US` asked for `hour12: false` renders `03:04`.
+    state.clock12 = locale.hour12;
+    const JsValue hour12 = options.get_property("hour12");
+    if (!hour12.is_undefined()) state.clock12 = hour12.is_truthy();
+
+    const auto run_for = [](const std::string& width, int numeric_run, int two_digit_run, int short_run,
+                             int long_run, int narrow_run) {
+        if (width == "2-digit") return two_digit_run;
+        if (width == "short") return short_run;
+        if (width == "long") return long_run;
+        if (width == "narrow") return narrow_run;
+        return numeric_run;
+    };
+
+    if (any_date) {
+        state.component_date = true;
+        state.has_date = true;
+        state.text_month = month == "long" || month == "short" || month == "narrow";
+        std::string key;
+        if (!weekday.empty()) key += "E";
+        if (!year.empty()) key += "y";
+        // A text month is its own field set only beside a year or a day
+        // (`yMMMM`, `MMMMd`); on its own it is the same `M` pattern widened.
+        if (!month.empty()) key += (state.text_month && (!year.empty() || !day.empty())) ? "t" : "n";
+        if (!day.empty()) key += "d";
+        const int locale_slot = locale_index(state.locale);
+        const char* spelled = era.empty() ? nullptr : era_pattern(state.locale, "G" + key);
+        std::string pattern;
+        if (spelled != nullptr) {
+            pattern = spelled;
+        } else if (key.empty()) {
+            pattern = kDefaultDate[locale_slot];
+            if (!era.empty()) pattern += "' 'G";
+        } else {
+            const char* base = component_pattern(kDatePatterns[locale_slot], key);
+            if (base == nullptr) {
+                js_throw_range_error("Intl.DateTimeFormat has no pattern for the date fields " + key + " in " +
+                                     state.locale + ": see docs/tasks/1311-the-rest-of-intl.md");
+            }
+            pattern = base;
+            // The era is never an entry of its own: ICU puts it after whatever
+            // the other fields printed (`2026 AD`, `1/2/2026 BC`).
+            if (!era.empty()) pattern += "' 'G";
+        }
+        state.date_pattern = widen_pattern(pattern, run_for(month, 1, 2, 3, 4, 5), run_for(day, 1, 2, 0, 0, 0),
+                                           run_for(year, 1, 2, 0, 0, 0), run_for(weekday, 0, 0, 3, 4, 5),
+                                           run_for(era, 1, 0, 1, 4, 5), 0, 0, 0);
+        state.weekday_opt = weekday;
+        state.era_opt = era;
+        state.year_opt = year;
+        state.month_opt = month;
+        state.day_opt = day;
+    }
+
+    if (any_time) {
+        state.component_time = true;
+        state.has_time = true;
+        std::string key;
+        if (!hour.empty()) key += state.clock12 ? "h" : "H";
+        if (!minute.empty()) key += "m";
+        if (!second.empty()) key += "s";
+        const std::string zone = zone_name == "long" ? "ZZZZ" : "Z";
+        if (key.empty()) {
+            // A zone name on its own: no time at all beside it.
+            state.time_pattern = zone;
+        } else {
+            const char* base = component_time_pattern(kTimePatterns[locale_index(state.locale)], key);
+            if (base == nullptr) {
+                js_throw_range_error("Intl.DateTimeFormat has no pattern for the time fields " + key + " in " +
+                                     state.locale + ": see docs/tasks/1311-the-rest-of-intl.md");
+            }
+            // A 24-hour clock pads its hour (`03:04`), with one exception:
+            // beside a date and with seconds in the pattern ICU answers
+            // `2 January 2026 at 3:04:05`, and `03:04` without the seconds.
+            const bool unpadded = any_date && !second.empty();
+            const int hour_run = state.clock12 || unpadded ? run_for(hour, 1, 2, 0, 0, 0) : 2;
+            state.time_pattern = widen_pattern(base, 0, 0, 0, 0, 0, hour_run,
+                                               run_for(minute, 1, 2, 0, 0, 0),
+                                               run_for(second, 1, 2, 0, 0, 0));
+            if (!zone_name.empty()) state.time_pattern += "' '" + zone;
+        }
+        state.hour_opt = hour;
+        state.minute_opt = minute;
+        state.second_opt = second;
+        state.zone_name_opt = zone_name;
+    }
+
     if (has_date_style) {
         state.has_date = true;
         state.date_style = static_cast<DateStyle>(read_style_option(options, "dateStyle", 2));
@@ -923,21 +1357,26 @@ void apply_date_options(const JsValue& options, DateFormatState& state) {
     if (has_time_style) {
         state.has_time = true;
         state.time_style = static_cast<TimeStyle>(read_style_option(options, "timeStyle", 2));
+        // A `timeStyle` is one fixed pattern per locale, and this engine has
+        // no table for the same style on the other clock: `hour12` picks the
+        // clock for a component time (phase 1364), and against a style it is
+        // refused rather than ignored.
+        if (!hour12.is_undefined() && state.clock12 != locale.hour12) {
+            js_throw_range_error(std::string("hour12 must be ") + (locale.hour12 ? "true" : "false") +
+                                 " for this engine's " + locale.name + " timeStyle patterns");
+        }
     }
-    if (!has_date_style && !has_time_style) {
-        // `new Intl.DateTimeFormat()` answers the locale's numeric date.
+    if (!any_date && any_time && hour.empty() && minute.empty() && second.empty()) {
+        // A zone name on its own still prints the date: `{timeZoneName:
+        // "short"}` in a browser answers `1/2/2026, UTC`, the locale's
+        // default numeric date and then the zone.
         state.has_date = true;
         state.numeric_default = true;
     }
-
-    const DateLocale& locale = date_locale(state.locale);
-    const JsValue hour12 = options.get_property("hour12");
-    if (!hour12.is_undefined()) {
-        const bool wants = hour12.is_truthy();
-        if (wants != locale.hour12) {
-            js_throw_range_error(std::string("hour12 must be ") + (locale.hour12 ? "true" : "false") +
-                                 " for this engine's " + locale.name + " patterns");
-        }
+    if (!has_date_style && !has_time_style && !any_date && !any_time) {
+        // `new Intl.DateTimeFormat()` answers the locale's numeric date.
+        state.has_date = true;
+        state.numeric_default = true;
     }
 }
 
@@ -1054,25 +1493,53 @@ void install_intl_builtins(JsEnvironment& global) {
         out.define_property("calendar", JsValue::make_string("gregory"), PropertyMap::Default);
         out.define_property("numberingSystem", JsValue::make_string("latn"), PropertyMap::Default);
         out.define_property("timeZone", JsValue::make_string(state->time_zone), PropertyMap::Default);
-        if (state->has_date) {
-            if (state->numeric_default) {
-                // The widths the locale's default pattern actually prints: a
-                // two-digit day and month in `en-GB` and `fr-FR`, one digit in
-                // `en-US` and `de-DE`.
-                const bool two = state->locale == "en-GB" || state->locale == "fr-FR";
-                out.define_property("year", JsValue::make_string("numeric"), PropertyMap::Default);
-                out.define_property("month", JsValue::make_string(two ? "2-digit" : "numeric"), PropertyMap::Default);
-                out.define_property("day", JsValue::make_string(two ? "2-digit" : "numeric"), PropertyMap::Default);
-            } else {
-                out.define_property("dateStyle",
-                                    JsValue::make_string(styles[static_cast<int>(state->date_style)]),
-                                    PropertyMap::Default);
-            }
+        const bool clock_asked = state->component_time ? !state->hour_opt.empty() : state->has_time;
+        if (clock_asked) {
+            out.define_property("hourCycle", JsValue::make_string(state->clock12 ? "h12" : "h23"),
+                                PropertyMap::Default);
+            out.define_property("hour12", JsValue::make_boolean(state->clock12), PropertyMap::Default);
         }
-        if (state->has_time) {
-            const DateLocale& locale = date_locale(state->locale);
-            out.define_property("hourCycle", JsValue::make_string(locale.hour12 ? "h12" : "h23"), PropertyMap::Default);
-            out.define_property("hour12", JsValue::make_boolean(locale.hour12), PropertyMap::Default);
+        // A numeric width comes back as the width the pattern prints: `en-GB`
+        // asked for a numeric month in `02/01/2026` resolves to `2-digit`.
+        const auto printed = [state](const std::string& asked, char letter, const std::string& pattern) {
+            if (asked.empty()) return std::string();
+            if (asked != "numeric" && asked != "2-digit") return asked;
+            return pattern_run(pattern, letter) >= 2 ? std::string("2-digit") : std::string("numeric");
+        };
+        if (state->component_date) {
+            const std::pair<const char*, std::string> components[] = {
+                {"weekday", printed(state->weekday_opt, 'E', state->date_pattern)},
+                {"era", state->era_opt},
+                {"year", printed(state->year_opt, 'y', state->date_pattern)},
+                {"month", printed(state->month_opt, 'M', state->date_pattern)},
+                {"day", printed(state->day_opt, 'd', state->date_pattern)},
+            };
+            for (const auto& [name, value] : components) {
+                if (!value.empty()) out.define_property(name, JsValue::make_string(value), PropertyMap::Default);
+            }
+        } else if (state->has_date && !state->numeric_default) {
+            out.define_property("dateStyle", JsValue::make_string(styles[static_cast<int>(state->date_style)]),
+                                PropertyMap::Default);
+        } else if (state->has_date) {
+            // The widths the locale's default pattern actually prints: a
+            // two-digit day and month in `en-GB` and `fr-FR`, one digit in
+            // `en-US` and `de-DE`.
+            const bool two = state->locale == "en-GB" || state->locale == "fr-FR";
+            out.define_property("year", JsValue::make_string("numeric"), PropertyMap::Default);
+            out.define_property("month", JsValue::make_string(two ? "2-digit" : "numeric"), PropertyMap::Default);
+            out.define_property("day", JsValue::make_string(two ? "2-digit" : "numeric"), PropertyMap::Default);
+        }
+        if (state->component_time) {
+            const std::pair<const char*, std::string> components[] = {
+                {"hour", printed(state->hour_opt, state->clock12 ? 'h' : 'H', state->time_pattern)},
+                {"minute", printed(state->minute_opt, 'm', state->time_pattern)},
+                {"second", printed(state->second_opt, 's', state->time_pattern)},
+                {"timeZoneName", state->zone_name_opt},
+            };
+            for (const auto& [name, value] : components) {
+                if (!value.empty()) out.define_property(name, JsValue::make_string(value), PropertyMap::Default);
+            }
+        } else if (state->has_time) {
             out.define_property("timeStyle",
                                 JsValue::make_string(styles[static_cast<int>(state->time_style)]),
                                 PropertyMap::Default);

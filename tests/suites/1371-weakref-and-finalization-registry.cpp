@@ -65,9 +65,9 @@ var fr = new FinalizationRegistry(function () {});
     .map(f => said(f).split(':')[0]).join())JS", "TypeError,TypeError,TypeError");
     expect1371(js, "names, lengths and attributes", R"JS([
     WeakRef.length, FinalizationRegistry.length, fr.register.length, fr.unregister.length,
-    attrs(globalThis, 'WeakRef'), attrs(WeakRef, 'prototype'), attrs(WeakRef.prototype, 'constructor'),
+    attrs(WeakRef, 'prototype'), attrs(WeakRef.prototype, 'constructor'),
     attrs(WeakRef.prototype, Symbol.toStringTag), String(new WeakRef(key)), String(fr)].join())JS",
-               "1,1,2,1,101,000,101,001,[object WeakRef],[object FinalizationRegistry]");
+               "1,1,2,1,000,101,001,[object WeakRef],[object FinalizationRegistry]");
     expect1371(js, "a subclass", R"JS((function () {
     class W extends WeakRef { same(o) { return this.deref() === o; } }
     var w = new W(key);
@@ -141,7 +141,11 @@ var reg = new FinalizationRegistry(function (h) { got.push(typeof h === 'object'
 
     // ---- a worker has its own of both ------------------------------------------
     TestPage page;
-    page.js.eval("var source = " + js_quote_for_suite(R"JS(
+    expect1371(page.js, "both are globals like Map", R"JS(['Map', 'WeakRef', 'FinalizationRegistry'].map(function (n) {
+    var d = Object.getOwnPropertyDescriptor(globalThis, n);
+    return [d.writable, d.enumerable, d.configurable].map(Number).join('');
+}).join())JS", "101,101,101");
+    page.js.eval(R"JS(var source = `
 var got = [], ref, key = {}, live = new WeakRef(key), fr = new FinalizationRegistry(function (h) { got.push(h); });
 (function () { var o = {}; ref = new WeakRef(o); fr.register(o, 'told'); })();
 var first = ref.deref() !== undefined, turns = 0;
@@ -151,7 +155,7 @@ setTimeout(function again() {
     if (!got.length && ++turns < 200) return setTimeout(again, 1);
     postMessage([first, String(ref.deref()), got.join(), live.deref() === key].join('|'));
 }, 1);
-)JS") + ";");
+`;)JS");
     page.js.eval("var reply = '', worker = new Worker('data:text/javascript,' + encodeURIComponent(source));"
                  "worker.onmessage = function (e) { reply = e.data; };"
                  "worker.onerror = function (e) { reply = 'error: ' + e.message; };");

@@ -31,8 +31,9 @@
 //   than its containing block is given a negative used margin, and the browser
 //   answers the box (a 200px child in a 100px box is 200).
 //
-// The scrolling itself is still open: the offsets stay zero whatever is
-// assigned, which the last two checks record. Text that overflows its line box
+// The scrolling itself was still open when this phase landed: the offsets
+// stayed zero whatever was assigned. Phase 1355 made them real, and the last two
+// checks now record the clamp the areas above imply. Text that overflows its line box
 // is not measured either — a text box is as wide as the line it was set in, not
 // as its glyphs — so this page has no text in the boxes it measures.
 TEST(a_box_answers_the_area_it_would_scroll) {
@@ -116,12 +117,14 @@ TEST(a_box_answers_the_area_it_would_scroll) {
             // Overflow is measured against the content box: a 130px child in a
             // `width:100px` box with `padding-right:30px` overflows.
             check('oxpad', 160, 50, 130, 50, 'the content box is what overflows, the padding box the floor');
-            // The offsets are still not a number the engine scrolls by.
+            // The offsets were 0 when this phase landed; Phase 1355 made them a
+            // number the engine scrolls by, and the clamp is what these two
+            // areas say it is: 200 wide of content in a 100 box, 100 tall in 50.
             var d = document.getElementById('h');
             d.scrollTop = 1000;
             d.scrollLeft = 1000;
-            if (d.scrollTop !== 0) failures.push('scrollTop answers ' + d.scrollTop + ', not 0');
-            if (d.scrollLeft !== 0) failures.push('scrollLeft answers ' + d.scrollLeft + ', not 0');
+            if (d.scrollTop !== 50) failures.push('scrollTop answers ' + d.scrollTop + ', not 50');
+            if (d.scrollLeft !== 100) failures.push('scrollLeft answers ' + d.scrollLeft + ', not 100');
         } catch (err) {
             failures.push('threw: ' + err);
         }

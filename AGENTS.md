@@ -682,7 +682,7 @@ was when the last watch ended.
 | | | | |
 | **A selection, its anchor and its focus, by three implementations** ([task](docs/tasks/894-a-selection-its-anchor-and-its-focus.md)) | | | |
 | | | | |
-| **A `Range`'s rect is measured at the normal width whatever `font-stretch` the page asked for** ([task](docs/tasks/1325-a-range-rect-is-measured-at-the-normal-width.md)) | | [phase 1325](docs/phases/1325-font-stretch-selects-a-face.md) | found by 1325 |
+| ~~**A `Range`'s rect is measured at the normal width whatever `font-stretch` the page asked for**~~ **Done in Phase 1372** ([phase](docs/phases/1372-a-range-rect-is-measured-in-the-face-the-page-asked-for.md), [finding](docs/findings/1372-the-range-asked-for-the-normal-face.md)) ([task](docs/tasks/1325-a-range-rect-is-measured-at-the-normal-width.md)) | | | |
 | | | | |
 | **The objects a tree hands out, by three implementations** ([task](docs/tasks/913-the-objects-a-tree-hands-out.md)) | | | |
 | | | | |

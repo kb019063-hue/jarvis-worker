@@ -1,8 +1,19 @@
 # A `Range`'s rect is measured at the normal width
 
 **A `Range`'s rect is measured at the normal width whatever `font-stretch` the
-page asked for** (found by Phase 1325, [phase](../phases/1325-font-stretch-selects-a-face.md),
-[finding](../findings/1325-the-computed-value-nobody-asked-the-font-for.md)).
+page asked for** — **closed by Phase 1372**
+([phase](../phases/1372-a-range-rect-is-measured-in-the-face-the-page-asked-for.md),
+[finding](../findings/1372-the-range-asked-for-the-normal-face.md)).
+
+`Range.getClientRects()` and `Range.getBoundingClientRect()` were stubs that
+answered an empty array and a zero rectangle, so the wrong face had nothing to
+show itself in. Phase 1372 gave them CSSOM View §4's geometry — a fragment per
+line clipped to the range's offsets, the face's own box for the height, the
+union without the end caret — and every `measure_text` call that belongs to a
+text fragment's own style now passes `fs.font_width_class()`, the ones behind
+`caret_x` and `line_points` included. `Selection.modify`'s line motion over a
+two-face paragraph now lands where Chromium 158 puts it.
+
 
 Phase 1325 carried `font-stretch` from the cascade through layout and paint, so
 a run of text is measured and drawn in the face the page asked for. The text
@@ -20,25 +31,21 @@ only styled text is a `<span>` with `font-stretch: condensed` inside a
 wider than the fragment layout drew, and a selection highlight drawn from it
 runs past the glyphs. `document.getSelection()` rectangles take the same path.
 
-**Still open:** every `measure_text` call in `DomTraversalBindings.cpp` that
-belongs to a text fragment's own style (the ones at lines ~2086, ~2100, ~2104,
-~2223, ~2243, ~2246 on the tree of Phase 1325) should pass
-`fs.font_width_class()`, as layout's did; the whitespace-only pieces should use
-the same class as the fragment they belong to. `DomStyleBindings.cpp`'s
-`measureText` for a hidden element (~13749) takes a canvas-shaped `font` string
-and is a separate question — canvas has its own `fontStretch` since Phase 902
-and already passes it. Nothing about the layout cascade is open here; only the
-`Selection`-side consumer.
+**Still open:** none of this. The canvas-shaped `measureText` for a hidden
+element in `DomStyleBindings.cpp` takes a `font` string and is a separate
+question — canvas has had its own `fontStretch` since Phase 902 and already
+passes it.
 
 ## Files
 
 `src/js/DomTraversalBindings.cpp` (`Range.getClientRects`, `Range.getBoundingClientRect`,
-the fragment/whitespace measure calls), `tests/suites/` (one new suite, which
-must fail on the tree of Phase 1325)
+the fragment/whitespace measure calls), `tests/suites/1372-a-range-rect-is-measured-in-the-face-the-page-asked-for.cpp`,
+`tests/computed/1372-range-rects.{html,js}`
 
 ## Described in
 
-Nothing yet: this file is the description, filed by Phase 1325.
+[`docs/phases/1372-a-range-rect-is-measured-in-the-face-the-page-asked-for.md`](../phases/1372-a-range-rect-is-measured-in-the-face-the-page-asked-for.md),
+[`docs/findings/1372-the-range-asked-for-the-normal-face.md`](../findings/1372-the-range-asked-for-the-normal-face.md)
 
 ## Note
 

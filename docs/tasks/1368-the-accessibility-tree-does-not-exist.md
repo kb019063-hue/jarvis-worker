@@ -10,7 +10,8 @@ at `2fcd5e95f`.)
 **Still open**, in an order where each can land alone and be measured:
 
 1. **ARIA reflection**: `element.ariaLabel`, `ariaChecked` and the others are
-   strings that reflect `aria-*` and are null without it. web-platform-tests has
+   strings that reflect `aria-*` and are null without it. `role` is wrong in the
+   same way: it answers `""` without the attribute. web-platform-tests has
    `html/dom/aria-attribute-reflection.html`.
 2. **The role of an element**: its `role` attribute when that names one, and
    otherwise what HTML-AAM says the element is (`<nav>` a navigation, `<a>` a

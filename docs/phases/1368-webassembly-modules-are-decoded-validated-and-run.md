@@ -68,11 +68,15 @@ Web Platform Tests: 1095/1128 subtests pass in 46 files; 33 fail as listed, 0 fa
 - **`tests/suites/1368-webassembly-runs-in-a-page.cpp`**: errors across the border,
   recursion in and out, the collector, a worker, a page that goes while a module
   compiles, every prefix of a module and six changes to each of its bytes.
-- **Address and undefined-behaviour sanitizers** over the four files this phase wrote or
-  changed most (`WasmModule`, `WasmInstance`, `BuiltinsWebAssembly`, `TypedArray`), linked
-  with the ordinary objects of the rest: both corpora, the suite and 32,000 more damaged
-  modules, no report. The whole engine under the sanitizers is CI's: the sandbox did not
-  have the memory for it.
+- **Address and undefined-behaviour sanitizers** over the seven source files this phase
+  adds or changes, linked with the ordinary objects of the rest: both corpora and the suite,
+  no report. 32,000 more damaged modules, no report, with four of the seven (`WasmModule`,
+  `WasmInstance`, `BuiltinsWebAssembly`, `TypedArray`). The container-overflow check was
+  off, because it gives false reports in such a mixed build. `make asan-suite` did not
+  finish: the sandbox did not have the memory with two jobs, and with one it stayed on
+  `DomHtmlBindings.cpp` for more than ten minutes. So the whole engine has not been run
+  under the sanitizers with this change, nor has `make fuzz`; a pull request's own CI run
+  skips those jobs, and the lot it lands in runs them.
 - **test262**, `built-ins language annexB`, against `main`'s binary at `2fcd5e95f`:
   40,870 of 47,967 before and after; no test is lost and none gained.
 

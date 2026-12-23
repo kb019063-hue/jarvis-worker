@@ -1,0 +1,7 @@
+stage: open
+READ	4
+HIT	section div @ 39,101 -> div#
+READ	true
+HIT	.after @ 164.488,146.5 -> button#
+READ	5
+END

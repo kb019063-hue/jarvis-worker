@@ -664,7 +664,8 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
                 style.font_size, style.font_weight, style.font_family,
                 style.font_style != FontStyle::Normal, style.kerning_enabled(),
                 style.font_width_class(), true, piece.is_rtl_visual, style.ligature_flags(),
-                piece.script_context, style.letter_spacing_px, style.word_spacing_px);
+                piece.script_context, style.letter_spacing_px, style.word_spacing_px,
+                style.caps_flags());
         }
         if (keep_fragment_width) {
             sources.push_back(FragmentSource{source.text, static_cast<uint32_t>(run.fragment),
@@ -712,11 +713,12 @@ static float measure_text_word_for_bidi(const std::string& word,
     const ComputedStyle& es = *style;
     const bool italic = es.font_style != FontStyle::Normal;
     const uint8_t ligs = es.ligature_flags();
+    const uint8_t caps = es.caps_flags();
     const float whole_w = font_renderer.measure_text(word, es.font_size, es.font_weight,
                                                      es.font_family, italic, kerning,
                                                      es.font_width_class(), true, false, ligs,
-                                                     script_context,
-                                                     es.letter_spacing_px, es.word_spacing_px);
+                                                     script_context, es.letter_spacing_px,
+                                                     es.word_spacing_px, caps);
     bool has_non_ascii = false;
     for (unsigned char c : word) {
         if (c >= 0x80) {
@@ -1160,7 +1162,7 @@ void LayoutBox::layout(float containing_width, float containing_height) {
             break;
         case BoxType::BlockNode:
         case BoxType::AnonymousBlock:
-            layout_block(containing_width, cb_intrinsic);
+            layout_block(containing_width, cb_intrinsic, containing_height);
             break;
         case BoxType::InlineNode:
             layout_inline(containing_width);
@@ -1418,7 +1420,8 @@ float transferred_content_width(float height_box, float h_padding_border,
 
 } // namespace
 
-void LayoutBox::layout_block(float containing_width, bool cb_intrinsic) {
+void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
+                             float containing_height) {
     const ComputedStyle& s = *style;
     const bool parent_is_flex_or_grid = [&]() {
         if (auto p = parent.lock()) {
@@ -1497,7 +1500,7 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic) {
         s.height <= 0.0f && s.min_height <= 0.0f;
 
     if (establishes_ifc()) {
-        layout_inline_formatting_context(containing_width, cb_intrinsic);
+        layout_inline_formatting_context(containing_width, cb_intrinsic, containing_height);
         // (The height `aspect-ratio` transfers is applied inside this call,
         // in `content_height_from`, before the min/max-height clamps.)
         // An element with only empty inline children that produce no line boxes
@@ -3901,12 +3904,16 @@ void LayoutBox::layout_text(float containing_width) {
     // both about. Measured and painted with the same flag, from the same style.
     const bool kerning = s.kerning_enabled();
     const uint8_t ligs = s.ligature_flags();
+    // `font-variant-caps` is the same contract: the face's own small capitals
+    // are asked for here, and the pen that draws the line asks with the same
+    // bits, so a measured width and a painted line are one decision.
+    const uint8_t caps = s.caps_flags();
     // A space takes both separations: the letter spacing every character
     // gets and the word spacing a space gets on top of it.
     const float space_advance = font_renderer.measure_text(
         " ", s.font_size, s.font_weight, s.font_family, italic, kerning,
-        s.font_width_class(), true, false, ligs,
-        0u, s.letter_spacing_px, s.word_spacing_px);
+        s.font_width_class(), true, false, ligs, 0u,
+        s.letter_spacing_px, s.word_spacing_px, caps);
     float line_h = s.effective_line_height();
 
     if (containing_width <= 0.0f) containing_width = 800.0f;
@@ -3921,8 +3928,8 @@ void LayoutBox::layout_text(float containing_width) {
     while (ss >> word) {
         const float word_w = font_renderer.measure_text(
             word, s.font_size, s.font_weight, s.font_family, italic, kerning,
-            s.font_width_class(), true, false, ligs,
-            0u, s.letter_spacing_px, s.word_spacing_px);
+            s.font_width_class(), true, false, ligs, 0u,
+            s.letter_spacing_px, s.word_spacing_px, caps);
         const float space_w = current_line.empty() ? 0.0f : space_advance;
 
         if (!current_line.empty() && (current_w + space_w + word_w) > containing_width) {
@@ -3949,8 +3956,8 @@ void LayoutBox::layout_text(float containing_width) {
         lines.push_back(text);
         max_w = font_renderer.measure_text(
             text, s.font_size, s.font_weight, s.font_family, italic, kerning,
-            s.font_width_class(), true, false, ligs,
-            0u, s.letter_spacing_px, s.word_spacing_px);
+            s.font_width_class(), true, false, ligs, 0u,
+            s.letter_spacing_px, s.word_spacing_px, caps);
     }
 
     dimensions.content.width = max_w;
@@ -4093,7 +4100,7 @@ static void collect_items(
             " ", es.font_size, es.font_weight, es.font_family,
             es.font_style != FontStyle::Normal, kerning, es.font_width_class(),
             true, false, es.ligature_flags(),
-            0u, es.letter_spacing_px, es.word_spacing_px);
+            0u, es.letter_spacing_px, es.word_spacing_px, es.caps_flags());
         const float line_h = es.effective_line_height();
         const WhiteSpace ws = es.white_space;
         const bool preserve_newlines = (ws == WhiteSpace::Pre || ws == WhiteSpace::PreWrap ||
@@ -4364,8 +4371,14 @@ static void collect_items(
         // grid -- lays out with the width it is offered and takes one
         // unbreakable item on the line (CSS 2.1 §9.2.2.1). The flex/grid
         // box's own layout() dispatches to `layout_flex`/`layout_grid`,
-        // which shrink it to fit when its width is auto.
-        box->layout(available_width);
+        // which shrink it to fit when its width is auto. The height this
+        // formatting context was laid out against goes with the width: it
+        // is the containing block's, which is what a percentage height on
+        // the item is a share of (CSS 2.1 §10.5). Without it the share
+        // resolved against no height and became `auto`, so an
+        // `inline-block` of `height: 50%` in a 300px block was 19px tall
+        // here and 150 in Chromium 158 (row 111).
+        box->layout(available_width, containing_height);
         InlineItem item;
         item.type = InlineItem::Type::Text;
         item.width = box->dimensions.margin_box().width;
@@ -4399,7 +4412,8 @@ bool LayoutBox::needs_measure_before_children() const {
 }
 
 void LayoutBox::layout_inline_formatting_context(float containing_width,
-                                                 bool cb_intrinsic) {
+                                                 bool cb_intrinsic,
+                                                 float containing_height) {
     line_boxes.clear();
     const ComputedStyle& s = *style;
 
@@ -4627,13 +4641,21 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
     for (const auto& ch : children) {
         // The containing height an atomic inline's percentage height is a
         // share of: a declared height on this block is definite (a `height: 0`
-        // is a definite zero), and no declared height is unknown.
+        // is a definite zero), and no declared height is unknown -- except
+        // in an anonymous block the inline/block split made
+        // (`split_from_inline`): that box's height is its content's and was
+        // never declared, and Chromium 158 keeps the children's share of
+        // the height *it* was laid out against, so a block of height 300
+        // with `<img style="height:50%">` and a following block sibling
+        // gives the picture 150 and not the ratio's 100 (row 111).
         const float item_containing_height =
             (s.height >= 0.0f)
                 ? ((s.box_sizing == BoxSizing::BorderBox)
                        ? std::max(0.0f, s.height - h_padding_border)
                        : s.height)
-                : -1.0f;
+                : ((split_from_inline && containing_height >= 0.0f)
+                       ? containing_height
+                       : -1.0f);
         collect_items(ch, items, override_cache, available_width, s, false,
                       item_containing_height);
     }
@@ -6139,7 +6161,7 @@ void LayoutBox::resolve_list_markers(const std::shared_ptr<LayoutBox>& root) {
                 shown, ms.font_size, ms.font_weight, ms.font_family,
                 ms.font_style != FontStyle::Normal, ms.kerning_enabled(),
                 ms.font_width_class(), true, false, ms.ligature_flags(), 0u,
-                ms.letter_spacing_px, ms.word_spacing_px);
+                ms.letter_spacing_px, ms.word_spacing_px, ms.caps_flags());
             // The first line box of the principal box: its own, or the first
             // in-flow line of its first block descendants (an `li` whose
             // content is a `<p>` puts the marker on that paragraph's first

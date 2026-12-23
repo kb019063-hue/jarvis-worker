@@ -1,0 +1,12 @@
+stage: open
+READ	function
+HIT	#number1 @ 430.68,248.24 -> input#number1
+READ	number1
+READ	number2
+READ	06
+HIT	#number2 @ 430.68,297.84 -> input#number2
+READ	number2
+READ	<empty>
+READ	07
+READ	Result: 0
+END

@@ -7,7 +7,11 @@ measurement happened, and no test could see that the measurement would have
 asked for the wrong face. The text metrics the rest of that file computes for
 carets did run, and asked `measure_text` for the **normal** width class whatever
 `font-stretch` the page had set, because Phase 1325's pass through the cascade,
-layout and paint stopped at the `Selection`-side consumer.
+layout and paint stopped at the `Selection`-side consumer. Phase 1346 fixed
+those six calls (the caret columns behind `Selection.modify`'s line motion) and
+found that the range's own geometry was still a stub; the rect this phase adds
+inherits the same rule — `text_box` and `piece_x` take the fragment's width
+class with the rest of its style.
 
 The stub is old and cheap to date: `git log -S` on the unshallowed clone finds
 the `js_construct(r.ctor("DOMRect"), {})` line in the commit that first exposed

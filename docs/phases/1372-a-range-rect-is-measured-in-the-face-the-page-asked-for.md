@@ -13,11 +13,11 @@ the line layout drew.
 
 Row: [`ROADMAP.md`](../../ROADMAP.md) Tier 1 row 1, whose **Still open** clause
 said "CSS `font-stretch` face selection done (Phase 1325) …" and left the
-`Selection`-side consumer of the computed value open: the text metrics
-`src/js/DomTraversalBindings.cpp` computes for a range called
-`measure_text(text, size, weight, family, italic)` — five arguments, so the
-width class defaulted to `5`, the normal one. Task:
-[`docs/tasks/1325-a-range-rect-is-measured-at-the-normal-width.md`](../tasks/1325-a-range-rect-is-measured-at-the-normal-width.md).
+`Selection`-side consumer of the computed value open. Phase 1346 took the
+caret-column half of it (the six `measure_text` calls behind `caret_x` and
+`line_points`) and, finding `Range`'s geometry to be stubs rather than a
+measurement, filed what was left as its own task. This phase does that task.
+Task: [`docs/tasks/1346-range-rectangles-return-empty-geometry.md`](../tasks/1346-range-rectangles-return-empty-geometry.md).
 Finding: [1372](../findings/1372-the-range-asked-for-the-normal-face.md).
 
 ## What was wrong
@@ -34,12 +34,12 @@ it at.
 **The measurement asked for the normal width.** Phase 1325 carried
 `font-stretch` from the cascade through face selection, layout and paint, so a
 run is measured and drawn in the condensed or expanded face the page asked for.
-The six `measure_text` calls in `DomTraversalBindings.cpp` that build the caret
-geometry — the per-fragment columns a caret is mapped onto (`line_points`), and
-the x a caret stands at on a fragment whose bidi direction was turned
-(`caret_x`) — were not part of that pass. They passed five arguments, so the
-width class was `5` and the **normal** face was asked for; a caret moving by
-line over a condensed run was mapped onto columns the line does not have.
+The `measure_text` calls in `DomTraversalBindings.cpp` that build the caret
+geometry were not part of that pass; they passed five arguments, so the width
+class was `5` and the **normal** face was asked for. Phase 1346 fixed those six.
+The same defect would have sat in the rect, which is why the rect is measured
+from the fragment's style throughout here: `text_box` and `piece_x` take the
+width class with the rest of the style.
 
 ## What changed
 
@@ -73,9 +73,6 @@ covers no text earns a zero-width rect at its end: `getClientRects()` lists it,
 `0,63,0,24` whose union stops at the previous line's bottom. It is a flag on one
 function, not a second implementation, so the two cannot drift.
 
-The six `measure_text` sites now pass `style->font_width_class()`, which closes
-the task's **Still open** clause.
-
 `tests/computed/1372-range-rects.html` and `.js` are the oracle page: thirteen
 cases (in-line, suffix, wrapped, cross-span, wholly-contained element, element
 boundaries, empty element, detached tree, collapsed carets, `scrollTop`, RTL,
@@ -101,9 +98,9 @@ whatever face the host has.
   own box, `# 20` the span's border-box height.
 - `Selection.modify`'s line motion over a two-face paragraph (condensed then
   expanded, wrapping at 200px) lands the caret at the second glyph of the
-  expanded line: `104,136,30,true,2`, Chromium 158's answer. With the six
-  `measure_text` sites reverted it answers `3`, which is what the normal width
-  measures.
+  expanded line: `104,136,30,true,2`, Chromium 158's answer. Reverting Phase
+  1346's six `measure_text` sites answers `3`, which is what the normal width
+  measures — the check holds that half too.
 - `./build/test_suite`: exit 0, 1203 cases passed, 0 failed.
 
 **Bite proof.** Restoring either stub fails the first checks; returning

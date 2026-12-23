@@ -637,6 +637,7 @@ DrawTextCommand fragment_text_command(const InlineFragment& frag) {
     text_cmd.font_weight = fs.font_weight;
     text_cmd.font_family = fs.font_family;
     text_cmd.font_italic = fs.font_style != FontStyle::Normal;
+    text_cmd.font_oblique_skew = fs.oblique_skew();
     text_cmd.font_kerning = fs.kerning_enabled();
     text_cmd.font_width_class = fs.font_width_class();
     text_cmd.font_ligatures = fs.ligature_flags();
@@ -697,6 +698,7 @@ void collect_text_clip_runs(const std::shared_ptr<LayoutBox>& box, std::vector<D
                 cmd.font_weight = fs.font_weight;
                 cmd.font_family = fs.font_family;
                 cmd.font_italic = fs.font_style != FontStyle::Normal;
+                cmd.font_oblique_skew = fs.oblique_skew();
                 cmd.font_kerning = fs.kerning_enabled();
                 // The two word separations ride with the run, for the reason
                 // `font-kerning` does: layout measured with them, so the pen has
@@ -729,6 +731,7 @@ void collect_text_clip_runs(const std::shared_ptr<LayoutBox>& box, std::vector<D
                 cmd.font_weight = s.font_weight;
                 cmd.font_family = s.font_family;
                 cmd.font_italic = s.font_style != FontStyle::Normal;
+                cmd.font_oblique_skew = s.oblique_skew();
                 cmd.font_kerning = s.kerning_enabled();
                 // The two word separations ride with the run, for the reason
                 // `font-kerning` does: layout measured with them, so the pen has
@@ -748,6 +751,7 @@ void collect_text_clip_runs(const std::shared_ptr<LayoutBox>& box, std::vector<D
             cmd.font_weight = s.font_weight;
             cmd.font_family = s.font_family;
             cmd.font_italic = s.font_style != FontStyle::Normal;
+            cmd.font_oblique_skew = s.oblique_skew();
             cmd.font_kerning = s.kerning_enabled();
             // The two word separations ride with the run, for the reason
             // `font-kerning` does: layout measured with them, so the pen has
@@ -1298,6 +1302,7 @@ if (!box->line_boxes.empty()) {
         cmd.font_weight = ms.font_weight;
         cmd.font_family = ms.font_family;
         cmd.font_italic = ms.font_style != FontStyle::Normal;
+        cmd.font_oblique_skew = ms.oblique_skew();
         cmd.font_kerning = ms.kerning_enabled();
         // The two word separations ride with the run, for the reason
         // `font-kerning` does: layout measured with them, so the pen has
@@ -1848,6 +1853,7 @@ if (box->box_type == BoxType::TextNode) {
             cmd.font_weight = s.font_weight;
             cmd.font_family = s.font_family;
             cmd.font_italic = s.font_style != FontStyle::Normal;
+            cmd.font_oblique_skew = s.oblique_skew();
             cmd.font_kerning = s.kerning_enabled();
             // The two word separations ride with the run, for the reason
             // `font-kerning` does: layout measured with them, so the pen has
@@ -1870,6 +1876,7 @@ if (box->box_type == BoxType::TextNode) {
         cmd.font_weight = s.font_weight;
         cmd.font_family = s.font_family;
         cmd.font_italic = s.font_style != FontStyle::Normal;
+        cmd.font_oblique_skew = s.oblique_skew();
         cmd.font_kerning = s.kerning_enabled();
         // The two word separations ride with the run, for the reason
         // `font-kerning` does: layout measured with them, so the pen has

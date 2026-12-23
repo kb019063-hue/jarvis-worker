@@ -712,6 +712,17 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
         }
         return true;
     }
+    // `font-style` is the one property of this table whose value can be two
+    // words (CSS Fonts 4 §2.3): `oblique` and an angle of its own. Until Phase
+    // 1329 the table held the bare keyword alone, so `oblique 10deg` -- a
+    // value Chromium 158 keeps -- failed the grammar and the declaration was
+    // dropped before the cascade saw it.
+    if (name == "font-style") {
+        if (lower.rfind("oblique ", 0) == 0) {
+            return css_oblique_angle_degrees(std::string_view(lower).substr(7), nullptr);
+        }
+        return found->second.count(lower) != 0;
+    }
     return found->second.count(lower) != 0;
 }
 

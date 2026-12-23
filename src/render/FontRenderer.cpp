@@ -212,12 +212,8 @@ void flatten_cubic_bezier(
     flatten_cubic_bezier(mx, my, cx, cy, a3x, a3y, x1, y1, depth + 1, pts);
 }
 
-/// How far a synthesised oblique leans: 0.25 px of horizontal run per px of
-/// height above the baseline, which is tan(14 degrees) -- the angle CSS Fonts 4
-/// gives an `oblique` that names none, and the one Chrome skews by.
-constexpr float kSyntheticObliqueSkew = 0.25f;
-
-/// Leans a rasterized glyph as if it had come from an italic face.
+/// Leans a rasterized glyph as if it had come from an italic face, by
+/// `skew` px of run per px of height above the baseline.
 ///
 /// A host with no italic face is the normal case, not the exception -- the
 /// machine this was written on has six DejaVu files and not one of them is
@@ -230,18 +226,18 @@ constexpr float kSyntheticObliqueSkew = 0.25f;
 /// left, so the result is given room on both sides and its bearing moves with
 /// it. Getting that wrong is not cosmetic: clip the descender's overhang and
 /// the tail of every `g` is cut off.
-void apply_synthetic_oblique(GlyphBitmap& bmp) {
+void apply_synthetic_oblique(GlyphBitmap& bmp, float skew) {
     if (bmp.width <= 0 || bmp.height <= 0) return;
     if (bmp.coverage.size() < static_cast<std::size_t>(bmp.width) * static_cast<std::size_t>(bmp.height)) {
         return;
     }
 
-    const auto shift_of_row = [&bmp](int row) {
+    const auto shift_of_row = [&bmp, skew](int row) {
         // `bearing_y` is how far the top row is above the baseline, so row `r`
         // is `bearing_y - r` px above it, and leans right by that much times
         // the skew.
         const float above_baseline = static_cast<float>(bmp.bearing_y - row);
-        return static_cast<int>(std::lround(kSyntheticObliqueSkew * above_baseline));
+        return static_cast<int>(std::lround(skew * above_baseline));
     };
 
     int min_shift = 0;
@@ -7636,7 +7632,8 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                                                                 bool kerning, bool visual_rtl,
                                                                 bool pre_reversed, int width_class,
                                                                 uint8_t ligature_flags,
-                                                                uint32_t script_context) const {
+                                                                uint32_t script_context,
+                                                                float oblique_skew) const {
     std::vector<ShapedGlyph> out;
     if (utf8_text.empty()) return out;
 
@@ -7921,7 +7918,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                 shaped.x_offset = static_cast<float>(pg.x_offset) * scale;
                 shaped.y_offset = static_cast<float>(pg.y_offset) * scale;
                 if (fr.shear && shaped.y_offset != 0.0f) {
-                    shaped.x_offset += kSyntheticObliqueSkew * shaped.y_offset;
+                    shaped.x_offset += oblique_skew * shaped.y_offset;
                 }
                 fr.glyphs.push_back(shaped);
             }
@@ -7991,10 +7988,12 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                                                                bool pre_reversed,
                                                                int width_class,
                                                                uint8_t ligature_flags,
-                                                               uint32_t script_context) const {
+                                                               uint32_t script_context,
+                                                               float oblique_skew) const {
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     return shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
-                      visual_rtl, pre_reversed, width_class, ligature_flags, script_context);
+                      visual_rtl, pre_reversed, width_class, ligature_flags, script_context,
+                      oblique_skew);
 }
 
 float FontRenderer::kerning_px_shaped(const ShapedGlyph& left, const ShapedGlyph& right,
@@ -8008,13 +8007,16 @@ float FontRenderer::kerning_px_shaped(const ShapedGlyph& left, const ShapedGlyph
 }
 
 const GlyphBitmap& FontRenderer::get_glyph_shaped(const ShapedGlyph& glyph, int pixel_size,
-                                                  int font_weight) {
+                                                  int font_weight, float oblique_skew) {
     const int px = std::clamp(pixel_size, 6, 160);
     const int weight = std::clamp(font_weight, 1, 1000);
     const bool bold = weight >= 600;
     // Full face identity: folding pointer bits aliases simultaneously live
-    // family faces, now commonplace when one list spans many fonts.
-    const GlyphCacheKey key{glyph.face, glyph.glyph, 0, px, weight, 5, glyph.shear, true};
+    // family faces, now commonplace when one list spans many fonts. The skew
+    // is in the key as an amount, not as "slanted": `oblique` leans 14deg and
+    // `oblique 10deg` does not, and the two are different bitmaps of a glyph.
+    const int skew_milli = glyph.shear ? static_cast<int>(std::lround(oblique_skew * 1000.0f)) : 0;
+    const GlyphCacheKey key{glyph.face, glyph.glyph, 0, px, weight, 5, skew_milli, true};
     auto it = m_cache.find(key);
     if (it != m_cache.end()) return it->second;
     if (m_cache.size() >= kMaxCachedGlyphs) m_cache.clear();
@@ -8025,7 +8027,7 @@ const GlyphBitmap& FontRenderer::get_glyph_shaped(const ShapedGlyph& glyph, int 
     } else {
         bmp = rasterize_fallback_8x8(glyph.glyph, px, bold);
     }
-    if (glyph.shear) apply_synthetic_oblique(bmp);
+    if (glyph.shear) apply_synthetic_oblique(bmp, oblique_skew);
 
     auto [ins, _] = m_cache.emplace(key, std::move(bmp));
     return ins->second;
@@ -8133,7 +8135,8 @@ const GlyphBitmap& FontRenderer::get_glyph(uint32_t codepoint, int pixel_size, i
     const bool bold = weight >= 600;
     // Keep every family/list id bit. Expanded lists must not collide with
     // each other, the public sentinels, or families 8192 positions apart.
-    const GlyphCacheKey key{nullptr, codepoint, family_id, px, weight, stretch_class, italic, false};
+    const int skew_milli = italic ? static_cast<int>(std::lround(kSyntheticObliqueSkew * 1000.0f)) : 0;
+    const GlyphCacheKey key{nullptr, codepoint, family_id, px, weight, stretch_class, skew_milli, false};
     auto it = m_cache.find(key);
     if (it != m_cache.end()) return it->second;
 
@@ -8149,7 +8152,7 @@ const GlyphBitmap& FontRenderer::get_glyph(uint32_t codepoint, int pixel_size, i
     } else {
         bmp = rasterize_fallback_8x8(codepoint, px, bold);
     }
-    if (shear) apply_synthetic_oblique(bmp);
+    if (shear) apply_synthetic_oblique(bmp, kSyntheticObliqueSkew);
 
     auto [ins, _] = m_cache.emplace(key, std::move(bmp));
     return ins->second;
@@ -8171,6 +8174,7 @@ void FontRenderer::draw_text(
     uint8_t ligature_flags,
     float baseline_offset,
     uint32_t script_context,
+    float oblique_skew,
     float letter_spacing,
     float word_spacing
 ) {
@@ -8213,13 +8217,14 @@ void FontRenderer::draw_text(
     // ink agree to the pixel.
     std::vector<ShapedGlyph> shaped =
         shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
-                   visual_rtl, pre_reversed, width_class, ligature_flags, script_context);
+                   visual_rtl, pre_reversed, width_class, ligature_flags, script_context,
+                   oblique_skew);
     // The same words `measure_text` widened, widened the same way: the pen
     // lands where layout said the next glyph goes, not where the face alone
     // would have put it.
     apply_char_spacing(shaped, utf8_text, letter_spacing, word_spacing, true);
     for (std::size_t i = 0; i < shaped.size(); ++i) {
-        const GlyphBitmap& g = get_glyph_shaped(shaped[i], px_size, font_weight);
+        const GlyphBitmap& g = get_glyph_shaped(shaped[i], px_size, font_weight, oblique_skew);
         if (g.width > 0 && g.height > 0) {
             const int gx0 = static_cast<int>(std::lround(pen_x + shaped[i].x_offset)) + g.bearing_x;
             const int gy0 = baseline_y - static_cast<int>(std::lround(shaped[i].y_offset)) - g.bearing_y;

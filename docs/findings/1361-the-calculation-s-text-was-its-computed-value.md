@@ -24,7 +24,10 @@ had no fold of their own, and `font-weight` had more than a fold missing: its
 1..1000 range and its quarter step were applied nowhere on the read path.
 
 Phase 1284 left this as the first item of the row's `What is left`, after the
-digits themselves were settled.
+digits themselves were settled. The row is
+`docs/tasks/1267-a-calculated-number-with-a-repeating-fraction-prints-seventeen-digits.md`
+(row 126 of the table); the phase is
+[1361](../phases/1361-a-number-property-computes-the-number-its-calculation-makes.md).
 
 ## What the browser does
 

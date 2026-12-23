@@ -1,4 +1,4 @@
-# Phase 1361: a `<number>` property computes the number its calculation makes
+# Phase 1361: a calculated number prints six significant digits — its computed value
 
 Row `docs/tasks/1267-a-calculated-number-with-a-repeating-fraction-prints-seventeen-digits.md`
 (row 126 of the table), failing

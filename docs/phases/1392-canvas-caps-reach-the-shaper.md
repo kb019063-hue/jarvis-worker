@@ -26,6 +26,15 @@ No synthetic caps are added when the chosen font lacks the feature.
   in its right edge. Six remaining mixed-script readings differ in the
   fallback case; there is no new loss. Browser synthesis remains out of scope.
 
+- `make -j2 test`: 1,219 engine suites and 114 cross-origin checks pass.
+- `make -j2 conformance js-conformance dom-conformance url-conformance
+  xml-conformance wpt diff-trees diff-xml` (run individually): all gates pass.
+  JS is 1201/1203, WPT is 10135/10390 with no unlisted failures; XML
+  differential compares 4,000 documents and 3,000 round-trip trees with zero
+  unexpected differences. `diff-xml` required installing Python `lxml`.
+- The targeted ASan/UBSan build was terminated after its two compiler jobs
+  exceeded the sandbox's memory, so the sanitizer suite and fuzz remain to run.
+
 The original fixture's feature shaping was independently checked against
 HarfBuzz in Phase 1349. The unimplemented CSS raw feature tags and other
 `font-variant` groups remain in the task, as does synthesized small caps.

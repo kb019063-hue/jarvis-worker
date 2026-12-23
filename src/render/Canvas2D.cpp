@@ -906,6 +906,62 @@ void CanvasRenderingContext2D::apply_text_spacing(std::vector<FontRenderer::Shap
     }
 }
 
+namespace {
+
+// The five composite operations whose result with an empty source is not the
+// destination: `copy` replaces it, and the four `source-in`/`source-out`/
+// `destination-in`/`destination-atop` scale or drop it. Every other operation,
+// including the blend modes, leaves an untouched pixel as it found it.
+bool composite_op_reads_the_destination(const std::string& op) {
+    return op == "copy" || op == "source-in" || op == "source-out" ||
+           op == "destination-in" || op == "destination-atop";
+}
+
+}  // namespace
+
+// Phase 1380. Chromium 158 empties the whole clip region of a draw under these
+// operations, not only the pixels the shape covers: a `copy` fillRect of one
+// pixel leaves that pixel and clears the other 63 of an 8 by 8 canvas, and under
+// a `rect(2, 2, 2, 2)` clip exactly those four pixels go. The engine painted the
+// covered pixels and stopped, which is the Canvas 2D reading and not the
+// browser's.
+CanvasRenderingContext2D::DestinationReadGuard::DestinationReadGuard(
+    CanvasRenderingContext2D* context) {
+    if (!context || !context->has_backing_store()) return;
+    // A shadow capture records the primitive instead of painting it, and its
+    // replay would compose against the snapshot the shadow itself should have
+    // been under; a shadowed draw keeps the covered-pixels-only behaviour, as
+    // it did before this phase.
+    if (context->m_capture_depth > 0 || context->shadow_color.a != 0) return;
+    if (context->m_dst_snapshot_active) return;
+    if (!composite_op_reads_the_destination(context->global_composite_operation)) return;
+    const int w = context->m_width;
+    const int h = context->m_height;
+    if (w <= 0 || h <= 0) return;
+    const std::size_t count = static_cast<std::size_t>(w) * static_cast<std::size_t>(h);
+    if (context->m_image->pixels.size() < count) return;
+
+    context->m_dst_snapshot.assign(context->m_image->pixels.begin(),
+                                   context->m_image->pixels.begin() +
+                                       static_cast<std::ptrdiff_t>(count));
+    // The empty source, everywhere: this is what the browser answers where the
+    // shape has no coverage. It goes through `set_pixel_safe` so the clip
+    // decides which pixels the draw may touch at all.
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            context->set_pixel_safe(x, y, Color(0, 0, 0, 0), 255, false);
+        }
+    }
+    context->m_dst_snapshot_active = true;
+    context_ = context;
+}
+
+CanvasRenderingContext2D::DestinationReadGuard::~DestinationReadGuard() {
+    if (!context_) return;
+    context_->m_dst_snapshot_active = false;
+    std::vector<uint32_t>().swap(context_->m_dst_snapshot);
+}
+
 bool CanvasRenderingContext2D::text_direction_is_rtl() const {
     if (direction == "rtl") return true;
     if (direction == "ltr") return false;
@@ -3011,6 +3067,7 @@ CanvasRenderingContext2D::ShadowCapture::~ShadowCapture() {
 void CanvasRenderingContext2D::blit_text(const TextLayout& layout, float pen_user_x, float baseline_user_y,
                                          bool stroke) {
     if (layout.width <= 0 || layout.height <= 0) return;
+    DestinationReadGuard destination_guard(this);
     ShadowCapture shadow_guard(this);
     const float c = layout.condense;
     const float origin_x = pen_user_x - layout.pad_x * c;
@@ -3250,7 +3307,12 @@ void CanvasRenderingContext2D::composite_pixel_at(long long x, long long y, Colo
 
     const uint8_t original_alpha = c.a;
     const float ga = std::clamp(global_alpha, 0.0f, 1.0f);
-    const Color dst = Color::from_argb(m_image->pixels[idx]);
+    // Under a `DestinationReadGuard` the destination is the pixel as it was
+    // before this primitive; the bitmap already holds the empty-source result.
+    Color dst = Color::from_argb(m_image->pixels[idx]);
+    if (m_dst_snapshot_active && idx < m_dst_snapshot.size()) {
+        dst = Color::from_argb(m_dst_snapshot[idx]);
+    }
     if (ga != 1.0f) {
         const Color unscaled = c;
         // Phase 1334: shape coverage scales the source here; clip coverage
@@ -4457,6 +4519,7 @@ void CanvasRenderingContext2D::fill_rect(float x, float y, float w, float h) {
     if (!has_backing_store()) return;
     if (!is_finite_f(x) || !is_finite_f(y) || !is_finite_f(w) || !is_finite_f(h)) return;
     if (w == 0.0f || h == 0.0f) return;
+    DestinationReadGuard destination_guard(this);
     // §4.12.5.1: the shape covers its own shadow, so the shadow is drawn first
     // and this rectangle second. The capture is a no-op when no shadow is set.
     ShadowCapture shadow_guard(this);
@@ -4598,6 +4661,7 @@ void CanvasRenderingContext2D::stroke_rect(float x, float y, float w, float h) {
     if (!has_backing_store()) return;
     if (!is_finite_f(x) || !is_finite_f(y) || !is_finite_f(w) || !is_finite_f(h)) return;
     if (w == 0.0f && h == 0.0f) return;
+    DestinationReadGuard destination_guard(this);
 
     if (w < 0.0f) { x += w; w = -w; }
     if (h < 0.0f) { y += h; h = -h; }
@@ -5700,10 +5764,12 @@ void CanvasRenderingContext2D::stroke_paths(const std::vector<SubPath>& paths) {
 }
 
 void CanvasRenderingContext2D::stroke() {
+    DestinationReadGuard destination_guard(this);
     stroke_paths(m_paths);
 }
 
 void CanvasRenderingContext2D::fill(FillRule rule) {
+    DestinationReadGuard destination_guard(this);
     ShadowCapture shadow_guard(this);
     rasterize_paths(m_paths, rule, fill_style, fill_gradient, m_ctm.inverse(), fill_pattern);
 }
@@ -6192,6 +6258,7 @@ static Color sample_image_bicubic(const ImageData& img, float x, float y) {
 
 void CanvasRenderingContext2D::draw_image(const std::shared_ptr<ImageData>& img, float dx, float dy, float dw, float dh) {
     if (!has_backing_store() || !img || !img->is_valid()) return;
+    DestinationReadGuard destination_guard(this);
     ShadowCapture shadow_guard(this);
     if (!is_finite_f(dx) || !is_finite_f(dy) || !is_finite_f(dw) || !is_finite_f(dh)) return;
 

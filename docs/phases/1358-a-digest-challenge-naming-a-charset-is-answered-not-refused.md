@@ -70,7 +70,12 @@ at `ISO-8859-1` with the 401 unanswered, before the fix touches anything.
 
 - `make -j2 suite SUITE=tests/suites/1358-a-digest-challenge-naming-a-charset-is-answered.cpp`:
   fails before the change (assertion at the `ISO-8859-1` case: the 401
-  comes back unanswered), passes after.
+  comes back unanswered), passes after, and alone in the sanitizer build
+  by `make asan-suite SUITE=tests/suites/1358-a-digest-challenge-naming-a-charset-is-answered.cpp`
+  (run serially here: two sanitizer compiles side by side OOM-kill this
+  sandbox, as earlier phases found).
+- `make -j1 fuzz`: every part clean (parser, media 2,400 cases, colour, brotli,
+  network 57 curated + 150 mutations, 0 findings).
 - `make -j2 test`: **1196/1196** engine suites and **114/114** cross-origin
   checks passed.
 - `make -j2 conformance`: **1973/1973**. `make -j2 js-conformance`:

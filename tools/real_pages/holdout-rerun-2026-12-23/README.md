@@ -40,7 +40,13 @@ that click; it does not assert completion after an invalid target. See the
 Evidence: [Chromium](holdout-01/reference.json),
 [Litebird](holdout-01/litebird.json), [pixel review](holdout-01/review.json),
 [H1 log](holdout-01/H1.log), [H2 log](holdout-01/H2.log),
-[H3 log](holdout-01/H3.log).
+[H3 log](holdout-01/H3.log), [H4 log](holdout-01/H4.log).
+
+The current frozen H2 steps assert focus, selection and panel visibility; they
+have no DOMRect coordinate assertion. The November README's geometry failure
+is historical; this rerun does not claim that a geometry assertion is part of
+the current H2 gate. The separate geometry task records an earlier correction
+and remeasurement, but no geometry gate was added here.
 
 ## Holdout 02
 
@@ -65,6 +71,21 @@ Evidence: [Chromium](holdout-02/reference.json),
 [H1 log](holdout-02/H1.log), [H2 log](holdout-02/H2.log),
 [H3 log](holdout-02/H3.log), [H4 log](holdout-02/H4.log).
 
+## Updated findings and remaining work
+
+| Remaining failure | Open task | What it establishes |
+| --- | --- | --- |
+| 01 H4 · TodoMVC checkbox | [Checkbox hit target](../../../docs/tasks/1365-todomvc-checkbox-hit-target.md) | Add works; a center hit on an unassociated sibling `label` stops the frozen driver. Completion is not measured after that. The separate label-activation fix is not a workaround. |
+| 02 H1 · Popover | [Declarative popover visibility](../../../docs/tasks/1365-declarative-popover-visibility.md) | The popover is already visible; initial-hidden and hidden-again fail. The shown-with-text check alone is insufficient. |
+| 02 H2 · Worker | [Worker input change/output](../../../docs/tasks/1365-worker-multiply-result-after-input-change.md) | Tab moves focus, and both field values match Chromium, but the output stays `0`. `change` delivery versus worker/message handling remains unresolved. |
+
+The improvements are limited to the measured gates: Rust navigation and W3C
+panel interaction now pass; MDN dialog cancellation and restored focus still
+pass; URL query navigation and its decoded table now pass. The MDN open frame
+and all post-action frames still differ from Chromium. These are not fixes in
+this PR; no frozen gate or engine source was changed. The open rows are new
+and separate, not a claim that these failures were repaired.
+
 ## Visual scope and reproducibility
 
 All **eight** post-action pairs were reviewed and were **not pixel-identical**.
@@ -85,7 +106,22 @@ once against the same production engine objects. SHA-256:
 Additional checks: `make -j2 test` passed **1,202 engine suites** and
 **114 cross-origin checks**; `check_docs.py --base origin/main` and
 `check_suites.py` passed. The pixel script reproduced both committed reviews
-byte-for-byte.
+byte-for-byte. The evidence verifier also checks all reference gates, the
+three recorded native failures, process exits, exact hit-target refusal,
+trace/log agreement, and all 18 frame summaries. It exits 0 only when the
+recorded checkpoint is consistent; it still reports the native failures. Its
+unit tests include negative controls for false passes, missing gates, wrong
+hits, missing logs and incorrect pixel summaries. The separate worker probe
+only observes state; it does not mutate the page or call handlers. All 12
+verifier tests passed with Pillow installed, and the 18 PNG pairs matched the
+committed reviews. The additional local checks passed: `make conformance`
+(1,973/1,973), `make js-conformance` (1,201/1,203), `make dom-conformance`
+(678/678), `make url-conformance` (1,188/1,188), `make xml-conformance`
+(1,718/1,718), `make wpt` (10,128/10,384; 256 listed failures, zero
+unlisted), `make diff-trees` (6,000 corrected comparisons, zero differences),
+and `make diff-xml` (4,000 generated XML inputs, zero differences; 3,000
+round trips, all identical). These are existing floors, not new scoreboard
+changes.
 
 From repository root, in a fresh scratch directory:
 
@@ -105,13 +141,24 @@ for n in 01 02; do
   node tools/real_pages/holdout-$n/oracle.cjs "$R/sites-$n" "$R/results-$n"
   python3 tools/real_pages/holdout-$n/run.py "$R/sites-$n" "$R/results-$n" "$R/driver"
 done
-# Optional pixel comparison; Pillow is needed only here.
-python3 -m pip install Pillow
+# Pillow is needed only to recompute PNG comparisons.
+python3 -m pip install --target "$R/python" Pillow
+export PYTHONPATH="$R/python${PYTHONPATH:+:$PYTHONPATH}"
 for n in 01 02; do
   python3 tools/real_pages/holdout-rerun-2026-12-23/pixel_diff.py "$n" "$R/results-$n" \
     --output "$R/results-$n/review.json"
 done
+python3 tools/real_pages/holdout-rerun-2026-12-23/worker_probe.py "$R/sites-02" "$R/driver" \
+  --output "$R/results-02/worker-diagnostic.log" --shots "$R/results-02/worker-"
+python3 tools/real_pages/holdout-rerun-2026-12-23/verify.py --runs "$R"
+python3 -m unittest discover -s tools/real_pages/holdout-rerun-2026-12-23 -p 'test_*.py'
 ```
+
+Without PNGs or Pillow, `python3 tools/real_pages/holdout-rerun-2026-12-23/verify.py`
+checks the committed JSON, logs and pixel summaries. The `--runs` form is for
+reproducing this dated checkpoint: it also checks that all 18 PNG pairs produce
+the recorded counts. For a later engine revision, retain a new evidence
+folder rather than overwriting this checkpoint.
 
 The capture scripts download only the pinned public snapshots. The native
 driver denies new sockets; Chromium replays the saved origin. No live site or

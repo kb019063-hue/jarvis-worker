@@ -32,8 +32,13 @@ No synthetic caps are added when the chosen font lacks the feature.
   JS is 1201/1203, WPT is 10135/10390 with no unlisted failures; XML
   differential compares 4,000 documents and 3,000 round-trip trees with zero
   unexpected differences. `diff-xml` required installing Python `lxml`.
-- The targeted ASan/UBSan build was terminated after its two compiler jobs
-  exceeded the sandbox's memory, so the sanitizer suite and fuzz remain to run.
+- `make -j1 asan-build` followed by `make -j2 asan-suite
+  SUITE=tests/suites/1392-canvas-caps-shape-text.cpp`: all 37 checks pass
+  under ASan/UBSan. The first two-compiler build exceeded this sandbox's memory;
+  building the sanitizer objects serially made the prescribed suite possible.
+- `make fuzz` alone: pass, including 400 mutations, 400 pipeline runs, 2,400
+  media mutations, 5,009 color inputs and 57 network cases plus 150 mutations;
+  no findings.
 
 The original fixture's feature shaping was independently checked against
 HarfBuzz in Phase 1349. The unimplemented CSS raw feature tags and other

@@ -912,7 +912,7 @@ was when the last watch ended.
 | | | | |
 | **A float, a box with `overflow` other than `visible` and an inline-block grow to their lowest float although they have a height of their own** ([task](docs/tasks/1156-a-box-with-a-height-of-its-own-grows-to-its-lowest-float.md)) | | | |
 | | | | |
-| **A `flow-root` box's auto height does not grow to its floats, where the browser contains them in it** ([task](docs/tasks/1335-a-flow-root-box-does-not-contain-its-floats.md)) | | | |
+| ~~**A `flow-root` box's auto height does not grow to its floats, where the browser contains them in it**~~ **Done in Phase 1397** ([phase](docs/phases/1397-flow-root-float-containment.md), [finding](docs/findings/1397-flow-root-float-containment.md)) ([task](docs/tasks/1335-a-flow-root-box-does-not-contain-its-floats.md)) | | | |
 | | | | |
 | **A line is only as high as the inline-flex or inline-grid on it** ([task](docs/tasks/1151-a-line-is-only-as-high-as-the-inline-flex-or-grid-on-it.md)) | | | |
 | | | | |

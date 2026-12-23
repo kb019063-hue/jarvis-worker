@@ -5,6 +5,7 @@
 #include "litebird/xml/XmlDom.hpp"
 #include "litebird/dom/Selector.hpp"
 #include "litebird/dom/TreeWalk.hpp"
+#include "litebird/css/StyleResolver.hpp"
 #include "litebird/html/HtmlParser.hpp"
 #include "litebird/render/SvgRenderer.hpp"
 
@@ -328,6 +329,12 @@ ScrollArea scroll_area(const Element& element) {
 void ancestor_scroll_offset(const Element& element, float& x, float& y) {
     x = 0.0f;
     y = 0.0f;
+    // A `position: fixed` box is placed against the viewport, not against its
+    // ancestors, so no ancestor's scroll moves it -- and what it holds does not
+    // move with anything above it either: the sum stops at the nearest fixed
+    // box, and a fixed element itself starts outside every scroll (CSS 2.1
+    // §9.6.1; Phase 1363, whose paint follows the same rule).
+    if (element.layout_position() == static_cast<uint8_t>(Position::Fixed)) return;
     std::shared_ptr<Node> at = element.parent();
     while (at) {
         if (at->is_element()) {
@@ -336,6 +343,7 @@ void ancestor_scroll_offset(const Element& element, float& x, float& y) {
                 const float zoom = ancestor.effective_zoom();
                 x += ancestor.scroll_left() * zoom;
                 y += ancestor.scroll_top() * zoom;
+                if (ancestor.layout_position() == static_cast<uint8_t>(Position::Fixed)) break;
             }
         }
         at = at->parent();

@@ -437,6 +437,39 @@ bool box_clips(const LayoutBox& box) {
     return s.overflow != Overflow::Visible || s.contains_paint();
 }
 
+/// The offset a box's *contents* are painted at: the `scrollLeft`/`scrollTop`
+/// its element keeps, in CSS pixels (CSS Overflow 3 §2.2; Phase 1363). The
+/// engine's layout does not move for it -- Phase 1355 made the two rect
+/// answers move instead -- so a box whose content is scrolled was painted
+/// where it would have stood unscrolled, and the clip below it held the wrong
+/// part of the page still. A box that is no scroll container keeps both at 0.
+Point painted_scroll_offset(const LayoutBox& box) {
+    if (!box.node || !box.node->is_element()) return Point(0.0f, 0.0f);
+    const Element& el = *box.node->as_element();
+    return Point(el.scroll_left(), el.scroll_top());
+}
+
+/// The offset the boxes *above* this one have already put the pen through: a
+/// box is painted inside every clipping ancestor's translate, which is what
+/// makes a scrolled page move. A `position: fixed` box is laid out against the
+/// viewport and does not move with them, so it cancels this (CSS 2.1 §9.6.1:
+/// a fixed box's containing block is the viewport).
+Point inherited_scroll_offset(const Node* node) {
+    Point total(0.0f, 0.0f);
+    for (std::shared_ptr<Node> n = node ? node->parent() : nullptr; n; n = n->parent()) {
+        if (!n->is_element()) continue;
+        const Element& el = *n->as_element();
+        total.x += el.scroll_left();
+        total.y += el.scroll_top();
+        // A fixed ancestor is placed against the viewport: its own scroll still
+        // moves what it holds, and nothing above it does (the same rule
+        // `ancestor_scroll_offset` in DomElementBindings.cpp follows for
+        // `getBoundingClientRect`, so a fixed box's rect and its ink agree).
+        if (el.layout_position() == static_cast<uint8_t>(Position::Fixed)) break;
+    }
+    return total;
+}
+
 /// A non-identity transform creates a stacking context (CSS Transforms 1 s3).
 bool box_has_transform(const LayoutBox& box) {
     const ComputedStyle& s = *box.style;
@@ -2091,6 +2124,17 @@ void paint_atom(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLay
     const ComputedStyle& s = *box->style;
     const bool has_opacity = s.opacity < 1.0f;
     if (has_opacity) list.add(PushOpacityCommand{s.opacity});
+    // A `position: fixed` box is laid out against the viewport, so it does not
+    // travel with an ancestor's scroll: cancel the translate the ancestors
+    // pushed before this box's own chrome is drawn, or a fixed header would
+    // slide away the moment the page it sits in was scrolled (Phase 1363).
+    Point cancelled(0.0f, 0.0f);
+    if (s.position == Position::Fixed) {
+        cancelled = inherited_scroll_offset(box->node.get());
+        if (cancelled.x != 0.0f || cancelled.y != 0.0f) {
+            list.add(PushTransformCommand{TransformMatrix2D::translation(cancelled.x, cancelled.y)});
+        }
+    }
     const bool has_t = box_has_transform(*box);
     if (has_t) list.add(PushTransformCommand{s.transform_matrix});
 
@@ -2109,6 +2153,15 @@ void paint_atom(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLay
         clip.border_radius = s.border_radius;
         list.add(clip);
     }
+    // The contents are painted at the box's scroll offset, inside the clip that
+    // is its scrollport: without this the clip held the part of the page that
+    // had already been scrolled away, and the part that should show stayed
+    // below it (Phase 1363). The clip is pushed first and so is mapped through
+    // the transform in force at the box's own position -- the scrollport does
+    // not scroll with what it holds.
+    const Point scroll = painted_scroll_offset(*box);
+    const bool scrolled = scroll.x != 0.0f || scroll.y != 0.0f;
+    if (scrolled) list.add(PushTransformCommand{TransformMatrix2D::translation(-scroll.x, -scroll.y)});
     emit_contents(box, list, top);
     // A box that established an inline formatting context painted all of its
     // in-flow children into its lines; there is nothing left to walk of them.
@@ -2122,8 +2175,10 @@ void paint_atom(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLay
         paint_stacking_contexts(box, list, /*negative=*/false, top);  // steps 8 and 9
     }
 
+    if (scrolled) list.add(PopTransformCommand{});
     if (clips) list.add(PopClipCommand{});
     if (has_t) list.add(PopTransformCommand{});
+    if (cancelled.x != 0.0f || cancelled.y != 0.0f) list.add(PopTransformCommand{});
     if (has_opacity) list.add(PopOpacityCommand{});
 }
 } // namespace

@@ -69,7 +69,8 @@ Web Platform Tests: 1095/1128 subtests pass in 46 files; 33 fail as listed, 0 fa
   recursion in and out, the collector, a worker, a page that goes while a module
   compiles, every prefix of a module and six changes to each of its bytes.
 @ASAN@
-@TEST262@
+- **test262**, `built-ins language annexB`, against `main`'s binary at `2fcd5e95f`:
+  40,870 of 47,967 before and after; no test is lost and none gained.
 
 ## How fast
 

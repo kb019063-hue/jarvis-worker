@@ -638,8 +638,11 @@ int main(int argc, char* argv[]) {
                           << " cls=" << r.selectors[0].specificity().classes
                           << " tags=" << r.selectors[0].specificity().tags << "\n";
                 for (const auto& d : r.declarations) {
-                    std::cout << "    " << litebird::terminal_safe(d.property) << ": "
-                              << litebird::terminal_safe(d.value) << ";\n";
+                    // `terminal_safe_line`: a custom property's value keeps
+                    // the page's tabs and newlines, and the dump is read a
+                    // line at a time (Phase 1370's rule, 23 December 2026).
+                    std::cout << "    " << litebird::terminal_safe_line(d.property) << ": "
+                              << litebird::terminal_safe_line(d.value) << ";\n";
                 }
             }
         }

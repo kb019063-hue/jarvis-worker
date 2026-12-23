@@ -1,0 +1,43 @@
+<!DOCTYPE html><html><head><style>
+html,body{margin:0;padding:0}
+body{width:800px;font:16px/19px Arial,sans-serif}
+.wrap{width:120px;font:16px/19px monospace}
+.ctr{width:200px;text-align:center;font:16px/19px monospace}
+</style></head><body>
+<div id=p1>Hello world</div>
+<div id=p2><b>bo</b>ld text</div>
+<div class=wrap id=p3>wrapwrapwrapwrapwrap</div>
+<div id=p4>line1<br>line2</div>
+<div id=p5>ab  cd</div>
+<div class=ctr id=p6>centered text here</div>
+<pre id=o style="margin:0;font:12px monospace"></pre>
+<script>
+function f(id, a, b) {
+  var el = document.getElementById(id);
+  var r = document.createRange();
+  r.setStart.apply(r, a); r.setEnd.apply(r, b);
+  var rects = r.getClientRects();
+  var br = r.getBoundingClientRect();
+  var out = [];
+  for (var i = 0; i < rects.length; i++) {
+    var q = rects[i];
+    out.push(Math.round(q.x*10)/10 + ',' + Math.round(q.y*10)/10 + ' ' + Math.round(q.width*100)/100 + 'x' + Math.round(q.height*100)/100);
+  }
+  return id + ' [' + out.join(' ; ') + '] B=' + Math.round(br.x*10)/10 + ',' + Math.round(br.y*10)/10 + ' ' + Math.round(br.width*100)/100 + 'x' + Math.round(br.height*100)/100;
+}
+var lines = [];
+var t1 = document.getElementById('p1').firstChild;
+lines.push(f('p1', [t1, 1], [t1, 4]));
+lines.push(f('p1', [t1, 0], [t1, 11]));
+lines.push(f('p2', [document.querySelector('#p2 b').firstChild, 0], [t1b = document.getElementById('p2').childNodes[1], 2]));
+lines.push(f('p3', [document.getElementById('p3').firstChild, 6], [document.getElementById('p3').firstChild, 14]));
+lines.push(f('p4', [document.getElementById('p4').firstChild, 0], [document.getElementById('p4').lastChild, 5]));
+lines.push(f('p5', [document.getElementById('p5').firstChild, 0], [document.getElementById('p5').firstChild, 6]));
+lines.push(f('p6', [document.getElementById('p6').firstChild, 9], [document.getElementById('p6').firstChild, 13]));
+var c = document.createRange(); c.setStart(t1, 4); c.setEnd(t1, 4);
+lines.push('collapsed rects=' + c.getClientRects().length + ' B=' + (function(){var b=c.getBoundingClientRect(); return Math.round(b.x*10)/10 + ',' + Math.round(b.y*10)/10 + ' ' + b.width + 'x' + b.height;})());
+var e = document.createRange(); e.setStart(document.getElementById('p4'), 1); e.setEnd(document.getElementById('p4'), 2);
+lines.push('empty(br) rects=' + e.getClientRects().length + ' B=' + (function(){var b=e.getBoundingClientRect(); return Math.round(b.x*10)/10 + ',' + Math.round(b.y*10)/10 + ' ' + b.width + 'x' + b.height;})());
+document.getElementById('o').textContent = 'RR1 ' + lines.join(' | ');
+</script>
+</body></html>

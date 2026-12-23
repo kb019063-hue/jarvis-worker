@@ -2,7 +2,9 @@
 
 A task first filed after Phase 1325 misidentified six `Selection.modify` caret/line measurements as Range geometry. Inspection of `DomTraversalBindings.cpp` showed that `Range.getClientRects()` is a stub returning `[]`, and `getBoundingClientRect()` returns a new empty `DOMRect`; neither performs text measurement. This is separate from the `Selection.modify` caret-column fix in Phase 1346.
 
-**Still open:** implement visible text-range rectangles and their bounding union, measured against Chromium for single and mixed inline fragments, line wrapping, whitespace, and collapsed/empty ranges.
+Phase 1387 implements both calls measured against Chromium 158.0.8127.0 across that whole list; the suite is `tests/suites/1387-range-client-rectangles.cpp` and the semantics it follows are [finding 1387](../findings/1387-the-rectangles-the-browser-hands-out-and-what-joins-them.md)'s.
+
+**Still open:** none. The three places the two answers still part ways — an empty undecorated span's zero-width rect, a centered line's rect width off a unit-exact centering offset, and an inline picture's baseline-aligned y — are recorded in the finding; the last two are the inline layout's own answers, visible through an element's `getBoundingClientRect` the same way.
 
 ## Files
 

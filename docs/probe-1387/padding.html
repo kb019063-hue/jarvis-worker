@@ -1,0 +1,25 @@
+<!DOCTYPE html><html><head><style>html,body{margin:0;padding:0}body{width:800px;font:16px/19px monospace}</style></head><body><div id="m5"><b><i style="padding-right:10px">xy</i></b></div>
+<div id="m6"><i style="padding-right:10px">xy</i></div>
+<pre id="o" style="margin:0;font:12px monospace"></pre><script>
+var rows = [];
+function f(id, a, b) {
+  var r = document.createRange();
+  r.setStart.apply(r, a); r.setEnd.apply(r, b);
+  var rects = r.getClientRects();
+  var out = [];
+  for (var i = 0; i < rects.length; i++) {
+    var q = rects[i];
+    out.push(Math.round(q.x*10)/10 + ',' + Math.round(q.y*10)/10 + ' ' + Math.round(q.width*100)/100 + 'x' + Math.round(q.height*100)/100);
+  }
+  return id + '[' + out.join(' ; ') + ']';
+}
+function el(id) { return document.getElementById(id); }
+var m5 = el('m5'), b5 = m5.firstElementChild, i5 = b5.firstElementChild;
+var m6 = el('m6'), i6 = m6.firstElementChild;
+rows.push(f('m5full', [m5, 0], [m5, 1]));
+rows.push(f('m5b', [b5, 0], [b5, 1]));
+rows.push(f('m5i', [i5, 0], [i5, 1]));
+rows.push(f('m6full', [m6, 0], [m6, 1]));
+rows.push(f('m6i', [i6, 0], [i6, 1]));
+document.getElementById('o').textContent = 'RS ' + rows.join(' | ');
+</script></body></html>

@@ -16,7 +16,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace litebird {
 namespace dom {
@@ -750,6 +752,21 @@ void insert_into_range(Realm& r, RangeState& state, const std::shared_ptr<Node>&
     if (state.collapsed()) state.end = {parent, offset};
 }
 
+// ---- Range rectangles -------------------------------------------------------
+// CSSOM View §11: the client rectangles of a live range are the visible text
+// fragments it covers, one rect per line box piece, plus the boxes of the
+// inlines wholly inside it, in viewport coordinates. Measured against
+// Chromium 158.0.8127.0 on the probe pages of Phase 1387 (single and mixed
+// fragments, a wrapped line, whitespace, a collapsed range and one whose only
+// content is a br): the browser gives text rects per line, one box per line
+// for the outermost styled inline it wholly covers (an inline the range only
+// reaches through — a boundary container or its ancestor — and the inner
+// inlines under a covered one add none), an inline-block's border box beside
+// the text after it, and zero-width rects for an empty span and a br; a
+// collapsed range is one zero-width rect at the caret, as tall as its line.
+struct RangeRectBox { float x{0.0f}, y{0.0f}, w{0.0f}, h{0.0f}; };
+std::vector<RangeRectBox> range_client_rect_boxes(Realm& r, RangeState& state);
+
 void setup_range(Iface& I) {
     I.constant("START_TO_START", 0);
     I.constant("START_TO_END", 1);
@@ -1012,12 +1029,27 @@ void setup_range(Iface& I) {
         return wrap(r, fragment);
     });
     I.method("getBoundingClientRect", 0, [](Realm& r, Args) {
-        this_range();
-        return js_construct(r.ctor("DOMRect"), {});
+        RangeState& state = this_range();
+        const auto boxes = range_client_rect_boxes(r, state);
+        if (boxes.empty()) return js_construct(r.ctor("DOMRect"), {});
+        float x0 = boxes.front().x, y0 = boxes.front().y;
+        float x1 = x0 + boxes.front().w, y1 = y0 + boxes.front().h;
+        for (const auto& b : boxes) {
+            x0 = std::min(x0, b.x);
+            y0 = std::min(y0, b.y);
+            x1 = std::max(x1, b.x + b.w);
+            y1 = std::max(y1, b.y + b.h);
+        }
+        return js_construct(r.ctor("DOMRect"), {num(x0), num(y0), num(x1 - x0), num(y1 - y0)});
     });
-    I.method("getClientRects", 0, [](Realm&, Args) {
-        this_range();
-        return JsValue::make_array();
+    I.method("getClientRects", 0, [](Realm& r, Args) {
+        RangeState& state = this_range();
+        const auto boxes = range_client_rect_boxes(r, state);
+        std::vector<JsValue> rects;
+        for (const auto& b : boxes) {
+            rects.push_back(js_construct(r.ctor("DOMRect"), {num(b.x), num(b.y), num(b.w), num(b.h)}));
+        }
+        return JsValue::make_array(rects);
     });
 }
 
@@ -2748,6 +2780,367 @@ inline void apply_modify(Realm& r, SelectionState& selection, RangeState* range,
 }
 
 } // namespace sel_modify
+
+// The boxes of what one range shows: text fragments sliced to the range's
+// boundaries, the atomic inlines, empty inlines and line breaks wholly inside
+// it, and one caret rect when the range is collapsed. Painted layout
+// coordinates less the document's scroll — the subtraction the element getter
+// does with an ancestor walk of its own; no scrolled ancestor of a range's
+// own is asked for here, which no probe of this phase scrolls.
+std::vector<RangeRectBox> range_client_rect_boxes(Realm& r, RangeState& state) {
+    std::vector<RangeRectBox> out;
+    if (!state.start.node || !state.end.node) return out;
+    if (is_attribute_boundary(state.start) || is_attribute_boundary(state.end)) return out;
+    sel_modify::Ctx ctx(r, state.start.node);
+    if (!ctx.ok) return out;
+
+    if (state.collapsed()) {
+        // A caret is one zero-width rect at the caret's x, as tall as its
+        // line (measured: `30.8,0 0x19` inside a 19px line).
+        float x = 0.0f;
+        if (!ctx.caret_x(state.start, x)) return out;
+        std::size_t line_id = 0;
+        float y = 0.0f, h = 0.0f;
+        if (ctx.line_of(state.start, line_id)) {
+            y = ctx.lines[line_id].line->rect.y;
+            h = ctx.lines[line_id].line->rect.height;
+        }
+        out.push_back({x, y, 0.0f, h});
+        return out;
+    }
+
+    FontRenderer& fonts = FontRenderer::instance();
+    // The range's window in one text node, in the node's own UTF-16 offsets:
+    // its boundary offsets where the range starts or ends inside it, the
+    // whole node where the range only passes through.
+    auto window_lo = [&](const Node* n) -> std::size_t {
+        return n == state.start.node.get() ? state.start.offset : 0;
+    };
+    auto window_hi = [&](const Node* n) -> std::size_t {
+        return n == state.end.node.get() ? state.end.offset : node_length(*n);
+    };
+    auto is_br_element = [](const Node& n) {
+        return n.is_element() &&
+               static_cast<const Element&>(n).element_namespace() == ElementNamespace::HTML &&
+               static_cast<const Element&>(n).tag_name() == "br";
+    };
+    // Whether the box of an element the range covers shows: the boundaries
+    // may sit on the box's own edges, where a caret rect would be (the
+    // browser answers the br of `line1<br>line2` for a range from after
+    // `line1` to before `line2`), but a box the range only reaches *through*
+    // — an ancestor of a boundary container — is the browser's partially
+    // contained node and adds nothing of its own: the `<b>` of
+    // `<b>bo</b>ld`, a range starting inside its text, answers its text's
+    // rects alone. The browser emits the box of every element wholly inside,
+    // styled inlines with their text as much as empty ones: `<b>ab</b> cd`
+    // from before the `b` to after it is three rects, the b's own, its
+    // text's, and the tail's.
+    auto box_in_range = [&](const std::shared_ptr<Node>& n) {
+        if (is_inclusive_ancestor(*n, *state.start.node) ||
+            is_inclusive_ancestor(*n, *state.end.node)) {
+            return false;
+        }
+        return compare_points({n, 0}, state.start) >= 0 &&
+               compare_points({n, node_length(*n)}, state.end) <= 0;
+    };
+
+    std::unordered_set<const Node*> boxed;  // elements whose box the walk handed over
+
+    // A `<br>` wholly inside the range answers a zero-width rect at the end
+    // of the line it ends (the browser keeps one; this engine's layout gives
+    // the br no box of its own): the line is the last one the last rendered
+    // text before it sits on. Collected before the walk so the rects come
+    // out in line order, after the text of their own line.
+    std::unordered_map<const Node*, std::size_t> br_lines;
+    std::function<const Node*(const Node&)> last_rendered_text = [&](const Node& at) -> const Node* {
+        const Node* found = nullptr;
+        for (const auto& child : at.children()) {
+            if (!child) continue;
+            if (ctx.text_pos.count(child.get())) found = child.get();
+            else if (const Node* deeper = last_rendered_text(*child)) found = deeper;
+        }
+        return found;
+    };
+    std::function<const Node*(const Node*)> prev_rendered_text = [&](const Node* from) -> const Node* {
+        if (!from) return nullptr;
+        for (std::shared_ptr<Node> s = from->previous_sibling(); s; s = s->previous_sibling()) {
+            if (ctx.text_pos.count(s.get())) return s.get();
+            if (const Node* deeper = last_rendered_text(*s)) return deeper;
+        }
+        return prev_rendered_text(from->parent().get());
+    };
+    std::function<void(const std::shared_ptr<Node>&)> find_brs = [&](const std::shared_ptr<Node>& n) {
+        if (is_br_element(*n) && box_in_range(n)) {
+            if (const Node* prev = prev_rendered_text(n.get())) {
+                auto it = ctx.info.find(prev);
+                if (it != ctx.info.end() && !it->second.line_ids.empty()) {
+                    br_lines.emplace(n.get(), it->second.line_ids.back());
+                }
+            }
+        }
+        for (const auto& child : n->children()) {
+            if (child) find_brs(child);
+        }
+    };
+    find_brs(common_ancestor(state));
+    std::unordered_set<const Node*> handled_brs;
+    auto emit_brs_of_line = [&](std::size_t line_id) {
+        for (const auto& [br_node, br_line] : br_lines) {
+            if (br_line != line_id || handled_brs.count(br_node)) continue;
+            handled_brs.insert(br_node);
+            LineBox* line = ctx.lines[line_id].line;
+            float xend = line->rect.x;
+            for (const InlineFragment& frag : line->fragments) {
+                xend = std::max(xend, frag.rect.x + frag.rect.width);
+            }
+            out.push_back({xend, line->rect.y, 0.0f, line->rect.height});
+            boxed.insert(br_node);
+        }
+    };
+
+    for (std::size_t line_id = 0; line_id < ctx.lines.size(); ++line_id) {
+        auto& ref = ctx.lines[line_id];
+        auto is_hang = [](const InlineFragment& frag) { return frag.is_space && !frag.preserve_space; };
+        std::size_t first = 0;
+        std::size_t last = ref.line->fragments.size();
+        while (first < last && is_hang(ref.line->fragments[first])) ++first;
+        while (last > first && is_hang(ref.line->fragments[last - 1])) --last;
+        const bool bidi_line = !ref.line->sources.empty();
+        std::unordered_map<std::size_t, std::size_t> cursor;
+        for (const sel_modify::Ctx::Piece& piece : ref.pieces) cursor.emplace(piece.text_index, piece.begin);
+        // The rects the browser hands out merge the contiguous slices of one
+        // text node on one line into one rect ("Hello world" is one rect, not
+        // its words'), so slices collect per node and flush when the next one
+        // does not continue them.
+        struct OpenSlice {
+            const Node* node{nullptr};
+            std::size_t upto{0};
+            float x0{0.0f}, x1{0.0f}, y{0.0f}, h{0.0f};
+            bool live{false};
+        } open;
+        auto flush_open = [&]() {
+            if (open.live) out.push_back({open.x0, open.y, open.x1 - open.x0, open.h});
+            open = OpenSlice{};
+        };
+        // The boxes the browser hands out for the styled inlines it wholly
+        // covers: one per line, the union of the fragments the element shows
+        // on the line, handed over just before its first fragment's own rect
+        // (measured: a range around the `b` of `<b>ab</b> cd ef` is three
+        // rects — the b's box, its text's, the tail's — while the `b` of
+        // `<b>bo</b>ld`, a range starting inside its text, adds none, and of
+        // `<b><i>x</i></b>` wholly covered only the outer b's box shows). The
+        // engine's line fragments carry text and replaced boxes only — a
+        // styled inline's own box has no fragment — so the box synthesizes
+        // from the fragments it contains, which is the browser's border box
+        // for an inline with no padding or border of its own. An inline with
+        // no fragment on a line (an empty span) has nothing to synthesize
+        // from and adds none, where the browser still answers a zero-width
+        // one.
+        std::unordered_map<const Node*, std::pair<Rect, std::size_t>> elem_boxes;
+        for (std::size_t fi = first; fi < last; ++fi) {
+            const InlineFragment& frag = ref.line->fragments[fi];
+            if (!frag.box || !frag.box->node) continue;
+            std::vector<const LayoutBox*> chain;
+            for (auto p = frag.box->parent.lock();
+                 p && p->box_type == BoxType::InlineNode && p->node; p = p->parent.lock()) {
+                // An atomic inline hands its own border box over directly; it
+                // is not one of the styled boxes a chain merges into.
+                if (p->style && p->style->is_inline_block()) continue;
+                chain.push_back(p.get());
+            }
+            const LayoutBox* emitter = nullptr;
+            for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+                if (box_in_range((*it)->node)) {
+                    emitter = *it;
+                    break;
+                }
+            }
+            if (!emitter) continue;
+            const Node* enode = emitter->node.get();
+            auto slot = elem_boxes.find(enode);
+            if (slot == elem_boxes.end()) {
+                elem_boxes.emplace(enode, std::make_pair(frag.rect, fi));
+            } else {
+                Rect& u = slot->second.first;
+                const float right = std::max(u.x + u.width, frag.rect.x + frag.rect.width);
+                const float bottom = std::max(u.y + u.height, frag.rect.y + frag.rect.height);
+                u.x = std::min(u.x, frag.rect.x);
+                u.y = std::min(u.y, frag.rect.y);
+                u.width = right - u.x;
+                u.height = bottom - u.y;
+            }
+        }
+        for (std::size_t fi = first; fi < last; ++fi) {
+            const InlineFragment& frag = ref.line->fragments[fi];
+            if (!frag.box || !frag.box->node) continue;
+            Node* fnode = frag.box->node.get();
+            // The browser hands the covered inline's box out before the rects
+            // of what it contains, so a box collected for this fragment's
+            // chain goes first (a covered inline's first fragment can lie
+            // outside the range — `<b>ab <i>cd</i></b>` from the `i` on — and
+            // the box still shows).
+            for (const auto& [enode, boxed_at] : elem_boxes) {
+                if (boxed_at.second != fi || boxed.count(enode)) continue;
+                flush_open();
+                out.push_back({boxed_at.first.x, boxed_at.first.y,
+                               boxed_at.first.width, boxed_at.first.height});
+                boxed.insert(enode);
+            }
+            if (!fnode->is_text()) {
+                flush_open();
+                const bool atomic = frag.box->box_type == BoxType::ImageNode ||
+                                    (frag.box->style && frag.box->style->is_inline_block());
+                if (atomic) {
+                    // The border box of an image or inline-block is its own
+                    // rect, beside whatever the range covers around it.
+                    if (!box_in_range(frag.box->node)) continue;
+                    out.push_back({frag.rect.x, frag.rect.y, frag.rect.width, frag.rect.height});
+                    boxed.insert(fnode);
+                    continue;
+                }
+                // A styled inline with visible decoration (padding, border,
+                // background) carries a fragment of its own for it — empty,
+                // spanning the decoration. It is not a rect of its own: it
+                // joins the union of the outermost covered inline of its
+                // chain, itself when no ancestor qualifies (the padding box
+                // of `<b style="padding-left:10px">xy</b>` wholly covered is
+                // the b's own rect, and the browser gives the b's box, not
+                // the decoration's).
+                const LayoutBox* emitter = nullptr;
+                for (auto q = frag.box->parent.lock();
+                     q && q->box_type == BoxType::InlineNode && q->node; q = q->parent.lock()) {
+                    if (q->style && q->style->is_inline_block()) continue;
+                    if (!emitter && box_in_range(q->node)) emitter = q.get();
+                }
+                if (!emitter && box_in_range(frag.box->node)) emitter = frag.box.get();
+                if (!emitter) continue;
+                const Node* enode = emitter->node.get();
+                auto slot = elem_boxes.find(enode);
+                if (slot == elem_boxes.end()) {
+                    elem_boxes.emplace(enode, std::make_pair(frag.rect, fi));
+                } else {
+                    Rect& u = slot->second.first;
+                    const float right = std::max(u.x + u.width, frag.rect.x + frag.rect.width);
+                    const float bottom = std::max(u.y + u.height, frag.rect.y + frag.rect.height);
+                    u.x = std::min(u.x, frag.rect.x);
+                    u.y = std::min(u.y, frag.rect.y);
+                    u.width = right - u.x;
+                    u.height = bottom - u.y;
+                }
+                continue;
+            }
+            auto pit = ctx.text_pos.find(fnode);
+            if (pit == ctx.text_pos.end()) continue;
+            const std::size_t tidx = pit->second;
+            const sel_modify::Ctx::TextInfo& ti = ctx.info.at(ctx.texts[tidx].get());
+            auto cit = cursor.find(tidx);
+            if (cit == cursor.end()) continue;
+            std::size_t begin = cit->second;
+            std::size_t end = begin;
+            if (bidi_line) {
+                // A bidi-rewritten line's visual piece cannot be matched back
+                // to the node's text; its piece carries the node offsets it
+                // came from. The slice is measured from the piece's left edge
+                // as the caret's is, and an RTL run's own edge order is not
+                // asked for here (no probe of this phase is bidi).
+                bool matched = false;
+                for (const sel_modify::Ctx::Piece& piece : ref.pieces) {
+                    if (piece.text_index != tidx || piece.visual_fragment != fi ||
+                        piece.visual_fragment >= ref.line->fragments.size()) {
+                        continue;
+                    }
+                    begin = piece.begin;
+                    end = piece.end;
+                    matched = true;
+                    break;
+                }
+                if (!matched) continue;
+            } else {
+                const std::u16string frag_units = js_utf8_to_utf16(frag.text);
+                if (!sel_modify::match_frag(ti.units, frag_units, end, begin)) continue;
+                if (end > ti.vis1) end = ti.vis1;
+                if (end < begin) end = begin;
+                cit->second = end;
+            }
+            // Whether this node lies in the range at all, and the range's own
+            // slice of it: a node the range starts or ends in contributes its
+            // boundary offsets, one the range only passes through its whole
+            // visible text, and one outside the range nothing — the filter
+            // that keeps the other blocks of the page out of the answer.
+            std::size_t s0 = 0;
+            std::size_t s1 = std::min<std::size_t>(node_length(*fnode), ti.vis1);
+            if (fnode != state.start.node.get() && fnode != state.end.node.get()) {
+                if (!(compare_points({frag.box->node, node_length(*fnode)}, state.start) > 0 &&
+                      compare_points({frag.box->node, 0}, state.end) < 0)) {
+                    continue;
+                }
+            } else {
+                s0 = window_lo(fnode);
+                s1 = std::min<std::size_t>(window_hi(fnode), ti.vis1);
+            }
+            const std::size_t a = std::max(begin, s0);
+            const std::size_t b = std::min(end, s1);
+            if (b <= a) continue;
+            const SharedComputedStyle& style = frag.style;
+            const float fs = style ? style->font_size : 16.0f;
+            const int fw = style ? style->font_weight : 400;
+            const std::string fam = style ? style->font_family : std::string();
+            const bool ital = style && style->font_style != FontStyle::Normal;
+            const int wcls = style ? style->font_width_class() : 5;
+            const float x0 = frag.rect.x + fonts.measure_text(
+                sel_modify::Ctx::utf8_prefix(ti.units, begin, a), fs, fw, fam, ital, false, wcls);
+            const float w = fonts.measure_text(
+                sel_modify::Ctx::utf8_prefix(ti.units, a, b), fs, fw, fam, ital, false, wcls);
+            // Selected text of one node on one line is one rect: the window
+            // over the node is one interval, so every slice of it the line
+            // shows joins the same run — even across a gap in the fragments
+            // the selection still covers (the second space of "ab  cd" is
+            // collapsed away and no fragment carries it). A bidi-rewritten
+            // line can show one node's slices apart, so there the contiguity
+            // of the offsets decides.
+            if (open.live && open.node == fnode && (a == open.upto || !bidi_line)) {
+                open.upto = b;
+                open.x1 = x0 + w;
+            } else {
+                flush_open();
+                open = OpenSlice{fnode, b, x0, x0 + w, frag.rect.y, frag.rect.height, true};
+            }
+        }
+        flush_open();
+        emit_brs_of_line(line_id);
+    }
+
+    // The browser's rect edges are LayoutUnits: a rect's left edge floors to
+    // 1/64 px and its right edge ceils (measured: the `cd` of `abcd`, a range
+    // from offset 1, is 19.28 wide — 28.91 − 9.63 — where the whole node's
+    // rect of the same two letters is 19.27, its edges already on units), and
+    // a zero-width one keeps its x on the nearest unit rather than spreading
+    // across two.
+    for (auto& b : out) {
+        if (b.w == 0.0f) {
+            b.x = std::round(b.x * 64.0f) / 64.0f;
+        } else {
+            const float right = std::ceil((b.x + b.w) * 64.0f) / 64.0f;
+            b.x = std::floor(b.x * 64.0f) / 64.0f;
+            b.w = right - b.x;
+        }
+        const float bottom = std::ceil((b.y + b.h) * 64.0f) / 64.0f;
+        b.y = std::floor(b.y * 64.0f) / 64.0f;
+        b.h = bottom - b.y;
+    }
+
+    // Painted coordinates to the viewport: the document's scroll.
+    float sx = 0.0f, sy = 0.0f;
+    if (auto doc = document_of(r, *state.start.node)) {
+        sx = doc->scroll_x();
+        sy = doc->scroll_y();
+    }
+    for (auto& b : out) {
+        b.x -= sx;
+        b.y -= sy;
+    }
+    return out;
+}
 
 void setup_selection(Iface& I) {
     I.getter("rangeCount", [](Realm&) { return num(this_selection().state() ? 1 : 0); });

@@ -3310,22 +3310,6 @@ void sync_canvas_2d_reset_properties(JsValue& object, const CanvasRenderingConte
                         JsValue::make_string(c.global_composite_operation));
 }
 
-void install_canvas_reset(Realm& r, JsValue context_object,
-                          const std::shared_ptr<CanvasRenderingContext2D>& context) {
-    auto get_ctx = [context]() -> CanvasRenderingContext2D* { return context.get(); };
-    // Report the self edge to the collector. An opaque shared_ptr capture
-    // would root the context, and hence its newly associated canvas, forever.
-    JsValue reset = make_function(r, "reset", 0,
-        [get_ctx](Realm&, Args) {
-            JsValue self = JsValue::current_captured()[0];
-            get_ctx()->reset();
-            sync_canvas_2d_reset_properties(self, *get_ctx());
-            return undefined();
-        });
-    reset.set_payload_captured({context_object});
-    context_object.set_property("reset", reset);
-}
-
 /// `save()` and `restore()`, wrapped here for the same reason `reset()` is:
 /// `to_js_value` copied `fillStyle` and `strokeStyle` onto **this object** as
 /// own data properties, and an own property shadows the live read. The renderer
@@ -5298,6 +5282,31 @@ void setup_canvas_2d_context(Iface& I) {
         setter.set_payload_captured({type_error_prototype});
         define_accessor_value(I.proto, "lineDashOffset", getter, setter);
     }
+    {
+        // reset() is a shared prototype operation on both interfaces, not the
+        // captured-owner own function the HTML association used to install:
+        // it acts on the actual receiver (brand-checked) and then resyncs the
+        // legacy own state mirrors, exactly as the installed closure did for
+        // HTML contexts. It needs no native Realm and is not stopped by HTML
+        // document loss: Chromium still resets a removed frame's retained
+        // contexts, clearing bitmap, path, stack and state.
+        JsValue operation = js_make_method("reset", 0,
+            [owner_slot, interface_name](Args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            context->reset();
+            JsValue self = receiver;
+            sync_canvas_2d_reset_properties(self, *context);
+            return undefined();
+        });
+        const JsValue type_error_prototype = JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
+        operation.set_payload_captured({type_error_prototype});
+        define_method_value(I.proto, "reset", std::move(operation));
+    }
     I.method("measureText", 1, [owner_slot, interface_name](Realm& r, Args args) {
         return canvas_measure_text(r, args, owner_slot, interface_name);
     });
@@ -5336,7 +5345,7 @@ void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& ca
     // The renderer's standalone JS bridge still supplies its legacy methods;
     // DOM contexts expose only the realm's shared operations, never those
     // captured-owner closures. Do not disturb other legacy context members.
-    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "setLineDash", "lineDashOffset", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse", "roundRect"})
+    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "setLineDash", "lineDashOffset", "reset", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse", "roundRect"})
         context.property_cell()->properties.erase(name);
 }
 
@@ -5388,8 +5397,6 @@ void setup_canvas(Iface& I) {
                 // added here rather than in Canvas2D.cpp.
                 install_image_data_methods(r, object, backing);
                 install_draw_image(r, object, backing);
-                // reset() still synchronizes the legacy own state mirrors.
-                install_canvas_reset(r, object, backing);
                 install_canvas_save_restore(r, object, backing);
                 return object;
             });

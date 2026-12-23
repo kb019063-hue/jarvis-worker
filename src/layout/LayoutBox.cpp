@@ -5082,6 +5082,14 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
             // down).
             float ascent = std::min(strut_baseline, std::max(0.0f, s.effective_line_height()));
             float descent = std::max(0.0f, s.effective_line_height() - strut_baseline);
+            // The same two numbers, but with each box's ascent taken from
+            // inside the box. A line-height smaller than the face's content
+            // area gives negative half-leading, so the box's baseline sits
+            // below its own bottom edge; the box is still as tall as its
+            // line-height, and the ink that overflows is the ink's, not the
+            // line's (Phase 1386). The line's own baseline keeps the unclamped
+            // value, which is where the text really is.
+            float height_ascent = ascent;
             for (const auto& f : line.fragments) {
                 // CSS 2.1, 10.8.1: the line box's height is at least the
                 // largest of the inline boxes on it, strut included.
@@ -5089,11 +5097,13 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
                 max_h = std::max(max_h, f.rect.height);
                 if (const auto baseline = fragment_baseline(f)) {
                     ascent = std::max(ascent, *baseline);
+                    height_ascent = std::max(height_ascent,
+                                             std::clamp(*baseline, 0.0f, f.rect.height));
                     descent = std::max(descent, std::max(0.0f, f.rect.height - *baseline));
                 }
             }
             line.baseline = ascent;
-            line.rect.height = std::max(max_h, ascent + descent);
+            line.rect.height = std::max(max_h, height_ascent + descent);
             finished_height = line.rect.height;
             line_starts.push_back(line_top);
             line_boxes.push_back(std::move(line));

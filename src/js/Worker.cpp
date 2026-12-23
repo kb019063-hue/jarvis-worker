@@ -3385,7 +3385,20 @@ JsValue WorkerObject::create_js_instance(std::string_view script_url,
 }
 
 JsValue WorkerObject::create_constructor(ContextProvider context_provider) {
-    return JsValue::make_native_function([context_provider = std::move(context_provider)](const std::vector<JsValue>& args) {
+    // The realm's interface prototype object (Phase 1379): `Worker` was one
+    // of the three host constructors installed without a `prototype`, which
+    // left `o instanceof Worker` answering `false` where the operator asks
+    // for the property and throws when it is not an object. It is rooted by
+    // the constructor's own `prototype` property and by the payload capture;
+    // the body reaches it through `current_captured()`, never through the
+    // lambda (finding 792).
+    JsValue proto = JsValue::make_object();
+    if (proto.object_val) {
+        auto& tag = proto.object_val->properties.entry("@@toStringTag");
+        tag.second = JsValue::make_string("Worker");
+        tag.flags = PropertyMap::Configurable;
+    }
+    JsValue ctor = js_make_native("Worker", 1, [context_provider = std::move(context_provider)](const std::vector<JsValue>& args) {
         if (!JsValue::current_is_construct()) {
             js_throw_type_error("Failed to construct 'Worker': Please use the 'new' operator");
         }
@@ -3396,9 +3409,22 @@ JsValue WorkerObject::create_constructor(ContextProvider context_provider) {
         WorkerOptions options = parse_worker_options(args);
         auto worker = std::make_shared<WorkerObject>(script_url, context_provider(), std::move(options));
         JsValue inst = attach_js_instance(worker);
+        // The instance hangs under this constructor's own `prototype`, read
+        // now — the property can have been deleted since, and the object
+        // then keeps the realm's default like any other.
+        const std::vector<JsValue>& kept = JsValue::current_captured();
+        if (!kept.empty() && kept[0].object_val && inst.object_val) {
+            inst.object_val->prototype = kept[0].object_val;
+        }
         worker->start();
         return inst;
     });
+    ctor.set_property("prototype", proto);
+    ctor.set_payload_captured({proto});
+    if (proto.object_val) {
+        js_define_hidden(proto.object_val, "constructor", ctor);
+    }
+    return ctor;
 }
 
 } // namespace litebird

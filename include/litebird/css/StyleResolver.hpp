@@ -221,7 +221,13 @@ enum class Position : uint8_t {
     Static,
     Relative,
     Absolute,
-    Fixed
+    Fixed,
+    /// `position: sticky` (CSS Position 3 §3.4): in flow like `static`, a
+    /// containing block and a layer like `relative`, and shifted towards the
+    /// scrollport's sticky view rectangle as that scrollport scrolls. The
+    /// numbering is the one `Element::layout_position` keeps, so `Sticky` is 4
+    /// and nothing before it moved (Phase 1372-shaped work).
+    Sticky
 };
 
 enum class BoxSizing : uint8_t {

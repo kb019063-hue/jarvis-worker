@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cstring>
 #include <unordered_set>
+#include <thread>
 
 #include <termios.h>
 #include <unistd.h>
@@ -541,6 +542,23 @@ int ring_index_of(const std::vector<InteractiveElement>& items, const Element* e
     return -1;
 }
 
+bool will_commit_text(const std::shared_ptr<Element>& element) {
+    return element && dom::text_change_control(*element) && element->text_edit_changed(forms::value(*element));
+}
+
+void settle_text_change() {
+    auto& loop = EventLoop::default_loop();
+    // `change` handlers can post to another agent. Its owner task need not
+    // have reached this queue by the time focus dispatch returns. Yield for
+    // a bounded input turn (not virtual timer time), then drain what arrived.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
+    loop.run_until_idle(std::chrono::milliseconds(50));
+    while (!loop.has_pending_tasks() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    loop.run_until_idle(std::chrono::milliseconds(50));
+}
+
 // Keep negative and legacy entries in the list, but only land on candidates
 // the DOM focus path accepts. Read the current state at the keypress: a sign
 // change, disabled control, removed element or modal need not wait for a
@@ -595,7 +613,9 @@ void BrowserShell::focus_next() {
     m_focused_index = next;
     const auto& item = m_interactive_elements[m_focused_index];
     m_status_message = "Focused: <" + item.tag + "> \"" + item.text + "\"";
+    const bool change = will_commit_text(m_document->focused_element());
     set_document_focus(item.element);
+    if (change) { settle_text_change(); rebuild_layout(); }
     m_dirty = true;
 }
 
@@ -607,7 +627,9 @@ void BrowserShell::focus_prev() {
     m_focused_index = next;
     const auto& item = m_interactive_elements[m_focused_index];
     m_status_message = "Focused: <" + item.tag + "> \"" + item.text + "\"";
+    const bool change = will_commit_text(m_document->focused_element());
     set_document_focus(item.element);
+    if (change) { settle_text_change(); rebuild_layout(); }
     m_dirty = true;
 }
 
@@ -933,6 +955,7 @@ bool BrowserShell::type_text(const std::string& text) {
     if (tag != "input" && tag != "textarea") return false;
 
     target->set_value(target->value() + text);
+    if (dom::text_change_control(*target)) target->note_text_edit();
     if (dom::Realm* realm = dom::realm_if_any(*target)) {
         JsIntrinsics::set_current(realm->intrinsics);
         JsScriptScope scope;
@@ -1054,6 +1077,7 @@ bool BrowserShell::handle_key(const std::string& key) {
                 }
                 if (!val.empty()) val.pop_back();
                 target->set_value(val);
+                if (dom::text_change_control(*target)) target->note_text_edit();
                 if (dom::Realm* realm = dom::realm_if_any(*target)) {
                     JsIntrinsics::set_current(realm->intrinsics);
                     JsScriptScope scope;
@@ -1069,13 +1093,22 @@ bool BrowserShell::handle_key(const std::string& key) {
             if (tag == "textarea") {
                 return type_text("\n");
             }
+            const bool change = will_commit_text(target);
             if (dom::Realm* realm = dom::realm_if_any(*target)) {
                 JsIntrinsics::set_current(realm->intrinsics);
                 JsScriptScope scope;
-                dom::fire(*realm, *target, "change", true);
+                if (dom::text_change_control(*target)) {
+                    const std::string value = forms::value(*target);
+                    const bool changed = target->text_edit_changed(value);
+                    target->acknowledge_text_edit(value);
+                    if (changed) dom::fire(*realm, *target, "change", true);
+                } else {
+                    dom::fire(*realm, *target, "change", true);
+                }
             }
             target->click();
-            EventLoop::default_loop().run_until_idle(std::chrono::milliseconds(50));
+            if (change) settle_text_change();
+            else EventLoop::default_loop().run_until_idle(std::chrono::milliseconds(50));
             rebuild_layout();
             m_dirty = true;
             return true;

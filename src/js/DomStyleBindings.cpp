@@ -9722,6 +9722,7 @@ const Node* tree_root_of(const Node& node) {
 
 const char* default_display(const Element& element) {
     if (element.is_foreign()) return "inline";
+    if (!element.popover_mode().empty()) return element.popover_open() ? "block" : "none";
     if (element.tag_name() == "dialog") return element.has_attribute("open") ? "block" : "none";
     static const std::unordered_map<std::string, const char*> s_table = [] {
         std::unordered_map<std::string, const char*> table;
@@ -9997,6 +9998,7 @@ hr { border-style: inset; border-width: 1px; margin-top: 0.5em; margin-bottom: 0
 fieldset { margin-left: 2px; margin-right: 2px; padding: 0.35em 0.75em 0.625em; border-width: 2px; border-style: groove }
 legend { padding-left: 2px; padding-right: 2px }
 textarea { white-space: pre-wrap }
+[popover] { position: fixed; top: 0; right: 0; bottom: 0; left: 0; width: fit-content; height: fit-content; margin: auto; border: solid; padding: 0.25em; overflow: auto; color: black; background-color: white }
 )CSS";
 
 // ---------------------------------------------------------------------------

@@ -1178,7 +1178,7 @@ std::shared_ptr<ShadowRoot> Element::attach_shadow(const std::string& mode_str) 
 void Element::dump_open(std::ostream& os, const std::string& indent, bool has_content) const {
     os << indent << "<" << m_tag_name;
     for (const auto& attribute : m_attributes) {
-        os << " " << terminal_safe(attribute.name) << "=\"" << terminal_safe(attribute.value)
+        os << " " << terminal_safe_line(attribute.name) << "=\"" << terminal_safe_line(attribute.value)
            << "\"";
     }
     os << (has_content ? ">\n" : " />\n");

@@ -73,7 +73,17 @@ Web Platform Tests: 1095/1128 subtests pass in 46 files; 33 fail as listed, 0 fa
 
 ## How fast
 
-@SPEED@
+Two small programs, start-up not counted, three runs of each, the middle one, in
+milliseconds (2 shared cores, 23 December 2026):
+
+| | here | Node v22.22.3 | here, the same in JavaScript |
+| :--- | ---: | ---: | ---: |
+| `fib(32)`, 7 million calls | 80 | 17 | 1,824 |
+| a loop of 100 million turns with a load, a multiply, an xor and a store | 828 | 191 | about 81,000 (2,433 for 3 million) |
+
+So four to five times slower than a compiler of machine code on these two, and
+about 20 and 100 times faster than this engine runs a script. Two programs are not
+a benchmark; Node's times moved by a factor of two and three between runs.
 
 ## What is still open
 

@@ -945,6 +945,13 @@ enum class ValueKind {
     /// length are refused, as Chromium 158 refuses them. The computed value is
     /// the number, and a zoom of zero or less is `1` (Phase 1259).
     Zoom,
+    /// `normal | italic | oblique <angle>?` (`font-style`, CSS Fonts 4 §2.3):
+    /// the one keyword property whose value can carry an angle of its own.
+    /// The angle reads back with the unit a page wrote and the number CSSOM
+    /// writes (`0.5turn`, `10deg`), and as `normal` when it is zero -- and the
+    /// computed value is that angle in degrees on the quarter-degree grid
+    /// Chromium 158 keeps (Phase 1329).
+    FontStyle,
     Color, BorderWidth, BorderStyle, DecorationLine, Keyword, Number, Integer, FontSize, LineHeight
 };
 
@@ -1367,7 +1374,7 @@ const std::unordered_map<std::string, PropertyRule>& property_rules() {
         rules["flex-wrap"] = {ValueKind::Keyword, {}};
         rules["list-style-position"] = {ValueKind::Keyword, {}};
         rules["text-align"] = {ValueKind::Keyword, {}};
-        rules["font-style"] = {ValueKind::Keyword, {}};
+        rules["font-style"] = {ValueKind::FontStyle, {}};
         rules["text-transform"] = {ValueKind::Keyword, {}};
         rules["opacity"] = {ValueKind::Number, {}};
         rules["flex-direction"] = {ValueKind::Keyword, {}};
@@ -3613,6 +3620,27 @@ bool normalize_value(const std::string& property, const std::string& text, std::
             return normalize_text_decoration_line(value, out);
         case ValueKind::Keyword:
             return false;
+        case ValueKind::FontStyle: {
+            // CSS Fonts 4 §2.3 again in the switch, for a value that reached
+            // it past the keyword branch: the two keywords, or `oblique` and
+            // an angle. `oblique 0deg` reads back as `normal`, and the number
+            // is CSSOM's with the unit a page wrote (`.5turn` is `0.5turn`);
+            // an angle outside -90deg..90deg, a bare number, a length or a
+            // second angle is no value of this property (Chromium 158).
+            const std::string_view whole = css_trim_view(value);
+            if (lower == "normal" || lower == "italic" || lower == "oblique") {
+                out = lower;
+                return true;
+            }
+            const std::string_view rest = whole.substr(std::min<std::size_t>(7, whole.size()));
+            std::string specified;
+            if (whole.size() > 7 && css_is_space(whole[7]) &&
+                css_oblique_font_style(rest, &specified, nullptr)) {
+                out = std::move(specified);
+                return true;
+            }
+            return false;
+        }
         case ValueKind::Number: {
             std::size_t at = 0;
             double number = 0;
@@ -14180,6 +14208,21 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         if (!block.generated && keyword == "none") return "normal";
         std::string text;
         if (computed_content_text(*from, value, text) || computed_content_mixed(*from, value, text)) return text;
+    }
+    if (name == "font-style") {
+        // CSS Fonts 4 §2.3: the computed value of `oblique <angle>` is the
+        // angle in degrees, on the quarter-degree grid Chromium 158 keeps and
+        // truncated toward zero -- `oblique 0.5rad` computes `oblique 28.5deg`,
+        // `oblique 0.1deg` computes `normal` because the grid reaches zero.
+        // The declared value's own text is no use here: `oblique 0.5rad` is
+        // the same skew as `oblique 28.5deg`, and the grid is the browser's
+        // answer to how much of it a page can see (Phase 1329).
+        const std::string_view whole = css_trim_view(value);
+        if (whole.size() > 7 && css_is_space(whole[7]) &&
+            ascii_lower(std::string(whole.substr(0, 7))) == "oblique") {
+            std::string computed;
+            if (css_oblique_font_style(whole.substr(7), nullptr, &computed)) return computed;
+        }
     }
     if (name == "mask-repeat") {
         // Explicit inherit takes the parent's computed list, not its authored

@@ -1372,6 +1372,11 @@ std::size_t ComputedStyle::hash() const {
     hash_combine(h, hash_float(effective_zoom));
     hash_combine(h, static_cast<std::size_t>(font_weight));
     hash_combine(h, static_cast<std::size_t>(font_style));
+    // The angle of `font-style: oblique <angle>` is part of the style: two
+    // boxes that differ only in it are drawn by different shears, so they must
+    // not share an interned style (Phase 1329).
+    hash_combine(h, font_style_oblique_stated ? 1u : 0u);
+    hash_combine(h, hash_float(font_style_oblique_deg));
     // Part of the key, not decoration: two boxes that differ only in
     // `font-kerning` measure to different widths, so they must not share a
     // cached style any more than they may share a cache of measured text.
@@ -1723,6 +1728,11 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
     // lays it out and upright in the painter, however italic the computed style
     // said it was.
     s.font_style = key->font_style;
+    // The angle of an `oblique` inherits with it (CSS Fonts 4 §2.3 makes it
+    // part of the property): a `<span>` in an `oblique 30deg` box that kept
+    // the 14deg default would lean differently from the text around it.
+    s.font_style_oblique_stated = key->font_style_oblique_stated;
+    s.font_style_oblique_deg = key->font_style_oblique_deg;
     s.font_kerning = key->font_kerning;
     s.letter_spacing_px = key->letter_spacing_px;
     s.word_spacing_px = key->word_spacing_px;
@@ -4084,8 +4094,22 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         }
         std::string family;
         bool saw_size = false;
+        // Whether a token named the slant. The shorthand resets `font-style`
+        // to its initial value when it does not, so `font-style: oblique
+        // 45deg; font: 20px serif` is upright -- and the angle goes with the
+        // keyword it belongs to, which is why the reset is written as a value
+        // of the longhand rather than as a field the loop forgets to clear
+        // (Phase 1329).
+        bool saw_style = false;
+        // Likewise for the width keyword the shorthand may name before the
+        // size (Phase 1322's `font-stretch`), which the loop below has to be
+        // able to reset as well.
         bool saw_stretch = false;
-        for (const auto& token : split_tokens(trim(val))) {
+        // The oblique angle is read from the token that follows the keyword,
+        // so the loop counts tokens rather than ranging over them.
+        const std::vector<std::string> tokens = split_tokens(trim(val));
+        for (std::size_t t = 0; t < tokens.size(); ++t) {
+            const std::string& token = tokens[t];
             std::string lowered;
             for (char c : token) lowered.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
             // The relative keywords are passed through as themselves: the
@@ -4095,13 +4119,34 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
                 out.emplace_back("font-weight", lowered);
             } else if (lowered == "normal") {
                 out.emplace_back("font-weight", "400");
+                out.emplace_back("font-style", "normal");
+                saw_style = true;
             }
             // The shorthand used to throw this token away, so `font: italic
             // 16px serif` set a size and a family and no slant at all -- the
             // one property in the shorthand with no place to be kept. It is
             // kept now, in the same longhand the expanded form sets.
-            else if (lowered == "italic") out.emplace_back("font-style", "italic");
-            else if (lowered == "oblique") out.emplace_back("font-style", "oblique");
+            else if (lowered == "italic") {
+                out.emplace_back("font-style", "italic");
+                saw_style = true;
+            }
+            else if (lowered == "oblique") {
+                // `font: oblique 10deg 16px serif` names the angle in a token
+                // of its own (CSS Fonts 4 §2.3). Before Phase 1329 the loop
+                // took the word and left the angle behind, and the angle was
+                // then read as neither a size nor a family and dropped.
+                std::string style = "oblique";
+                if (t + 1 < tokens.size()) {
+                    double degrees = 0.0;
+                    if (css_oblique_angle_degrees(css_trim_view(tokens[t + 1]), &degrees)) {
+                        style += ' ';
+                        style += tokens[t + 1];
+                        ++t;
+                    }
+                }
+                out.emplace_back("font-style", style);
+                saw_style = true;
+            }
             else if (lowered == "small-caps") continue;
             // CSS Fonts 4 §2.2's `font` shorthand may name a width keyword
             // before the size: `font: condensed 12px serif`. It reset
@@ -4149,6 +4194,7 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         // `font: 16px serif` on the child of a `font-kerning: none` paragraph
         // kerns again, which is what the specification says and not what
         // inheritance would do if the shorthand were only a bag of longhands.
+        if (!saw_style) out.emplace_back("font-style", "normal");
         out.emplace_back("font-kerning", "auto");
         out.emplace_back("font-variant-ligatures", "normal");
         // ... and to `normal` only when the shorthand did not name a width
@@ -6342,12 +6388,47 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         // `oblique` is kept apart from `italic` because a face declares which
         // it is, and `@font-face { font-style: oblique }` has to find the
         // oblique face. When neither can be had the two are answered alike:
-        // both are synthesised by the same shear.
-        if (val_lower == "inherit" || val_lower == "unset")
+        // both are synthesised by the same shear -- by the angle's own shear
+        // since Phase 1329, where the whole value used to be the keyword and
+        // `oblique 10deg` was dropped as no value of this property.
+        //
+        // CSS Fonts 4 §2.3 makes the angle the computed value, on Chromium's
+        // quarter-degree grid: `oblique 0.1deg` computes to `normal`, because
+        // the grid truncates it to zero, and the paint follows the computed
+        // value rather than the written one.
+        const auto take_parent = [&]() {
             style.font_style = m_inherit_parent ? m_inherit_parent->font_style : FontStyle::Normal;
-        else if (val_lower == "italic") style.font_style = FontStyle::Italic;
-        else if (val_lower.starts_with("oblique")) style.font_style = FontStyle::Oblique;
-        else style.font_style = FontStyle::Normal;
+            const bool stated = m_inherit_parent && m_inherit_parent->font_style_oblique_stated;
+            style.font_style_oblique_stated = stated;
+            style.font_style_oblique_deg = stated ? m_inherit_parent->font_style_oblique_deg
+                                                  : kObliqueDefaultDegrees;
+        };
+        if (val_lower == "inherit" || val_lower == "unset") {
+            take_parent();
+        } else if (val_lower == "italic") {
+            style.font_style = FontStyle::Italic;
+            style.font_style_oblique_stated = false;
+            style.font_style_oblique_deg = kObliqueDefaultDegrees;
+        } else if (val_lower.rfind("oblique", 0) == 0) {
+            double degrees = 0.0;
+            const bool stated = css_oblique_angle_degrees(
+                css_trim_view(std::string_view(val_lower).substr(7)), &degrees);
+            const double quarters = stated ? std::trunc(degrees * 4.0) / 4.0 : 0.0;
+            if (stated && quarters == 0.0) {
+                style.font_style = FontStyle::Normal;
+                style.font_style_oblique_stated = false;
+                style.font_style_oblique_deg = kObliqueDefaultDegrees;
+            } else {
+                style.font_style = FontStyle::Oblique;
+                style.font_style_oblique_stated = stated;
+                style.font_style_oblique_deg = stated ? static_cast<float>(quarters)
+                                                      : kObliqueDefaultDegrees;
+            }
+        } else {
+            style.font_style = FontStyle::Normal;
+            style.font_style_oblique_stated = false;
+            style.font_style_oblique_deg = kObliqueDefaultDegrees;
+        }
     } else if (prop == "font-kerning") {
         // `auto` and `normal` both mean the pair adjustments happen here; only
         // `none` stops them. Anything else is not a value of this property and
@@ -8176,6 +8257,12 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.font_size = parent_style->font_size;
         style.font_weight = parent_style->font_weight;
         style.font_style = parent_style->font_style;
+        // The angle of an `oblique` is part of the property and inherits with
+        // it (CSS Fonts 4 §2.3): a `<span>` in an `oblique 30deg` box leans by
+        // 30deg, and one that kept the 14deg default would lean differently
+        // from the text on either side of it (Phase 1329).
+        style.font_style_oblique_stated = parent_style->font_style_oblique_stated;
+        style.font_style_oblique_deg = parent_style->font_style_oblique_deg;
         style.font_kerning = parent_style->font_kerning;
         style.letter_spacing_px = parent_style->letter_spacing_px;
         style.word_spacing_px = parent_style->word_spacing_px;

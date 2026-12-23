@@ -605,6 +605,22 @@ verify-caps-features: $(BUILD_DIR)/shaping-probe
 verify-caps-features-self-test:
 	python3 tools/shaping/verify_caps_features.py --self-test
 
+## The synthesis a face without `smcp` gets: CSS Fonts 4 §6.2 names the
+## features and says nothing about the face that has none, so a browser builds
+## the small capitals itself. Phase 1395 draws them the way Chromium 158 does
+## (the uppercase glyph at `round(0.7 * size)` whole pixels, everything scaled
+## under an `all-` value, nothing under `titling-caps`), and this is where that
+## rule is read back from the reference engine on the fixture the suite uses.
+## --self-test holds the model against the numbers Chromium gave, with controls
+## that a wrong scale or a kept lowercase glyph is caught; it needs no browser.
+## See tools/shaping/caps_synthesis.py.
+.PHONY: verify-caps-synthesis verify-caps-synthesis-self-test
+verify-caps-synthesis:
+	python3 tools/shaping/caps_synthesis.py
+
+verify-caps-synthesis-self-test:
+	python3 tools/shaping/caps_synthesis.py --self-test
+
 ## GC oracle: the collector's answer through the CLI, the way a page meets it.
 ## Cycles must be reclaimed, repeating churn must not grow the live set, what
 ## a global names must stay intact, and collected_cells must end above zero.

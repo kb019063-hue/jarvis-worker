@@ -656,6 +656,10 @@ was when the last watch ended.
 | :--- | :--- | :--- | :--- |
 | **Pixels are measured since Phase 120** ([task](docs/tasks/pixels-are-measured-since-phase-120.md)) | | | |
 | | | | |
+| **An invalid token in a box shorthand leaves the others applied** ([task](docs/tasks/1344-an-invalid-token-in-a-box-shorthand-leaves-the-others-applied.md)) | | | |
+| | | | |
+| **A lone `inherit` answers getComputedStyle, not the used style** ([task](docs/tasks/1344-a-lone-inherit-answers-getcomputedstyle-not-the-used-style.md)) | | | |
+| | | | |
 | **Reftest pairs from web-platform-tests are graded by pixel agreement since Phase 714** ([task](docs/tasks/714-the-vendored-reftest-pairs-are-triaged-by-hand.md)) | | | |
 | | | | |
 | **An absolutely positioned box among text: an inline one is never painted, a block one breaks its line** ([task](docs/tasks/873-an-absolutely-positioned-box-among-text.md)) | | | |
@@ -908,9 +912,11 @@ was when the last watch ended.
 | | | | |
 | **A calculated number with a repeating fraction prints seventeen digits where Chromium prints six: `calc(1/3)` is `0.3333333333333333` here, `0.333333` there** **Phase 1284** ([phase](docs/phases/1284-six-significant-digits.md)) ([task](docs/tasks/1267-a-calculated-number-with-a-repeating-fraction-prints-seventeen-digits.md)) | | | |
 | | | | |
-| **`letter-spacing` and `word-spacing` do not reach SVG `<text>`, the terminal grid or the ligature flags** ([task](docs/tasks/1320-the-rest-of-the-two-word-separations.md)) | | | |
+| **`letter-spacing` and `word-spacing` do not reach the terminal grid or the ligature flags; SVG `<text>` does since Phase 1352** ([phase](docs/phases/1352-letter-spacing-and-word-spacing-reach-svg-text.md)) ([task](docs/tasks/1320-the-rest-of-the-two-word-separations.md)) | | | |
+| | | | |
+| **SVG presentation properties do not see the cascade: a `<style>` rule for `letter-spacing`, `font-size` or `fill` reaches no SVG element** ([task](docs/tasks/1352-svg-presentation-properties-do-not-see-the-cascade.md)) | | | |
 | | | | |
 | ~~**The layout never reads `aspect-ratio`: a box with a definite width takes no height from its ratio**~~ **Done in Phase 1279** ([task](docs/tasks/1267-the-layout-never-reads-aspect-ratio.md)) | | | |
 | | | | |
 | | | | |
-| **A box answers the area it would scroll** ([task](docs/tasks/a-box-answers-the-area-it-would-scroll.md)) | | | |
+| ~~**A box answers the area it would scroll**~~ ([task](docs/tasks/a-box-answers-the-area-it-would-scroll.md)) | | [phase 1355](docs/phases/1355-a-scroll-offset-moves-what-the-box-holds.md) | the offsets move it |

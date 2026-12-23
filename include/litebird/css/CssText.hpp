@@ -1,7 +1,11 @@
 #pragma once
 
 #include <cctype>
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
+#include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <string_view>
 
@@ -610,6 +614,109 @@ inline std::string css_strip_comments(std::string_view text) {
         out += c;
     }
     return out;
+}
+
+// A CSS `<angle>` as `font-style: oblique <angle>` takes one: one number and
+// one unit. The number is kept as it was written (a specified value says
+// `0.5turn` where the computed value says `90deg`) and the unit gives the
+// degrees.
+struct CssAngle {
+    double number{0.0};
+    std::string unit;
+    double degrees{0.0};
+};
+
+// CSS Fonts 4 §2.3's `<angle>` in `font-style: oblique <angle>`: `deg`, `rad`,
+// `grad` and `turn`, one number and one unit. A bare `0` is not an angle --
+// Chromium 158 refuses `oblique 0` and takes `oblique 0deg` -- and neither is
+// a number alone, a percentage, a length or a `calc()`.
+//
+// The degrees are the angle and nothing else: no range is checked here, and
+// none is clamped. What `font-style` does with that is
+// `css_oblique_font_style`'s, and it is not what the standard says (below).
+inline bool css_angle_parse(std::string_view text, CssAngle* out) {
+    const std::string_view trimmed = css_trim_view(text);
+    if (trimmed.empty()) return false;
+    std::size_t unit_at = trimmed.size();
+    while (unit_at > 0 && std::isalpha(static_cast<unsigned char>(trimmed[unit_at - 1]))) --unit_at;
+    if (unit_at == 0) return false;  // no unit: `oblique 0` and `oblique 10`
+    std::string unit(trimmed.substr(unit_at));
+    for (char& c : unit) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    double scale = 0.0;
+    if (unit == "deg") scale = 1.0;
+    else if (unit == "rad") scale = 57.2957795130823208768;  // 180 / pi
+    else if (unit == "grad") scale = 0.9;
+    else if (unit == "turn") scale = 360.0;
+    else return false;
+    const std::string number(trimmed.substr(0, unit_at));
+    // The whole number is consumed or nothing is: `oblique 10deg20` and
+    // `oblique deg` are not angles.
+    char* end = nullptr;
+    const double value = std::strtod(number.c_str(), &end);
+    if (end == number.c_str() || *end != '\0') return false;
+    if (!std::isfinite(value)) return false;
+    if (out) {
+        out->number = value;
+        out->unit = std::move(unit);
+        out->degrees = value * scale;
+    }
+    return true;
+}
+
+// CSSOM's number for a computed value: six significant digits, trailing zeros
+// dropped -- what Chromium 158 writes for an angle (`10`, `28.5`, `-14.25`,
+// `12.25`). A negative zero is written `0`.
+inline std::string css_number_text(double value) {
+    if (value == 0.0) return "0";
+    char buffer[32];
+    std::snprintf(buffer, sizeof buffer, "%.6g", value);
+    return buffer;
+}
+
+// The value of a `font-style: oblique <angle>`, as Chromium 158 answers it
+// twice, and it answers it wrongly by the standard twice over. Both are
+// measured, not guessed (the pages of Phase 1329, and the finding):
+//
+// - the range [-90deg, 90deg] CSS Fonts 4 §2.3 gives the angle is checked on
+//   the **number as written**, whatever its unit: `oblique 95grad` and
+//   `oblique 90.5grad` are refused, `oblique 1turn` and `oblique 0.26turn`
+//   are not, though they are 360deg and 93.6deg;
+// - the computed value is the angle in degrees, **clamped** to that range
+//   (`oblique 0.26turn` computes `oblique 90deg`) and then truncated toward
+//   zero to a quarter of a degree (`oblique 0.6rad`, 34.38deg, computes
+//   `oblique 34.25deg`; `oblique 0.1deg` computes `normal`, the grid reaching
+//   zero). The specified value keeps the unit as written and the number as
+//   CSSOM writes it (`.5turn` is `0.5turn`), and is `normal` for a zero angle.
+//
+// False when `text` -- everything after the word `oblique` -- is not an angle
+// of this property.
+inline bool css_oblique_font_style(std::string_view text, std::string* specified, std::string* computed) {
+    CssAngle angle;
+    if (!css_angle_parse(text, &angle)) return false;
+    if (angle.number < -90.0 || angle.number > 90.0) return false;
+    if (specified) {
+        *specified = (angle.number == 0.0)
+                         ? std::string("normal")
+                         : "oblique " + css_number_text(angle.number) + angle.unit;
+    }
+    if (computed) {
+        const double clamped = std::clamp(angle.degrees, -90.0, 90.0);
+        const double quarters = std::trunc(clamped * 4.0) / 4.0;
+        *computed = (quarters == 0.0) ? std::string("normal")
+                                      : "oblique " + css_number_text(quarters) + "deg";
+    }
+    return true;
+}
+
+// The computed angle in degrees, clamped as `css_oblique_font_style` clamps it:
+// what the cascade keeps, and what the synthesised oblique leans by.
+inline bool css_oblique_angle_degrees(std::string_view text, double* out_degrees) {
+    std::string computed;
+    if (!css_oblique_font_style(text, nullptr, &computed)) return false;
+    CssAngle angle;
+    if (!css_angle_parse(text, &angle)) return false;
+    if (out_degrees) *out_degrees = std::clamp(angle.degrees, -90.0, 90.0);
+    return true;
 }
 
 inline bool css_invalid_name_or_image_escape(std::string_view property, std::string_view text) {

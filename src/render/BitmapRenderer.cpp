@@ -590,7 +590,8 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                             run.font_width_class,
                             run.font_ligatures,
                             run.baseline_offset,
-                            run.script_context
+                            run.script_context,
+                            run.font_oblique_skew
                         );
                     }
                     std::vector<Color> group = std::move(m_pixels);
@@ -1360,6 +1361,7 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                 arg.font_ligatures,
                 arg.baseline_offset,
                 arg.script_context,
+                arg.font_oblique_skew,
                 arg.letter_spacing,
                 arg.word_spacing
             );

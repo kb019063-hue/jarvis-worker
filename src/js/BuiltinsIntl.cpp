@@ -648,7 +648,7 @@ constexpr DateLocale kDateLocales[] = {
     {"en-GB", false,
      {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
       "November", "December"},
-     {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"},
+     {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sept", "Oct", "Nov", "Dec"},
      {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"},
      "am", "pm", "UTC", "Coordinated Universal Time",
      {"EEEE, d MMMM y", "d MMMM y", "d MMM y", "dd/MM/y"},
@@ -714,6 +714,13 @@ struct DateText {
     std::string value;
 };
 
+/// The year a date prints: there is no year 0 in the calendar a browser uses,
+/// so year 0 is 1 BC, year -1 is 2 BC, and the smallest date a `Date` can hold
+/// (year -271821) is written `271822` — which is what Chromium 158 answers and
+/// what this printed as `-271821` until phase 1354. No era is printed: none of
+/// the patterns here carries `G`, and ICU prints none for these styles either.
+int proleptic_year(int year) { return year <= 0 ? 1 - year : year; }
+
 std::string two_digits(int value) {
     std::string out = std::to_string(value);
     if (out.size() < 2) out.insert(out.begin(), '0');
@@ -728,7 +735,10 @@ int twelve_hour(int hour) {
 /// Reads the clock: `ms` is the epoch milliseconds a script passed, and `utc`
 /// says which of the two zones this formatter was made for.
 bool fields_from_time(double ms, bool utc, DateFields& fields) {
-    if (!std::isfinite(ms)) return false;
+    // `TimeClip`: a `Date` holds at most ±8,640,000,000,000,000 ms — the ends
+    // are year 275760 and year -271821 — and one millisecond past either is
+    // `NaN` to `Date`, so a `RangeError` here, as Chromium answers.
+    if (!std::isfinite(ms) || std::fabs(ms) > 8.64e15) return false;
     const double seconds = std::floor(ms / 1000.0);
     if (std::fabs(seconds) > 8.64e12) return false;   // beyond `time_t`'s year range
     const auto as_time = static_cast<std::time_t>(seconds);
@@ -804,10 +814,12 @@ std::string render_pattern(const DateLocale& locale, const std::string& pattern,
             continue;
         }
         switch (c) {
-            case 'y':
-                if (run >= 4 || run == 1) emit("year", std::to_string(fields.year));
-                else emit("year", two_digits(fields.year % 100));
+            case 'y': {
+                const int printed = proleptic_year(fields.year);
+                if (run >= 4 || run == 1) emit("year", std::to_string(printed));
+                else emit("year", two_digits(printed % 100));
                 break;
+            }
             case 'M':
                 if (run >= 4) emit("month", locale.months_long[fields.month]);
                 else if (run == 3) emit("month", locale.months_short[fields.month]);

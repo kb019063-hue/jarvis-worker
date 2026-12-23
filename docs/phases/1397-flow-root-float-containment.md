@@ -72,5 +72,9 @@ the sandbox's memory; a `-j1` build completed the objects, and the prescribed
 
 ## What is still open
 
-Nothing of this task's. The browser numbers above are the existing Phase 1335
-measurements; no new reference-browser installation was available here.
+Nothing of this task's. The caller audit also covered the inline empty-items
+return: direct floats are blockified and normalized into the block path, and
+floats nested in inline boxes become `Float` items, so neither leaves a
+flow-root auto height at that early return. The browser numbers above are the
+existing Phase 1335 measurements; no new reference-browser installation was
+available here.

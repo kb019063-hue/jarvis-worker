@@ -160,14 +160,13 @@ std::vector<std::size_t> reorder_by_level(const std::vector<int>& levels) {
 /// The style keeps the value the zoom scaled it to, because a table's
 /// border collapse rounds that value its own way (`0.5px` collapsing is a
 /// pixel wide where standing alone it paints none).
-static EdgeSizes painted_border(const EdgeSizes& border) {
-    auto whole = [](float v) {
-        if (v <= 0.0f) return v;
-        const float floored = std::floor(v);
-        return floored >= 1.0f ? floored : 1.0f;
-    };
-    return EdgeSizes(whole(border.top), whole(border.right), whole(border.bottom),
-                     whole(border.left));
+static EdgeSizes painted_border(const EdgeSizes& border, const EdgeStyles& styles) {
+    // The used border (StyleResolver.hpp): the style collapses a none-drawn
+    // edge to zero before the hairline floor applies. The style keeps the
+    // value the zoom scaled it to, because a table's border collapse rounds
+    // that value its own way (`0.5px` collapsing is a pixel wide where
+    // standing alone it paints none).
+    return used_border(border, styles);
 }
 
 static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_style,
@@ -885,7 +884,7 @@ void LayoutBox::apply_style_edges() {
     // unresolved share, which is what a later `resolve_percentages` fixes; so
     // this copies whatever the style says, and that is right in both orders.
     dimensions.padding = s.padding;
-    dimensions.border = border_override ? *border_override : painted_border(s.border_width);
+    dimensions.border = border_override ? *border_override : painted_border(s.border_width, s.border_style);
     if (border_scale != 1.0f) {
         auto scaled = [&](float value) { return value * border_scale; };
         dimensions.border = EdgeSizes(scaled(dimensions.border.top),
@@ -1066,7 +1065,7 @@ void LayoutBox::resolve_percentages(float containing_width, float containing_hei
     // stayed in the style and `dimensions.padding` kept the unresolved 10%.
     dimensions.padding = style->padding;
     dimensions.margin = style->margin;
-    if (!border_override) dimensions.border = painted_border(style->border_width);
+    if (!border_override) dimensions.border = painted_border(style->border_width, style->border_style);
 }
 
 namespace {
@@ -6294,7 +6293,7 @@ void LayoutBox::layout_image(float containing_width) {
     // they are the unresolved share: `padding: 10%` read as 10 and a floated
     // 40 by 20 picture came out 40 wide where Chromium makes it 80.
     dimensions.padding = style->padding;
-    dimensions.border = border_override ? *border_override : painted_border(style->border_width);
+    dimensions.border = border_override ? *border_override : painted_border(style->border_width, style->border_style);
     const ComputedStyle& s = *style;
     float h_pb = dimensions.border.left + dimensions.border.right +
                  dimensions.padding.left + dimensions.padding.right;

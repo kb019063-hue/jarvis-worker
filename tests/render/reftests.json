@@ -3977,6 +3977,174 @@
         }
       ],
       "note": "border-color is <color>{1,4} (CSS Backgrounds 3 \u00a72.1) and is one declaration, so an invalid value invalidates it whole (CSS Syntax 3 \u00a74.1.4): Chromium 158.0.0 paints currentcolor on all four edges of i1, i2, i3 and i4, keeps the earlier blue under i5, and colours v4 and v5 per edge; measured against that browser on 22 December 2026."
-    }
+    },
+  {
+    "name": "border_lone_css_wide_keyword_reaches_the_cascade",
+    "title": "A lone CSS-wide keyword answers the cascade, not only getComputedStyle",
+    "html": "<!doctype html>\n<html><head><style>\n  html, body { margin: 0; background: #ffffff; }\n  div { position: absolute; box-sizing: border-box; }\n  #pa { left: 20px; top: 20px; width: 200px; height: 40px; margin: 11px; background: #eeeeee; }\n  #ca { left: auto; top: auto; position: static; margin: inherit; width: 60px; height: 20px; background: #000000; }\n  #pb { left: 20px; top: 110px; width: 120px; height: 60px; border: 7px solid black; }\n  #cb { border-width: inherit; border-style: solid; border-color: black; width: 50px; height: 26px; background: #dddddd; }\n  #cc { left: 220px; top: 110px; border-width: initial; border-style: solid; border-color: black; width: 80px; height: 30px; background: #eeeeee; }\n  #pd { left: 20px; top: 220px; width: 150px; height: 60px; }\n  #cd { border-style: inherit; border-width: 3px; border-color: black; width: 60px; height: 26px; background: #dddddd; }\n  #pe { left: 220px; top: 220px; width: 150px; height: 60px; border: 3px solid green; }\n  #ce { border-style: inherit; border-width: 3px; border-color: black; width: 60px; height: 26px; background: #dddddd; }\n  #pf { left: 20px; top: 330px; width: 150px; height: 60px; border: 7px solid red; }\n  #cf { border-color: inherit; border-style: solid; border-width: 7px; width: 60px; height: 26px; background: #dddddd; }\n  #cg { left: 220px; top: 330px; border-color: initial; border-style: solid; border-width: 5px; color: #336699; width: 80px; height: 30px; background: #eeeeee; }\n  #ph { left: 20px; top: 440px; width: 150px; height: 60px; border: 3px solid green; }\n  #ch { border: inherit; width: 60px; height: 26px; background: #dddddd; }\n  #pi { left: 250px; top: 250px; width: 150px; height: 100px; }\n  #ci { inset: inherit; width: 40px; height: 12px; background: #000000; }\n  #pc { left: 420px; top: 20px; width: 150px; height: 60px; }\n  #cc2 { padding: inherit; width: 80px; height: 30px; background: #336699; }\n  #pcp { left: 420px; top: 130px; width: 150px; height: 80px; padding: 9px; background: #eeeeee; }\n  #cp { padding: inherit; width: 80px; height: 30px; background: #000000; }\n</style></head><body>\n<div id=\"pa\"><div id=\"ca\"></div></div><div id=\"pb\"><div id=\"cb\"></div></div><div id=\"cc\"></div>\n<div id=\"pd\"><div id=\"cd\"></div></div><div id=\"pe\"><div id=\"ce\"></div></div><div id=\"pf\"><div id=\"cf\"></div></div>\n<div id=\"cg\"></div><div id=\"ph\"><div id=\"ch\"></div></div><div id=\"pi\"><div id=\"ci\"></div></div>\n<div id=\"pc\"><div id=\"cc2\"></div></div><div id=\"pcp\"><div id=\"cp\"></div></div>\n</body></html>",
+    "assert": [
+      {
+        "kind": "pixel",
+        "x": 70,
+        "y": 52,
+        "colour": "#000000",
+        "describe": "margin: inherit under a parent with margin: 11px lays the child 11px into the content"
+      },
+      {
+        "kind": "pixel",
+        "x": 35,
+        "y": 35,
+        "colour": "#eeeeee",
+        "describe": "the gap pixel is the parent background only while the inherited margin holds"
+      },
+      {
+        "kind": "pixel",
+        "x": 30,
+        "y": 130,
+        "colour": "#000000",
+        "describe": "border-width: inherit under a 7px parent ring paints the child ring"
+      },
+      {
+        "kind": "pixel",
+        "x": 45,
+        "y": 130,
+        "colour": "#dddddd",
+        "describe": "with the child background inside it"
+      },
+      {
+        "kind": "pixel",
+        "x": 221,
+        "y": 125,
+        "colour": "#000000",
+        "describe": "border-width: initial is medium, 3px: the ring paints where the style draws one"
+      },
+      {
+        "kind": "pixel",
+        "x": 250,
+        "y": 111,
+        "colour": "#000000",
+        "describe": "its top band too"
+      },
+      {
+        "kind": "pixel",
+        "x": 240,
+        "y": 125,
+        "colour": "#eeeeee",
+        "describe": "and the background inside the medium ring"
+      },
+      {
+        "kind": "pixel",
+        "x": 21,
+        "y": 233,
+        "colour": "#dddddd",
+        "describe": "border-style: inherit under a borderless parent is none: no ring paints over the background"
+      },
+      {
+        "kind": "pixel",
+        "x": 224,
+        "y": 236,
+        "colour": "#000000",
+        "describe": "border-style: inherit under a solid parent draws the ring"
+      },
+      {
+        "kind": "pixel",
+        "x": 240,
+        "y": 236,
+        "colour": "#dddddd",
+        "describe": "with the background inside it"
+      },
+      {
+        "kind": "pixel",
+        "x": 221,
+        "y": 236,
+        "colour": "#008000",
+        "describe": "the parent own green ring beside it"
+      },
+      {
+        "kind": "pixel",
+        "x": 30,
+        "y": 350,
+        "colour": "#ff0000",
+        "describe": "border-color: inherit under a red ring paints red, not currentcolor"
+      },
+      {
+        "kind": "pixel",
+        "x": 45,
+        "y": 350,
+        "colour": "#dddddd",
+        "describe": "with the background inside it"
+      },
+      {
+        "kind": "pixel",
+        "x": 222,
+        "y": 345,
+        "colour": "#336699",
+        "describe": "border-color: initial is currentcolor against the final color"
+      },
+      {
+        "kind": "pixel",
+        "x": 240,
+        "y": 345,
+        "colour": "#eeeeee",
+        "describe": "with the background inside it"
+      },
+      {
+        "kind": "pixel",
+        "x": 24,
+        "y": 456,
+        "colour": "#008000",
+        "describe": "border: inherit copies every side: the width, the style and the colour"
+      },
+      {
+        "kind": "pixel",
+        "x": 40,
+        "y": 456,
+        "colour": "#dddddd",
+        "describe": "with the background inside it"
+      },
+      {
+        "kind": "pixel",
+        "x": 21,
+        "y": 456,
+        "colour": "#008000",
+        "describe": "the parent own ring beside it"
+      },
+      {
+        "kind": "pixel",
+        "x": 510,
+        "y": 506,
+        "colour": "#000000",
+        "describe": "inset: inherit under left: 250px top: 250px lays the child at the parent offsets"
+      },
+      {
+        "kind": "pixel",
+        "x": 260,
+        "y": 256,
+        "colour": "#ffffff",
+        "describe": "and not at its static position"
+      },
+      {
+        "kind": "pixel",
+        "x": 430,
+        "y": 25,
+        "colour": "#336699",
+        "describe": "padding: inherit under a parent with none is 0"
+      },
+      {
+        "kind": "pixel",
+        "x": 435,
+        "y": 145,
+        "colour": "#000000",
+        "describe": "padding: inherit under padding: 9px is 9px"
+      },
+      {
+        "kind": "pixel",
+        "x": 425,
+        "y": 135,
+        "colour": "#eeeeee",
+        "describe": "the parent padding band around it"
+      }
+    ]
+  }
 ]
 }

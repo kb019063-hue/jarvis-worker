@@ -3829,6 +3829,29 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         "border", "border-top", "border-right", "border-bottom", "border-left"};
     if (border_sides.count(prop)) {
         auto tokens = split_tokens(trim(val));
+        // A lone CSS-wide keyword is the whole declaration (CSS Cascade 5
+        // §2): `border: inherit` inherits all three of width, style and
+        // colour, where the token walk below read the bare keyword as a
+        // width and left the other two longhands unset.
+        if (tokens.size() == 1) {
+            std::string lowered;
+            for (char c : tokens[0]) lowered.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+            if (lowered == "inherit" || lowered == "initial" || lowered == "unset" ||
+                lowered == "revert" || lowered == "revert-layer") {
+                // The longhands at their own names: `border-width`'s own
+                // whole-shorthand branch reads lengths and would store the
+                // initial by failure, so the sides go straight to the four
+                // per-side names the cascade's keyword gate answers.
+                const std::string sides = prop == "border" ? "top right bottom left"
+                                          : std::string(prop.substr(std::strlen("border-")));
+                for (const auto& side : {"width", "style", "color"}) {
+                    std::stringstream ss(sides);
+                    std::string one;
+                    while (ss >> one) out.emplace_back("border-" + one + "-" + side, lowered);
+                }
+                return true;
+            }
+        }
         bool saw_none_or_hidden = false;
         bool saw_width = false;
         for (const auto& raw_token : tokens) {
@@ -5105,6 +5128,182 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     std::string val = raw_val;
     if (val.find("var(") != std::string::npos) {
         val = resolve_var_functions(val, style.custom_properties);
+    }
+    // A lone CSS-wide keyword is the whole declaration for a longhand too
+    // (CSS Cascade 5 §2): `inherit` copies the parent's used value, and
+    // `initial` and `unset` reset to the initial one. The branches below
+    // read lengths and colours and would store the initial by failure —
+    // which is exactly what made the paint diverge while `getComputedStyle`
+    // agreed (the object model resolves the keyword; the cascade read the
+    // raw text): `margin: inherit` under a parent with `margin: 11px` put
+    // the box at (11, 11) where Chromium put (22, 11), `border-width:
+    // inherit` under a parent with `7px` drew no ring where Chromium drew
+    // one, `border-color: inherit` under a red ring drew `currentcolor`,
+    // and `inset: inherit` laid the box at its static position.
+    {
+        std::string kw{css_trim_view(val)};
+        for (char& c : kw) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        const bool inherit = kw == "inherit";
+        const bool reset = kw == "initial" || kw == "unset";
+        if (inherit || reset) {
+            // The family the longhand belongs to, by its physical side: the
+            // logical spellings name the side the element's own writing mode
+            // and direction give them (CSS Logical 1 §4, as the branches
+            // below do). `m_inherit_parent` is the parent's computed style
+            // for the length of this cascade; with none, `inherit` falls
+            // back to the initial value, as the standard's "be the same as
+            // if the value had been the initial value" does at the root.
+            const ComputedStyle* parent = inherit ? m_inherit_parent : nullptr;
+            const ComputedStyle* source = parent ? parent : default_computed_style().get();
+            const bool from_parent = parent != nullptr;
+            std::string side = prop;
+            static const std::unordered_set<std::string> kMarginProps = {
+                "margin-top", "margin-right", "margin-bottom", "margin-left",
+                "margin-block-start", "margin-block-end", "margin-inline-start", "margin-inline-end"};
+            static const std::unordered_set<std::string> kPaddingProps = {
+                "padding-top", "padding-right", "padding-bottom", "padding-left",
+                "padding-block-start", "padding-block-end", "padding-inline-start", "padding-inline-end"};
+            static const std::unordered_set<std::string> kInsetProps = {
+                "top", "right", "bottom", "left",
+                "inset-block-start", "inset-block-end", "inset-inline-start", "inset-inline-end"};
+            static const std::unordered_set<std::string> kBorderWidthProps = {
+                "border-top-width", "border-right-width", "border-bottom-width", "border-left-width"};
+            static const std::unordered_set<std::string> kBorderStyleProps = {
+                "border-top-style", "border-right-style", "border-bottom-style", "border-left-style"};
+            static const std::unordered_set<std::string> kBorderColorProps = {
+                "border-top-color", "border-right-color", "border-bottom-color", "border-left-color"};
+            if (kMarginProps.count(prop)) {
+                if (prop.starts_with("margin-block") || prop.starts_with("margin-inline")) {
+                    side = "margin-" + logical_physical_side(prop, style.writing_mode,
+                                                             style.direction == Direction::Rtl);
+                    if (side == "margin-") return;
+                }
+                float* px = nullptr; float* pct = nullptr; float* calc = nullptr; bool* auto_flag = nullptr;
+                const float* s_px = nullptr; const float* s_pct = nullptr; const float* s_calc = nullptr; const bool* s_auto = nullptr;
+                if (side == "margin-top") {
+                    px = &style.margin.top; pct = &style.margin_percent.top; calc = &style.calc_parts.margin.top; auto_flag = &style.margin_top_auto;
+                    s_px = &source->margin.top; s_pct = &source->margin_percent.top; s_calc = &source->calc_parts.margin.top; s_auto = &source->margin_top_auto;
+                } else if (side == "margin-right") {
+                    px = &style.margin.right; pct = &style.margin_percent.right; calc = &style.calc_parts.margin.right; auto_flag = &style.margin_right_auto;
+                    s_px = &source->margin.right; s_pct = &source->margin_percent.right; s_calc = &source->calc_parts.margin.right; s_auto = &source->margin_right_auto;
+                } else if (side == "margin-bottom") {
+                    px = &style.margin.bottom; pct = &style.margin_percent.bottom; calc = &style.calc_parts.margin.bottom; auto_flag = &style.margin_bottom_auto;
+                    s_px = &source->margin.bottom; s_pct = &source->margin_percent.bottom; s_calc = &source->calc_parts.margin.bottom; s_auto = &source->margin_bottom_auto;
+                } else {
+                    px = &style.margin.left; pct = &style.margin_percent.left; calc = &style.calc_parts.margin.left; auto_flag = &style.margin_left_auto;
+                    s_px = &source->margin.left; s_pct = &source->margin_percent.left; s_calc = &source->calc_parts.margin.left; s_auto = &source->margin_left_auto;
+                }
+                *auto_flag = from_parent ? *s_auto : false;
+                *px = from_parent ? *s_px : 0.0f;
+                *pct = from_parent ? *s_pct : kNoPercent;
+                *calc = from_parent ? *s_calc : 0.0f;
+                style.calc_parts.set_deferred(deferred_slot(side), std::string());
+                return;
+            }
+            if (kPaddingProps.count(prop)) {
+                if (prop.starts_with("padding-block") || prop.starts_with("padding-inline")) {
+                    side = "padding-" + logical_physical_side(prop, style.writing_mode,
+                                                              style.direction == Direction::Rtl);
+                    if (side == "padding-") return;
+                }
+                float* px = nullptr; float* pct = nullptr; float* calc = nullptr;
+                const float* s_px = nullptr; const float* s_pct = nullptr; const float* s_calc = nullptr;
+                if (side == "padding-top") {
+                    px = &style.padding.top; pct = &style.padding_percent.top; calc = &style.calc_parts.padding.top;
+                    s_px = &source->padding.top; s_pct = &source->padding_percent.top; s_calc = &source->calc_parts.padding.top;
+                } else if (side == "padding-right") {
+                    px = &style.padding.right; pct = &style.padding_percent.right; calc = &style.calc_parts.padding.right;
+                    s_px = &source->padding.right; s_pct = &source->padding_percent.right; s_calc = &source->calc_parts.padding.right;
+                } else if (side == "padding-bottom") {
+                    px = &style.padding.bottom; pct = &style.padding_percent.bottom; calc = &style.calc_parts.padding.bottom;
+                    s_px = &source->padding.bottom; s_pct = &source->padding_percent.bottom; s_calc = &source->calc_parts.padding.bottom;
+                } else {
+                    px = &style.padding.left; pct = &style.padding_percent.left; calc = &style.calc_parts.padding.left;
+                    s_px = &source->padding.left; s_pct = &source->padding_percent.left; s_calc = &source->calc_parts.padding.left;
+                }
+                // A padding has no negative: the branch below clamps, and so
+                // does an inherited one (CSS 2.1 8.4).
+                *px = std::max(0.0f, from_parent ? *s_px : 0.0f);
+                *pct = from_parent ? *s_pct : kNoPercent;
+                *calc = from_parent ? *s_calc : 0.0f;
+                style.calc_parts.set_deferred(deferred_slot(side), std::string());
+                return;
+            }
+            if (kInsetProps.count(prop)) {
+                if (prop.starts_with("inset-")) {
+                    side = logical_physical_side(prop, style.writing_mode,
+                                                 style.direction == Direction::Rtl);
+                    if (side.empty()) return;
+                }
+                float* px = nullptr; float* pct = nullptr; float* calc = nullptr; bool* has = nullptr;
+                const float* s_px = nullptr; const float* s_pct = nullptr; const float* s_calc = nullptr; const bool* s_has = nullptr;
+                if (side == "top") {
+                    px = &style.top; pct = &style.inset_percent.top; calc = &style.calc_parts.inset.top; has = &style.has_top;
+                    s_px = &source->top; s_pct = &source->inset_percent.top; s_calc = &source->calc_parts.inset.top; s_has = &source->has_top;
+                } else if (side == "right") {
+                    px = &style.right; pct = &style.inset_percent.right; calc = &style.calc_parts.inset.right; has = &style.has_right;
+                    s_px = &source->right; s_pct = &source->inset_percent.right; s_calc = &source->calc_parts.inset.right; s_has = &source->has_right;
+                } else if (side == "bottom") {
+                    px = &style.bottom; pct = &style.inset_percent.bottom; calc = &style.calc_parts.inset.bottom; has = &style.has_bottom;
+                    s_px = &source->bottom; s_pct = &source->inset_percent.bottom; s_calc = &source->calc_parts.inset.bottom; s_has = &source->has_bottom;
+                } else {
+                    px = &style.left; pct = &style.inset_percent.left; calc = &style.calc_parts.inset.left; has = &style.has_left;
+                    s_px = &source->left; s_pct = &source->inset_percent.left; s_calc = &source->calc_parts.inset.left; s_has = &source->has_left;
+                }
+                // The initial inset is `auto`, and an inherited one is the
+                // parent's set-or-auto answer (CSS 2.1 9.3.2).
+                *has = from_parent ? *s_has : false;
+                *px = from_parent ? *s_px : 0.0f;
+                *pct = from_parent ? *s_pct : kNoPercent;
+                *calc = from_parent ? *s_calc : 0.0f;
+                style.calc_parts.set_deferred(deferred_slot(side), std::string());
+                return;
+            }
+            if (kBorderWidthProps.count(prop)) {
+                float* px = nullptr; const float* s_px = nullptr;
+                if (prop == "border-top-width") { px = &style.border_width.top; s_px = &source->border_width.top; }
+                else if (prop == "border-right-width") { px = &style.border_width.right; s_px = &source->border_width.right; }
+                else if (prop == "border-bottom-width") { px = &style.border_width.bottom; s_px = &source->border_width.bottom; }
+                else { px = &style.border_width.left; s_px = &source->border_width.left; }
+                // The initial width is `medium`, which is 3px in the browsers
+                // and in this engine's own thin/medium/thick mapping (CSS
+                // Backgrounds 3 §2.1). The style's default is 0 — a border is
+                // only painted where the style asks for one — so the initial
+                // is the mapping's own medium, not the default style's 0.
+                *px = from_parent ? *s_px : 3.0f;
+                return;
+            }
+            if (kBorderStyleProps.count(prop)) {
+                BorderStyle* edge = nullptr; const BorderStyle* s_edge = nullptr;
+                if (prop == "border-top-style") { edge = &style.border_style.top; s_edge = &source->border_style.top; }
+                else if (prop == "border-right-style") { edge = &style.border_style.right; s_edge = &source->border_style.right; }
+                else if (prop == "border-bottom-style") { edge = &style.border_style.bottom; s_edge = &source->border_style.bottom; }
+                else { edge = &style.border_style.left; s_edge = &source->border_style.left; }
+                *edge = from_parent ? *s_edge : BorderStyle::None;
+                return;
+            }
+            if (kBorderColorProps.count(prop)) {
+                uint8_t bit = 0x0F;
+                Color* edge = nullptr; const Color* s_edge = nullptr;
+                uint8_t s_bits = 0;
+                if (prop == "border-top-color") { bit = 0x01; edge = &style.border_color.top; s_edge = &source->border_color.top; }
+                else if (prop == "border-right-color") { bit = 0x02; edge = &style.border_color.right; s_edge = &source->border_color.right; }
+                else if (prop == "border-bottom-color") { bit = 0x04; edge = &style.border_color.bottom; s_edge = &source->border_color.bottom; }
+                else if (prop == "border-left-color") { bit = 0x08; edge = &style.border_color.left; s_edge = &source->border_color.left; }
+                s_bits = source->border_color_currentcolor;
+                if (from_parent) {
+                    *edge = *s_edge;
+                    style.border_color_currentcolor = (style.border_color_currentcolor & static_cast<uint8_t>(~bit)) |
+                                                      (s_bits & bit);
+                } else {
+                    // The initial colour is `currentcolor`: the keyword the
+                    // branch below keeps as a bit, resolved in the final pass
+                    // (finding 1302).
+                    style.border_color_currentcolor |= bit;
+                }
+                return;
+            }
+        }
     }
     // A `calc()` in one of the properties whose percentage is a share of the
     // containing block keeps that percentage. The cascade is not told what the

@@ -110,7 +110,9 @@ bool definite_width(const ComputedStyle& style) {
 float horizontal_spacing(const LayoutBox& box) {
     const float scale = box.border_scale;
     const ComputedStyle& bs = *box.style;
-    const EdgeSizes& edges = box.border_override ? *box.border_override : bs.border_width;
+    const EdgeSizes edges = box.border_override
+                                ? *box.border_override
+                                : used_border(bs.border_width, bs.border_style);
     return scaled_border(edges.left, scale) +
            scaled_border(edges.right, scale) +
            bs.padding.left + bs.padding.right;
@@ -119,7 +121,9 @@ float horizontal_spacing(const LayoutBox& box) {
 float vertical_spacing(const LayoutBox& box) {
     const float scale = box.border_scale;
     const ComputedStyle& bs = *box.style;
-    const EdgeSizes& edges = box.border_override ? *box.border_override : bs.border_width;
+    const EdgeSizes edges = box.border_override
+                                ? *box.border_override
+                                : used_border(bs.border_width, bs.border_style);
     return scaled_border(edges.top, scale) +
            scaled_border(edges.bottom, scale) +
            bs.padding.top + bs.padding.bottom;
@@ -271,7 +275,7 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
     used_colors.reserve(n);
     used_styles.reserve(n);
     for (const auto& entry : placed) {
-        const auto& border = entry.box->style->border_width;
+        const EdgeSizes border = used_border(entry.box->style->border_width, entry.box->style->border_style);
         used.emplace_back(collapsed_border_width(border.top), collapsed_border_width(border.right),
                           collapsed_border_width(border.bottom), collapsed_border_width(border.left));
         used_colors.push_back(entry.box->style->border_color);
@@ -1386,7 +1390,7 @@ void LayoutBox::layout_table(float containing_width) {
     const EdgeSizes previous_table_border = dimensions.border;
     border_override.reset();
     border_scale = 1.0f;
-    dimensions.border = s.border_width;
+    dimensions.border = used_border(s.border_width, s.border_style);
     shift_position(dimensions.border.left - previous_table_border.left,
                    dimensions.border.top - previous_table_border.top);
     float h_pb = horizontal_spacing(*this);
@@ -1526,7 +1530,7 @@ void LayoutBox::layout_table(float containing_width) {
             auto& gb = group.box;
             gb->dimensions.margin = gb->style->margin;
             gb->dimensions.padding = gb->style->padding;
-            gb->dimensions.border = gb->style->border_width;
+            gb->dimensions.border = used_border(gb->style->border_width, gb->style->border_style);
             gb->dimensions.content = Rect(dimensions.content.x, dimensions.content.y + top_cap_h,
                                           empty_w, 0.0f);
         }
@@ -2385,14 +2389,14 @@ void LayoutBox::layout_table(float containing_width) {
         row->dimensions.content.height = row_heights[r];
         row->dimensions.margin = row->style->margin;
         row->dimensions.padding = row->style->padding;
-        row->dimensions.border = row->style->border_width;
+        row->dimensions.border = used_border(row->style->border_width, row->style->border_style);
     }
 
     for (const auto& group : row_groups) {
         auto& gb = group.box;
         gb->dimensions.margin = gb->style->margin;
         gb->dimensions.padding = gb->style->padding;
-        gb->dimensions.border = gb->style->border_width;
+        gb->dimensions.border = used_border(gb->style->border_width, gb->style->border_style);
         gb->dimensions.content.x = row_grid_x;
         gb->dimensions.content.width = row_grid_width;
         if (group.last_row > group.first_row) {

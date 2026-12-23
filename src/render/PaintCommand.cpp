@@ -1093,7 +1093,14 @@ if (!skip_cell_chrome && !box->background_propagated && s.has_background_image) 
 
 // 2. Borders
 const auto& bw = box->dimensions.border;
-if (!skip_cell_chrome && (bw.top > 0 || bw.right > 0 || bw.bottom > 0 || bw.left > 0)) {
+const auto& bs = s.border_style;
+// A width paints only when its edge's style draws (`none` and `hidden` paint
+// nothing — CSS 2.1 §8.5.3), so a width with no drawing style is no ring.
+const bool border_paints = (bw.top > 0 && border_style_draws(bs.top)) ||
+                           (bw.right > 0 && border_style_draws(bs.right)) ||
+                           (bw.bottom > 0 && border_style_draws(bs.bottom)) ||
+                           (bw.left > 0 && border_style_draws(bs.left));
+if (!skip_cell_chrome && (border_paints || box->collapsed_border_owned)) {
     DrawBorderCommand cmd;
     cmd.rect = box->dimensions.border_box();
     cmd.width = native_button_chrome ? EdgeSizes(1.0f) : bw;
@@ -1791,7 +1798,12 @@ if (!box->line_boxes.empty()) {
 
             // Fragment border
             const auto& fbw = fs.border_width;
-            if (fbw.top > 0 || fbw.right > 0 || fbw.bottom > 0 || fbw.left > 0) {
+            const auto& fbs = fs.border_style;
+            const bool frag_border_paints = (fbw.top > 0 && border_style_draws(fbs.top)) ||
+                                            (fbw.right > 0 && border_style_draws(fbs.right)) ||
+                                            (fbw.bottom > 0 && border_style_draws(fbs.bottom)) ||
+                                            (fbw.left > 0 && border_style_draws(fbs.left));
+            if (frag_border_paints) {
                 DrawBorderCommand b_cmd;
                 b_cmd.rect = frag.rect;
                 b_cmd.width = fbw;

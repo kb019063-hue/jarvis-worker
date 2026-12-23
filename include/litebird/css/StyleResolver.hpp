@@ -149,6 +149,23 @@ constexpr bool border_style_draws(BorderStyle style) {
     return style != BorderStyle::None && style != BorderStyle::Hidden;
 }
 
+/// The used border: an edge takes room and paints only when its style draws —
+/// `none` (and `hidden`) collapse the width to zero (CSS 2.1 §8.5.3: "the
+/// border-style scales the border-width to zero"), so the initial `medium`
+/// width (3px here) stays dormant under a styleless edge and a declared
+/// width under `none` lays out no ring. A used width above zero but under a
+/// pixel rounds up to the hairline the painter keeps.
+inline EdgeSizes used_border(const EdgeSizes& width, const EdgeStyles& styles) {
+    auto used = [](float v, BorderStyle st) {
+        if (!border_style_draws(st)) return 0.0f;
+        if (v <= 0.0f) return v;
+        const float floored = std::floor(v);
+        return floored >= 1.0f ? floored : 1.0f;
+    };
+    return EdgeSizes(used(width.top, styles.top), used(width.right, styles.right),
+                     used(width.bottom, styles.bottom), used(width.left, styles.left));
+}
+
 /// CSS `caption-side` (CSS 2.1 17.4.1, `top` and `bottom` only).
 enum class CaptionSide : uint8_t {
     Top,
@@ -725,6 +742,11 @@ struct ComputedStyle {
     float max_height_percent{kNoPercent};
     EdgeSizes margin_percent{kNoPercent};
     EdgeSizes padding_percent{kNoPercent};
+    // The width the box **uses**: 0 until a declaration or a keyword answer
+    // sets it (`border-width: initial` stores `medium`, 3px here). CSS 2.1
+    // §8.5.4's initial `medium` stays dormant on an undeclared edge, where
+    // Chromium also lays out and paints no ring, and `used_border` below
+    // collapses a none-drawn edge at every layout and paint consumer.
     EdgeSizes border_width{0.0f};
     /// `border-style`, one per edge, parallel to `border_width`.
     EdgeStyles border_style{};

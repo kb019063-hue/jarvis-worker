@@ -5368,9 +5368,11 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
             if (!normalize_value(def.longhands[0], part, normalized, true, true)) return false;
             // A CSS-wide keyword is the whole shorthand, never one side
             // beside another component (CSS Cascade 5 §2). Reuse its
-            // normalized spelling.
-            if ((name == "margin" || name == "border-color") && parts.size() > 1 &&
-                is_global_keyword(normalized)) return false;
+            // normalized spelling. The whole eight-name family this branch
+            // serves is gated this way -- border-width, border-style and
+            // inset kept the keyword's side beside the parts that parsed
+            // until Phase 1382.
+            if (parts.size() > 1 && is_global_keyword(normalized)) return false;
             sides.push_back(normalized);
         }
         const std::string& top = sides[0];
@@ -5403,6 +5405,11 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
         for (const auto& part : parts) {
             std::string normalized;
             const std::string pl = ascii_lower(part);
+            // A CSS-wide keyword is the whole shorthand, never one component
+            // beside another (CSS Cascade 5 §2): `border: 1px solid inherit`
+            // colours no edge in Chromium 158 (finding 1382). On its own it
+            // stays valid -- the shortcut above has already expanded it.
+            if (parts.size() > 1 && is_global_keyword(pl)) return false;
             if (style.empty() && is_border_style(pl)) style = pl;
             else if (width.empty() && normalize_border_width(part, normalized)) width = normalized;
             else if (color.empty() && normalize_color(part, normalized)) color = normalized;
@@ -7616,9 +7623,11 @@ private:
                     std::string normalized;
                     if (!normalize_value(shorthand.longhands[0], parts[i], normalized, false, true)) return false;
                     // A CSS-wide keyword is the whole shorthand, never one
-                    // side beside another component (CSS Cascade 5 §2).
-                    if ((shorthand.name == "margin" || shorthand.name == "border-color") &&
-                        parts.size() > 1 && is_global_keyword(normalized)) return false;
+                    // side beside another component (CSS Cascade 5 §2). The
+                    // whole family is gated this way -- padding, border-width
+                    // and border-style kept the keyword's side beside the
+                    // parts that parsed until Phase 1382.
+                    if (parts.size() > 1 && is_global_keyword(normalized)) return false;
                     sides.push_back(normalized);
                 }
                 const std::string& top = sides[0];
@@ -7635,6 +7644,12 @@ private:
                 for (const auto& part : parts) {
                     std::string normalized;
                     const std::string lower = ascii_lower(part);
+                    // A CSS-wide keyword is the whole shorthand, never one
+                    // component beside another (CSS Cascade 5 §2): `border:
+                    // 1px solid inherit` colours no edge in Chromium 158
+                    // (finding 1382). On its own it stays valid and expands
+                    // as it always has.
+                    if (parts.size() > 1 && is_global_keyword(lower)) return false;
                     if (style.empty() && is_border_style(lower)) style = lower;
                     else if (width.empty() && normalize_border_width(part, normalized)) width = normalized;
                     else if (color.empty() && normalize_color(part, normalized)) color = normalized;
@@ -10107,6 +10122,18 @@ bool decompose(const std::string& name, const std::string& value, Parts& out) {
         // One value is all four; with two the third is the first and the
         // fourth the second; with three the fourth is the second.
         if (parts.size() > 4) return false;
+        // Every part has to read as one the longhands accept, and a CSS-wide
+        // keyword is the whole shorthand, never one side beside another
+        // (CSS Cascade 5 §2): `inset: 5px inherit` invalidates the
+        // declaration in Chromium 158 (finding 1382). Valid parts stay
+        // stored as written, as they were.
+        bool saw_global = false;
+        for (const auto& part : parts) {
+            std::string normalized;
+            if (!normalize_value((*longhands)[0], part, normalized, false, true)) return false;
+            if (is_global_keyword(normalized)) saw_global = true;
+        }
+        if (saw_global && parts.size() > 1) return false;
         const std::string& first = parts[0];
         const std::string& second = parts.size() > 1 ? parts[1] : first;
         const std::string& third = parts.size() > 2 ? parts[2] : first;

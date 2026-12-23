@@ -3618,7 +3618,12 @@ bool normalize_value(const std::string& property, const std::string& text, std::
             double number = 0;
             if (parse_css_number(lower, at, number)) {
                 const std::string unit = lower.substr(at);
-                if (!unit.empty() && !(unit == "%" && property == "opacity")) return false;
+                // `opacity` takes a `<number>` or a `<percentage>` (CSS Color 4
+                // §10.1), and a percentage is a hundredth of itself: Chromium
+                // 158 reads `opacity: 50%` back as `0.5`. A percentage is the
+                // only one a number property takes.
+                if (unit == "%" && property == "opacity") number /= 100.0;
+                else if (!unit.empty()) return false;
                 out = format_number(number);
                 return true;
             }
@@ -13418,6 +13423,33 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         }
         return value;
     }
+    // `opacity` computes to its number (CSS Color 4 §10.1, CSS Values 4
+    // §10.1): a percentage is a hundredth of itself, a calculation is the
+    // number it makes, and the result is clamped to the [0, 1] the property
+    // allows. Chromium 158 reads `opacity: 50%` and `calc(50%)` as `0.5`,
+    // `calc(1/3)` as `0.333333`, `calc(1e-7)` as `1e-07`, `1.5` as `1` and
+    // `-0.5` as `0`. A calculation this cannot resolve (`env()`) is invalid at
+    // computed-value time and takes the initial value, which the caller's
+    // `value` is not -- so it is left alone here.
+    if (name == "opacity") {
+        const auto clamp = [](double v) { return std::min(1.0, std::max(0.0, v)); };
+        std::size_t at = 0;
+        double number = 0;
+        if (parse_css_number(lower, at, number)) {
+            if (at == lower.size()) return format_number(clamp(number));
+            if (at + 1 == lower.size() && lower[at] == '%') return format_number(clamp(number / 100.0));
+            return value;
+        }
+        if (!litebird::grid_calc_family(lower).empty()) {
+            litebird::CalcTriple triple;
+            if (litebird::calc_eval_text(lower, ensure_calc_ctx(), triple)) {
+                if (!triple.dimension) return format_number(clamp(triple.number));
+                if (triple.px == 0.0 && triple.percent != 0.0)
+                    return format_number(clamp(triple.percent / 100.0));
+            }
+        }
+        return value;
+    }
     if (is_color_property(name)) {
         if (lower == "currentcolor") {
             return name == "color" ? std::string("rgb(0, 0, 0)") : computed_value(realm, from, block, "color", depth + 1);
@@ -13460,7 +13492,26 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         return value;
     }
     if (name == "font-size") return px_text(font_size_px(realm, from, &block));
-    if (name == "font-weight") return format_number(font_weight_of(realm, from, &block));
+    if (name == "font-weight") {
+        // A calculation is resolved here too (CSS Values 4 §10.1), and the
+        // 1..1000 range and the quarter-step quantization the computed value
+        // applies are this property's own; a plain number or a keyword is the
+        // walk's answer as before.
+        const std::string& text = value;
+        if (!litebird::grid_calc_family(ascii_lower(text)).empty()) {
+            litebird::CalcTriple triple;
+            if (litebird::calc_eval_text(ascii_lower(text), ensure_calc_ctx(), triple) &&
+                !triple.dimension) {
+                const double clamped = std::min(1000.0, std::max(1.0, triple.number));
+                return litebird::calc_num_text(std::floor(clamped * 4.0) / 4.0);
+            }
+        }
+        if (is_plain_number(ascii_lower(text))) {
+            const double clamped = std::min(1000.0, std::max(1.0, std::strtod(text.c_str(), nullptr)));
+            return litebird::calc_num_text(std::floor(clamped * 4.0) / 4.0);
+        }
+        return format_number(font_weight_of(realm, from, &block));
+    }
     // A grid line computes with its static calc() folded and its span count
     // clamped forward like any span.
     if (name == "grid-column-start" || name == "grid-column-end" || name == "grid-row-start" ||
@@ -13527,17 +13578,39 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         // block — is left to the rest of this function, which knows the
         // bases a `line-height` has and the pieces of a length.
         litebird::CalcTriple triple;
-        if (litebird::calc_eval_text(lower, ensure_calc_ctx(), triple) && triple.dimension &&
-            triple.percent == 0) {
-            text = (name == "flex-basis" && triple.px < 0) ? "0px" : px_text(triple.px);
+        if (litebird::calc_eval_text(lower, ensure_calc_ctx(), triple)) {
+            // A `line-height` that a math function reduces to a bare number
+            // computes to the length that number makes of the element's own
+            // font size (CSS 2.1 §10.8.1), as a bare number does: `min(1,
+            // 2)` at 16px is `16px` and `clamp(0.5, 1, 2)` is `16px`
+            // (Chromium 158). A number line-height is inherited as a number,
+            // so the recipient's own font size is the basis. The product is
+            // resolved at the *subject's* font size, not the inherited
+            // declaration's: a number is inherited, so the recipient is where
+            // it is multiplied.
+            if (!triple.dimension && name == "line-height") {
+                const double size = font_size_px(realm, subject, &block);
+                return px_text(std::max(0.0, triple.number * size));
+            }
+            if (triple.dimension && triple.percent == 0) {
+                text = (name == "flex-basis" && triple.px < 0) ? "0px" : px_text(triple.px);
+            }
         }
     } else if (is_function_value(lower, "calc")) {
         // A calc() of a length is a computed length; resolve it against what
         // the tree knows (fonts, the query container). A number-typed calc
-        // stays as written — the plain-number paths handle those.
+        // stays as written — the plain-number paths handle those, save in a
+        // `line-height`, where a number is a length.
         litebird::CalcTriple triple;
         if (!litebird::calc_eval_text(lower, ensure_calc_ctx(), triple)) return value;
-        if (!triple.dimension) return value;
+        if (!triple.dimension) {
+            if (name == "line-height") {
+                // A number line-height is inherited as a number, so the
+                // recipient's own font size is the basis.
+                return px_text(std::max(0.0, triple.number * font_size_px(realm, subject, &block)));
+            }
+            return value;
+        }
         // A calc with a percentage in it keeps its calc at computed-value
         // time (percentages resolve against a basis that is not here); a
         // zero one is written as it came in.

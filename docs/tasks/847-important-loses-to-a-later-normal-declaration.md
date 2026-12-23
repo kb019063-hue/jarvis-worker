@@ -1,7 +1,7 @@
 # `!important` loses to a later normal declaration in one block
 
-**Done in Phase 879** ([phase](docs/phases/879-important-is-not-replaced-by-a-later-normal-declaration.md),
-[finding](docs/findings/879-a-block-parse-let-a-normal-declaration-replace-an-important-one.md)): a later normal
+**Done in Phase 879** ([phase](../phases/879-important-is-not-replaced-by-a-later-normal-declaration.md),
+[finding](../findings/879-a-block-parse-let-a-normal-declaration-replace-an-important-one.md)): a later normal
 declaration no longer replaces an `!important` one of the same property in a block that is parsed (a `style`
 attribute, a `cssText` write, a sheet rule's own block). `setProperty` still replaces, as CSSOM says.
 

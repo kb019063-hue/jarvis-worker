@@ -1,14 +1,14 @@
 # A string is not serialised canonically
 
-**A string is not serialised canonically** since Phase 847 ([phase](docs/phases/847-a-declaration-list-parsed-and-serialised.md),
-[finding](docs/findings/847-what-a-declaration-list-parses-to.md)): the declaration-list
+**A string is not serialised canonically** since Phase 847 ([phase](../phases/847-a-declaration-list-parsed-and-serialised.md),
+[finding](../findings/847-what-a-declaration-list-parses-to.md)): the declaration-list
 differential found this engine keeping the source text of a string where both references
 serialize it, or drop the declaration it broke. Phase 961
-([phase](docs/phases/961-content-string-serialization.md)) closed the rows a string-only
+([phase](../phases/961-content-string-serialization.md)) closed the rows a string-only
 `content` value had; the rest stayed open.
 
-Phase 1122 ([phase](docs/phases/1122-a-string-is-serialised-canonically.md),
-[finding](docs/findings/1122-the-source-text-that-was-kept.md)) closes them. A raw newline
+Phase 1122 ([phase](../phases/1122-a-string-is-serialised-canonically.md),
+[finding](../findings/1122-the-source-text-that-was-kept.md)) closes them. A raw newline
 inside a string drops that declaration and every one after it, while the ones before it
 stand; an EOF-closed string keeps its trailing whitespace; `quotes` decodes its escapes and
 double-quotes them; a `grid-template-areas` cell is read with its escapes decoded; a `url()`

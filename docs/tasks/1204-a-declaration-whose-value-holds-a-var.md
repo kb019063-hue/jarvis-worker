@@ -1,8 +1,8 @@
 # A declaration whose value holds a `var()` is valid when it is parsed
 
 **A declaration whose value holds a `var()` is valid when it is parsed** since
-Phase 1204 ([phase](docs/phases/1204-a-declaration-holding-a-var-is-valid.md),
-[finding](docs/findings/1204-a-var-makes-a-declaration-valid-at-parse-time.md)):
+Phase 1204 ([phase](../phases/1204-a-declaration-holding-a-var-is-valid.md),
+[finding](../findings/1204-a-var-makes-a-declaration-valid-at-parse-time.md)):
 CSS Variables 1 §3.1 puts the property's grammar after substitution, so a
 declaration is valid when it is parsed whatever the value is, as long as it
 holds a `var()` function. This engine applied the grammar unless the value was

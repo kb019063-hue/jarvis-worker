@@ -1,7 +1,7 @@
 # `display`'s inline-`*` keywords read `block` — **done in Phase 848**
 
-**`display`'s inline-`*` keywords read `block`** since Phase 806 ([phase](docs/phases/806-a-computed-style-differential.md),
-[finding](docs/findings/806-what-three-implementations-answer.md)): Phase 806 built a
+**`display`'s inline-`*` keywords read `block`** since Phase 806 ([phase](../phases/806-a-computed-style-differential.md),
+[finding](../findings/806-what-three-implementations-answer.md)): Phase 806 built a
 computed-style differential — one page of declarations read back by this engine, by jsdom 31.0.0's
 cssstyle and by Chromium 158.0.0, graded only where the two references agree — and this is one of the
 eight causes behind the 193 answers both references refuse.
@@ -14,8 +14,8 @@ differential. The row guessed the read-back was at fault, "which has a single ke
 with and picks the outside one"; Phase 848 measured it and found the declaration was never stored
 at all, so `block` was the initial value.
 
-**Done in Phase 848** ([phase 848](docs/phases/848-a-computed-display-is-the-pair.md),
-[finding 848](docs/findings/848-the-display-that-was-never-stored.md)): the two-keyword value is
+**Done in Phase 848** ([phase 848](../phases/848-a-computed-display-is-the-pair.md),
+[finding 848](../findings/848-the-display-that-was-never-stored.md)): the two-keyword value is
 read back in full. Measuring it first found that the declaration had never been *stored* — the
 keyword set had the legacy names only — so `block` was the initial value and not the outside
 keyword. The fourteen pairs of CSS Display 3 §2 are now a grammar, `display_serialisation` maps a

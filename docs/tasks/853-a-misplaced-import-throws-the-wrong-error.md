@@ -1,7 +1,7 @@
 # A misplaced `@import` throws the wrong error
 
-**A misplaced `@import` throws the wrong error** since Phase 853 ([phase](docs/phases/853-a-stylesheet-s-rule-list-inserted-and-deleted.md),
-[finding](docs/findings/853-what-a-stylesheet-s-rule-list-is.md)): Phase 853 built the rule-list
+**A misplaced `@import` throws the wrong error** since Phase 853 ([phase](../phases/853-a-stylesheet-s-rule-list-inserted-and-deleted.md),
+[finding](../findings/853-what-a-stylesheet-s-rule-list-is.md)): Phase 853 built the rule-list
 differential — a `<style>` sheet's `cssRules`, each rule's `cssText`, `selectorText`, `style`, `type`,
 index and parent, one write through `insertRule`/`deleteRule` and what it returned, and nine rules a
 sheet cannot take and the error each threw — asked of this engine, jsdom 31.0.0 and Chromium 158.0.0
@@ -21,7 +21,7 @@ Phase 928 recognizes a conservative set of import URL tokens and reports
 ordinary stylesheet, or inside a media rule. It preserves `IndexSizeError`
 precedence, malformed-rule `SyntaxError`, and the constructed-sheet rejection.
 The measured rule-list ledger falls from 200 to zero; see
-[phase 928](docs/phases/928-misplaced-css-import-errors.md).
+[phase 928](../phases/928-misplaced-css-import-errors.md).
 
 **Still open:** ~~Valid imports inserted at a legal position are still refused:
 this engine has neither a CSSImportRule object nor stylesheet import loading.~~

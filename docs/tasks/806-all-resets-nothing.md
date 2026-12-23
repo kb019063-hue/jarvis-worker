@@ -1,7 +1,7 @@
 # `all` resets nothing
 
-**`all` resets nothing** since Phase 806 ([phase](docs/phases/806-a-computed-style-differential.md),
-[finding](docs/findings/806-what-three-implementations-answer.md)): Phase 806 built a
+**`all` resets nothing** since Phase 806 ([phase](../phases/806-a-computed-style-differential.md),
+[finding](../findings/806-what-three-implementations-answer.md)): Phase 806 built a
 computed-style differential — one page of declarations read back by this engine, by jsdom 31.0.0's
 cssstyle and by Chromium 158.0.0, graded only where the two references agree — and this is one of the
 eight causes behind the 193 answers both references refuse. Nothing is fixed yet.

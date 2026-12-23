@@ -1,8 +1,8 @@
 # A shadow's value keeps its written text where both references write a canonical shadow
 
 **A shadow's value keeps its written text where both references write a canonical shadow** since
-Phase 962 ([phase](docs/phases/962-a-vendor-prefixed-property-is-routed-and-checked.md),
-[finding](docs/findings/962-what-a-vendor-prefix-names.md)): measuring the vendor-prefix alias
+Phase 962 ([phase](../phases/962-a-vendor-prefixed-property-is-routed-and-checked.md),
+[finding](../findings/962-what-a-vendor-prefix-names.md)): measuring the vendor-prefix alias
 table for `docs/tasks/814-a-vendor-prefix-gets-past-the-guard.md` took the values of
 `box-shadow` as well, and the two references agree on what a valid shadow reads back as and
 this engine does not write it.

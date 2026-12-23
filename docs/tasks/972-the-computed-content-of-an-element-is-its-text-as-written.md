@@ -26,30 +26,30 @@ Phase 1036 resolves `none` on elements and computes string-only lists and
 plain lowercase ASCII `attr(name)` values (including missing attributes) on
 elements and `::before`/`::after`. The declared value is unchanged. On a
 336-line independent trial Chromium disagreements fell from 150 to 18, with
-none lost; see [phase 1036](docs/phases/1036-computed-content-strings.md).
+none lost; see [phase 1036](../phases/1036-computed-content-strings.md).
 
 Phase 1040 computes `attr(name, "fallback")` when the fallback is one or
 more string tokens, on elements and pseudos, without changing the declaration.
 A present empty attribute still wins. The 273-line Chromium trial goes from
 199 to 113 differences, 86 mended and none lost; see
-[phase 1040](docs/phases/1040-computed-content-attr-fallback.md).
+[phase 1040](../phases/1040-computed-content-attr-fallback.md).
 
 Phase 1045 computes adjacent string and supported `attr()` runs around
 counter functions and quote keywords, leaving declarations unchanged. On 729
 independent Chromium answers, differences fell from 459 to 27 with none lost;
-see [phase 1045](docs/phases/1045-computed-content-mixed.md).
+see [phase 1045](../phases/1045-computed-content-mixed.md).
 
 Phase 1056 combines string and supported attribute runs around simple URL
 tokens and serializes those URLs, with 165 mended and none lost in an
-891-answer Chromium matrix; see [phase 1056](docs/phases/1056-computed-content-url.md).
+891-answer Chromium matrix; see [phase 1056](../phases/1056-computed-content-url.md).
 
 Phase 1274 takes two rows of the table: the slash of alternative text is
 written with a space either side (`\"a\" / \"alt\"`), and a declaration that is
 no `content` value (a bare word, a digit, a second slash, a dangling slash)
 is dropped, in a style attribute, through the setter and in a rule, so the
 value before it stays. Measured against Chromium 158 and identical line for
-line (`docs/probe-1274/`); see [phase 1274](docs/phases/1274-the-computed-content-keeps-its-text-as-written.md)
-and [finding 1274](docs/findings/1274-a-content-value-that-is-not-content-was-kept-and-its-slash-was-not-spaced.md).
+line (`docs/probe-1274/`); see [phase 1274](../phases/1274-the-computed-content-keeps-its-text-as-written.md)
+and [finding 1274](../findings/1274-a-content-value-that-is-not-content-was-kept-and-its-slash-was-not-spaced.md).
 
 **Still open:** relative URLs need their parse-time base, and escaped,
 non-ASCII or whitespace-bearing URLs remain unsupported; also

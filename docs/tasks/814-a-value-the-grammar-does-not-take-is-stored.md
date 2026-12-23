@@ -1,7 +1,7 @@
 # A value the property's grammar does not take is stored
 
-**A value the property's grammar does not take is stored** since Phase 814 ([phase](docs/phases/814-a-style-declarations-api.md),
-[finding](docs/findings/814-what-a-style-declaration-does.md)): Phase 814 built the
+**A value the property's grammar does not take is stored** since Phase 814 ([phase](../phases/814-a-style-declarations-api.md),
+[finding](../findings/814-what-a-style-declaration-does.md)): Phase 814 built the
 declaration-API differential — one script of operations on `element.style`, run by this engine, by
 jsdom 31.0.0's cssstyle and by Chromium 158.0.0, graded only where the two references agree — and
 this was one of the four causes it found behind the 69 answers both references refuse. Phase 837

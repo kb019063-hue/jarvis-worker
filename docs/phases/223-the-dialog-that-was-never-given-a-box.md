@@ -1,6 +1,6 @@
 # Phase 223 — The dialog that was never given a box
 
-**Finding:** [227. The dialog that was never given a box](findings/227-the-dialog-that-was-never-given-a-box.md)
+**Finding:** [227. The dialog that was never given a box](../findings/227-the-dialog-that-was-never-given-a-box.md)
 **Row:** AGENTS.md, "`<dialog>` opened by `showModal()` gets no UA chrome"
 **Claim:** #281, `Phase 223, finding 227`
 **Oracle:** holdout-01 H3's open frame (`tools/real_pages/holdout-01/results-rerun06/oracle-frames/H3-ref-open.png`)

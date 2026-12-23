@@ -859,13 +859,13 @@ make gc-oracle
 # 6. Run the live EventLoop Timer & Interactive Counter application
 ./build/litebird examples/timer_counter.html
 
-# 6. Run the DOM EventTarget and Mark-and-Sweep GC showcase
+# 7. Run the DOM EventTarget and Mark-and-Sweep GC showcase
 ./build/litebird examples/events_and_gc.html
 
-# 7. Render an Inline Formatting Context (IFC) page with mixed inline badges
+# 8. Render an Inline Formatting Context (IFC) page with mixed inline badges
 ./build/litebird examples/ifc.html
 
-# 8. Render a Flexbox layout with responsive cards and navbar
+# 9. Render a Flexbox layout with responsive cards and navbar
 ./build/litebird examples/flexbox.html
 ```
 
@@ -877,6 +877,7 @@ make gc-oracle
 | :--- | :--- |
 | `--shell [file/url]` | Launch interactive TUI Browser Shell |
 | `--dump-dom` | Print the hierarchical DOM tree |
+| `--dump-dom-webplatform` | Print the DOM in the WPT/html5lib tree-dump format |
 | `--dump-css` | Print parsed CSS rules and specificity calculations |
 | `--dump-layout` | Print the computed Layout Box tree with geometry |
 | `--dump-paint` | Print atomic display list commands |
@@ -892,6 +893,10 @@ make gc-oracle
 | `--wall-limit=<seconds>` | How much real time the page's callbacks get once it has loaded (default 10). When that limit ends a run with callbacks still due, one line on standard error says so; a test runner with a timeout of its own passes it here (`run_wpt.py` does) |
 | `--xml-canonical <file>` | Read the file as XML and print its canonical form, the one the XML conformance suite compares. Exits 0 for a well-formed document, 1 for one that is not (the reason on standard error), 3 for an encoding this build cannot read |
 | `--xml-events <file>` | Read the file as XML and print what the parser reports, one line an event (`tools/fuzz/diff_xml.py` compares these with Expat and libxml2). The same exit statuses |
+| `--fragment-context=<C>` | Parse the input as a fragment with context element `C` |
+| `--scripting=off` | Parse with the scripting flag disabled |
+| `--gc-stress=<SEED>[:<N>]` | Collect garbage at a seeded safe point about every `N` allocations (default 16), so a program's output must not depend on when it is collected |
+| `--map-origin=<ORIG>=<DIR>` | Serve HTTP(S) requests to origin `ORIG` from the local directory `DIR` |
 | `--repl` | Launch the interactive JavaScript & DOM REPL |
 
 ---

@@ -30,8 +30,8 @@ same boxes read by `getBoundingClientRect`:
 `width: 50%` on a picture is how two stand side by side. An `inline-block`
 with the same declarations is right in every row.
 
-**Done in Phase 1006** ([phase](docs/phases/1006-an-image-takes-a-margin-a-share-and-its-intrinsic-size.md),
-[finding](docs/findings/1006-a-replaced-element-was-sized-once-and-never-again.md)): every row
+**Done in Phase 1006** ([phase](../phases/1006-an-image-takes-a-margin-a-share-and-its-intrinsic-size.md),
+[finding](../findings/1006-a-replaced-element-was-sized-once-and-never-again.md)): every row
 of the table, and the two comparison rows still hold. A margin on an image is
 in the line (a negative one pulls the pen back, a percentage is a share of the
 400px block); `width: 50%` and `width="50%"` are 200; `width: calc(100px + 25%)`

@@ -1,7 +1,7 @@
 # An uncaught Symbol is reported without its description, and `ErrorEvent.message` is empty for a thrown object
 
-**Done in Phase 899** ([phase](docs/phases/899-the-report-keeps-the-symbols-description.md),
-[finding](docs/findings/899-the-report-hid-the-symbol-and-the-event-said-nothing.md)).
+**Done in Phase 899** ([phase](../phases/899-the-report-keeps-the-symbols-description.md),
+[finding](../findings/899-the-report-hid-the-symbol-and-the-event-said-nothing.md)).
 
 Since Phase 816 the report of an uncaught value is the value's own string
 conversion. Tried on 7 December 2026 by the landing session, `main` at

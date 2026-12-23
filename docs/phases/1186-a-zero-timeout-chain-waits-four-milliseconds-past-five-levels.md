@@ -21,7 +21,7 @@ turn count of that page here, before this phase, was 107,790, 104,384 and
 
 The floor was not missing because nobody had tried it. Put in alone it mended
 that page and broke the settle of
-[finding 1049](../findings/1049-a-page-that-animates-is-painted-at-its-first-frame.md):
+[finding 1049](1049-a-page-that-animates-is-painted-at-its-first-frame.md):
 the settle's budget is the skipped time a page may spend before it is painted,
 and every turn of a zero-timeout chain now skipped 4 ms, so a chain of a
 hundred timeouts -- which a browser paints at once, in 0.4 ms -- spent 400 ms

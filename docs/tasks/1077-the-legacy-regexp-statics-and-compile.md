@@ -1,6 +1,6 @@
 # Annex B.2.5's legacy `RegExp` statics and `RegExp.prototype.compile`
 
-**Annex B.2.5's legacy `RegExp` statics, and `RegExp.prototype.compile`, since Phase 1077** ([`docs/phases/1077-the-legacy-regexp-statics-and-compile.md`](docs/phases/1077-the-legacy-regexp-statics-and-compile.md), [finding 1077](docs/findings/1077-the-legacy-regexp-statics-were-not-there.md)): an engine that runs a page written for a 1999 browser has to answer `RegExp.input`, `RegExp.$1` and the like, because that is where such a page keeps the match it just made. This engine had none of the fourteen. `RegExp.$1` was `undefined` and `RegExp.input` was not a property at all, so a script that matched once and read `$1` a hundred lines later read nothing — and `$1`–`$9` were not even reserved, so a page could have taken them as ordinary globals.
+**Annex B.2.5's legacy `RegExp` statics, and `RegExp.prototype.compile`, since Phase 1077** ([`docs/phases/1077-the-legacy-regexp-statics-and-compile.md`](../phases/1077-the-legacy-regexp-statics-and-compile.md), [finding 1077](../findings/1077-the-legacy-regexp-statics-were-not-there.md)): an engine that runs a page written for a 1999 browser has to answer `RegExp.input`, `RegExp.$1` and the like, because that is where such a page keeps the match it just made. This engine had none of the fourteen. `RegExp.$1` was `undefined` and `RegExp.input` was not a property at all, so a script that matched once and read `$1` a hundred lines later read nothing — and `$1`–`$9` were not even reserved, so a page could have taken them as ordinary globals.
 
 The state is one slot beside the realm (`JsIntrinsics::LegacyRegExpStatics`, in a `shared_ptr`): the input, the subject of the last successful match with its ends, and a `(start, end)` per group with a negative start for a group that did not take part. `exec_raw` is what writes it — after `run_match` and on the `lastIndex`-past-the-end early return, which is a failure and writes nothing — so all seven doors a match can come through (`exec`, `test`, `Symbol.match`, `Symbol.replace`, `Symbol.search`, `Symbol.split` and the `String.prototype` methods built on them) write the same slot, and a `class R extends RegExp` instance writes it like any other. Nineteen accessor properties are installed on the constructor after `RegExp.escape`, each with its own getter and setter function object, `{ enumerable: false, configurable: true }`, length 0 and 1.
 
@@ -18,7 +18,7 @@ One measured deviation from Node: it names all twenty accessors `get $&`, `set $
 
 ## Described in
 
-ECMA-262 Annex B.2.5.1 (`RegExp.prototype.compile`), B.2.5.2 (the fourteen static properties), B.2.5.3 (`GetLegacyRegExpStaticProperty`), §22.2.7.2 (`RegExpBuiltinExec` and `UpdateLegacyStaticProperties`); [`docs/phases/1077-the-legacy-regexp-statics-and-compile.md`](docs/phases/1077-the-legacy-regexp-statics-and-compile.md)
+ECMA-262 Annex B.2.5.1 (`RegExp.prototype.compile`), B.2.5.2 (the fourteen static properties), B.2.5.3 (`GetLegacyRegExpStaticProperty`), §22.2.7.2 (`RegExpBuiltinExec` and `UpdateLegacyStaticProperties`); [`docs/phases/1077-the-legacy-regexp-statics-and-compile.md`](../phases/1077-the-legacy-regexp-statics-and-compile.md)
 
 ## Note
 

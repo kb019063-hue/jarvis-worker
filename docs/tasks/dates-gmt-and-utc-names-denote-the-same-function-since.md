@@ -1,6 +1,6 @@
 # Date's GMT and UTC names denote the same function since Phase 566
 
-**Date's GMT and UTC names denote the same function since Phase 566** ([phase](docs/phases/566-date-gmt-alias.md), [finding](docs/findings/566-date-gmt-was-a-wrapper.md)): two installations of the same callback created distinct function objects and gave GMT the wrong original name. The UTC method is now created once and installed under both property names; shared function mutations are observable, while replacement/deletion of either prototype property remains independent.
+**Date's GMT and UTC names denote the same function since Phase 566** ([phase](../phases/566-date-gmt-alias.md), [finding](../findings/566-date-gmt-was-a-wrapper.md)): two installations of the same callback created distinct function objects and gave GMT the wrong original name. The UTC method is now created once and installed under both property names; shared function mutations are observable, while replacement/deletion of either prototype property remains independent.
 
 ## Files
 

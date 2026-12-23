@@ -1,7 +1,7 @@
 # Top-level `await` in a module is a SyntaxError
 
-**Done in Phase 874** ([`docs/phases/874-top-level-await-in-modules.md`](docs/phases/874-top-level-await-in-modules.md),
-finding 874 [`docs/findings/874-module-await-is-both-a-grammar-goal-and-a-graph-state.md`](docs/findings/874-module-await-is-both-a-grammar-goal-and-a-graph-state.md)):
+**Done in Phase 874** ([`docs/phases/874-top-level-await-in-modules.md`](../phases/874-top-level-await-in-modules.md),
+finding 874 [`docs/findings/874-module-await-is-both-a-grammar-goal-and-a-graph-state.md`](../findings/874-module-await-is-both-a-grammar-goal-and-a-graph-state.md)):
 added `JsParserContext::is_module` and `Program::has_top_level_await` so `await`
 and `for await` parse at module top level (while reserving `await` throughout
 module code per ECMA-262 §12.7.2, rejecting `for await` outside async contexts,

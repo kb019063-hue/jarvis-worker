@@ -1,7 +1,7 @@
 # A nested at-rule in a style rule is dropped with its block
 
-Nested style rules are fixed in Phase 1120 ([phase](docs/phases/1120-nested-style-rules-are-rules.md),
-[finding](docs/findings/1120-nested-style-rules-are-rules.md)). What is left is the at-rule case below.
+Nested style rules are fixed in Phase 1120 ([phase](../phases/1120-nested-style-rules-are-rules.md),
+[finding](../findings/1120-nested-style-rules-are-rules.md)). What is left is the at-rule case below.
 
 Nested style rules (CSS Nesting) now work. A rule written inside a style rule is
 its own rule, selecting within the one that holds it, so `width`, `min-width`

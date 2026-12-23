@@ -1,6 +1,6 @@
 # Noncallable Symbol.toPrimitive hooks throw since Phase 519
 
-**Noncallable Symbol.toPrimitive hooks throw since Phase 519** ([phase](docs/phases/519-noncallable-to-primitive.md), [finding](docs/findings/519-noncallable-to-primitive-fell-back.md)): the shared ToPrimitive helper treated every noncallable exotic hook as absent. It now implements GetMethod's nullish-versus-noncallable distinction immediately after its single lookup, throwing TypeError before ordinary fallback can read valueOf or toString.
+**Noncallable Symbol.toPrimitive hooks throw since Phase 519** ([phase](../phases/519-noncallable-to-primitive.md), [finding](../findings/519-noncallable-to-primitive-fell-back.md)): the shared ToPrimitive helper treated every noncallable exotic hook as absent. It now implements GetMethod's nullish-versus-noncallable distinction immediately after its single lookup, throwing TypeError before ordinary fallback can read valueOf or toString.
 
 ## Files
 

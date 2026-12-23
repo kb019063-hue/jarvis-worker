@@ -1,7 +1,7 @@
 # An empty declaration block gets two spaces
 
-**An empty declaration block gets two spaces** since Phase 853 ([phase](../phases/853-a-stylesheet-s-rule-list-inserted-and-deleted.md),
-[finding](../findings/853-what-a-stylesheet-s-rule-list-is.md)): Phase 853 built the rule-list
+**An empty declaration block gets two spaces** since Phase 853 ([phase](docs/phases/853-a-stylesheet-s-rule-list-inserted-and-deleted.md),
+[finding](docs/findings/853-what-a-stylesheet-s-rule-list-is.md)): Phase 853 built the rule-list
 differential — a `<style>` sheet's `cssRules`, each rule's `cssText`, `selectorText`, `style`, `type`,
 index and parent, one write through `insertRule`/`deleteRule` and what it returned, and nine rules a
 sheet cannot take and the error each threw — asked of this engine, jsdom 31.0.0 and Chromium 158.0.0

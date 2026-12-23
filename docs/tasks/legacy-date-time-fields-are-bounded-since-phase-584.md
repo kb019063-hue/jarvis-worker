@@ -1,6 +1,6 @@
 # Legacy Date time fields are bounded since Phase 584
 
-**Legacy Date time fields are bounded since Phase 584** ([phase](../phases/584-date-legacy-overflow.md), [finding](../findings/584-date-legacy-overflow.md)): minute, second and GMT-offset digit accumulation no longer overflows signed integers on long input; oversized values are rejected while leading zeroes remain valid.
+**Legacy Date time fields are bounded since Phase 584** ([phase](docs/phases/584-date-legacy-overflow.md), [finding](docs/findings/584-date-legacy-overflow.md)): minute, second and GMT-offset digit accumulation no longer overflows signed integers on long input; oversized values are rejected while leading zeroes remain valid.
 
 ## Files
 

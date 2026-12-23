@@ -1,8 +1,8 @@
 # A transition, animation or transform value is stored where both references refuse it
 
 **A transition, animation or transform value is stored where both references refuse it** since
-Phase 962 ([phase](../phases/962-a-vendor-prefixed-property-is-routed-and-checked.md),
-[finding](../findings/962-what-a-vendor-prefix-names.md)): the vendor-prefix alias table
+Phase 962 ([phase](docs/phases/962-a-vendor-prefixed-property-is-routed-and-checked.md),
+[finding](docs/findings/962-what-a-vendor-prefix-names.md)): the vendor-prefix alias table
 routes `-webkit-transform`, the `-webkit-transition` family and the `-webkit-animation` family
 to their base names, so a bad value must fail the same way for either spelling — and measuring
 "the same way" showed the base spellings accept values both references refuse.

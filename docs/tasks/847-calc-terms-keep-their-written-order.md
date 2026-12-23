@@ -1,7 +1,7 @@
 # `calc()` terms keep the order they were written
 
-**`calc()` terms keep the order they were written** since Phase 847 ([phase](../phases/847-a-declaration-list-parsed-and-serialised.md),
-[finding](../findings/847-what-a-declaration-list-parses-to.md)): Phase 847 built the
+**`calc()` terms keep the order they were written** since Phase 847 ([phase](docs/phases/847-a-declaration-list-parsed-and-serialised.md),
+[finding](docs/findings/847-what-a-declaration-list-parses-to.md)): Phase 847 built the
 declaration-list differential — the text a `style` attribute holds, read back as `cssText`, `length`,
 the attribute, the declared value and the computed value by this engine, by jsdom 31.0.0's cssstyle
 and by Chromium 158.0.0, graded only where the two references agree — and this is one of the six new

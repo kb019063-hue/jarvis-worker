@@ -1,7 +1,7 @@
 # A table cell's 1px padding is answered by `getComputedStyle` and not laid out
 
-**Done in Phase 1112** ([phase](../phases/1112-table-cell-padding.md),
-[finding](../findings/1112-table-cell-padding.md)): plain HTML cell padding
+**Done in Phase 1112** ([phase](docs/phases/1112-table-cell-padding.md),
+[finding](docs/findings/1112-table-cell-padding.md)): plain HTML cell padding
 now reaches layout and computed style as an HTML presentational hint. A table's
 `cellpadding` and author cascade override it. Other table sizing and logical
 padding discrepancies remain as recorded in the phase.

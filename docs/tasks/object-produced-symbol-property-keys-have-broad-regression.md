@@ -1,6 +1,6 @@
 # Object-produced Symbol property keys have broad regression coverage in Phase 538
 
-**Object-produced Symbol property keys have broad regression coverage in Phase 538** ([phase](../phases/538-symbol-property-key-conversion.md), [finding](../findings/538-object-symbol-key-was-stringified.md)): ToPropertyKey previously sent objects through ToString, which rejects a Symbol result. Phase 538 independently implemented the fix, but an equivalent implementation landed concurrently in #544. The main sync retains #544's code; #538's final diff adds only tests/docs, with no production change.
+**Object-produced Symbol property keys have broad regression coverage in Phase 538** ([phase](docs/phases/538-symbol-property-key-conversion.md), [finding](docs/findings/538-object-symbol-key-was-stringified.md)): ToPropertyKey previously sent objects through ToString, which rejects a Symbol result. Phase 538 independently implemented the fix, but an equivalent implementation landed concurrently in #544. The main sync retains #544's code; #538's final diff adds only tests/docs, with no production change.
 
 ## Files
 

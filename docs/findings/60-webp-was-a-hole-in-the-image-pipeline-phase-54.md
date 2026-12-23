@@ -71,6 +71,6 @@ runs 0 failed, `make asan` green.
 **Still open.** Animated WebP (frame compositing and disposal) and AVIF (an
 AV1 still image, a different codec entirely). The lossy `VP8` codec and the
 `ALPH` chunk that only accompanies a lossy image were closed by Phase 57:
-[`docs/findings/63-lossy-webp-vp8-refused.md`](63-lossy-webp-vp8-refused.md).
+[`docs/findings/63-lossy-webp-vp8-refused.md`](docs/findings/63-lossy-webp-vp8-refused.md).
 
 ---

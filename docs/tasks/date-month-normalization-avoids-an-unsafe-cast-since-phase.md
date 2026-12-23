@@ -1,6 +1,6 @@
 # Date month normalization avoids an unsafe cast since Phase 594
 
-**Date month normalization avoids an unsafe cast since Phase 594** ([phase](../phases/594-date-month-overflow.md), [finding](../findings/594-date-month-overflow.md)): check normalized year before conversion and calculate a bounded modulo instead of subtracting huge rounded products.
+**Date month normalization avoids an unsafe cast since Phase 594** ([phase](docs/phases/594-date-month-overflow.md), [finding](docs/findings/594-date-month-overflow.md)): check normalized year before conversion and calculate a bounded modulo instead of subtracting huge rounded products.
 
 ## Files
 

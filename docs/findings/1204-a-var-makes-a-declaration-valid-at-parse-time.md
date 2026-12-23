@@ -1,6 +1,6 @@
 # A `var()` makes a declaration valid when it is parsed
 
-**Found in Phase 1204** ([phase](../phases/1204-a-declaration-holding-a-var-is-valid.md)).
+**Found in Phase 1204** ([phase](docs/phases/1204-a-declaration-holding-a-var-is-valid.md)).
 
 CSS Variables 1 §3.1 says a declaration whose value holds a `var()` function is
 valid when it is parsed, and that the property's grammar is the one applied

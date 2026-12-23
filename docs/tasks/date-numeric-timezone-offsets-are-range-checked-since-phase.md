@@ -1,6 +1,6 @@
 # Date numeric timezone offsets are range-checked since Phase 569
 
-**Date numeric timezone offsets are range-checked since Phase 569** ([phase](../phases/569-date-offset-ranges.md), [finding](../findings/569-date-offset-ranges.md)): otherwise recognized date-time strings no longer accept hours above 23 or minutes above 59 as arithmetic offsets; the recognized invalid result cannot fall through to legacy parsing. The existing colonless extension is checked too.
+**Date numeric timezone offsets are range-checked since Phase 569** ([phase](docs/phases/569-date-offset-ranges.md), [finding](docs/findings/569-date-offset-ranges.md)): otherwise recognized date-time strings no longer accept hours above 23 or minutes above 59 as arithmetic offsets; the recognized invalid result cannot fall through to legacy parsing. The existing colonless extension is checked too.
 
 ## Files
 

@@ -1,7 +1,7 @@
 # The page's own referrer policy is not read
 
-**The page's own referrer policy is not read** since Phase 878 ([phase](../phases/878-a-request-carries-a-referer-per-the-referrer-policy.md),
-[finding](../findings/878-a-request-carried-no-referer.md)): Phase 878 sends a `Referer` from `fetch()` and
+**The page's own referrer policy is not read** since Phase 878 ([phase](docs/phases/878-a-request-carries-a-referer-per-the-referrer-policy.md),
+[finding](docs/findings/878-a-request-carried-no-referer.md)): Phase 878 sends a `Referer` from `fetch()` and
 `XMLHttpRequest` by the Referrer Policy table, and uses the default policy for every request, because no page's
 own policy is read. That is a real gap, and this change makes it visible: a page that sends
 `Referrer-Policy: no-referrer` now has its URL sent on its requests, where on `main` nothing was sent.

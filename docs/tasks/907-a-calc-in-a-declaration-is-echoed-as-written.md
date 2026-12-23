@@ -32,8 +32,8 @@ runs through `normalize_length`'s function branch and `canonicalize_css_value`
 
 ## What Phase 1142 did
 
-Phase 1142 ([phase](../phases/1142-a-calc-sum-writes-its-products-as-parenthesized-terms.md),
-[finding](../findings/1142-a-product-term-was-not-parenthesized.md)) measured
+Phase 1142 ([phase](../../phases/1142-a-calc-sum-writes-its-products-as-parenthesized-terms.md),
+[finding](../../findings/1142-a-product-term-was-not-parenthesized.md)) measured
 every bullet below three ways (jsdom 31.0.0, Chromium 158.0, this engine) and
 took the two that could be taken: **products with comparison functions inside a
 sum** are now written as parenthesized terms with the folded scalar first,

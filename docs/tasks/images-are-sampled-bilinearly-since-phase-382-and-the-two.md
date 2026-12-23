@@ -1,6 +1,6 @@
 # Images are sampled bilinearly since Phase 382, and the two properties that choose it exist
 
-**Images are sampled bilinearly since Phase 382, and the two properties that choose it exist** ([`docs/phases/382-image-smoothing.md`](../phases/382-image-smoothing.md), [finding 382](../findings/382-no-smoothing-anywhere.md)): `imageSmoothingEnabled` and `imageSmoothingQuality` were **`undefined`** on the context, and every sample this engine took was the nearest pixel — `drawImage` of a 2×2 to 8×8 came out in 8-pixel blocks. Both are **live accessors** registered in `to_js_value`, beside `globalAlpha`/`lineCap`, deliberately not copied onto the object: `fillStyle` and three others *are* copied, and Phases 280 and 370 each had to repair state that copy had shadowed. The enabled flag coerces (`0`/`""` turn it off) and starts `true`; the quality is an **enumeration** — a fourth value is ignored, not stored — and starts `"low"`. Both are carried by `save()`/`restore()` and put back by `reset()`.
+**Images are sampled bilinearly since Phase 382, and the two properties that choose it exist** ([`docs/phases/382-image-smoothing.md`](docs/phases/382-image-smoothing.md), [finding 382](docs/findings/382-no-smoothing-anywhere.md)): `imageSmoothingEnabled` and `imageSmoothingQuality` were **`undefined`** on the context, and every sample this engine took was the nearest pixel — `drawImage` of a 2×2 to 8×8 came out in 8-pixel blocks. Both are **live accessors** registered in `to_js_value`, beside `globalAlpha`/`lineCap`, deliberately not copied onto the object: `fillStyle` and three others *are* copied, and Phases 280 and 370 each had to repair state that copy had shadowed. The enabled flag coerces (`0`/`""` turn it off) and starts `true`; the quality is an **enumeration** — a fourth value is ignored, not stored — and starts `"low"`. Both are carried by `save()`/`restore()` and put back by `reset()`.
 
 **An image at 1:1 must come out exactly, either way** (the half-pixel placement makes the weights `1,0,0,0`), which is what a filter that always blurs fails.
 
@@ -26,7 +26,7 @@
 
 ## Described in
 
-[`docs/phases/382-image-smoothing.md`](../phases/382-image-smoothing.md), [`docs/findings/382-no-smoothing-anywhere.md`](../findings/382-no-smoothing-anywhere.md); Phase 626: [`docs/phases/626-image-smoothing-quality-selects-a-filter.md`](../phases/626-image-smoothing-quality-selects-a-filter.md), [finding 626](../findings/626-the-quality-that-selected-nothing.md); HTML §4.12.5.1
+[`docs/phases/382-image-smoothing.md`](docs/phases/382-image-smoothing.md), [`docs/findings/382-no-smoothing-anywhere.md`](docs/findings/382-no-smoothing-anywhere.md); Phase 626: [`docs/phases/626-image-smoothing-quality-selects-a-filter.md`](docs/phases/626-image-smoothing-quality-selects-a-filter.md), [finding 626](docs/findings/626-the-quality-that-selected-nothing.md); HTML §4.12.5.1
 
 ## Note
 

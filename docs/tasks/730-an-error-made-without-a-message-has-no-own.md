@@ -1,6 +1,6 @@
 # An Error made without a message has no own `message` property
 
-**An Error made without a message has no own `message` property, since Phase 730** ([`docs/phases/730-an-error-with-no-message.md`](../phases/730-an-error-with-no-message.md), [finding 730](../findings/730-the-error-always-had-a-message.md)): §19.5.1.1 (and §19.5.6.1.1 for the six native kinds) defines `message` **only** when the argument is not undefined, so `new Error()`, `Error()` and `new Error(undefined)` have none — `hasOwnProperty('message')` is false, and `.message` answers the prototype chain. The engine's constructor always called `js_make_error(kind, "")`, which always defined the property, so every error had one:
+**An Error made without a message has no own `message` property, since Phase 730** ([`docs/phases/730-an-error-with-no-message.md`](docs/phases/730-an-error-with-no-message.md), [finding 730](docs/findings/730-the-error-always-had-a-message.md)): §19.5.1.1 (and §19.5.6.1.1 for the six native kinds) defines `message` **only** when the argument is not undefined, so `new Error()`, `Error()` and `new Error(undefined)` have none — `hasOwnProperty('message')` is false, and `.message` answers the prototype chain. The engine's constructor always called `js_make_error(kind, "")`, which always defined the property, so every error had one:
 
 ```
 new Error().hasOwnProperty('message')                       // Node false, engine true

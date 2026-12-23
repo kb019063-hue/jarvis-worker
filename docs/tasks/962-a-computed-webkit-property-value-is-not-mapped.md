@@ -1,8 +1,8 @@
 # The computed value of a `-webkit-` property of its own is not mapped
 
 **The computed value of a `-webkit-` property of its own is not mapped** since Phase 962
-([phase](../phases/962-a-vendor-prefixed-property-is-routed-and-checked.md),
-[finding](../findings/962-what-a-vendor-prefix-names.md)): the vendor-prefix alias table has
+([phase](docs/phases/962-a-vendor-prefixed-property-is-routed-and-checked.md),
+[finding](docs/findings/962-what-a-vendor-prefix-names.md)): the vendor-prefix alias table has
 four names that are properties of their own — `-webkit-text-fill-color`, `-webkit-box-orient`,
 `-webkit-line-clamp` and `-webkit-tap-highlight-color` — and Phase 962 gave each its declared
 grammar. Their computed values were left as the measurement found them.

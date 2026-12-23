@@ -5,8 +5,8 @@ nothing to do with the zero length — a page that calls `getComputedStyle(…)`
 on **thirty-five elements of one document** leaves a later suite's
 `postMessage` transfer silently not detaching its ArrayBuffer.
 
-**Done in Phase 897** ([phase](../phases/897-a-transfer-walk-roots-what-only-it-held.md),
-[finding](../findings/897-a-collection-inside-a-transfer-walk-freed-what-only-it-held.md)):
+**Done in Phase 897** ([phase](docs/phases/897-a-transfer-walk-roots-what-only-it-held.md),
+[finding](docs/findings/897-a-collection-inside-a-transfer-walk-freed-what-only-it-held.md)):
 the trip was a collection served inside the transfer list's walk, freeing
 what only the walk held — its iterator, `next` and entries, and the peer
 endpoint of the `MessageChannel` the port check asks for. The trace now marks

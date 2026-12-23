@@ -8,7 +8,7 @@
 
 ## Described in
 
-[`docs/phases/62-the-realm-of-a-domexception.md`](../phases/62-the-realm-of-a-domexception.md); [`docs/findings/68-the-realm-of-a-domexception.md`](../findings/68-the-realm-of-a-domexception.md); `tests/wpt/README.md`
+[`docs/phases/62-the-realm-of-a-domexception.md`](docs/phases/62-the-realm-of-a-domexception.md); [`docs/findings/68-the-realm-of-a-domexception.md`](docs/findings/68-the-realm-of-a-domexception.md); `tests/wpt/README.md`
 
 ## Note
 

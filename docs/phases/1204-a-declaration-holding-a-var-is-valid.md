@@ -66,7 +66,7 @@ tests/suites/1204-a-declaration-whose-value-holds-a-var.cpp   PASSED
   neither a longhand the style object knows nor a name in the keyword table, so
   the declaration is dropped before any value is read: a declaration for a
   property the engine does not implement is a cause of its own. See
-  [task 1204](../tasks/1204-a-declaration-whose-value-holds-a-var.md).
+  [task 1204](docs/tasks/1204-a-declaration-whose-value-holds-a-var.md).
 - **`setProperty('color', 'var(--x) !important')`** keeps the priority inside
   the value and answers no priority; Chromium 158 takes it out of the value and
   answers `important`. The setter's own priority parsing, measured but not

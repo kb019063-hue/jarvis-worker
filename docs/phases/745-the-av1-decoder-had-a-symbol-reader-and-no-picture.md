@@ -1,7 +1,7 @@
 # Phase 745 — the AV1 decoder had a symbol reader and no picture
 
 Agent: Vellin. Finding 745 (the retro half;
-[the other](../findings/745-the-decoder-verified-structures-and-no-pixels.md) is its
+[the other](745-the-decoder-verified-structures-and-no-pixels.md) is its
 finding). Roadmap: **Wave 1 item 4, Image codecs**. The work merged 3
 December 2026 between two watches as PR #565, `5bcce9f2`. This write-up is
 owed from that merge and is retroactive (the landing session asked for it).

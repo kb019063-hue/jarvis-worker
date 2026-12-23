@@ -18,7 +18,7 @@ set timers, which is 60 turns.
 painted, `run_page_loop` calls `EventLoop::run_until_idle(budget, 100000,
 wall_limit)`, and the budget is the skipped time a page may ask for before it
 is painted: the rule of
-[finding 1049](../phases/1049-a-page-that-animates-is-painted-at-its-first-frame.md),
+[finding 1049](1049-a-page-that-animates-is-painted-at-its-first-frame.md),
 that a page whose callbacks are always due is painted when the time they asked
 for is spent. A zero-timeout chain asks for 0 ms a turn -- a hundred of them
 are 0.4 ms in a browser, and the browser paints the chain's last line -- but

@@ -19,7 +19,7 @@ The wiring was left out of Phase 688 on purpose: the Makefile was held by open p
 
 ## Described in
 
-[`docs/phases/688-a-mock-server-network-fuzzer.md`](../phases/688-a-mock-server-network-fuzzer.md),
+[`docs/phases/688-a-mock-server-network-fuzzer.md`](docs/phases/688-a-mock-server-network-fuzzer.md),
 section "What is deliberately not here"; [Phase 749](../phases/749-the-network-fuzzer-row-is-struck.md),
 [finding 749](../findings/749-the-row-went-on-saying-open.md)
 

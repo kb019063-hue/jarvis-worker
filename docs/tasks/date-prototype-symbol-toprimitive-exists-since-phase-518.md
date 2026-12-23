@@ -1,6 +1,6 @@
 # Date.prototype[Symbol.toPrimitive] exists since Phase 518
 
-**Date.prototype[Symbol.toPrimitive] exists since Phase 518** ([phase](../phases/518-date-symbol-to-primitive.md), [finding](../findings/518-date-primitive-method-was-missing.md)): the shared conversion helper's Date-class string-first workaround was not a real, inheritable or borrowable method. The prototype now exposes the generic OrdinaryToPrimitive algorithm with exact hint/receiver validation, lazy method lookup, original receiver, zero call arguments and the specified metadata. The three-line Date-class fallback is removed, so null/undefined opt-out uses ordinary number-first conversion.
+**Date.prototype[Symbol.toPrimitive] exists since Phase 518** ([phase](docs/phases/518-date-symbol-to-primitive.md), [finding](docs/findings/518-date-primitive-method-was-missing.md)): the shared conversion helper's Date-class string-first workaround was not a real, inheritable or borrowable method. The prototype now exposes the generic OrdinaryToPrimitive algorithm with exact hint/receiver validation, lazy method lookup, original receiver, zero call arguments and the specified metadata. The three-line Date-class fallback is removed, so null/undefined opt-out uses ordinary number-first conversion.
 
 ## Files
 

@@ -78,7 +78,7 @@ that only accompanies a lossy image, and AVIF (an AV1 still image). SVG
 `<text>` remains open too. The AGENTS.md row now names exactly these. *Phase 57
 closed the first and third of them — `VP8` key frames and the `ALPH` plane — in
 `src/render/Vp8Decoder.cpp`; the write-up moved to
-[`docs/phases/57-lossy-webp-vp8-key-frame.md`](57-lossy-webp-vp8-key-frame.md)
+[`docs/phases/57-lossy-webp-vp8-key-frame.md`](docs/phases/57-lossy-webp-vp8-key-frame.md)
 when new write-ups stopped going into this document.*
 
 ---

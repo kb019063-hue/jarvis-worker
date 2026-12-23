@@ -1,7 +1,7 @@
 # The `font` shorthand sets six longhands where both references set nineteen
 
-**The `font` shorthand sets six longhands where both references set nineteen** since Phase 814 ([phase](../phases/814-a-style-declarations-api.md),
-[finding](../findings/814-what-a-style-declaration-does.md)): Phase 814 built the
+**The `font` shorthand sets six longhands where both references set nineteen** since Phase 814 ([phase](docs/phases/814-a-style-declarations-api.md),
+[finding](docs/findings/814-what-a-style-declaration-does.md)): Phase 814 built the
 declaration-API differential — one script of operations on `element.style`, run by this engine, by
 jsdom 31.0.0's cssstyle and by Chromium 158.0.0, graded only where the two references agree — and
 this is one of the four causes it found behind the 69 answers both references refuse. Nothing is
@@ -15,8 +15,8 @@ Fonts 4 §6 makes the shorthand also set `font-stretch`, `font-size-adjust`, `fo
 `font-language-override` and the `font-variant-*` longhands, which both references write out and
 this engine does not. Seven answers of Phase 814's differential.
 
-**Done in Phase 1032** ([phase](../phases/1032-the-font-shorthand-sets-nineteen-longhands.md),
-[finding](../findings/1032-the-font-shorthand-sets-nineteen-longhands.md), suite
+**Done in Phase 1032** ([phase](docs/phases/1032-the-font-shorthand-sets-nineteen-longhands.md),
+[finding](docs/findings/1032-the-font-shorthand-sets-nineteen-longhands.md), suite
 `tests/suites/1032-the-font-shorthand-sets-nineteen-longhands.cpp`): the shorthand sets all
 nineteen, and each of the twelve it does not spell takes its reset value rather than keeping what
 was there.

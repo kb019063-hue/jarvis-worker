@@ -9,8 +9,8 @@ own, so source order decides a tie. Both cascades ask the condition; `cssRules`
 still counts the holding rule alone. The trial against Chromium 158.0.0 reads
 `mended 13, LOST 0` over 18 lines, and the suite of the phase asks both paths.
 
-Nested style rules were fixed in Phase 1120 ([phase](../phases/1120-nested-style-rules-are-rules.md),
-[finding](../findings/1120-nested-style-rules-are-rules.md)); this file
+Nested style rules were fixed in Phase 1120 ([phase](docs/phases/1120-nested-style-rules-are-rules.md),
+[finding](docs/findings/1120-nested-style-rules-are-rules.md)); this file
 recorded what it left, the at-rule case. As it stood:
 
 Nested style rules (CSS Nesting) work. A rule written inside a style rule is

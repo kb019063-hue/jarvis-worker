@@ -861,6 +861,7 @@ was when the last watch ended.
 | **`getComputedStyle` answers the element's own style for `::first-line` and every other pseudo-element** ([task](docs/tasks/930-getcomputedstyle-answers-the-elements-own-style-for-every-other.md)) | | | |
 | | | | |
 | ~~**The engine reads at most 256 stylesheets: a page with more has no rule, and no generated box, after the 256th**~~ **Done in Phase 1230** ([phase](docs/phases/1230-a-document-reads-all-its-stylesheets.md), [finding](docs/findings/1230-the-256th-sheet-was-the-last-one-read.md)) ([task](docs/tasks/990-the-engine-reads-at-most-256-stylesheets.md)) | | | |
+| **The record of a written sheet ends when the browser's sheet does** ([task](docs/tasks/1107-the-record-of-a-written-sheet-ends-when-the-browsers-does.md)) | | | |
 | | | | |
 | ~~**An inline generated box takes no padding, border or margin: it is laid out as its text alone**~~ **Done in Phase 1172** ([phase](docs/phases/1172-inline-generated-boxes-take-inline-edges.md), [finding](docs/findings/1172-an-inline-pseudo-was-only-a-text-run.md)) ([task](docs/tasks/990-an-inline-generated-box-takes-no-padding-border-or-margin.md)) | | | |
 | | | | |

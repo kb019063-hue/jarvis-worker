@@ -9648,32 +9648,17 @@ std::shared_ptr<ParsedSheet> sheet_of(Realm& realm, Element& element) {
     //
     // A round trip out of and back into the document: the browser makes the
     // sheet from the element's text again, and the rules a script wrote to the
-    // sheet it had before the removal are gone from the layout -- but the CSSOM
-    // object a script holds keeps them, and the computed-style cascade reads
-    // them (the landing session's `tx` page, 16 December; suite 1107). A new
-    // ParsedSheet is made here, carrying the written rules, so `sheet.sheet`
-    // hands back a new object bound to it (suite 1143, Phase 72). The layout
-    // reads the element's text: the CSSOM snapshot was forgotten on the way out
-    // (`Document::forget_cssom_sheet`, from the disconnect hook), and the entry
-    // now names a different sheet, so a write through an object held before the
-    // round trip reaches neither cascade (`refresh_element_record` skips it).
-    // The entry's object is cleared so `sheet_object` makes the new one.
+    // sheet it had before the removal are gone from both cascades -- the
+    // layout reads the element's text, and `getComputedStyle` reads the new
+    // sheet's rules (suite 1107, Virel's Chromium 158 trial of 22 December).
+    // A new ParsedSheet is made here from the text alone, so `sheet.sheet`
+    // hands back a new object bound to it (suite 1143, Phase 72). The CSSOM
+    // snapshot was forgotten on the way out (`Document::forget_cssom_sheet`,
+    // from the disconnect hook), and the entry now names a different sheet, so
+    // a write through an object held before the round trip reaches neither
+    // cascade (`refresh_element_record` skips it). The entry's object is cleared
+    // so `sheet_object` makes the new one.
     if (entry.sheet && entry.connection_epoch != element.sheet_connection_epoch()) {
-        // The written rules survive the round trip only when the browser's new
-        // sheet has nothing to replace them with: the text is empty (the
-        // `innerHTML` set to nothing case) or the `type` is not CSS (the sheet
-        // ceases to be, so the text is not applied). When the text holds CSS
-        // rules and the type is CSS, the new sheet is the text's rules alone --
-        // the written rules are gone from both cascades (suite 1143).
-        const bool keep_written = text.empty() ||
-            !DocumentStyles::is_css_type_attr(element.get_attribute("type"));
-        std::vector<SheetRulePtr> kept;
-        if (keep_written) {
-            for (auto& rule : entry.sheet->rules) {
-                if (!rule || rule->from_text) continue; // it came from the text that has gone
-                kept.push_back(std::move(rule));
-            }
-        }
         auto parsed = std::make_shared<ParsedSheet>();
         parsed->owner_realm_id = realm.id;
         std::size_t at = 0;
@@ -9688,7 +9673,6 @@ std::shared_ptr<ParsedSheet> sheet_of(Realm& realm, Element& element) {
             if (!base_url.empty()) path.push_back(ResourceLoader::resolve_url(base_url, std::string()));
             resolve_import_sheets(element, parsed, base_url, 0, path);
         }
-        for (auto& rule : kept) parsed->rules.push_back(std::move(rule));
         parsed->media_text = element.get_attribute("media");
         entry.sheet = std::move(parsed);
         entry.source = text;
@@ -11021,7 +11005,13 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                 // The element's own `disabled` takes the sheet out of the
                 // cascade, as it does in the browser; the setter's word for the
                 // sheet (`part.is_disabled`) is the other way to switch it off.
+                // A `type` that is not CSS makes the sheet cease to be, and the
+                // cascade skips it entirely (the layout's walk does the same,
+                // `DocumentStyles.cpp`): the browser answers `auto` for a probe
+                // whose only rule came from such a sheet (suite 1107, Virel's
+                // Chromium 158 trial of 22 December).
                 if (owner->has_attribute("disabled")) continue;
+                if (owner && !DocumentStyles::is_css_type_attr(owner->get_attribute("type"))) continue;
                 if (part.is_disabled(part.style_sheets[i].get())) continue;
             }
             // The sheet's own media list decides, through the one evaluator
@@ -11161,7 +11151,11 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                 // The element's own `disabled` takes the sheet out of the
                 // cascade, as it does in the browser; the setter's word for the
                 // sheet (`part.is_disabled`) is the other way to switch it off.
+                // A `type` that is not CSS makes the sheet cease to be, and the
+                // cascade skips it entirely, as it does for the document's
+                // sheets above.
                 if (owner->has_attribute("disabled")) return true;
+                if (!DocumentStyles::is_css_type_attr(owner->get_attribute("type"))) return true;
                 if (part.is_disabled(sheet.get())) return true;
                 // The owner's `media` attribute feeds the sheet's list, the
                 // way the document's sheets get it above (Phase 864), so a

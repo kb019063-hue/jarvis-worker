@@ -169,17 +169,20 @@ TEST(a_page_reads_every_stylesheet_it_has) {
     // written), the element leaves a document or enters one, its `innerHTML` is
     // written (the browser makes a new sheet from the new children), or its
     // `type` is written (a type that is not CSS makes the sheet cease to be, a
-    // CSS type makes it again) -- and then the layout reads the element's text
-    // as `main` does, until a script writes to the sheet again. This is Lander's
-    // return of the 14 December watch (the `tx` page), and of the 16 December
-    // watch: the record the document keeps of a written sheet outlived the sheet
-    // itself. In every case the CSSOM sheet object a script holds keeps the
-    // rules written to it -- the browser keeps them (`getComputedStyle` reads
-    // the written rule) while the layout reads the element's text -- so only the
-    // document's record ends, not the CSSOM entry. The one write the browser
-    // does *not* end the record on is held here as well: the element's own
-    // `disabled` (it reflects into the sheet's `disabled`, switching the sheet
-    // off and on while the record and its rules stay).
+    // CSS type makes it again) -- and then both cascades read the element's
+    // text as `main` does, until a script writes to the sheet again: the written
+    // rules are gone from `getComputedStyle` as well as from the layout. This is
+    // Lander's return of the 14 December watch (the `tx` page), of the 16
+    // December watch, and of Virel's Chromium 158 trial of 22 December, which
+    // found that after `innerHTML` is set to nothing, or after `type` is set to
+    // `text/plain` and the element is removed and appended again, Chromium
+    // answers `auto` for `getComputedStyle(probe).width` where the record that
+    // outlived the sheet answered the written rule's width. The CSSOM sheet
+    // object a script holds keeps the rules written to it -- `cssRules` reads
+    // them -- but the cascades read the element's text. The one write the
+    // browser does *not* end the record on is held here as well: the element's
+    // own `disabled` (it reflects into the sheet's `disabled`, switching the
+    // sheet off and on while the record and its rules stay).
     struct LifetimeCase {
         const char* what;
         const char* write;   // JS run after the probe and its sheet exist
@@ -189,9 +192,10 @@ TEST(a_page_reads_every_stylesheet_it_has) {
     };
     // The sheet's own text gives the probe 23px; the write makes its rule 40px
     // (or, for the `sheet.disabled` write, leaves the text's 23px as the only
-    // rule the record holds). Where the record ends, the layout reads the
-    // element's text again (23px, or nothing when the text is gone or the type
-    // is not CSS) while `getComputedStyle` keeps reading the written 40px.
+    // rule the record holds). Where the record ends, both cascades read the
+    // element's text again (23px, or nothing -- `auto` and 0 -- when the text
+    // is gone or the type is not CSS): the written rule is gone from
+    // `getComputedStyle` too (Virel's Chromium 158 trial, 22 December).
     const LifetimeCase lifetimes[] = {
         {"textContent set to a rule of 60px",
          "sheet.sheet.insertRule('#probe { display: block; width: 40px }', 1);",
@@ -216,7 +220,7 @@ TEST(a_page_reads_every_stylesheet_it_has) {
         {"innerHTML set to nothing",
          "sheet.sheet.insertRule('#probe { display: block; width: 40px }', 1);",
          "sheet.innerHTML = '';",
-         "40px", "0"},
+         "auto", "0"},
         {"the element's disabled = true, then false",
          "sheet.sheet.insertRule('#probe { display: block; width: 40px }', 1);",
          "sheet.disabled = true; sheet.disabled = false;",
@@ -228,7 +232,7 @@ TEST(a_page_reads_every_stylesheet_it_has) {
         {"type = text/plain, removed and appended again",
          "sheet.sheet.insertRule('#probe { display: block; width: 40px }', 1);",
          "sheet.type = 'text/plain'; sheet.remove(); document.head.appendChild(sheet);",
-         "40px", "0"},
+         "auto", "0"},
     };
     const std::string lifetime_script = std::string(
         "var probe = document.createElement('i'); probe.id = 'probe'; document.body.appendChild(probe);\n"

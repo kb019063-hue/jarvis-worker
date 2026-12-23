@@ -2743,6 +2743,102 @@ void install_object_builtins(JsIntrinsics& realm) {
     reflect.define_property("@@toStringTag", JsValue::make_string("Reflect"), PropertyMap::Configurable);
     realm.add_global("Reflect", reflect);
 
+    // ---- Proxy (ECMA-262 §10.5), first slice --------------------------------
+    // A proxy is an object whose exotic answers get, set, has, deleteProperty
+    // and ownKeys by calling the handler's trap, or by forwarding to the target
+    // when the handler has none. Not yet: apply and construct (a callable
+    // target), getPrototypeOf and the other traps, and the invariant checks.
+    struct ProxyState : JsExotic {
+        JsValue target;
+        JsValue handler;
+        JsValue self;  // the proxy itself: the receiver a trap is given
+
+        JsValue trap(const char* name) const {
+            JsValue t = handler.get_property(name);
+            if (t.is_nullish()) return JsValue();
+            if (!t.is_function()) js_throw_type_error(js_describe_thrown(t) + " is not a function");
+            return t;
+        }
+        static JsValue key_value(const std::string& name) {
+            JsValue symbol;
+            if (name.compare(0, 6, "@@sym:") == 0 && js_symbol_from_key(name, symbol)) return symbol;
+            return JsValue::make_string(name);
+        }
+        bool get(JsObject*, const std::string& name, JsValue& out) override {
+            JsValue t = trap("get");
+            if (t.is_undefined()) out = target.get_property(name);
+            else out = js_call(t, handler, {target, key_value(name), self});
+            return true;
+        }
+        SetResult set(JsObject*, const std::string& name, const JsValue& value) override {
+            JsValue t = trap("set");
+            bool ok = t.is_undefined()
+                ? target.set_property(name, value)
+                : js_call(t, handler, {target, key_value(name), value, self}).is_truthy();
+            return ok ? SetResult::Handled : SetResult::Refused;
+        }
+        bool has(JsObject*, const std::string& name) override {
+            JsValue t = trap("has");
+            if (t.is_undefined()) return target.has_property(name);
+            return js_call(t, handler, {target, key_value(name)}).is_truthy();
+        }
+        bool remove(JsObject*, const std::string& name, bool& result) override {
+            JsValue t = trap("deleteProperty");
+            result = t.is_undefined()
+                ? target.delete_property(name)
+                : js_call(t, handler, {target, key_value(name)}).is_truthy();
+            return true;
+        }
+        void keys(JsObject* self, std::vector<std::string>& out) override {
+            // Enumeration reads a descriptor for each key, and without a
+            // getOwnPropertyDescriptor trap that is the target's: a key only
+            // the ownKeys trap lists has none, so it is not enumerated.
+            std::vector<std::string> listed;
+            own_keys(self, listed);
+            for (auto& name : listed)
+                if (target.has_property(name)) out.push_back(std::move(name));
+        }
+        bool computed_property(JsObject*, const std::string& name, bool& enumerable, bool& writable) override {
+            // A key the target has answers with the target's enumerability; a
+            // key only the ownKeys trap lists has no descriptor to report.
+            if (!target.has_property(name)) return false;
+            enumerable = js_own_property_is_enumerable(target, name);
+            writable = true;
+            return true;
+        }
+        void own_keys(JsObject*, std::vector<std::string>& out) override {
+            JsValue t = trap("ownKeys");
+            if (t.is_undefined()) {
+                out = js_own_property_keys(target);
+                return;
+            }
+            JsValue list = js_call(t, handler, {target});
+            js_iterate(list, [&out](const JsValue& v) {
+                out.push_back(js_to_property_key(v));
+                return true;
+            });
+        }
+        void trace(Heap& heap) override {
+            heap.mark_value(target);
+            heap.mark_value(handler);
+            heap.mark_value(self);
+        }
+    };
+    JsValue proxy_ctor = js_make_native("Proxy", 2, [](Args args) {
+        const JsValue& target = js_arg(args, 0);
+        const JsValue& handler = js_arg(args, 1);
+        if (!target.is_object_like() || !handler.is_object_like())
+            js_throw_type_error("Cannot create proxy with a non-object as target or handler");
+        JsValue proxy = JsValue::make_object();
+        auto state = std::make_shared<ProxyState>();
+        state->target = target;
+        state->handler = handler;
+        state->self = proxy;
+        proxy.object_val->exotic = state;
+        return proxy;
+    });
+    realm.add_global("Proxy", proxy_ctor);
+
     // ---- Miscellaneous globals --------------------------------------------
     // structuredClone(value, { transfer: [...] }) — HTML §2.7.7. The options
     // bag is read before the value is, as the standard orders it, so a bad

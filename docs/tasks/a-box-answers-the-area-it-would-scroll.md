@@ -16,7 +16,9 @@ block/inline dictionary alignment through nearest/all ancestor scrollports,
 including the viewport, scroll margins/padding, zoom and shadow hosts
 ([phase](../phases/1373-scroll-into-view.md),
 [finding](../findings/1373-scroll-into-view.md)). Its Chromium trial is
-570 snapshots, 412 mended, zero lost. Its remaining boundaries are
+570 snapshots, 412 mended, zero lost in the main fixture; a separate control
+exposes one loss through the existing transformed bounding-rect fault and is
+pending landing classification. Its remaining boundaries are
 transformed/logical geometry, smooth animation and
 interruption, scroll snap and cross-document boundaries in the
 [new follow-up](1373-scroll-into-view-boundaries.md). Painting/clipping and

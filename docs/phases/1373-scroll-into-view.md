@@ -92,7 +92,25 @@ TRY_LOT="$PWD/build/litebird" bash tools/watch/try.sh tests/computed/1373-scroll
 1373-scroll-into-view: 570 lines; differ from the browser: main 434, with it 22; mended 412, LOST 0
 ```
 
-Chromium matches **548/570** fixed answers. jsdom does not provide a layout or
+A separate adversarial boundary control is committed as
+`tests/computed/1373-scroll-into-view-transform-control.{html,js}`. A target at
+`top:20px; transform:translateY(-20px)` has an actual top of zero. The existing
+bounding-rect getter already answers 20 on both main and this branch, while
+Chromium answers zero. Calling the new operation exposes the same geometry
+fault: it scrolls 20 where main's no-op and Chromium keep zero.
+
+```
+bash tools/watch/try.sh tests/computed/1373-scroll-into-view-transform-control
+transform-control: 2 lines; differ from the browser: main 1, with it 2; mended 0, LOST 1
+```
+
+This phase is **not zero-loss overall**. The control asks the already-broken
+getter by the old door as well as the new operation. Classification under the
+existing-fault-by-another-door landing rule has been requested from the landing
+owner; the author cannot write that row or classify it for landing. Until that
+is resolved the PR stays draft/WIP. No special-case guard hides the exposure.
+
+Chromium matches **548/570** fixed answers in the main fixture. jsdom does not provide a layout or
 scrollIntoView oracle, so this is a Chromium comparison, not a two-reference
 agreement claim. A separate awaited Chromium call confirmed the resolved
 result and TypeError rejections; the native suite checks the engine's promise
@@ -144,6 +162,7 @@ speed claim.
 The [scrollIntoView follow-up](../tasks/1373-scroll-into-view-boundaries.md)
 keeps the 22 transformed-target mismatches, smooth animation/interruption,
 negative/logical scrolling ranges, scroll snap, cross-document frame traversal
-and geometry-model limits explicit. None of the 22 was newly lost. The separate
+and geometry-model limits explicit. None of the 22 main-fixture differences was newly lost; the separate two-line
+control above does lose one answer and awaits classification. The separate
 painting/clipping and sticky claims are not implemented here. No README
 suite-count change, exception list, floor or expected-debt edit.

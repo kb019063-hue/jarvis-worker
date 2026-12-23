@@ -3,7 +3,10 @@
 [Phase 1373](../phases/1373-scroll-into-view.md) implements immediate alignment
 through ancestor scrollports, replacing a no-op. The independent fixture
 `tests/computed/1373-scroll-into-view.{html,js}` keeps its limits measurable:
-570 questions, 412 mended, zero lost, 22 still different from Chromium 158.
+The main fixture has 570 questions, 412 mended, zero lost, 22 still different
+from Chromium 158. A separate two-question control exposes one lost answer
+through the already-broken transformed bounding rectangle; classification is
+requested from the landing owner before this phase can be finished.
 
 ## Still open
 
@@ -14,6 +17,11 @@ through ancestor scrollports, replacing a no-op. The independent fixture
   rotation, ancestor transforms and SVG drawn bounds need a proper transformed
   geometry path, not a translation-only patch that changes the public getter
   in passing.
+  `1373-scroll-into-view-transform-control.{html,js}` proves why that matters:
+  top20 + translateY(-20) reads20 in the old getter (main/fixed), not Chromium0;
+  the new operation then scrolls20 instead of zero. Its `LOST1` is an existing
+  geometry fault exposed by a newly working operation, pending the landing
+  owner's classification, not a claim of no regression.
 - **Smooth animation and interruption.** The new operation queues one move
   and settles its Promise afterward. It has no interpolated frames, no
   superseding-request cancellation or `{interrupted:true}` accounting, and

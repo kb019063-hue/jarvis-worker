@@ -8,6 +8,17 @@ had no room for a row of its own.
 
 ## SVG `<text>` does not read either property
 
+**Done in Phase 1352** ([phase](../phases/1352-letter-spacing-and-word-spacing-reach-svg-text.md),
+[finding](../findings/1352-svg-text-read-neither-word-separation.md)): both
+properties join the SVG style grammar (presentation attribute and `style`
+attribute), the ink is spaced, and the advance, a `text-anchor` and a following
+`<tspan>` follow the CSS rule rather than the Canvas one. What the phase found on
+the way, and fixed: `apply_text_spacing` put a character's gap after the
+character itself, so a pair of letters painted with no gap. A `<style>` rule for
+either property still reaches no SVG element — that is
+[its own task](1352-svg-presentation-properties-do-not-see-the-cascade.md).
+The measurement above is kept as the record of what was wrong.
+
 Measured 21 December 2026 on the phase's branch, from the engine's own PNG
 path: `<text style="font-size:40px">AB</text>` paints ink 50px wide (columns
 1–51), and with `letter-spacing: 40px` added, the same 50px. Chromium moves the
@@ -49,7 +60,7 @@ read it for `font-variant-ligatures: none`.
 
 ## Files
 
-`src/render/SvgRenderer.cpp` (the context it measures with),
 `src/render/TerminalRenderer.cpp`, `include/litebird/render/FontRenderer.hpp`
 (`apply_char_spacing`, which is where the ligature decision would be made),
-`src/render/FontRenderer.cpp`
+`src/render/FontRenderer.cpp` (the two still-open halves: the terminal grid and
+the ligature flags)

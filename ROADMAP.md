@@ -196,9 +196,14 @@ because the last third of it has no oracle to converge on.
 
 ## Deliberate non-goals
 
-Service Workers, WebRTC, WebAssembly, WebGPU, DRM/EME, sync/accounts — each is
+Service Workers, WebRTC, WebGPU, DRM/EME, sync/accounts — each is
 a project of its own, not a phase. If one ever becomes a goal, it gets its own
 wave and its own rows in `AGENTS.md`.
+
+WebAssembly stood in this list until Phase 1368. The person asked for the
+missing pieces to be filled in, and it became one: 2.0 without SIMD runs
+([phase](docs/phases/1368-webassembly-modules-are-decoded-validated-and-run.md)),
+and what is open is a row of its own in `AGENTS.md`.
 
 ## Rough order of attack
 

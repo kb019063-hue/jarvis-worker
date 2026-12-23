@@ -920,3 +920,5 @@ was when the last watch ended.
 | | | | |
 | | | | |
 | ~~**A box answers the area it would scroll**~~ ([task](docs/tasks/a-box-answers-the-area-it-would-scroll.md)) | | [phase 1355](docs/phases/1355-a-scroll-offset-moves-what-the-box-holds.md) | the offsets move it |
+| | | | |
+| **scrollIntoView: transformed geometry and asynchronous boundaries** ([task](docs/tasks/1373-scroll-into-view-boundaries.md)) | | | |

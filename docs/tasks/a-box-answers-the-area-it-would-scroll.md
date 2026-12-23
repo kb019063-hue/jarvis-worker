@@ -7,6 +7,17 @@ clamped to that area, `scroll`/`scrollTo`/`scrollBy` set them, a descendant's
 `getBoundingClientRect` answers them, and one `scroll` event fires per change
 ([phase](../phases/1355-a-scroll-offset-moves-what-the-box-holds.md),
 [finding](../findings/1355-the-offset-was-a-number-nobody-kept.md)). Still open
-here: painting at an offset and clipping to it, `scrollIntoView`,
+here: painting at an offset and clipping to it, interpolated
 `behavior: "smooth"`, RTL's leftward origin, and the long unbreakable word that
 does not reach the scrolling area.
+
+**Phase 1373** implements immediate `scrollIntoView`: default/boolean and
+block/inline dictionary alignment through nearest/all ancestor scrollports,
+including the viewport, scroll margins/padding, zoom and shadow hosts
+([phase](../phases/1373-scroll-into-view.md),
+[finding](../findings/1373-scroll-into-view.md)). Its Chromium trial is
+570 snapshots, 412 mended, zero lost. Its remaining boundaries are
+transformed/logical geometry, smooth animation and
+interruption, scroll snap and cross-document boundaries in the
+[new follow-up](1373-scroll-into-view-boundaries.md). Painting/clipping and
+sticky work remain separate claims, not part of this phase.

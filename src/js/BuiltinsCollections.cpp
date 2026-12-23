@@ -534,7 +534,7 @@ void install_collection_builtins(JsIntrinsics& realm) {
         const JsValue* derived_ptr = JsValue::current_is_construct() ? JsValue::current_derived_this() : nullptr;
         JsValue derived_holder;
         if (derived_ptr) derived_holder = *derived_ptr;
-        JsValue map = make_collection(ObjectClass::Map, JsIntrinsics::get().map_proto,
+        JsValue map = make_collection(ObjectClass::Map, JsValue::default_proto_realm()->map_proto,
                                       derived_ptr ? &derived_holder : nullptr);
         const JsValue& source = js_arg(args, 0);
         if (!source.is_nullish()) {
@@ -679,7 +679,7 @@ void install_collection_builtins(JsIntrinsics& realm) {
         const JsValue* derived_ptr = JsValue::current_is_construct() ? JsValue::current_derived_this() : nullptr;
         JsValue derived_holder;
         if (derived_ptr) derived_holder = *derived_ptr;
-        JsValue set = make_collection(ObjectClass::Set, JsIntrinsics::get().set_proto,
+        JsValue set = make_collection(ObjectClass::Set, JsValue::default_proto_realm()->set_proto,
                                       derived_ptr ? &derived_holder : nullptr);
         const JsValue& source = js_arg(args, 0);
         if (!source.is_nullish()) {
@@ -923,7 +923,7 @@ void install_collection_builtins(JsIntrinsics& realm) {
         const JsValue* derived_ptr = JsValue::current_is_construct() ? JsValue::current_derived_this() : nullptr;
         JsValue derived_holder;
         if (derived_ptr) derived_holder = *derived_ptr;
-        JsValue map = make_collection(ObjectClass::WeakMap, JsIntrinsics::get().weakmap_proto,
+        JsValue map = make_collection(ObjectClass::WeakMap, JsValue::default_proto_realm()->weakmap_proto,
                                       derived_ptr ? &derived_holder : nullptr);
         const JsValue& source = js_arg(args, 0);
         if (!source.is_nullish()) {
@@ -1000,7 +1000,7 @@ void install_collection_builtins(JsIntrinsics& realm) {
         const JsValue* derived_ptr = JsValue::current_is_construct() ? JsValue::current_derived_this() : nullptr;
         JsValue derived_holder;
         if (derived_ptr) derived_holder = *derived_ptr;
-        JsValue set = make_collection(ObjectClass::WeakSet, JsIntrinsics::get().weakset_proto,
+        JsValue set = make_collection(ObjectClass::WeakSet, JsValue::default_proto_realm()->weakset_proto,
                                       derived_ptr ? &derived_holder : nullptr);
         const JsValue& source = js_arg(args, 0);
         if (!source.is_nullish()) {

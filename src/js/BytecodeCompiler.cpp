@@ -1,4 +1,5 @@
 #include "litebird/js/BytecodeCompiler.hpp"
+#include "litebird/js/JsOps.hpp"
 #include <stdexcept>
 #include <algorithm>
 
@@ -584,6 +585,9 @@ void BytecodeCompiler::emit_function_value(const FunctionNode& node, const std::
 
     JsValue fn_obj;
     fn_obj.type = JsType::Function;
+    // §10.2.4 [[Realm]] of the code being compiled, as the tree-walking
+    // path records in JsInterpreter::make_function.
+    fn_obj.ensure_function_data().realm = &JsIntrinsics::get();
     fn_obj.set_function_params(params);
     fn_obj.set_function_body(node.body);
     fn_obj.set_function_bytecode(sub_fn);

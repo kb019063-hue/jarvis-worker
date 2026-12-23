@@ -2113,7 +2113,11 @@ void install_object_builtins(JsIntrinsics& realm) {
         // properties).
         if (const JsValue* target = JsValue::current_new_target()) {
             (void)target;   // the prototype was already fixed by the caller
-            return JsValue::make_object();
+            // §10.1.14's default until then: %Object.prototype% of the realm
+            // the newTarget names, not the current realm's.
+            JsValue made = JsValue::make_object();
+            made.object_val->prototype = JsValue::default_proto_realm()->object_proto;
+            return made;
         }
         if (JsValue::current_is_construct()) {
             // OrdinaryCreateFromConstructor with this constructor as NewTarget:
@@ -2603,7 +2607,10 @@ void install_object_builtins(JsIntrinsics& realm) {
     JsValue boolean_ctor = js_make_native("Boolean", 1, [](Args args) {
         JsValue flag = JsValue::make_boolean(js_arg(args, 0).is_truthy());
         // `new Boolean(false)` is an object, and so truthy; `Boolean(0)` converts.
-        return JsValue::current_is_construct() ? js_to_object(flag) : flag;
+        // The wrapper's prototype is §10.1.14's question (the newTarget's
+        // realm), not the current realm's.
+        return JsValue::current_is_construct() ? js_to_object(flag, JsValue::default_proto_realm())
+                                               : flag;
     });
     boolean_ctor.define_property("prototype", js_object_value(realm.boolean_proto), 0);
     js_define_hidden(realm.boolean_proto, "constructor", boolean_ctor);
@@ -2966,7 +2973,10 @@ void install_error_builtins(JsIntrinsics& realm) {
         // constructor asks for a bare error and defines it itself.
         JsValue ctor = js_make_native(name, 1, [kind](Args args) {
             const JsValue& message = js_arg(args, 0);
-            JsValue error = js_make_bare_error(kind);
+            // The default prototype comes from GetPrototypeFromConstructor:
+            // the newTarget's realm when it has one of its own to answer
+            // with, not whichever realm happens to be current.
+            JsValue error = js_make_bare_error(kind, JsValue::default_proto_realm());
             if (!message.is_undefined()) {
                 error.define_property("message", JsValue::make_string(js_to_string(message)),
                                       PropertyMap::Hidden);
@@ -3049,7 +3059,11 @@ void install_error_builtins(JsIntrinsics& realm) {
         // argument was not undefined, and the harness of test262 checks it.
         JsObject* cell = Heap::default_heap().allocate_object();
         cell->klass = ObjectClass::Error;
-        cell->prototype = JsIntrinsics::get().aggregate_error_prototype();
+        // §20.5.7.1 step 5 through OrdinaryCreateFromConstructor: when
+        // newTarget's `prototype` is not an object below, the intrinsic
+        // comes from newTarget's realm (JsValue::default_proto_realm), not
+        // the current one.
+        cell->prototype = JsValue::default_proto_realm()->aggregate_error_prototype();
         const JsValue* target = JsValue::current_new_target();
         if (target && target->is_object_like()) {
             JsValue prototype = target->get_property("prototype");

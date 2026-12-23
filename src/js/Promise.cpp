@@ -825,6 +825,12 @@ void install_promise_builtins(JsIntrinsics& realm) {
             if (chosen->is_object_like()) {
                 if (JsObject* target = chosen->as_prototype()) promise.object_val->prototype = target;
             }
+        } else if (JsValue::current_new_target()) {
+            // Null there means new.target's `prototype` was read and was not
+            // an object: §10.1.14 step 4 takes %Promise.prototype% from
+            // new.target's realm, which is where default_proto_realm points.
+            if (JsObject* cell = promise.object_val)
+                cell->prototype = JsValue::default_proto_realm()->promise_proto;
         }
         auto [resolve_fn, reject_fn] = make_resolving_functions(data);
         JsValue thrown;

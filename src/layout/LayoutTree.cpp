@@ -2003,7 +2003,18 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
             // stayed `block` and red leaked onto the canvas (finding 194).
             const bool body_has_bg = !body_style.background_color.is_transparent() ||
                                      body_style.has_background_image;
-            if (!body_style.is_none() && !body_style.is_contents() && body_has_bg) {
+            // CSS Backgrounds 3 §2.14.2: the body's background reaches the
+            // canvas only while neither element is contained. Chromium 158
+            // was asked with `contain` set to each of `layout`, `paint`,
+            // `size`, `style`, `strict` and `content` on the root and on the
+            // body: every one of the twelve leaves the canvas white and paints
+            // the body's green in the body's own box, while `contain: none` on
+            // either (the initial value) propagates as before. `contain: paint`
+            // is the case the two WPT pairs name (`background-color-body-
+            // propagation-008` and `-009`); the other keywords are the same
+            // rule, and `containment` is the parsed flags, so `none` is zero.
+            const bool contained = html_style->containment != 0 || body_style.containment != 0;
+            if (!body_style.is_none() && !body_style.is_contents() && body_has_bg && !contained) {
                 root_box->canvas_background = body_style.background_color;
                 root_box->canvas_layers =
                     std::make_shared<const std::vector<BackgroundImageLayer>>(body_style.background_layers);
@@ -2111,6 +2122,16 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
             } else {
                 el->union_layout_box(geometry.border_box());
             }
+            // Whether this box clips its content, which is what stops
+            // `scrollWidth`/`scrollHeight` at it: what overflows a scroll
+            // container is reachable by scrolling it, not by scrolling an
+            // ancestor (Phase 1295).
+            el->set_layout_clips(box->style && box->style->overflow != Overflow::Visible);
+            // And where the box stands, which decides whose scrollable overflow
+            // an out-of-flow descendant is part of (Phase 1295).
+            el->set_layout_position(box->style
+                                        ? static_cast<uint8_t>(box->style->position)
+                                        : static_cast<uint8_t>(Position::Static));
             // A MouseEvent's layerX is measured from its target's layer, which
             // is this box when it is positioned or transformed (Phase 1074).
             const bool transformed = box->style && box->style->has_transform;

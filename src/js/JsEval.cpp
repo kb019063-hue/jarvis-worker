@@ -985,6 +985,10 @@ JsValue JsInterpreter::make_function(const std::shared_ptr<FunctionNode>& node, 
     fd.is_constructor = !node->is_arrow && !node->is_method && !node->is_async && !node->is_generator;
     fd.body = node->body;
     fd.script_or_module = active_script_or_module();
+    // §10.2.4 [[Realm]]: the realm whose code is running — an eval, a
+    // script, the Function constructor with its own realm made current —
+    // so a default prototype asked of this function later comes from there.
+    fd.realm = &JsIntrinsics::get();
     if (node->simple_params) fd.params = node->simple_param_names();
 
     // The entry point deliberately does not capture the function value itself:

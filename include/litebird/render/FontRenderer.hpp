@@ -664,6 +664,13 @@ private:
 /// name contains `sans`, so that order is not a detail (finding 1208).
 std::vector<std::string> ordered_face_paths(std::vector<std::string> paths, std::size_t limit);
 
+/// How far a synthesised oblique leans when the style names no angle: 0.25 px
+/// of horizontal run per px of height above the baseline, which is
+/// tan(14 degrees) -- the angle CSS Fonts 4 gives an `oblique` that names none,
+/// and the one Chrome skews by. A `font-style: oblique 10deg` carries its own
+/// skew (`tan(10deg)` is 0.176) and the glyph cache keys on it (Phase 1329).
+inline constexpr float kSyntheticObliqueSkew = 0.25f;
+
 class FontRenderer {
 public:
     /// How many faces fallback will load at most, however many the host has.
@@ -910,6 +917,20 @@ public:
     /// glyphs are drawn at another (finding 84, finding 97).
     /// `width_class` asks for `OS/2.usWidthClass` 1..9 (5 is normal); matching
     /// chooses a face and does not scale one geometrically.
+    /// CSS Text 3 §3.1's two spacings, applied to a run the shaper produced:
+    /// `letter` after every typographic character unit (a mark continues the
+    /// character it follows, so it starts no new one) and `word` more after a
+    /// space.
+    ///
+    /// `after_last` is where the two callers differ, and it is not a detail:
+    /// CSS adds the last character's spacing to the run's advance, so
+    /// `letter-spacing: 10px` on `abc` measures 30px wider than `abc` in
+    /// Chromium 158, with the pen past the last glyph and the ink where it
+    /// was. Canvas 2D's `letterSpacing` is the spacing *between* characters
+    /// and adds none after the last one.
+    static void apply_char_spacing(std::vector<ShapedGlyph>& run, std::string_view text,
+                                   float letter_px, float word_px, bool after_last);
+
     static constexpr uint32_t kDfltScriptTag =
         (static_cast<uint32_t>('D') << 24) | (static_cast<uint32_t>('F') << 16) |
         (static_cast<uint32_t>('L') << 8) | static_cast<uint32_t>('T');
@@ -930,12 +951,17 @@ public:
     /// script tags present in `utf8_text`, or `{0, 0}` when none exist.
     static std::pair<uint32_t, uint32_t> strong_script_endpoints(std::string_view utf8_text);
 
+    /// `letter_spacing` and `word_spacing` are the element's CSS Text 3 §3.1
+    /// word separations, in px (`normal` is 0). They are part of the answer,
+    /// so they are part of the cache key: two boxes that differ only in
+    /// `letter-spacing` measure to different widths.
     float measure_text(std::string_view utf8_text, float font_size, int font_weight = 400,
                        std::string_view css_family = {}, bool italic = false,
                        bool kerning = true, int width_class = 5,
                        bool visual_rtl = true, bool pre_reversed = false,
                        uint8_t ligature_flags = TrueTypeFont::kLigNormal,
-                       uint32_t script_context = 0u);
+                       uint32_t script_context = 0u,
+                       float letter_spacing = 0.0f, float word_spacing = 0.0f);
 
     /// Scaled em metrics for `font_size` px: the ascent above the baseline and
     /// the descent below it (positive). Uses the bold font when one is loaded
@@ -1028,7 +1054,8 @@ public:
                                         bool visual_rtl = true,
                                         bool pre_reversed = false, int width_class = 5,
                                         uint8_t ligature_flags = TrueTypeFont::kLigNormal,
-                                        uint32_t script_context = 0u) const;
+                                        uint32_t script_context = 0u,
+                                        float oblique_skew = kSyntheticObliqueSkew) const;
 
     /// `shape_text` for a caller that has a `font-family` list rather than an
     /// id -- the canvas does, because it parses its own `ctx.font`.
@@ -1037,7 +1064,8 @@ public:
                                         bool kerning = true, bool visual_rtl = true,
                                         bool pre_reversed = false, int width_class = 5,
                                         uint8_t ligature_flags = TrueTypeFont::kLigNormal,
-                                        uint32_t script_context = 0u) const;
+                                        uint32_t script_context = 0u,
+                                        float oblique_skew = kSyntheticObliqueSkew) const;
 
     /// The `kern` adjustment between two shaped glyphs, in px. Zero across a
     /// face boundary: a pair split between two fonts is not a pair.
@@ -1046,7 +1074,8 @@ public:
     /// The bitmap for one shaped glyph. The cache key carries the glyph id and
     /// the face it came from rather than a codepoint, because a ligature has
     /// no codepoint and the face that has it need not be the family's own.
-    const GlyphBitmap& get_glyph_shaped(const ShapedGlyph& glyph, int pixel_size, int font_weight);
+    const GlyphBitmap& get_glyph_shaped(const ShapedGlyph& glyph, int pixel_size, int font_weight,
+                                        float oblique_skew = kSyntheticObliqueSkew);
 
 
     /// Draws anti-aliased UTF-8 text whose line-box top is `(top_x, top_y)`.
@@ -1071,7 +1100,10 @@ public:
         int width_class = 5,
         uint8_t ligature_flags = TrueTypeFont::kLigNormal,
         float baseline_offset = -1.0f,
-        uint32_t script_context = 0u
+        uint32_t script_context = 0u,
+        float oblique_skew = kSyntheticObliqueSkew,
+        float letter_spacing = 0.0f,
+        float word_spacing = 0.0f
     );
 
     /// The rasterized glyph, cached by (family, size, weight, width class,
@@ -1106,7 +1138,11 @@ private:
         const TrueTypeFont* face;
         uint32_t glyph;
         int family, pixels, weight, width_class;
-        bool shear, shaped;
+        /// The skew in thousandths of a px of run per px of height, 0 upright:
+        /// a 14deg oblique (250) and a 10deg one (176) are different bitmaps
+        /// of the same glyph, so a key that said only "slanted" would answer
+        /// one for the other (Phase 1329).
+        int skew_milli, shaped;
         bool operator==(const GlyphCacheKey&) const = default;
     };
     struct GlyphCacheHash {
@@ -1114,7 +1150,7 @@ private:
             std::size_t h = std::hash<const TrueTypeFont*>{}(key.face);
             const auto mix = [&h](std::size_t v) { h ^= v + 0x9e3779b9u + (h << 6) + (h >> 2); };
             mix(key.glyph); mix(static_cast<uint32_t>(key.family));
-            mix(key.pixels); mix(key.weight); mix(key.width_class); mix(key.shear); mix(key.shaped);
+            mix(key.pixels); mix(key.weight); mix(key.width_class); mix(key.skew_milli); mix(key.shaped);
             return h;
         }
     };
@@ -1132,6 +1168,7 @@ private:
         uint32_t script;
         uint8_t ligatures;
         bool italic, kerning, visual_rtl, pre_reversed;
+        float letter_spacing, word_spacing;
         bool operator==(const MeasureKey&) const = default;
     };
     struct MeasureHash {
@@ -1141,6 +1178,7 @@ private:
             mix(std::hash<float>{}(key.size)); mix(static_cast<uint32_t>(key.family));
             mix(key.weight); mix(key.width_class); mix(key.script); mix(key.ligatures);
             mix(key.italic); mix(key.kerning); mix(key.visual_rtl); mix(key.pre_reversed);
+            mix(std::hash<float>{}(key.letter_spacing)); mix(std::hash<float>{}(key.word_spacing));
             return h;
         }
     };

@@ -945,6 +945,13 @@ enum class ValueKind {
     /// length are refused, as Chromium 158 refuses them. The computed value is
     /// the number, and a zoom of zero or less is `1` (Phase 1259).
     Zoom,
+    /// `normal | italic | oblique <angle>?` (`font-style`, CSS Fonts 4 §2.3):
+    /// the one keyword property whose value can carry an angle of its own.
+    /// The angle reads back with the unit a page wrote and the number CSSOM
+    /// writes (`0.5turn`, `10deg`), and as `normal` when it is zero -- and the
+    /// computed value is that angle in degrees on the quarter-degree grid
+    /// Chromium 158 keeps (Phase 1329).
+    FontStyle,
     Color, BorderWidth, BorderStyle, DecorationLine, Keyword, Number, Integer, FontSize, LineHeight
 };
 
@@ -1367,7 +1374,7 @@ const std::unordered_map<std::string, PropertyRule>& property_rules() {
         rules["flex-wrap"] = {ValueKind::Keyword, {}};
         rules["list-style-position"] = {ValueKind::Keyword, {}};
         rules["text-align"] = {ValueKind::Keyword, {}};
-        rules["font-style"] = {ValueKind::Keyword, {}};
+        rules["font-style"] = {ValueKind::FontStyle, {}};
         rules["text-transform"] = {ValueKind::Keyword, {}};
         rules["opacity"] = {ValueKind::Number, {}};
         rules["flex-direction"] = {ValueKind::Keyword, {}};
@@ -1950,7 +1957,22 @@ bool normalize_contain(const std::string& value, std::string& out) {
         if (!one_of(part, {"size", "inline-size", "layout", "style", "paint"})) return false;
         if (!seen.insert(part).second) return false;
     }
-    out = join_strings(parts, " ");
+    // `size` and `inline-size` are two spellings of one choice of axes, not two
+    // keywords that may stand together: Chromium 158 refuses `contain:
+    // inline-size size` (it reads the declaration as `none`), and takes the
+    // pair in either order as the same refusal.
+    if (seen.count("size") != 0 && seen.count("inline-size") != 0) return false;
+    // The standard's order, not the author's: Chromium 158 reads `paint
+    // layout` back as `layout paint` and `size layout style paint` as it was
+    // written, so the five keywords have one canonical order.
+    static const char* const kOrder[] = {"size", "inline-size", "layout", "style", "paint"};
+    std::string ordered;
+    for (const char* word : kOrder) {
+        if (seen.count(word) == 0) continue;
+        if (!ordered.empty()) ordered += " ";
+        ordered += word;
+    }
+    out = ordered;
     return true;
 }
 
@@ -3598,6 +3620,27 @@ bool normalize_value(const std::string& property, const std::string& text, std::
             return normalize_text_decoration_line(value, out);
         case ValueKind::Keyword:
             return false;
+        case ValueKind::FontStyle: {
+            // CSS Fonts 4 §2.3 again in the switch, for a value that reached
+            // it past the keyword branch: the two keywords, or `oblique` and
+            // an angle. `oblique 0deg` reads back as `normal`, and the number
+            // is CSSOM's with the unit a page wrote (`.5turn` is `0.5turn`);
+            // an angle outside -90deg..90deg, a bare number, a length or a
+            // second angle is no value of this property (Chromium 158).
+            const std::string_view whole = css_trim_view(value);
+            if (lower == "normal" || lower == "italic" || lower == "oblique") {
+                out = lower;
+                return true;
+            }
+            const std::string_view rest = whole.substr(std::min<std::size_t>(7, whole.size()));
+            std::string specified;
+            if (whole.size() > 7 && css_is_space(whole[7]) &&
+                css_oblique_font_style(rest, &specified, nullptr)) {
+                out = std::move(specified);
+                return true;
+            }
+            return false;
+        }
         case ValueKind::Number: {
             std::size_t at = 0;
             double number = 0;
@@ -5323,9 +5366,11 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
         for (const auto& part : parts) {
             std::string normalized;
             if (!normalize_value(def.longhands[0], part, normalized, true, true)) return false;
-            // A CSS-wide keyword is the whole margin shorthand, never one
-            // side beside another component. Reuse its normalized spelling.
-            if (name == "margin" && parts.size() > 1 && is_global_keyword(normalized)) return false;
+            // A CSS-wide keyword is the whole shorthand, never one side
+            // beside another component (CSS Cascade 5 §2). Reuse its
+            // normalized spelling.
+            if ((name == "margin" || name == "border-color") && parts.size() > 1 &&
+                is_global_keyword(normalized)) return false;
             sides.push_back(normalized);
         }
         const std::string& top = sides[0];
@@ -7570,7 +7615,10 @@ private:
                 for (std::size_t i = 0; i < parts.size(); ++i) {
                     std::string normalized;
                     if (!normalize_value(shorthand.longhands[0], parts[i], normalized, false, true)) return false;
-                    if (shorthand.name == "margin" && parts.size() > 1 && is_global_keyword(normalized)) return false;
+                    // A CSS-wide keyword is the whole shorthand, never one
+                    // side beside another component (CSS Cascade 5 §2).
+                    if ((shorthand.name == "margin" || shorthand.name == "border-color") &&
+                        parts.size() > 1 && is_global_keyword(normalized)) return false;
                     sides.push_back(normalized);
                 }
                 const std::string& top = sides[0];
@@ -10433,6 +10481,8 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                    std::string_view pseudo_element, const Element* tree_host = nullptr,
                    bool tree_host_known = false);
 bool length_px(Realm& realm, const Element& from, const std::string& lower, double& px, const Block* own);
+bool substitute_vars(Realm& realm, const Element& subject, const Block& block,
+                     const std::string& text, int depth, std::string& out, bool parsed, bool in_custom);
 const Element* parent_element_of(const Element& el, std::shared_ptr<Node>& keep);
 const Element* parent_element_of(const Node& n, std::shared_ptr<Node>& keep);
 const Node* tree_root_of(const Node& n);
@@ -11178,6 +11228,35 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         // parent's.
         if (declaration.name == "all") {
             const std::string keyword = ascii_lower(trim(declaration.value));
+            // A `var()` in `all` is not substituted here: the keyword decides
+            // what this block erases, but the value the properties take is
+            // answered at the read, where every declaration of the cascade --
+            // an inline `--kw` written after this sheet rule among them -- is
+            // in place, and `declared_value` substitutes for each property it
+            // covers (CSS Variables 1 §3). The declaration is valid at parse
+            // time -- a value that carries a var() is parsed, not refused --
+            // so the erasure happens now, in source order, and the raw text
+            // is what the block stores: a substituted CSS-wide keyword
+            // answers through `kind_of` as any `all` keyword does, a
+            // substituted value the property's grammar takes it has
+            // (`--w: 9px` gives margin-top 9px), and one it refuses, or a
+            // var() that cannot be substituted at all -- a name no
+            // declaration gives, the guaranteed-invalid value `--x: initial`
+            // restores, a cycle -- leaves the property invalid at
+            // computed-value time, which is `unset` (§3.1): inherited
+            // properties take the parent's, the rest their initial value.
+            if (keyword.find("var(") != std::string::npos) {
+                block.entries.erase(std::remove_if(block.entries.begin(), block.entries.end(),
+                                                   [](const Entry& kept) {
+                                                       return kept.name != "direction" &&
+                                                              kept.name != "unicode-bidi" &&
+                                                              !is_custom_property(kept.name);
+                                                   }),
+                                    block.entries.end());
+                block.set("all", trim(declaration.value), declaration.important);
+                placed.clear();
+                continue;
+            }
             // `revert` and `revert-layer` are here too: `kind_of` answers them
             // from the user-agent layer -- the element defaults -- and lands on
             // the initial value only where that layer says nothing.
@@ -14134,6 +14213,21 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         if (!block.generated && keyword == "none") return "normal";
         std::string text;
         if (computed_content_text(*from, value, text) || computed_content_mixed(*from, value, text)) return text;
+    }
+    if (name == "font-style") {
+        // CSS Fonts 4 §2.3: the computed value of `oblique <angle>` is the
+        // angle in degrees, on the quarter-degree grid Chromium 158 keeps and
+        // truncated toward zero -- `oblique 0.5rad` computes `oblique 28.5deg`,
+        // `oblique 0.1deg` computes `normal` because the grid reaches zero.
+        // The declared value's own text is no use here: `oblique 0.5rad` is
+        // the same skew as `oblique 28.5deg`, and the grid is the browser's
+        // answer to how much of it a page can see (Phase 1329).
+        const std::string_view whole = css_trim_view(value);
+        if (whole.size() > 7 && css_is_space(whole[7]) &&
+            ascii_lower(std::string(whole.substr(0, 7))) == "oblique") {
+            std::string computed;
+            if (css_oblique_font_style(whole.substr(7), nullptr, &computed)) return computed;
+        }
     }
     if (name == "mask-repeat") {
         // Explicit inherit takes the parent's computed list, not its authored

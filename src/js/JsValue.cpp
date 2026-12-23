@@ -623,7 +623,10 @@ namespace {
 /// own prototype for an async or a generator function, the ordinary one for
 /// everything else.
 JsObject* function_kind_prototype(const JsValue::FunctionData* fd) {
-    const JsIntrinsics& realm = JsIntrinsics::get();
+    // The realm that made the function when it recorded one: cell creation
+    // can happen long after the call that made the function returned, and
+    // the current realm by then is whoever is asking.
+    const JsIntrinsics& realm = (fd && fd->realm) ? *fd->realm : JsIntrinsics::get();
     if (fd == nullptr) return realm.function_proto;
     if (fd->is_generator && fd->is_async) return realm.async_generator_function_proto;
     if (fd->is_generator) return realm.generator_function_proto;
@@ -667,7 +670,12 @@ JsObject* JsValue::function_cell(JsObject* adopt) const {
     JsObject* cell = adopt;
     if (!cell) {
         cell = Heap::default_heap().allocate_object();
-        cell->prototype = JsIntrinsics::get().function_proto;
+        // A fresh cell hangs under %Function.prototype% of the realm that
+        // made the function, which js_make_native recorded; a native with
+        // no record (make_native_function alone) takes the current realm's,
+        // as it always did.
+        JsIntrinsics* realm = m_extra->realm ? m_extra->realm : &JsIntrinsics::get();
+        cell->prototype = realm->function_proto;
     }
     cell->klass = ObjectClass::Function;
     if (m_extra->props) {
@@ -683,6 +691,41 @@ JsObject* JsValue::function_cell(JsObject* adopt) const {
     }
     m_extra->cell = cell;
     return cell;
+}
+
+JsIntrinsics* JsValue::function_realm() const {
+    if (type == JsType::Function) {
+        const FunctionData* fd = function_data();
+        return fd ? fd->realm : nullptr;
+    }
+    if (type == JsType::NativeFunction) {
+        if (!m_extra) return nullptr;
+        // A bound function has no realm of its own: §10.2.4 takes the
+        // target's.
+        if (m_extra->bound_target && m_extra->bound_target->is_function())
+            return m_extra->bound_target->function_realm();
+        return m_extra->realm;
+    }
+    return nullptr;
+}
+
+void JsValue::record_realm(JsIntrinsics* realm) {
+    if (!is_function()) return;
+    mutable_extra().realm = realm;
+}
+
+JsIntrinsics* JsValue::default_proto_realm() {
+    // §10.1.14 step 4.a: the realm GetFunctionRealm answers for the
+    // newTarget. The context's newTarget is null when it is the callee, so
+    // the callee is the next question, and the current realm is what is
+    // left: a top-level pick with nothing running.
+    if (t_call_context.new_target && t_call_context.new_target->is_function())
+        if (JsIntrinsics* realm = t_call_context.new_target->function_realm())
+            return realm;
+    if (t_call_context.callee)
+        if (JsIntrinsics* realm = t_call_context.callee->function_realm())
+            return realm;
+    return &JsIntrinsics::get();
 }
 
 JsObject* JsValue::as_prototype() const {

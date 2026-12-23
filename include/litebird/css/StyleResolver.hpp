@@ -8,6 +8,7 @@
 #include "litebird/render/ImageFilter.hpp"
 #include "litebird/render/FontRenderer.hpp"
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -26,6 +27,14 @@ enum class Containment : uint8_t {
     Paint = 1 << 1,
     Size = 1 << 2,
     Style = 1 << 3,
+    /// CSS Containment 3's `inline-size`: the element's inline size does not
+    /// depend on its contents, a narrower form of `size`. Chromium 158 takes
+    /// it beside `layout`, `style` and `paint` and refuses it beside `size`,
+    /// which already covers the inline axis. It is a containment of its own
+    /// for the canvas question -- `contain: inline-size` on the root or the
+    /// body keeps the body's background off the canvas -- and implies none of
+    /// the four above.
+    InlineSize = 1 << 4,
     Strict = Layout | Paint | Size,
     Content = Layout | Paint | Style
 };
@@ -323,6 +332,11 @@ enum class FontStyle : uint8_t {
     Italic,
     Oblique
 };
+
+/// How far an `oblique` that names no angle leans: CSS Fonts 4 §2.3 gives
+/// `font-style: oblique` (the bare keyword) 14deg, and Phase 1329 made the
+/// synthesised shear read the angle instead of a constant `tan(14deg)`.
+inline constexpr float kObliqueDefaultDegrees = 14.0f;
 
 /// CSS `font-kerning`: `auto | normal | none`.
 ///
@@ -722,6 +736,25 @@ struct ComputedStyle {
     /// exactly one line of text and slanted in the next. Ask Phase 74's
     /// `font-family` how that goes.
     FontStyle font_style{FontStyle::Normal};
+    /// `font-style: oblique <angle>` (CSS Fonts 4 §2.3): the angle the
+    /// synthesised oblique leans by, and whether a page named one at all -- a
+    /// bare `oblique` leans [`kObliqueDefaultDegrees`], while an `oblique
+    /// 10deg` that fell back to 14 would paint a slant nobody asked for.
+    /// Both inherit with `font_style`.
+    bool font_style_oblique_stated{false};
+    float font_style_oblique_deg{kObliqueDefaultDegrees};
+    /// How far the synthetic oblique leans: px of run per px of height above
+    /// the baseline. An `oblique` (and an `italic`) that names no angle leans
+    /// by `FontRenderer`'s own `tan(14deg)`, which is `0.25` and not the
+    /// `tan` of anything: it is the skew every slanted glyph in the engine was
+    /// drawn by before Phase 1329, and a page that names no angle still is.
+    /// A stated angle leans by its own `tan`. 0 when the text is upright.
+    float oblique_skew() const {
+        if (font_style == FontStyle::Normal) return 0.0f;
+        if (!font_style_oblique_stated) return kSyntheticObliqueSkew;
+        return std::tan(font_style_oblique_deg * 3.14159265358979323846f / 180.0f);
+    }
+
     /// CSS `font-stretch`, as the percentage CSS Fonts 4 §2.2 makes its
     /// computed value: `100` is `normal`, `condensed` is `75`, and a page may
     /// write a percentage no keyword names. Inherited, like the rest of the
@@ -770,6 +803,15 @@ struct ComputedStyle {
 
     /// Whether the pair adjustments of the face are applied to this text.
     bool kerning_enabled() const { return font_kerning != FontKerning::None; }
+
+    /// `letter-spacing` (CSS Text 3 §3.1) in px; `normal` is 0. Inherited with
+    /// the rest of the font group, and it is space *after* every character --
+    /// the last one included, which is how Chromium 158 measures it: `abc` at
+    /// `10px` is 30px wider, not 20.
+    float letter_spacing_px{0.0f};
+    /// `word-spacing` in px, added to a space's own advance on top of
+    /// `letter-spacing`; `normal` is 0.
+    float word_spacing_px{0.0f};
 
     /// CSS `font-variant-ligatures` and `font-feature-settings` ligature toggles.
     /// Inherited, matching the rest of the font group (`Normal` = Common | Contextual).

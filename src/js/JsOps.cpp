@@ -184,9 +184,13 @@ private:
 
 JsThrow::JsThrow(JsValue thrown) : value(std::move(thrown)), m_description(js_describe_thrown(value)) {}
 
-JsValue js_make_bare_error(JsErrorKind kind) {
+JsValue js_make_bare_error(JsErrorKind kind, JsIntrinsics* realm) {
     JsObject* cell = Heap::default_heap().allocate_object();
-    cell->prototype = JsIntrinsics::get().error_protos[static_cast<int>(kind)];
+    // The prototype is a realm's intrinsic: the one the constructor asked
+    // for (JsValue::default_proto_realm) when it makes an error as a value,
+    // the current realm when the engine itself throws one.
+    JsIntrinsics* intrinsics = realm ? realm : &JsIntrinsics::get();
+    cell->prototype = intrinsics->error_protos[static_cast<int>(kind)];
     cell->klass = ObjectClass::Error;
     return JsValue::make_object(cell);
 }
@@ -555,11 +559,11 @@ const JsValue* js_wrapped_primitive(const JsValue& value) {
     }
 }
 
-JsValue js_to_object(const JsValue& value) {
+JsValue js_to_object(const JsValue& value, JsIntrinsics* realm_arg) {
     if (value.is_nullish()) js_throw_type_error("Cannot convert undefined or null to object");
     if (value.is_object_like()) return value;
 
-    auto& realm = JsIntrinsics::get();
+    JsIntrinsics& realm = realm_arg ? *realm_arg : JsIntrinsics::get();
     JsObject* cell = Heap::default_heap().allocate_object();
     switch (value.type) {
         case JsType::String:
@@ -1064,7 +1068,16 @@ JsValue js_construct(const JsValue& ctor, const std::vector<JsValue>& args, cons
     if (fd && fd->node) {
         // A script function is given the object: it has the `prototype` of
         // new.target, and inside the function new.target is that function.
+        // §10.1.14: before that property answers, the object hangs under the
+        // default intrinsic of the realm the newTarget — or, with none named,
+        // the constructor — belongs to. The question is asked here, before
+        // construct() rescopes the call, so it is the realms' own records
+        // (function_realm) and not the realm of whoever invoked this.
         JsValue instance = JsValue::make_object();
+        JsIntrinsics* proto_realm = new_target ? new_target->function_realm() : nullptr;
+        if (!proto_realm) proto_realm = ctor.function_realm();
+        if (!proto_realm) proto_realm = JsValue::default_proto_realm();
+        instance.object_val->prototype = proto_realm->object_proto;
         JsValue proto = (new_target ? *new_target : ctor).get_property("prototype");
         if (proto.is_object_like()) {
             if (JsObject* target = proto.as_prototype()) instance.object_val->prototype = target;
@@ -1080,7 +1093,13 @@ JsValue js_construct(const JsValue& ctor, const std::vector<JsValue>& args, cons
     // `prototype` when the function carries one, as the script path above
     // takes new.target's.
     if (!new_target) {
+        // As the script path above: the object starts at §10.1.14's default
+        // for this construct — the constructor's own realm, since no other
+        // new.target was named — and takes `prototype` when it is an object.
         JsValue instance = JsValue::make_object();
+        JsIntrinsics* proto_realm = ctor.function_realm();
+        if (!proto_realm) proto_realm = JsValue::default_proto_realm();
+        instance.object_val->prototype = proto_realm->object_proto;
         JsValue proto = ctor.get_property("prototype");
         if (proto.is_object_like()) {
             if (JsObject* target = proto.as_prototype()) instance.object_val->prototype = target;
@@ -1838,7 +1857,7 @@ bool js_read_structured_clone(JsStructuredClone& clone, JsValue& out) {
         }
         const JsValue& buffer = values[node.ref];
         if (!buffer.is_object_like() || !buffer.object_val ||
-            node.aux < 0 || node.aux > 7) {
+            node.aux < 0 || node.aux >= kTypedArrayElementTypeCount) {
             { out = JsValue::make_undefined(); return false; }
         }
         values[i] = node.kind == JsStructuredClone::Kind::TypedArray
@@ -2307,6 +2326,17 @@ bool js_transfer_list_of(const JsValue& iterable, const JsValue& method, std::ve
 // Built-in definition helpers
 // ---------------------------------------------------------------------------
 
+namespace {
+thread_local JsIntrinsics* t_current_realm = nullptr;
+
+JsIntrinsics& default_realm() {
+    // Leaked on purpose: values created in it may be destroyed by static
+    // destructors that run in an unknown order.
+    static JsIntrinsics* realm = new JsIntrinsics();
+    return *realm;
+}
+}  // namespace
+
 JsValue js_make_native(const char* name, int length, JsValue::NativeFn fn) {
     JsValue v = JsValue::make_native_function(std::move(fn));
     // §10.2.4/§10.2.5 define `length` before `name`, and the order is
@@ -2315,6 +2345,13 @@ JsValue js_make_native(const char* name, int length, JsValue::NativeFn fn) {
     // JsEval.cpp and was already right.)
     v.define_property("length", JsValue::make_number(length), PropertyMap::Configurable);
     v.define_property("name", JsValue::make_string(name), PropertyMap::Configurable);
+    // §10.2.4 [[Realm]]: the realm that is current while this function is
+    // made — the realm being installed, for a built-in — so
+    // GetFunctionRealm (JsValue::function_realm) can answer for it when a
+    // default prototype has to come from this function's realm. No current
+    // realm (a realm's own constructor, before it installs) records none:
+    // asking get() there would re-enter the realm that is being made.
+    if (t_current_realm) v.record_realm(t_current_realm);
     return v;
 }
 
@@ -2458,21 +2495,17 @@ JsValue js_object_value(JsObject* object) {
 // Intrinsics
 // ---------------------------------------------------------------------------
 
-namespace {
-thread_local JsIntrinsics* t_current_realm = nullptr;
-
-JsIntrinsics& default_realm() {
-    // Leaked on purpose: values created in it may be destroyed by static
-    // destructors that run in an unknown order.
-    static JsIntrinsics* realm = new JsIntrinsics();
-    return *realm;
-}
-}
-
 JsIntrinsics::JsIntrinsics() {
     // Only allocation happens here. Built-in methods are added by install(),
     // because installing them creates objects, and creating an object needs
     // these prototypes to exist already.
+    // The one function made below belongs to this realm, so this realm is
+    // the current one while it is made — as install() makes it later.
+    struct MakeCurrent {
+        JsIntrinsics* prev;
+        MakeCurrent(JsIntrinsics* self) : prev(t_current_realm) { t_current_realm = self; }
+        ~MakeCurrent() { t_current_realm = prev; }
+    } make_current{this};
     auto& heap = Heap::default_heap();
     auto make = [&](JsObject* parent) {
         JsObject* obj = heap.allocate_object();

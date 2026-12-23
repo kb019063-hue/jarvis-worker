@@ -3264,7 +3264,9 @@ void install_regexp_builtins(JsIntrinsics& realm) {
             }
         }
 
-        JsObject* proto = JsIntrinsics::get().regexp_proto;
+        // The default is §10.1.14's: new.target's realm when its `prototype`
+        // did not answer with an object, the current realm's otherwise.
+        JsObject* proto = JsValue::default_proto_realm()->regexp_proto;
         if (!derived_ptr && new_target_ptr && nt_holder.is_object_like()) {
             JsValue nt_proto = nt_holder.get_property("prototype");
             if (nt_proto.is_object() && nt_proto.object_val) {

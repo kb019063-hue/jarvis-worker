@@ -53,8 +53,10 @@ the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
   `-u-ca-…`) that this phase carries as text. A fifth locale's pattern is a
   measurement against the reference, not a table entry.
 - **`Intl.Collator`**, **`Intl.PluralRules`**, **`Intl.Segmenter`**,
-  **`Intl.DisplayNames`**, **`Intl.ListFormat`**,
-  **`Intl.RelativeTimeFormat`**, **`Intl.DurationFormat`**.
+  **`Intl.DisplayNames`**, **`Intl.RelativeTimeFormat`**,
+  **`Intl.DurationFormat`**. (**`Intl.ListFormat`** landed in
+  [phase 1384](../phases/1384-intl-listformat.md) over the same four
+  locale patterns.)
 - **`Number.prototype.toLocaleString`, `Date.prototype.toLocaleString` and
   `toLocaleDateString`** still answer their own English-shaped text;
   `DateTimeFormat` now exists for them to route through, and they do not yet.
@@ -74,8 +76,10 @@ the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
 [phase 1321](../phases/1321-intl-datetimeformat-answers-a-date-the-way-the-browser-does.md),
 [finding 1321](../findings/1321-the-date-a-page-had-to-assemble-itself.md),
 [phase 1354](../phases/1354-intl-datetimeformat-at-the-ends-of-a-date-s-range.md),
-[finding 1354](../findings/1354-a-year-before-one-had-no-way-to-be-written.md);
-ECMA-402 §6.2 (canonicalization), §9 (`LookupMatcher`), §16 (`NumberFormat`);
+[finding 1354](../findings/1354-a-year-before-one-had-no-way-to-be-written.md),
+[phase 1384](../phases/1384-intl-listformat.md),
+[finding 1384](../findings/1384-intl-listformat.md);
+ECMA-402 §6.2 (canonicalization), §9 (`LookupMatcher`), §14 (`ListFormat`), §16 (`NumberFormat`);
 `ROADMAP.md` Wave 2 row 10 (`Unicode / Intl`).
 
 ## Note

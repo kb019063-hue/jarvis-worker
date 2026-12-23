@@ -1,10 +1,12 @@
 // Web Crypto API subset: Crypto.getRandomValues() and Crypto.randomUUID().
 
 #include "litebird/js/DomBindings.hpp"
+#include "litebird/js/TypedArray.hpp"
 
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <fcntl.h>
 #include <random>
 #include <string>
@@ -35,29 +37,22 @@ void fill_random_bytes(uint8_t* dst, std::size_t len) {
     }
 }
 
-bool is_integer_typed_array(Realm& r, const JsValue& val, int& elem_bytes, bool& is_signed) {
-    if (!val.is_object_like()) return false;
-    struct Kind {
-        const char* name;
-        int bytes;
-        bool sig;
+bool is_integer_typed_array(const JsValue& val) {
+    const char* name = js_typed_array_name(val);
+    if (!name) return false;
+    static constexpr const char* kKinds[] = {
+        "Int8Array",
+        "Uint8Array",
+        "Uint8ClampedArray",
+        "Int16Array",
+        "Uint16Array",
+        "Int32Array",
+        "Uint32Array",
+        "BigInt64Array",
+        "BigUint64Array",
     };
-    static constexpr Kind kKinds[] = {
-        {"Int8Array", 1, true},
-        {"Uint8Array", 1, false},
-        {"Uint8ClampedArray", 1, false},
-        {"Int16Array", 2, true},
-        {"Uint16Array", 2, false},
-        {"Int32Array", 4, true},
-        {"Uint32Array", 4, false},
-    };
-    for (const auto& k : kKinds) {
-        JsValue ctor = r.window.is_object() ? r.window.get_property(k.name) : JsValue();
-        if (ctor.is_function() && val.get_property("constructor").object_val == ctor.object_val) {
-            elem_bytes = k.bytes;
-            is_signed = k.sig;
-            return true;
-        }
+    for (const char* kind : kKinds) {
+        if (std::strcmp(name, kind) == 0) return true;
     }
     return false;
 }
@@ -2121,41 +2116,27 @@ void setup_subtle_crypto(Iface& I) {
 
 void setup_crypto(Iface& I) {
     I.getter("subtle", [](Realm& r) { return r.make("SubtleCrypto"); });
-    I.method("getRandomValues", 1, [](Realm& r, Args args) {
+    I.method("getRandomValues", 1, [](Realm&, Args args) {
         require_args(args, 1, "Crypto.getRandomValues");
         JsValue arr = args[0];
-        int elem_bytes = 0;
-        bool is_signed = false;
-        if (!is_integer_typed_array(r, arr, elem_bytes, is_signed)) {
+        if (!is_integer_typed_array(arr)) {
             js_throw_type_error(
                 "Failed to execute 'getRandomValues' on 'Crypto': The provided ArrayBufferView is not an integer TypedArray.");
         }
-        JsValue byte_len_val = arr.get_property("byteLength");
-        const std::size_t byte_len = byte_len_val.type == JsType::Number
-            ? static_cast<std::size_t>(to_double(byte_len_val))
-            : 0;
+        if (typed_array_has_immutable_buffer(arr)) {
+            js_throw_type_error(
+                "Failed to execute 'getRandomValues' on 'Crypto': The ArrayBufferView's buffer is immutable.");
+        }
+        BufferViewInfo info;
+        const std::size_t byte_len = buffer_view_info(arr, info) ? info.byte_length : 0;
         if (byte_len > 65536) {
             js_throw_range_error(
                 "Failed to execute 'getRandomValues' on 'Crypto': The ArrayBufferView's byte length exceeds 65536.");
         }
-        std::vector<uint8_t> bytes(byte_len);
-        fill_random_bytes(bytes.data(), bytes.size());
-        const std::size_t count = byte_len / static_cast<std::size_t>(elem_bytes);
-        for (std::size_t i = 0; i < count; ++i) {
-            uint32_t u = 0;
-            for (int b = 0; b < elem_bytes; ++b) {
-                u |= static_cast<uint32_t>(bytes[i * static_cast<std::size_t>(elem_bytes) + static_cast<std::size_t>(b)])
-                     << (8 * b);
-            }
-            double v = 0.0;
-            if (is_signed) {
-                if (elem_bytes == 1) v = static_cast<double>(static_cast<int8_t>(u));
-                else if (elem_bytes == 2) v = static_cast<double>(static_cast<int16_t>(u));
-                else v = static_cast<double>(static_cast<int32_t>(u));
-            } else {
-                v = static_cast<double>(u);
-            }
-            arr.set_property(std::to_string(i), num(v));
+        if (byte_len > 0) {
+            std::vector<uint8_t> bytes(byte_len);
+            fill_random_bytes(bytes.data(), bytes.size());
+            typed_array_write(arr, bytes.data(), byte_len);
         }
         return arr;
     });

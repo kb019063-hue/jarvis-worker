@@ -4941,6 +4941,107 @@ std::vector<RoundRectCornerInput> round_rect_corners(const JsValue& radii, JsObj
     return corners;
 }
 
+// `setLineDash`'s `sequence<unrestricted double>`, converted as Blink's
+// sequence converter converts it (Chromium 158): a non-object cannot be
+// converted, an object must offer a callable @@iterator, and the iterator is
+// pulled one item at a time with each item converted as it arrives. Neither a
+// conversion failure nor any other error closes the iterator (no `return`
+// call is ever made), and a true array is read by length and index — length
+// re-read for every item — without touching @@iterator at all. Conversion
+// errors this operation creates carry the Failed-to-execute prefix and the
+// operation realm's TypeError prototype; authored exceptions propagate.
+[[noreturn]] void throw_dash_type_error(JsObject* error_prototype, const std::string& message) {
+    js_throw_type_error(message, error_prototype);
+}
+
+double dash_value_to_number(const JsValue& value, JsObject* error_prototype, const std::string& prefix) {
+    if (value.type == JsType::Number) return value.to_number();
+    JsValue prim = value;
+    ScopedJsRoots prim_roots{&prim};
+    if (value.is_object_like()) {
+        ScopedJsRoots value_roots{&value};
+        JsValue exotic = value.get_property("@@toPrimitive");
+        ScopedJsRoots exotic_roots{&exotic};
+        if (!exotic.is_nullish()) {
+            if (!exotic.is_function()) {
+                std::string object_description = js_describe_thrown(value);
+                if (object_description == "[object Object]") object_description = "#<Object>";
+                throw_dash_type_error(error_prototype, prefix + "'" + js_describe_thrown(exotic) +
+                    "' returned for property 'Symbol(Symbol.toPrimitive)' of object '" +
+                    object_description + "' is not a function");
+            }
+            JsValue result = exotic.call_with_this(value, {JsValue::make_string("number")});
+            ScopedJsRoots result_roots{&result};
+            if (result.is_object_like())
+                throw_dash_type_error(error_prototype, prefix + "Cannot convert object to primitive value");
+            prim = result;
+        } else {
+            bool found = false;
+            for (const char* name : {"valueOf", "toString"}) {
+                JsValue method = value.get_property(name);
+                ScopedJsRoots method_roots{&method};
+                if (!method.is_function()) continue;
+                JsValue result = method.call_with_this(value, {});
+                ScopedJsRoots result_roots{&result};
+                if (!result.is_object_like()) { prim = result; found = true; break; }
+            }
+            if (!found)
+                throw_dash_type_error(error_prototype, prefix + "Cannot convert object to primitive value");
+        }
+    }
+    if (prim.type == JsType::Symbol)
+        throw_dash_type_error(error_prototype, prefix + "Cannot convert a Symbol value to a number");
+    if (prim.type == JsType::BigInt)
+        throw_dash_type_error(error_prototype, prefix + "Cannot convert a BigInt value to a number");
+    return js_to_number(prim, error_prototype);
+}
+
+std::vector<double> dash_sequence(const JsValue& value, JsObject* error_prototype, const std::string& prefix) {
+    if (!value.is_object_like())
+        throw_dash_type_error(error_prototype, prefix + "The provided value cannot be converted to a sequence.");
+    ScopedJsRoots value_roots{&value};
+    std::vector<double> values;
+    if (value.is_array()) {
+        size_t index = 0;
+        while (true) {
+            const double length = js_to_number(value.get_property("length"), error_prototype);
+            const size_t count = !std::isfinite(length) || length <= 0 ? 0 :
+                length >= static_cast<double>(std::numeric_limits<size_t>::max()) ? std::numeric_limits<size_t>::max() :
+                static_cast<size_t>(length);
+            if (index >= count) break;
+            JsValue item = js_array_get(value, index++);
+            ScopedJsRoots item_roots{&item};
+            values.push_back(dash_value_to_number(item, error_prototype, prefix));
+        }
+        return values;
+    }
+    JsValue method = value.get_property(kIteratorKey);
+    ScopedJsRoots method_roots{&method};
+    if (method.is_nullish())
+        throw_dash_type_error(error_prototype, prefix + "The object must have a callable @@iterator property.");
+    if (!method.is_function())
+        throw_dash_type_error(error_prototype, prefix + "@@iterator must be a callable.");
+    JsValue iterator = method.call_with_this(value, {});
+    ScopedJsRoots iterator_roots{&iterator};
+    if (!iterator.is_object_like())
+        throw_dash_type_error(error_prototype, prefix + "Iterator object must be an object.");
+    JsValue next = iterator.get_property("next");
+    ScopedJsRoots next_roots{&next};
+    if (!next.is_function())
+        throw_dash_type_error(error_prototype, prefix + "Expected next() function on iterator.");
+    while (true) {
+        JsValue step = js_call(next, iterator, {});
+        ScopedJsRoots step_roots{&step};
+        if (!step.is_object_like())
+            throw_dash_type_error(error_prototype, prefix + "Expected iterator.next() to return an Object.");
+        if (step.get_property("done").is_truthy()) break;
+        JsValue item = step.get_property("value");
+        ScopedJsRoots item_roots{&item};
+        values.push_back(dash_value_to_number(item, error_prototype, prefix));
+    }
+    return values;
+}
+
 // The owner is a traced JS edge, not a native lambda capture or the renderer's
 // weak direction-inheritance owner. It keeps a detached canvas's wrapper alive
 // while its context is reachable, and lets the collector reclaim the cycle.
@@ -5118,6 +5219,45 @@ void setup_canvas_2d_context(Iface& I) {
             result.property_cell()->prototype = prototype->property_cell();
         return result;
     });
+    {
+        // Like the CanvasPath operations above, this operation needs no native
+        // Realm: a saved function remains callable after its originating realm
+        // ends, with the traced operation-realm TypeError prototype. Unlike
+        // those operations it is not stopped by HTML document loss: Chromium
+        // still takes the dash on a removed frame's retained context.
+        JsValue operation = js_make_method("setLineDash", 1,
+            [owner_slot, interface_name](Args args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            if (args.size() < 1)
+                js_throw_type_error(std::string("Failed to execute 'setLineDash' on '") + interface_name +
+                                    "': 1 argument required, but only " + std::to_string(args.size()) + " present.",
+                                    error_prototype);
+            const std::string prefix = std::string("Failed to execute 'setLineDash' on '") + interface_name + "': ";
+            const std::vector<double> values = dash_sequence(args[0], error_prototype, prefix);
+            std::vector<float> segments;
+            segments.reserve(values.size());
+            for (const double value : values) {
+                // The dash list is validated as the doubles it was given as:
+                // a negative or non-finite value abandons the whole call and
+                // the previous dash stays.
+                if (!std::isfinite(value) || value < 0.0) return undefined();
+                // Finite overflow saturates to the largest float, as Blink's
+                // double-to-float conversion does, rather than to infinity.
+                segments.push_back(value > static_cast<double>(std::numeric_limits<float>::max())
+                    ? std::numeric_limits<float>::max() : static_cast<float>(value));
+            }
+            context->set_line_dash(segments);
+            return undefined();
+        });
+        const JsValue type_error_prototype = JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
+        operation.set_payload_captured({type_error_prototype});
+        define_method_value(I.proto, "setLineDash", std::move(operation));
+    }
     I.method("measureText", 1, [owner_slot, interface_name](Realm& r, Args args) {
         return canvas_measure_text(r, args, owner_slot, interface_name);
     });
@@ -5156,7 +5296,7 @@ void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& ca
     // The renderer's standalone JS bridge still supplies its legacy methods;
     // DOM contexts expose only the realm's shared operations, never those
     // captured-owner closures. Do not disturb other legacy context members.
-    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse", "roundRect"})
+    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "setLineDash", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse", "roundRect"})
         context.property_cell()->properties.erase(name);
 }
 

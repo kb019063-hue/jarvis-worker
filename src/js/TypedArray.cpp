@@ -42,10 +42,15 @@ using Args = const std::vector<JsValue>&;
 // ---------------------------------------------------------------------------
 
 enum class ElementType : uint8_t {
-    Int8 = 0, Uint8, Uint8Clamped, Int16, Uint16, Int32, Uint32, Float32, Float64
+    Int8 = 0, Uint8, Uint8Clamped, Int16, Uint16, Int32, Uint32, Float32, Float64,
+    BigInt64, BigUint64
 };
 
-constexpr int kElementTypeCount = 9;
+constexpr int kElementTypeCount = kTypedArrayElementTypeCount;
+
+constexpr bool is_bigint_element(ElementType type) {
+    return type == ElementType::BigInt64 || type == ElementType::BigUint64;
+}
 
 constexpr int element_size(ElementType type) {
     switch (type) {
@@ -57,7 +62,9 @@ constexpr int element_size(ElementType type) {
         case ElementType::Int32:
         case ElementType::Uint32:
         case ElementType::Float32: return 4;
-        case ElementType::Float64: return 8;
+        case ElementType::Float64:
+        case ElementType::BigInt64:
+        case ElementType::BigUint64: return 8;
     }
     return 1;
 }
@@ -73,6 +80,8 @@ const char* element_name(ElementType type) {
         case ElementType::Uint32: return "Uint32Array";
         case ElementType::Float32: return "Float32Array";
         case ElementType::Float64: return "Float64Array";
+        case ElementType::BigInt64: return "BigInt64Array";
+        case ElementType::BigUint64: return "BigUint64Array";
     }
     return "Uint8Array";
 }
@@ -149,6 +158,9 @@ double load_element(const uint8_t* base, ElementType type) {
             std::memcpy(&v, &raw, 8);
             return v;
         }
+        case ElementType::BigInt64:
+        case ElementType::BigUint64:
+            return 0;
     }
     return 0;
 }
@@ -207,7 +219,79 @@ void store_element(uint8_t* base, ElementType type, double value) {
             for (int i = 0; i < 8; ++i) base[i] = static_cast<uint8_t>((raw >> (8 * i)) & 0xFF);
             return;
         }
+        case ElementType::BigInt64:
+        case ElementType::BigUint64:
+            return;
     }
+}
+
+// ECMA-262 §7.1.13 ToBigInt: unlike BigInt(number), Number/Symbol/null/undefined throw TypeError.
+JsValue to_bigint_element(const JsValue& value) {
+    JsValue v = value;
+    if (v.is_object_like()) v = js_to_primitive(v, JsPrimitiveHint::Number);
+    if (v.type == JsType::BigInt) return v;
+    if (v.type == JsType::String) return bigint_from_string(v.string_val.view());
+    if (v.type == JsType::Boolean)
+        return bigint_make(false, v.bool_val ? std::vector<uint32_t>{1} : std::vector<uint32_t>{});
+    js_throw_type_error("Cannot convert " + js_describe_thrown(v) + " to a BigInt");
+}
+
+uint64_t bigint_to_uint64(const JsValue& value) {
+    const BigIntData& integer = *value.big_int_value();
+    uint64_t raw = integer.limbs.empty() ? 0 : integer.limbs[0];
+    if (integer.limbs.size() > 1) raw |= uint64_t{integer.limbs[1]} << 32;
+    if (integer.negative) raw = uint64_t{0} - raw;
+    return raw;
+}
+
+uint64_t load_bigint_raw(const uint8_t* base) {
+    uint64_t raw = 0;
+    for (int i = 7; i >= 0; --i) raw = (raw << 8) | base[i];
+    return raw;
+}
+
+JsValue raw_to_bigint_js(uint64_t raw, bool signed_value) {
+    const bool negative = signed_value && (raw >> 63) != 0;
+    const uint64_t magnitude = negative ? (uint64_t{0} - raw) : raw;
+    return bigint_make(negative, {static_cast<uint32_t>(magnitude),
+                                  static_cast<uint32_t>(magnitude >> 32)});
+}
+
+void store_bigint_raw(uint8_t* base, uint64_t raw) {
+    for (int i = 0; i < 8; ++i) base[i] = static_cast<uint8_t>((raw >> (8 * i)) & 0xFF);
+}
+
+JsValue load_element_value(const uint8_t* base, ElementType type) {
+    if (is_bigint_element(type))
+        return raw_to_bigint_js(load_bigint_raw(base), type == ElementType::BigInt64);
+    return JsValue::make_number(load_element(base, type));
+}
+
+struct CoercedElement {
+    bool is_bigint{false};
+    double number{0.0};
+    uint64_t raw_bigint{0};
+    JsValue js_value;
+};
+
+CoercedElement coerce_element(ElementType type, const JsValue& value) {
+    if (is_bigint_element(type)) {
+        JsValue bi = to_bigint_element(value);
+        const uint64_t raw = bigint_to_uint64(bi);
+        return CoercedElement{true, 0.0, raw, raw_to_bigint_js(raw, type == ElementType::BigInt64)};
+    }
+    const double number = js_to_number(value);
+    return CoercedElement{false, number, 0, JsValue::make_number(number)};
+}
+
+void store_coerced_element(uint8_t* base, ElementType type, const CoercedElement& coerced) {
+    if (is_bigint_element(type)) store_bigint_raw(base, coerced.raw_bigint);
+    else store_element(base, type, coerced.number);
+}
+
+void store_element_raw_value(uint8_t* base, ElementType type, const JsValue& value) {
+    if (is_bigint_element(type)) store_bigint_raw(base, bigint_to_uint64(value));
+    else store_element(base, type, value.number_val);
 }
 
 // ---------------------------------------------------------------------------
@@ -293,9 +377,9 @@ const uint8_t* elements_of_const(const TypedArrayData& data) {
 
 JsValue read_live(const TypedArrayData& data, std::size_t index) {
     if (index >= effective_length(data)) return JsValue::make_undefined();
-    return JsValue::make_number(
-        load_element(elements_of_const(data) + index * static_cast<std::size_t>(element_size(data.type)),
-                     data.type));
+    return load_element_value(
+        elements_of_const(data) + index * static_cast<std::size_t>(element_size(data.type)),
+        data.type);
 }
 
 constexpr std::size_t kMaxArrayBufferByteLength = 1ull << 31; // 2 GiB allocation ceiling
@@ -387,8 +471,8 @@ public:
                 out = JsValue::make_undefined();
                 return true;
             }
-            out = JsValue::make_number(
-                load_element(elements_of_const(*m_data) + *index * element_size(m_data->type), m_data->type));
+            out = load_element_value(
+                elements_of_const(*m_data) + *index * element_size(m_data->type), m_data->type);
             return true;
         }
         if (is_canonical_numeric_index(name)) {
@@ -403,7 +487,7 @@ public:
         const auto index = parse_index(name);
         if (!index) {
             if (is_canonical_numeric_index(name)) {
-                js_to_number(value);
+                coerce_element(m_data->type, value);
                 return SetResult::Handled;
             }
             return SetResult::NotHandled;
@@ -411,12 +495,13 @@ public:
         // An immutable backing store makes the indexed properties read-only;
         // return the refusal before coercing the assigned value.
         if (m_data->buffer->immutable) return SetResult::Refused;
-        // §10.4.5.9 TypedArraySetElement: always coerce with ToNumber first,
+        // §10.4.5.9 TypedArraySetElement: always coerce with ToBigInt/ToNumber first,
         // then check IsValidIntegerIndex against the live length so valueOf()
         // resizing the buffer either into bounds or out of bounds applies.
-        const double numeric = js_to_number(value);
+        const CoercedElement coerced = coerce_element(m_data->type, value);
         if (*index >= effective_length(*m_data)) return SetResult::Handled;
-        store_element(elements_of(*m_data) + *index * element_size(m_data->type), m_data->type, numeric);
+        store_coerced_element(elements_of(*m_data) + *index * element_size(m_data->type),
+                              m_data->type, coerced);
         return SetResult::Handled;
     }
 
@@ -433,13 +518,13 @@ public:
             return true;
         }
         if (m_data->buffer->immutable) {
-            const double current = load_element(
+            const JsValue current = load_element_value(
                 elements_of_const(*m_data) + *index * element_size(m_data->type), m_data->type);
             if (wants_accessor ||
                 (has_enumerable && !enumerable) ||
                 (has_configurable && configurable) ||
                 (has_writable && writable) ||
-                (has_value && !js_same_value(value, JsValue::make_number(current)))) {
+                (has_value && !js_same_value(value, current))) {
                 result = false;
                 return true;
             }
@@ -454,10 +539,10 @@ public:
             return true;
         }
         if (has_value) {
-            const double numeric = js_to_number(value);
+            const CoercedElement coerced = coerce_element(m_data->type, value);
             if (*index < effective_length(*m_data)) {
-                store_element(elements_of(*m_data) + *index * element_size(m_data->type),
-                              m_data->type, numeric);
+                store_coerced_element(elements_of(*m_data) + *index * element_size(m_data->type),
+                                      m_data->type, coerced);
             }
         }
         result = true;
@@ -800,6 +885,8 @@ JsValue construct_view(Args args, ElementType self_type) {
     if (auto other = view_of(first)) {
         if (is_out_of_bounds(*other))
             js_throw_type_error(std::string(what) + ": the source buffer was detached or resized out of bounds");
+        if (is_bigint_element(type) != is_bigint_element(other->type))
+            js_throw_type_error(std::string(what) + ": cannot mix BigInt and other types");
         const std::size_t count = effective_length(*other);
         const std::size_t size = static_cast<std::size_t>(element_size(type));
         if (count > kMaxArrayBufferByteLength / size)
@@ -809,16 +896,20 @@ JsValue construct_view(Args args, ElementType self_type) {
         data->buffer = make_fixed_buffer(count * size);
         data->length = count;
         data->type = type;
-        for (std::size_t i = 0; i < count; ++i) {
-            store_element(elements_of(*data) + i * size, type,
-                          load_element(elements_of_const(*other) + i * element_size(other->type),
-                                       other->type));
+        if (is_bigint_element(type)) {
+            if (count > 0) std::memcpy(elements_of(*data), elements_of_const(*other), count * size);
+        } else {
+            for (std::size_t i = 0; i < count; ++i) {
+                store_element(elements_of(*data) + i * size, type,
+                              load_element(elements_of_const(*other) + i * element_size(other->type),
+                                           other->type));
+            }
         }
         return finish(std::move(data));
     }
     if (first.is_object_like()) {
         // §23.2.5.1.1 / §23.2.5.1.4: collect raw values or length first,
-        // allocate buffer before converting elements with ToNumber so element
+        // allocate buffer before converting elements with ToBigInt/ToNumber so element
         // coercions cannot alter the iterator length, and validate length limit.
         const std::size_t elem_size = static_cast<std::size_t>(element_size(type));
         std::vector<JsValue> raw_values;
@@ -846,7 +937,8 @@ JsValue construct_view(Args args, ElementType self_type) {
         data->length = raw_values.size();
         data->type = type;
         for (std::size_t i = 0; i < raw_values.size(); ++i)
-            store_element(elements_of(*data) + i * elem_size, type, js_to_number(raw_values[i]));
+            store_coerced_element(elements_of(*data) + i * elem_size, type,
+                                  coerce_element(type, raw_values[i]));
         return finish(std::move(data));
     }
 
@@ -885,9 +977,10 @@ JsValue make_iterator(const JsValue& view, int kind) {
         if (kind == 0) {
             value = JsValue::make_number(static_cast<double>(index));
         } else {
-            const double element = load_element(elements_of_const(*data) + index * element_size(data->type), data->type);
-            value = kind == 1 ? JsValue::make_number(element)
-                : JsValue::make_array({JsValue::make_number(static_cast<double>(index)), JsValue::make_number(element)});
+            const JsValue element = load_element_value(
+                elements_of_const(*data) + index * element_size(data->type), data->type);
+            value = kind == 1 ? element
+                : JsValue::make_array({JsValue::make_number(static_cast<double>(index)), element});
         }
         return true;
     }, {view}, JsIntrinsics::get().array_iterator_proto);
@@ -950,6 +1043,9 @@ double dataview_load(const std::uint8_t* base, ElementType type, bool little_end
             std::memcpy(&value, &raw, sizeof value);
             return value;
         }
+        case ElementType::BigInt64:
+        case ElementType::BigUint64:
+            return 0.0;
     }
     return 0.0;
 }
@@ -991,6 +1087,9 @@ void dataview_store(std::uint8_t* base, ElementType type, double value, bool lit
         case ElementType::Float64:
             std::memcpy(&raw, &value, sizeof raw);
             break;
+        case ElementType::BigInt64:
+        case ElementType::BigUint64:
+            return;
     }
     scatter(base, static_cast<std::size_t>(element_size(type)), raw, little_endian);
 }
@@ -1279,11 +1378,7 @@ void install_data_view(JsIntrinsics& intrinsics, JsEnvironment& global) {
             const std::size_t offset = to_index(js_arg(args, 0), name);
             const bool little = little_endian_of(args, 1);
             check_dataview_range(*data, offset, 8, name);
-            const std::uint64_t raw = assemble(dataview_bytes(*data) + offset, 8, little);
-            const bool negative = signed_value && (raw >> 63) != 0;
-            const std::uint64_t magnitude = negative ? std::uint64_t{0} - raw : raw;
-            return bigint_make(negative, {static_cast<std::uint32_t>(magnitude),
-                                          static_cast<std::uint32_t>(magnitude >> 32)});
+            return raw_to_bigint_js(assemble(dataview_bytes(*data) + offset, 8, little), signed_value);
         });
     };
     auto define_bigint_set = [&](const char* name) {
@@ -1292,17 +1387,7 @@ void install_data_view(JsIntrinsics& intrinsics, JsEnvironment& global) {
             if (data->buffer->immutable)
                 js_throw_type_error(std::string(name) + ": the buffer is immutable");
             const std::size_t offset = to_index(js_arg(args, 0), name);
-            JsValue value = js_arg(args, 1);
-            if (value.is_object_like()) value = js_to_primitive(value, JsPrimitiveHint::Number);
-            if (value.type == JsType::String) value = bigint_from_string(value.string_val.view());
-            else if (value.type == JsType::Boolean)
-                value = bigint_make(false, value.bool_val ? std::vector<uint32_t>{1} : std::vector<uint32_t>{});
-            else if (value.type != JsType::BigInt)
-                js_throw_type_error("Cannot convert value to a BigInt");
-            const BigIntData& integer = *value.big_int_value();
-            std::uint64_t raw = integer.limbs.empty() ? 0 : integer.limbs[0];
-            if (integer.limbs.size() > 1) raw |= std::uint64_t{integer.limbs[1]} << 32;
-            if (integer.negative) raw = std::uint64_t{0} - raw;
+            const std::uint64_t raw = bigint_to_uint64(to_bigint_element(js_arg(args, 1)));
             const bool little = little_endian_of(args, 2);
             check_dataview_range(*data, offset, 8, name);
             scatter(dataview_bytes(*data) + offset, 8, raw, little);
@@ -1648,15 +1733,16 @@ CreatedTypedArray typed_array_create_from_constructor(const JsValue& constructor
         /*require_writable=*/true, length);
 }
 
-/// §10.4.5.5 [[Set]] on a typed array, with `throw` true: the value is converted
-/// with ToNumber whatever the index, and the element is stored only if the index
-/// is valid at that moment. A mapper that shrinks the result's buffer therefore
-/// drops the store without an error, which is what the standard says.
+/// §10.4.5.9 TypedArraySetElement on a typed array: the value is converted
+/// with ToBigInt or ToNumber whatever the index, and the element is stored only
+/// if the index is valid at that moment. A mapper that shrinks the result's
+/// buffer therefore drops the store without an error, which is what the
+/// standard says.
 void typed_array_set_index(TypedArrayData& target, std::size_t index, const JsValue& value) {
-    const double number = js_to_number(value);
+    const CoercedElement coerced = coerce_element(target.type, value);
     if (is_out_of_bounds(target) || index >= effective_length(target)) return;
-    store_element(elements_of(target) + index * static_cast<std::size_t>(element_size(target.type)),
-                  target.type, number);
+    store_coerced_element(elements_of(target) + index * static_cast<std::size_t>(element_size(target.type)),
+                          target.type, coerced);
 }
 
 /// §23.2.4.1 TypedArraySpeciesCreate(exemplar, « length »): the constructor is
@@ -1925,6 +2011,21 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
             const std::size_t src_len = effective_length(*other);
             if (offset > target_len || src_len > target_len - offset)
                 js_throw_range_error("TypedArray.prototype.set: the source is larger than the space left");
+            if (is_bigint_element(target->type) != is_bigint_element(other->type))
+                js_throw_type_error("TypedArray.prototype.set: cannot mix BigInt and other types");
+            const std::size_t live_target_len = effective_length(*target);
+            if (is_bigint_element(target->type)) {
+                std::vector<uint64_t> values;
+                values.reserve(src_len);
+                for (std::size_t i = 0; i < src_len; ++i)
+                    values.push_back(load_bigint_raw(elements_of_const(*other) + i * element_size(other->type)));
+                for (std::size_t i = 0; i < values.size(); ++i) {
+                    if (offset + i < live_target_len)
+                        store_bigint_raw(elements_of(*target) + (offset + i) * element_size(target->type),
+                                         values[i]);
+                }
+                return JsValue::make_undefined();
+            }
             std::vector<double> values;
             values.reserve(src_len);
             for (std::size_t i = 0; i < src_len; ++i)
@@ -1932,7 +2033,6 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
                                               other->type));
             // No script runs between the length check and here, so the target
             // length is still the one measured above.
-            const std::size_t live_target_len = effective_length(*target);
             for (std::size_t i = 0; i < values.size(); ++i) {
                 if (offset + i < live_target_len)
                     store_element(elements_of(*target) + (offset + i) * element_size(target->type),
@@ -1962,14 +2062,15 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
             for (std::size_t i = 0; i < count; ++i) {
                 // Step 8a: `Let Pk be ! ToString(k)`; step 8b reads it with
                 // Get, which runs the source's getter here and now; step 8c is
-                // the ToNumber. A throw from either is the caller's.
-                const double element = js_to_number(source.get_property(std::to_string(i)));
+                // ToBigInt/ToNumber. A throw from either is the caller's.
+                const CoercedElement element =
+                    coerce_element(target->type, source.get_property(std::to_string(i)));
                 // Step 8d: write immediately. The getter above may have
                 // resized the target's buffer, so the live length is read again
                 // and a write that no longer fits is dropped.
                 const std::size_t live_target_len = effective_length(*target);
                 if (offset + i < live_target_len)
-                    store_element(elements_of(*target) + (offset + i) * size, target->type, element);
+                    store_coerced_element(elements_of(*target) + (offset + i) * size, target->type, element);
             }
         }
         return JsValue::make_undefined();
@@ -2034,11 +2135,13 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
                         }
                     }
                 } else {
+                    if (is_bigint_element(created.data->type) != is_bigint_element(data->type))
+                        js_throw_type_error("TypedArray.prototype.slice: cannot mix BigInt and other types");
                     const std::size_t src_size = static_cast<std::size_t>(element_size(data->type));
                     for (std::size_t i = 0; i < actual_copy; ++i) {
-                        const double val = load_element(
+                        const JsValue val = load_element_value(
                             elements_of_const(*data) + (begin + i) * src_size, data->type);
-                        typed_array_set_index(*created.data, i, JsValue::make_number(val));
+                        typed_array_set_index(*created.data, i, val);
                     }
                 }
             }
@@ -2051,7 +2154,7 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
         if (data->buffer->immutable)
             js_throw_type_error("TypedArray.prototype.fill: the buffer is immutable");
         const std::size_t len = effective_length(*data);
-        const double value = js_to_number(js_arg(args, 0));
+        const CoercedElement value = coerce_element(data->type, js_arg(args, 0));
         std::size_t begin = 0;
         std::size_t end = 0;
         clamp_range(args, 1, len, begin, end);
@@ -2059,7 +2162,7 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
             js_throw_type_error("TypedArray.prototype.fill: the buffer was detached or resized out of bounds");
         const std::size_t live_end = std::min(end, effective_length(*data));
         for (std::size_t i = begin; i < live_end; ++i)
-            store_element(elements_of(*data) + i * element_size(data->type), data->type, value);
+            store_coerced_element(elements_of(*data) + i * element_size(data->type), data->type, value);
         return JsValue::current_this();
     });
 
@@ -2090,14 +2193,10 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
         const std::size_t live_len = effective_length(*data);
         if (target_begin >= live_len || source_begin >= live_len) return JsValue::current_this();
         count = std::min({count, live_len - source_begin, live_len - target_begin});
-        std::vector<double> values;
-        values.reserve(count);
-        for (std::size_t i = 0; i < count; ++i)
-            values.push_back(load_element(elements_of_const(*data) + (source_begin + i) * element_size(data->type),
-                                          data->type));
-        for (std::size_t i = 0; i < count; ++i)
-            store_element(elements_of(*data) + (target_begin + i) * element_size(data->type), data->type,
-                          values[i]);
+        const std::size_t size = static_cast<std::size_t>(element_size(data->type));
+        std::vector<uint8_t> tmp(count * size);
+        std::memcpy(tmp.data(), elements_of_const(*data) + source_begin * size, count * size);
+        std::memcpy(elements_of(*data) + target_begin * size, tmp.data(), count * size);
         return JsValue::current_this();
     });
 
@@ -2107,8 +2206,9 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
         if (len == 0) return JsValue::make_number(-1);
         const JsValue& wanted_val = js_arg(args, 0);
         const double from = args.size() > 1 ? to_integer_or_infinity(js_to_number(args[1])) : 0;
-        if (wanted_val.type != JsType::Number) return JsValue::make_number(-1);
-        const double wanted = wanted_val.number_val;
+        const bool want_bigint = is_bigint_element(data->type);
+        if (want_bigint ? wanted_val.type != JsType::BigInt : wanted_val.type != JsType::Number)
+            return JsValue::make_number(-1);
         std::size_t start = 0;
         if (from >= 0) {
             if (from >= static_cast<double>(len)) return JsValue::make_number(-1);
@@ -2118,6 +2218,16 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
             start = sum < 0 ? 0 : static_cast<std::size_t>(sum);
         }
         const std::size_t live_len = std::min(len, effective_length(*data));
+        if (want_bigint) {
+            for (std::size_t i = start; i < live_len; ++i) {
+                const JsValue element =
+                    load_element_value(elements_of_const(*data) + i * element_size(data->type), data->type);
+                if (bigint_equal(*element.big_int_value(), *wanted_val.big_int_value()))
+                    return JsValue::make_number(static_cast<double>(i));
+            }
+            return JsValue::make_number(-1);
+        }
+        const double wanted = wanted_val.number_val;
         for (std::size_t i = start; i < live_len; ++i) {
             const double element = load_element(elements_of_const(*data) + i * element_size(data->type), data->type);
             if (element == wanted) return JsValue::make_number(static_cast<double>(i));
@@ -2141,11 +2251,22 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
                 start = static_cast<std::size_t>(std::min(from, static_cast<double>(len - 1)));
             }
         }
-        if (wanted_val.type != JsType::Number) return JsValue::make_number(-1);
-        const double wanted = wanted_val.number_val;
+        const bool want_bigint = is_bigint_element(data->type);
+        if (want_bigint ? wanted_val.type != JsType::BigInt : wanted_val.type != JsType::Number)
+            return JsValue::make_number(-1);
         const std::size_t live_len = effective_length(*data);
         if (live_len == 0) return JsValue::make_number(-1);
         start = std::min(start, live_len - 1);
+        if (want_bigint) {
+            for (std::size_t i = start + 1; i-- > 0;) {
+                const JsValue element =
+                    load_element_value(elements_of_const(*data) + i * element_size(data->type), data->type);
+                if (bigint_equal(*element.big_int_value(), *wanted_val.big_int_value()))
+                    return JsValue::make_number(static_cast<double>(i));
+            }
+            return JsValue::make_number(-1);
+        }
+        const double wanted = wanted_val.number_val;
         for (std::size_t i = start + 1; i-- > 0;) {
             const double element = load_element(elements_of_const(*data) + i * element_size(data->type), data->type);
             if (element == wanted) return JsValue::make_number(static_cast<double>(i));
@@ -2171,9 +2292,20 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
             const std::size_t live_len = effective_length(*data);
             return JsValue::make_boolean(live_len < len);
         }
-        if (wanted.type != JsType::Number) return JsValue::make_boolean(false);
-        const double wanted_number = wanted.number_val;
+        const bool want_bigint = is_bigint_element(data->type);
+        if (want_bigint ? wanted.type != JsType::BigInt : wanted.type != JsType::Number)
+            return JsValue::make_boolean(false);
         const std::size_t live_len = std::min(len, effective_length(*data));
+        if (want_bigint) {
+            for (std::size_t i = start; i < live_len; ++i) {
+                const JsValue element =
+                    load_element_value(elements_of_const(*data) + i * element_size(data->type), data->type);
+                if (bigint_equal(*element.big_int_value(), *wanted.big_int_value()))
+                    return JsValue::make_boolean(true);
+            }
+            return JsValue::make_boolean(false);
+        }
+        const double wanted_number = wanted.number_val;
         for (std::size_t i = start; i < live_len; ++i) {
             const double element = load_element(elements_of_const(*data) + i * element_size(data->type), data->type);
             // SameValueZero: NaN is found by includes, where indexOf misses it.
@@ -2229,9 +2361,9 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
         for (std::size_t i = 0; i < len; ++i) {
             if (i) out += separator;
             if (i < effective_length(*data)) {
-                const double element =
-                    load_element(elements_of_const(*data) + i * element_size(data->type), data->type);
-                out += js_number_to_string(element);
+                const JsValue element = load_element_value(
+                    elements_of_const(*data) + i * element_size(data->type), data->type);
+                out += js_to_string(element);
             }
         }
         return JsValue::make_string(out);
@@ -2270,7 +2402,7 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
         if (self && self->prototype) return self->prototype;
         return realm().protos[static_cast<int>(data->type)];
     };
-    auto copy_like = [](const TypedArrayData& data, const std::vector<double>& values,
+    auto copy_like = [](const TypedArrayData& data, const std::vector<JsValue>& values,
                         JsObject* proto) {
         auto out = std::make_shared<TypedArrayData>();
         const std::size_t size = static_cast<std::size_t>(element_size(data.type));
@@ -2278,16 +2410,16 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
         out->type = data.type;
         out->length = values.size();
         for (std::size_t i = 0; i < values.size(); ++i)
-            store_element(elements_of(*out) + i * size, out->type, values[i]);
+            store_element_raw_value(elements_of(*out) + i * size, out->type, values[i]);
         return make_view_object(std::move(out), proto);
     };
     auto collect = [](const TypedArrayData& data) {
         const std::size_t len = effective_length(data);
-        std::vector<double> values;
+        std::vector<JsValue> values;
         values.reserve(len);
         for (std::size_t i = 0; i < len; ++i)
-            values.push_back(
-                load_element(elements_of_const(data) + i * element_size(data.type), data.type));
+            values.push_back(load_element_value(
+                elements_of_const(data) + i * element_size(data.type), data.type));
         return values;
     };
 
@@ -2324,19 +2456,19 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
         auto data = require_view(self, "TypedArray.prototype.filter");
         const std::size_t len = effective_length(*data);
         const JsValue callback = require_callback(args, "TypedArray.prototype.filter");
-        std::vector<double> kept;
+        std::vector<JsValue> kept;
         for (std::size_t i = 0; i < len; ++i) {
             const JsValue current = read_live(*data, i);
             const JsValue decision = js_call(callback, js_arg(args, 1),
                                              {current, JsValue::make_number(static_cast<double>(i)), self});
-            if (decision.is_truthy()) kept.push_back(js_to_number(current));
+            if (decision.is_truthy()) kept.push_back(current);
         }
         // §23.2.3.11: the result is made after the callbacks, with the count of
         // the kept values, and only then are they Set into it.
         CreatedTypedArray created = typed_array_species_create(self, *data, kept.size(),
                                                                "TypedArray.prototype.filter");
         for (std::size_t i = 0; i < kept.size(); ++i)
-            typed_array_set_index(*created.data, i, JsValue::make_number(kept[i]));
+            typed_array_set_index(*created.data, i, kept[i]);
         return created.object;
     });
 
@@ -2493,15 +2625,29 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
     // sort falls back to: `Float64Array.of(9, 10).sort()` is 9, 10 where
     // `[9, 10].sort()` is 10, 9. NaN compares greater than every number, and
     // the sort is stable either way.
-    auto typed_sort = [](std::vector<double>& values, const JsValue& comparator) {
+    auto typed_sort = [](std::vector<JsValue>& values, ElementType type, const JsValue& comparator) {
         if (comparator.is_function()) {
-            std::stable_sort(values.begin(), values.end(), [&comparator](double left, double right) {
-                return js_to_number(js_call(comparator, JsValue::make_undefined(),
-                                            {JsValue::make_number(left), JsValue::make_number(right)})) < 0;
-            });
+            std::stable_sort(values.begin(), values.end(),
+                             [&comparator](const JsValue& left, const JsValue& right) {
+                                 return js_to_number(js_call(comparator, JsValue::make_undefined(),
+                                                             {left, right})) < 0;
+                             });
             return;
         }
-        std::stable_sort(values.begin(), values.end(), [](double left, double right) {
+        if (is_bigint_element(type)) {
+            const bool is_signed = type == ElementType::BigInt64;
+            std::stable_sort(values.begin(), values.end(),
+                             [is_signed](const JsValue& left, const JsValue& right) {
+                                 const uint64_t lraw = bigint_to_uint64(left);
+                                 const uint64_t rraw = bigint_to_uint64(right);
+                                 if (is_signed) return static_cast<int64_t>(lraw) < static_cast<int64_t>(rraw);
+                                 return lraw < rraw;
+                             });
+            return;
+        }
+        std::stable_sort(values.begin(), values.end(), [](const JsValue& lv, const JsValue& rv) {
+            const double left = lv.number_val;
+            const double right = rv.number_val;
             const bool left_nan = std::isnan(left);
             const bool right_nan = std::isnan(right);
             if (left_nan || right_nan) return !left_nan && right_nan;
@@ -2514,8 +2660,8 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
         const JsValue comparator = js_arg(args, 0);
         if (!comparator.is_undefined() && !comparator.is_function())
             js_throw_type_error(std::string(what) + ": the comparator is not callable");
-        std::vector<double> values = collect(*data);
-        typed_sort(values, comparator);
+        std::vector<JsValue> values = collect(*data);
+        typed_sort(values, data->type, comparator);
         return copy_like(*data, values, receiver_proto(data));
     };
 
@@ -2527,12 +2673,12 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
         const JsValue comparator = js_arg(args, 0);
         if (!comparator.is_undefined() && !comparator.is_function())
             js_throw_type_error("TypedArray.prototype.sort: the comparator is not callable");
-        std::vector<double> values = collect(*data);
-        typed_sort(values, comparator);
+        std::vector<JsValue> values = collect(*data);
+        typed_sort(values, data->type, comparator);
         const std::size_t size = static_cast<std::size_t>(element_size(data->type));
         const std::size_t write_len = std::min(values.size(), effective_length(*data));
         for (std::size_t i = 0; i < write_len; ++i)
-            store_element(elements_of(*data) + i * size, data->type, values[i]);
+            store_element_raw_value(elements_of(*data) + i * size, data->type, values[i]);
         return self;
     });
 
@@ -2542,7 +2688,7 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
 
     js_define_method(proto, "toReversed", 0, [collect, copy_like, receiver_proto](Args) {
         auto data = require_view(JsValue::current_this(), "TypedArray.prototype.toReversed");
-        std::vector<double> values = collect(*data);
+        std::vector<JsValue> values = collect(*data);
         std::reverse(values.begin(), values.end());
         return copy_like(*data, values, receiver_proto(data));
     });
@@ -2551,18 +2697,24 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
         auto data = require_view(JsValue::current_this(), "TypedArray.prototype.with");
         const std::size_t len = effective_length(*data);
         const double relative = to_integer_or_infinity(js_to_number(js_arg(args, 0)));
-        const double value = js_to_number(js_arg(args, 1));
+        const CoercedElement coerced = coerce_element(data->type, js_arg(args, 1));
         const double index = relative < 0 ? relative + static_cast<double>(len) : relative;
         // §23.2.3.36 step 9: validate IsValidIntegerIndex against the live length after coercions.
         if (is_out_of_bounds(*data) || index < 0 || index >= static_cast<double>(effective_length(*data)))
             js_throw_range_error("TypedArray.prototype.with: the index is out of range");
-        std::vector<double> values(len, std::numeric_limits<double>::quiet_NaN());
+        std::vector<JsValue> values;
+        values.reserve(len);
         const std::size_t live_len = effective_length(*data);
         for (std::size_t i = 0; i < len; ++i) {
             if (i == static_cast<std::size_t>(index)) {
-                values[i] = value;
+                values.push_back(coerced.js_value);
             } else if (i < live_len) {
-                values[i] = load_element(elements_of_const(*data) + i * element_size(data->type), data->type);
+                values.push_back(load_element_value(
+                    elements_of_const(*data) + i * element_size(data->type), data->type));
+            } else if (is_bigint_element(data->type)) {
+                values.push_back(to_bigint_element(JsValue::make_undefined()));
+            } else {
+                values.push_back(JsValue::make_number(std::numeric_limits<double>::quiet_NaN()));
             }
         }
         return copy_like(*data, values, receiver_proto(data));
@@ -2587,7 +2739,7 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
     });
 
 
-    // as_prototype(), not function_cell(): the cell is what the nine constructors
+    // as_prototype(), not function_cell(): the cell is what the eleven constructors
     // link to, and only as_prototype() also records the function in it. Without
     // that record `Object.getPrototypeOf(Int8Array)` is a plain object, so
     // `typeof` says "object" and `new` and IsConstructor refuse it.
@@ -3146,6 +3298,8 @@ const char* js_typed_array_name(const JsValue& value) {
 JsValue typed_array_view_over(int element_type, const JsValue& buffer,
                               std::size_t byte_offset, std::size_t byte_length,
                               bool length_tracking) {
+    if (element_type < 0 || element_type >= kElementTypeCount)
+        js_throw_type_error("TypedArray: invalid element type");
     auto target = buffer_of(buffer);
     if (!target) js_throw_type_error("TypedArray: the buffer is not an ArrayBuffer");
     auto data = std::make_shared<TypedArrayData>();
@@ -3228,6 +3382,8 @@ void install_typed_array_builtins(JsEnvironment& global) {
     install_one(global, ElementType::Uint32);
     install_one(global, ElementType::Float32);
     install_one(global, ElementType::Float64);
+    install_one(global, ElementType::BigInt64);
+    install_one(global, ElementType::BigUint64);
 }
 
 } // namespace litebird

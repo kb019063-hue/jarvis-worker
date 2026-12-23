@@ -573,6 +573,8 @@ struct JsIntrinsics {
     JsObject* set_proto{nullptr};
     JsObject* weakmap_proto{nullptr};
     JsObject* weakset_proto{nullptr};
+    JsObject* weakref_proto{nullptr};
+    JsObject* finalization_registry_proto{nullptr};
     JsObject* promise_proto{nullptr};
     /// `TextDecoder.prototype` and `TextEncoder.prototype` (TextCodec.cpp).
     JsObject* text_decoder_proto{nullptr};

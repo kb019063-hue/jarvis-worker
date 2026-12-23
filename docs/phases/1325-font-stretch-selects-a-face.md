@@ -171,6 +171,15 @@ it already has; `getComputedStyle` now answers `75%`/`300%`/`75%` for
 `-10%`/`300%`/`sideways` inside a `condensed` parent, which is what Chromium
 158 answers.
 
+## Correction after this phase
+
+The first task note after Phase 1325 misidentified six `Selection.modify`
+line-caret measurements as Range rectangle metrics. They are in
+`sel_modify::Ctx::caret_x` and `line_points`; Phase 1346 passes each fragment's
+font-width class through them. The Range getters are stubs and do not measure
+text, so their implementation is a separate open task:
+[`Range rectangles`](../tasks/1346-range-rectangles-return-empty-geometry.md).
+
 ## What is still open
 
 - **No variable-font instancing.** A face whose rule says
@@ -178,12 +187,10 @@ it already has; `getComputedStyle` now answers `75%`/`300%`/`75%` for
   is the file's default instance: there is no `avar`/`HVAR`, no user-space
   coordinate and no interpolation, which is the roadmap's CFF2-instancing row
   and not this one.
-- **A `Range`'s rectangle is still measured at the normal width**: the text
-  metrics `DomTraversalBindings` computes for `Range.getClientRects` and
-  `getBoundingClientRect` call `measure_text` without the class, so a range
-  over condensed text is quoted wider than the line it sits on. That is a
-  `Selection`-side consumer and is now
-  [`docs/tasks/1325-a-range-rect-is-measured-at-the-normal-width.md`](../tasks/1325-a-range-rect-is-measured-at-the-normal-width.md).
+- **Range rectangles remain unimplemented**: `Range.getClientRects()` is a
+  stub returning `[]`, and `getBoundingClientRect()` returns an empty rect.
+  Neither method measures text. See the open
+  [`Range rectangle task`](../tasks/1346-range-rectangles-return-empty-geometry.md).
 - `font-stretch` percentages between rungs still collapse to a rung for
   matching (`63%` and `62.5%` select the same face), which is only visible with
   a font that has a continuous axis — the same instancing gap.

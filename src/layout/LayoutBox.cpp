@@ -664,7 +664,8 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
                 style.font_size, style.font_weight, style.font_family,
                 style.font_style != FontStyle::Normal, style.kerning_enabled(),
                 style.font_width_class(), true, piece.is_rtl_visual, style.ligature_flags(),
-                piece.script_context, style.letter_spacing_px, style.word_spacing_px);
+                piece.script_context, style.letter_spacing_px, style.word_spacing_px,
+                style.caps_flags());
         }
         if (keep_fragment_width) {
             sources.push_back(FragmentSource{source.text, static_cast<uint32_t>(run.fragment),
@@ -712,11 +713,12 @@ static float measure_text_word_for_bidi(const std::string& word,
     const ComputedStyle& es = *style;
     const bool italic = es.font_style != FontStyle::Normal;
     const uint8_t ligs = es.ligature_flags();
+    const uint8_t caps = es.caps_flags();
     const float whole_w = font_renderer.measure_text(word, es.font_size, es.font_weight,
                                                      es.font_family, italic, kerning,
                                                      es.font_width_class(), true, false, ligs,
-                                                     script_context,
-                                                     es.letter_spacing_px, es.word_spacing_px);
+                                                     script_context, es.letter_spacing_px,
+                                                     es.word_spacing_px, caps);
     bool has_non_ascii = false;
     for (unsigned char c : word) {
         if (c >= 0x80) {
@@ -3901,12 +3903,16 @@ void LayoutBox::layout_text(float containing_width) {
     // both about. Measured and painted with the same flag, from the same style.
     const bool kerning = s.kerning_enabled();
     const uint8_t ligs = s.ligature_flags();
+    // `font-variant-caps` is the same contract: the face's own small capitals
+    // are asked for here, and the pen that draws the line asks with the same
+    // bits, so a measured width and a painted line are one decision.
+    const uint8_t caps = s.caps_flags();
     // A space takes both separations: the letter spacing every character
     // gets and the word spacing a space gets on top of it.
     const float space_advance = font_renderer.measure_text(
         " ", s.font_size, s.font_weight, s.font_family, italic, kerning,
-        s.font_width_class(), true, false, ligs,
-        0u, s.letter_spacing_px, s.word_spacing_px);
+        s.font_width_class(), true, false, ligs, 0u,
+        s.letter_spacing_px, s.word_spacing_px, caps);
     float line_h = s.effective_line_height();
 
     if (containing_width <= 0.0f) containing_width = 800.0f;
@@ -3921,8 +3927,8 @@ void LayoutBox::layout_text(float containing_width) {
     while (ss >> word) {
         const float word_w = font_renderer.measure_text(
             word, s.font_size, s.font_weight, s.font_family, italic, kerning,
-            s.font_width_class(), true, false, ligs,
-            0u, s.letter_spacing_px, s.word_spacing_px);
+            s.font_width_class(), true, false, ligs, 0u,
+            s.letter_spacing_px, s.word_spacing_px, caps);
         const float space_w = current_line.empty() ? 0.0f : space_advance;
 
         if (!current_line.empty() && (current_w + space_w + word_w) > containing_width) {
@@ -3949,8 +3955,8 @@ void LayoutBox::layout_text(float containing_width) {
         lines.push_back(text);
         max_w = font_renderer.measure_text(
             text, s.font_size, s.font_weight, s.font_family, italic, kerning,
-            s.font_width_class(), true, false, ligs,
-            0u, s.letter_spacing_px, s.word_spacing_px);
+            s.font_width_class(), true, false, ligs, 0u,
+            s.letter_spacing_px, s.word_spacing_px, caps);
     }
 
     dimensions.content.width = max_w;
@@ -4093,7 +4099,7 @@ static void collect_items(
             " ", es.font_size, es.font_weight, es.font_family,
             es.font_style != FontStyle::Normal, kerning, es.font_width_class(),
             true, false, es.ligature_flags(),
-            0u, es.letter_spacing_px, es.word_spacing_px);
+            0u, es.letter_spacing_px, es.word_spacing_px, es.caps_flags());
         const float line_h = es.effective_line_height();
         const WhiteSpace ws = es.white_space;
         const bool preserve_newlines = (ws == WhiteSpace::Pre || ws == WhiteSpace::PreWrap ||
@@ -6139,7 +6145,7 @@ void LayoutBox::resolve_list_markers(const std::shared_ptr<LayoutBox>& root) {
                 shown, ms.font_size, ms.font_weight, ms.font_family,
                 ms.font_style != FontStyle::Normal, ms.kerning_enabled(),
                 ms.font_width_class(), true, false, ms.ligature_flags(), 0u,
-                ms.letter_spacing_px, ms.word_spacing_px);
+                ms.letter_spacing_px, ms.word_spacing_px, ms.caps_flags());
             // The first line box of the principal box: its own, or the first
             // in-flow line of its first block descendants (an `li` whose
             // content is a `<p>` puts the marker on that paragraph's first

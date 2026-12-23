@@ -1695,6 +1695,8 @@ JsValue structured_clone(const JsValue& value, CloneState& state) {
         switch (cell->klass) {
             case ObjectClass::WeakMap: throw_data_clone("#<WeakMap>");
             case ObjectClass::WeakSet: throw_data_clone("#<WeakSet>");
+            case ObjectClass::WeakRef: throw_data_clone("#<WeakRef>");
+            case ObjectClass::FinalizationRegistry: throw_data_clone("#<FinalizationRegistry>");
             case ObjectClass::Promise: throw_data_clone("#<Promise>");
             default: break;
         }

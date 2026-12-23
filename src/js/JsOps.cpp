@@ -1309,6 +1309,8 @@ const char* unsupported_clone_kind(const JsValue& value) {
         case ObjectClass::Set: return "Set";
         case ObjectClass::WeakMap: return "WeakMap";
         case ObjectClass::WeakSet: return "WeakSet";
+        case ObjectClass::WeakRef: return "WeakRef";
+        case ObjectClass::FinalizationRegistry: return "FinalizationRegistry";
         case ObjectClass::Error: return "Error";
         case ObjectClass::DOMException: return "DOMException";
         case ObjectClass::Promise: return "Promise";
@@ -1379,6 +1381,8 @@ private:
         } else if (value.type == JsType::Object && value.object_val &&
                    (value.object_val->klass == ObjectClass::WeakMap ||
                     value.object_val->klass == ObjectClass::WeakSet ||
+                    value.object_val->klass == ObjectClass::WeakRef ||
+                    value.object_val->klass == ObjectClass::FinalizationRegistry ||
                     value.object_val->klass == ObjectClass::Promise)) {
             // Node prints the engine's inspection form for these -- `#<WeakMap>`,
             // `#<Promise>` -- where the plain words would say "A WeakMap".
@@ -2618,6 +2622,8 @@ JsIntrinsics::JsIntrinsics() {
     set_proto = make(object_proto);
     weakmap_proto = make(object_proto);
     weakset_proto = make(object_proto);
+    weakref_proto = make(object_proto);
+    finalization_registry_proto = make(object_proto);
     promise_proto = make(object_proto);
     error_protos[static_cast<int>(JsErrorKind::Error)] = make(object_proto);
     for (int i = 1; i < 7; ++i) error_protos[i] = make(error_protos[0]);
@@ -2630,7 +2636,8 @@ JsIntrinsics::JsIntrinsics() {
                            map_iterator_proto, set_iterator_proto, string_iterator_proto,
                            regexp_string_iterator_proto, url_search_params_iterator_proto,
                            form_data_iterator_proto, regexp_proto, date_proto,
-                           map_proto, set_proto, weakmap_proto, weakset_proto, promise_proto}) {
+                           map_proto, set_proto, weakmap_proto, weakset_proto, weakref_proto,
+                           finalization_registry_proto, promise_proto}) {
         m_roots.push_back(JsValue::make_object(cell));
     }
     for (JsObject* cell : error_protos) m_roots.push_back(JsValue::make_object(cell));

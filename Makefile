@@ -98,6 +98,7 @@ SRCS = src/common/Color.cpp \
        src/js/BuiltinsIntl.cpp \
        src/js/RegExpUnicodeTables.cpp \
        src/js/BuiltinsDate.cpp \
+       src/js/BuiltinsWeakRef.cpp \
        src/js/Json.cpp \
        src/js/Promise.cpp \
        src/js/Storage.cpp \
@@ -158,7 +159,7 @@ XML_FLOOR ?= 1718
 # Subtests of the web-platform-tests in tests/wpt that must pass. Each of the
 # others is listed with its reason in tests/wpt/expected-failures.txt; the
 # runner also fails on one that fails and is not listed.
-WPT_FLOOR ?= 10128
+WPT_FLOOR ?= 10135
 # Generated documents for `make diff-xml`, and trees for its round trip; the
 # sanitizer build runs fewer of each.
 XML_DIFF_COUNT ?= 4000
@@ -592,6 +593,18 @@ shaping-oracle: $(BUILD_DIR)/shaping-probe
 
 shaping-oracle-self-test:
 	python3 tools/shaping/compare.py --self-test
+
+## CSS `font-variant-caps` against HarfBuzz, on one fixture whose substituted
+## glyphs have advances of their own: each value's features are asked of the
+## same bytes by both implementations and the glyph arrays must agree exactly.
+## Needs tools/shaping/requirements.txt in a venv, like `shaping-oracle`.
+.PHONY: verify-caps-features verify-caps-features-self-test
+verify-caps-features: $(BUILD_DIR)/shaping-probe
+	$(SHAPING_PYTHON) tools/shaping/verify_caps_features.py --probe $(BUILD_DIR)/shaping-probe \
+		--output $(BUILD_DIR)/caps-report.json
+
+verify-caps-features-self-test:
+	python3 tools/shaping/verify_caps_features.py --self-test
 
 ## GC oracle: the collector's answer through the CLI, the way a page meets it.
 ## Cycles must be reclaimed, repeating churn must not grow the live set, what

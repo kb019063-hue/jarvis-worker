@@ -280,14 +280,11 @@ b7b2dd58459d0ea659d90d98015ef78ee25d1a2c  encoding/streams/decode-bad-chunks.any
 3add74336df33008685d4eabe32f965db3b722d2  encoding/streams/decode-incomplete-input.any.js
 2950a9e58edcbd41a150b74d864c1400a07d69e4  encoding/streams/decode-non-utf8.any.js
 d589694fce9f167a20194e106b90aeb23698cdb4  encoding/streams/decode-split-character.any.js
-f6fceb299bdd368ea04c673c3a1c995ebec175fc  encoding/streams/decode-utf8.any.js
-4fff9d9fba4c81f953826ffea010a75be626b95d  encoding/streams/decode-utf8.any.js.headers
 4a926a67d287c924e7853f5d31fb798d7f704f03  encoding/streams/encode-bad-chunks.any.js
 a5ba8f91eaf7f54454cbc0f56647db12ac7f6f3b  encoding/streams/encode-utf8.any.js
 234649209cfa40adb97f8750340a80b8c3f6caa7  encoding/streams/readable-writable-properties.any.js
 5c12ba8c8bba60ef52a689abae17d1f1e0bfc458  encoding/streams/resources/readable-stream-from-array.js
 fda03e2264492296d9b26986d15211384a6a8b16  encoding/streams/resources/readable-stream-to-array.js
-91140d1afd183b2b6ba2e5fa24bb85c1a7ae40ab  fetch/api/response/response-cancel-stream.any.js
 33cad40e757bdeec058620f05272faa1fe39706d  fetch/api/response/response-error-from-stream.any.js
 ea5192bfb10dcf316ef953c809b89a7682de92a3  fetch/api/response/response-from-stream.any.js
 8e83cd190873a904a366b8eb6cdcc44229f742c0  fetch/api/response/response-stream-bad-chunk.any.js
@@ -319,7 +316,6 @@ fa959ebba283388cdd13a626a41de7f4323bfcfc  streams/queuing-strategies.any.js
 285b427e2778623979a28de8b6c91dfc774cc4e6  streams/readable-byte-streams/crashtests/tee-locked-stream.any.js
 d2b37f00a9d697243433ddc7f2eb44a3d2e3d7f3  streams/readable-byte-streams/enqueue-with-detached-buffer.any.js
 6787ce1b474ba0e9a8f7bad383dd4efb68ee683f  streams/readable-byte-streams/general.any.js
-a70bb6cb23c71edb344c4110398382976e83203d  streams/readable-byte-streams/non-transferable-buffers.any.js
 39aa40e591ec35bc0a718c404c3d5487c84fd1a9  streams/readable-byte-streams/patched-global.any.js
 a5d6ad944be593e141cd63792cb9fa76a8a2b32f  streams/readable-byte-streams/read-min.any.js
 b93cec97391e13eb60d8d5dc9d580da4bcc303fd  streams/readable-byte-streams/respond-after-enqueue.any.js
@@ -373,3 +369,4 @@ c95bd7d0c080baf3e1a9d974b577d933737936e7  streams/writable-streams/properties.an
 eb05cc068043ea28fa3004d8cb6e241fe31cfe5f  streams/writable-streams/reentrant-strategy.any.js
 82d869430dd70088a54db856240f4fbe1d2a94d7  streams/writable-streams/start.any.js
 f0246f6cad39fd380c1625998ba1e203cb0a612a  streams/writable-streams/write.any.js
+76519fa8cc27abe9841b35f0f428207120f098e1  fetch/api/resources/data.json

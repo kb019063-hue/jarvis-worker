@@ -275,6 +275,7 @@ template <typename T> void trace_shared(Heap& heap, const std::shared_ptr<T>& sh
 enum class RState { Readable, Closed, Errored };
 
 struct ReadableState final : JsExotic {
+    Realm* realm = &current_realm();  // the one it was made in, whose objects its methods answer
     RState state{RState::Readable};
     bool disturbed{false};
     V controller;
@@ -1347,6 +1348,7 @@ using Sink = std::shared_ptr<SinkAlgorithms>;
 enum class WState { Writable, Erroring, Errored, Closed };
 
 struct WritableState final : JsExotic {
+    Realm* realm = &current_realm();
     WState state{WState::Writable};
     V stored_error, writer, controller;
     std::deque<V> write_requests;
@@ -2254,7 +2256,12 @@ V iterator_next_step(const V& iterator, const V&) {
     if (it.finished) return resolved(iter_result(V(), true));
     const V promise = new_promise();
     default_reader_read(it.reader, std::make_shared<IteratorRequest>(iterator, promise));
-    return promise;
+    // Web IDL answers what a reaction to this promise gives, a step later:
+    // the stream has pulled again by the time the caller goes on.
+    return transform(promise, {}, [](Kept&, bool failed, const V& result) {
+        if (failed) js_throw(result);
+        return result;
+    });
 }
 
 V iterator_return_step(const V& iterator, const V& value) {
@@ -2324,6 +2331,7 @@ void setup_readable(Iface& I) {
     static const char* iface = "ReadableStream";
     I.static_method("from", 1, [](Realm&, Args args) {
         require_args(args, 1, "ReadableStream.from");
+        if (!args[0].is_object_like()) js_throw_type_error("ReadableStream.from: the argument is not an object.");
         return readable_from(args[0]);
     });
     I.getter("locked", [](Realm&) { return boolean(is_locked(this_object<ReadableState>(iface))); });
@@ -2334,6 +2342,7 @@ void setup_readable(Iface& I) {
     });
     I.method("getReader", 0, [](Realm&, Args args) {
         const V self = this_object<ReadableState>(iface);
+        RealmScope scope(*st<ReadableState>(self).realm);
         require_dictionary(js_arg(args, 0), "The reader options");
         const V mode = member(js_arg(args, 0), "mode");
         if (mode.is_undefined()) return acquire_default_reader(self);
@@ -2367,7 +2376,9 @@ void setup_readable(Iface& I) {
         return rs_pipe_to(self, dest, options);
     });
     I.method("tee", 0, [](Realm&, Args) {
-        const auto branches = rs_tee(this_object<ReadableState>(iface));
+        const V self = this_object<ReadableState>(iface);
+        RealmScope scope(*st<ReadableState>(self).realm);
+        const auto branches = rs_tee(self);
         return V::make_array({branches.first, branches.second});
     });
     // One function under both names, the second of them not enumerable.
@@ -2543,7 +2554,11 @@ void setup_writable(Iface& I) {
         if (s.close_queued()) js_throw_type_error("Cannot close an already-closing stream");
         return ws_close(self);
     });
-    I.method("getWriter", 0, [](Realm&, Args) { return acquire_writer(this_object<WritableState>(iface)); });
+    I.method("getWriter", 0, [](Realm&, Args) {
+        const V self = this_object<WritableState>(iface);
+        RealmScope scope(*st<WritableState>(self).realm);
+        return acquire_writer(self);
+    });
 }
 
 V construct_writer(Realm& realm, const InterfaceDef& def, Args args, const V* derived) {

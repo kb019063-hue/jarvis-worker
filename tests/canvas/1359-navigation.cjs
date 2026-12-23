@@ -16,7 +16,7 @@ const chromium = require('@sparticuz/chromium').default;
     await page.evaluate(() => new Promise(resolve => {const f=window.test1359.f;f.onload=resolve;f.src='about:blank';}));
     console.log(kind+' navigation => '+await page.evaluate(kind => {
       const {x,y,savedGet,savedSet,E}=window.test1359;
-      const local=(kind==='html'?CanvasRenderingContext2D:OffscreenCanvasRenderingContext2D).prototype.lineDashOffset;
+      const local=Object.getOwnPropertyDescriptor((kind==='html'?CanvasRenderingContext2D:OffscreenCanvasRenderingContext2D).prototype,'lineDashOffset');
       savedSet.call(x,3);local.set.call(y,5);
       let error='none';
       try{savedSet.call(x,Symbol());}catch(e){error=e.name+','+(e instanceof E);}

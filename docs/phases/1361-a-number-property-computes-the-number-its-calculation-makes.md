@@ -29,16 +29,19 @@ readings — the declared text and the computed value of `opacity`, `line-height
 plain number. Read whole in Chromium 158.0.0 through `tools/watch/chrome.sh`
 before any code was written, and again with the change.
 
-| | readings | differ on `main` | differ with this |
+| page | readings | differ on `main` | differ with this |
 | --- | ---: | ---: | ---: |
-| `/tmp/p128` | 87 | 62 | 13 |
+| `/tmp/p128` | 87 | 62 | 11 |
+| `/tmp/p128b` | 35 | 20 | 8 |
+| `/tmp/p128d` | 34 | 20 | 8 |
+| | **156** | **102** | **27** |
 
-`main` is `1c0aa93`, built with this phase's change and without it. **49 of the
-62 were mended and none of the 87 was made worse**: the thirteen that remain
-are a length divided by a length, the integer calculation above a million,
-`order`'s own serialisation, the browser's two storage limits, a plain
-`font-weight` outside its range, and a length of a million or more written
-without an exponent. Each is named in the finding.
+`main` is `1c0aa93`, built with this phase's change and without it. **75 of the
+102 were mended and none of the 156 was made worse**: the twenty-seven that
+remain are a length divided by a length, the integer calculation above a
+million, `order`'s own serialisation, the browser's two storage limits, the
+quarter step taken on the declaration's six digits, and a length of a million
+or more written without an exponent. Each is named in the finding.
 
 ## What changed
 
@@ -78,7 +81,8 @@ above a million.
 - `make suite SUITE=tests/suites/1361-a-number-property-computes-the-number-its-calculation-makes.cpp`
   — passes; the same suite on `main` (`1c0aa93`, the file as it stands there,
   built again) fails in its first block, the `opacity` readings.
-- `make -j2 test` — see the pull request.
+- `make -j2 test` — **1196/1196** suites pass, the new one included, and the
+  cross-origin suite 114/114.
 - `make diff-computed` — 200 cases, 2646 graded answers, **0 disagreements**,
   ledger empty.
 - `make diff-style-api` — 200 cases, 4340 graded answers, **0 disagreements**,

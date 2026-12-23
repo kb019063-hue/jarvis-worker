@@ -70,11 +70,16 @@ suite `tests/suites/1361-a-number-property-computes-the-number-its-calculation-m
 written as the hundredth it is; `line-height` computes to the length a number
 line-height makes of the element's own font size, at the subject's font size
 because the number is inherited; `font-weight` computes to its number, clamped
-to 1..1000 and taken down to a quarter step. 87 readings of `/tmp/p128` read
-whole in Chromium 158.0.0: 62 differed on `main`, 13 differ with the phase, and
-none of the 13 is a reading `main` had right. The eight of Phase 1284's
-readings are five `opacity` and three `line-height`, and `zoom` and the two flex
-factors were already right.
+to 1..1000 and taken down to a quarter step, and a plain number outside that
+range is refused at parse time as the browser refuses it. 156 readings of
+`/tmp/p128`, `/tmp/p128b` and `/tmp/p128d` read whole in Chromium 158.0.0: 102
+differed on `main`, 27 differ with the phase, and none of the 27 is a reading
+`main` had right — the twenty-seven are the length-over-length division, the
+integer calculation above a million, `order`'s own serialisation, the browser's
+two storage limits, the quarter step taken on the declaration's six digits, and
+a length of a million or more written without an exponent. The eight of Phase
+1284's readings are five `opacity` and three `line-height`, and `zoom` and the
+two flex factors were already right.
 
 ### An integer calculation above a million cannot hold both texts
 

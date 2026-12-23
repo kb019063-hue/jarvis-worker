@@ -3624,6 +3624,11 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                 // only one a number property takes.
                 if (unit == "%" && property == "opacity") number /= 100.0;
                 else if (!unit.empty()) return false;
+                // A number the property's grammar refuses is no declaration:
+                // `font-weight: 0.4` and `1000.5` read back empty in Chromium
+                // 158 and compute the initial 400 (CSS Fonts 4 §5.2.1), where
+                // a *calculation* is resolved first and then clamped.
+                if (property == "font-weight" && (number < 1.0 || number > 1000.0)) return false;
                 out = format_number(number);
                 return true;
             }
@@ -11748,7 +11753,15 @@ double font_weight_of(Realm& realm, const Element& element, const Block* own = n
         if (lower == "lighter") { steps.push_back(-1); return false; }
         if (lower == "normal" || lower == "initial") return true;
         if (lower == "bold") { weight = 700; return true; }
-        if (is_plain_number(lower)) { weight = std::strtod(lower.c_str(), nullptr); return true; }
+        if (is_plain_number(lower)) {
+            // The computed value is a quarter step: Chromium 158 reads
+            // `1.4` as `1.25`, `1.9999999` as `1.75` and `999.9995` as
+            // `999.75`, and the fold is on the number the grammar took, not on
+            // the six digits the declaration writes (CSS Fonts 4 §5.2.1).
+            const double number = std::strtod(lower.c_str(), nullptr);
+            weight = std::floor(std::min(1000.0, std::max(1.0, number)) * 4.0) / 4.0;
+            return true;
+        }
         return false;
     };
     bool done = false;
@@ -13507,8 +13520,14 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
             }
         }
         if (is_plain_number(ascii_lower(text))) {
-            const double clamped = std::min(1000.0, std::max(1.0, std::strtod(text.c_str(), nullptr)));
-            return litebird::calc_num_text(std::floor(clamped * 4.0) / 4.0);
+            // The quarter step is taken on the number the grammar took, not on
+            // the six digits the declaration writes: Chromium 158 reads
+            // `1.4999999` as `1.25` where the declaration reads `1.5`, and
+            // `999.9995` as `999.75` (CSS Fonts 4 §5.2.1). A number outside
+            // the 1..1000 the property allows is refused at parse time
+            // (`normalize_value` above), so it never reaches here.
+            const double number = std::strtod(text.c_str(), nullptr);
+            return litebird::calc_num_text(std::floor(number * 4.0) / 4.0);
         }
         return format_number(font_weight_of(realm, from, &block));
     }

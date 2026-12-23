@@ -92,15 +92,27 @@ this rule's:
 - **`column-count` and `orphans` above their storage** compute `65535` and
   `32767` in the browser (a `uint16` and an `int16`), not the standard's
   values. Not copied.
-- **A plain `font-weight` outside 1..1000** is a declaration here and no
-  declaration in the browser: `font-weight: 0.4` reads `0.4` and computes `1`
-  here, `style=""` and `400` there. The computed value is clamped, which is
-  right for a calculation and wrong for a token the grammar refuses.
+- **A plain `font-weight` outside 1..1000** is now refused at parse time, as
+  the browser refuses it (`font-weight: 0.4` reads `""` and computes `400`), but
+  the **quarter step is taken on the six digits the declaration writes**, where
+  the browser takes it on the number the grammar parsed: `font-weight:
+  1.4999999` reads `1.5` in both and computes `1.25` there, `1.5` here;
+  `1.9999999` computes `1.75` there, `2` here; `999.9995` computes `999.75`
+  there, `1000` here. Thirteen readings of the `fw` probes, every one within
+  1e-6 of a quarter step. The declaration's text has already lost the digits,
+  so the fold wants the number as it was written — the same cause as the
+  browser's 1/64 px quantisation of a used length, and Phase 1284's
+  `margin-top: 999999.5px`.
 - **A length of a million or more** is written `1000000px` here and `1e+06px`
   in the browser (`px_text`'s own rule), so `line-height: calc(1e6)` at 10px
   computes `10000000px` here and `1e+07px` there.
 
 Measured on `main` `1c0aa93` and with this change, against Chromium 158.0.0 in
 the sandbox (`tools/watch/chrome.sh`); the page is `/tmp/p128.html` and the
-script `/tmp/p128.js`. **62 of the 87 readings differed on `main`; 13 differ
-with it, and none is a reading `main` had right.**
+script `/tmp/p128.js`. **62 of the 87 readings differed on `main`; 11 differ
+with it, and none is a reading `main` had right.** A second page,
+`/tmp/p128b.html` with `/tmp/p128b.js`, holds 35 more readings (length slots
+at a million, `stroke-width`, `tab-size`, `border-spacing`, the other number
+properties): 20 differed on `main`, 8 differ with this, and none is new. A
+third, `/tmp/p128d.html` with `/tmp/p128d.js`, holds 34 more: the same eight
+causes.

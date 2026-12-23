@@ -1306,7 +1306,8 @@ bool quirks_chain_to_body_is_open(const LayoutBox* child) {
         if (ps.column_count >= 1 || ps.column_width > 0.0f) return false;
         if (ps.overflow != Overflow::Visible || ps.is_inline_block() || ps.is_flex() ||
             ps.is_grid() || ps.is_table() || ps.is_table_cell() || ps.is_out_of_flow() ||
-            ps.is_floated() || ps.contains_layout() || ps.contains_paint())
+            ps.is_floated() || ps.display == Display::FlowRoot ||
+            ps.contains_layout() || ps.contains_paint())
             return false;
         box = box->parent.lock();
     }
@@ -1437,8 +1438,8 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
         item_lays_out_at_its_area(*this);
     // A box blocks margin collapse across its own boundary when it establishes
     // an independent formatting context (float, out-of-flow, inline-block,
-    // non-visible overflow, layout/paint containment, flex/grid/table, or
-    // flex/grid item). Note that `<body>` is Litebird's layout root (`!parent`)
+    // flow-root, non-visible overflow, layout/paint containment, flex/grid/table,
+    // or flex/grid item). Note that `<body>` is Litebird's layout root (`!parent`)
     // rather than `<html>`, so `!parent` alone must NOT block body/first-child
     // margin collapse.
     const bool is_html_root = node && node->is_element() && node->as_element()->tag_name() == "html";
@@ -1475,7 +1476,8 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
         (box_type != BoxType::BlockNode && box_type != BoxType::AnonymousBlock) ||
         parent_is_flex_or_grid ||
         s.is_out_of_flow() || s.is_floated() || s.is_inline_block() ||
-        s.overflow != Overflow::Visible || s.contains_layout() || s.contains_paint() ||
+        s.display == Display::FlowRoot || s.overflow != Overflow::Visible ||
+        s.contains_layout() || s.contains_paint() ||
         s.is_flex() || s.is_grid() || s.is_table() || s.is_table_cell();
 
     // CSS Writing Modes 3 §7.1: in a vertical writing mode `margin-top` and

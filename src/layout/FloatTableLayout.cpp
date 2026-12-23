@@ -658,8 +658,8 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
 
 bool LayoutBox::establishes_bfc() const {
     // CSS 2.1 9.4.1: floats, out-of-flow positioned boxes, non-visible
-    // overflow, flex/grid containers, table cells and the root establish a
-    // new block formatting context.
+    // overflow, flow-root, flex/grid containers, table cells and the root
+    // establish a new block formatting context.
     if (!parent.lock()) return true;  // the root
     const ComputedStyle& s = *style;
     if (s.is_floated()) return true;
@@ -669,6 +669,9 @@ bool LayoutBox::establishes_bfc() const {
     // positioned had one before, through its float; the check was missing.
     if (s.is_out_of_flow()) return true;
     if (s.overflow != Overflow::Visible) return true;
+    // `flow-root` establishes an independent formatting context too; auto
+    // height contains the floats inside that context.
+    if (s.display == Display::FlowRoot) return true;
     if (s.is_flex() || s.is_grid()) return true;
     if (s.is_table() || s.is_table_cell() || s.is_inline_block()) return true;
     // An in-flow child of a flex container lays its contents out in an

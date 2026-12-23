@@ -51,6 +51,7 @@ TEST(svg_font_size_follows_the_document_cascade) {
     const auto baseline = render("", text);
     const auto forty = size(40);
     assert(std::get<0>(ink(forty)) > std::get<0>(ink(baseline)));
+    assert(std::get<0>(ink(size(200))) > std::get<0>(ink(forty)));
     assert(same(render("<style>text{font-size:40px}</style>", text), forty));
     assert(same(render("", "<style>text{font-size:40px}</style>" + text), forty));
 
@@ -113,6 +114,7 @@ TEST(svg_font_size_follows_the_document_cascade) {
     assert(same(render("<style>g{font-size:30px}text{--s:bogus;font-size:var(--s)}</style>",
                        "<g>" + hinted + "</g>"), size(30)));
     assert(same(render("<style>text{font:32px DejaVu Sans}</style>", text), size(32)));
+    assert(same(render("<style>text{font:32px / 1.2 DejaVu Sans}</style>", text), size(32)));
     assert(same(render("<style>text{font:large DejaVu Sans}</style>", text), size(18)));
 
     // The text collector must carry the same computed parent through tspan and
@@ -160,5 +162,7 @@ TEST(svg_font_size_follows_the_document_cascade) {
     assert(same(render("<style>#t{font-size:28px}</style>",
                        "<text id=\"t\" x=\"10\" y=\"80\" style=\"font-size:30px;font-size:bogus;fill:black\">AB</text>"), size(30)));
     assert(same(render("", "<text x=\"10\" y=\"80\" font-size=\"40!important\">AB</text>"), baseline));
+    assert(same(render("", "<text x=\"10\" y=\"80\" font-size=\"40 px\">AB</text>"), baseline));
+    assert(same(render("", "<text x=\"10\" y=\"80\" font-size=\"0x20\">AB</text>"), baseline));
     assert(std::get<0>(ink(render("", "<text x=\"10\" y=\"80\" font-size=\"0\">AB</text>"))) == 0);
 }

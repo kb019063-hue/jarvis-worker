@@ -732,13 +732,32 @@ std::optional<std::string> svg_font_size_value(std::string_view raw, bool presen
         }
         return depth == 0 && value.back() == ')' ? std::optional<std::string>(value) : std::nullopt;
     }
-    char* end = nullptr;
-    const double number = std::strtod(value.c_str(), &end);
-    if (end == value.c_str() || !std::isfinite(number) || number < 0.0) return std::nullopt;
-    const std::string unit = to_lower_ascii(trim_wsp(std::string_view(end)));
+    std::size_t at = 0;
+    if (at < value.size() && (value[at] == '+' || value[at] == '-')) ++at;
+    std::size_t digits = 0;
+    while (at < value.size() && std::isdigit(static_cast<unsigned char>(value[at]))) { ++at; ++digits; }
+    if (at < value.size() && value[at] == '.') {
+        ++at;
+        const std::size_t fraction = at;
+        while (at < value.size() && std::isdigit(static_cast<unsigned char>(value[at]))) { ++at; ++digits; }
+        if (at == fraction) return std::nullopt;
+    }
+    if (digits == 0) return std::nullopt;
+    if (at < value.size() && (value[at] == 'e' || value[at] == 'E')) {
+        std::size_t exponent = at + 1;
+        if (exponent < value.size() && (value[exponent] == '+' || value[exponent] == '-')) ++exponent;
+        const std::size_t first = exponent;
+        while (exponent < value.size() && std::isdigit(static_cast<unsigned char>(value[exponent]))) ++exponent;
+        if (exponent != first) at = exponent;
+    }
+    const std::string numeric = value.substr(0, at);
+    const double number = std::strtod(numeric.c_str(), nullptr);
+    if (!std::isfinite(number) || number < 0.0) return std::nullopt;
+    if (at < value.size() && std::isspace(static_cast<unsigned char>(value[at]))) return std::nullopt;
+    const std::string unit = to_lower_ascii(std::string_view(value).substr(at));
     if (unit.empty()) {
         if (!presentation && number != 0.0) return std::nullopt;
-        return std::string(value.c_str(), static_cast<std::size_t>(end - value.c_str())) + "px";
+        return numeric + "px";
     }
     if (unit != "px" && unit != "em" && unit != "rem" && unit != "ex" && unit != "ch" &&
         unit != "pt" && unit != "pc" && unit != "in" && unit != "cm" && unit != "mm" && unit != "q" &&
@@ -788,11 +807,25 @@ std::optional<std::string> svg_font_shorthand_size(std::string_view raw) {
         const std::string size = slash == std::string::npos ? part : part.substr(0, slash);
         if (svg_font_size_value(size)) {
             if (slash != std::string::npos && slash + 1 == part.size() && i + 2 >= tokens.size()) return std::nullopt;
-            if (i + 1 < tokens.size() && tokens[i + 1] == "/") return std::nullopt;
+            if (i + 1 < tokens.size() && tokens[i + 1] == "/" && i + 3 >= tokens.size()) return std::nullopt;
+            if (i + 1 < tokens.size() && tokens[i + 1].size() > 1 && tokens[i + 1][0] == '/' &&
+                i + 2 >= tokens.size()) return std::nullopt;
             return size;
         }
     }
     return std::nullopt;
+}
+
+bool svg_shorthand_size_needs_longhand(std::string_view size) {
+    const std::string lower = to_lower_ascii(size);
+    if (lower == "inherit" || lower == "initial" || lower == "unset" || lower == "revert") return false;
+    char* end = nullptr;
+    const double number = std::strtod(lower.c_str(), &end);
+    if (end == lower.c_str()) return true;
+    const std::string unit(end);
+    if (unit.empty()) return number == 0.0;
+    return unit != "px" && unit != "em" && unit != "rem" && unit != "pt" && unit != "%" &&
+           unit != "vw" && unit != "vh" && unit != "dvh" && unit != "dvw";
 }
 
 Declaration svg_font_probe(const std::string& value, bool important) {
@@ -860,8 +893,10 @@ public:
                 else {
                     (d->important ? m_important : m_normal) = *size;
                     clean += segment + ";";
-                    clean += "font-size:" + *size + (d->important ? "!important" : "") + ";";
-                    changed = true;
+                    if (svg_shorthand_size_needs_longhand(*size)) {
+                        clean += "font-size:" + *size + (d->important ? "!important" : "") + ";";
+                        changed = true;
+                    }
                 }
             } else clean += segment + ";";
             at = after;

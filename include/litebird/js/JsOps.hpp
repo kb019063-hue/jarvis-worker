@@ -579,11 +579,12 @@ struct JsIntrinsics {
     JsObject* text_encoder_proto{nullptr};
     JsObject* error_protos[7]{};          // indexed by JsErrorKind
 
-    /// `Intl.NumberFormat.prototype` (BuiltinsIntl.cpp). It is not a field
-    /// the constructor of this class fills: Intl installs per interpreter,
-    /// beside the global it hangs off, so the install records it here for
-    /// GetPrototypeFromConstructor's fallback to find.
+    /// `Intl.NumberFormat.prototype` and `Intl.ListFormat.prototype`
+    /// (BuiltinsIntl.cpp). Not filled by this class's constructor: Intl
+    /// installs per interpreter, beside the global it hangs off, so the
+    /// install records them here for GetPrototypeFromConstructor's fallback.
     JsObject* intl_numberformat_proto{nullptr};
+    JsObject* intl_listformat_proto{nullptr};
 
     /// `AggregateError.prototype`, made the first time one is needed: the
     /// error types above are made in the constructor of this class, and this

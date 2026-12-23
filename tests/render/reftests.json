@@ -3977,6 +3977,111 @@
         }
       ],
       "note": "border-color is <color>{1,4} (CSS Backgrounds 3 \u00a72.1) and is one declaration, so an invalid value invalidates it whole (CSS Syntax 3 \u00a74.1.4): Chromium 158.0.0 paints currentcolor on all four edges of i1, i2, i3 and i4, keeps the earlier blue under i5, and colours v4 and v5 per edge; measured against that browser on 22 December 2026."
-    }
+    },
+{
+    "name": "box_shorthand_invalid_token_applies_nothing",
+    "title": "An invalid token in a box shorthand leaves the others applied",
+    "html": "<!doctype html>\n<html><head><style>\n  html, body { margin: 0; background: #ffffff; }\n  div { position: absolute; box-sizing: border-box; width: 80px; height: 60px;\n        background: #008000; }\n  #m1 { left: 20px; top: 20px; margin-left: 50px; margin: 1px red; }\n  #m2 { left: 20px; top: 105px; margin-left: 50px; margin: 1px inherit; }\n  #m3 { left: 20px; top: 190px; margin-left: 50px; margin: 1px 2px 3px 4px 5px; }\n  #b1 { left: 20px; top: 275px; border-style: solid; border-color: #000000;\n        border-width: 5px; border-width: 1px nonsense; }\n  #i1 { left: 60px; top: 360px; inset: 1px red; }\n  #r1 { left: 20px; top: 445px; border: 1px solid red 2px; }\n  #r2 { left: 20px; top: 530px; border: 1px 2px solid red; }\n</style></head><body>\n<div id=\"m1\"></div><div id=\"m2\"></div><div id=\"m3\"></div>\n<div id=\"b1\"></div><div id=\"i1\"></div><div id=\"r1\"></div><div id=\"r2\"></div>\n</body></html>",
+    "assert": [
+        {
+            "kind": "pixel",
+            "x": 71,
+            "y": 50,
+            "colour": "#008000",
+            "describe": "margin: 1px red applies nothing: the margin-left written before it stands"
+        },
+        {
+            "kind": "pixel",
+            "x": 40,
+            "y": 50,
+            "colour": "#ffffff",
+            "describe": "and the box did not move by the invalid 1px either"
+        },
+        {
+            "kind": "pixel",
+            "x": 71,
+            "y": 135,
+            "colour": "#008000",
+            "describe": "a CSS-wide keyword beside a component invalidates the whole margin"
+        },
+        {
+            "kind": "pixel",
+            "x": 40,
+            "y": 135,
+            "colour": "#ffffff",
+            "describe": "so the 50px beneath it still stands"
+        },
+        {
+            "kind": "pixel",
+            "x": 71,
+            "y": 220,
+            "colour": "#008000",
+            "describe": "a fifth value is not four: the whole margin is invalid"
+        },
+        {
+            "kind": "pixel",
+            "x": 40,
+            "y": 220,
+            "colour": "#ffffff",
+            "describe": "and the 50px stands under it too"
+        },
+        {
+            "kind": "pixel",
+            "x": 21,
+            "y": 305,
+            "colour": "#000000",
+            "describe": "border-width: 1px nonsense invalidates the width: the 5px written before it stands"
+        },
+        {
+            "kind": "pixel",
+            "x": 60,
+            "y": 276,
+            "colour": "#000000",
+            "describe": "the top edge is five pixels of it as well"
+        },
+        {
+            "kind": "pixel",
+            "x": 60,
+            "y": 305,
+            "colour": "#008000",
+            "describe": "the inside of the box is untouched"
+        },
+        {
+            "kind": "pixel",
+            "x": 61,
+            "y": 390,
+            "colour": "#008000",
+            "describe": "inset: 1px red applies nothing: the left written before it stands"
+        },
+        {
+            "kind": "pixel",
+            "x": 40,
+            "y": 390,
+            "colour": "#ffffff",
+            "describe": "the box did not slide to the red-as-zero left"
+        },
+        {
+            "kind": "pixel",
+            "x": 20,
+            "y": 475,
+            "colour": "#008000",
+            "describe": "border: 1px solid red 2px has two widths and paints no border"
+        },
+        {
+            "kind": "pixel",
+            "x": 99,
+            "y": 475,
+            "colour": "#008000",
+            "describe": "green to the right edge too"
+        },
+        {
+            "kind": "pixel",
+            "x": 20,
+            "y": 560,
+            "colour": "#008000",
+            "describe": "border: 1px 2px solid red has two widths in the other order and paints none"
+        }
+    ]
+}
 ]
 }

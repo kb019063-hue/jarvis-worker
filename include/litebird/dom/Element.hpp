@@ -208,6 +208,8 @@ public:
             m_rare->has_used_margins = false;
             m_rare->layout_clips = false;
             m_rare->layout_position = 0;
+            m_rare->sticky_insets = 0;
+            m_rare->sticky_top = m_rare->sticky_right = m_rare->sticky_bottom = m_rare->sticky_left = 0.0f;
         }
         clear_generated_text();
     }
@@ -254,6 +256,32 @@ public:
     /// `Position`'s numbering, as the layout gave it (Phase 1295).
     uint8_t layout_position() const { return m_rare ? m_rare->layout_position : 0; }
     void set_layout_position(uint8_t position) { rare().layout_position = position; }
+    /// The used `top`/`right`/`bottom`/`left` insets of a `position: sticky` box
+    /// — bits 1, 2, 4, 8 for the four sides — and the lengths themselves, which
+    /// the layout solves from the computed style (percentages and `calc()`
+    /// against the box's own size). The sticky shift is worked out where the box
+    /// is measured, from these and its scrollport's offset.
+    uint8_t sticky_insets() const { return m_rare ? m_rare->sticky_insets : 0; }
+    float sticky_top() const { return m_rare ? m_rare->sticky_top : 0.0f; }
+    float sticky_right() const { return m_rare ? m_rare->sticky_right : 0.0f; }
+    float sticky_bottom() const { return m_rare ? m_rare->sticky_bottom : 0.0f; }
+    float sticky_left() const { return m_rare ? m_rare->sticky_left : 0.0f; }
+    void set_sticky(const EdgeSizes& insets, uint8_t mask) {
+        if (mask == 0 && insets.top == 0.0f && insets.right == 0.0f && insets.bottom == 0.0f &&
+            insets.left == 0.0f) {
+            if (m_rare) {
+                m_rare->sticky_insets = 0;
+                m_rare->sticky_top = m_rare->sticky_right = m_rare->sticky_bottom = m_rare->sticky_left = 0.0f;
+            }
+            return;
+        }
+        auto& rare = this->rare();
+        rare.sticky_insets = mask;
+        rare.sticky_top = insets.top;
+        rare.sticky_right = insets.right;
+        rare.sticky_bottom = insets.bottom;
+        rare.sticky_left = insets.left;
+    }
     /// How far this box has been scrolled, in the element's own (CSS) pixels —
     /// `scrollLeft`/`scrollTop`. The layout does not move for it: the offset is
     /// applied where the box's descendants are measured and painted, which is
@@ -640,6 +668,13 @@ public:
         /// scroll offset moves what the box holds, not the layout).
         float scroll_left{0.0f};
         float scroll_top{0.0f};
+        /// A `position: sticky` box's used insets, and which of the four the page
+        /// named (Phase 1372).
+        uint8_t sticky_insets{0};
+        float sticky_top{0.0f};
+        float sticky_right{0.0f};
+        float sticky_bottom{0.0f};
+        float sticky_left{0.0f};
         /// Weak reference to nested browsing context Document for `<iframe>` layout/paint.
         std::weak_ptr<Document> content_document;
         /// The `<img>` element's decoded animation, when its source is one.

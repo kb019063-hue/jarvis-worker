@@ -37,9 +37,10 @@ took the three answers its trial left: the proleptic year, the clip bounds and
 - **`formatRange` and `formatRangeToParts`**; `formatToParts` exists on
   `DateTimeFormat` since phase 1321 and on `NumberFormat` not yet.
 - **Notation** (`scientific`, `engineering`, `compact`), **significant
-  digits**, **`signDisplay`**, **`unit`** and **`currencySign`**, and
+  digits**, **`unit`** and **`currencySign`**, and
   **`roundingIncrement`/`roundingPriority`/`trailingZeroDisplay`**. Every one
-  is an option this phase reads and ignores.
+  is an option Phase 1311 reads and ignores. **`signDisplay` is implemented
+  in Phase 1360**, including negative zero after rounding and non-finite values.
 - **Locale negotiation** — `localeMatcher: "best fit"`, the lookup beyond a
   language's default, and the Unicode extension keywords (`-u-nu-…`,
   `-u-ca-…`) that this phase carries as text. A fifth locale's pattern is a

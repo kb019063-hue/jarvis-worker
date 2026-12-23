@@ -584,6 +584,12 @@ void normalize_block_children(
                     anon_style = pool.inherited_only(parent_style, Display::Block);
                 }
                 current_anon = LayoutBox::create_anonymous(anon_style);
+                // The box a block sibling's arrival split the inline run
+                // into (CSS 2.1 §9.2.2.1): its height is its content's and
+                // must not swallow the percentage heights inside it -- they
+                // are shares of the height this run's parent was laid out
+                // against (row 111, `split_from_inline`).
+                current_anon->split_from_inline = true;
                 normalized.push_back(current_anon);
             }
             current_anon->append_child(ch);

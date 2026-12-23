@@ -1852,7 +1852,7 @@ bool js_read_structured_clone(JsStructuredClone& clone, JsValue& out) {
         }
         const JsValue& buffer = values[node.ref];
         if (!buffer.is_object_like() || !buffer.object_val ||
-            node.aux < 0 || node.aux > 7) {
+            node.aux < 0 || node.aux >= kTypedArrayElementTypeCount) {
             { out = JsValue::make_undefined(); return false; }
         }
         values[i] = node.kind == JsStructuredClone::Kind::TypedArray

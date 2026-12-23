@@ -5015,6 +5015,14 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
         if (fragment.box && replaced_inline_needs_baseline(*fragment.box)) {
             return fragment.rect.height;
         }
+        // Task 1386: a plain inline picture on the baseline is a line's box
+        // too. Its bottom margin edge is on the baseline, so the line reaches
+        // up by its height and the strut keeps its descent under it (a 20px
+        // picture in a 16px/20px line is 25px high in Chromium 158, not 20).
+        if (fragment.box && fragment.box->box_type == BoxType::ImageNode && fragment.box->style &&
+            !image_is_block_level(*fragment.box)) {
+            return fragment.rect.height;
+        }
         // The padded span in the paired case contributes its leading and
         // trailing edge spacers, not text; neither spacer adds its font
         // baseline on top of the replaced child's baseline.

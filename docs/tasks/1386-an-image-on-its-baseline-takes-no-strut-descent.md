@@ -1,4 +1,4 @@
-# An image on its line's baseline is not counted in the line's ascent and descent, so the strut's descent under it is lost
+# A picture on `middle` or `text-bottom`, and a text baseline in a 20px/24px line, differ from Chromium
 
 Found on 16 November 2026 while row 898 (an image's margin and percentage width) was
 re-measured on `main` at `2b9a8ac`: the picture's own line box is shorter than Chromium's,
@@ -37,28 +37,26 @@ at `10px/12px`) under it. The two `vertical-align` rows at the bottom are not ba
 pictures and are listed for whoever looks; the `middle` and `text-bottom` rows are still
 open here (they are a half-pixel and a pixel off, from the x-height that `middle` uses).
 
-## What a fix wants
+Phase 1386 fixed the picture on its baseline (a plain `ImageNode` that is not block-level
+now contributes its height, and the strut keeps its descent). Measured against Chromium 158
+(`docs/probe-1386/`), what is left:
 
-A plain replaced inline box on the baseline contributes its bottom-margin-edge height to the
-line's ascent, and its (zero) descent, exactly as an inline-block with no line of its own
-does. The strut keeps its own descent. The picture's margins, the `text-align: center`
-negative-margin case and the percentage-width case that `replaced_inline_needs_baseline`
-already handles keep their present answers.
+- `vertical-align: middle` on a picture: the engine's picture is half a pixel higher, so the
+  line is 20 where Chromium's is 20.5. `text-bottom`: the picture is a pixel short when it is
+  taller than its text (line 21 in Chromium, 20 here for a 20px picture; 41 against 40 for a
+  40px one). Probe: `docs/probe-1386/va.html`, `va.js`, with Chromium's output in
+  `va.chrome.out` and this engine's in `va.engine.out` (heights 20 to 41, with the
+  drift of earlier lines in the tops).
+- The text baseline of a `20px/24px` line is 18 in this engine and 19 in Chromium 158.
+  A picture on that line's baseline is one pixel off for the same reason.
 
 ## Files
 
-`src/layout/LayoutBox.cpp` (`layout_inline_formatting_context`: `fragment_baseline` and
-`finish_line`), `tests/suites/`
+`src/layout/LayoutBox.cpp` (`fragment_baseline` in `layout_inline_formatting_context`),
+`tests/suites/1386-…cpp`.
 
 ## Described in
 
-CSS 2.1 §10.8.1 (line height calculation; the inline replaced box is aligned by its bottom
-margin edge); `docs/phases/1263-a-line-boxs-baseline-is-a-whole-pixel.md` (the same strut
-for an inline-block, which does not cover images)
-
-## Note
-
-Start from `fragment_baseline`: a replaced image that `replaced_inline_needs_baseline`
-does not select returns `std::nullopt`, and `finish_line` takes only its height into
-`max_h`. Row 898's neighbours (`margin`, `width: 50%`) are measured as already right; this
-is what the same picture's line does with the line itself.
+CSS 2.1 §10.8.1 (the inline replaced box is aligned by its bottom margin edge);
+`docs/phases/1386-an-image-on-its-baseline-takes-the-strut-descent.md`,
+`docs/findings/1386-the-strut-descent-under-a-picture-was-lost.md`.

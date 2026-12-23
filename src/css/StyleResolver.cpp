@@ -5943,6 +5943,7 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         else if (val == "relative") style.position = Position::Relative;
         else if (val == "absolute") style.position = Position::Absolute;
         else if (val == "fixed") style.position = Position::Fixed;
+        else if (val == "sticky") style.position = Position::Sticky;
     } else if (prop == "top" || prop == "right" || prop == "bottom" || prop == "left" ||
                prop == "inset-block-start" || prop == "inset-block-end" ||
                prop == "inset-inline-start" || prop == "inset-inline-end") {

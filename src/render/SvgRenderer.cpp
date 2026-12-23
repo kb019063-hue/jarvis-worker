@@ -488,10 +488,9 @@ void parse_inline_style_attr(SvgStyle& style, std::string_view css_text, float r
 
 // The SVG painter's own style has paint servers and spacing that the document
 // cascade does not model. Font size does have a document cascade: use that one
-// and copy only its result. Presentation attributes are a first, zero-specificity
-// author layer; a real stylesheet (even a layered one) and inline style come
-// after it. The synthetic layer name is not a CSS identifier an author can name.
-constexpr char kSvgFontHintLayer[] = "!svg-presentation-font-size";
+// and copy only its result. The probe resets in an unnameable, first layer so
+// that it cannot hide an author's font-size, including one in a real layer.
+constexpr char kSvgFontProbeLayer[] = "!svg-font-probe";
 constexpr char kSvgFontProbe[] = "--litebird-svg-font-size-probe-1366";
 
 bool svg_css_keyword_at(std::string_view text, std::size_t at, std::string_view keyword) {
@@ -769,6 +768,33 @@ std::optional<std::string> svg_font_size_value(std::string_view raw, bool presen
     return value;
 }
 
+std::optional<float> svg_simple_font_hint(std::string_view value, const StyleResolver& resolver,
+                                           const ComputedStyle* parent) {
+    if (value.empty() || (value.front() != '+' && value.front() != '-' && value.front() != '.' &&
+                          !std::isdigit(static_cast<unsigned char>(value.front())))) return std::nullopt;
+    const std::string text(value);
+    std::size_t consumed = 0;
+    float number = 0.0f;
+    try { number = std::stof(text, &consumed); } catch (...) { return std::nullopt; }
+    if (!std::isfinite(number) || number < 0.0f) return std::nullopt;
+    const std::string unit = to_lower_ascii(std::string_view(text).substr(consumed));
+    if (unit == "px") return number;
+    if (unit == "pt" || unit == "pc" || unit == "in" || unit == "cm" || unit == "mm" || unit == "q" ||
+        unit == "rem" || unit == "vw" || unit == "vh" || unit == "vmin" || unit == "vmax" ||
+        unit == "dvw" || unit == "dvh" || unit == "dvmin" || unit == "dvmax" ||
+        unit == "svw" || unit == "svh" || unit == "svmin" || unit == "svmax" ||
+        unit == "lvw" || unit == "lvh" || unit == "lvmin" || unit == "lvmax")
+        return resolver.length_value(value);
+    if (unit == "em" || unit == "ex" || unit == "ch" || unit == "%") {
+        const float basis = parent ? (parent->effective_zoom > 0.0f ? parent->font_size / parent->effective_zoom
+                                                                     : parent->font_size) : 16.0f;
+        if (unit == "%") return basis * (number / 100.0f);
+        if (unit == "em") return basis * number;
+        return basis * number * 0.5f; // the shared resolver's ex/ch basis
+    }
+    return std::nullopt;
+}
+
 // The font shorthand's size, when the shorthand is syntactically usable. The
 // shared resolver recognizes numeric sizes but not every CSS font-size keyword;
 // supplying the longhand beside it lets its own cascade resolve those too.
@@ -855,6 +881,12 @@ void svg_filter_font_declarations(std::vector<Declaration>& declarations) {
     declarations = std::move(filtered);
 }
 
+StyleSheet svg_font_sheet(std::string_view css) {
+    StyleSheet sheet = CssParser::parse(css);
+    for (auto& rule : sheet.rules) svg_filter_font_declarations(rule.declarations);
+    return sheet;
+}
+
 // The shared CSS parser accepts arbitrary values for font-size; its resolver
 // answers invalid ones as 16px. Filter only that property for SVG. Inline
 // declarations are read directly from the element by the shared resolver, so
@@ -921,6 +953,195 @@ private:
     std::optional<std::string> m_normal, m_important;
 };
 
+// The stylesheet sources are document-wide, but a page can paint hundreds of
+// thousands of separate SVG roots. Keep the parsed sources (and their order)
+// across those roots without holding a document or its nodes alive. The SVG
+// hints and case-adjusted selectors still belong to each root's own cascade.
+class SvgDocumentSheets {
+    struct Owner {
+        std::weak_ptr<Node> node;
+        std::string source, css, media, type, rel;
+        bool disabled{false};
+
+        bool same(const Owner& other) const {
+            return source == other.source && css == other.css && media == other.media &&
+                   type == other.type && rel == other.rel && disabled == other.disabled;
+        }
+    };
+
+    static Owner owner_state(const std::shared_ptr<Node>& node, const Document& doc) {
+        Owner state;
+        state.node = node;
+        if (node->is_processing_instruction()) {
+            state.source = static_cast<const ProcessingInstruction&>(*node).data();
+        } else if (node->is_element()) {
+            const auto& el = static_cast<const Element&>(*node);
+            state.type = el.get_attribute("type");
+            state.media = el.get_attribute("media");
+            state.disabled = el.has_attribute("disabled");
+            if (el.tag_name() == "style") {
+                state.source = el.text_content();
+                const auto* cssom = doc.cssom_sheet(el, state.source);
+                if (cssom) {
+                    state.disabled = state.disabled || cssom->disabled;
+                    if (cssom->media_attribute == state.media) state.media = cssom->media;
+                }
+                state.css = cssom && cssom->serialize ? cssom->serialize() : state.source;
+            } else if (el.tag_name() == "link") {
+                state.source = el.get_attribute("href");
+                state.rel = el.get_attribute("rel");
+            }
+        }
+        return state;
+    }
+
+    struct Entry {
+        std::weak_ptr<Document> document;
+        uint64_t tree_version{0};
+        std::string url;
+        std::vector<Owner> owners;
+        std::vector<std::string> adopted;
+        std::vector<StyleSheet> sheets;
+        std::size_t cache_size{0}, external_fetches{0};
+
+        bool matches(Document& doc) const {
+            // Tree mutations cover insertion, removal and attributes. Character
+            // data, CSSOM serialization and adopted text can change without a
+            // tree-version bump, so compare those live sources as well.
+            if (tree_version != Node::tree_version() || url != doc.url()) return false;
+            const auto& cache = doc.stylesheet_cache();
+            if (cache_size != cache.by_url.size() || external_fetches != cache.external_fetches) return false;
+            const auto& current_adopted = doc.adopted_sheets();
+            if (adopted.size() != current_adopted.size()) return false;
+            for (std::size_t i = 0; i < adopted.size(); ++i) {
+                if (adopted[i] != (current_adopted[i] ? current_adopted[i]->text : std::string())) return false;
+            }
+            for (const auto& owner : owners) {
+                auto node = owner.node.lock();
+                if (!node || !owner.same(owner_state(node, doc))) return false;
+            }
+            return true;
+        }
+
+        void refresh(const std::shared_ptr<Document>& doc) {
+            document = doc;
+            tree_version = Node::tree_version();
+            url = doc->url();
+            owners.clear();
+            adopted.clear();
+            sheets.clear();
+            auto& cache = doc->stylesheet_cache();
+            std::optional<std::string> base;
+            auto base_url = [&]() -> const std::string& {
+                if (!base) base = DocumentStyles::document_base(*doc);
+                return *base;
+            };
+            auto add = [&](const std::string& css, const std::string& sheet_base, const std::string& media) {
+                std::unordered_set<std::string> visited;
+                if (!sheet_base.empty()) visited.insert(sheet_base);
+                const std::string expanded = svg_expand_imports(*doc, css, sheet_base, cache, visited, 0);
+                sheets.push_back(svg_font_sheet(svg_wrap_media(expanded, media)));
+            };
+            for_each_descendant(*doc, [&](Node& node) {
+                if (node.is_processing_instruction()) {
+                    const auto& pi = static_cast<const ProcessingInstruction&>(node);
+                    if (pi.target() != "xml-stylesheet") return true;
+                    const Owner state = owner_state(node.shared_from_this(), *doc);
+                    owners.push_back(state);
+                    if (!svg_css_type(svg_pi_attribute(state.source, "type")) ||
+                        to_lower_ascii(svg_pi_attribute(state.source, "alternate")) == "yes") return true;
+                    const std::string href = svg_pi_attribute(state.source, "href");
+                    if (href.empty()) return true;
+                    const std::string& document_base = base_url();
+                    std::string css, final_url;
+                    if (DocumentStyles::load_import_text(*doc, document_base, href, &cache, css, final_url)) {
+                        add(css, final_url.empty() ? ResourceLoader::resolve_url(document_base, href) : final_url,
+                            svg_pi_attribute(state.source, "media"));
+                    }
+                    return true;
+                }
+                if (!node.is_element()) return true;
+                const auto& el = static_cast<const Element&>(node);
+                if (el.tag_name() == "style") {
+                    const Owner state = owner_state(node.shared_from_this(), *doc);
+                    owners.push_back(state);
+                    if (state.disabled || !svg_css_type(state.type)) return true;
+                    if (state.css.find('@') == std::string::npos) add(state.css, {}, state.media);
+                    else add(state.css, base_url(), state.media);
+                } else if (el.tag_name() == "link") {
+                    const Owner state = owner_state(node.shared_from_this(), *doc);
+                    owners.push_back(state);
+                    std::string css, sheet_base;
+                    if (DocumentStyles::load_stylesheet_text(el, *doc, &cache, css, sheet_base))
+                        add(css, sheet_base, state.media);
+                }
+                return true;
+            });
+            for (const auto& sheet : doc->adopted_sheets()) {
+                const std::string text = sheet ? sheet->text : std::string();
+                adopted.push_back(text);
+                if (!text.empty()) sheets.push_back(svg_font_sheet(text));
+            }
+            cache_size = cache.by_url.size();
+            external_fetches = cache.external_fetches;
+        }
+    };
+
+public:
+    static const std::vector<StyleSheet>& get(const std::shared_ptr<Document>& doc) {
+        // Only the most recently used documents keep parsed rules. Weak owners
+        // let each document go away without leaving its tree in this cache.
+        static thread_local std::array<Entry, 4> entries;
+        static thread_local std::size_t next = 0;
+        Entry* free = nullptr;
+        for (auto& entry : entries) {
+            if (entry.document.expired()) {
+                entry = {};
+                if (!free) free = &entry;
+            } else if (entry.document.lock().get() == doc.get()) {
+                if (!entry.matches(*doc)) entry.refresh(doc);
+                return entry.sheets;
+            }
+        }
+        if (!free) { free = &entries[next]; next = (next + 1) % entries.size(); }
+        free->refresh(doc);
+        return free->sheets;
+    }
+};
+
+// Presentation hints are applied only after the author/inline cascade found
+// no font-size winner. Simple lengths need no second cascade; for functions
+// and keywords temporarily add one to the actual element so the shared
+// resolver still has its parent, custom properties and viewport for units.
+class SvgInlineFontHintGuard {
+public:
+    SvgInlineFontHintGuard(const std::shared_ptr<Element>& el, const std::string& value) : m_element(el) {
+        auto it = el->m_attributes.find("style");
+        if (it != el->m_attributes.end()) {
+            m_attribute = &*it;
+            m_original = it->value;
+            it->value = "font-size:" + value + ";" + it->value;
+        } else {
+            el->m_attributes.push_back("style", nullptr, 0, "font-size:" + value);
+            m_added = true;
+        }
+    }
+    ~SvgInlineFontHintGuard() {
+        if (m_attribute) m_attribute->value = std::move(m_original);
+        else if (m_added) {
+            auto it = m_element->m_attributes.find("style");
+            if (it != m_element->m_attributes.end()) m_element->m_attributes.erase(it);
+        }
+    }
+    SvgInlineFontHintGuard(const SvgInlineFontHintGuard&) = delete;
+    SvgInlineFontHintGuard& operator=(const SvgInlineFontHintGuard&) = delete;
+private:
+    std::shared_ptr<Element> m_element;
+    Attribute* m_attribute{nullptr};
+    std::string m_original;
+    bool m_added{false};
+};
+
 class SvgFontCascade {
 public:
     SvgFontCascade(const std::shared_ptr<Element>& root, float viewport_w, float viewport_h) {
@@ -931,16 +1152,17 @@ public:
         }
         m_resolver.set_viewport(viewport_w, viewport_h);
         m_resolver.set_device_viewport(viewport_w, viewport_h);
-        m_no_element_parent = std::make_shared<SelectorList>();
-        SelectorList::parse("* > *", *m_no_element_parent);
 
-        StyleSheet hints;
-        hints.layers.push_back(kSvgFontHintLayer);
+        StyleSheet probe_sheet;
+        probe_sheet.layers.push_back(kSvgFontProbeLayer);
         Rule reset;
-        reset.layer_name = kSvgFontHintLayer;
-        reset.selectors = CssParser::parse("*{display:block}").rules[0].selectors;
+        reset.layer_name = kSvgFontProbeLayer;
+        Selector universal;
+        universal.parts.emplace_back().tag_name = "*";
+        universal.finalize_metadata();
+        reset.selectors.push_back(std::move(universal));
         reset.declarations.push_back({kSvgFontProbe, "initial", false});
-        hints.rules.push_back(std::move(reset));
+        probe_sheet.rules.push_back(std::move(reset));
         std::unordered_set<const Element*> seen;
         auto note = [&](const std::shared_ptr<Element>& el) {
             if (!el || !seen.insert(el.get()).second) return;
@@ -949,13 +1171,7 @@ public:
             std::string raw;
             if (!get_attr_ci(el, "font-size", raw)) return;
             auto value = svg_font_size_value(raw, true);
-            if (!value) return;
-            Rule rule;
-            rule.layer_name = kSvgFontHintLayer;
-            rule.selectors.push_back(hint_selector(el));
-            rule.declarations.push_back({"font-size", *value, false});
-            rule.declarations.push_back(svg_font_probe(*value, false));
-            hints.rules.push_back(std::move(rule));
+            if (value) m_hints.emplace(el.get(), std::move(*value));
         };
         for (auto node = root->parent(); node; node = node->parent()) {
             if (auto el = std::dynamic_pointer_cast<Element>(node)) {
@@ -972,15 +1188,16 @@ public:
                 if (auto child = std::dynamic_pointer_cast<Element>(*it)) open.push_back(std::move(child));
             }
         }
-        m_resolver.add_stylesheet(hints);
-        if (doc) collect_document_sheets(*doc);
-        else {
+        m_resolver.add_stylesheet(probe_sheet);
+        if (doc) {
+            for (const auto& sheet : SvgDocumentSheets::get(doc)) add_author_sheet(sheet);
+        } else {
             std::vector<std::shared_ptr<Element>> open{root};
             while (!open.empty()) {
                 auto el = std::move(open.back());
                 open.pop_back();
                 if (el->tag_name() == "style" && !el->has_attribute("disabled") && svg_css_type(el->get_attribute("type")))
-                    add_author_sheet(CssParser::parse(svg_wrap_media(el->text_content(), el->get_attribute("media"))));
+                    add_author_sheet(svg_font_sheet(svg_wrap_media(el->text_content(), el->get_attribute("media"))));
                 for (auto it = el->children().rbegin(); it != el->children().rend(); ++it) {
                     if (auto child = std::dynamic_pointer_cast<Element>(*it)) open.push_back(std::move(child));
                 }
@@ -1038,54 +1255,34 @@ private:
         }
         const bool author_important = probe != style->custom_properties.end() && probe->second.starts_with("i:");
         if (auto inline_value = guard.winner(author_important)) value = std::move(inline_value);
+        bool presentation = false;
+        if (!value) {
+            auto hint = m_hints.find(el.get());
+            if (hint != m_hints.end()) { value = hint->second; presentation = true; }
+        }
         if (value && value->find("var(") != std::string::npos) {
             auto props = style->custom_properties;
             props.erase(kSvgFontProbe);
             bool invalid = false;
             const std::string resolved = m_resolver.resolve_var_functions(*value, props, 0, &invalid);
-            if (invalid || !svg_font_size_value(resolved)) style->font_size = parent ? parent->font_size : 16.0f;
+            if (invalid || !svg_font_size_value(resolved)) {
+                style->font_size = parent ? parent->font_size : 16.0f;
+                presentation = false;
+            } else if (presentation) value = resolved;
+        }
+        if (presentation && value) {
+            if (auto simple = svg_simple_font_hint(*value, m_resolver, parent)) {
+                style->font_size = *simple * style->effective_zoom;
+            } else {
+                SvgInlineFontHintGuard hint_guard(el, *value);
+                const float old_zoom = el->effective_zoom();
+                auto hinted = m_resolver.resolve_style(el, parent);
+                el->set_effective_zoom(old_zoom);
+                style->font_size = hinted.font_size;
+            }
         }
         style->custom_properties.erase(kSvgFontProbe);
         return style;
-    }
-
-    Selector hint_selector(const std::shared_ptr<Element>& el) const {
-        std::vector<std::shared_ptr<Element>> chain;
-        for (auto node = std::static_pointer_cast<Node>(el); node; node = node->parent()) {
-            if (auto part = std::dynamic_pointer_cast<Element>(node)) chain.push_back(std::move(part));
-        }
-        Selector selector;
-        for (std::size_t i = chain.size(); i > 0; --i) {
-            const auto& current = chain[i - 1];
-            SimpleSelector part;
-            part.tag_name = current->tag_name();
-            if (i == chain.size()) {
-                PseudoClass no_parent;
-                no_parent.name = "not";
-                no_parent.argument = "* > *";
-                no_parent.compiled_arg = m_no_element_parent;
-                part.pseudo_classes.push_back(std::move(no_parent));
-            } else {
-                std::size_t position = 0;
-                if (auto parent = current->parent()) {
-                    for (const auto& child : parent->children()) {
-                        if (!child->is_element()) continue;
-                        ++position;
-                        if (child.get() == current.get()) break;
-                    }
-                }
-                PseudoClass nth;
-                nth.name = "nth-child";
-                nth.argument = std::to_string(position);
-                part.pseudo_classes.push_back(std::move(nth));
-            }
-            if (!selector.parts.empty()) selector.combinators.push_back(Combinator::Child);
-            selector.parts.push_back(std::move(part));
-        }
-        selector.finalize_metadata();
-        // The path only identifies the element; it is not CSS specificity.
-        selector.cached_specificity = {};
-        return selector;
     }
 
     std::string svg_selector_case(std::string_view text) const {
@@ -1150,12 +1347,16 @@ private:
         return out;
     }
 
-    void add_author_sheet(StyleSheet sheet) {
+    void add_author_sheet(const StyleSheet& sheet) {
         // The stylesheet parser folds type selectors; HTML's SVG names are
         // case-adjusted (textPath, clipPath, ...). Keep the matching and index
         // on the DOM spelling without changing the shared selector parser.
-        for (auto& rule : sheet.rules) {
-            svg_filter_font_declarations(rule.declarations);
+        if (m_svg_tags.empty()) {
+            m_resolver.add_stylesheet(sheet);
+            return;
+        }
+        StyleSheet adjusted_sheet = sheet;
+        for (auto& rule : adjusted_sheet.rules) {
             for (auto& selector : rule.selectors) {
                 for (auto& part : selector.parts) {
                     const auto found = m_svg_tags.find(part.tag_name);
@@ -1178,58 +1379,11 @@ private:
                 }
             }
         }
-        m_resolver.add_stylesheet(sheet);
-    }
-
-    void collect_document_sheets(Document& doc) {
-        auto& cache = doc.stylesheet_cache();
-        const std::string base = DocumentStyles::document_base(doc);
-        auto add = [&](const std::string& css, const std::string& sheet_base, const std::string& media) {
-            std::unordered_set<std::string> visited;
-            if (!sheet_base.empty()) visited.insert(sheet_base);
-            const std::string expanded = svg_expand_imports(doc, css, sheet_base, cache, visited, 0);
-            add_author_sheet(CssParser::parse(svg_wrap_media(expanded, media)));
-        };
-        for_each_descendant(doc, [&](const Node& node) {
-            if (node.is_processing_instruction()) {
-                const auto& pi = static_cast<const ProcessingInstruction&>(node);
-                if (pi.target() != "xml-stylesheet") return true;
-                if (!svg_css_type(svg_pi_attribute(pi.data(), "type")) ||
-                    to_lower_ascii(svg_pi_attribute(pi.data(), "alternate")) == "yes") return true;
-                const std::string href = svg_pi_attribute(pi.data(), "href");
-                if (href.empty()) return true;
-                std::string css, final_url;
-                if (DocumentStyles::load_import_text(doc, base, href, &cache, css, final_url)) {
-                    add(css, final_url.empty() ? ResourceLoader::resolve_url(base, href) : final_url,
-                        svg_pi_attribute(pi.data(), "media"));
-                }
-                return true;
-            }
-            if (!node.is_element()) return true;
-            const auto& el = static_cast<const Element&>(node);
-            if (el.tag_name() == "style") {
-                if (el.has_attribute("disabled") || !svg_css_type(el.get_attribute("type"))) return true;
-                const std::string source = el.text_content();
-                const auto* cssom = doc.cssom_sheet(el, source);
-                if (cssom && cssom->disabled) return true;
-                const std::string media = cssom && cssom->media_attribute == el.get_attribute("media")
-                    ? cssom->media : el.get_attribute("media");
-                const std::string css = cssom && cssom->serialize ? cssom->serialize() : source;
-                add(css, base, media);
-            } else if (el.tag_name() == "link") {
-                std::string css, sheet_base;
-                if (DocumentStyles::load_stylesheet_text(el, doc, &cache, css, sheet_base))
-                    add(css, sheet_base, el.get_attribute("media"));
-            }
-            return true;
-        });
-        for (const auto& adopted : doc.adopted_sheets()) {
-            if (adopted && !adopted->text.empty()) add_author_sheet(CssParser::parse(adopted->text));
-        }
+        m_resolver.add_stylesheet(adjusted_sheet);
     }
 
     StyleResolver m_resolver;
-    std::shared_ptr<SelectorList> m_no_element_parent;
+    std::unordered_map<const Element*, std::string> m_hints;
     std::unordered_map<std::string, std::string> m_svg_tags;
     std::shared_ptr<Element> m_top;
     std::shared_ptr<ComputedStyle> m_top_style;
@@ -3747,8 +3901,14 @@ std::shared_ptr<ImageData> SvgRenderer::render(
     SvgDocumentContext doc_ctx;
     doc_ctx.viewport_w = vb.valid ? vb.width : w;
     doc_ctx.viewport_h = vb.valid ? vb.height : h;
-    SvgFontCascade font_cascade(svg_element, doc_ctx.viewport_w, doc_ctx.viewport_h);
-    doc_ctx.font_cascade = &font_cascade;
+    // No element child means nothing can paint text, and the root's own
+    // display/opacity are still resolved by the SVG-only path below.
+    std::optional<SvgFontCascade> font_cascade;
+    if (std::any_of(svg_element->children().begin(), svg_element->children().end(),
+                    [](const auto& child) { return child->is_element(); })) {
+        font_cascade.emplace(svg_element, doc_ctx.viewport_w, doc_ctx.viewport_h);
+        doc_ctx.font_cascade = &*font_cascade;
+    }
     doc_ctx.index_tree(svg_element);
 
     std::string par_str;

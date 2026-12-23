@@ -109,10 +109,21 @@ TEST(svg_font_size_follows_the_document_cascade) {
                        "<g>" + text + "</g>"), size(45)));
     assert(same(render("<style>g{font-size:30px}text{font-size:1.5em}</style>",
                        "<g>" + text + "</g>"), size(45)));
+    assert(same(render("<style>g{font-size:30px}</style>",
+                       "<g><text x=\"10\" y=\"80\" font-size=\"150%\">AB</text></g>"), size(45)));
+    assert(same(render("<style>g{font-size:30px}</style>",
+                       "<g><text x=\"10\" y=\"80\" font-size=\"1.5em\">AB</text></g>"), size(45)));
+    assert(same(render("<style>html{font-size:20px}</style>",
+                       "<text x=\"10\" y=\"80\" font-size=\"2rem\">AB</text>"), forty));
+    assert(same(render("", "<text x=\"10\" y=\"80\" font-size=\"10vw\">AB</text>"), size(32)));
     assert(same(render("<style>svg{--size:34px}text{font-size:var(--size)}</style>", text), size(34)));
     assert(same(render("<style>text{font-size:var(--missing, 34px)}</style>", text), size(34)));
     assert(same(render("<style>g{font-size:30px}text{--s:bogus;font-size:var(--s)}</style>",
                        "<g>" + hinted + "</g>"), size(30)));
+    assert(same(render("<style>g{font-size:30px;--size:34px}</style>",
+                       "<g><text x=\"10\" y=\"80\" font-size=\"var(--size)\">AB</text></g>"), size(34)));
+    assert(same(render("<style>g{font-size:30px}</style>",
+                       "<g><text x=\"10\" y=\"80\" font-size=\"var(--missing)\">AB</text></g>"), size(30)));
     assert(same(render("<style>text{font:32px DejaVu Sans}</style>", text), size(32)));
     assert(same(render("<style>text{font:32px / 1.2 DejaVu Sans}</style>", text), size(32)));
     assert(same(render("<style>text{font:large DejaVu Sans}</style>", text), size(18)));
@@ -152,6 +163,71 @@ TEST(svg_font_size_follows_the_document_cascade) {
     assert(same(render("<style>@media (min-width:300px){text{font-size:38px}}</style>", text,
                        "", 200.0f, 120.0f), baseline));
 
+    // A document snapshot is shared by sibling SVGs, not by different states
+    // of the same sheet. Text, CSSOM, adopted sheets and tree order can change
+    // without losing each SVG's own presentation hints.
+    {
+        const auto ref12 = size(12), ref28 = size(28), ref34 = size(34), ref36 = size(36), ref38 = size(38);
+        const auto ref42 = size(42), ref46 = size(46), ref48 = size(48);
+        const std::string svg = "<svg width=\"320\" height=\"120\" font-family=\"DejaVu Sans\">" + text + "</svg>";
+        const std::string hinted_svg = "<svg width=\"320\" height=\"120\" font-family=\"DejaVu Sans\">" + hinted + "</svg>";
+        auto doc = HtmlParser::parse("<!doctype html><html><head><style id=\"sheet\">text{font-size:28px}</style>"
+                                     "</head><body>" + svg + hinted_svg + "</body></html>");
+        auto sheet = doc->get_element_by_id("sheet");
+        assert(sheet);
+        auto body = doc->body();
+        assert(body && body->children().size() == 2);
+        auto a = std::dynamic_pointer_cast<Element>(body->children()[0]);
+        auto b = std::dynamic_pointer_cast<Element>(body->children()[1]);
+        assert(a && b);
+        const auto paint = [](const std::shared_ptr<Element>& root) {
+            return SvgRenderer::render(root, 320.0f, 120.0f);
+        };
+        auto b_text = std::dynamic_pointer_cast<Element>(b->first_child());
+        assert(b_text && b_text->get_attribute("style").empty());
+        assert(same(paint(a), ref28) && same(paint(b), ref28));
+        assert(b_text->get_attribute("style").empty());
+        auto source = std::dynamic_pointer_cast<Text>(sheet->first_child());
+        assert(source);
+        source->set_text("text{font-size:34px}"); // no tree-version bump
+        assert(same(paint(a), ref34) && same(paint(b), ref34));
+
+        auto cssom_text = std::make_shared<std::string>("text{font-size:38px}");
+        Document::CssomSheet cssom;
+        cssom.source = source->text();
+        cssom.serialize = [cssom_text]() { return *cssom_text; };
+        doc->set_cssom_sheet(sheet, cssom);
+        assert(same(paint(a), ref38) && same(paint(b), ref38));
+        *cssom_text = "text{font-size:42px}";
+        assert(same(paint(a), ref42) && same(paint(b), ref42));
+        cssom.disabled = true;
+        doc->set_cssom_sheet(sheet, cssom);
+        assert(same(paint(a), baseline));
+        assert(same(paint(b), ref12));
+        assert(b_text->get_attribute("style").empty());
+        sheet->parent()->remove_child(sheet);
+        assert(same(paint(a), baseline));
+        assert(same(paint(b), ref12));
+
+        auto adopted = std::make_shared<Document::AdoptedStyleSheet>();
+        adopted->text = "text{font-size:46px}";
+        doc->set_adopted_sheets({adopted});
+        assert(same(paint(a), ref46) && same(paint(b), ref46));
+        adopted->text = "text{font-size:48px}";
+        ++adopted->generation;
+        assert(same(paint(a), ref48) && same(paint(b), ref48));
+        doc->set_adopted_sheets({});
+
+        auto nested = std::make_shared<Element>("style", ElementNamespace::SVG);
+        nested->append_child(std::make_shared<Text>("text{font-size:36px}"));
+        b->append_child(nested);
+        assert(same(paint(a), ref36) && same(paint(b), ref36));
+        b->remove_child(nested);
+        assert(same(paint(a), baseline));
+        assert(same(paint(b), ref12));
+        assert(b_text->get_attribute("style").empty());
+    }
+
     // Only font-size is routed; the other SVG presentation properties remain
     // on their existing path, and invalid/important presentation values do not
     // replace a valid inherited size.
@@ -161,6 +237,17 @@ TEST(svg_font_size_follows_the_document_cascade) {
                        "<text id=\"t\" x=\"10\" y=\"80\" font-size=\"12\" style=\"font-size:bogus;fill:black\">AB</text>"), size(28)));
     assert(same(render("<style>#t{font-size:28px}</style>",
                        "<text id=\"t\" x=\"10\" y=\"80\" style=\"font-size:30px;font-size:bogus;fill:black\">AB</text>"), size(30)));
+    {
+        const std::string original = "font-size:bogus;fill:black;/*";
+        auto doc = HtmlParser::parse("<!doctype html><html><body><svg width=\"320\" height=\"120\" font-family=\"DejaVu Sans\" font-size=\"12\">"
+                                     "<text x=\"10\" y=\"80\" font-size=\"calc(1em)\" style=\"" + original + "\">AB</text>"
+                                     "</svg></body></html>");
+        auto svg = std::dynamic_pointer_cast<Element>(doc->body()->first_child());
+        auto child = std::dynamic_pointer_cast<Element>(svg->first_child());
+        assert(child && child->get_attribute("style") == original);
+        assert(same(SvgRenderer::render(svg, 320.0f, 120.0f), size(12)));
+        assert(child->get_attribute("style") == original);
+    }
     assert(same(render("", "<text x=\"10\" y=\"80\" font-size=\"40!important\">AB</text>"), baseline));
     assert(same(render("", "<text x=\"10\" y=\"80\" font-size=\"40 px\">AB</text>"), baseline));
     assert(same(render("", "<text x=\"10\" y=\"80\" font-size=\"0x20\">AB</text>"), baseline));

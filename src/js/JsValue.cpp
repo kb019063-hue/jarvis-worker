@@ -704,6 +704,11 @@ JsIntrinsics* JsValue::function_realm() const {
         // target's.
         if (m_extra->bound_target && m_extra->bound_target->is_function())
             return m_extra->bound_target->function_realm();
+        // GetFunctionRealm's proxy rule (§7.3.36 step 4): a callable proxy's
+        // realm is its target's, however deep the wrapping goes — the proxy
+        // is interposition, not a realm of its own.
+        const std::shared_ptr<ProxyData>& proxy_state = js_proxy_data_of(*this);
+        if (proxy_state) return proxy_state->target.function_realm();
         return m_extra->realm;
     }
     return nullptr;

@@ -815,13 +815,7 @@ JsValue ResponseObject::create_constructor() {
         std::string body;
         std::string form_mime;
         if (!args.empty() && !args[0].is_nullish()) {
-            if (dom::is_form_data(args[0])) {
-                if (!dom::form_data_body_init(args[0], body, form_mime)) {
-                    js_throw_type_error("Failed to construct 'Response': failed to serialize FormData.");
-                }
-            } else {
-                body = args[0].to_string();
-            }
+            extract_body_init(args[0], body, form_mime);
         }
         int status = 200;
         std::string status_text = "OK";

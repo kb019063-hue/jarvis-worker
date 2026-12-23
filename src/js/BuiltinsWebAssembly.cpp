@@ -817,9 +817,8 @@ JsValue set_global_value(Args args) {
     wasm::Global& global = this_thing<wasm::Global>("set WebAssembly.Global.value");
     const JsValue self = JsValue::current_this();
     if (!global.type.is_mutable) js_throw_type_error("set WebAssembly.Global.value: Can't set the value of an immutable global.");
-    if (args.empty()) js_throw_type_error("set WebAssembly.Global.value: Argument 0 is required");
     const Activation activation;
-    global.set(to_wasm(args[0], global.type.type, "set WebAssembly.Global.value"));
+    global.set(to_wasm(js_arg(args, 0), global.type.type, "set WebAssembly.Global.value"));
     return JsValue::make_undefined();
 }
 

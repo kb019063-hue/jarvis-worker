@@ -5,29 +5,6 @@
 
 namespace litebird {
 
-// Script expression completion is not modelled separately for try and
-// finally. Admit a script-level finalizer jump only if the whole while body
-// cannot produce an expression completion; functions have no script result.
-// Unknown statements are deliberately rejected rather than assumed empty.
-static bool has_empty_script_completion(const Stmt* stmt) {
-    if (!stmt) return true;
-    js_check_stack();
-    if (auto block = dynamic_cast<const BlockStmt*>(stmt)) {
-        for (const auto& child : block->statements)
-            if (!has_empty_script_completion(child.get())) return false;
-        return true;
-    }
-    if (auto branch = dynamic_cast<const IfStmt*>(stmt))
-        return has_empty_script_completion(branch->then_branch.get()) &&
-               has_empty_script_completion(branch->else_branch.get());
-    if (auto attempt = dynamic_cast<const TryStmt*>(stmt))
-        return has_empty_script_completion(attempt->block.get()) &&
-               has_empty_script_completion(attempt->handler.get()) &&
-               has_empty_script_completion(attempt->finalizer.get());
-    return dynamic_cast<const EmptyStmt*>(stmt) || dynamic_cast<const BreakStmt*>(stmt) ||
-           dynamic_cast<const ContinueStmt*>(stmt) || dynamic_cast<const ThrowStmt*>(stmt);
-}
-
 // Catch bindings are lexical: simple names, arrays, and objects (including
 // defaults and computed keys, with all catch parameters predeclared in TDZ).
 // Assignment targets remain outside this compiler's slice.
@@ -895,6 +872,10 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
             const size_t pending_slot = m_locals.size();
             add_local("");
             ++m_finalizer_depth;
+            // A jump (`break`/`continue`) out of the exception-handler copy of
+            // the finalizer must start from an empty completion rather than
+            // inheriting the try/catch arm's expression value (§14.15.3).
+            emit_empty_completion();
             compile_stmt(statement->finalizer.get());
             --m_finalizer_depth;
             emit_opcode(OpCode::OpGetLocal);
@@ -953,7 +934,7 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         }
         m_loops.push_back({loop_start, false, {}, {}, false, true, m_locals.size(), false,
                            m_protected_depth,
-                           m_is_function || has_empty_script_completion(each->body.get()),
+                           true,
                            m_finalizer_depth, m_inlined_finalizer_depth, m_catch_depth});
         compile_stmt(each->body.get());
         for (size_t at : m_loops.back().continues) patch_back_jump(at, loop_start);
@@ -1003,7 +984,7 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         size_t loop_start = m_function->chunk.code.size();
         m_loops.push_back({loop_start, true, {}, {}, false, false, m_locals.size(), false,
                            m_protected_depth,
-                           m_is_function || has_empty_script_completion(for_stmt->body.get()),
+                           true,
                            m_finalizer_depth, m_inlined_finalizer_depth, m_catch_depth});
         if (for_stmt->test) compile_expr(for_stmt->test.get());
         else emit_opcode(OpCode::OpTrue);
@@ -1070,7 +1051,7 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         size_t loop_start = m_function->chunk.code.size();
         m_loops.push_back({loop_start, false, {}, {}, false, false,
                            m_locals.size(), true, m_protected_depth,
-                           m_is_function || has_empty_script_completion(while_stmt->body.get()),
+                           true,
                            m_finalizer_depth, m_inlined_finalizer_depth, m_catch_depth});
         compile_expr(while_stmt->condition.get());
 
@@ -1108,7 +1089,7 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
         size_t loop_start = m_function->chunk.code.size();
         m_loops.push_back({loop_start, true, {}, {}, false, false, m_locals.size(), false,
                            m_protected_depth,
-                           m_is_function || has_empty_script_completion(do_stmt->body.get()),
+                           true,
                            m_finalizer_depth, m_inlined_finalizer_depth, m_catch_depth});
         compile_stmt(do_stmt->body.get());
         // `continue` in a `do`/`while` goes to the test, which follows.
@@ -1377,21 +1358,8 @@ void BytecodeCompiler::compile_switch(const SwitchStmt* stmt) {
     // A switch is not a loop: a plain `break` ends it, and an unlabelled
     // `continue` inside it targets the enclosing loop (ECMA-262 14.13.4.1),
     // so `continue` skips this context.
-    bool switch_completion_safe = m_is_function;
-    if (!switch_completion_safe) {
-        switch_completion_safe = true;
-        for (const auto& clause : stmt->cases) {
-            for (const auto& s : clause.statements) {
-                if (!has_empty_script_completion(s.get())) {
-                    switch_completion_safe = false;
-                    break;
-                }
-            }
-            if (!switch_completion_safe) break;
-        }
-    }
     m_loops.push_back({0, false, {}, {}, true, false, m_locals.size(), false,
-                       m_protected_depth, switch_completion_safe,
+                       m_protected_depth, true,
                        m_finalizer_depth, m_inlined_finalizer_depth, m_catch_depth});
     for (std::size_t i = 0; i < clause_count; ++i) {
         if (entry_jumps[i] != static_cast<size_t>(-1)) patch_jump(entry_jumps[i]);
@@ -1405,15 +1373,7 @@ void BytecodeCompiler::compile_switch(const SwitchStmt* stmt) {
     end_scope();
 }
 
-bool BytecodeCompiler::can_jump_to_loop(size_t target, bool /*is_break*/) const {
-    const Loop& loop = m_loops[target];
-    const bool unwinds_handlers = m_return_handlers.size() > static_cast<size_t>(loop.handler_depth);
-    const bool exits_finalizer = m_finalizer_depth > loop.finalizer_depth;
-    const bool exits_catch = m_catch_depth > loop.catch_depth;
-    if (!unwinds_handlers && !exits_finalizer && !m_catch_depth) return true;
-    if ((unwinds_handlers || exits_finalizer || exits_catch) && !loop.script_completion_safe) {
-        return false;
-    }
+bool BytecodeCompiler::can_jump_to_loop(size_t /*target*/, bool /*is_break*/) const {
     return true;
 }
 
@@ -1456,7 +1416,26 @@ void BytecodeCompiler::emit_loop_jump(size_t target, bool is_break) {
             if (handler.body) {
                 m_finalizer_depth = handler.finalizer_depth + 1;
                 m_inlined_finalizer_depth = handler.inlined_finalizer_depth;
-                compile_stmt(handler.body);
+                if (m_completion_slot >= 0) {
+                    // ECMA-262 §14.15.3: a finalizer that completes normally
+                    // discards its own value and keeps the arm's completion;
+                    // one that exits abruptly (`break`/`continue`/`throw`)
+                    // replaces it with its own completion (starting empty).
+                    const size_t saved_completion_slot = m_locals.size();
+                    emit_opcode(OpCode::OpGetLocal);
+                    emit_byte(static_cast<uint8_t>(m_completion_slot));
+                    add_local("");
+                    emit_empty_completion();
+                    compile_stmt(handler.body);
+                    emit_opcode(OpCode::OpGetLocal);
+                    emit_byte(static_cast<uint8_t>(saved_completion_slot));
+                    emit_opcode(OpCode::OpSetLocal);
+                    emit_byte(static_cast<uint8_t>(m_completion_slot));
+                    emit_opcode(OpCode::OpPop);
+                    emit_opcode(OpCode::OpPop);
+                } else {
+                    compile_stmt(handler.body);
+                }
                 m_locals.resize(handler.locals);
             }
         }

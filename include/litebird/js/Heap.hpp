@@ -23,6 +23,7 @@ class Node;
 /// and lets built-in methods check that `this` is the right kind of object.
 enum class ObjectClass : uint8_t {
     Plain, Array, Function, Error, DOMException, Date, RegExp, Map, Set, WeakMap, WeakSet,
+    WeakRef, FinalizationRegistry,
     Boolean, Number, String, Symbol, Arguments, Promise, Generator, Iterator,
     ModuleImportEnvironment, BigInt
 };
@@ -67,6 +68,12 @@ public:
     virtual bool get_last(JsObject* self, const std::string& name, JsValue& out) { (void)self; (void)name; (void)out; return false; }
     /// Offered every write first (see SetResult).
     virtual SetResult set(JsObject* self, const std::string& name, const JsValue& value) { (void)self; (void)name; (void)value; return SetResult::NotHandled; }
+    /// True when an explicitly defined own property shadows a native binding
+    /// property. A binding with an own readback mirror can use this to let
+    /// ordinary [[Set]] handle the author's property instead of its native setter.
+    virtual bool is_author_defined_property(JsObject* self, const std::string& name) const {
+        (void)self; (void)name; return false;
+    }
     /// True when `name` is a computed property: `name in obj`, hasOwnProperty.
     virtual bool has(JsObject* self, const std::string& name) { (void)self; (void)name; return false; }
     /// True when `name` is handled by this exotic object and must NOT delegate to prototypes (e.g. TypedArray canonical numeric indices).

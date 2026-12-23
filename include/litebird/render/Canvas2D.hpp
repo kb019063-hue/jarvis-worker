@@ -169,6 +169,10 @@ struct CanvasCompositePixelMetadata {
     uint8_t original_alpha{255};
     uint8_t shape_coverage{255};
     uint8_t clip_coverage{255};
+    // Phase 1334: the clip share came from a rasterised mask (a path clip)
+    // rather than a single-rect clip. The browser's masked pipeline answers
+    // `copy` under such a clip differently (see `compose_pixel_impl`).
+    bool clip_is_mask{false};
 };
 using CanvasCompositePixelFunction = Color (*)(const Color&, const Color&, const float*, float, bool, bool,
                                                 const CanvasCompositePixelMetadata&);
@@ -445,6 +449,11 @@ private:
     bool m_origin_clean{true};
 
     TransformMatrix2D m_ctm{TransformMatrix2D::identity()};
+    /// The pre-draw pixels of the whole bitmap while a `DestinationReadGuard`
+    /// is alive, indexed as `m_image->pixels` is.
+    std::vector<uint32_t> m_dst_snapshot;
+    bool m_dst_snapshot_active{false};
+
     std::vector<uint8_t> m_clip_mask; // Empty = unclipped; otherwise m_width * m_height coverage (0..255)
     bool m_clip_is_single_rect{false};
     float m_clip_x0{0.0f};
@@ -706,6 +715,26 @@ private:
         CanvasRenderingContext2D* context_{nullptr};
     };
     friend class ShadowCapture;
+    /// An operation that reads the destination — `copy`, `source-in`,
+    /// `source-out`, `destination-in`, `destination-atop` — changes the pixels
+    /// the shape does not reach as well: with an empty source its result is not
+    /// the destination, and the browser applies it to the whole clip region of
+    /// the draw. `copy` clears the canvas and a pair of anchors still clears
+    /// everything the shape misses (measured against Chromium 158, Phase 1380).
+    /// While one of these is alive the region's pre-draw pixels are kept beside
+    /// the bitmap, so the shape's own pixels compose against what was there and
+    /// not against the empty-source result painted first.
+    class DestinationReadGuard {
+    public:
+        explicit DestinationReadGuard(CanvasRenderingContext2D* context);
+        ~DestinationReadGuard();
+        DestinationReadGuard(const DestinationReadGuard&) = delete;
+        DestinationReadGuard& operator=(const DestinationReadGuard&) = delete;
+        [[nodiscard]] bool active() const { return context_ != nullptr; }
+    private:
+        CanvasRenderingContext2D* context_{nullptr};
+    };
+    friend class DestinationReadGuard;
     void rasterize_paths_to_mask(
         const std::vector<SubPath>& paths,
         FillRule rule,

@@ -7,7 +7,7 @@
 
 namespace litebird {
 
-/// `ArrayBuffer` and the typed arrays (`Uint8Array` … `Float64Array`).
+/// `ArrayBuffer` and the typed arrays (`Int8Array` … `BigUint64Array`).
 ///
 /// An `ArrayBuffer` is a byte buffer with no way to read it: a script gets at
 /// its bytes through a view. A typed array is one such view — a window of
@@ -84,11 +84,14 @@ bool typed_array_write(const JsValue& view, const uint8_t* bytes, std::size_t co
 ///
 /// `kind` is 0 for none, 1 for an `ArrayBuffer`, 2 for a typed-array view and
 /// 3 for a `DataView`. `element_type` is the view's index into
-/// `%TypedArray%`'s constructors (0 is Int8, 1 Uint8 … 7 Float64), and
-/// `byte_offset`/`byte_length`/`length_tracking` are the view's window.
+/// `%TypedArray%`'s constructors (0 is Int8 … 8 Float64, 9 BigInt64,
+/// 10 BigUint64), and `byte_offset`/`byte_length`/`length_tracking` are the
+/// view's window.
 /// `resizable` and `max_byte_length` describe the buffer itself or a view's
 /// native backing buffer. A detached buffer or out-of-bounds view answers
 /// false: there are no valid bytes/slots to clone.
+inline constexpr int kTypedArrayElementTypeCount = 11;
+
 struct BufferViewInfo {
     int kind{0};
     int element_type{0};
@@ -101,7 +104,7 @@ struct BufferViewInfo {
 };
 bool buffer_view_info(const JsValue& value, BufferViewInfo& out);
 
-/// The view's [[TypedArrayName]] — "Uint8Array" and its eight siblings — or
+/// The view's [[TypedArrayName]] — "Uint8Array" and its ten siblings — or
 /// null when the value is not a typed-array view. This is what
 /// `%TypedArray%.prototype[@@toStringTag]` answers (§23.2.3.38) and what
 /// `Object.prototype.toString` brands a view with (§20.1.3.6 step 16), which

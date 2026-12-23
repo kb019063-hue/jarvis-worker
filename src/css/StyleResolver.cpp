@@ -1235,6 +1235,23 @@ bool parse_font_variant_ligatures(std::string_view val, uint8_t& out) {
     return true;
 }
 
+/// CSS Fonts 4 §6.2's `font-variant-caps`: one keyword from a closed list.
+/// `historical-forms`, `lining-nums` and the rest of `font-variant`'s other
+/// components are not values of this property and are refused here -- the
+/// shorthand accepts them and does not hand them on.
+bool parse_font_variant_caps(std::string_view val, FontVariantCaps& out) {
+    const std::string_view trimmed = css_trim_view(val);
+    if (trimmed.empty()) return false;
+    if (ascii_iequals(trimmed, "normal")) { out = FontVariantCaps::Normal; return true; }
+    if (ascii_iequals(trimmed, "small-caps")) { out = FontVariantCaps::SmallCaps; return true; }
+    if (ascii_iequals(trimmed, "all-small-caps")) { out = FontVariantCaps::AllSmallCaps; return true; }
+    if (ascii_iequals(trimmed, "petite-caps")) { out = FontVariantCaps::PetiteCaps; return true; }
+    if (ascii_iequals(trimmed, "all-petite-caps")) { out = FontVariantCaps::AllPetiteCaps; return true; }
+    if (ascii_iequals(trimmed, "unicase")) { out = FontVariantCaps::Unicase; return true; }
+    if (ascii_iequals(trimmed, "titling-caps")) { out = FontVariantCaps::TitlingCaps; return true; }
+    return false;
+}
+
 bool parse_font_feature_ligatures(std::string_view val, uint8_t& out_enable, uint8_t& out_disable) {
     std::string_view trimmed = css_trim_view(val);
     if (trimmed.empty()) return false;
@@ -1303,6 +1320,9 @@ std::size_t ComputedStyle::hash() const {
     hash_combine(h, dark_color_scheme ? 1u : 0u);
     hash_combine(h, hash_float(width));
     hash_combine(h, hash_float(height));
+    hash_combine(h, hash_float(aspect_ratio_num));
+    hash_combine(h, hash_float(aspect_ratio_den));
+    hash_combine(h, (aspect_ratio_set ? 1u : 0u) | (aspect_ratio_auto ? 2u : 0u));
     hash_edges(h, margin);
     hash_edges(h, padding);
     hash_combine(h, hash_float(width_percent));
@@ -1362,13 +1382,34 @@ std::size_t ComputedStyle::hash() const {
         hash_color(h, box_shadow.color);
     }
     hash_combine(h, hash_float(font_size));
+    // Phase 1310: two styles that hold the same painted pixels but stand at
+    // different effective zooms answer `getComputedStyle` differently — the
+    // reader divides by this — so they may not share a cached style.
+    hash_combine(h, hash_float(zoom));
+    hash_combine(h, hash_float(effective_zoom));
     hash_combine(h, static_cast<std::size_t>(font_weight));
     hash_combine(h, static_cast<std::size_t>(font_style));
+    // The angle of `font-style: oblique <angle>` is part of the style: two
+    // boxes that differ only in it are drawn by different shears, so they must
+    // not share an interned style (Phase 1329).
+    hash_combine(h, font_style_oblique_stated ? 1u : 0u);
+    hash_combine(h, hash_float(font_style_oblique_deg));
     // Part of the key, not decoration: two boxes that differ only in
     // `font-kerning` measure to different widths, so they must not share a
     // cached style any more than they may share a cache of measured text.
     hash_combine(h, static_cast<std::size_t>(font_kerning));
+    // `font-stretch` is part of the key for the same reason: two boxes that
+    // differ only in the width they asked for measure to different widths.
+    hash_combine(h, hash_float(font_stretch));
     hash_combine(h, static_cast<std::size_t>(ligature_flags()));
+    // `font-variant-caps` inherits and changes the glyphs a run is measured and
+    // drawn with, so two styles that differ only in it are different styles.
+    hash_combine(h, static_cast<std::size_t>(font_variant_caps));
+    // And the two word separations, for the same reason: they are part of
+    // what the text measures, so two styles that differ only there may not
+    // share a cache entry.
+    hash_combine(h, hash_float(letter_spacing_px));
+    hash_combine(h, hash_float(word_spacing_px));
     if (!font_family.empty()) hash_combine(h, std::hash<std::string>{}(font_family));
     hash_combine(h, hash_float(line_height));
     hash_combine(h, hash_float(line_height_number));
@@ -1693,6 +1734,10 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
     // suite's count).
     s.border_color_currentcolor = 0;
     s.border_color = key->border_color;
+    // Phase 1310: the copy below is in the parent's painted pixels, and a
+    // generated or anonymous box lays out at the same zoom its parent does.
+    s.zoom = key->zoom;
+    s.effective_zoom = key->effective_zoom;
     s.color = key->color;
     s.font_size = key->font_size;
     s.font_weight = key->font_weight;
@@ -1703,8 +1748,17 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
     // lays it out and upright in the painter, however italic the computed style
     // said it was.
     s.font_style = key->font_style;
+    // The angle of an `oblique` inherits with it (CSS Fonts 4 §2.3 makes it
+    // part of the property): a `<span>` in an `oblique 30deg` box that kept
+    // the 14deg default would lean differently from the text around it.
+    s.font_style_oblique_stated = key->font_style_oblique_stated;
+    s.font_style_oblique_deg = key->font_style_oblique_deg;
     s.font_kerning = key->font_kerning;
+    s.letter_spacing_px = key->letter_spacing_px;
+    s.word_spacing_px = key->word_spacing_px;
+    s.font_stretch = key->font_stretch;
     s.font_variant_ligatures = key->font_variant_ligatures;
+    s.font_variant_caps = key->font_variant_caps;
     s.font_feature_lig_enable = key->font_feature_lig_enable;
     s.font_feature_lig_disable = key->font_feature_lig_disable;
     s.line_height = key->line_height;
@@ -1757,7 +1811,7 @@ std::size_t ComputedStylePool::unique_count() const {
 StyleSheet StyleResolver::default_user_agent_stylesheet() {
     const char* ua_css = R"(
         table { display: table; border-collapse: separate; border-spacing: 2px; }
-        caption { display: table-caption; }
+        caption { display: table-caption; text-align: center; }
         colgroup { display: table-column-group; }
         col { display: table-column; }
         thead, tbody, tfoot { display: table-row-group; }
@@ -3633,6 +3687,31 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         prop == "border-style" || prop == "inset") {
         auto tokens = split_tokens(trim(val));
         if (tokens.empty()) return true;
+        if (prop == "border-color") {
+            // CSS Backgrounds 3 §2.1: `border-color` is `<color>{1,4}` and
+            // is one declaration, so an invalid value invalidates it whole
+            // (CSS Syntax 3 §4.1.4): a width beside a colour colours no
+            // edge, a fifth value is not four, and a CSS-wide keyword is
+            // the whole value and never one side of it. The split below
+            // used to take the first four tokens and colour whichever
+            // parsed, where Chromium 158 paints `currentcolor` on all four
+            // (finding 1344). A token is accepted exactly where
+            // `apply_longhand` would accept it on its own.
+            if (tokens.size() > 4) return false;
+            for (const auto& token : tokens) {
+                std::string lower;
+                for (char c : token)
+                    lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+                if (lower == "inherit" || lower == "initial" || lower == "unset" ||
+                    lower == "revert" || lower == "revert-layer") {
+                    if (tokens.size() > 1) return false;
+                    continue;
+                }
+                if (lower == "currentcolor") continue;
+                Color parsed;
+                if (!Color::try_parse(token, parsed, Color(), false)) return false;
+            }
+        }
         std::string top, right, bottom, left;
         if (prop == "margin" || prop == "padding") {
             top = prop + "-top"; right = prop + "-right";
@@ -4054,14 +4133,29 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
             // cascade handles `revert` separately because it needs the UA tier.
             for (const char* name : {"font-size", "line-height", "font-family", "font-weight",
                                      "font-style", "font-kerning", "font-variant-ligatures",
-                                     "font-feature-settings"}) {
+                                     "font-variant-caps", "font-stretch", "font-feature-settings"}) {
                 out.emplace_back(name, whole);
             }
             return true;
         }
         std::string family;
         bool saw_size = false;
-        for (const auto& token : split_tokens(trim(val))) {
+        // Whether a token named the slant. The shorthand resets `font-style`
+        // to its initial value when it does not, so `font-style: oblique
+        // 45deg; font: 20px serif` is upright -- and the angle goes with the
+        // keyword it belongs to, which is why the reset is written as a value
+        // of the longhand rather than as a field the loop forgets to clear
+        // (Phase 1329).
+        bool saw_style = false;
+        // Likewise for the width keyword the shorthand may name before the
+        // size (Phase 1322's `font-stretch`), which the loop below has to be
+        // able to reset as well.
+        bool saw_stretch = false;
+        // The oblique angle is read from the token that follows the keyword,
+        // so the loop counts tokens rather than ranging over them.
+        const std::vector<std::string> tokens = split_tokens(trim(val));
+        for (std::size_t t = 0; t < tokens.size(); ++t) {
+            const std::string& token = tokens[t];
             std::string lowered;
             for (char c : token) lowered.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
             // The relative keywords are passed through as themselves: the
@@ -4071,14 +4165,48 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
                 out.emplace_back("font-weight", lowered);
             } else if (lowered == "normal") {
                 out.emplace_back("font-weight", "400");
+                out.emplace_back("font-style", "normal");
+                saw_style = true;
             }
             // The shorthand used to throw this token away, so `font: italic
             // 16px serif` set a size and a family and no slant at all -- the
             // one property in the shorthand with no place to be kept. It is
             // kept now, in the same longhand the expanded form sets.
-            else if (lowered == "italic") out.emplace_back("font-style", "italic");
-            else if (lowered == "oblique") out.emplace_back("font-style", "oblique");
+            else if (lowered == "italic") {
+                out.emplace_back("font-style", "italic");
+                saw_style = true;
+            }
+            else if (lowered == "oblique") {
+                // `font: oblique 10deg 16px serif` names the angle in a token
+                // of its own (CSS Fonts 4 §2.3). Before Phase 1329 the loop
+                // took the word and left the angle behind, and the angle was
+                // then read as neither a size nor a family and dropped.
+                std::string style = "oblique";
+                if (t + 1 < tokens.size()) {
+                    double degrees = 0.0;
+                    if (css_oblique_angle_degrees(css_trim_view(tokens[t + 1]), &degrees)) {
+                        style += ' ';
+                        style += tokens[t + 1];
+                        ++t;
+                    }
+                }
+                out.emplace_back("font-style", style);
+                saw_style = true;
+            }
             else if (lowered == "small-caps") continue;
+            // CSS Fonts 4 §2.2's `font` shorthand may name a width keyword
+            // before the size: `font: condensed 12px serif`. It reset
+            // `font-stretch` to normal and could not set it, so the keyword
+            // was read as the beginning of the family list and the element was
+            // given a family called "condensed". `normal` is the initial value
+            // of both weight and stretch, and the reset below covers it.
+            else if (lowered == "ultra-condensed" || lowered == "extra-condensed" ||
+                     lowered == "condensed" || lowered == "semi-condensed" ||
+                     lowered == "semi-expanded" || lowered == "expanded" ||
+                     lowered == "extra-expanded" || lowered == "ultra-expanded") {
+                out.emplace_back("font-stretch", lowered);
+                saw_stretch = true;
+            }
             else {
                 std::string size_part = token;
                 std::string lh_part;
@@ -4112,8 +4240,17 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         // `font: 16px serif` on the child of a `font-kerning: none` paragraph
         // kerns again, which is what the specification says and not what
         // inheritance would do if the shorthand were only a bag of longhands.
+        if (!saw_style) out.emplace_back("font-style", "normal");
         out.emplace_back("font-kerning", "auto");
         out.emplace_back("font-variant-ligatures", "normal");
+        // `font-variant-caps` is reset by `font` as well (CSS Fonts 4 §6.1: the
+        // shorthand resets every font property it does not name), so a child of
+        // a `small-caps` paragraph is full size again under `font: 16px serif`.
+        out.emplace_back("font-variant-caps", "normal");
+        // ... and to `normal` only when the shorthand did not name a width
+        // itself: the reset is emitted last, so a named keyword put before the
+        // size has to keep the reset off.
+        if (!saw_stretch) out.emplace_back("font-stretch", "normal");
         return true;
     }
 
@@ -4124,13 +4261,18 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         }
         if (lowered == "none") {
             out.emplace_back("font-variant-ligatures", "none");
+            // CSS Fonts 4 §6.1: `none` asks for no alternates of any kind, so
+            // the caps component is reset with the ligatures.
+            out.emplace_back("font-variant-caps", "normal");
             return true;
         }
         if (lowered == "normal") {
             out.emplace_back("font-variant-ligatures", "normal");
+            out.emplace_back("font-variant-caps", "normal");
             return true;
         }
         std::string lig_tokens;
+        std::string caps_token;
         bool seen_common = false, seen_disc = false, seen_hist = false, seen_ctx = false;
         const auto tokens = split_tokens(lowered);
         if (tokens.empty()) return false;
@@ -4158,8 +4300,12 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
             } else if (tok == "normal" || tok == "none") {
                 return false;
             } else if (tok == "small-caps" || tok == "all-small-caps" || tok == "petite-caps" ||
-                       tok == "all-petite-caps" || tok == "unicase" || tok == "titling-caps" ||
-                       tok == "historical-forms" || tok == "lining-nums" || tok == "oldstyle-nums" ||
+                       tok == "all-petite-caps" || tok == "unicase" || tok == "titling-caps") {
+                // §6.2: at most one caps keyword, and it is the longhand's own
+                // value -- a shorthand may not name two of them.
+                if (!caps_token.empty()) return false;
+                caps_token = tok;
+            } else if (tok == "historical-forms" || tok == "lining-nums" || tok == "oldstyle-nums" ||
                        tok == "proportional-nums" || tok == "tabular-nums" ||
                        tok == "diagonal-fractions" || tok == "stacked-fractions" ||
                        tok == "ordinal" || tok == "slashed-zero" || tok == "jis78" ||
@@ -4176,6 +4322,7 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
             }
         }
         out.emplace_back("font-variant-ligatures", lig_tokens.empty() ? "normal" : lig_tokens);
+        if (!caps_token.empty()) out.emplace_back("font-variant-caps", caps_token);
         return true;
     }
 
@@ -4715,7 +4862,8 @@ const std::vector<std::string>& StyleResolver::all_longhands() {
         "outline-width", "outline-style", "outline-color", "outline-offset",
         "box-shadow",
         "color", "font-family", "font-size", "font-weight", "font-style",
-        "font-kerning", "font-variant", "font-variant-ligatures", "font-stretch", "font-feature-settings",
+        "font-kerning", "font-variant", "font-variant-ligatures", "font-variant-caps",
+        "font-stretch", "font-feature-settings",
         "line-height", "letter-spacing", "word-spacing", "text-align",
         "text-align-last", "text-decoration-line", "text-decoration-color",
         "text-decoration-style", "text-decoration-thickness",
@@ -4983,7 +5131,12 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     // answer, so the box is still measured against its block.
     const bool deferred_keeps_viewport =
         deferred && (prop == "width" || prop == "min-width" || prop == "max-width");
-    if ((!deferred || deferred_keeps_viewport) && val.find('(') != std::string::npos) {
+    // `aspect-ratio`'s sides are numbers, not lengths: `resolve_calc_functions`
+    // would write `calc(8 * 2)` as `16.000000px`, which no number parse takes,
+    // and the ratio would never reach layout (Junco's `syn_calc`, row 155).
+    // The property's own branch evaluates the calculation instead.
+    if ((!deferred || deferred_keeps_viewport) && val.find('(') != std::string::npos &&
+        prop != "aspect-ratio") {
         // A percentage inside a `calc()` is a share of whatever the property
         // is measured against, and only some properties have that in the
         // cascade. A `font-size` percentage is of the inherited font size and
@@ -5062,6 +5215,7 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         else if (val_lower == "none") style.display = Display::None;
         else if (val_lower == "inline-block") style.display = Display::InlineBlock;
         else if (val_lower == "table") style.display = Display::Table;
+        else if (val_lower == "inline-table") { style.display = Display::InlineTable; style.inline_outside = true; }
         else if (val_lower == "table-row") style.display = Display::TableRow;
         else if (val_lower == "table-cell") style.display = Display::TableCell;
         else if (val_lower == "table-row-group" || val_lower == "table-header-group" ||
@@ -5714,6 +5868,76 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     } else if (prop == "box-sizing") {
         if (val == "border-box") style.box_sizing = BoxSizing::BorderBox;
         else if (val == "content-box") style.box_sizing = BoxSizing::ContentBox;
+    } else if (prop == "aspect-ratio") {
+        // CSS Sizing 4 §5.1: `auto || <ratio>`, either side, with a number
+        // that may be a math function. Anything that does not parse leaves
+        // the fields as they are — a declaration the grammar already refused
+        // never reaches here, and one whose `var()` failed to resolve has no
+        // ratio to give layout, which then keeps the behaviour it had before
+        // the property was read at all (row 155).
+        const std::string compact = [&] {
+            std::string out;
+            for (char ch : val) {
+                if (!std::isspace(static_cast<unsigned char>(ch))) out.push_back(ch);
+            }
+            return out;
+        }();
+        if (compact == "initial" || compact == "unset" || compact == "revert" ||
+            compact == "revert-layer") {
+            style.aspect_ratio_num = 0.0f;
+            style.aspect_ratio_den = 1.0f;
+            style.aspect_ratio_set = false;
+            style.aspect_ratio_auto = true;
+        } else {
+            std::string body = compact;
+            bool saw_auto = false;
+            auto take_auto = [&]() {
+                const std::size_t at = body.find("auto");
+                if (at == std::string::npos) return;
+                body.erase(at, 4);
+                saw_auto = true;
+            };
+            take_auto();
+            take_auto();
+            auto reset = [&] {
+                style.aspect_ratio_num = 0.0f;
+                style.aspect_ratio_den = 1.0f;
+                style.aspect_ratio_set = false;
+                style.aspect_ratio_auto = true;
+            };
+            if (body.empty()) {
+                // `auto` is the initial value: no preferred ratio, whatever
+                // an earlier declaration in the cascade set.
+                if (saw_auto) reset();
+            } else {
+                // The first `/` outside any brackets: `calc(4/2)` is one
+                // number, not a ratio of two halves that do not parse.
+                std::size_t slash = std::string::npos;
+                int depth = 0;
+                for (std::size_t i = 0; i < body.size(); ++i) {
+                    if (body[i] == '(') ++depth;
+                    else if (body[i] == ')') --depth;
+                    else if (body[i] == '/' && depth == 0) { slash = i; break; }
+                }
+                double num = 0.0;
+                double den = 1.0;
+                const std::string num_text = body.substr(0, slash);
+                const std::string den_text =
+                    slash == std::string::npos ? std::string() : body.substr(slash + 1);
+                CalcContext ctx;
+                const bool num_ok = calc_eval_number(num_text, ctx, num) && num >= 0.0;
+                const bool den_ok = den_text.empty() || calc_eval_number(den_text, ctx, den);
+                // A single number is a ratio over 1 (CSS Values 4 §2.1); an
+                // `auto` may sit on either side of it.
+                const bool one_number = slash == std::string::npos;
+                if (num_ok && den_ok && den > 0.0 && (one_number || den_text.size() > 0)) {
+                    style.aspect_ratio_num = static_cast<float>(num);
+                    style.aspect_ratio_den = static_cast<float>(den);
+                    style.aspect_ratio_set = true;
+                    style.aspect_ratio_auto = saw_auto;
+                }
+            }
+        }
     } else if (prop == "position") {
         if (val == "static") style.position = Position::Static;
         else if (val == "relative") style.position = Position::Relative;
@@ -6225,12 +6449,47 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         // `oblique` is kept apart from `italic` because a face declares which
         // it is, and `@font-face { font-style: oblique }` has to find the
         // oblique face. When neither can be had the two are answered alike:
-        // both are synthesised by the same shear.
-        if (val_lower == "inherit" || val_lower == "unset")
+        // both are synthesised by the same shear -- by the angle's own shear
+        // since Phase 1329, where the whole value used to be the keyword and
+        // `oblique 10deg` was dropped as no value of this property.
+        //
+        // CSS Fonts 4 §2.3 makes the angle the computed value, on Chromium's
+        // quarter-degree grid: `oblique 0.1deg` computes to `normal`, because
+        // the grid truncates it to zero, and the paint follows the computed
+        // value rather than the written one.
+        const auto take_parent = [&]() {
             style.font_style = m_inherit_parent ? m_inherit_parent->font_style : FontStyle::Normal;
-        else if (val_lower == "italic") style.font_style = FontStyle::Italic;
-        else if (val_lower.starts_with("oblique")) style.font_style = FontStyle::Oblique;
-        else style.font_style = FontStyle::Normal;
+            const bool stated = m_inherit_parent && m_inherit_parent->font_style_oblique_stated;
+            style.font_style_oblique_stated = stated;
+            style.font_style_oblique_deg = stated ? m_inherit_parent->font_style_oblique_deg
+                                                  : kObliqueDefaultDegrees;
+        };
+        if (val_lower == "inherit" || val_lower == "unset") {
+            take_parent();
+        } else if (val_lower == "italic") {
+            style.font_style = FontStyle::Italic;
+            style.font_style_oblique_stated = false;
+            style.font_style_oblique_deg = kObliqueDefaultDegrees;
+        } else if (val_lower.rfind("oblique", 0) == 0) {
+            double degrees = 0.0;
+            const bool stated = css_oblique_angle_degrees(
+                css_trim_view(std::string_view(val_lower).substr(7)), &degrees);
+            const double quarters = stated ? std::trunc(degrees * 4.0) / 4.0 : 0.0;
+            if (stated && quarters == 0.0) {
+                style.font_style = FontStyle::Normal;
+                style.font_style_oblique_stated = false;
+                style.font_style_oblique_deg = kObliqueDefaultDegrees;
+            } else {
+                style.font_style = FontStyle::Oblique;
+                style.font_style_oblique_stated = stated;
+                style.font_style_oblique_deg = stated ? static_cast<float>(quarters)
+                                                      : kObliqueDefaultDegrees;
+            }
+        } else {
+            style.font_style = FontStyle::Normal;
+            style.font_style_oblique_stated = false;
+            style.font_style_oblique_deg = kObliqueDefaultDegrees;
+        }
     } else if (prop == "font-kerning") {
         // `auto` and `normal` both mean the pair adjustments happen here; only
         // `none` stops them. Anything else is not a value of this property and
@@ -6241,6 +6500,29 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         else if (val_lower == "none") style.font_kerning = FontKerning::None;
         else if (val_lower == "normal") style.font_kerning = FontKerning::Normal;
         else if (val_lower == "auto" || val_lower == "initial") style.font_kerning = FontKerning::Auto;
+    } else if (prop == "letter-spacing" || prop == "word-spacing") {
+        // CSS Text 3 §3.1. `normal` is the initial value and adds nothing; a
+        // length is resolved here, where the element's own font size is known,
+        // because `em` is relative to it. A percentage is not a value of
+        // either property and leaves the inherited one alone. Both inherit:
+        // `letter-spacing` on a `<p>` spaces its `<span>`s too.
+        float& value = prop == "letter-spacing" ? style.letter_spacing_px
+                                                : style.word_spacing_px;
+        if (val_lower == "initial" || val_lower == "unset") {
+            value = 0.0f;
+        } else if (val_lower != "inherit") {
+            // A share is of the element's own font size, which is known here,
+            // and it is resolved now: Chromium 158 lays `letter-spacing: 10%`
+            // out at 2px a character under a 20px font, and `word-spacing:
+            // 50%` at 10px, while `getComputedStyle` keeps answering the
+            // share as written. `parse_length` leaves a percentage's number
+            // behind, which is what this multiplies.
+            if (val.find('%') != std::string::npos) {
+                value = parse_length(val, 0.0f) * style.font_size / 100.0f;
+            } else {
+                value = parse_length(val, 0.0f);
+            }
+        }
     } else if (prop == "font-variant-ligatures") {
         if (val_lower == "inherit" || val_lower == "unset") {
             style.font_variant_ligatures = m_inherit_parent ? m_inherit_parent->font_variant_ligatures : FontVariantLigatures::Normal;
@@ -6251,6 +6533,18 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             if (parse_font_variant_ligatures(val_lower, parsed)) {
                 style.font_variant_ligatures = parsed;
             }
+        }
+    } else if (prop == "font-variant-caps") {
+        // CSS Fonts 4 §6.2: one of six keywords, and anything else is not a
+        // declaration of this property at all -- the inherited value stands,
+        // which is what dropping it amounts to.
+        if (val_lower == "inherit" || val_lower == "unset") {
+            style.font_variant_caps = m_inherit_parent ? m_inherit_parent->font_variant_caps : FontVariantCaps::Normal;
+        } else if (val_lower == "initial") {
+            style.font_variant_caps = FontVariantCaps::Normal;
+        } else {
+            FontVariantCaps parsed = FontVariantCaps::Normal;
+            if (parse_font_variant_caps(val_lower, parsed)) style.font_variant_caps = parsed;
         }
     } else if (prop == "font-feature-settings") {
         if (val_lower == "inherit" || val_lower == "unset") {
@@ -6264,6 +6558,45 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             if (parse_font_feature_ligatures(val_lower, en, dis)) {
                 style.font_feature_lig_enable = en;
                 style.font_feature_lig_disable = dis;
+            }
+        }
+    } else if (prop == "font-stretch") {
+        // CSS Fonts 4 §2.2 and §2.4: nine keywords, or `<percentage [0,∞]>`
+        // -- any non-negative percentage, not only the nine rungs' own values
+        // and not only 50%..200%. Chromium 158 takes `0%` and `300%` and
+        // reports them back as computed values; what they *select* is the end
+        // of the ladder (rung 1 and rung 9, see `font_width_class`). Only a
+        // negative percentage is outside the grammar, and a negative one
+        // leaves the inherited value standing -- the landing session's trial
+        // measured both halves of that on Chromium 158.0.8127.0.
+        // Inherited, so `inherit` and `unset` are the parent's value; the
+        // computed value is the percentage, which is what this keeps, and what
+        // `font_width_class()` turns into the width class the font layer
+        // matches on. Until Phase 1322 this property was on the list of known
+        // properties with no branch here at all: accepted, inherited, answered
+        // by `getComputedStyle`, and read by nothing -- every run of text was
+        // measured and drawn at the normal width whatever the page asked for.
+        static const std::unordered_map<std::string, float> s_stretch_percent = {
+            {"ultra-condensed", 50.0f}, {"extra-condensed", 62.5f}, {"condensed", 75.0f},
+            {"semi-condensed", 87.5f},  {"normal", 100.0f},         {"semi-expanded", 112.5f},
+            {"expanded", 125.0f},       {"extra-expanded", 150.0f}, {"ultra-expanded", 200.0f},
+        };
+        if (val_lower == "inherit" || val_lower == "unset") {
+            style.font_stretch = m_inherit_parent ? m_inherit_parent->font_stretch : 100.0f;
+        } else if (val_lower == "initial") {
+            style.font_stretch = 100.0f;
+        } else if (const auto found = s_stretch_percent.find(val_lower); found != s_stretch_percent.end()) {
+            style.font_stretch = found->second;
+        } else if (val_lower.size() >= 2 && val_lower.ends_with('%')) {
+            const std::string number = val_lower.substr(0, val_lower.size() - 1);
+            char* end = nullptr;
+            const double percent = std::strtod(number.c_str(), &end);
+            // Out of the grammar is not a value the element can have: a
+            // negative percentage is dropped and the inherited value stands,
+            // as a browser does, rather than being clamped into looking valid.
+            // `0%` and `300%` are in the grammar and are kept as computed.
+            if (end != number.c_str() && *end == '\0' && std::isfinite(percent) && percent >= 0.0) {
+                style.font_stretch = static_cast<float>(percent);
             }
         }
     } else if (prop == "font-family") {
@@ -6314,6 +6647,54 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
                 style.text_indent_percent = kNoPercent;
                 style.text_indent_calc = 0.0f;
             }
+        }
+    } else if (prop == "zoom") {
+        // CSS Viewport 1 §5.3 (Phase 1310): the number this element's subtree
+        // lays out at. `normal` and `initial` are 1, a percentage is its share,
+        // and anything that is not a positive finite number lays out as 1 —
+        // which is what a zoom of zero or less is (Phase 1259 wrote the rule
+        // for the computed value; the grammar table already refuses a negative
+        // one before it is a declaration at all). The declaration's text still
+        // answers `getComputedStyle().zoom` as written; `style.zoom` is the
+        // number the layout half scales by.
+        if (val_lower == "inherit" || val_lower == "unset") {
+            style.zoom = m_inherit_parent ? m_inherit_parent->zoom : 1.0f;
+        } else if (val_lower == "initial" || val_lower == "normal") {
+            style.zoom = 1.0f;
+        } else {
+            std::string value = val_lower;
+            if (value.find("calc(") != std::string::npos || value.find("min(") != std::string::npos ||
+                value.find("max(") != std::string::npos || value.find("clamp(") != std::string::npos) {
+                // A calculation that folds to a number or a percentage is a
+                // zoom (Phase 1259); one that will not fold is no zoom.
+                value = resolve_calc_functions(value, m_viewport_width);
+            }
+            const char* text = value.c_str();
+            char* end = nullptr;
+            const double number = std::strtod(text, &end);
+            const bool numeric_end =
+                end != text && (*end == '\0' || std::isspace(static_cast<unsigned char>(*end)));
+            const bool percent_end =
+                end != text && *end == '%' && (end[1] == '\0' || std::isspace(static_cast<unsigned char>(end[1])));
+            if (end == text) {
+                // `bogus` and every other token that is not a number: not a
+                // declaration this branch applies. CssParser does not filter
+                // through the grammar table, so it reaches here, and writing
+                // `1` over the zoom the cascade already holds would let an
+                // invalid `zoom: -1` undo a valid `zoom: 0.5` before it
+                // (Virel's trial of this pull request, 21 December 2026).
+            } else if (number == 0.0 && (numeric_end || percent_end)) {
+                // A zoom of zero lays out as one (Phase 1259).
+                style.zoom = 1.0f;
+            } else if (number < 0.0 || !std::isfinite(number)) {
+                // A negative or unbounded number is no declaration either.
+            } else if (percent_end) {
+                style.zoom = static_cast<float>(number / 100.0);
+            } else if (numeric_end) {
+                style.zoom = static_cast<float>(number);
+            }
+            // A dimension (`10px`) or trailing junk is not a number, and the
+            // zoom the cascade holds stands.
         }
     } else if (prop == "direction") {
         // Inherited, so `inherit`/`unset` need no branch: the value copied
@@ -6671,28 +7052,52 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         if (v.find("inline-size") != std::string::npos) style.container_type = ContainerType::InlineSize;
         else if (v.find("size") != std::string::npos) style.container_type = ContainerType::Size;
     } else if (prop == "contain") {
-        uint8_t flags = 0;
-        std::stringstream ss(val);
-        std::string tok;
-        while (ss >> tok) {
-            if (tok == "none") {
-                flags = 0;
-                break;
-            } else if (tok == "strict") {
-                flags = static_cast<uint8_t>(Containment::Strict);
-            } else if (tok == "content") {
-                flags = static_cast<uint8_t>(Containment::Content);
-            } else if (tok == "layout") {
-                flags |= static_cast<uint8_t>(Containment::Layout);
-            } else if (tok == "paint") {
-                flags |= static_cast<uint8_t>(Containment::Paint);
-            } else if (tok == "size") {
-                flags |= static_cast<uint8_t>(Containment::Size);
-            } else if (tok == "style") {
-                flags |= static_cast<uint8_t>(Containment::Style);
-            }
+        // CSS Containment 3 §3: `none | strict | content | [ size || layout ||
+        // style || paint || inline-size ]`. `strict` and `content` are whole
+        // values and take no companion, `size` and `inline-size` name the same
+        // two axes and cannot both appear, and no keyword repeats. A value the
+        // grammar refuses drops the declaration, which is what Chromium 158
+        // does: asked with `contain: paint bogus` on the root it left the
+        // body's background on the canvas, where `contain: paint` took it off,
+        // and `contain: inline-size size` read as `none`. The loop before this
+        // took every keyword it knew and quietly dropped the rest, so one
+        // unknown word narrowed the value instead of refusing it -- and it read
+        // `val`, not `val_lower`, so `contain: PAINT` was ignored outright.
+        std::vector<std::string> tokens;
+        {
+            std::stringstream ss(val_lower);
+            std::string tok;
+            while (ss >> tok) tokens.push_back(tok);
         }
-        style.containment = flags;
+        uint8_t flags = 0;
+        bool valid = !tokens.empty();
+        for (const std::string& tok : tokens) {
+            if (tok == "none" || tok == "strict" || tok == "content") {
+                if (tokens.size() != 1) { valid = false; break; }
+                flags = tok == "none" ? 0
+                     : tok == "strict" ? static_cast<uint8_t>(Containment::Strict)
+                                       : static_cast<uint8_t>(Containment::Content);
+                continue;
+            }
+            uint8_t bit = 0;
+            if (tok == "layout") bit = static_cast<uint8_t>(Containment::Layout);
+            else if (tok == "paint") bit = static_cast<uint8_t>(Containment::Paint);
+            else if (tok == "style") bit = static_cast<uint8_t>(Containment::Style);
+            else if (tok == "size") bit = static_cast<uint8_t>(Containment::Size);
+            else if (tok == "inline-size") bit = static_cast<uint8_t>(Containment::InlineSize);
+            else { valid = false; break; }
+            if ((flags & bit) != 0) { valid = false; break; }   // a keyword twice
+            if (((bit == static_cast<uint8_t>(Containment::Size)) &&
+                 (flags & static_cast<uint8_t>(Containment::InlineSize)) != 0) ||
+                ((bit == static_cast<uint8_t>(Containment::InlineSize)) &&
+                 (flags & static_cast<uint8_t>(Containment::Size)) != 0)) {
+                valid = false; break;                            // the two axes are one choice
+            }
+            flags |= bit;
+        }
+        // A refused value leaves the style as it was, the way a declaration
+        // the parser drops never reaches the cascade.
+        if (valid) style.containment = flags;
     }
 }
 
@@ -7279,6 +7684,8 @@ ComputedStyle StyleResolver::resolve_pseudo_element(const std::shared_ptr<Elemen
             pseudo.display = Display::Flex;
         } else if (pseudo.display == Display::InlineGrid) {
             pseudo.display = Display::Grid;
+        } else if (pseudo.display == Display::InlineTable) {
+            pseudo.display = Display::Table;
         }
     }
     if ((pseudo.is_out_of_flow() || pseudo.is_floated()) && pseudo.inline_outside) pseudo.inline_outside = false;
@@ -7651,8 +8058,62 @@ bool StyleResolver::container_queries_match(const std::shared_ptr<Element>& elem
 // 4 unlayered author `!important`, 5 layered author `!important`, 6 UA
 // `!important` -- the order of CSS Cascade 5 §6.1 with no user sheet, where
 // the UA sheet is asked only for `::backdrop`.
+// Phase 1310, CSS Viewport 1 §5.3: every length of a style is stored in the
+// pixels the page paints — the declared value times the element's effective
+// zoom — so layout works in painted pixels without reading `zoom` anywhere.
+// A negative sentinel (`auto`, `normal`, `fit-content`) keeps its sign, a
+// percentage is a share and does not scale, `line_height_number` is a
+// multiplier, and the translation half of a transform scales with the rest
+// of the subtree while the rotation and scale halves do not change.
+void scale_lengths(ComputedStyle& s, float factor) {
+    if (factor == 1.0f) return;
+    auto px = [factor](float& v) { if (v >= 0.0f) v *= factor; };
+    auto edges = [&px](EdgeSizes& e) { px(e.top); px(e.right); px(e.bottom); px(e.left); };
+    px(s.width); px(s.height);
+    px(s.min_width); px(s.max_width); px(s.min_height); px(s.max_height);
+    edges(s.margin); edges(s.padding); edges(s.border_width);
+    px(s.outline_width); px(s.outline_offset);
+    px(s.border_radius);
+    px(s.font_size);
+    px(s.line_height); // -1 is `normal`, a multiplier is `line_height_number`
+    px(s.text_indent); px(s.text_indent_calc);
+    px(s.text_decoration_thickness); px(s.text_underline_offset);
+    px(s.border_spacing_x); px(s.border_spacing_y);
+    px(s.top); px(s.right); px(s.bottom); px(s.left);
+    px(s.gap); px(s.flex_basis); // -1 is `auto`
+    px(s.column_width);
+    px(s.grid_column_gap); px(s.grid_row_gap);
+    px(s.calc_parts.width); px(s.calc_parts.height);
+    px(s.calc_parts.min_width); px(s.calc_parts.max_width);
+    px(s.calc_parts.min_height); px(s.calc_parts.max_height);
+    edges(s.calc_parts.margin); edges(s.calc_parts.padding); edges(s.calc_parts.inset);
+    px(s.box_shadow.x_offset); px(s.box_shadow.y_offset); px(s.box_shadow.blur);
+    for (auto& c : s.background_position_x_layers) if (!c.percent) px(c.value);
+    for (auto& c : s.background_position_y_layers) if (!c.percent) px(c.value);
+    for (auto& l : s.background_size_layers) {
+        if (!l.w.percent && !l.w.auto_size) px(l.w.value);
+        if (!l.h.percent && !l.h.auto_size) px(l.h.value);
+    }
+    // The matrix is parsed from the declared text above this call, so its
+    // translation is still in the element's own units (Transforms 1 §2.2).
+    s.transform_matrix.e *= factor;
+    s.transform_matrix.f *= factor;
+}
+
 ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Element>& element, int which,
                                                     ComputedStyle style, bool with_user_agent_sheet) const {
+    // Phase 1310: the style handed in is the originating element's, already
+    // in painted pixels; a generated box's own declarations are in its own
+    // units, so the copy comes back to declared units first and the whole
+    // style goes back to painted pixels when the cascade is over, at the
+    // originating element's effective zoom (`zoom` does not inherit, and a
+    // declaration of it on a generated box is not a thing this engine
+    // scales by).
+    const float pseudo_effective_zoom = style.effective_zoom;
+    if (pseudo_effective_zoom > 0.0f && pseudo_effective_zoom != 1.0f) {
+        scale_lengths(style, 1.0f / pseudo_effective_zoom);
+        style.effective_zoom = 1.0f;
+    }
     struct Matched {
         int tier;
         int layer_key;
@@ -7783,6 +8244,10 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
         style.transform_matrix = parse_transform_matrix(style.transform_str);
     }
     resolve_currentcolor_borders(style);
+    // Phase 1310: back to the originating element's painted pixels, with
+    // this box's declarations scaled by them (the entry above divided).
+    style.effective_zoom = pseudo_effective_zoom;
+    scale_lengths(style, pseudo_effective_zoom);
     return style;
 }
 
@@ -7849,7 +8314,14 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.display = element->has_attribute("open") ? Display::Block : Display::None;
     }
     // Relative (em/ex/ch) lengths resolve against the inherited font size.
-    m_em_base = parent_style ? parent_style->font_size : 16.0f;
+    // Relative (em/ex/ch) lengths resolve against the inherited font size,
+    // in this element's own units: the parent's style holds painted pixels
+    // (Phase 1310), and the whole style is multiplied by the effective zoom
+    // once the cascade is over, so the basis comes back to declared units
+    // here first.
+    m_em_base = parent_style && parent_style->effective_zoom > 0.0f
+                    ? parent_style->font_size / parent_style->effective_zoom
+                    : (parent_style ? parent_style->font_size : 16.0f);
 
     // Inherit properties from parent
     if (parent_style) {
@@ -7858,8 +8330,18 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.font_size = parent_style->font_size;
         style.font_weight = parent_style->font_weight;
         style.font_style = parent_style->font_style;
+        // The angle of an `oblique` is part of the property and inherits with
+        // it (CSS Fonts 4 §2.3): a `<span>` in an `oblique 30deg` box leans by
+        // 30deg, and one that kept the 14deg default would lean differently
+        // from the text on either side of it (Phase 1329).
+        style.font_style_oblique_stated = parent_style->font_style_oblique_stated;
+        style.font_style_oblique_deg = parent_style->font_style_oblique_deg;
         style.font_kerning = parent_style->font_kerning;
+        style.letter_spacing_px = parent_style->letter_spacing_px;
+        style.word_spacing_px = parent_style->word_spacing_px;
+        style.font_stretch = parent_style->font_stretch;
         style.font_variant_ligatures = parent_style->font_variant_ligatures;
+        style.font_variant_caps = parent_style->font_variant_caps;
         style.font_feature_lig_enable = parent_style->font_feature_lig_enable;
         style.font_feature_lig_disable = parent_style->font_feature_lig_disable;
         if (!parent_style->font_family.empty()) style.font_family = parent_style->font_family;
@@ -7901,6 +8383,21 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         if (parent_style->unicode_bidi == UnicodeBidi::BidiOverride ||
             parent_style->unicode_bidi == UnicodeBidi::IsolateOverride) {
             style.unicode_bidi = parent_style->unicode_bidi;
+        }
+        // Phase 1310: the copy above is in the parent's painted pixels, and
+        // the declarations applied below are in this element's own units, so
+        // the inherited lengths come back to declared units here. Everything
+        // is multiplied by this element's effective zoom once the cascade is
+        // over, which puts the inherited values back where the parent's
+        // effective zoom left them and scales the declarations by this
+        // element's own.
+        if (parent_style->effective_zoom > 0.0f && parent_style->effective_zoom != 1.0f) {
+            const float inv = 1.0f / parent_style->effective_zoom;
+            style.font_size *= inv;
+            style.text_indent *= inv;
+            style.text_indent_calc *= inv;
+            style.text_underline_offset *= inv;
+            if (style.line_height >= 0.0f) style.line_height *= inv;
         }
     }
 
@@ -8209,7 +8706,11 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     const float inherited_font_size = style.font_size;
     const std::string inherited_font_family = style.font_family;
     const FontKerning inherited_font_kerning = style.font_kerning;
+    const float inherited_letter_spacing = style.letter_spacing_px;
+    const float inherited_word_spacing = style.word_spacing_px;
+    const float inherited_font_stretch = style.font_stretch;
     const uint8_t inherited_font_variant_ligatures = style.font_variant_ligatures;
+    const FontVariantCaps inherited_font_variant_caps = style.font_variant_caps;
     const uint8_t inherited_font_feature_lig_enable = style.font_feature_lig_enable;
     const uint8_t inherited_font_feature_lig_disable = style.font_feature_lig_disable;
     // Reverting an inherited font property with no UA declaration inherits
@@ -8534,6 +9035,34 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             apply_declaration(style, p, value);
         }
     };
+    // The `dir` attribute is a presentational hint: below every author
+    // declaration (the `direction_declared` / `unicode_bidi_declared` guards
+    // — a declared `direction`, `inherit` included, wins over the element's
+    // own attribute), above plain inheritance (it beats the value copied from
+    // the parent). Settling `style.direction` from `dir` here, before
+    // `settle_axis("direction")` and the declaration loop below, ensures that
+    // logical properties (`margin-inline-start`, `padding-inline-start`,
+    // `inset-inline-start`, etc.) on `<div dir="rtl">` resolve using the
+    // element's final direction (CSS Logical 1 §4).
+    if (element && !element->is_foreign() && (!direction_declared || !unicode_bidi_declared)) {
+        const std::string dir = element->get_attribute("dir");
+        const bool is_ltr = ascii_iequals(dir, "ltr");
+        const bool is_rtl = !is_ltr && ascii_iequals(dir, "rtl");
+        const bool is_auto = !is_ltr && !is_rtl && ascii_iequals(dir, "auto");
+        if (is_ltr || is_rtl || is_auto) {
+            if (!direction_declared) {
+                if (is_ltr) style.direction = Direction::Ltr;
+                else if (is_rtl) style.direction = Direction::Rtl;
+                else {
+                    const int level = bidi_paragraph_utf8(element->text_content(), -1).base_level;
+                    style.direction = level == 1 ? Direction::Rtl : Direction::Ltr;
+                }
+            }
+            if (!unicode_bidi_declared && element->tag_name() != "bdo") {
+                style.unicode_bidi = UnicodeBidi::Isolate;
+            }
+        }
+    }
     settle_axis("writing-mode");
     settle_axis("direction");
     const auto cell_hint = element ? table_cell_padding_hint(*element) : std::nullopt;
@@ -8619,7 +9148,8 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                 static const std::unordered_set<std::string> s_inherited = {
                     "color", "font-size", "font-family", "font-weight", "font-style",
                     "font-kerning", "font-variant", "font-variant-ligatures",
-                    "font-feature-settings", "font-stretch", "line-height", "letter-spacing",
+                    "font-variant-caps", "font-feature-settings", "font-stretch", "line-height",
+                    "letter-spacing",
                     "word-spacing", "text-align", "text-transform", "text-indent",
                     "white-space", "visibility", "cursor", "direction", "quotes",
                     "list-style-type", "list-style-position", "list-style-image",
@@ -8665,7 +9195,11 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                     else if (longhand == "color-scheme") style.dark_color_scheme = inherited_dark_color_scheme;
                     else if (longhand == "font-family") style.font_family = inherited_font_family;
                     else if (longhand == "font-kerning") style.font_kerning = inherited_font_kerning;
+                    else if (longhand == "letter-spacing") style.letter_spacing_px = inherited_letter_spacing;
+                    else if (longhand == "word-spacing") style.word_spacing_px = inherited_word_spacing;
+                    else if (longhand == "font-stretch") style.font_stretch = inherited_font_stretch;
                     else if (longhand == "font-variant-ligatures") style.font_variant_ligatures = inherited_font_variant_ligatures;
+                    else if (longhand == "font-variant-caps") style.font_variant_caps = inherited_font_variant_caps;
                     else if (longhand == "font-feature-settings") {
                         style.font_feature_lig_enable = inherited_font_feature_lig_enable;
                         style.font_feature_lig_disable = inherited_font_feature_lig_disable;
@@ -8716,7 +9250,8 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             const std::string value = resolve_font_value(declaration->value);
             if (is_font_revert(value)) {
                 for (const char* name : {"line-height", "font-family", "font-weight", "font-style",
-                                         "font-kerning", "font-variant-ligatures", "font-feature-settings"}) {
+                                         "font-kerning", "font-variant-ligatures", "font-variant-caps",
+                                         "font-stretch", "font-feature-settings"}) {
                     revert_font_longhand(name);
                 }
                 reapply_font_size_after(declaration);
@@ -8786,6 +9321,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             if (keyword == "revert" &&
                 (prop == "line-height" || prop == "font-family" || prop == "font-weight" ||
                  prop == "font-style" || prop == "font-kerning" || prop == "font-variant-ligatures" ||
+                 prop == "font-variant-caps" || prop == "font-stretch" ||
                  prop == "font-feature-settings")) {
                 revert_font_longhand(prop.c_str());
                 continue;
@@ -8867,9 +9403,11 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             style.display = Display::Flex;
         } else if (style.display == Display::InlineGrid) {
             style.display = Display::Grid;
+        } else if (style.display == Display::InlineTable) {
+            style.display = Display::Table;
         }
     }
-    // Blockified: `inline-flex` and `inline-grid` become `flex` and `grid`.
+    // Blockified: `inline-flex`, `inline-grid`, and `inline-table` become `flex`, `grid`, and `table`.
     if ((style.is_out_of_flow() || style.is_floated()) && style.inline_outside) {
         style.inline_outside = false;
     }
@@ -8892,39 +9430,22 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.transform_matrix = parse_transform_matrix(style.transform_str);
     }
 
-    // The `dir` attribute is a presentational hint: below every author
-    // declaration (the `direction_declared` / `unicode_bidi_declared` guards
-    // — a declared `direction`, `inherit` included, wins over the element's
-    // own attribute), above plain inheritance (it beats the value copied from
-    // the parent). It is applied here, after the cascade, because
-    // `apply_longhand` has no parent to answer `inherit` with; the inheritance
-    // copy above already ran. `dir` is an HTML enumerated attribute: ASCII
-    // case-insensitive, and a value that is none of the three means no hint at
-    // all. `auto` resolves once, over the element's whole text (HTML §3.2.5's
-    // element-level first strong character), not per paragraph. Per HTML
-    // §15.3.5, any element with a valid `dir` attribute (other than `<bdo>`,
-    // whose UA rule keeps `bidi-override`) also isolates its content.
-    if (element && !element->is_foreign() && (!direction_declared || !unicode_bidi_declared)) {
-        const std::string dir = element->get_attribute("dir");
-        const bool is_ltr = ascii_iequals(dir, "ltr");
-        const bool is_rtl = !is_ltr && ascii_iequals(dir, "rtl");
-        const bool is_auto = !is_ltr && !is_rtl && ascii_iequals(dir, "auto");
-        if (is_ltr || is_rtl || is_auto) {
-            if (!direction_declared) {
-                if (is_ltr) style.direction = Direction::Ltr;
-                else if (is_rtl) style.direction = Direction::Rtl;
-                else {
-                    const int level = bidi_paragraph_utf8(element->text_content(), -1).base_level;
-                    style.direction = level == 1 ? Direction::Rtl : Direction::Ltr;
-                }
-            }
-            if (!unicode_bidi_declared && element->tag_name() != "bdo") {
-                style.unicode_bidi = UnicodeBidi::Isolate;
-            }
-        }
-    }
-
     resolve_currentcolor_borders(style);
+    // Phase 1310, CSS Viewport 1 §5.3: the cascade is over, so the style is
+    // in this element's own units — declarations as written, inherited
+    // lengths back where the parent's zoom left them — and everything of a
+    // length is now multiplied by the effective zoom of the element's
+    // subtree, which is the pixels layout works in from here. The computed
+    // style divides by the same number again (finding 1310).
+    style.effective_zoom = (parent_style ? parent_style->effective_zoom : 1.0f) * style.zoom;
+    if (!(style.effective_zoom > 0.0f)) style.effective_zoom = 1.0f;
+    scale_lengths(style, style.effective_zoom);
+    // The used-size reader, `offsetWidth` and `clientWidth` answer in the
+    // element's own units, which is the painted pixels divided by this, and
+    // they reach the element, not its style, so the number rides along here
+    // (finding 1310).
+    if (element) element->set_effective_zoom(style.effective_zoom);
+
     return style;
 }
 

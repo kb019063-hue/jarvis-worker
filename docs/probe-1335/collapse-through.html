@@ -1,0 +1,13 @@
+<!DOCTYPE html><html><head><style>
+html,body{margin:0;padding:0}
+body{width:800px}
+.w{position:relative;display:flow-root}
+</style></head><body>
+<div class=w><div id=b5 style="width:200px"></div><p>after5</p></div>
+<pre id=o style="margin:0"></pre>
+<script>
+var e = document.getElementById('b5');
+var r = e.getBoundingClientRect();
+document.getElementById('o').textContent = 'B5 ' + Math.round(r.width*1000)/1000 + 'x' + Math.round(r.height*1000)/1000 + '@' + Math.round(r.y*10)/10;
+</script>
+</body></html>

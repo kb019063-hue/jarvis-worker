@@ -587,10 +587,17 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                             run.font_kerning,
                             /*visual_rtl=*/true,
                             /*pre_reversed=*/run.is_rtl_visual,
-                            /*width_class=*/5,
+                            run.font_width_class,
                             run.font_ligatures,
                             run.baseline_offset,
-                            run.script_context
+                            run.script_context,
+                            // The mask is the same line the fill paints, so it
+                            // takes the same slant, the same separations and the
+                            // same caps.
+                            run.font_oblique_skew,
+                            run.letter_spacing,
+                            run.word_spacing,
+                            run.font_caps
                         );
                     }
                     std::vector<Color> group = std::move(m_pixels);
@@ -1042,6 +1049,37 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                 mask.r_in = std::max(0.0f, r_out - std::min(arg.width.left, arg.width.top));
                 m_ring_mask = mask;
             }
+            // The four corner squares, where a band's rectangle meets an
+            // adjacent band's, with the background under them saved before
+            // the bands paint: the corner split composites each edge's tone
+            // over that background, so a transparent edge shows the page
+            // through its half of the diagonal instead of the other edge's
+            // paint or a hole punched in the canvas (finding 1326). The
+            // squares are clipped to the bitmap, as `fill_rect` clips the
+            // bands; the diagonals below are the box's own corners.
+            struct CornerSquare {
+                int x0{0}, y0{0}, x1{0}, y1{0};
+                std::vector<Color> bg;
+            };
+            CornerSquare corners[4];
+            if (r_out <= 0.5f) {
+                const int cx[4] = {x, x + w - right_t, x, x + w - right_t};
+                const int cy[4] = {y, y, y + h - bottom_t, y + h - bottom_t};
+                const int cw[4] = {left_t, right_t, left_t, right_t};
+                const int ch[4] = {top_t, top_t, bottom_t, bottom_t};
+                for (int i = 0; i < 4; ++i) {
+                    CornerSquare& c = corners[i];
+                    c.x0 = std::max(cx[i], 0);
+                    c.y0 = std::max(cy[i], 0);
+                    c.x1 = std::min(cx[i] + cw[i], m_width);
+                    c.y1 = std::min(cy[i] + ch[i], m_height);
+                    if (c.x1 <= c.x0 || c.y1 <= c.y0) continue;
+                    c.bg.reserve(static_cast<size_t>(c.x1 - c.x0) * static_cast<size_t>(c.y1 - c.y0));
+                    for (int py = c.y0; py < c.y1; ++py)
+                        for (int px = c.x0; px < c.x1; ++px)
+                            c.bg.push_back(m_pixels[py * m_width + px]);
+                }
+            }
             // Top
             paint_h(x, y, w, top_t, top_color, top_style, /*outer_at_top=*/true,
                     /*dark_side=*/true);
@@ -1142,6 +1180,168 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                     bottom_color, bottom_style, /*dark_side=*/false,
                     right_color, right_style, /*dark_side=*/false,
                     tr.x + tr.width - r_out, tr.y + tr.height - r_out);
+            } else {
+                // CSS Backgrounds 3 §5.1: where two borders of different colours
+                // meet at a corner, the corner square is divided by the diagonal
+                // from the inner corner to the outer corner, and each side takes
+                // the colour of the edge it continues — anti-aliased along that
+                // diagonal (Chromium 158, finding 1326). The bands above have
+                // painted each square twice, the vertical one last; this pass
+                // repaints it from the two colours alone. Corners whose two
+                // edges carry the same `full` colour keep the bands' paint,
+                // which already agrees with Chromium there (the `groove`
+                // probe), and each edge that does not draw leaves its corner
+                // to the other one, as Chromium does.
+                auto split_corner = [&](const CornerSquare& c,
+                                        float ox, float oy, float ix, float iy,
+                                        Color h_full, BorderStyle h_style, float h_t,
+                                        bool h_outer_top, bool h_dark, Color v_full,
+                                        BorderStyle v_style, float v_t, bool v_outer_left,
+                                        bool v_dark) {
+                    const int cx0 = c.x0, cy0 = c.y0, cx1 = c.x1, cy1 = c.y1;
+                    if (cx1 <= cx0 || cy1 <= cy0 || c.bg.empty()) return;
+                    if (!border_style_draws(h_style) || !border_style_draws(v_style)) return;
+                    // The tones each band paints: `inset`/`outset` move the
+                    // whole band, `groove`/`ridge` split it into outer/inner
+                    // halves, the rest use the colour as given.
+                    const bool h_two_tone =
+                        h_style == BorderStyle::Groove || h_style == BorderStyle::Ridge;
+                    const bool v_two_tone =
+                        v_style == BorderStyle::Groove || v_style == BorderStyle::Ridge;
+                    const Color h_eff = edge_paint(h_dark, h_style, h_full).full;
+                    const Color v_eff = edge_paint(v_dark, v_style, v_full).full;
+                    // Same flat tone on both edges: the bands' paint already
+                    // agrees with Chromium there. `groove`/`ridge` split their
+                    // band into halves though, so equal bases still differ
+                    // per pixel and the diagonal has to place them.
+                    if (h_eff == v_eff && !h_two_tone && !v_two_tone) return;
+                    // Which half of the diagonal belongs to the vertical (side)
+                    // edge: the one holding its outer edge, tested at that
+                    // edge's midpoint — the outer corner's x, halfway along
+                    // the diagonal (the square itself may be clipped to the
+                    // bitmap, the diagonal is the box's).
+                    const float dx = ix - ox, dy = iy - oy;
+                    const float side_mid = dx * ((oy + iy) * 0.5f - oy);
+                    const float side_sign = side_mid >= 0.0f ? 1.0f : -1.0f;
+                    Color h_outer = h_eff, h_inner = h_eff;
+                    if (h_two_tone) {
+                        const auto p = edge_paint(h_dark, h_style, h_full);
+                        h_outer = p.outer;
+                        h_inner = p.inner;
+                    }
+                    Color v_outer = v_eff, v_inner = v_eff;
+                    if (v_two_tone) {
+                        const auto p = edge_paint(v_dark, v_style, v_full);
+                        v_outer = p.outer;
+                        v_inner = p.inner;
+                    }
+                    const float h_outer_px = std::max(1.0f, h_t / 2.0f);
+                    const float v_outer_px = std::max(1.0f, v_t / 2.0f);
+                    for (int py = cy0; py < cy1; ++py) {
+                        for (int px = cx0; px < cx1; ++px) {
+                            // The pixel square's area on the side edge's half of
+                            // the diagonal: clip the square to that half-plane
+                            // (Sutherland-Hodgman) and take the shoelace area.
+                            const float qx[4] = {float(px), float(px) + 1.0f,
+                                                 float(px) + 1.0f, float(px)};
+                            const float qy[4] = {float(py), float(py),
+                                                 float(py) + 1.0f, float(py) + 1.0f};
+                            float sx[8], sy[8];
+                            int n = 0;
+                            for (int i = 0; i < 4; ++i) {
+                                const int j = (i + 1) & 3;
+                                const float si = side_sign * (dx * (qy[i] - oy) - dy * (qx[i] - ox));
+                                const float sj = side_sign * (dx * (qy[j] - oy) - dy * (qx[j] - ox));
+                                if (si >= 0.0f) {
+                                    sx[n] = qx[i];
+                                    sy[n] = qy[i];
+                                    ++n;
+                                }
+                                if ((si >= 0.0f) != (sj >= 0.0f)) {
+                                    const float t = si / (si - sj);
+                                    sx[n] = qx[i] + t * (qx[j] - qx[i]);
+                                    sy[n] = qy[i] + t * (qy[j] - qy[i]);
+                                    ++n;
+                                }
+                            }
+                            float area = 0.0f;
+                            for (int i = 0; i < n; ++i) {
+                                const int j = (i + 1) % n;
+                                area += sx[i] * sy[j] - sx[j] * sy[i];
+                            }
+                            const float a = std::clamp(std::fabs(area) * 0.5f, 0.0f, 1.0f);
+                            Color h = h_eff;
+                            if (h_two_tone) {
+                                const float d = h_outer_top ? (py + 0.5f - cy0)
+                                                            : (cy1 - (py + 0.5f));
+                                h = d <= h_outer_px ? h_outer : h_inner;
+                            }
+                            Color v = v_eff;
+                            if (v_two_tone) {
+                                const float d = v_outer_left ? (px + 0.5f - cx0)
+                                                             : (cx1 - (px + 0.5f));
+                                v = d <= v_outer_px ? v_outer : v_inner;
+                            }
+                            // Each edge's tone composited over the background
+                            // saved before the bands painted — a transparent
+                            // edge shows the page through its own half of the
+                            // diagonal — and the two blended by the diagonal's
+                            // coverage. The bands' paint under the pixel is
+                            // replaced, not kept: the other band had painted
+                            // over it, and Chromium composites each edge onto
+                            // the background, not onto the other edge.
+                            const Color base = c.bg[(py - cy0) * (cx1 - cx0) + (px - cx0)];
+                            auto over = [](Color src, Color dst) {
+                                if (src.a == 255) return src;
+                                if (src.a == 0) return dst;
+                                const float s = src.a / 255.0f;
+                                const float i = 1.0f - s;
+                                const auto mix = [&](uint8_t sv, uint8_t dv) {
+                                    return static_cast<uint8_t>(std::lround(s * sv + i * dv));
+                                };
+                                return Color(mix(src.r, dst.r), mix(src.g, dst.g),
+                                            mix(src.b, dst.b),
+                                            static_cast<uint8_t>(
+                                                std::lround(255.0f * (s + i * (dst.a / 255.0f)))));
+                            };
+                            const Color hc = over(h, base);
+                            const Color vc = over(v, base);
+                            const float i = 1.0f - a;
+                            const auto mix = [&](uint8_t sv, uint8_t hv) {
+                                return static_cast<uint8_t>(std::lround(a * sv + i * hv));
+                            };
+                            m_pixels[py * m_width + px] =
+                                Color(mix(vc.r, hc.r), mix(vc.g, hc.g), mix(vc.b, hc.b),
+                                     mix(vc.a, hc.a));
+                        }
+                    }
+                };
+                // The four corner squares, from the box's outer corner to
+                // the inner corner where the two band widths end.
+                split_corner(corners[0],
+                             float(x), float(y),
+                             float(x + left_t), float(y + top_t),
+                             top_color, top_style, float(top_t), /*h_outer_top=*/true,
+                             /*h_dark=*/true, left_color, left_style, float(left_t),
+                             /*v_outer_left=*/true, /*v_dark=*/true);
+                split_corner(corners[1],
+                             float(x + w), float(y),
+                             float(x + w - right_t), float(y + top_t),
+                             top_color, top_style, float(top_t), /*h_outer_top=*/true,
+                             /*h_dark=*/true, right_color, right_style, float(right_t),
+                             /*v_outer_left=*/false, /*v_dark=*/false);
+                split_corner(corners[2],
+                             float(x), float(y + h),
+                             float(x + left_t), float(y + h - bottom_t),
+                             bottom_color, bottom_style, float(bottom_t), /*h_outer_top=*/false,
+                             /*h_dark=*/false, left_color, left_style, float(left_t),
+                             /*v_outer_left=*/true, /*v_dark=*/true);
+                split_corner(corners[3],
+                             float(x + w), float(y + h),
+                             float(x + w - right_t), float(y + h - bottom_t),
+                             bottom_color, bottom_style, float(bottom_t), /*h_outer_top=*/false,
+                             /*h_dark=*/false, right_color, right_style, float(right_t),
+                             /*v_outer_left=*/false, /*v_dark=*/false);
             }
             m_ring_mask = saved_mask;
 
@@ -1163,10 +1363,14 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                 arg.font_kerning,
                 /*visual_rtl=*/true,
                 /*pre_reversed=*/arg.is_rtl_visual,
-                /*width_class=*/5,
+                arg.font_width_class,
                 arg.font_ligatures,
                 arg.baseline_offset,
-                arg.script_context
+                arg.script_context,
+                arg.font_oblique_skew,
+                arg.letter_spacing,
+                arg.word_spacing,
+                arg.font_caps
             );
         } else if constexpr (std::is_same_v<T, DrawImageCommand>) {
             if (arg.image && arg.image->is_valid()) {

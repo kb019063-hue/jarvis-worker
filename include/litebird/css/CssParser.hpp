@@ -74,6 +74,14 @@ std::size_t matching_close_brace(std::string_view text, std::size_t open);
 /// brackets, braces and strings; the end of `text` when there is none.
 std::size_t declaration_end(std::string_view text, std::size_t from);
 
+/// CSS Nesting: the prelude of a nested at-rule, written `@keyword rest` with
+/// white space and comments stripped around it. `keyword` is the at-keyword
+/// lowercased, `rest` the condition as written after it (possibly empty).
+/// False when `prelude` does not start with `@`. Both readers of a nested
+/// at-rule -- the layout parser and the CSSOM one -- use this, so a block is
+/// kept or dropped the same way by both.
+bool nested_at_rule_prelude(std::string_view prelude, std::string& keyword, std::string& rest);
+
 class CssParser {
 public:
     static StyleSheet parse(std::string_view css);
@@ -152,6 +160,18 @@ private:
     std::vector<Rule> m_nested_rules;
     /// The selector list of the rule whose block is being read, as written.
     std::string m_parent_selector_text;
+    /// The conditions the nested at-rules (`@media`, `@container`) written in
+    /// the blocks being read put on what their contents flatten to: an at-rule
+    /// nested in a style rule does not make a rule of its own here, its block's
+    /// declarations and nested rules carry the condition instead (CSS
+    /// Nesting). Outermost first; each must apply.
+    std::vector<MediaQuery> m_nested_media;
+    std::vector<ContainerPrelude> m_nested_container;
+    /// True while a nested at-rule's own block is being read: every declaration
+    /// run in it is conditional on the at-rule, so each becomes a rule of its
+    /// own in `m_nested_rules`, on the enclosing rule's own selectors, rather
+    /// than declarations of that rule.
+    bool m_runs_to_nested_rules{false};
     /// How many style rules a nested rule is inside. A block nested deeper than
     /// kMaxNestedRuleDepth is skipped, not resolved: resolving every level copies
     /// the whole parent selector, so n unclosed blocks cost O(n^2) or worse.

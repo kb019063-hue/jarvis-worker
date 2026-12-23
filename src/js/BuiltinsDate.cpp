@@ -7,6 +7,7 @@
 #include "litebird/js/JsBuiltins.hpp"
 #include "litebird/js/EventLoop.hpp"
 #include "litebird/js/Heap.hpp"
+#include "litebird/js/ZoneNameTables.hpp"
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -15,6 +16,7 @@
 #include <cstring>
 #include <ctime>
 #include <limits>
+#include <unistd.h>
 
 namespace litebird {
 
@@ -81,8 +83,14 @@ double make_time(double year, double month, double day, double hour, double minu
     hour = std::trunc(hour); minute = std::trunc(minute); second = std::trunc(second); ms = std::trunc(ms);
     // MakeDay floors the mathematical quotient before converting it back
     // to binary64. Floating division can round a negative non-integer up
-    // to an integer first. Use exact integer division in the signed 64-bit
-    // range; larger months retain the existing approximate path.
+    // to an integer first, so use exact integer division in the signed
+    // 64-bit range. Larger months keep the division path, and it is exact
+    // there too (Phase 1332): an integer-valued double that large is a
+    // multiple of a spacing of 2048 or more, the quotient's spacing
+    // swallows the fractional part, and the halfway case that could still
+    // separate the two paths would need a month no such double holds.
+    // Measured against integer arithmetic over cancelling cases to 2^119,
+    // both signs and both doors, with no disagreement.
     double month_years;
     if (month >= -0x1p63 && month < 0x1p63) {
         const int64_t integral_month = static_cast<int64_t>(month);
@@ -93,7 +101,20 @@ double make_time(double year, double month, double day, double hour, double minu
         month_years = std::floor(month / 12.0);
     }
     double y = year + month_years;
-    if (!std::isfinite(y) || std::fabs(y) > 400000) return kNaN;
+    if (!std::isfinite(y)) return kNaN;
+    // Year cutoff (Phase 1343): a balanced year past 400000 was refused
+    // outright, but day and time components can cancel it back inside the
+    // finite time range (year 500000 with a cancelling hour is exactly the
+    // range maximum in the reference engine). Balanced years up to
+    // 400000 keep the Phase 594/1332 behaviour unchanged, huge cancelling
+    // months included. Past that, the measured reference window applies:
+    // raw year within +/-1000000 and raw month within +/-10000000, which
+    // bounds the balanced year to [-1833334, 1833333]; inside it every
+    // intermediate day count is an exact integer in binary64. Outside it
+    // the reference engine answers NaN for the same configurations.
+    const bool reference_window = std::fabs(year) <= 1000000 && std::fabs(month) <= 10000000 &&
+                                  y >= -1833334 && y <= 1833333;
+    if (std::fabs(y) > 400000 && !reference_window) return kNaN;
     // The subtraction month - floor(month / 12) * 12 can overflow or
     // catastrophically cancel for huge finite inputs. fmod keeps the
     // remainder bounded before converting it to an integer.
@@ -120,12 +141,95 @@ double local_offset_ms(double t) {
     return static_cast<double>(local.tm_gmtoff) * 1000.0;
 }
 
+/// The zone with this id in the generated table (kZones is sorted), or
+/// null.
+const zone_names::Zone* find_zone(const char* id) {
+    std::uint32_t lo = 0;
+    std::uint32_t hi = static_cast<std::uint32_t>(sizeof(zone_names::kZones) /
+                                                  sizeof(zone_names::kZones[0]));
+    while (lo < hi) {
+        const std::uint32_t mid = lo + (hi - lo) / 2;
+        const int cmp = std::strcmp(id, zone_names::kZones[mid].id);
+        if (cmp == 0) return &zone_names::kZones[mid];
+        if (cmp < 0) hi = mid;
+        else lo = mid + 1;
+    }
+    return nullptr;
+}
+
+/// The zone id of the environment this process formats for: TZ when it names
+/// a zone ZoneNameTables knows, else whatever /etc/localtime points at.
+/// Resolved per TZ value (the test suites switch TZ between cases).
+const char* current_zone_id() {
+    static std::string seen_tz;
+    static std::string zone_of_tz;
+    static std::string zone_of_local;
+    static bool local_done = false;
+    const char* env = std::getenv("TZ");
+    const std::string tz = env == nullptr ? std::string() : std::string(env);
+    if (!tz.empty()) {
+        if (tz != seen_tz) {
+            seen_tz = tz;
+            std::string cand = tz;
+            if (cand[0] == ':') cand.erase(0, 1);
+            const std::string prefix = "/usr/share/zoneinfo/";
+            if (cand.compare(0, prefix.size(), prefix) == 0) cand.erase(0, prefix.size());
+            zone_of_tz = cand.empty() || find_zone(cand.c_str()) == nullptr ? std::string() : cand;
+        }
+        return zone_of_tz.c_str();
+    }
+    if (!local_done) {
+        local_done = true;
+        char buf[4096];
+        const ssize_t n = readlink("/etc/localtime", buf, sizeof(buf) - 1);
+        if (n > 0) {
+            std::string cand(buf, static_cast<size_t>(n));
+            const std::string prefix = "/usr/share/zoneinfo/";
+            if (cand.compare(0, prefix.size(), prefix) == 0) cand.erase(0, prefix.size());
+            if (!cand.empty() && find_zone(cand.c_str()) != nullptr) zone_of_local = cand;
+        }
+    }
+    return zone_of_local.c_str();
+}
+
+/// The long name Chromium's `Date.prototype.toString` prints in the
+/// parentheses, from the generated table; the C library's abbreviation is
+/// the fallback for a zone outside the table (a POSIX TZ string, a zone
+/// added after the table was generated).
 std::string local_zone_name(double t) {
+    if (std::isfinite(t)) {
+        const char* id = current_zone_id();
+        if (*id != '\0') {
+            const zone_names::Zone* zone = find_zone(id);
+            if (zone != nullptr && zone->count > 0) {
+                const Civil c = civil_from_time(t);
+                const int year = static_cast<int>(c.year);
+                const double doy = days_from_civil(year, c.month + 1, 1) - days_from_civil(year, 1, 1);
+                // year * 1e8 + seconds-into-year: a stride wider than any
+                // year's 31622400 seconds keeps the keys ordered.
+                const std::int64_t key = static_cast<std::int64_t>(year) * 100000000 +
+                                         static_cast<std::int64_t>(doy + c.day - 1) * 86400 +
+                                         static_cast<std::int64_t>(c.hour) * 3600 +
+                                         static_cast<std::int64_t>(c.minute) * 60 + c.second;
+                // Last segment that has begun by `key`; before 1800 the
+                // first segment's name stands, past 2067 the last's.
+                std::uint32_t lo = 0;
+                std::uint32_t hi = zone->count;
+                while (lo < hi) {
+                    const std::uint32_t mid = lo + (hi - lo) / 2;
+                    const zone_names::Seg& seg = zone->segs[mid];
+                    const std::int64_t at = static_cast<std::int64_t>(seg.year) * 100000000 + seg.sec;
+                    if (at <= key) lo = mid + 1;
+                    else hi = mid;
+                }
+                const std::uint32_t hit = lo == 0 ? 0 : lo - 1;
+                return zone_names::kNames[zone->segs[hit].name];
+            }
+        }
+    }
     std::time_t seconds = static_cast<std::time_t>(std::floor(t / 1000.0));
     std::tm local{};
     if (!localtime_r(&seconds, &local) || !local.tm_zone) return "Coordinated Universal Time";
-    // The C library only has the abbreviation. Browsers print the long name;
-    // without a zone-name table that can be matched for these two only.
     const std::string zone = local.tm_zone;
     if (zone == "UTC") return "Coordinated Universal Time";
     if (zone == "GMT") return "Greenwich Mean Time";
@@ -555,7 +659,11 @@ std::shared_ptr<double> time_slot(const JsValue& value, const char* method) {
 
 JsValue make_date(double t) {
     JsObject* cell = Heap::default_heap().allocate_object();
-    cell->prototype = JsIntrinsics::get().date_proto;
+    // §20.3.3.1 through §10.1.14: the constructor's default prototype comes
+    // from the realm the newTarget names — GetFunctionRealm walks a bound
+    // newTarget to its target's realm (`bind/get-fn-realm.js`) — not from
+    // whichever realm is current.
+    cell->prototype = JsValue::default_proto_realm()->date_proto;
     cell->klass = ObjectClass::Date;
     cell->internal = std::make_shared<double>(t);
     return JsValue::make_object(cell);

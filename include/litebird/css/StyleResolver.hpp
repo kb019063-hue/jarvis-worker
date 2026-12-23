@@ -8,6 +8,7 @@
 #include "litebird/render/ImageFilter.hpp"
 #include "litebird/render/FontRenderer.hpp"
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -26,6 +27,14 @@ enum class Containment : uint8_t {
     Paint = 1 << 1,
     Size = 1 << 2,
     Style = 1 << 3,
+    /// CSS Containment 3's `inline-size`: the element's inline size does not
+    /// depend on its contents, a narrower form of `size`. Chromium 158 takes
+    /// it beside `layout`, `style` and `paint` and refuses it beside `size`,
+    /// which already covers the inline axis. It is a containment of its own
+    /// for the canvas question -- `contain: inline-size` on the root or the
+    /// body keeps the body's background off the canvas -- and implies none of
+    /// the four above.
+    InlineSize = 1 << 4,
     Strict = Layout | Paint | Size,
     Content = Layout | Paint | Style
 };
@@ -53,6 +62,10 @@ enum class Display : uint8_t {
     /// context inside.
     InlineGrid,
     Table,
+    /// CSS Display 3 §2.1: `inline table` -- an inline-level table container
+    /// that participates in its parent's line as an atomic inline-level box
+    /// while laying out its children as a table formatting context.
+    InlineTable,
     TableRow,
     TableCell,
     TableRowGroup,
@@ -320,6 +333,11 @@ enum class FontStyle : uint8_t {
     Oblique
 };
 
+/// How far an `oblique` that names no angle leans: CSS Fonts 4 §2.3 gives
+/// `font-style: oblique` (the bare keyword) 14deg, and Phase 1329 made the
+/// synthesised shear read the angle instead of a constant `tan(14deg)`.
+inline constexpr float kObliqueDefaultDegrees = 14.0f;
+
 /// CSS `font-kerning`: `auto | normal | none`.
 ///
 /// The three values are two behaviours. `auto` lets the user agent decide and
@@ -336,6 +354,33 @@ enum class FontKerning : uint8_t {
     Auto,
     Normal,
     None
+};
+
+/// CSS `font-variant-caps` (CSS Fonts 4 §6.2): one keyword, not a set, so it is
+/// kept as the specified value -- `getComputedStyle` and the `font-variant`
+/// shorthand's serialisation both answer the word the author wrote.
+enum class FontVariantCaps : uint8_t {
+    Normal,
+    SmallCaps,
+    AllSmallCaps,
+    PetiteCaps,
+    AllPetiteCaps,
+    Unicase,
+    TitlingCaps
+};
+
+/// The OpenType features `font-variant-caps` asks the font for, §6.2's table,
+/// as a bitmask of the same shape the shaper takes. Mirrored by
+/// `TrueTypeFont::CapsFlags`, as `FontVariantLigatures` is by its own; the two
+/// must agree, which `TrueTypeFont`'s `static_assert`s check.
+struct CapsFeature {
+    static constexpr uint8_t None = 0u;
+    static constexpr uint8_t SmallCaps = 1u << 0;         // `smcp`
+    static constexpr uint8_t CapsToSmallCaps = 1u << 1;   // `c2sc`
+    static constexpr uint8_t PetiteCaps = 1u << 2;        // `pcap`
+    static constexpr uint8_t CapsToPetiteCaps = 1u << 3;  // `c2pc`
+    static constexpr uint8_t Unicase = 1u << 4;           // `unic`
+    static constexpr uint8_t TitlingCaps = 1u << 5;       // `titl`
 };
 
 /// CSS `font-variant-ligatures`: bitmask matching `TrueTypeFont::LigatureFlags`.
@@ -629,6 +674,19 @@ struct ComputedStyle {
     /// border box — while its painting area stays the box's own clip.
     std::vector<BackgroundAttachment> background_attachment_layers{BackgroundAttachment::Scroll};
     bool dark_color_scheme{false};
+    /// The element's own `zoom` as a number (CSS Viewport 1 §5.3, Phase 1310):
+    /// `normal` is 1, a percentage is its share, and a zoom that is not a
+    /// positive finite number lays out as 1. The declaration's text still
+    /// answers `getComputedStyle().zoom` as it was written (Phase 1259);
+    /// this is the number the layout half scales by.
+    float zoom{1.0f};
+    /// What this element's subtree lays out at: its own `zoom` times its
+    /// ancestor's `effective_zoom`. Every length in this style is stored
+    /// multiplied by it, so layout works in the pixels the page paints and
+    /// never asks about `zoom` (Phase 1310); the computed-style reader
+    /// divides by it again for the values a script asks for in the
+    /// element's own units.
+    float effective_zoom{1.0f};
     float width{-1.0f};  // -1 indicates auto
     float height{-1.0f}; // -1 indicates auto
     /// `width: fit-content`. CSS Sizing 3 clamps the max-content size between
@@ -705,6 +763,66 @@ struct ComputedStyle {
     /// exactly one line of text and slanted in the next. Ask Phase 74's
     /// `font-family` how that goes.
     FontStyle font_style{FontStyle::Normal};
+    /// `font-style: oblique <angle>` (CSS Fonts 4 §2.3): the angle the
+    /// synthesised oblique leans by, and whether a page named one at all -- a
+    /// bare `oblique` leans [`kObliqueDefaultDegrees`], while an `oblique
+    /// 10deg` that fell back to 14 would paint a slant nobody asked for.
+    /// Both inherit with `font_style`.
+    bool font_style_oblique_stated{false};
+    float font_style_oblique_deg{kObliqueDefaultDegrees};
+    /// How far the synthetic oblique leans: px of run per px of height above
+    /// the baseline. An `oblique` (and an `italic`) that names no angle leans
+    /// by `FontRenderer`'s own `tan(14deg)`, which is `0.25` and not the
+    /// `tan` of anything: it is the skew every slanted glyph in the engine was
+    /// drawn by before Phase 1329, and a page that names no angle still is.
+    /// A stated angle leans by its own `tan`. 0 when the text is upright.
+    float oblique_skew() const {
+        if (font_style == FontStyle::Normal) return 0.0f;
+        if (!font_style_oblique_stated) return kSyntheticObliqueSkew;
+        return std::tan(font_style_oblique_deg * 3.14159265358979323846f / 180.0f);
+    }
+
+    /// CSS `font-stretch`, as the percentage CSS Fonts 4 §2.2 makes its
+    /// computed value: `100` is `normal`, `condensed` is `75`, and a page may
+    /// write a percentage no keyword names. Inherited, like the rest of the
+    /// font group, because a face is chosen per run of text and a `<span>`
+    /// inside a condensed `<p>` is condensed too.
+    ///
+    /// It was a computed value with nothing behind it until Phase 1322: the
+    /// keyword parsed, inherited, reset by the `font` shorthand and answered
+    /// `getComputedStyle` -- and the face the page asked for was never asked
+    /// for, because layout measured every run at the normal width. The
+    /// percentage is kept rather than the width class because it is what the
+    /// cascade computed and what `font-stretch` inherits; `font_width_class`
+    /// turns it into the `OS/2.usWidthClass` rung the font layer matches on.
+    float font_stretch{100.0f};
+
+    /// The `OS/2.usWidthClass` rung (1..9, 5 normal) this `font-stretch` asks
+    /// for. Nearest rung wins; a value between two rungs that is exactly
+    /// halfway goes to the narrower one below 100% and the wider one above,
+    /// which is the direction CSS Fonts 4 §5.2 searches in and the direction
+    /// `pick_face` searches in.
+    int font_width_class() const {
+        static constexpr float kRungs[9] = {50.0f,  62.5f, 75.0f,  87.5f, 100.0f,
+                                            112.5f, 125.0f, 150.0f, 200.0f};
+        // A value between two rungs is a tie only when it is exactly halfway
+        // (the keywords never are; `font-stretch: 68.75%` is). Above 100% the
+        // wider rung takes it, below 100% the narrower one.
+        const bool prefer_wider = font_stretch > 100.0f;
+        int best = 5;
+        float best_distance = -1.0f;
+        for (int i = 0; i < 9; ++i) {
+            const float distance = std::fabs(font_stretch - kRungs[i]);
+            const bool closer = best_distance < 0.0f || distance < best_distance ||
+                                (prefer_wider && distance == best_distance);
+            if (closer) {
+                best_distance = distance;
+                best = i + 1;
+            }
+        }
+        return best;
+    }
+
     /// `font-kerning`. Inherited, like the rest of the font group: `none` on a
     /// `<p>` means its `<span>`s are unkerned too, and a property that stopped
     /// at the element would leave the very children that hold the text kerning.
@@ -712,6 +830,15 @@ struct ComputedStyle {
 
     /// Whether the pair adjustments of the face are applied to this text.
     bool kerning_enabled() const { return font_kerning != FontKerning::None; }
+
+    /// `letter-spacing` (CSS Text 3 §3.1) in px; `normal` is 0. Inherited with
+    /// the rest of the font group, and it is space *after* every character --
+    /// the last one included, which is how Chromium 158 measures it: `abc` at
+    /// `10px` is 30px wider, not 20.
+    float letter_spacing_px{0.0f};
+    /// `word-spacing` in px, added to a space's own advance on top of
+    /// `letter-spacing`; `normal` is 0.
+    float word_spacing_px{0.0f};
 
     /// CSS `font-variant-ligatures` and `font-feature-settings` ligature toggles.
     /// Inherited, matching the rest of the font group (`Normal` = Common | Contextual).
@@ -722,6 +849,48 @@ struct ComputedStyle {
     uint8_t ligature_flags() const {
         return static_cast<uint8_t>((font_variant_ligatures | font_feature_lig_enable) &
                                     ~font_feature_lig_disable);
+    }
+
+    /// CSS `font-variant-caps`. Inherited, like the rest of the font group: a
+    /// `<p>` that asks for small caps asks for them in the `<span>`s that hold
+    /// its words, and a property that stopped at the element would leave the
+    /// very children that hold the text in full size.
+    FontVariantCaps font_variant_caps{FontVariantCaps::Normal};
+
+    /// The features that value names, for the shaper (CSS Fonts 4 §6.2).
+    uint8_t caps_flags() const {
+        switch (font_variant_caps) {
+        case FontVariantCaps::SmallCaps:
+            return CapsFeature::SmallCaps;
+        case FontVariantCaps::AllSmallCaps:
+            return static_cast<uint8_t>(CapsFeature::SmallCaps | CapsFeature::CapsToSmallCaps);
+        case FontVariantCaps::PetiteCaps:
+            return CapsFeature::PetiteCaps;
+        case FontVariantCaps::AllPetiteCaps:
+            return static_cast<uint8_t>(CapsFeature::PetiteCaps | CapsFeature::CapsToPetiteCaps);
+        case FontVariantCaps::Unicase:
+            return CapsFeature::Unicase;
+        case FontVariantCaps::TitlingCaps:
+            return CapsFeature::TitlingCaps;
+        case FontVariantCaps::Normal:
+            break;
+        }
+        return CapsFeature::None;
+    }
+
+    /// The keyword for `getComputedStyle` and for the two shorthands that carry
+    /// it (`font`, `font-variant`).
+    const char* font_variant_caps_name() const {
+        switch (font_variant_caps) {
+        case FontVariantCaps::SmallCaps: return "small-caps";
+        case FontVariantCaps::AllSmallCaps: return "all-small-caps";
+        case FontVariantCaps::PetiteCaps: return "petite-caps";
+        case FontVariantCaps::AllPetiteCaps: return "all-petite-caps";
+        case FontVariantCaps::Unicase: return "unicase";
+        case FontVariantCaps::TitlingCaps: return "titling-caps";
+        case FontVariantCaps::Normal: break;
+        }
+        return "normal";
     }
     /// The `font-family` list exactly as it was written — quotes, commas and
     /// all. It is not resolved here: which file on the host answers to a name
@@ -843,7 +1012,8 @@ struct ComputedStyle {
         // 125 (Phase 1198; the row of `docs/tasks/1070-an-open-dialog-…`).
         return FontRenderer::instance().normal_line_height(font_size, font_weight,
                                                            font_family,
-                                                           font_style != FontStyle::Normal);
+                                                           font_style != FontStyle::Normal,
+                                                           font_width_class());
     }
 
     /// The percentage-free part of a `calc()` length that also carries a
@@ -976,6 +1146,16 @@ struct ComputedStyle {
 
     // Box Sizing & Constraints
     BoxSizing box_sizing{BoxSizing::ContentBox};
+    /// `aspect-ratio` (CSS Sizing 4 §5.1): the box's preferred ratio as the
+    /// number written, `aspect_ratio_num / aspect_ratio_den`. A `<ratio>` in
+    /// the value sets `aspect_ratio_set`; `auto` beside it sets
+    /// `aspect_ratio_auto` (the initial value is `auto` alone). Layout asks
+    /// these for a used size (row 155); `getComputedStyle` answers from the
+    /// declaration, not from here.
+    float aspect_ratio_num{0.0f};
+    float aspect_ratio_den{1.0f};
+    bool aspect_ratio_set{false};
+    bool aspect_ratio_auto{true};
     float min_width{-1.0f};
     float max_width{-1.0f};
     float min_height{-1.0f};
@@ -1107,9 +1287,11 @@ struct ComputedStyle {
     bool is_inline_block() const {
         return display == Display::InlineBlock ||
                (inline_outside && (display == Display::Flex || display == Display::Grid ||
-                                   display == Display::InlineFlex || display == Display::InlineGrid));
+                                   display == Display::InlineFlex || display == Display::InlineGrid ||
+                                   display == Display::Table || display == Display::InlineTable));
     }
-    bool is_table() const { return display == Display::Table; }
+    bool is_table() const { return display == Display::Table || display == Display::InlineTable; }
+    bool is_inline_table() const { return display == Display::InlineTable; }
     bool is_table_row() const { return display == Display::TableRow; }
     bool is_table_cell() const { return display == Display::TableCell; }
     bool is_table_caption() const { return display == Display::TableCaption; }
@@ -1123,7 +1305,8 @@ struct ComputedStyle {
     /// True for boxes that participate as block-level boxes in normal flow.
     bool is_block_level() const {
         if (inline_outside && (display == Display::Flex || display == Display::Grid ||
-                               display == Display::InlineFlex || display == Display::InlineGrid)) return false;
+                               display == Display::InlineFlex || display == Display::InlineGrid ||
+                               display == Display::Table || display == Display::InlineTable)) return false;
         return display == Display::Block || display == Display::ListItem ||
                display == Display::Flex ||
                display == Display::Grid || display == Display::Table ||
@@ -1138,13 +1321,13 @@ struct ComputedStyle {
     bool is_grid() const { return display == Display::Grid || display == Display::InlineGrid; }
     bool is_inline_flex() const { return display == Display::InlineFlex; }
     bool is_inline_grid() const { return display == Display::InlineGrid; }
-    /// An atomic inline-level box: `inline-block`, `inline flex` or `inline
-    /// grid` (CSS Display 3 §2.1). Whether a box takes part in its parent's
-    /// line as one unbreakable piece asks this, not the box type -- the same
-    /// reason as `is_block_level_box` in `LayoutTree.cpp`.
+    /// An atomic inline-level box: `inline-block`, `inline flex`, `inline grid`,
+    /// or `inline table` (CSS Display 3 §2.1). Whether a box takes part in its
+    /// parent's line as one unbreakable piece asks this, not the box type --
+    /// the same reason as `is_block_level_box` in `LayoutTree.cpp`.
     bool is_atomic_inline() const {
         return display == Display::InlineBlock || display == Display::InlineFlex ||
-               display == Display::InlineGrid;
+               display == Display::InlineGrid || display == Display::InlineTable;
     }
     bool is_none() const { return display == Display::None; }
     /// `display: contents` -- no box of its own, children spliced into the

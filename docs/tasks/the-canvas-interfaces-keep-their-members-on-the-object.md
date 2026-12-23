@@ -68,6 +68,37 @@ sequence conversion, finite-overflow admission (the native setter ignores
 `[1e40,2]`, unlike Chromium's clamp), offsets and other members including
 missing offscreen `reset` remain open; no renderer/state/setter code changes.
 
+**Shared dash setter in Phase 1345**
+([phase](../phases/1345-both-contexts-set-line-dashes.md),
+[finding](../findings/1345-the-dash-setter-kept-a-captured-context.md))
+moves `setLineDash` to both branded context prototypes with Blink sequence
+conversion: brand then arity checks, direct length/index reads for true arrays
+(length re-read per item, `@@iterator` ignored), the manual iterator protocol
+with no `return()` close for other iterables, number-hint item conversion,
+silent abandonment of any non-finite or negative double, and float narrowing
+saturating at FLT_MAX — closing the setter conversion and finite-overflow
+admission Phase 1139 left open. There is no document-lifetime rejection. The
+270-reading browser trial mends 192 with zero LOST and zero wrong; Phase 1139's
+page now also mends its two `numeric 11` overflow readings, leaving only
+`off snapshot survives reset` wrong. `lineDashOffset` semantics, the missing
+offscreen `reset` and other members remain open; native dash storage and
+stroking are unchanged.
+
+**Shared dash offset in Phase 1359**
+([phase](../phases/1359-both-contexts-set-line-dash-offsets.md),
+[finding](../findings/1359-the-dash-offset-kept-its-own-accessor.md))
+moves `lineDashOffset` to both branded context prototypes as a shared
+accessor pair with unrestricted-double conversion: brand checks on both
+halves before any conversion, Phase 1345's number-hint item conversion with
+this property's prefix, retention of the previous offset on any failure,
+non-finite results ignored, and float narrowing saturating at FLT_MAX —
+closing the "`lineDashOffset` semantics" Phase 1345 left open. There is no
+document-lifetime rejection. The 153-reading browser trial mends 82 with
+zero LOST and zero wrong. `globalAlpha`, `direction` and `font` keep the
+same own-accessor conversion defects, the missing offscreen `reset` and
+other members remain open; native dash storage, save/restore and stroking
+are unchanged.
+
 **Path boundaries in Phase 1154**
 ([phase](../phases/1154-both-contexts-bound-paths.md),
 [finding](../findings/1154-path-boundaries-kept-a-captured-context.md))

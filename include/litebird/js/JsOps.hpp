@@ -57,7 +57,11 @@ enum class JsErrorKind { Error, TypeError, RangeError, SyntaxError, ReferenceErr
 /// `new Error()` has none: `hasOwnProperty('message')` is false and `.message`
 /// is the prototype's. This is that object, and the constructor below adds the
 /// property itself when the script gave it one.
-JsValue js_make_bare_error(JsErrorKind kind);
+/// `realm` picks the prototype: null is the current realm, as it always was;
+/// a constructor whose default prototype comes from GetPrototypeFromConstructor
+/// passes JsValue::default_proto_realm() so a cross-realm newTarget gets its
+/// own realm's intrinsic.
+JsValue js_make_bare_error(JsErrorKind kind, JsIntrinsics* realm = nullptr);
 /// An error of `kind` carrying `message` as its own property: what the engine
 /// throws, since a throw has text and no script-visible argument.
 JsValue js_make_error(JsErrorKind kind, const std::string& message);
@@ -189,7 +193,12 @@ double js_to_number(const JsValue& value, JsObject* type_error_prototype);
 const JsValue* js_wrapped_primitive(const JsValue& value);
 /// ToObject: wraps a primitive in its wrapper object. Objects pass through;
 /// null and undefined throw a TypeError.
-JsValue js_to_object(const JsValue& value);
+/// ToObject. `realm` picks the wrapper prototypes for a primitive: null is
+/// the current realm, as it always was; a constructor whose result goes
+/// through here (`new Boolean`, `new Number`, `new String`) passes
+/// JsValue::default_proto_realm() so the wrapper belongs to the realm
+/// §10.1.14 names instead of whichever realm is current.
+JsValue js_to_object(const JsValue& value, JsIntrinsics* realm = nullptr);
 /// ToIntegerOrInfinity: truncates, NaN becomes 0.
 double js_to_integer(double value);
 int32_t js_to_int32(double value);
@@ -564,11 +573,20 @@ struct JsIntrinsics {
     JsObject* set_proto{nullptr};
     JsObject* weakmap_proto{nullptr};
     JsObject* weakset_proto{nullptr};
+    JsObject* weakref_proto{nullptr};
+    JsObject* finalization_registry_proto{nullptr};
     JsObject* promise_proto{nullptr};
     /// `TextDecoder.prototype` and `TextEncoder.prototype` (TextCodec.cpp).
     JsObject* text_decoder_proto{nullptr};
     JsObject* text_encoder_proto{nullptr};
     JsObject* error_protos[7]{};          // indexed by JsErrorKind
+
+    /// `Intl.NumberFormat.prototype` and `Intl.ListFormat.prototype`
+    /// (BuiltinsIntl.cpp). Not filled by this class's constructor: Intl
+    /// installs per interpreter, beside the global it hangs off, so the
+    /// install records them here for GetPrototypeFromConstructor's fallback.
+    JsObject* intl_numberformat_proto{nullptr};
+    JsObject* intl_listformat_proto{nullptr};
 
     /// `AggregateError.prototype`, made the first time one is needed: the
     /// error types above are made in the constructor of this class, and this

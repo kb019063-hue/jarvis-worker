@@ -212,12 +212,8 @@ void flatten_cubic_bezier(
     flatten_cubic_bezier(mx, my, cx, cy, a3x, a3y, x1, y1, depth + 1, pts);
 }
 
-/// How far a synthesised oblique leans: 0.25 px of horizontal run per px of
-/// height above the baseline, which is tan(14 degrees) -- the angle CSS Fonts 4
-/// gives an `oblique` that names none, and the one Chrome skews by.
-constexpr float kSyntheticObliqueSkew = 0.25f;
-
-/// Leans a rasterized glyph as if it had come from an italic face.
+/// Leans a rasterized glyph as if it had come from an italic face, by
+/// `skew` px of run per px of height above the baseline.
 ///
 /// A host with no italic face is the normal case, not the exception -- the
 /// machine this was written on has six DejaVu files and not one of them is
@@ -230,18 +226,18 @@ constexpr float kSyntheticObliqueSkew = 0.25f;
 /// left, so the result is given room on both sides and its bearing moves with
 /// it. Getting that wrong is not cosmetic: clip the descender's overhang and
 /// the tail of every `g` is cut off.
-void apply_synthetic_oblique(GlyphBitmap& bmp) {
+void apply_synthetic_oblique(GlyphBitmap& bmp, float skew) {
     if (bmp.width <= 0 || bmp.height <= 0) return;
     if (bmp.coverage.size() < static_cast<std::size_t>(bmp.width) * static_cast<std::size_t>(bmp.height)) {
         return;
     }
 
-    const auto shift_of_row = [&bmp](int row) {
+    const auto shift_of_row = [&bmp, skew](int row) {
         // `bearing_y` is how far the top row is above the baseline, so row `r`
         // is `bearing_y - r` px above it, and leans right by that much times
         // the skew.
         const float above_baseline = static_cast<float>(bmp.bearing_y - row);
-        return static_cast<int>(std::lround(kSyntheticObliqueSkew * above_baseline));
+        return static_cast<int>(std::lround(skew * above_baseline));
     };
 
     int min_shift = 0;
@@ -2034,6 +2030,20 @@ bool TrueTypeFont::load_ligatures(uint32_t gsub_offset, uint32_t gsub_length) {
                 fmask |= kGsubFeatDlig;
             } else if (ftag == ot_tag('h', 'l', 'i', 'g')) {
                 fmask |= kGsubFeatHlig;
+            } else if (ftag == ot_tag('s', 'm', 'c', 'p')) {
+                // CSS Fonts 4 §6.2's caps features. None of them is required,
+                // so each is on only where `font-variant-caps` asked for it.
+                fmask |= kGsubFeatSmcp;
+            } else if (ftag == ot_tag('c', '2', 's', 'c')) {
+                fmask |= kGsubFeatC2sc;
+            } else if (ftag == ot_tag('p', 'c', 'a', 'p')) {
+                fmask |= kGsubFeatPcap;
+            } else if (ftag == ot_tag('c', '2', 'p', 'c')) {
+                fmask |= kGsubFeatC2pc;
+            } else if (ftag == ot_tag('u', 'n', 'i', 'c')) {
+                fmask |= kGsubFeatUnic;
+            } else if (ftag == ot_tag('t', 'i', 't', 'l')) {
+                fmask |= kGsubFeatTitl;
             } else if (ftag == ot_tag('l', 'j', 'm', 'o')) {
                 fmask |= kGsubFeatLjmo;
             } else if (ftag == ot_tag('v', 'j', 'm', 'o')) {
@@ -3527,7 +3537,8 @@ bool TrueTypeFont::apply_gpos_lookup_at(uint16_t lookup_index,
 
 std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
     const std::vector<uint32_t>& original, bool kerning, bool visual_rtl,
-    uint8_t ligature_flags, std::span<const uint32_t> pre_itemized_scripts) const {
+    uint8_t ligature_flags, std::span<const uint32_t> pre_itemized_scripts,
+    uint8_t caps_flags) const {
     std::vector<PositionedGlyph> result;
     if (!m_loaded || original.empty()) return result;
 
@@ -4512,13 +4523,23 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
         }
         if (allow_discretionary) base_feat_mask |= kGsubFeatDlig;
         if (allow_historical) base_feat_mask |= kGsubFeatHlig;
+        // CSS Fonts 4 §6.2: the caps features are per-run, like the ligature
+        // ones, and a page that asked for neither costs nothing.
+        if ((caps_flags & kCapsSmallCaps) != 0u) base_feat_mask |= kGsubFeatSmcp;
+        if ((caps_flags & kCapsCapsToSmallCaps) != 0u) base_feat_mask |= kGsubFeatC2sc;
+        if ((caps_flags & kCapsPetiteCaps) != 0u) base_feat_mask |= kGsubFeatPcap;
+        if ((caps_flags & kCapsCapsToPetiteCaps) != 0u) base_feat_mask |= kGsubFeatC2pc;
+        if ((caps_flags & kCapsUnicase) != 0u) base_feat_mask |= kGsubFeatUnic;
+        if ((caps_flags & kCapsTitlingCaps) != 0u) base_feat_mask |= kGsubFeatTitl;
         std::vector<uint32_t> feat_masks;
         if (script_tag == kTagArab || script_tag == kTagNko || script_tag == kTagSyrc) {
             feat_masks = compute_arabic_feature_masks(codepoints, run_start, run_end);
             const uint32_t arab_extra =
                 (allow_common ? (kGsubFeatLiga | kGsubFeatClig) : 0u) |
                 (allow_discretionary ? kGsubFeatDlig : 0u) |
-                (allow_historical ? kGsubFeatHlig : 0u);
+                (allow_historical ? kGsubFeatHlig : 0u) |
+                (base_feat_mask & (kGsubFeatSmcp | kGsubFeatC2sc | kGsubFeatPcap |
+                                   kGsubFeatC2pc | kGsubFeatUnic | kGsubFeatTitl));
             for (uint32_t& m : feat_masks) {
                 m |= arab_extra;
                 if (!allow_contextual) m &= ~static_cast<uint32_t>(kGsubFeatCalt);
@@ -6886,7 +6907,7 @@ FontRenderer::FaceEntry FontRenderer::describe(const std::string& path) {
     const int weight = names.weight > 0 ? names.weight : named_weight;
     e.weight_min = weight;
     e.weight_max = weight;
-    e.width_class = names.width_class > 0 ? names.width_class : 5;
+    e.width_min_class = e.width_max_class = names.width_class > 0 ? names.width_class : 5;
     e.italic = names.italic || named_slant;
     return e;
 }
@@ -6964,11 +6985,15 @@ int FontRenderer::register_font_file(const std::string& path) {
 
 int FontRenderer::register_webfont(std::string family, std::vector<WebfontFetcher> sources,
                                    int weight_min, int weight_max, bool italic,
-                                   std::vector<std::pair<uint32_t, uint32_t>> unicode_ranges) {
+                                   std::vector<std::pair<uint32_t, uint32_t>> unicode_ranges,
+                                   int width_min_class, int width_max_class) {
     const std::string key = family_key(family);
     if (key.empty() || sources.empty()) return kNoFamily;
 
     if (weight_min > weight_max) std::swap(weight_min, weight_max);
+    width_min_class = std::clamp(width_min_class, 1, 9);
+    width_max_class = std::clamp(width_max_class, 1, 9);
+    if (width_min_class > width_max_class) std::swap(width_min_class, width_max_class);
 
     FaceEntry entry;
     // No path: the bytes are not on disk, they are wherever the URL points.
@@ -6979,6 +7004,8 @@ int FontRenderer::register_webfont(std::string family, std::vector<WebfontFetche
     entry.key = key;
     entry.weight_min = weight_min;
     entry.weight_max = weight_max;
+    entry.width_min_class = width_min_class;
+    entry.width_max_class = width_max_class;
     entry.italic = italic;
     entry.webfont = true;
     entry.sources = std::move(sources);
@@ -7021,7 +7048,8 @@ std::vector<FontRenderer::FaceFacts> FontRenderer::family_face_facts(
     if (id < 0 || static_cast<std::size_t>(id) >= m_families.size()) return facts;
     for (const std::size_t index : m_families[static_cast<std::size_t>(id)].faces) {
         const FaceEntry& e = m_face_entries[index];
-        facts.push_back(FaceFacts{e.weight_min, e.weight_max, e.italic, e.webfont});
+        facts.push_back(FaceFacts{e.weight_min, e.weight_max, e.italic, e.webfont,
+                                  e.width_min_class, e.width_max_class});
     }
     return facts;
 }
@@ -7097,18 +7125,28 @@ std::size_t FontRenderer::pick_face(const Family& family, int weight, bool bold,
     // CSS Fonts 4 searches width classes directionally, not by absolute
     // distance. At or below normal it tries narrower classes first; above
     // normal it tries wider classes first. Class 5 is normal on both sides.
-    const auto width_rank = [wanted_width](int candidate) {
+    //
+    // A face may answer a *range* of widths (`font-stretch: 50% 200%` in its
+    // rule, or a variable font's own axis), so what is ranked is the interval
+    // the face covers: a width inside it is the exact answer, and one outside
+    // it is as far away as the nearer end.
+    const auto width_rank = [wanted_width](int low, int high) {
+        if (high < low) std::swap(low, high);
+        if (wanted_width >= low && wanted_width <= high) return std::pair{0, 0};
         if (wanted_width <= 5) {
-            if (candidate <= wanted_width) return std::pair{0, wanted_width - candidate};
-            return std::pair{1, candidate - wanted_width};
+            if (high < wanted_width) return std::pair{0, wanted_width - high};
+            return std::pair{1, low - wanted_width};
         }
-        if (candidate >= wanted_width) return std::pair{0, candidate - wanted_width};
-        return std::pair{1, wanted_width - candidate};
+        if (low > wanted_width) return std::pair{0, low - wanted_width};
+        return std::pair{1, wanted_width - high};
+    };
+    const auto face_width_rank = [&width_rank](const FaceEntry& entry) {
+        return width_rank(std::clamp(entry.width_min_class, 1, 9),
+                          std::clamp(entry.width_max_class, 1, 9));
     };
     std::pair<int, int> best_width_rank{std::numeric_limits<int>::max(), std::numeric_limits<int>::max()};
     for (const std::size_t index : family.faces) {
-        const int candidate = std::clamp(m_face_entries[index].width_class, 1, 9);
-        best_width_rank = std::min(best_width_rank, width_rank(candidate));
+        best_width_rank = std::min(best_width_rank, face_width_rank(m_face_entries[index]));
     }
 
     // Stretch is matched before style and weight. Within the preferred width
@@ -7118,7 +7156,7 @@ std::size_t FontRenderer::pick_face(const Family& family, int weight, bool bold,
     bool class_has_slant = false;
     for (const std::size_t index : family.faces) {
         const FaceEntry& entry = m_face_entries[index];
-        if (width_rank(std::clamp(entry.width_class, 1, 9)) == best_width_rank && entry.italic) {
+        if (face_width_rank(entry) == best_width_rank && entry.italic) {
             class_has_slant = true;
             break;
         }
@@ -7126,7 +7164,7 @@ std::size_t FontRenderer::pick_face(const Family& family, int weight, bool bold,
     bool class_has_upright = false;
     for (const std::size_t index : family.faces) {
         const FaceEntry& entry = m_face_entries[index];
-        if (width_rank(std::clamp(entry.width_class, 1, 9)) == best_width_rank && !entry.italic) {
+        if (face_width_rank(entry) == best_width_rank && !entry.italic) {
             class_has_upright = true;
             break;
         }
@@ -7157,7 +7195,7 @@ std::size_t FontRenderer::pick_face(const Family& family, int weight, bool bold,
     bool best_is_webfont = false;
     for (const std::size_t index : family.faces) {
         const FaceEntry& e = m_face_entries[index];
-        if (width_rank(std::clamp(e.width_class, 1, 9)) != best_width_rank) continue;
+        if (face_width_rank(e) != best_width_rank) continue;
         // Keep the existing style fallback, but only among faces at the
         // preferred stretch: don't trade the requested width for another slant.
         if (!italic && e.italic && class_has_upright) continue;
@@ -7181,7 +7219,7 @@ std::size_t FontRenderer::pick_face(const Family& family, int weight, bool bold,
     // different typeface or width.
     if (best == static_cast<std::size_t>(-1)) {
         for (const std::size_t index : family.faces) {
-            if (width_rank(std::clamp(m_face_entries[index].width_class, 1, 9)) == best_width_rank) {
+            if (face_width_rank(m_face_entries[index]) == best_width_rank) {
                 best = index;
                 break;
             }
@@ -7217,7 +7255,8 @@ const TrueTypeFont* FontRenderer::family_face(int family_id, int weight, bool bo
         const FaceEntry& entry = m_face_entries[index];
         if (entry.webfont != style.webfont || entry.italic != style.italic ||
             entry.weight_min != style.weight_min || entry.weight_max != style.weight_max ||
-            entry.width_class != style.width_class) continue;
+            entry.width_min_class != style.width_min_class ||
+            entry.width_max_class != style.width_max_class) continue;
         const auto covers = [&entry](uint32_t cp) {
             return std::any_of(entry.unicode_ranges.begin(), entry.unicode_ranges.end(),
                                [cp](const auto& r) { return cp >= r.first && cp <= r.second; });
@@ -7618,7 +7657,9 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                                                                 bool kerning, bool visual_rtl,
                                                                 bool pre_reversed, int width_class,
                                                                 uint8_t ligature_flags,
-                                                                uint32_t script_context) const {
+                                                                uint32_t script_context,
+                                                                float oblique_skew,
+                                                                uint8_t caps_flags) const {
     std::vector<ShapedGlyph> out;
     if (utf8_text.empty()) return out;
 
@@ -7887,7 +7928,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
             const float scale = (upem > 0.0f) ? (font_size / upem) : 0.0f;
             const std::vector<TrueTypeFont::PositionedGlyph> positioned =
                 fr.face->shape_glyphs(fr.cps, kerning, face_visual_rtl, ligature_flags,
-                                      fr.scripts);
+                                      fr.scripts, caps_flags);
             fr.glyphs.reserve(positioned.size());
             for (const TrueTypeFont::PositionedGlyph& pg : positioned) {
                 ShapedGlyph shaped;
@@ -7903,7 +7944,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                 shaped.x_offset = static_cast<float>(pg.x_offset) * scale;
                 shaped.y_offset = static_cast<float>(pg.y_offset) * scale;
                 if (fr.shear && shaped.y_offset != 0.0f) {
-                    shaped.x_offset += kSyntheticObliqueSkew * shaped.y_offset;
+                    shaped.x_offset += oblique_skew * shaped.y_offset;
                 }
                 fr.glyphs.push_back(shaped);
             }
@@ -7973,10 +8014,13 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                                                                bool pre_reversed,
                                                                int width_class,
                                                                uint8_t ligature_flags,
-                                                               uint32_t script_context) const {
+                                                               uint32_t script_context,
+                                                               float oblique_skew,
+                                                               uint8_t caps_flags) const {
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     return shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
-                      visual_rtl, pre_reversed, width_class, ligature_flags, script_context);
+                      visual_rtl, pre_reversed, width_class, ligature_flags, script_context,
+                      oblique_skew, caps_flags);
 }
 
 float FontRenderer::kerning_px_shaped(const ShapedGlyph& left, const ShapedGlyph& right,
@@ -7990,13 +8034,16 @@ float FontRenderer::kerning_px_shaped(const ShapedGlyph& left, const ShapedGlyph
 }
 
 const GlyphBitmap& FontRenderer::get_glyph_shaped(const ShapedGlyph& glyph, int pixel_size,
-                                                  int font_weight) {
+                                                  int font_weight, float oblique_skew) {
     const int px = std::clamp(pixel_size, 6, 160);
     const int weight = std::clamp(font_weight, 1, 1000);
     const bool bold = weight >= 600;
     // Full face identity: folding pointer bits aliases simultaneously live
-    // family faces, now commonplace when one list spans many fonts.
-    const GlyphCacheKey key{glyph.face, glyph.glyph, 0, px, weight, 5, glyph.shear, true};
+    // family faces, now commonplace when one list spans many fonts. The skew
+    // is in the key as an amount, not as "slanted": `oblique` leans 14deg and
+    // `oblique 10deg` does not, and the two are different bitmaps of a glyph.
+    const int skew_milli = glyph.shear ? static_cast<int>(std::lround(oblique_skew * 1000.0f)) : 0;
+    const GlyphCacheKey key{glyph.face, glyph.glyph, 0, px, weight, 5, skew_milli, true};
     auto it = m_cache.find(key);
     if (it != m_cache.end()) return it->second;
     if (m_cache.size() >= kMaxCachedGlyphs) m_cache.clear();
@@ -8007,7 +8054,7 @@ const GlyphBitmap& FontRenderer::get_glyph_shaped(const ShapedGlyph& glyph, int 
     } else {
         bmp = rasterize_fallback_8x8(glyph.glyph, px, bold);
     }
-    if (glyph.shear) apply_synthetic_oblique(bmp);
+    if (glyph.shear) apply_synthetic_oblique(bmp, oblique_skew);
 
     auto [ins, _] = m_cache.emplace(key, std::move(bmp));
     return ins->second;
@@ -8023,10 +8070,59 @@ float FontRenderer::advance_in_family(uint32_t codepoint, float font_size, int f
     return std::max(1.0f, font_size * 0.55f);
 }
 
+// The characters of a UTF-8 run, so a space can be told from the rest. Only
+// the count and which are U+0020 matter here.
+static std::vector<uint32_t> spacing_codepoints(std::string_view text) {
+    std::vector<uint32_t> cps;
+    cps.reserve(text.size());
+    std::size_t pos = 0;
+    while (pos < text.size()) {
+        const unsigned char lead = static_cast<unsigned char>(text[pos]);
+        uint32_t cp = lead;
+        std::size_t extra = 0;
+        if (lead >= 0xF0) { cp = lead & 0x07u; extra = 3; }
+        else if (lead >= 0xE0) { cp = lead & 0x0Fu; extra = 2; }
+        else if (lead >= 0xC0) { cp = lead & 0x1Fu; extra = 1; }
+        for (std::size_t k = 0; k < extra && pos + 1 < text.size(); ++k) {
+            cp = (cp << 6) | (static_cast<unsigned char>(text[++pos]) & 0x3Fu);
+        }
+        cps.push_back(cp);
+        ++pos;
+    }
+    return cps;
+}
+
+void FontRenderer::apply_char_spacing(std::vector<ShapedGlyph>& run, std::string_view text,
+                                      float letter_px, float word_px, bool after_last) {
+    if (run.empty()) return;
+    if (letter_px == 0.0f && word_px == 0.0f) return;
+
+    // A shaped run holds one glyph per character except where `GSUB` made a
+    // ligature (fewer) or a mark was attached (more). The character boundary
+    // is the run's own structure: a glyph that is not a mark ends one.
+    const std::vector<uint32_t> cps = spacing_codepoints(text);
+    const bool counts_agree = (run.size() == cps.size());
+    std::size_t char_index = 0;
+    for (std::size_t i = 0; i < run.size(); ++i) {
+        const bool last_of_character = (i + 1 == run.size()) || !run[i + 1].is_mark;
+        if (!last_of_character) continue;
+        const bool is_space = counts_agree ? (i < cps.size() && cps[i] == 0x20)
+                                           : (char_index < cps.size() && cps[char_index] == 0x20);
+        ++char_index;
+        if (!after_last && i + 1 == run.size()) break;
+        float add = letter_px;
+        if (is_space) add += word_px;
+        if (add == 0.0f) continue;
+        // The character does not stretch: the distance after it does.
+        run[i].advance += add;
+    }
+}
+
 float FontRenderer::measure_text(std::string_view utf8_text, float font_size, int font_weight,
                                  std::string_view css_family, bool italic, bool kerning,
                                  int width_class, bool visual_rtl, bool pre_reversed,
-                                 uint8_t ligature_flags, uint32_t script_context) {
+                                 uint8_t ligature_flags, uint32_t script_context,
+                                 float letter_spacing, float word_spacing, uint8_t caps_flags) {
     if (utf8_text.empty() || font_size <= 0.0f) return 0.0f;
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     // Most intrinsic-size calls ask for the same short words repeatedly, even
@@ -8035,14 +8131,21 @@ float FontRenderer::measure_text(std::string_view utf8_text, float font_size, in
     MeasureKey key;
     if (cacheable) {
         key = MeasureKey{std::string(utf8_text), font_size, family_id, font_weight,
-                         width_class, script_context, ligature_flags, italic, kerning,
-                         visual_rtl, pre_reversed};
+                         width_class, script_context, ligature_flags, caps_flags, italic,
+                         kerning, visual_rtl, pre_reversed, letter_spacing, word_spacing};
         const auto found = m_measure_cache.find(key);
         if (found != m_measure_cache.end()) return found->second;
     }
-    const std::vector<ShapedGlyph> shaped =
+    // The slant is a painting choice and changes no advance, so the measurement
+    // asks the shaper for the default one and reads the widths it already had.
+    std::vector<ShapedGlyph> shaped =
         shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
-                   visual_rtl, pre_reversed, width_class, ligature_flags, script_context);
+                   visual_rtl, pre_reversed, width_class, ligature_flags, script_context,
+                   kSyntheticObliqueSkew, caps_flags);
+    // CSS adds the spacing of the last character as well; see
+    // `apply_char_spacing`. Measured here, drawn by `draw_text` with the same
+    // call, so the box is sized for the ink that lands in it.
+    apply_char_spacing(shaped, utf8_text, letter_spacing, word_spacing, true);
     float total = 0.0f;
     for (const ShapedGlyph& sg : shaped) {
         total += sg.advance;
@@ -8062,7 +8165,8 @@ const GlyphBitmap& FontRenderer::get_glyph(uint32_t codepoint, int pixel_size, i
     const bool bold = weight >= 600;
     // Keep every family/list id bit. Expanded lists must not collide with
     // each other, the public sentinels, or families 8192 positions apart.
-    const GlyphCacheKey key{nullptr, codepoint, family_id, px, weight, stretch_class, italic, false};
+    const int skew_milli = italic ? static_cast<int>(std::lround(kSyntheticObliqueSkew * 1000.0f)) : 0;
+    const GlyphCacheKey key{nullptr, codepoint, family_id, px, weight, stretch_class, skew_milli, false};
     auto it = m_cache.find(key);
     if (it != m_cache.end()) return it->second;
 
@@ -8078,7 +8182,7 @@ const GlyphBitmap& FontRenderer::get_glyph(uint32_t codepoint, int pixel_size, i
     } else {
         bmp = rasterize_fallback_8x8(codepoint, px, bold);
     }
-    if (shear) apply_synthetic_oblique(bmp);
+    if (shear) apply_synthetic_oblique(bmp, kSyntheticObliqueSkew);
 
     auto [ins, _] = m_cache.emplace(key, std::move(bmp));
     return ins->second;
@@ -8099,7 +8203,11 @@ void FontRenderer::draw_text(
     int width_class,
     uint8_t ligature_flags,
     float baseline_offset,
-    uint32_t script_context
+    uint32_t script_context,
+    float oblique_skew,
+    float letter_spacing,
+    float word_spacing,
+    uint8_t caps_flags
 ) {
     if (utf8_text.empty() || font_size <= 0.0f) return;
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
@@ -8138,11 +8246,16 @@ void FontRenderer::draw_text(
     // shaping produced (`GSUB` ligatures and `GPOS`/legacy-`kern` positioning
     // already baked into `advance`, `x_offset`, `y_offset`), so measurement and
     // ink agree to the pixel.
-    const std::vector<ShapedGlyph> shaped =
+    std::vector<ShapedGlyph> shaped =
         shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
-                   visual_rtl, pre_reversed, width_class, ligature_flags, script_context);
+                   visual_rtl, pre_reversed, width_class, ligature_flags, script_context,
+                   oblique_skew, caps_flags);
+    // The same words `measure_text` widened, widened the same way: the pen
+    // lands where layout said the next glyph goes, not where the face alone
+    // would have put it.
+    apply_char_spacing(shaped, utf8_text, letter_spacing, word_spacing, true);
     for (std::size_t i = 0; i < shaped.size(); ++i) {
-        const GlyphBitmap& g = get_glyph_shaped(shaped[i], px_size, font_weight);
+        const GlyphBitmap& g = get_glyph_shaped(shaped[i], px_size, font_weight, oblique_skew);
         if (g.width > 0 && g.height > 0) {
             const int gx0 = static_cast<int>(std::lround(pen_x + shaped[i].x_offset)) + g.bearing_x;
             const int gy0 = baseline_y - static_cast<int>(std::lround(shaped[i].y_offset)) - g.bearing_y;

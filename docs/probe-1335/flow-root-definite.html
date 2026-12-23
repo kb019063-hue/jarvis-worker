@@ -1,0 +1,12 @@
+<!DOCTYPE html><html><head><style>
+html,body{margin:0;padding:0}
+body{width:800px}
+.w{position:relative;display:flow-root}
+</style></head><body>
+<div class=w><div id=f2 style="height:10px;display:flow-root"><div style="float:left;width:50px;height:300px"></div></div></div>
+<pre id=o style="margin:0"></pre>
+<script>
+var r = document.getElementById('f2').getBoundingClientRect();
+document.getElementById('o').textContent = 'F2 ' + Math.round(r.width*1000)/1000 + 'x' + Math.round(r.height*1000)/1000;
+</script>
+</body></html>

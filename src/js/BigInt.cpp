@@ -439,8 +439,7 @@ JsValue bigint_from_string(std::string_view text, bool allow_separators) {
         }
     } else {
         unsigned per = std::bit_width(static_cast<unsigned>(radix)) - 1;
-        uint64_t acc = 0;
-        unsigned bits = 0;
+        std::vector<uint32_t> digits;
         for (char c : body) {
             if (c == '_') {
                 if (!allow_separators || !any_digit || last_was_underscore) syntax_error(text);
@@ -451,7 +450,18 @@ JsValue bigint_from_string(std::string_view text, bool allow_separators) {
             if (d < 0 || d >= radix) syntax_error(text);
             any_digit = true;
             last_was_underscore = false;
-            acc = (acc << per) | static_cast<uint64_t>(d);
+            digits.push_back(static_cast<uint32_t>(d));
+        }
+        if (last_was_underscore || !any_digit) syntax_error(text);
+
+        // The limbs are little-endian, but the source digits are written
+        // most-significant first. Assemble from the right: each 32-bit chunk
+        // then contains the low digits, and a final partial chunk is the high
+        // limb rather than a low limb with the remaining digits misaligned.
+        uint64_t acc = 0;
+        unsigned bits = 0;
+        for (auto it = digits.rbegin(); it != digits.rend(); ++it) {
+            acc |= static_cast<uint64_t>(*it) << bits;
             bits += per;
             while (bits >= 32) {
                 limbs.push_back(static_cast<uint32_t>(acc));
@@ -459,7 +469,6 @@ JsValue bigint_from_string(std::string_view text, bool allow_separators) {
                 bits -= 32;
             }
         }
-        if (last_was_underscore || !any_digit) syntax_error(text);
         if (bits != 0) limbs.push_back(static_cast<uint32_t>(acc));
         (void)prefixed;
     }

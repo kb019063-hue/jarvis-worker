@@ -598,7 +598,10 @@ namespace {
 /// own prototype for an async or a generator function, the ordinary one for
 /// everything else.
 JsObject* function_kind_prototype(const JsValue::FunctionData* fd) {
-    const JsIntrinsics& realm = JsIntrinsics::get();
+    // The realm that made the function when it recorded one: cell creation
+    // can happen long after the call that made the function returned, and
+    // the current realm by then is whoever is asking.
+    const JsIntrinsics& realm = (fd && fd->realm) ? *fd->realm : JsIntrinsics::get();
     if (fd == nullptr) return realm.function_proto;
     if (fd->is_generator && fd->is_async) return realm.async_generator_function_proto;
     if (fd->is_generator) return realm.generator_function_proto;
@@ -642,7 +645,12 @@ JsObject* JsValue::function_cell(JsObject* adopt) const {
     JsObject* cell = adopt;
     if (!cell) {
         cell = Heap::default_heap().allocate_object();
-        cell->prototype = JsIntrinsics::get().function_proto;
+        // A fresh cell hangs under %Function.prototype% of the realm that
+        // made the function, which js_make_native recorded; a native with
+        // no record (make_native_function alone) takes the current realm's,
+        // as it always did.
+        JsIntrinsics* realm = m_extra->realm ? m_extra->realm : &JsIntrinsics::get();
+        cell->prototype = realm->function_proto;
     }
     cell->klass = ObjectClass::Function;
     if (m_extra->props) {
@@ -658,6 +666,41 @@ JsObject* JsValue::function_cell(JsObject* adopt) const {
     }
     m_extra->cell = cell;
     return cell;
+}
+
+JsIntrinsics* JsValue::function_realm() const {
+    if (type == JsType::Function) {
+        const FunctionData* fd = function_data();
+        return fd ? fd->realm : nullptr;
+    }
+    if (type == JsType::NativeFunction) {
+        if (!m_extra) return nullptr;
+        // A bound function has no realm of its own: §10.2.4 takes the
+        // target's.
+        if (m_extra->bound_target && m_extra->bound_target->is_function())
+            return m_extra->bound_target->function_realm();
+        return m_extra->realm;
+    }
+    return nullptr;
+}
+
+void JsValue::record_realm(JsIntrinsics* realm) {
+    if (!is_function()) return;
+    mutable_extra().realm = realm;
+}
+
+JsIntrinsics* JsValue::default_proto_realm() {
+    // §10.1.14 step 4.a: the realm GetFunctionRealm answers for the
+    // newTarget. The context's newTarget is null when it is the callee, so
+    // the callee is the next question, and the current realm is what is
+    // left: a top-level pick with nothing running.
+    if (t_call_context.new_target && t_call_context.new_target->is_function())
+        if (JsIntrinsics* realm = t_call_context.new_target->function_realm())
+            return realm;
+    if (t_call_context.callee)
+        if (JsIntrinsics* realm = t_call_context.callee->function_realm())
+            return realm;
+    return &JsIntrinsics::get();
 }
 
 JsObject* JsValue::as_prototype() const {
@@ -2611,7 +2654,12 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
         CssColor parsed;
         return CssColor::parse(text, parsed);
     };
-    if (canvas_context()) {
+    bool line_width_is_author_shadow = false;
+    if (name == "lineWidth") {
+        if (JsObject* object = property_cell(); object && object->exotic)
+            line_width_is_author_shadow = object->exotic->is_author_defined_property(object, name);
+    }
+    if (canvas_context() && !line_width_is_author_shadow) {
         if (name == "fillStyle") {
             // A style is exactly one of the three: a colour, a gradient or a
             // pattern. Setting any one clears the other two, so a `fillStyle`
@@ -2650,11 +2698,18 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
                 canvas_context()->stroke_style = Color::parse(text);
             }
         } else if (name == "lineWidth") {
-            // §4.12.5.1.11: zero, negative, NaN and infinite widths are
-            // ignored, and the attribute keeps the width it had.
-            const double width = val.to_number();
+            // Web IDL converts the assigned value with ToNumber before the
+            // Canvas setter sees it. Invalid, nonpositive and nonfinite
+            // widths are ignored without changing the native state or mirror.
+            const double width = js_to_number(val);
             if (!std::isfinite(width) || width <= 0) return true;
-            canvas_context()->line_width = static_cast<float>(width);
+            // The renderer stores a float. Match the browser's saturated
+            // graphics-scalar conversion, then keep that accepted native
+            // value in the own JS mirror rather than the original argument.
+            const double max_width = static_cast<double>(std::numeric_limits<float>::max());
+            const float native_width = static_cast<float>(std::min(width, max_width));
+            canvas_context()->line_width = native_width;
+            val = JsValue::make_number(native_width);
         } else if (name == "globalCompositeOperation") {
             const std::string operation = val.to_string();
             if (!CanvasRenderingContext2D::is_composite_operation_name(operation)) return true;

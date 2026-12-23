@@ -337,6 +337,20 @@ public:
     /// a row's box band cannot eat a cell's corner (p17) and the cell's box
     /// edges cannot overwrite the straddled band rectangles (p6).
     bool collapsed_border_owned : 1 {false};
+    /// Set by a parent immediately before it lays this box out when the width
+    /// it hands down was measured (shrink-to-fit / fit-content), read and
+    /// cleared at the top of `layout()`; `layout_block` then knows that a
+    /// fill or a percentage of it is indefinite for `aspect-ratio`'s
+    /// transfer. Shares the flags byte (suite 423's budget).
+    bool width_intrinsic : 1 {false};
+    /// The tree builder wrapped a run of inline children in this anonymous
+    /// block because a block-level sibling stood among them
+    /// (`normalize_block_children`, CSS 2.1 §9.2.2.1). Its height is its
+    /// content's and is never declared, and Chromium 158 does not let it
+    /// swallow the percentage heights its children declare: the children's
+    /// share is of the height this box was laid out against (row 111).
+    /// Still in the flags byte.
+    bool split_from_inline : 1 {false};
 
     void mark_needs_layout() {
         needs_layout = true;
@@ -395,7 +409,13 @@ private:
     /// why a float or a table cell laid out directly lost its edges.
     void apply_style_edges();
 
-    void layout_block(float containing_width);
+    /// `cb_intrinsic` is whether the width this box is laid out against came
+    /// from an intrinsic measurement (an `inline-block`'s shrink-to-fit, a
+    /// `width: fit-content`) rather than from a definite size: a fill or a
+    /// percentage of it is then not definite either, and a box inside it gets
+    /// no size from `aspect-ratio`'s transfer (CSS Sizing 4 §5, row 155).
+    void layout_block(float containing_width, bool cb_intrinsic = false,
+                      float containing_height = -1.0f);
     void layout_table(float containing_width);
     void layout_table_row(float containing_width);
     void layout_table_cell(float containing_width);
@@ -418,7 +438,13 @@ private:
     // Whether this `inline-block` has to be measured before its children are
     // laid out (a share or a float needs the block's width first).
     bool needs_measure_before_children() const;
-    void layout_inline_formatting_context(float containing_width);
+    /// `containing_height` is the height this block was laid out against,
+    /// the sentinel layout() takes: negative when it has none. An anonymous
+    /// block the inline/block split made (`split_from_inline`) has no
+    /// declared height of its own and hands this one to its children as the
+    /// basis of their percentage heights (row 111).
+    void layout_inline_formatting_context(float containing_width, bool cb_intrinsic = false,
+                                          float containing_height = -1.0f);
 };
 
 } // namespace litebird

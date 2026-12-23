@@ -65,14 +65,16 @@ def main():
         mended, wrong = score(ref, before, after, label)
         if label == 'dash':
             assert ref['dash read the end'] == before['dash read the end'] == after['dash read the end'] == 'reached'
-            assert mended == 46 and wrong == 3
+            assert mended == 2 and wrong == 1
             remaining = {k for k in ref if after[k] != ref[k]}
-            assert remaining == {'html numeric 11', 'off numeric 11', 'off snapshot survives reset'}, remaining
-            assert all(before[k] == after[k] for k in remaining)
+            assert remaining == {'off snapshot survives reset'}, remaining
+            assert before['off snapshot survives reset'] == after['off snapshot survives reset']
             numeric = [k for k in ref if ' numeric ' in k and 'snapshot' not in k]
             assert len(numeric) == 30
-            assert all(before[k] == after[k] for k in numeric)
-            print('all 30 native dash state readings unchanged', flush=True)
+            changed_numeric = {k for k in numeric if before[k] != after[k]}
+            assert changed_numeric == {'html numeric 11', 'off numeric 11'}, changed_numeric
+            assert all(after[k] == ref[k] == '3.4028234663852886e+38,2' for k in changed_numeric)
+            print('28 native dash state readings unchanged; numeric 11 clamps to FLT_MAX on both', flush=True)
         else:
             assert before == after, label
         if label == 'metrics':
@@ -94,7 +96,7 @@ def main():
         lost = sum(a == r and b != r for a, b, r in zip(before, after, ref))
         assert after == ref and lost == 0, (source, mended, lost)
         if source == '1139-line-dash-pixels':
-            assert mended == 12800, mended
+            assert mended == 0, mended
             assert images['main'].crop((0, 0, 320, 20)).tobytes() == images['candidate'].crop((0, 0, 320, 20)).tobytes()
             assert images['main'].crop((0, 20, 160, 100)).tobytes() == images['candidate'].crop((0, 20, 160, 100)).tobytes()
         else:

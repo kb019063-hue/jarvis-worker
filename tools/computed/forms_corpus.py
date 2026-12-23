@@ -309,6 +309,137 @@ READS: list[tuple[str, str]] = [
      " var i = w.querySelector('input'); var d = w.querySelector('datalist');"
      " i.list = 5;"
      " return String(i.list === d) + ' ' + String(i.list);"),
+
+    # -- a file input: its value, its flags and its data (row 15's open list;
+    #    Phase 1336). Each question owns a detached input or its own form, like
+    #    the sanitiser questions above; no picker is involved, so every answer
+    #    is the empty list a browser starts a file control with. Each edge is a
+    #    question of its own, so a place where the two references answer
+    #    differently excludes one probe and not a family.
+    ("file-value-set",
+     "var i = document.createElement('input'); i.type = 'file';"
+     " var out = ['[' + i.value + ']'];"
+     " i.setAttribute('value', 'attr');"
+     " out.push('[' + i.value + ']', '[' + i.defaultValue + ']',"
+     "          '[' + i.getAttribute('value') + ']');"
+     " i.removeAttribute('value');"
+     " out.push('[' + i.value + ']', '[' + i.defaultValue + ']');"
+     " i.value = '';"
+     " out.push('[' + i.value + ']');"
+     " return out.join(' ');"),
+    ("file-required",
+     "var i = document.createElement('input'); i.type = 'file'; i.required = true;"
+     " return String(i.validity.valueMissing) + ' ' + String(i.willValidate) + ' '"
+     " + String(i.checkValidity()) + ' ' + String(i.validity.valid);"),
+    ("file-not-required",
+     "var i = document.createElement('input'); i.type = 'file';"
+     " return String(i.validity.valueMissing) + ' ' + String(i.willValidate) + ' '"
+     " + String(i.validity.valid) + ' ' + String(i.validity.badInput);"),
+    ("file-attributes",
+     "var i = document.createElement('input'); i.type = 'file';"
+     " i.accept = '.png'; i.multiple = true;"
+     " return i.accept + ' ' + String(i.multiple) + ' '"
+     " + String(i.files instanceof FileList) + ' ' + i.files.length + ' '"
+     " + String(i.files[0]) + ' ' + String(i.files.item(0)) + ' '"
+     " + String(i.files === i.files);"),
+    ("file-formdata",
+     "var f = form(); var i = document.createElement('input');"
+     " i.type = 'file'; i.name = 'fu'; f.appendChild(i);"
+     " var fd = new FormData(f);"
+     " return String(fd.has('fu')) + ' ' + fd.getAll('fu').length + ' '"
+     " + String(fd.get('fu')) + ' ' + String(fd.get('fu') === null);"),
+    ("file-clone",
+     "var i = document.createElement('input'); i.type = 'file';"
+     " i.accept = '.png'; i.multiple = true; i.required = true; i.name = 'fn';"
+     " var c = i.cloneNode(true);"
+     " return c.type + ' ' + c.accept + ' ' + String(c.multiple) + ' '"
+     " + String(c.required) + ' ' + c.name + ' ' + c.files.length + ' '"
+     " + String(c === i);"),
+    ("file-default-value",
+     "var i = document.createElement('input'); i.type = 'file';"
+     " var out = ['[' + i.value + ']', '[' + i.defaultValue + ']'];"
+     " i.setAttribute('value', 'z');"
+     " out.push('[' + i.value + ']', '[' + i.defaultValue + ']');"
+     " i.removeAttribute('value');"
+     " out.push('[' + i.value + ']', '[' + i.defaultValue + ']');"
+     " return out.join(' ');"),
+    ("file-type-switch",
+     "var i = document.createElement('input'); i.value = 'x';"
+     " var before = i.value; i.type = 'file';"
+     " var asfile = i.value + ' ' + String(i.files.length);"
+     " i.type = 'text';"
+     " return before + ' -> ' + asfile + ' -> ' + i.value;"),
+
+    # -- the `formdata` event (row 15's open list; Phase 1336). jsdom fires
+    #    `submit` and never `formdata`, so every question here is excluded by
+    #    the reference split and records what Chromium does for the day it
+    #    catches up; the submission is always cancelled by the submit listener
+    #    before `requestSubmit` returns, so no question can navigate the page.
+    ("formdata-fires",
+     "var f = form(); var seen = [];"
+     " f.addEventListener('submit', function (e) { e.preventDefault(); seen.push('s'); });"
+     " f.addEventListener('formdata', function (e) { seen.push('d'); });"
+     " f.requestSubmit();"
+     " return seen.join(',') + ' ' + seen.length;"),
+    ("formdata-invalid",
+     "var f = form(); var seen = [];"
+     " f.addEventListener('invalid', function () { seen.push('invalid'); }, true);"
+     " f.addEventListener('submit', function (e) { e.preventDefault(); seen.push('submit'); });"
+     " f.addEventListener('formdata', function () { seen.push('formdata'); });"
+     " try { f.requestSubmit(); } catch (x) { seen.push('!' + x.name); }"
+     " return seen.join(',');"),
+    ("formdata-novalidate",
+     "var f = form(); f.noValidate = true; var seen = [];"
+     " f.addEventListener('invalid', function () { seen.push('invalid'); }, true);"
+     " f.addEventListener('submit', function (e) { e.preventDefault(); seen.push('submit'); });"
+     " f.addEventListener('formdata', function () { seen.push('formdata'); });"
+     " f.requestSubmit();"
+     " return seen.join(',');"),
+    ("vm-empty",
+     "var f = form(); var a = q(f, 'a');"
+     " return '[' + a.validationMessage + '] ' + String(a.validity.valid);"),
+    ("vm-not-candidate",
+     "var i = document.createElement('input'); i.required = true; i.disabled = true;"
+     " return '[' + i.validationMessage + '] ' + String(i.validity.valueMissing) + ' '"
+     " + String(i.willValidate);"),
+    ("vm-flags-required",
+     "var f = form(); var r = q(f, 'req');"
+     " return String(r.validity.valueMissing) + ' ' + String(r.validity.valid) + ' '"
+     " + String(r.validationMessage.length > 0);"),
+    ("vm-message-required",
+     "var f = form(); var r = q(f, 'req');"
+     " return '[' + r.validationMessage + ']';"),
+    ("vm-flags-email",
+     "var f = form(); var e = q(f, 'e');"
+     " return String(e.validity.typeMismatch) + ' ' + String(e.validity.valid) + ' '"
+     " + String(e.validationMessage.length > 0);"),
+    ("vm-message-email",
+     "var f = form(); var e = q(f, 'e');"
+     " return '[' + e.validationMessage + ']';"),
+    ("vm-flags-pattern",
+     "var i = document.createElement('input'); i.pattern = '\\\\d+'; i.value = 'ab';"
+     " return String(i.validity.patternMismatch) + ' ' + String(i.validity.valid) + ' '"
+     " + String(i.willValidate);"),
+    ("vm-message-pattern",
+     "var i = document.createElement('input'); i.pattern = '\\\\d+'; i.value = 'ab';"
+     " return '[' + i.validationMessage + ']';"),
+    ("vm-flags-maxlength",
+     "var i = document.createElement('input'); i.maxlength = 2; i.value = 'xyz';"
+     " return String(i.validity.tooLong) + ' ' + String(i.validity.valid) + ' '"
+     " + i.value.length;"),
+    ("vm-message-maxlength",
+     "var i = document.createElement('input'); i.maxlength = 2; i.value = 'xyz';"
+     " return '[' + i.validationMessage + ']';"),
+    ("vm-novalue-flags",
+     "var f = form(); var r = q(f, 'req'); f.noValidate = true;"
+     " return String(r.validity.valueMissing) + ' '"
+     " + String(r.validationMessage.length > 0);"),
+    ("vm-custom-message",
+     "var f = form(); var a = q(f, 'a');"
+     " a.setCustomValidity('page words');"
+     " var said = '[' + a.validationMessage + ']';"
+     " a.setCustomValidity('');"
+     " return said + ' [' + a.validationMessage + ']';"),
 ]
 
 MUTATIONS: list[tuple[str, str]] = [
@@ -334,6 +465,15 @@ ERRORS: list[tuple[str, str]] = [
                              " return String(fd.has('x')) + ' ' + String(fd);"),
     ("named-item-missing", "var f = form();"
                            " return String(f.elements.namedItem('nope'));"),
+    ("file-selection-range",
+     "var i = document.createElement('input'); i.type = 'file';"
+     " i.setSelectionRange(0, 1); return 'ok';"),
+    ("file-step-up",
+     "var i = document.createElement('input'); i.type = 'file';"
+     " i.stepUp(); return 'ok';"),
+    ("file-value-set-nonempty",
+     "var i = document.createElement('input'); i.type = 'file';"
+     " i.value = 'name.txt'; return 'ok';"),
 ]
 
 

@@ -271,10 +271,15 @@ enum class TrapKind : uint8_t {
     FloatToInt,
     NullFunction,
     SignatureMismatch,
-    StackOverflow,
 };
+/// What WebAssembly stops with. Calls nested too deep are the engine's own
+/// JsStackOverflow instead, which a script sees as the same RangeError.
 struct Trap {
     TrapKind kind;
+};
+/// A memory of more than kEngineMaxPages was asked for.
+struct MemoryRefused {
+    uint32_t pages;
 };
 const char* trap_message(TrapKind kind);
 
@@ -307,10 +312,13 @@ void call(Func& func, Cell* cells);
 
 /// Calls a host function: set by the JavaScript interface.
 extern void (*call_host)(Func& func, Cell* cells);
+/// Told that `memory.grow` succeeded, by zero pages too: the ArrayBuffer over
+/// the bytes is detached. Set by the JavaScript interface.
+extern void (*memory_grown)(Memory& memory);
 
 /// Fills in what the module defines, copies its segments and runs its start
-/// function. The imports are in the instance's lists already. Throws Trap.
-/// An Activation has to stand.
+/// function. The imports are in the instance's lists already. Throws Trap and
+/// MemoryRefused, and what a host function throws. An Activation has to stand.
 void initialize(Instance& instance);
 
 Cell evaluate(const ConstExpr& expr, const Instance& instance);

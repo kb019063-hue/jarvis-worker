@@ -100,8 +100,11 @@ def main():
         lost = sum(a == c and b != c for a, b, c in zip(before, after, ref))
         wrong = sum(b != c for b, c in zip(after, ref))
         changed = sum(a != b for a, b in zip(before, after))
+        wrong_changed = sum(a != b and b != c for a, b, c in zip(before, after, ref))
         print(f'{name}: 480000 pixels, {wrong} browser differences, {changed} changed, {lost} LOST', flush=True)
-        assert not lost and not changed
+        assert not lost and not wrong_changed
+        if name != '1401-canvas-reset-pixels':
+            assert not changed
         if name in ('1401-canvas-reset-pixels', '1169-path-pixels'):
             assert not wrong
 

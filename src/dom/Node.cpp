@@ -1178,11 +1178,7 @@ std::shared_ptr<ShadowRoot> Element::attach_shadow(const std::string& mode_str) 
 void Element::dump_open(std::ostream& os, const std::string& indent, bool has_content) const {
     os << indent << "<" << m_tag_name;
     for (const auto& attribute : m_attributes) {
-        // `terminal_safe_line`, not `terminal_safe`: a tab or a newline in an
-        // attribute name or value is the page's, and the dump is a report a
-        // person reads line by line, so it is written as the two characters
-        // `\t`/`\n` (Phase 1370's rule for comment data, 23 December 2026).
-        os << " " << terminal_safe_line(attribute.name) << "=\"" << terminal_safe_line(attribute.value)
+        os << " " << terminal_safe(attribute.name) << "=\"" << terminal_safe(attribute.value)
            << "\"";
     }
     os << (has_content ? ">\n" : " />\n");

@@ -117,6 +117,43 @@ def main():
                       out.partition(b'\n')[0] + b'\n' in HEADING and
                       not [b for b in out.partition(b'\n')[2] if b in FORBIDDEN])
 
+        # The document title is the human dump's own first line, and it carries
+        # a tab and a newline of the page's own: both are written as the two
+        # characters `\t`/`\n`, and the page's newline adds no line of its own.
+        # A title of the same shape with no control character is the control.
+        title_attack = directory / 'title_lines.html'
+        title_attack.write_text('<!doctype html><html><head><title>T&#9;X&#10;Y</title></head>'
+                                '<body></body></html>', encoding='utf-8')
+        title_plain = directory / 'title_plain.html'
+        title_plain.write_text('<!doctype html><html><head><title>TXY</title></head>'
+                               '<body></body></html>', encoding='utf-8')
+        status, attack_out = run(binary, title_attack, '--dump-dom')
+        check('a title with a tab and a newline runs', status == 0)
+        attack_body = attack_out.partition(b'\n')[2]
+        check('a title with a tab and a newline prints no control byte',
+              not [b for b in attack_body if b in FORBIDDEN])
+        check('the title writes \\t and \\n, not the bytes',
+              b'#document (title: "T\\tX\\nY")' in attack_body)
+        status, plain_out = run(binary, title_plain, '--dump-dom')
+        plain_body = plain_out.partition(b'\n')[2]
+        attack_lines = attack_body.count(b'\n')
+        plain_lines = plain_body.count(b'\n')
+        check('a newline in the title adds no line of the dump',
+              attack_lines == plain_lines,
+              f'{attack_lines} lines against {plain_lines}')
+
+        # A layout box's id is a field of the layout dump, and it is read a
+        # line at a time like the rest.
+        layout = directory / 'layout_id.html'
+        layout.write_text('<!doctype html><html><body><div id="i&#9;d">x</div></body></html>',
+                          encoding='utf-8')
+        status, layout_out = run(binary, layout, '--dump-layout')
+        check('a layout page runs', status == 0)
+        layout_body = layout_out.partition(b'\n')[2]
+        check('the layout dump prints no control byte',
+              not [b for b in layout_body if b in FORBIDDEN])
+        check('a tab in a layout id writes \\t', b'#i\\td' in layout_body)
+
         # The data format keeps what it always kept, and the corpus is why.
         cr = directory / 'cr.html'
         cr.write_text('<!doctype html><body>FOO&#x000D;ZOO</body>', encoding='utf-8')

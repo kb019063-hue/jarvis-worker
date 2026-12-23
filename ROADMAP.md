@@ -194,21 +194,28 @@ because the last third of it has no oracle to converge on.
 | 39 | **Interop dashboard + CI benches** — extend `bench-css`: JS, layout, memory, network fixtures. | M |
 | 40 | ~~**Fuzzing expansion** — layout/render fuzzers (parser/XML ones exist) + a mock-server network fuzzer~~ (Phase 688). | M |
 
+## Wave 8 — What was a non-goal until December 2026
+
+The person asked for these on 23 December 2026. Each is several phases, and its
+task file has them in the order in which they can land.
+
+| # | Phase | Size |
+| :--- | :--- | :--- |
+| 41 | **WebAssembly** — 2.0 without SIMD runs since Phase 1368 ([phase](docs/phases/1368-webassembly-modules-are-decoded-validated-and-run.md)); SIMD, threads and 3.0 are open ([task](docs/tasks/1368-webassembly-runs-since-phase-1368.md)). | L |
+| 42 | **Service workers** — the Cache API first, then registration, `fetch` events, updates and the disk ([task](docs/tasks/1368-service-workers-do-not-exist.md)). | XL |
+| 43 | **WebRTC** — offers and answers, ICE, DTLS, data channels; media last ([task](docs/tasks/1368-webrtc-does-not-exist.md)). | XL |
+
 ## Deliberate non-goals
 
-Service Workers, WebRTC, WebGPU, DRM/EME, sync/accounts — each is
+WebGPU, DRM/EME, sync/accounts — each is
 a project of its own, not a phase. If one ever becomes a goal, it gets its own
 wave and its own rows in `AGENTS.md`.
-
-WebAssembly stood in this list until Phase 1368. The person asked for the
-missing pieces to be filled in, and it became one: 2.0 without SIMD runs
-([phase](docs/phases/1368-webassembly-modules-are-decoded-validated-and-run.md)),
-and what is open is a row of its own in `AGENTS.md`.
 
 ## Rough order of attack
 
 Waves 1, 2 and 4 make a real page *look* and *work* right; waves 3 and 5 make it
-*complete*; 6 and 7 make it *trustworthy and honest about speed*. Dependencies
+*complete*; 6 and 7 make it *trustworthy and honest about speed*; 8 is what sites
+ask for beyond that. Dependencies
 run mostly downward: shaping before text rendering, TLS before HTTPS fetch
 policy, the VM before JS performance work, the network before external scripts
 and modules, frames before their WPT rows go green. Within a wave, pick freely —

@@ -1,0 +1,49 @@
+# Service workers do not exist
+
+`navigator.serviceWorker`, `ServiceWorker`, `caches`, `Cache` and `CacheStorage`
+are `undefined`. A site that guards the registration works without one; nothing
+works offline, and one that names `caches` without a guard gets a
+ReferenceError. (Read on 23 December 2026, with `main` at `16932b77f`.)
+ROADMAP.md listed this as a deliberate non-goal until that day, when the person
+made it a goal (Wave 8).
+
+**Still open:** all of it. In an order where each can land alone:
+
+1. **`Cache` and `CacheStorage`** in a page and in a worker, in memory: `open`,
+   `has`, `delete`, `keys`, `match`, `put`, `add`, `addAll`, and `Vary`. Useful
+   without a service worker, and the piece with the fewest dependencies.
+   `Response.blob()` and `bodyUsed` are missing and are met here first.
+2. **Registration and the life of a worker**: `register`, `getRegistration`,
+   `ready`, scopes, `Service-Worker-Allowed`, a secure context only; the states
+   `installing`, `waiting`, `active`; `install` and `activate` with `waitUntil`,
+   `skipWaiting`, `clients.claim`. `isSecureContext` today says no to
+   `http://127.0.0.1`, which the standard calls trustworthy.
+3. **`fetch` events**: a navigation, a subresource and a `fetch()` of a
+   controlled page ask the worker before the network; `respondWith`, no answer,
+   and an error. The largest step: every load passes through it, and the worker
+   has a thread of its own that a load has to wait for with a limit.
+4. **Updates**: the byte comparison of the script, `update()`, `updatefound`,
+   `controllerchange`.
+5. **Messages and clients**: `postMessage` both ways, `clients.matchAll`.
+6. **The disk**: registrations and caches that are there after a restart, one
+   directory for each origin, with a limit.
+
+Push and notifications are not part of this.
+
+## Files
+
+New ones for the cache and for the registrations; `src/js/Worker.cpp` for a
+worker with another global; `src/net/ResourceLoader.cpp` and `src/net/Fetch.cpp`
+for step 3; `src/js/DomWindowBindings.cpp` for `navigator`
+
+## Described in
+
+Service Workers (W3C); Fetch, "HTTP fetch", for where the worker is asked
+
+## Note
+
+web-platform-tests has `service-workers/cache-storage/` for step 1 and
+`service-workers/service-worker/` for the rest. The second needs a server that
+runs Python handlers, which `tools/conformance/run_wpt.py` does not have: say in
+the pull request what was asked instead. `ReadableStream` does not exist either,
+so a body is whole or not there.

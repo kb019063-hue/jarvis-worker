@@ -20,6 +20,7 @@
 #include "litebird/js/Heap.hpp"
 #include "litebird/js/JsValue.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <deque>
 #include <memory>
@@ -241,7 +242,6 @@ struct Global {
 struct Instance {
     std::shared_ptr<const Module> module;
     JsObject* owner{nullptr};
-    JsObject* realm{nullptr};      // the cell with the prototypes its errors have
     JsObject* exports{nullptr};
     std::vector<Func*> funcs;
     std::vector<Table*> tables;
@@ -324,3 +324,13 @@ void initialize(Instance& instance);
 Cell evaluate(const ConstExpr& expr, const Instance& instance);
 
 }  // namespace litebird::wasm
+
+namespace litebird {
+
+/// The `WebAssembly` namespace (src/js/BuiltinsWebAssembly.cpp), into the
+/// current realm. After the typed arrays, whose ArrayBuffer a memory is.
+/// `alive` turns false when the realm's page goes: what is still compiling
+/// then answers nobody.
+void install_webassembly_builtins(JsEnvironment& global, std::shared_ptr<const std::atomic<bool>> alive);
+
+}  // namespace litebird

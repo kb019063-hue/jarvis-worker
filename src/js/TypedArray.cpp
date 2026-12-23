@@ -304,6 +304,9 @@ struct ArrayBufferData {
     bool resizable{false};
     bool immutable{false};
     bool detached{false};
+    /// A WebAssembly memory works on these bytes ([[ArrayBufferDetachKey]] is
+    /// not undefined): only the memory detaches the buffer.
+    bool external{false};
     /// The one script object for these bytes, once one has been made: a buffer
     /// and the `buffer` of a view of it are the same object, as they are in a
     /// browser. Marked by every view that can still reach it, so the cell
@@ -1418,6 +1421,8 @@ JsValue array_buffer_copy_and_detach(const JsValue& receiver, Args args,
         js_throw_type_error(std::string(what) + ": the buffer is already detached");
     if (buffer->immutable)
         js_throw_type_error(std::string(what) + ": the buffer is immutable");
+    if (buffer->external)
+        js_throw_type_error(std::string(what) + ": the buffer of a WebAssembly.Memory cannot be detached");
     const std::size_t new_byte_length = has_new_length ? parsed_length : buffer->bytes.size();
     const bool new_resizable = !make_immutable && preserve_resizability && buffer->resizable;
     const std::size_t new_max_byte_length =
@@ -3334,7 +3339,7 @@ JsObject* typed_array_prototype_for(int element_type) {
 
 bool array_buffer_is_transferable(const JsValue& value) {
     const auto buffer = buffer_of(value);
-    return buffer && !buffer->detached && !buffer->immutable;
+    return buffer && !buffer->detached && !buffer->immutable && !buffer->external;
 }
 
 bool value_is_array_buffer(const JsValue& value) {
@@ -3344,7 +3349,7 @@ bool value_is_array_buffer(const JsValue& value) {
 bool array_buffer_transfer_into(const JsValue& source, const JsValue& target) {
     const auto from = buffer_of(source);
     const auto to = buffer_of(target);
-    if (!from || !to || from == to || from->detached || from->immutable) return false;
+    if (!from || !to || from == to || from->detached || from->immutable || from->external) return false;
     to->bytes = std::move(from->bytes);
     to->max_byte_length = from->max_byte_length;
     to->resizable = from->resizable;
@@ -3357,7 +3362,7 @@ bool array_buffer_transfer_into(const JsValue& source, const JsValue& target) {
 
 bool array_buffer_transfer(const JsValue& value, JsValue& out) {
     auto buffer = buffer_of(value);
-    if (!buffer || buffer->detached || buffer->immutable) return false;
+    if (!buffer || buffer->detached || buffer->immutable || buffer->external) return false;
     auto next = std::make_shared<ArrayBufferData>();
     next->bytes = std::move(buffer->bytes);
     next->max_byte_length = next->bytes.size();
@@ -3367,6 +3372,27 @@ bool array_buffer_transfer(const JsValue& value, JsValue& out) {
     out = make_buffer_object(next);
     return true;
 }
+
+JsValue array_buffer_over_external(std::shared_ptr<std::vector<std::uint8_t>>& bytes) {
+    auto data = std::make_shared<ArrayBufferData>();
+    data->bytes = std::move(*bytes);
+    data->max_byte_length = data->bytes.size();
+    data->external = true;
+    bytes = std::shared_ptr<std::vector<std::uint8_t>>(data, &data->bytes);
+    return make_buffer_object(data);
+}
+
+void array_buffer_release_external(const JsValue& buffer, std::shared_ptr<std::vector<std::uint8_t>>& bytes) {
+    const auto data = buffer_of(buffer);
+    if (!data || !data->external) return;
+    bytes = std::make_shared<std::vector<std::uint8_t>>(std::move(data->bytes));
+    data->bytes.clear();
+    data->max_byte_length = 0;
+    data->detached = true;
+}
+
+JsValue bigint_from_raw64(std::uint64_t raw, bool is_signed) { return raw_to_bigint_js(raw, is_signed); }
+std::uint64_t bigint_to_raw64(const JsValue& value) { return bigint_to_uint64(to_bigint_element(value)); }
 
 void install_typed_array_builtins(JsEnvironment& global) {
     JsIntrinsics& intrinsics = JsIntrinsics::get();

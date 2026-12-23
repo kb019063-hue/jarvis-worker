@@ -171,7 +171,6 @@ int64_t Table::grow(uint32_t delta, Cell value) {
 }
 
 void Instance::trace(Heap& heap) {
-    heap.mark_object(realm);
     if (exports) heap.mark_object(exports);
     for (Func* func : funcs) if (func->owner != owner) heap.mark_object(func->owner);
     for (Table* table : tables) if (table->owner != owner) heap.mark_object(table->owner);

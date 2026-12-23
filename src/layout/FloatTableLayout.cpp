@@ -1365,6 +1365,21 @@ void LayoutBox::layout_table(float containing_width) {
     const bool collapsed = (s.border_collapse == BorderCollapse::Collapse);
     const bool legacy_rules = node && node->is_element() && table_rules_hint(*node->as_element()).has_value();
 
+    // Chromium runs the fixed algorithm only for a definite table width: with
+    // `width: auto` the table lays out automatically, later rows and all —
+    // `table-layout: fixed` over an `x`/`yy` first row and a 45-`w` second
+    // reads 628.9px in Chromium with its first column 606.0px (the later
+    // row's word), where the fixed branch divided the containing block:
+    // 800.0px, columns 64.0/736.0. A length and a percentage are definite
+    // and keep the fixed branch (`width: 80%` + fixed reads 640.0 in both).
+    // A width keyword is not definite on this path — Chromium resolves it
+    // and stays fixed (`width: min-content` + fixed reads 64.0 there) while
+    // the automatic algorithm answers 628.9; `min-content` and
+    // `max-content` do not parse here at all (the keyword rows, PR
+    // comment).
+    const bool fixed_layout = s.table_layout == TableLayout::Fixed &&
+                              (s.width >= 0.0f || s.width_percent >= 0.0f);
+
     // The outer-edge resolver writes a table-local border override. Clear the
     // previous pass first so relayout starts from the computed table border.
     const EdgeSizes previous_table_border = dimensions.border;
@@ -1725,7 +1740,7 @@ void LayoutBox::layout_table(float containing_width) {
         : 0.0f;
     std::vector<bool> col_has_fixed(column_count, false);
     std::vector<bool> col_has_percent(column_count, false);
-    if (s.table_layout == TableLayout::Fixed) {
+    if (fixed_layout) {
         const float explicit_w = (s.width >= 0.0f)
             ? ((s.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, s.width - h_pb)
                                                       : std::max(0.0f, s.width - outer_halves))
@@ -1870,7 +1885,7 @@ void LayoutBox::layout_table(float containing_width) {
     //     containing block; a definite-width table uses them when distributing
     //     surplus space across auto columns in step 4.
     std::vector<float> column_max;
-    if (s.table_layout != TableLayout::Fixed && column_count > 0) {
+    if (!fixed_layout && column_count > 0) {
         column_max.assign(column_count, 0.0f);
         for (const auto& entry : placed) {
             const auto& cell = entry.box;
@@ -1936,7 +1951,7 @@ void LayoutBox::layout_table(float containing_width) {
         const float target = std::max(0.0f, (s.box_sizing == BoxSizing::BorderBox)
                                                  ? s.width - h_pb
                                                  : s.width - outer_halves);
-        if (s.table_layout != TableLayout::Fixed && column_count > 0) {
+        if (!fixed_layout && column_count > 0) {
             const float col_target = std::max(0.0f, target - grid_spacing_x * static_cast<float>(column_count + 1));
             for (const auto& col_entry : cols) {
                 const ComputedStyle& cs = *col_entry.box->style;
@@ -2014,7 +2029,7 @@ void LayoutBox::layout_table(float containing_width) {
         } else if (column_count == 0) {
             total = std::max(total, target);
         }
-    } else if (s.table_layout != TableLayout::Fixed) {
+    } else if (!fixed_layout) {
         // 4b. For `width: auto` tables, percentage cell widths resolve against
         //     the table's measured width (CSS 2.1 §17.5.2).
         float percent_total = total;
@@ -2054,7 +2069,7 @@ void LayoutBox::layout_table(float containing_width) {
     }
     const float grid_extent_before_caption = grid_width();
     const bool automatic_caption_widens_grid =
-        s.table_layout != TableLayout::Fixed &&
+        !fixed_layout &&
         caption_extent > grid_extent_before_caption;
     if (automatic_caption_widens_grid) {
         const float spacing_extent = grid_spacing_x * static_cast<float>(column_count + 1);

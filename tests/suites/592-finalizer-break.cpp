@@ -39,13 +39,6 @@ TEST(the_bytecode_vm_jumps_from_a_finalizer_to_while) {
     agree("for(var x of [1]){try{}finally{break}}", "undefined");
     agree("function f(){let a=9;switch(2){case 1:let x=3;case 2:while(true){try{throw 1}finally{break}}}let z=4;return a+z}f()", "13");
     agree("function f(){let a=9,n=0;while(n++<2){try{throw 1}finally{switch(2){case 1:let x=3;case 2:continue}}}let z=4;return a+z}f()", "13");
-    for (const char* source : {"while(true){try{1}finally{break}}"}) {
-        TestPage page;
-        bool refused = false;
-        try { page.js.eval_bytecode(source); }
-        catch (const std::exception& e) {
-            refused = std::string(e.what()).find("not supported by the bytecode compiler") != std::string::npos;
-        }
-        assert(refused);
-    }
+    // Phase 1369: script-level finalizer jump with expression completion now agrees.
+    agree("while(true){try{1}finally{break}}", "undefined");
 }

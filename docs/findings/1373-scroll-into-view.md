@@ -34,8 +34,8 @@ unchanged.
   lanes agree with unchanged ledgers. Phase has commands and exact counts.
 - Two-control cost probe records the intentional extra work replacing a no-op.
 
-Own isolated ASan/UBSan is not yet reported. Full sanitizer/deep/fuzz is the
-landing lot's CI. No floor, expected ledger or README suite-count edit.
+Own isolated ASan/UBSan suite passes. Full sanitizer/deep/fuzz is the landing
+lot's CI. No floor, expected ledger or README suite-count edit.
 
 ## Still open
 

@@ -101,7 +101,7 @@ fault: it scrolls 20 where main's no-op and Chromium keep zero.
 
 ```
 bash tools/watch/try.sh tests/computed/1373-scroll-into-view-transform-control
-transform-control: 2 lines; differ from the browser: main 1, with it 2; mended 0, LOST 1
+1373-scroll-into-view-transform-control: 2 lines; differ from the browser: main 1, with it 2; mended 0, LOST 1
 ```
 
 This phase is **not zero-loss overall**. The control asks the already-broken
@@ -130,8 +130,16 @@ Broad plain checks pass, without changing floors or ledgers:
   **7,706/0**, computed **2,646/36**, collections **14,012/0**; every lane has
   zero disagreements, unanswered questions and refusals, exact empty ledgers.
 
-The own isolated ASan/UBSan suite is still being built; no pass is claimed
-here yet. Full sanitizer/deep/fuzz runs belong to the landing lot.
+The own isolated ASan/UBSan suite also passes (exit 0), with the same engine
+and suite code:
+
+```
+make -j1 asan-suite SUITE=tests/suites/1373-scroll-into-view.cpp
+one_suite: 1 suite(s) passed, each alone: scroll_into_view_aligns_ancestor_scrollports
+```
+
+Full sanitizer/deep/fuzz runs belong to the landing lot. The sanitizer pass is
+not a resolution of the transformed-geometry classification above.
 
 ## Cost
 

@@ -2086,16 +2086,23 @@ void LayoutBox::layout_table(float containing_width) {
         }
     }
     total = caption_extent;
+    // The caption spans the table's border box: under collapsed borders the
+    // outside halves are part of it (Chromium: a 300px table with a 2px
+    // collapsed border gives its caption 300.0 where the grid alone is
+    // 298.0). A separate-bordered table reaches the same number the other
+    // way round -- its content box here is Chromium's border box, which is
+    // the table-width row, not this one.
+    const float caption_basis = total + outer_halves;
     float caption_top = 0.0f;
     float caption_bottom = 0.0f;
     for (auto& cap : top_captions) {
-        cap->width_basis_override = total;
-        cap->layout(total);
+        cap->width_basis_override = caption_basis;
+        cap->layout(caption_basis);
         caption_top += cap->dimensions.margin_box().height;
     }
     for (auto& cap : bottom_captions) {
-        cap->width_basis_override = total;
-        cap->layout(total);
+        cap->width_basis_override = caption_basis;
+        cap->layout(caption_basis);
         caption_bottom += cap->dimensions.margin_box().height;
     }
 
@@ -2450,23 +2457,48 @@ void LayoutBox::layout_table(float containing_width) {
     }
     dimensions.content.height = content_height + caption_bottom;
 
-    // Position the captions: top ones stack at the top of the table's
-    // content box, bottom ones below the rows region.
-    float top_y = dimensions.content.y;
+    // Position the captions as the block boxes they are: the margin box
+    // starts where the flow puts it, and the border box follows by exactly
+    // the margin, border and padding it holds (Chromium: a `border: 1px`
+    // caption below a 300px table reads x 0.0, y 23.0 where anchoring the
+    // content box read -1.0, 22.0; `margin: 5px 7px; padding: 2px 3px`
+    // reads 7.0, 133.0 against -4.0, 125.0; a top caption on a 1px-bordered
+    // table starts at the table's border-box top, 0.0, not its content
+    // top, 1.0). The left and the top edge are the table's border box --
+    // the content edge inset by the border, or by the outside half of a
+    // collapsed one -- and a bottom caption's margin box starts at the
+    // rows region's bottom, where the flow leaves it.
+    const float table_edge_x = dimensions.content.x -
+        (collapsed ? resolved.outer_widths.left * 0.5f : dimensions.border.left);
+    const float table_edge_y = dimensions.content.y -
+        (collapsed ? resolved.outer_widths.top * 0.5f : dimensions.border.top);
+    float top_y = table_edge_y;
     for (auto& cap : top_captions) {
-        cap->shift_position(dimensions.content.x - cap->dimensions.content.x,
-                            top_y - cap->dimensions.content.y);
+        const ComputedStyle& cs = *cap->style;
+        cap->shift_position(
+            table_edge_x + cs.margin.left + cs.border_width.left + cs.padding.left -
+                cap->dimensions.content.x,
+            top_y + cs.margin.top + cs.border_width.top + cs.padding.top -
+                cap->dimensions.content.y);
         top_y += cap->dimensions.margin_box().height;
     }
-    // Captions sit outside the table grid, beyond the outside half of a
-    // collapsed bottom border. The table's content box starts inside the
-    // corresponding top half; it must not overlap the caption with the
-    // lower half (which can be fractional for an odd-width border).
-    float bottom_y = dimensions.content.y + content_height +
-        (collapsed && resolved.outer_edges_resolved[2] ? dimensions.border.bottom : 0.0f);
+    // Captions sit outside the table grid, and their stack ends at the
+    // table's border-box bottom -- the content edge plus the border, or
+    // the outside half of a collapsed one (Chromium: a bottom caption on
+    // a 1px-bordered table reads y 25.0, its box flush with the table's
+    // 46.0, where the grid's bottom alone read 24.0; a 2px collapsed
+    // border reads 88.0 against 109.0's edge). `caption_bottom` is the
+    // stack's margin-box height; the captions fill it top down.
+    const float table_edge_bottom = dimensions.content.y + dimensions.content.height +
+        (collapsed ? resolved.outer_widths.bottom * 0.5f : dimensions.border.bottom);
+    float bottom_y = table_edge_bottom - caption_bottom;
     for (auto& cap : bottom_captions) {
-        cap->shift_position(dimensions.content.x - cap->dimensions.content.x,
-                            bottom_y - cap->dimensions.content.y);
+        const ComputedStyle& cs = *cap->style;
+        cap->shift_position(
+            table_edge_x + cs.margin.left + cs.border_width.left + cs.padding.left -
+                cap->dimensions.content.x,
+            bottom_y + cs.margin.top + cs.border_width.top + cs.padding.top -
+                cap->dimensions.content.y);
         bottom_y += cap->dimensions.margin_box().height;
     }
 }

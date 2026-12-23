@@ -35,8 +35,20 @@ Two of them are not that commit's copy: `encoding/textdecoder-mistakes.any.js`
 and `encoding/textdecoder-fatal-streaming.any.js` are upstream's of
 `f0045110fe` (20 November 2026), taken in Phase 1357 because the standard
 changed under the pinned copy — the section on the encoding script tests
-below says what and why. `MANIFEST.txt`'s first line names the commit, and
-the line of each of the two files names its own.
+below says what and why.
+
+**How old the copy is, and why a run says so.** `MANIFEST.txt`'s head is
+read, not just its listing: `# <repo> at <sha>:` is the commit,
+`# pin: <sha> <date>` is the day that commit is, and a
+`# later: <path> <sha> <date>` line is a file taken at a newer commit (the two
+above are the only two). Every run of `tools/conformance/run_wpt.py` prints
+the age of the copy, and `make wpt` fails when it is older than
+`WPT_PIN_AGE` in the Makefile — 60 days today — because a copy can be exactly
+the one `MANIFEST.txt` describes and still be too old to measure against: a
+week was enough for the Encoding Standard to make a `decode()` that throws
+reset the decoder, and Phase 1337 was holding the engine to the rule before
+that while every run passed (finding 1357). Being unchanged is not being
+current, and the manifest check cannot see the difference.
 
 | | Files | About |
 | :--- | ---: | :--- |
@@ -240,7 +252,11 @@ from upstream's tree at the new commit, write `MANIFEST.txt` again from that
 tree, and prune the lines from `expected-failures.txt` that the new file no
 longer fails — the runner fails a listed subtest that passes, and a listed
 subtest that flips is removed at the same time. Then raise `WPT_FLOOR` in
-the Makefile by however many subtests flipped. Editing the vendored file
+the Makefile by however many subtests flipped, and write the new commit's date
+on the `# pin:` line: `make wpt` refuses a copy older than `WPT_PIN_AGE`
+(60 days), so a re-vendor is also when that clock starts again. A file taken
+on its own, as the two `# later:` lines were, gets its own line beside the
+others and does not move the pin — the pin is what the rest of the tree is. Editing the vendored file
 before upstream lands, or to match a reading the browsers have not agreed
 on yet, would put this repository's word against its own manifest rule.
 

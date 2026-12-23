@@ -675,69 +675,87 @@ std::shared_ptr<Element> BrowserShell::element_at(float x, float y) const {
     float adjusted_y = y + m_scroll_y;
     float adjusted_x = x + m_scroll_x;
 
-    std::shared_ptr<Element> hit_element = nullptr;
-
-    std::function<void(const std::shared_ptr<LayoutBox>&)> search = [&](const std::shared_ptr<LayoutBox>& box) {
-        if (!box) return;
-        if (stack_is_exhausted()) return;
-        Rect b_rect = box->dimensions.border_box();
-        Point local_p(adjusted_x, adjusted_y);
-        if (box->style->has_transform && !box->style->transform_matrix.is_identity()) {
-            local_p = box->style->transform_matrix.inverse().map_point(adjusted_x, adjusted_y);
-        }
-        const bool inside = b_rect.contains(local_p.x, local_p.y);
-
-        if (inside) {
-            if (box->node) {
-                if (auto el = std::dynamic_pointer_cast<Element>(box->node)) {
-                    hit_element = el;
-                } else if (box->node->parent()) {
-                    hit_element = std::dynamic_pointer_cast<Element>(box->node->parent());
-                }
-            }
-
-            // Check inline formatting context fragments (`<a>`, `<span>`, `<b>`, `<img>`, ...)
-            for (const auto& line : box->line_boxes) {
-                for (const auto& frag : line.fragments) {
-                    if (frag.is_space || !frag.box) continue;
-                    if (frag.rect.contains(local_p.x, local_p.y)) {
-                        if (frag.box->node) {
-                            if (auto el = std::dynamic_pointer_cast<Element>(frag.box->node)) {
-                                hit_element = el;
-                            } else if (frag.box->node->parent()) {
-                                hit_element = std::dynamic_pointer_cast<Element>(frag.box->node->parent());
-                            }
-                        }
+    auto transformed = [](const LayoutBox& box) {
+        return box.style->has_transform && !box.style->transform_matrix.is_identity();
+    };
+    auto stacking = [&](const LayoutBox& box) {
+        const auto& style = *box.style;
+        // Match the painter's stacking boundary; an inline generated text run
+        // has no box of its own to transform (PaintCommand.cpp:paint_role).
+        const bool generated_run = !box.node && box.box_type == BoxType::TextNode;
+        return style.is_positioned() || style.opacity < 1.0f ||
+               (transformed(box) && !generated_run);
+    };
+    auto element_of = [](const std::shared_ptr<Node>& node) -> std::shared_ptr<Element> {
+        if (auto el = std::dynamic_pointer_cast<Element>(node)) return el;
+        return node && node->parent() ? std::dynamic_pointer_cast<Element>(node->parent()) : nullptr;
+    };
+    struct Stacked {
+        std::shared_ptr<LayoutBox> box;
+        Point point;
+        int z;
+    };
+    std::function<std::shared_ptr<Element>(const std::shared_ptr<LayoutBox>&, Point)> search =
+        [&](const std::shared_ptr<LayoutBox>& box, Point point) -> std::shared_ptr<Element> {
+        if (!box || stack_is_exhausted()) return nullptr;
+        std::shared_ptr<Element> hit;
+        std::vector<Stacked> stacked;
+        std::vector<std::shared_ptr<Element>> normal;
+        auto add = [&](const std::shared_ptr<Element>& el) {
+            if (el) normal.push_back(el);
+        };
+        std::function<void(const std::shared_ptr<LayoutBox>&, Point, bool)> visit =
+            [&](const std::shared_ptr<LayoutBox>& current, Point p, bool only_stacking) {
+            if (!current || stack_is_exhausted()) return;
+            if (transformed(*current)) p = current->style->transform_matrix.inverse().map_point(p.x, p.y);
+            const Rect rect = current->dimensions.border_box();
+            const bool inside = rect.contains(p.x, p.y);
+            if (inside && !only_stacking) {
+                if (current == box) hit = element_of(current->node);
+                else add(element_of(current->node));
+                // The painter emits line fragments instead of painting their
+                // backing boxes. Check the painted fragments, not unfragmented
+                // bounds that could steal a neighbouring link's hit.
+                for (const auto& line : current->line_boxes) {
+                    for (const auto& frag : line.fragments) {
+                        if (frag.is_space || !frag.box || !frag.rect.contains(p.x, p.y)) continue;
+                        add(element_of(frag.box->node));
                     }
                 }
             }
-
-            // The painter emits these line fragments *instead of* painting
-            // their backing child boxes. The latter have unfragmented bounds
-            // and can steal a hit from a neighbouring, visibly painted link.
-        }
-        if (!box->line_boxes.empty()) return;
-
-        // A fixed descendant can escape an anonymous wrapper with no area.
-        // Its parent need not cover the point. Only prune a subtree at a
-        // clip, not merely because the cursor lies outside its border box.
-        if (!inside && (box->style->overflow != Overflow::Visible || box->style->contains_paint())) return;
-        // Visit overlapping siblings in the same stable z order as paint.
-        auto z = [](const auto& child) {
-            const auto& style = *child->style;
-            return style.is_positioned() && style.has_z_index ? style.z_index : 0;
+            // A fixed descendant can escape an anonymous wrapper with no area.
+            // Only prune at a clip, not simply outside the border box.
+            if (!inside && (current->style->overflow != Overflow::Visible || current->style->contains_paint())) return;
+            const bool skip_backing = only_stacking || !current->line_boxes.empty();
+            for (const auto& child : current->children) {
+                if (stacking(*child)) {
+                    stacked.push_back({child, p, child->style->has_z_index ? child->style->z_index : 0});
+                } else if (!skip_backing || child->box_type == BoxType::InlineNode ||
+                           child->box_type == BoxType::TextNode || !child->children.empty()) {
+                    // An out-of-flow descendant can be under an inline wrapper
+                    // even when its parent's line boxes painted the inline run.
+                    visit(child, p, skip_backing);
+                }
+            }
         };
-        auto below = [&](const auto& a, const auto& b) { return z(a) < z(b); };
-        if (std::is_sorted(box->children.begin(), box->children.end(), below)) {
-            for (const auto& ch : box->children) search(ch);
-        } else {
-            auto ordered = box->children;
-            std::stable_sort(ordered.begin(), ordered.end(), below);
-            for (const auto& ch : ordered) search(ch);
-        }
+        visit(box, point, false);
+        std::stable_sort(stacked.begin(), stacked.end(), [](const Stacked& a, const Stacked& b) {
+            return a.z < b.z;
+        });
+        // CSS 2.1 Appendix E: negative stacking contexts are below normal flow;
+        // positioned auto/zero boxes (and other stacking contexts) are above
+        // *all* of it, even when the positioned element is an earlier sibling.
+        // A transparent positioned checkbox is still hit-testable.
+        auto try_stacked = [&](const Stacked& item) {
+            if (auto found = search(item.box, item.point)) hit = std::move(found);
+        };
+        for (const auto& item : stacked) if (item.z < 0) try_stacked(item);
+        for (const auto& el : normal) hit = el;
+        for (const auto& item : stacked) if (item.z >= 0) try_stacked(item);
+        return hit;
     };
 
-    search(m_layout_root);
+    auto hit_element = search(m_layout_root, Point(adjusted_x, adjusted_y));
     // A modal dialog puts the page behind it out of reach. A point outside its
     // subtree is the backdrop, and the backdrop's event target is the dialog
     // itself: what is behind it is not under the pointer as far as the page can

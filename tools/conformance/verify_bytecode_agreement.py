@@ -1179,6 +1179,48 @@ AGREES: list[Case] = [
     Case("function o() { function f() { return g(); } function g() { return 42; } return f(); } o()", "sibling hoisted inner function capture"),
     Case("switch (1) { case 1: let x = 9; function f() { return x; } f(); }", "function reading switch-scope let"),
     Case("var f = function self(n) { return n <= 1 ? 1 : n * self(n - 1); }; f(4)", "named function expression self-reference"),
+    # Phase 1369: script-level break/continue across try/catch/finally keep
+    # ECMA-262 §14.15.3 completion values (saving m_completion_slot across
+    # inlined finalizers and clearing it before exception-handler finalizers).
+    Case("while(true){try{1}finally{break}}", "script finalizer jump with expression completion"),
+    Case("while(true){try{1;throw 2}catch(e){break}}", "script catch jump with expression completion"),
+    Case("while(true){try{1;try{break}finally{}}catch(e){}}", "script live-handler jump with expression completion"),
+    Case("while(true){1;try{2;break}finally{3}}", "script try break preserves completion across normal finalizer"),
+    Case("while(true){1;try{2;break}finally{}}", "script try break preserves completion across empty finalizer"),
+    Case("while(true){1;try{break}finally{3}}", "script empty try break stays undefined across normal finalizer"),
+    Case("while(true){1;try{2}finally{3;break}}", "script normal finalizer expression break overrides try"),
+    Case("while(true){1;try{2;throw 9}finally{3;break}}", "script exception finalizer expression break overrides throw"),
+    Case("while(true){1;try{2;throw 9}finally{break}}", "script exception finalizer empty break clears try completion"),
+    Case("while(true){1;try{2;throw 9}catch(e){3;break}}", "script catch expression break preserves catch value"),
+    Case("while(true){1;try{2;throw 9}catch(e){3;break}finally{4}}", "script catch break preserves completion across finalizer"),
+    Case("while(true){1;try{2;throw 9}catch(e){break}finally{4}}", "script catch empty break stays undefined across finalizer"),
+    Case("while(true){try{1;try{2;break}finally{3}}catch(e){4}}", "script nested try break unwinds inner finalizer and outer catch"),
+    Case("while(true){try{1;try{2;break}finally{3}}finally{4}}", "script nested try break preserves value across two finalizers"),
+    Case("while(true){try{1;try{2;break}finally{3;break}}finally{4}}", "script inner finalizer break overrides try and survives outer finalizer"),
+    Case("while(true){try{1;try{2;break}finally{break}}finally{4}}", "script inner finalizer empty break stays undefined across outer finalizer"),
+    Case("while(true){try{try{try{5;break}finally{6}}finally{7}}finally{8}}", "script three-level nested finalizer break"),
+    Case("var i=0;while(i<1){i++;7;try{2;continue}finally{3}}", "script while continue preserves try value across finalizer"),
+    Case("var i=0;while(i<1){i++;7;try{continue}finally{3}}", "script while empty continue stays undefined across finalizer"),
+    Case("var i=0;while(i<1){i++;7;try{2}finally{3;continue}}", "script while normal finalizer continue overrides try"),
+    Case("var i=0;while(i<1){i++;7;try{2}finally{continue}}", "script while normal finalizer empty continue clears try"),
+    Case("var i=0;while(i<2){i++;try{1;if(i===1){2;continue}3;break}finally{9}}", "script while continue then break across finalizer"),
+    Case("var i=0;while(i<2){i++;try{10}finally{if(i===1){20;continue}30;break}}", "script while finalizer conditional continue then break"),
+    Case("var i=0;do{i++;1;try{2;continue}finally{3}}while(i<1)", "script do-while continue preserves try value across finalizer"),
+    Case("var i=0;do{i++;1;try{2}finally{3;continue}}while(i<1)", "script do-while finalizer continue overrides try"),
+    Case("for(var i=0;i<1;i++){1;try{2;continue}finally{3}}", "script for continue preserves try value across finalizer"),
+    Case("for(var i=0;i<1;i++){1;try{2;break}finally{3}}", "script for break preserves try value across finalizer"),
+    Case("for(var x of [1]){10;try{20;break}finally{30}}", "script for-of break preserves try value across finalizer"),
+    Case("for(var x of [1]){10;try{20;continue}finally{30}}", "script for-of continue preserves try value across finalizer"),
+    Case("switch(1){case 1:7;try{2;break}finally{3}}", "script switch break preserves try value across finalizer"),
+    Case("switch(1){case 1:7;try{2}finally{3;break}}", "script switch finalizer break overrides try"),
+    Case("switch(1){case 1:7;try{1;throw 2}catch(e){3;break}finally{4}}", "script switch catch break preserves value across finalizer"),
+    Case("var i=0;while(i<1){i++;switch(1){case 1:try{2;break}finally{3;continue}}}", "script switch break redirected by finalizer continue"),
+    Case("var r=null;while(true){try{r={v:7};break}finally{let t={v:2};gc();({v:9})}}r.v", "script break with gc inside finalizer keeps outer binding"),
+    Case("while(true){try{1;throw [7]}catch([a]){a;break}finally{9}}", "script array destructuring catch break across finalizer"),
+    Case("while(true){try{1;throw {a:8}}catch({a}){a;break}finally{9}}", "script object destructuring catch break across finalizer"),
+    Case("while(true){try{1;throw 2}catch(e){try{3;break}finally{4}}}", "script nested try break inside catch arm"),
+    Case("while(true){try{1;throw 2}catch(e){try{3}finally{4;break}}}", "script nested finalizer break inside catch arm"),
+    Case("while(true){try{1;throw 2}catch(e){try{3}finally{break}}}", "script nested finalizer empty break inside catch arm"),
 ]
 
 # Whole methods/classes are not yet compiled; the compiler-body test is not
@@ -1210,11 +1252,9 @@ REFUSES: list[Case] = [
     Case("var x=1;try{throw [2]}catch([x]){eval(\"x\")}", "direct eval cannot see catch local"),
     Case("var x=1;try{throw {x:2}}catch({x}){eval(\"x\")}", "direct eval cannot see object catch local"),
     Case("try{throw {a:1}}catch({a}){function f(){return a}f()}", "function in object catch would capture its binding"),
-    Case("while(true){try{1}finally{break}}", "script finalizer jump with expression completion"),
     Case("try{}finally{let x=2;var f=function(){return x};f()}", "closure inside finalizer"),
     Case("try{throw 3}catch(e){function f(){return e}f()}", "function in catch would capture its binding"),
-    Case("while(true){try{1;throw 2}catch(e){break}}", "script catch jump with expression completion"),
-    Case("while(true){try{1;try{break}finally{}}catch(e){}}", "script live-handler jump with expression completion"),
+    # Three script try/catch/finally jump cases moved to AGREES in Phase 1369.
     # Eighteen closure and named-function-expression cases moved to AGREE in
     # Phase 1312 when the VM gained upvalue cells.
 ]

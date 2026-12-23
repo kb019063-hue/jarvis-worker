@@ -114,17 +114,8 @@ TEST(the_bytecode_vm_preserves_direct_script_completions) {
         auto value = page.js.eval_bytecode("try{({v:7})}finally{gc()}");
         assert(value.get_property("v").to_number() == 7);
     }
-    // Script jumps with potentially non-empty completions remain refused.
-    for (const char* source : {
-        "while(true){try{1}finally{break}}",
-        "while(true){try{1;throw 2}catch(e){break}}",
-        "while(true){try{1;try{break}finally{}}catch(e){}}",
-    }) {
-        TestPage page; bool refused = false;
-        try { page.js.eval_bytecode(source); }
-        catch (const std::exception& e) {
-            refused = std::string(e.what()).find("not supported by the bytecode compiler") != std::string::npos;
-        }
-        assert(refused);
-    }
+    // Phase 1369: script jumps across try/catch/finally now preserve completion and agree.
+    agree("while(true){try{1}finally{break}}", "undefined");
+    agree("while(true){try{1;throw 2}catch(e){break}}", "undefined");
+    agree("while(true){try{1;try{break}finally{}}catch(e){}}", "undefined");
 }

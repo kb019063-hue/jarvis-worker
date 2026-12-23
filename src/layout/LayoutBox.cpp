@@ -1160,7 +1160,7 @@ void LayoutBox::layout(float containing_width, float containing_height) {
             break;
         case BoxType::BlockNode:
         case BoxType::AnonymousBlock:
-            layout_block(containing_width, cb_intrinsic);
+            layout_block(containing_width, cb_intrinsic, containing_height);
             break;
         case BoxType::InlineNode:
             layout_inline(containing_width);
@@ -1418,7 +1418,8 @@ float transferred_content_width(float height_box, float h_padding_border,
 
 } // namespace
 
-void LayoutBox::layout_block(float containing_width, bool cb_intrinsic) {
+void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
+                             float containing_height) {
     const ComputedStyle& s = *style;
     const bool parent_is_flex_or_grid = [&]() {
         if (auto p = parent.lock()) {
@@ -1497,7 +1498,7 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic) {
         s.height <= 0.0f && s.min_height <= 0.0f;
 
     if (establishes_ifc()) {
-        layout_inline_formatting_context(containing_width, cb_intrinsic);
+        layout_inline_formatting_context(containing_width, cb_intrinsic, containing_height);
         // (The height `aspect-ratio` transfers is applied inside this call,
         // in `content_height_from`, before the min/max-height clamps.)
         // An element with only empty inline children that produce no line boxes
@@ -4364,8 +4365,14 @@ static void collect_items(
         // grid -- lays out with the width it is offered and takes one
         // unbreakable item on the line (CSS 2.1 §9.2.2.1). The flex/grid
         // box's own layout() dispatches to `layout_flex`/`layout_grid`,
-        // which shrink it to fit when its width is auto.
-        box->layout(available_width);
+        // which shrink it to fit when its width is auto. The height this
+        // formatting context was laid out against goes with the width: it
+        // is the containing block's, which is what a percentage height on
+        // the item is a share of (CSS 2.1 §10.5). Without it the share
+        // resolved against no height and became `auto`, so an
+        // `inline-block` of `height: 50%` in a 300px block was 19px tall
+        // here and 150 in Chromium 158 (row 111).
+        box->layout(available_width, containing_height);
         InlineItem item;
         item.type = InlineItem::Type::Text;
         item.width = box->dimensions.margin_box().width;
@@ -4399,7 +4406,8 @@ bool LayoutBox::needs_measure_before_children() const {
 }
 
 void LayoutBox::layout_inline_formatting_context(float containing_width,
-                                                 bool cb_intrinsic) {
+                                                 bool cb_intrinsic,
+                                                 float containing_height) {
     line_boxes.clear();
     const ComputedStyle& s = *style;
 
@@ -4627,13 +4635,21 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
     for (const auto& ch : children) {
         // The containing height an atomic inline's percentage height is a
         // share of: a declared height on this block is definite (a `height: 0`
-        // is a definite zero), and no declared height is unknown.
+        // is a definite zero), and no declared height is unknown -- except
+        // in an anonymous block the inline/block split made
+        // (`split_from_inline`): that box's height is its content's and was
+        // never declared, and Chromium 158 keeps the children's share of
+        // the height *it* was laid out against, so a block of height 300
+        // with `<img style="height:50%">` and a following block sibling
+        // gives the picture 150 and not the ratio's 100 (row 111).
         const float item_containing_height =
             (s.height >= 0.0f)
                 ? ((s.box_sizing == BoxSizing::BorderBox)
                        ? std::max(0.0f, s.height - h_padding_border)
                        : s.height)
-                : -1.0f;
+                : ((split_from_inline && containing_height >= 0.0f)
+                       ? containing_height
+                       : -1.0f);
         collect_items(ch, items, override_cache, available_width, s, false,
                       item_containing_height);
     }

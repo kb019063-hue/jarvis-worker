@@ -189,4 +189,7 @@ far its pin was from upstream's tree. `tests/wpt/README.md`'s "When to
 re-vendor" section now has this phase as its first worked example, but nothing
 in `make wpt` compares the pin with upstream. A check that reports how many
 files upstream has changed since the pin — no network needed if the pin's date
-is recorded — would have caught this before Phase 1337 measured against it.
+is recorded — would have caught this before Phase 1337 measured against it,
+and it is a task of its own now:
+[`docs/tasks/1357-a-vendored-copy-of-the-tests-can-be-older-than-the-standard.md`](../../docs/tasks/1357-a-vendored-copy-of-the-tests-can-be-older-than-the-standard.md),
+with a row in `AGENTS.md`'s table under the encoding one.

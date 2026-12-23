@@ -1,0 +1,6 @@
+# Where the standard leads and Chromium 158 does not (docs/rules/landing.md,
+# "Where the standard leads", the row for #1357): a decode() that throws resets
+# the decoder, so an ISO-2022-JP mode does not outlive the call. The two lines
+# these patterns name are counted neither lost nor mended.
+^ISO-2022-JP, .ESC \( J. and 0xFF in one .\{stream: true\}. chunk, then 0x7E$
+^ISO-2022-JP, .ESC \( I. and 0xFF in one .\{stream: true\}. chunk, then 0x42$

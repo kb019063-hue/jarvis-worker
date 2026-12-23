@@ -157,12 +157,23 @@ patterns name exactly these two questions and nothing else:
 ^ISO-2022-JP, .ESC \( I. and 0xFF in one .\{stream: true\}. chunk, then 0x42$
 ```
 
-The row in that table, and the `.standard` file beside the trial page, are the
-landing session's record of the decision — "Lander's decision, told to the
-person" is how that table's own rows read — so this phase does not write them,
-and its pull request stays a draft until the person or the landing session has
-said which of the two answers stands. What is written here is what a decision
-would be made on.
+The landing session measured the loss and sent the phase back for the decision,
+and the **person's word of 23 December 2026 was "take the standard"**, so the
+row is in that table (#1357, "the person's word 23 December") and the page is
+in the tree — `tests/dom/1357-iso2022jp-reset.html`, `.js` and `.standard` — so
+a trial runs it as it runs any page, and the two lines come out set apart by
+name rather than counted lost. The page's lines, from this head and from a
+build of `main`'s `src/js/TextCodec.cpp` on the same tree:
+
+```text
+ESC ( J and 0xFF in one {stream: true} chunk, then 0x7E => U+007E|TypeError|U+007E   (main: |U+203E)
+ESC ( I and 0xFF in one {stream: true} chunk, then 0x42 => U+0042|TypeError|U+0042   (main: |U+FF82)
+```
+
+What the page also asserts, unchanged on both builds: Roman maps `0x7E` to
+U+203E and katakana `0x42` to U+FF82, so the modes themselves were not touched,
+and EUC-JP reads `"\u3000"` after its fatal streaming throw, which is the row
+this phase took off `expected-failures.txt`.
 
 ## What is still open
 

@@ -5,6 +5,8 @@
 #include "litebird/css/CssParser.hpp"
 #include "litebird/css/DocumentStyles.hpp"
 #include "litebird/js/DomBindings.hpp"
+
+#include <cmath>
 #include "litebird/js/ImageBitmap.hpp"
 #include "litebird/render/AnimatedImage.hpp"
 #include "litebird/render/Canvas2D.hpp"
@@ -2048,9 +2050,50 @@ void setup_window(Iface& I) {
         return selection_object(r);
     });
     // Dialogs nobody is there to answer, and windows nobody is there to see.
-    for (const char* name : {"alert", "print", "focus", "blur", "close", "stop", "scroll", "scrollTo", "scrollBy",
-                             "moveTo", "moveBy", "resizeTo", "resizeBy", "captureEvents", "releaseEvents"}) {
+    for (const char* name : {"alert", "print", "focus", "blur", "close", "stop", "moveTo", "moveBy", "resizeTo",
+                             "resizeBy", "captureEvents", "releaseEvents"}) {
         I.method(name, 0, [](Realm&, Args) { return undefined(); });
+    }
+    // `window.scroll(x, y)`, `scrollTo` and `scrollBy` scroll the document, which
+    // is the scrollport a page's own sticky boxes stick to (Phase 1409). The
+    // offsets are the document's, the clamp is the same one `scrollingElement`
+    // uses, and a member the caller leaves out does not move the page — the
+    // rules `Element.scrollTop` follows (Phase 1355).
+    for (const std::string name : {"scroll", "scrollTo", "scrollBy"}) {
+        const bool relative = name == "scrollBy";
+        I.method(name.c_str(), 2, [relative](Realm& r, Args args) {
+            Realm& wr = resolve_window_realm(r);
+            std::shared_ptr<Document> doc = wr.document;
+            if (!doc || !doc->has_layout_updater()) return undefined();
+            doc->ensure_layout();
+            double left = doc->scroll_x();
+            double top = doc->scroll_y();
+            if (args.size() >= 2 && !args[0].is_object()) {
+                left = to_double(args[0]);
+                top = to_double(args[1]);
+            } else if (!args.empty() && args[0].is_object()) {
+                const JsValue want_left = member(args[0], "left");
+                const JsValue want_top = member(args[0], "top");
+                if (!want_left.is_undefined()) left = to_double(want_left);
+                if (!want_top.is_undefined()) top = to_double(want_top);
+            }
+            if (relative) {
+                left += doc->scroll_x();
+                top += doc->scroll_y();
+            }
+            auto root = doc->document_element();
+            ScrollArea area{static_cast<float>(doc->viewport_width()),
+                            static_cast<float>(doc->viewport_height())};
+            if (root) area = dom::scroll_area(*root);
+            auto clamp = [](double want, double hi) {
+                if (!std::isfinite(want) || want <= 0.0) return 0.0;
+                return std::min(want, std::max(0.0, hi));
+            };
+            doc->set_scroll_offset(
+                static_cast<float>(clamp(left, area.width - doc->viewport_width())),
+                static_cast<float>(clamp(top, area.height - doc->viewport_height())));
+            return undefined();
+        });
     }
     I.method("confirm", 0, [](Realm&, Args) { return boolean(false); });
     I.method("prompt", 0, [](Realm&, Args) { return null(); });

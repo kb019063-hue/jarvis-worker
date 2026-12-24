@@ -290,10 +290,8 @@ static Rect content_overflow(const Element& element) {
     return Rect(pad.x, pad.y, width, height);
 }
 
-struct ScrollArea {
-    float width;
-    float height;
-};
+
+} // namespace
 
 // `scrollWidth`/`scrollHeight` in the element's own pixels — one place for
 // both the getters and the offsets, which clamp against exactly what they
@@ -320,6 +318,8 @@ ScrollArea scroll_area(const Element& element) {
             std::round(axis(pad.height, content.height, padding.top + padding.bottom, padding.bottom) / zoom))};
 }
 
+
+namespace {
 
 // The sum of every ancestor element's scroll offset, in layout pixels. The
 // layout's boxes are absolute, so this is what moves a descendant up and to the
@@ -371,6 +371,43 @@ StickyShift sticky_shift(const Element& element) {
             }
         }
         at = at->parent();
+    }
+    // No clipping ancestor: the page's own scrollport is the viewport, which is
+    // what a page's sticky header sticks to. Its rectangle is the viewport in
+    // page coordinates — the document's own scroll moves it, and the rects this
+    // function feeds already have that offset subtracted.
+    std::shared_ptr<Document> document = element.owner_document();
+    if (!port && document && document->has_layout_updater()) {
+        const Rect view(document->scroll_x(), document->scroll_y(), document->viewport_width(),
+                        document->viewport_height());
+        auto root = document->document_element();
+        // Its own containing block still ends the travel: a header pinned in a
+        // 300px section is released when the section's end reaches it, and the
+        // page's own box is only the fallback.
+        const Rect cb = block && block->has_layout_box()
+                            ? block->padding_box()
+                            : (root && root->has_layout_box() ? root->padding_box() : view);
+        const Rect box = element.bounding_box();
+        StickyShift shift;
+        if (mask & 1) {
+            const float want = (view.y + element.sticky_top()) - box.y;
+            const float room = (cb.bottom() - box.height) - box.y;
+            shift.y = std::min(std::max(0.0f, want), std::max(0.0f, room));
+        } else if (mask & 4) {
+            const float want = (box.y + box.height) - (view.bottom() - element.sticky_bottom());
+            const float room = box.y - cb.y;
+            shift.y = -std::min(std::max(0.0f, want), std::max(0.0f, room));
+        }
+        if (mask & 8) {
+            const float want = (view.x + element.sticky_left()) - box.x;
+            const float room = (cb.right() - box.width) - box.x;
+            shift.x = std::min(std::max(0.0f, want), std::max(0.0f, room));
+        } else if (mask & 2) {
+            const float want = (box.x + box.width) - (view.right() - element.sticky_right());
+            const float room = box.x - cb.x;
+            shift.x = -std::min(std::max(0.0f, want), std::max(0.0f, room));
+        }
+        return shift;
     }
     if (!port) return StickyShift();
     const Rect view = port->padding_box();

@@ -5404,6 +5404,39 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         style.empty_cells = (val == "hide") ? EmptyCells::Hide : EmptyCells::Show;
     } else if (prop == "caption-side") {
         style.caption_side = (val == "bottom") ? CaptionSide::Bottom : CaptionSide::Top;
+    } else if (prop == "object-fit") {
+        // CSS Images 3 §4.4. Neither this nor `object-position` is
+        // inherited (§4.4/4.3 both list no inherited-ness, so the initial
+        // value stands) — but `object-fit: inherit` takes the parent's
+        // answer the way any `inherit` does, from the copy the cascade
+        // keeps of it.
+        if (val == "inherit") {
+            if (m_inherit_parent) style.object_fit = m_inherit_parent->object_fit;
+        } else if (val == "contain") style.object_fit = ObjectFit::Contain;
+        else if (val == "cover") style.object_fit = ObjectFit::Cover;
+        else if (val == "none") style.object_fit = ObjectFit::None;
+        else if (val == "scale-down") style.object_fit = ObjectFit::ScaleDown;
+        else style.object_fit = ObjectFit::Fill;
+    } else if (prop == "object-position") {
+        // CSS Images 3 §4.3: a `<position>`, the same grammar
+        // `background-position` takes (one pair, no layers). The parser
+        // refuses a value it cannot place; the declaration then stands
+        // as the initial `50% 50%`, which is what a refused declaration
+        // does everywhere else in this switch.
+        BackgroundComponent x{50.0f, true, false}, y{50.0f, true, false};
+        if (val == "inherit") {
+            if (m_inherit_parent) {
+                style.object_position_x = m_inherit_parent->object_position_x;
+                style.object_position_y = m_inherit_parent->object_position_y;
+            }
+        } else if (val != "initial" && val != "unset" && !is_revert_value(val) &&
+                   parse_background_position(val, x, y)) {
+            style.object_position_x = x;
+            style.object_position_y = y;
+        } else if (val == "initial" || val == "unset") {
+            style.object_position_x = BackgroundComponent{50.0f, true, false};
+            style.object_position_y = BackgroundComponent{50.0f, true, false};
+        }
     } else if (prop == "border-collapse") {
         style.border_collapse = (val == "collapse") ? BorderCollapse::Collapse : BorderCollapse::Separate;
     } else if (prop == "border-spacing") {

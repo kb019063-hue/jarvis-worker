@@ -11,13 +11,13 @@
 
 - `tools/conformance/verify_bytecode_agreement.py`: moved the 3 `catch`/`finally` closure entries from `REFUSES` to `AGREES` and added 35 regression cases covering simple/array/object/default/rest `catch` captures, shared mutations, escapes across `throw`/`return`/`break`/`continue`, exception-path finalizers, nested `try`/`catch`/`finally`, TDZ, Annex B hoisting, named function expressions, GC rooting, and outer `is_captured` preservation across inlined finalizers.
 - `tests/suites/1410-vm-catch-and-finally-closures.cpp`: standalone regression suite including disassembly check verifying `OP_CLOSE_UPVALUES` is emitted when an inlined finalizer captures an outer block local.
-- Updated refusal assertions in existing suites `456`, `464`, `582`, `613`, `908`, `936`, and `1312` to assert AST/VM agreement on the newly supported cases while retaining the still-refused cases (`eval` in destructuring `catch`, per-iteration `for (let)`, strict NFE self-write).
+- Updated refusal assertions in existing suites `456`, `464`, `582`, `613`, `650`, `908`, `936`, and `1312` to assert AST/VM agreement on the newly supported cases while retaining the still-refused cases (`eval` in destructuring `catch`, per-iteration `for (let)`, strict NFE self-write).
 
 ## Verification
 
 - `python3 tools/conformance/verify_bytecode_agreement.py build/bytecode_probe`: `1045/1045 agree`, `7/7 still refused, 0 no longer refused, 0 failure(s)`.
 - Differential torture checks against Node v22.22.3: 67/67 valid cases agree across Node, AST tree-walker, and bytecode VM.
-- Standalone suites `1410`, `456`, `464`, `582`, `613`, `908`, `936`, and `1312` verified locally.
+- Standalone suites `1410`, `456`, `464`, `582`, `613`, `650`, `908`, `936`, and `1312` verified locally.
 - `python3 tools/ci/check_suites.py` and `python3 tools/ci/check_docs.py --base origin/main`: `0 failure(s)`.
 
 ## What is still open

@@ -51,6 +51,9 @@ Usage:
                          by SECONDS / 60, so a run that allows a slow build
                          ten times as long allows the harness that too
     --min-pass N         fail unless at least N subtests pass
+    --max-pin-age DAYS   fail when the copy is older than this; the head of
+                         MANIFEST.txt says which commit it is and when, and a
+                         `# later:` line each file taken at a newer one
     --json FILE          write the results there
     --quiet              the summary only, and what --show prints
 
@@ -62,6 +65,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import datetime
 import fnmatch
 import hashlib
 import json
@@ -137,6 +141,92 @@ class FileResult:
     path: str
     subtests: list[Subtest] = field(default_factory=list)
     note: str = ""
+
+
+# The head of MANIFEST.txt: `# <repo> at <sha>:` is the pin (the same line
+# tools/reftests/pin.py reads), `# pin: <sha> <date>` its date, and a
+# `# later: <path> <sha> <date>` line a file taken at a newer commit. The
+# listing below the head is `<blob>  <name>`, one a line.
+PIN_LINE = re.compile(r"^#\s*pin:\s*(\S+)\s+(\d{4}-\d{2}-\d{2})\s*$")
+LATER_LINE = re.compile(r"^#\s*later:\s*(\S+)\s+(\S+)\s+(\d{4}-\d{2}-\d{2})\s*$")
+REPO_LINE = re.compile(r"^#\s*(\S+/\S*)\s+at\s+(\S+?):?\s*$")
+
+
+@dataclass
+class LaterFile:
+    path: str
+    commit: str
+    date: str
+
+
+@dataclass
+class Pin:
+    """What the copy is pinned to, and when: the manifest's head, and nothing else."""
+    repo: str = ""
+    commit: str = ""
+    date: str = ""          # the day upstream's commit is, ISO, or "" when not written
+    later: list[LaterFile] = field(default_factory=list)
+
+
+def read_pin(suite: Path) -> Pin:
+    """MANIFEST.txt's head as a Pin: the commit, its date and the files taken later."""
+    plain = Pin()
+    path = suite / "MANIFEST.txt"
+    if not path.is_file():
+        return plain
+    for line in path.read_text(encoding="utf-8").split("\n"):
+        line = line.strip()
+        if not line.startswith("#"):
+            break           # the head is the prose; the listing follows it
+        if not plain.commit:
+            found = REPO_LINE.match(line)
+            if found:
+                plain.repo, plain.commit = found.group(1), found.group(2)
+                continue
+        found = PIN_LINE.match(line)
+        if found and (not plain.commit or found.group(1) == plain.commit):
+            plain.commit = found.group(1)
+            plain.date = found.group(2)
+            continue
+        found = LATER_LINE.match(line)
+        if found:
+            plain.later.append(LaterFile(found.group(1), found.group(2), found.group(3)))
+    return plain
+
+
+def age_in_days(pin_date: str, today: "datetime.date | None" = None) -> "int | None":
+    """How old the copy is, in days; None when the manifest writes no date."""
+    if not pin_date:
+        return None
+    try:
+        when = datetime.date.fromisoformat(pin_date)
+    except ValueError:
+        return None
+    return ((today or datetime.date.today()) - when).days
+
+
+def say_pin(pin: Pin, max_age: int, quiet: bool) -> tuple[list[str], list[str]]:
+    """(the lines a run prints about its copy, the lines that make it fail)."""
+    said: list[str] = []
+    failed: list[str] = []
+    if not pin.commit:
+        return said, failed
+    age = age_in_days(pin.date)
+    line = f"the pinned copy: {pin.repo or 'upstream'} at {pin.commit[:7]}"
+    if age is None:
+        line += " (no date in MANIFEST.txt, so its age is not known)"
+    else:
+        line += f" ({pin.date}), {age} day{'s' if age != 1 else ''} old"
+    if pin.later:
+        line += f"; {len(pin.later)} file(s) later than the pin"
+    said.append(line)
+    if pin.later and not quiet:
+        for one in pin.later:
+            said.append(f"  later: {one.path} ({one.commit}, {one.date})")
+    if max_age and age is not None and age > max_age:
+        failed.append(f"FAIL: the pinned copy is {age} days old, the limit is {max_age} "
+                      f"(tests/wpt/README.md, \"When to re-vendor\")")
+    return said, failed
 
 
 def verify_copy(suite: Path) -> list[str]:
@@ -410,6 +500,32 @@ def self_test() -> int:
                        "WPT-SUBTEST" in inlined_text and 'src="/resources/testharnessreport.js"' not in inlined_text, ""))
         checks.append(("the test's own script is left alone", "assert_equals(1, 1)" in inlined_text, ""))
 
+        # The head of MANIFEST.txt: what the copy is pinned to, when, and the
+        # files taken at a newer commit. A run says the age and can refuse an
+        # old copy; neither can be checked against the tree here, only parsed.
+        (suite / "MANIFEST.txt").write_text(
+            "# web-platform-tests/wpt at abcdef0123456789abcdef0123456789abcdef01:\n"
+            "# the Git blob id of each file copied here.\n"
+            "# pin: abcdef0123456789abcdef0123456789abcdef01 2026-11-14\n"
+            "# later: encoding/late.any.js 1111111111111111111111111111111111111111 2026-11-20\n"
+            "0123456789abcdef0123456789abcdef01234567  encoding/probe.any.js\n", encoding="utf-8")
+        pin = read_pin(suite)
+        checks.append(("the pin is the commit the head names", pin.commit.startswith("abcdef0") and pin.repo.endswith("wpt"), pin.commit))
+        checks.append(("its date is on the `# pin:` line", pin.date == "2026-11-14", pin.date))
+        checks.append(("a `# later:` line names a file and its own commit",
+                       len(pin.later) == 1 and pin.later[0].path == "encoding/late.any.js"
+                       and pin.later[0].commit.startswith("1111111"), str(pin.later)))
+        said, failed = say_pin(pin, 0, False)
+        checks.append(("a run with no limit says the age and does not fail",
+                       any("2026-11-14" in line for line in said) and not failed, " | ".join(said)))
+        said, failed = say_pin(pin, 1, True)
+        checks.append(("a limit the copy is older than fails",
+                       len(failed) == 1 and "the limit is 1" in failed[0], " | ".join(failed)))
+        checks.append(("the age is counted from the pin's date",
+                       age_in_days("2026-11-14", datetime.date(2026, 11, 24)) == 10
+                       and age_in_days("2026-11-14", datetime.date(2026, 11, 14)) == 0
+                       and age_in_days("") is None, ""))
+
     for name, ok, detail in checks:
         print(f"{'ok  ' if ok else 'FAIL'}  {name}{'' if ok or not detail else ': ' + detail}")
     failed = sum(1 for _, ok, _ in checks if not ok)
@@ -466,6 +582,8 @@ def main() -> int:
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 2)
     parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT)
     parser.add_argument("--min-pass", type=int, default=0)
+    parser.add_argument("--max-pin-age", type=int, default=0,
+                        help="fail when the copy is more days old than this; 0 leaves age alone")
     parser.add_argument("--json")
     parser.add_argument("--quiet", action="store_true")
     parser.add_argument("--self-test", action="store_true",
@@ -569,6 +687,10 @@ def main() -> int:
         for reason, count in sorted(by_reason.items(), key=lambda item: (-item[1], item[0])):
             print(f"  {count:>5}  {reason}")
         print()
+    pin = read_pin(suite)
+    pin_lines, pin_failures = say_pin(pin, args.max_pin_age, args.quiet)
+    for line in pin_lines:
+        print(line)
     print(f"Web Platform Tests: {passed}/{total} subtests pass in {len(rows)} files; "
           f"{failed_expected} fail as listed, {len(unexpected)} fail and are not listed")
 
@@ -577,12 +699,18 @@ def main() -> int:
             "passed": passed, "total": total, "files": len(rows),
             "expected_failures": failed_expected, "unexpected_failures": len(unexpected),
             "expected_failures_by_reason": by_reason,
+            "pin": {"repo": pin.repo, "commit": pin.commit, "date": pin.date,
+                    "age_days": age_in_days(pin.date),
+                    "later": [vars(one) for one in pin.later]},
             "results": [{"path": r.path, "subtests": [vars(s) for s in r.subtests]} for r in results],
         }, indent=1), encoding="utf-8")
 
     ok = not unexpected and not unexpected_passes and not stale
     if args.min_pass and passed < args.min_pass:
         print(f"FAIL: {passed} subtests pass, the floor is {args.min_pass}")
+        ok = False
+    for line in pin_failures:
+        print(line)
         ok = False
     return 0 if ok else 1
 

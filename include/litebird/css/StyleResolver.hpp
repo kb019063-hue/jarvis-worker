@@ -221,7 +221,13 @@ enum class Position : uint8_t {
     Static,
     Relative,
     Absolute,
-    Fixed
+    Fixed,
+    /// `position: sticky` (CSS Position 3 §3.4): in flow like `static`, a
+    /// containing block and a layer like `relative`, and shifted towards the
+    /// scrollport's sticky view rectangle as that scrollport scrolls. The
+    /// numbering is the one `Element::layout_position` keeps, so `Sticky` is 4
+    /// and nothing before it moved (Phase 1372-shaped work).
+    Sticky
 };
 
 enum class BoxSizing : uint8_t {
@@ -354,6 +360,33 @@ enum class FontKerning : uint8_t {
     Auto,
     Normal,
     None
+};
+
+/// CSS `font-variant-caps` (CSS Fonts 4 §6.2): one keyword, not a set, so it is
+/// kept as the specified value -- `getComputedStyle` and the `font-variant`
+/// shorthand's serialisation both answer the word the author wrote.
+enum class FontVariantCaps : uint8_t {
+    Normal,
+    SmallCaps,
+    AllSmallCaps,
+    PetiteCaps,
+    AllPetiteCaps,
+    Unicase,
+    TitlingCaps
+};
+
+/// The OpenType features `font-variant-caps` asks the font for, §6.2's table,
+/// as a bitmask of the same shape the shaper takes. Mirrored by
+/// `TrueTypeFont::CapsFlags`, as `FontVariantLigatures` is by its own; the two
+/// must agree, which `TrueTypeFont`'s `static_assert`s check.
+struct CapsFeature {
+    static constexpr uint8_t None = 0u;
+    static constexpr uint8_t SmallCaps = 1u << 0;         // `smcp`
+    static constexpr uint8_t CapsToSmallCaps = 1u << 1;   // `c2sc`
+    static constexpr uint8_t PetiteCaps = 1u << 2;        // `pcap`
+    static constexpr uint8_t CapsToPetiteCaps = 1u << 3;  // `c2pc`
+    static constexpr uint8_t Unicase = 1u << 4;           // `unic`
+    static constexpr uint8_t TitlingCaps = 1u << 5;       // `titl`
 };
 
 /// CSS `font-variant-ligatures`: bitmask matching `TrueTypeFont::LigatureFlags`.
@@ -822,6 +855,48 @@ struct ComputedStyle {
     uint8_t ligature_flags() const {
         return static_cast<uint8_t>((font_variant_ligatures | font_feature_lig_enable) &
                                     ~font_feature_lig_disable);
+    }
+
+    /// CSS `font-variant-caps`. Inherited, like the rest of the font group: a
+    /// `<p>` that asks for small caps asks for them in the `<span>`s that hold
+    /// its words, and a property that stopped at the element would leave the
+    /// very children that hold the text in full size.
+    FontVariantCaps font_variant_caps{FontVariantCaps::Normal};
+
+    /// The features that value names, for the shaper (CSS Fonts 4 §6.2).
+    uint8_t caps_flags() const {
+        switch (font_variant_caps) {
+        case FontVariantCaps::SmallCaps:
+            return CapsFeature::SmallCaps;
+        case FontVariantCaps::AllSmallCaps:
+            return static_cast<uint8_t>(CapsFeature::SmallCaps | CapsFeature::CapsToSmallCaps);
+        case FontVariantCaps::PetiteCaps:
+            return CapsFeature::PetiteCaps;
+        case FontVariantCaps::AllPetiteCaps:
+            return static_cast<uint8_t>(CapsFeature::PetiteCaps | CapsFeature::CapsToPetiteCaps);
+        case FontVariantCaps::Unicase:
+            return CapsFeature::Unicase;
+        case FontVariantCaps::TitlingCaps:
+            return CapsFeature::TitlingCaps;
+        case FontVariantCaps::Normal:
+            break;
+        }
+        return CapsFeature::None;
+    }
+
+    /// The keyword for `getComputedStyle` and for the two shorthands that carry
+    /// it (`font`, `font-variant`).
+    const char* font_variant_caps_name() const {
+        switch (font_variant_caps) {
+        case FontVariantCaps::SmallCaps: return "small-caps";
+        case FontVariantCaps::AllSmallCaps: return "all-small-caps";
+        case FontVariantCaps::PetiteCaps: return "petite-caps";
+        case FontVariantCaps::AllPetiteCaps: return "all-petite-caps";
+        case FontVariantCaps::Unicase: return "unicase";
+        case FontVariantCaps::TitlingCaps: return "titling-caps";
+        case FontVariantCaps::Normal: break;
+        }
+        return "normal";
     }
     /// The `font-family` list exactly as it was written — quotes, commas and
     /// all. It is not resolved here: which file on the host answers to a name

@@ -439,6 +439,102 @@ JsValue scroll_view_result() {
     return result;
 }
 
+struct StickyShift {
+    float x{0.0f};
+    float y{0.0f};
+};
+
+// CSS Position 3 §3.4: a `position: sticky` box is shifted towards its
+// scrollport's *sticky view rectangle* — the scrollport's padding box, inset by
+// the box's own `top`/`right`/`bottom`/`left` — by the smallest offset that
+// brings it inside, and never so far that it leaves its containing block. The
+// scrollport is the nearest ancestor that clips (CSS Overflow 3: any `overflow`
+// but `visible`); with none, the box does not stick here, which the phase's
+// `Still open` records.
+StickyShift sticky_shift(const Element& element) {
+    const uint8_t mask = element.sticky_insets();
+    if (mask == 0 || !element.has_layout_box()) return StickyShift();
+    const Element* port = nullptr;
+    const Element* block = nullptr;
+    std::shared_ptr<Node> at = element.parent();
+    while (at && at->is_element()) {
+        const auto& ancestor = static_cast<const Element&>(*at);
+        if (ancestor.has_layout_box()) {
+            if (!block) block = &ancestor;
+            if (ancestor.layout_clips()) {
+                port = &ancestor;
+                break;
+            }
+        }
+        at = at->parent();
+    }
+    if (!port) return StickyShift();
+    const Rect view = port->padding_box();
+    Rect cb = (block && block->has_layout_box()) ? block->padding_box() : view;
+    if (block == port) {
+        // When the containing block *is* the scrollport, the box travels the
+        // port's whole scrollable content and not the height its `height` names
+        // — Chromium 158 answers `400` for a `top: 200px` box in a 100px port
+        // whose content is 300px tall, and keeps a nested box where it was at
+        // every offset up to the port's end (22 December 2026).
+        const ScrollArea area = scroll_area(*port);
+        const float zoom = port->effective_zoom();
+        cb = Rect(view.x, view.y, std::max(view.width, area.width * zoom),
+                  std::max(view.height, area.height * zoom));
+    }
+    const Rect box = element.bounding_box();
+    const float sx = port->scroll_left();
+    const float sy = port->scroll_top();
+    StickyShift shift;
+    // The near edge wins when both are named; the far edge is the fallback, as
+    // `shift_position` reads `left` before `right` (CSS Position 3 §3.4.1).
+    if (mask & 1) {
+        const float want = (view.y + element.sticky_top()) - (box.y - sy);
+        const float room = (cb.bottom() - box.height) - box.y;
+        shift.y = std::min(std::max(0.0f, want), std::max(0.0f, room));
+    } else if (mask & 4) {
+        const float want = (box.y + box.height - sy) - (view.bottom() - element.sticky_bottom());
+        const float room = box.y - cb.y;
+        shift.y = -std::min(std::max(0.0f, want), std::max(0.0f, room));
+    }
+    // Sideways, an inline-level sticky box's containing block is the line box it
+    // sits in, whose width is the line's own and not the block's — so the clamp
+    // is left out for one, which is what Chromium 158 answers for a sticky
+    // `inline-block` in a `nowrap` line (x stays `15` at every `scrollLeft`).
+    // The phase's `Still open` names it.
+    const bool wide_line = element.layout_box_from_fragments();
+    if (mask & 8) {
+        const float want = (view.x + element.sticky_left()) - (box.x - sx);
+        const float room = (cb.right() - box.width) - box.x;
+        shift.x = std::max(0.0f, wide_line ? want : std::min(want, room));
+    } else if (mask & 2) {
+        const float want = (box.x + box.width - sx) - (view.right() - element.sticky_right());
+        const float room = box.x - cb.x;
+        shift.x = -(std::max(0.0f, wide_line ? want : std::min(want, room)));
+    }
+    return shift;
+}
+
+// A sticky ancestor takes its descendants with it, exactly as a scrolled one
+// does — the two are added in the same place, and in the same order.
+void ancestor_sticky_offset(const Element& element, float& x, float& y) {
+    x = 0.0f;
+    y = 0.0f;
+    std::shared_ptr<Node> at = element.parent();
+    while (at) {
+        if (at->is_element()) {
+            const auto& ancestor = static_cast<const Element&>(*at);
+            if (ancestor.has_layout_box() && ancestor.sticky_insets() != 0) {
+                const StickyShift shift = sticky_shift(ancestor);
+                x += shift.x;
+                y += shift.y;
+            }
+        }
+        at = at->parent();
+    }
+}
+
+
 void setup_element(Iface& I) {
     El E(I);
     E.getter("namespaceURI", [](Realm&, Element& el) {
@@ -735,7 +831,9 @@ void setup_element(Iface& I) {
             if (auto doc = document_of(r, el)) { sx = doc->scroll_x(); sy = doc->scroll_y(); }
             float ax = 0.0f, ay = 0.0f;
             ancestor_scroll_offset(el, ax, ay);
-            return make_rect(r, drawn.x - sx - ax, drawn.y - sy - ay, drawn.width, drawn.height);
+            float tx = 0.0f, ty = 0.0f;
+            ancestor_sticky_offset(el, tx, ty);
+            return make_rect(r, drawn.x - sx - ax + tx, drawn.y - sy - ay + ty, drawn.width, drawn.height);
         }
         if (!el.has_layout_box()) return make_rect(r, 0, 0, 0, 0);
         const Rect box = el.bounding_box();
@@ -745,7 +843,13 @@ void setup_element(Iface& I) {
         // coordinates — what a browser's scroll offset is (Phase N).
         float ax = 0.0f, ay = 0.0f;
         ancestor_scroll_offset(el, ax, ay);
-        return make_rect(r, box.x - sx - ax, box.y - sy - ay, box.width, box.height);
+        // A `position: sticky` box (or one inside it) is answered where it
+        // sticks, not where the flow put it (Phase 1372).
+        const StickyShift self = sticky_shift(el);
+        float tx = 0.0f, ty = 0.0f;
+        ancestor_sticky_offset(el, tx, ty);
+        return make_rect(r, box.x - sx - ax + tx + self.x, box.y - sy - ay + ty + self.y, box.width,
+                         box.height);
     });
     E.method("getClientRects", 0, [ensure_element_layout](Realm& r, Element& el, Args) {
         if (!ensure_element_layout(r, el)) return JsValue::make_array();
@@ -755,9 +859,13 @@ void setup_element(Iface& I) {
         if (auto doc = document_of(r, el)) { sx = doc->scroll_x(); sy = doc->scroll_y(); }
         float ax = 0.0f, ay = 0.0f;
         ancestor_scroll_offset(el, ax, ay);
+        const StickyShift self = sticky_shift(el);
+        float tx = 0.0f, ty = 0.0f;
+        ancestor_sticky_offset(el, tx, ty);
         std::vector<JsValue> rects;
         if (box.width > 0 || box.height > 0)
-            rects.push_back(make_rect(r, box.x - sx - ax, box.y - sy - ay, box.width, box.height));
+            rects.push_back(make_rect(r, box.x - sx - ax + tx + self.x, box.y - sy - ay + ty + self.y,
+                                      box.width, box.height));
         return JsValue::make_array(rects);
     });
     // Phase 1310: these read the layout's boxes, which are painted pixels,
@@ -963,7 +1071,15 @@ void setup_element(Iface& I) {
                 if (!port.has_layout_box() || (!target.viewport && !port.layout_clips())) continue;
                 const double zoom = target.viewport ? 1 : port.effective_zoom();
                 const JsValue style = computed_style(r, port);
-                const Rect pad = port.padding_box(), box = el.bounding_box();
+                Rect pad = port.padding_box(), box = el.bounding_box();
+                // Use main's current geometry for sticky boxes and their
+                // descendants, just as getBoundingClientRect does.
+                const StickyShift self = sticky_shift(el), port_self = sticky_shift(port);
+                float tx = 0, ty = 0, qx = 0, qy = 0;
+                ancestor_sticky_offset(el, tx, ty);
+                ancestor_sticky_offset(port, qx, qy);
+                box.x += tx + self.x; box.y += ty + self.y;
+                pad.x += qx + port_self.x; pad.y += qy + port_self.y;
                 float ax = 0, ay = 0, px = 0, py = 0;
                 scroll_view_offset(el, ax, ay);
                 scroll_view_offset(port, px, py);

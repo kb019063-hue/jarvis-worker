@@ -1235,6 +1235,23 @@ bool parse_font_variant_ligatures(std::string_view val, uint8_t& out) {
     return true;
 }
 
+/// CSS Fonts 4 §6.2's `font-variant-caps`: one keyword from a closed list.
+/// `historical-forms`, `lining-nums` and the rest of `font-variant`'s other
+/// components are not values of this property and are refused here -- the
+/// shorthand accepts them and does not hand them on.
+bool parse_font_variant_caps(std::string_view val, FontVariantCaps& out) {
+    const std::string_view trimmed = css_trim_view(val);
+    if (trimmed.empty()) return false;
+    if (ascii_iequals(trimmed, "normal")) { out = FontVariantCaps::Normal; return true; }
+    if (ascii_iequals(trimmed, "small-caps")) { out = FontVariantCaps::SmallCaps; return true; }
+    if (ascii_iequals(trimmed, "all-small-caps")) { out = FontVariantCaps::AllSmallCaps; return true; }
+    if (ascii_iequals(trimmed, "petite-caps")) { out = FontVariantCaps::PetiteCaps; return true; }
+    if (ascii_iequals(trimmed, "all-petite-caps")) { out = FontVariantCaps::AllPetiteCaps; return true; }
+    if (ascii_iequals(trimmed, "unicase")) { out = FontVariantCaps::Unicase; return true; }
+    if (ascii_iequals(trimmed, "titling-caps")) { out = FontVariantCaps::TitlingCaps; return true; }
+    return false;
+}
+
 bool parse_font_feature_ligatures(std::string_view val, uint8_t& out_enable, uint8_t& out_disable) {
     std::string_view trimmed = css_trim_view(val);
     if (trimmed.empty()) return false;
@@ -1385,6 +1402,9 @@ std::size_t ComputedStyle::hash() const {
     // differ only in the width they asked for measure to different widths.
     hash_combine(h, hash_float(font_stretch));
     hash_combine(h, static_cast<std::size_t>(ligature_flags()));
+    // `font-variant-caps` inherits and changes the glyphs a run is measured and
+    // drawn with, so two styles that differ only in it are different styles.
+    hash_combine(h, static_cast<std::size_t>(font_variant_caps));
     // And the two word separations, for the same reason: they are part of
     // what the text measures, so two styles that differ only there may not
     // share a cache entry.
@@ -1738,6 +1758,7 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
     s.word_spacing_px = key->word_spacing_px;
     s.font_stretch = key->font_stretch;
     s.font_variant_ligatures = key->font_variant_ligatures;
+    s.font_variant_caps = key->font_variant_caps;
     s.font_feature_lig_enable = key->font_feature_lig_enable;
     s.font_feature_lig_disable = key->font_feature_lig_disable;
     s.line_height = key->line_height;
@@ -1790,7 +1811,7 @@ std::size_t ComputedStylePool::unique_count() const {
 StyleSheet StyleResolver::default_user_agent_stylesheet() {
     const char* ua_css = R"(
         table { display: table; border-collapse: separate; border-spacing: 2px; }
-        caption { display: table-caption; }
+        caption { display: table-caption; text-align: center; }
         colgroup { display: table-column-group; }
         col { display: table-column; }
         thead, tbody, tfoot { display: table-row-group; }
@@ -3600,6 +3621,88 @@ std::optional<EdgeStyles> border_styles_of(std::string_view val) {
     }
 }
 
+namespace {
+
+/// One token of a one-to-four box shorthand (`margin`, `padding`,
+/// `border-width`, `border-style`, `inset`) judged against the grammar its
+/// longhands read (CSS Values 4 §4.1, CSS Backgrounds 3 §3): a length or
+/// percentage in a unit `parse_length` knows, `auto` where a side may be it,
+/// `thin`/`medium`/`thick` beside a border width, a calc() the shared parser
+/// can fold to a length. A CSS-wide keyword is the whole value and never one
+/// side of it (CSS Cascade 5 §2), so the caller checks that; `var()`/`env()`
+/// tokens are refused here because the cascade resolves them before the split
+/// -- one that survives was unresolved, and Chromium 158 then computes the
+/// declaration to its unset value rather than to the sides that parsed.
+/// Chromium rejects a declaration with any token outside the grammar (CSS
+/// Syntax 3 §4.1.4), so `false` here invalidates the declaration whole.
+bool box_split_token_valid(const std::string& prop, const std::string& token) {
+    std::string lower;
+    lower.reserve(token.size());
+    for (char c : token) lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    if (lower.find("var(") != std::string::npos || lower.find("env(") != std::string::npos) return false;
+    if (lower == "auto") return prop == "margin" || prop == "inset";
+    if (lower == "thin" || lower == "medium" || lower == "thick") return prop == "border-width";
+    if (prop == "border-style") return border_style_of(lower).has_value();
+    // A percentage is a length wherever one is allowed; a border width takes
+    // none (CSS Backgrounds 3 §3).
+    if (!token.empty() && token.back() == '%') {
+        if (prop == "border-width") return false;
+        const std::string number = token.substr(0, token.size() - 1);
+        try {
+            std::size_t consumed = 0;
+            const double parsed = std::stod(number, &consumed);
+            return consumed == number.size() && std::isfinite(parsed);
+        } catch (...) {
+            return false;
+        }
+    }
+    if (lower.starts_with("calc(") || lower.starts_with("min(") || lower.starts_with("max(") ||
+        lower.starts_with("clamp(")) {
+        if (!lower.ends_with(")")) return false;
+        std::string folded;
+        if (!canonicalize_calc_folded(token, folded, true)) return calc_refused(token);
+        return true;
+    }
+    // A number with one of the units parse_length reads, or the unitless
+    // zero (CSS Values 4 §6.1). The unknown-unit path of parse_length reads
+    // the number alone, which is why it is not used as the judge here.
+    std::size_t consumed = 0;
+    double number = 0;
+    try {
+        number = std::stod(token, &consumed);
+    } catch (...) {
+        return false;
+    }
+    if (consumed == token.size()) return number == 0.0;
+    if (!std::isfinite(number)) return false;
+    const std::string unit = lower.substr(consumed);
+    if (prop == "border-width" && number < 0.0) return false;
+    static const std::unordered_set<std::string> kUnits = {
+        "px", "em", "rem", "ex", "ch", "pt", "pc", "in", "cm", "mm", "q",
+        "vw", "vh", "vmin", "vmax",
+        "dvw", "dvh", "dvmin", "dvmax", "svw", "svh", "svmin", "svmax",
+        "lvw", "lvh", "lvmin", "lvmax"};
+    return kUnits.count(unit) == 1;
+}
+
+/// The CSS-wide keywords of CSS Cascade 5 §2: valid as a whole value of any
+/// property, never beside another component of a shorthand.
+bool box_global_keyword(const std::string& lower) {
+    return lower == "inherit" || lower == "initial" || lower == "unset" ||
+           lower == "revert" || lower == "revert-layer";
+}
+
+/// A used border width (CSS Backgrounds 3 §3): `thin`, `medium` and `thick`
+/// are 1px, 3px and 5px, and anything else is the length the caller parsed.
+float line_width_px(const std::string& lower, float parsed) {
+    if (lower == "thin") return 1.0f;
+    if (lower == "medium") return 3.0f;
+    if (lower == "thick") return 5.0f;
+    return parsed;
+}
+
+}  // namespace
+
 bool StyleResolver::expand_shorthand(const std::string& prop, const std::string& val,
                                       std::vector<std::pair<std::string, std::string>>& out) const {
     auto trim = [](std::string_view text) { return css_trim_view(text); };
@@ -3690,6 +3793,30 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
                 Color parsed;
                 if (!Color::try_parse(token, parsed, Color(), false)) return false;
             }
+        } else {
+            // The same one-declaration rule for the rest of the family
+            // (CSS Syntax 3 §4.1.4): a token the longhands' grammar refuses
+            // invalidates the whole shorthand, so the split applies nothing
+            // and earlier declarations stand -- the sides Chromium 158 keeps
+            // when the sheet's own parser drops the declaration. A CSS-wide
+            // keyword is the whole value (CSS Cascade 5 §2), and more than
+            // four values is not one-to-four. `return true` with an empty
+            // `out` is a recognized shorthand that applies nothing; `false`
+            // would fall back to apply_longhand's lenient parse of the raw
+            // value and apply the partial split again.
+            if (tokens.size() > 4) return true;
+            bool saw_global = false;
+            for (const auto& token : tokens) {
+                std::string lower;
+                for (char c : token)
+                    lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+                if (box_global_keyword(lower)) {
+                    saw_global = true;
+                    continue;
+                }
+                if (!box_split_token_valid(prop, token)) return true;
+            }
+            if (saw_global && tokens.size() > 1) return true;
         }
         std::string top, right, bottom, left;
         if (prop == "margin" || prop == "padding") {
@@ -3808,6 +3935,44 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         "border", "border-top", "border-right", "border-bottom", "border-left"};
     if (border_sides.count(prop)) {
         auto tokens = split_tokens(trim(val));
+        // `<'line-width> || <'line-style'> || <color>` at most once each
+        // (CSS Backgrounds 3 §3): a second width, a second style, a second
+        // colour, or a token none of the three grammars reads invalidates the
+        // declaration whole (CSS Syntax 3 §4.1.4) -- Chromium 158 paints no
+        // border where this split used to take the last width and the last
+        // colour, or to read an unclassifiable token as a width. A CSS-wide
+        // keyword is the whole value, never one component beside another
+        // (CSS Cascade 5 §2); on its own it stays valid and splits as it
+        // always has. `return true` with an empty `out` drops the
+        // declaration; the classify loop below then runs only for values
+        // every token of which is one the grammar allows.
+        {
+            int widths = 0, styles = 0, colors = 0;
+            bool saw_global = false;
+            for (const auto& raw_token : tokens) {
+                const std::string token(trim(raw_token));
+                if (token.empty()) continue;
+                std::string lowered;
+                for (char c : token)
+                    lowered.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+                if (box_global_keyword(lowered)) {
+                    saw_global = true;
+                    continue;
+                }
+                if (lowered == "none" || lowered == "hidden" || border_style_of(lowered).has_value()) {
+                    if (++styles > 1) return true;
+                } else if (lowered == "thin" || lowered == "medium" || lowered == "thick") {
+                    if (++widths > 1) return true;
+                } else if (is_color_token(token)) {
+                    if (++colors > 1) return true;
+                } else if (box_split_token_valid("border-width", token)) {
+                    if (++widths > 1) return true;
+                } else {
+                    return true;
+                }
+            }
+            if (saw_global && tokens.size() > 1) return true;
+        }
         bool saw_none_or_hidden = false;
         bool saw_width = false;
         for (const auto& raw_token : tokens) {
@@ -4112,7 +4277,7 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
             // cascade handles `revert` separately because it needs the UA tier.
             for (const char* name : {"font-size", "line-height", "font-family", "font-weight",
                                      "font-style", "font-kerning", "font-variant-ligatures",
-                                     "font-stretch", "font-feature-settings"}) {
+                                     "font-variant-caps", "font-stretch", "font-feature-settings"}) {
                 out.emplace_back(name, whole);
             }
             return true;
@@ -4222,6 +4387,10 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         if (!saw_style) out.emplace_back("font-style", "normal");
         out.emplace_back("font-kerning", "auto");
         out.emplace_back("font-variant-ligatures", "normal");
+        // `font-variant-caps` is reset by `font` as well (CSS Fonts 4 §6.1: the
+        // shorthand resets every font property it does not name), so a child of
+        // a `small-caps` paragraph is full size again under `font: 16px serif`.
+        out.emplace_back("font-variant-caps", "normal");
         // ... and to `normal` only when the shorthand did not name a width
         // itself: the reset is emitted last, so a named keyword put before the
         // size has to keep the reset off.
@@ -4236,13 +4405,18 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         }
         if (lowered == "none") {
             out.emplace_back("font-variant-ligatures", "none");
+            // CSS Fonts 4 §6.1: `none` asks for no alternates of any kind, so
+            // the caps component is reset with the ligatures.
+            out.emplace_back("font-variant-caps", "normal");
             return true;
         }
         if (lowered == "normal") {
             out.emplace_back("font-variant-ligatures", "normal");
+            out.emplace_back("font-variant-caps", "normal");
             return true;
         }
         std::string lig_tokens;
+        std::string caps_token;
         bool seen_common = false, seen_disc = false, seen_hist = false, seen_ctx = false;
         const auto tokens = split_tokens(lowered);
         if (tokens.empty()) return false;
@@ -4270,8 +4444,12 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
             } else if (tok == "normal" || tok == "none") {
                 return false;
             } else if (tok == "small-caps" || tok == "all-small-caps" || tok == "petite-caps" ||
-                       tok == "all-petite-caps" || tok == "unicase" || tok == "titling-caps" ||
-                       tok == "historical-forms" || tok == "lining-nums" || tok == "oldstyle-nums" ||
+                       tok == "all-petite-caps" || tok == "unicase" || tok == "titling-caps") {
+                // §6.2: at most one caps keyword, and it is the longhand's own
+                // value -- a shorthand may not name two of them.
+                if (!caps_token.empty()) return false;
+                caps_token = tok;
+            } else if (tok == "historical-forms" || tok == "lining-nums" || tok == "oldstyle-nums" ||
                        tok == "proportional-nums" || tok == "tabular-nums" ||
                        tok == "diagonal-fractions" || tok == "stacked-fractions" ||
                        tok == "ordinal" || tok == "slashed-zero" || tok == "jis78" ||
@@ -4288,6 +4466,7 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
             }
         }
         out.emplace_back("font-variant-ligatures", lig_tokens.empty() ? "normal" : lig_tokens);
+        if (!caps_token.empty()) out.emplace_back("font-variant-caps", caps_token);
         return true;
     }
 
@@ -4827,7 +5006,8 @@ const std::vector<std::string>& StyleResolver::all_longhands() {
         "outline-width", "outline-style", "outline-color", "outline-offset",
         "box-shadow",
         "color", "font-family", "font-size", "font-weight", "font-style",
-        "font-kerning", "font-variant", "font-variant-ligatures", "font-stretch", "font-feature-settings",
+        "font-kerning", "font-variant", "font-variant-ligatures", "font-variant-caps",
+        "font-stretch", "font-feature-settings",
         "line-height", "letter-spacing", "word-spacing", "text-align",
         "text-align-last", "text-decoration-line", "text-decoration-color",
         "text-decoration-style", "text-decoration-thickness",
@@ -5907,6 +6087,7 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         else if (val == "relative") style.position = Position::Relative;
         else if (val == "absolute") style.position = Position::Absolute;
         else if (val == "fixed") style.position = Position::Fixed;
+        else if (val == "sticky") style.position = Position::Sticky;
     } else if (prop == "top" || prop == "right" || prop == "bottom" || prop == "left" ||
                prop == "inset-block-start" || prop == "inset-block-end" ||
                prop == "inset-inline-start" || prop == "inset-inline-end") {
@@ -6265,13 +6446,13 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     } else if (prop == "border-width") {
         style.border_width = parse_box_edges(val);
     } else if (prop == "border-top-width") {
-        style.border_width.top = parse_length(val, 0.0f);
+        style.border_width.top = line_width_px(val_lower, parse_length(val, 0.0f));
     } else if (prop == "border-right-width") {
-        style.border_width.right = parse_length(val, 0.0f);
+        style.border_width.right = line_width_px(val_lower, parse_length(val, 0.0f));
     } else if (prop == "border-bottom-width") {
-        style.border_width.bottom = parse_length(val, 0.0f);
+        style.border_width.bottom = line_width_px(val_lower, parse_length(val, 0.0f));
     } else if (prop == "border-left-width") {
-        style.border_width.left = parse_length(val, 0.0f);
+        style.border_width.left = line_width_px(val_lower, parse_length(val, 0.0f));
     } else if (prop == "border-color" || prop == "border-top-color" || prop == "border-right-color" ||
                prop == "border-bottom-color" || prop == "border-left-color") {
         // `currentcolor` is the initial value of `border-color` (CSS
@@ -6497,6 +6678,18 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             if (parse_font_variant_ligatures(val_lower, parsed)) {
                 style.font_variant_ligatures = parsed;
             }
+        }
+    } else if (prop == "font-variant-caps") {
+        // CSS Fonts 4 §6.2: one of six keywords, and anything else is not a
+        // declaration of this property at all -- the inherited value stands,
+        // which is what dropping it amounts to.
+        if (val_lower == "inherit" || val_lower == "unset") {
+            style.font_variant_caps = m_inherit_parent ? m_inherit_parent->font_variant_caps : FontVariantCaps::Normal;
+        } else if (val_lower == "initial") {
+            style.font_variant_caps = FontVariantCaps::Normal;
+        } else {
+            FontVariantCaps parsed = FontVariantCaps::Normal;
+            if (parse_font_variant_caps(val_lower, parsed)) style.font_variant_caps = parsed;
         }
     } else if (prop == "font-feature-settings") {
         if (val_lower == "inherit" || val_lower == "unset") {
@@ -8293,6 +8486,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.word_spacing_px = parent_style->word_spacing_px;
         style.font_stretch = parent_style->font_stretch;
         style.font_variant_ligatures = parent_style->font_variant_ligatures;
+        style.font_variant_caps = parent_style->font_variant_caps;
         style.font_feature_lig_enable = parent_style->font_feature_lig_enable;
         style.font_feature_lig_disable = parent_style->font_feature_lig_disable;
         if (!parent_style->font_family.empty()) style.font_family = parent_style->font_family;
@@ -8661,6 +8855,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     const float inherited_word_spacing = style.word_spacing_px;
     const float inherited_font_stretch = style.font_stretch;
     const uint8_t inherited_font_variant_ligatures = style.font_variant_ligatures;
+    const FontVariantCaps inherited_font_variant_caps = style.font_variant_caps;
     const uint8_t inherited_font_feature_lig_enable = style.font_feature_lig_enable;
     const uint8_t inherited_font_feature_lig_disable = style.font_feature_lig_disable;
     // Reverting an inherited font property with no UA declaration inherits
@@ -9098,7 +9293,8 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                 static const std::unordered_set<std::string> s_inherited = {
                     "color", "font-size", "font-family", "font-weight", "font-style",
                     "font-kerning", "font-variant", "font-variant-ligatures",
-                    "font-feature-settings", "font-stretch", "line-height", "letter-spacing",
+                    "font-variant-caps", "font-feature-settings", "font-stretch", "line-height",
+                    "letter-spacing",
                     "word-spacing", "text-align", "text-transform", "text-indent",
                     "white-space", "visibility", "cursor", "direction", "quotes",
                     "list-style-type", "list-style-position", "list-style-image",
@@ -9148,6 +9344,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                     else if (longhand == "word-spacing") style.word_spacing_px = inherited_word_spacing;
                     else if (longhand == "font-stretch") style.font_stretch = inherited_font_stretch;
                     else if (longhand == "font-variant-ligatures") style.font_variant_ligatures = inherited_font_variant_ligatures;
+                    else if (longhand == "font-variant-caps") style.font_variant_caps = inherited_font_variant_caps;
                     else if (longhand == "font-feature-settings") {
                         style.font_feature_lig_enable = inherited_font_feature_lig_enable;
                         style.font_feature_lig_disable = inherited_font_feature_lig_disable;
@@ -9198,8 +9395,8 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             const std::string value = resolve_font_value(declaration->value);
             if (is_font_revert(value)) {
                 for (const char* name : {"line-height", "font-family", "font-weight", "font-style",
-                                         "font-kerning", "font-variant-ligatures", "font-stretch",
-                                         "font-feature-settings"}) {
+                                         "font-kerning", "font-variant-ligatures", "font-variant-caps",
+                                         "font-stretch", "font-feature-settings"}) {
                     revert_font_longhand(name);
                 }
                 reapply_font_size_after(declaration);
@@ -9269,7 +9466,8 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             if (keyword == "revert" &&
                 (prop == "line-height" || prop == "font-family" || prop == "font-weight" ||
                  prop == "font-style" || prop == "font-kerning" || prop == "font-variant-ligatures" ||
-                 prop == "font-stretch" || prop == "font-feature-settings")) {
+                 prop == "font-variant-caps" || prop == "font-stretch" ||
+                 prop == "font-feature-settings")) {
                 revert_font_longhand(prop.c_str());
                 continue;
             }

@@ -3646,7 +3646,17 @@ bool normalize_value(const std::string& property, const std::string& text, std::
             double number = 0;
             if (parse_css_number(lower, at, number)) {
                 const std::string unit = lower.substr(at);
-                if (!unit.empty() && !(unit == "%" && property == "opacity")) return false;
+                // `opacity` takes a `<number>` or a `<percentage>` (CSS Color 4
+                // §10.1), and a percentage is a hundredth of itself: Chromium
+                // 158 reads `opacity: 50%` back as `0.5`. A percentage is the
+                // only one a number property takes.
+                if (unit == "%" && property == "opacity") number /= 100.0;
+                else if (!unit.empty()) return false;
+                // A number the property's grammar refuses is no declaration:
+                // `font-weight: 0.4` and `1000.5` read back empty in Chromium
+                // 158 and compute the initial 400 (CSS Fonts 4 §5.2.1), where
+                // a *calculation* is resolved first and then clamped.
+                if (property == "font-weight" && (number < 1.0 || number > 1000.0)) return false;
                 out = format_number(number);
                 return true;
             }
@@ -5368,9 +5378,11 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
             if (!normalize_value(def.longhands[0], part, normalized, true, true)) return false;
             // A CSS-wide keyword is the whole shorthand, never one side
             // beside another component (CSS Cascade 5 §2). Reuse its
-            // normalized spelling.
-            if ((name == "margin" || name == "border-color") && parts.size() > 1 &&
-                is_global_keyword(normalized)) return false;
+            // normalized spelling. The whole eight-name family this branch
+            // serves is gated this way -- border-width, border-style and
+            // inset kept the keyword's side beside the parts that parsed
+            // until Phase 1382.
+            if (parts.size() > 1 && is_global_keyword(normalized)) return false;
             sides.push_back(normalized);
         }
         const std::string& top = sides[0];
@@ -5403,6 +5415,11 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
         for (const auto& part : parts) {
             std::string normalized;
             const std::string pl = ascii_lower(part);
+            // A CSS-wide keyword is the whole shorthand, never one component
+            // beside another (CSS Cascade 5 §2): `border: 1px solid inherit`
+            // colours no edge in Chromium 158 (finding 1382). On its own it
+            // stays valid -- the shortcut above has already expanded it.
+            if (parts.size() > 1 && is_global_keyword(pl)) return false;
             if (style.empty() && is_border_style(pl)) style = pl;
             else if (width.empty() && normalize_border_width(part, normalized)) width = normalized;
             else if (color.empty() && normalize_color(part, normalized)) color = normalized;
@@ -7616,9 +7633,11 @@ private:
                     std::string normalized;
                     if (!normalize_value(shorthand.longhands[0], parts[i], normalized, false, true)) return false;
                     // A CSS-wide keyword is the whole shorthand, never one
-                    // side beside another component (CSS Cascade 5 §2).
-                    if ((shorthand.name == "margin" || shorthand.name == "border-color") &&
-                        parts.size() > 1 && is_global_keyword(normalized)) return false;
+                    // side beside another component (CSS Cascade 5 §2). The
+                    // whole family is gated this way -- padding, border-width
+                    // and border-style kept the keyword's side beside the
+                    // parts that parsed until Phase 1382.
+                    if (parts.size() > 1 && is_global_keyword(normalized)) return false;
                     sides.push_back(normalized);
                 }
                 const std::string& top = sides[0];
@@ -7635,6 +7654,12 @@ private:
                 for (const auto& part : parts) {
                     std::string normalized;
                     const std::string lower = ascii_lower(part);
+                    // A CSS-wide keyword is the whole shorthand, never one
+                    // component beside another (CSS Cascade 5 §2): `border:
+                    // 1px solid inherit` colours no edge in Chromium 158
+                    // (finding 1382). On its own it stays valid and expands
+                    // as it always has.
+                    if (parts.size() > 1 && is_global_keyword(lower)) return false;
                     if (style.empty() && is_border_style(lower)) style = lower;
                     else if (width.empty() && normalize_border_width(part, normalized)) width = normalized;
                     else if (color.empty() && normalize_color(part, normalized)) color = normalized;
@@ -10107,6 +10132,18 @@ bool decompose(const std::string& name, const std::string& value, Parts& out) {
         // One value is all four; with two the third is the first and the
         // fourth the second; with three the fourth is the second.
         if (parts.size() > 4) return false;
+        // Every part has to read as one the longhands accept, and a CSS-wide
+        // keyword is the whole shorthand, never one side beside another
+        // (CSS Cascade 5 §2): `inset: 5px inherit` invalidates the
+        // declaration in Chromium 158 (finding 1382). Valid parts stay
+        // stored as written, as they were.
+        bool saw_global = false;
+        for (const auto& part : parts) {
+            std::string normalized;
+            if (!normalize_value((*longhands)[0], part, normalized, false, true)) return false;
+            if (is_global_keyword(normalized)) saw_global = true;
+        }
+        if (saw_global && parts.size() > 1) return false;
         const std::string& first = parts[0];
         const std::string& second = parts.size() > 1 ? parts[1] : first;
         const std::string& third = parts.size() > 2 ? parts[2] : first;
@@ -11776,7 +11813,15 @@ double font_weight_of(Realm& realm, const Element& element, const Block* own = n
         if (lower == "lighter") { steps.push_back(-1); return false; }
         if (lower == "normal" || lower == "initial") return true;
         if (lower == "bold") { weight = 700; return true; }
-        if (is_plain_number(lower)) { weight = std::strtod(lower.c_str(), nullptr); return true; }
+        if (is_plain_number(lower)) {
+            // The computed value is a quarter step: Chromium 158 reads
+            // `1.4` as `1.25`, `1.9999999` as `1.75` and `999.9995` as
+            // `999.75`, and the fold is on the number the grammar took, not on
+            // the six digits the declaration writes (CSS Fonts 4 §5.2.1).
+            const double number = std::strtod(lower.c_str(), nullptr);
+            weight = std::floor(std::min(1000.0, std::max(1.0, number)) * 4.0) / 4.0;
+            return true;
+        }
         return false;
     };
     bool done = false;
@@ -13451,6 +13496,33 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         }
         return value;
     }
+    // `opacity` computes to its number (CSS Color 4 §10.1, CSS Values 4
+    // §10.1): a percentage is a hundredth of itself, a calculation is the
+    // number it makes, and the result is clamped to the [0, 1] the property
+    // allows. Chromium 158 reads `opacity: 50%` and `calc(50%)` as `0.5`,
+    // `calc(1/3)` as `0.333333`, `calc(1e-7)` as `1e-07`, `1.5` as `1` and
+    // `-0.5` as `0`. A calculation this cannot resolve (`env()`) is invalid at
+    // computed-value time and takes the initial value, which the caller's
+    // `value` is not -- so it is left alone here.
+    if (name == "opacity") {
+        const auto clamp = [](double v) { return std::min(1.0, std::max(0.0, v)); };
+        std::size_t at = 0;
+        double number = 0;
+        if (parse_css_number(lower, at, number)) {
+            if (at == lower.size()) return format_number(clamp(number));
+            if (at + 1 == lower.size() && lower[at] == '%') return format_number(clamp(number / 100.0));
+            return value;
+        }
+        if (!litebird::grid_calc_family(lower).empty()) {
+            litebird::CalcTriple triple;
+            if (litebird::calc_eval_text(lower, ensure_calc_ctx(), triple)) {
+                if (!triple.dimension) return format_number(clamp(triple.number));
+                if (triple.px == 0.0 && triple.percent != 0.0)
+                    return format_number(clamp(triple.percent / 100.0));
+            }
+        }
+        return value;
+    }
     if (is_color_property(name)) {
         if (lower == "currentcolor") {
             return name == "color" ? std::string("rgb(0, 0, 0)") : computed_value(realm, from, block, "color", depth + 1);
@@ -13493,7 +13565,32 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         return value;
     }
     if (name == "font-size") return px_text(font_size_px(realm, from, &block));
-    if (name == "font-weight") return format_number(font_weight_of(realm, from, &block));
+    if (name == "font-weight") {
+        // A calculation is resolved here too (CSS Values 4 §10.1), and the
+        // 1..1000 range and the quarter-step quantization the computed value
+        // applies are this property's own; a plain number or a keyword is the
+        // walk's answer as before.
+        const std::string& text = value;
+        if (!litebird::grid_calc_family(ascii_lower(text)).empty()) {
+            litebird::CalcTriple triple;
+            if (litebird::calc_eval_text(ascii_lower(text), ensure_calc_ctx(), triple) &&
+                !triple.dimension) {
+                const double clamped = std::min(1000.0, std::max(1.0, triple.number));
+                return litebird::calc_num_text(std::floor(clamped * 4.0) / 4.0);
+            }
+        }
+        if (is_plain_number(ascii_lower(text))) {
+            // The quarter step is taken on the number the grammar took, not on
+            // the six digits the declaration writes: Chromium 158 reads
+            // `1.4999999` as `1.25` where the declaration reads `1.5`, and
+            // `999.9995` as `999.75` (CSS Fonts 4 §5.2.1). A number outside
+            // the 1..1000 the property allows is refused at parse time
+            // (`normalize_value` above), so it never reaches here.
+            const double number = std::strtod(text.c_str(), nullptr);
+            return litebird::calc_num_text(std::floor(number * 4.0) / 4.0);
+        }
+        return format_number(font_weight_of(realm, from, &block));
+    }
     // A grid line computes with its static calc() folded and its span count
     // clamped forward like any span.
     if (name == "grid-column-start" || name == "grid-column-end" || name == "grid-row-start" ||
@@ -13560,17 +13657,39 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         // block — is left to the rest of this function, which knows the
         // bases a `line-height` has and the pieces of a length.
         litebird::CalcTriple triple;
-        if (litebird::calc_eval_text(lower, ensure_calc_ctx(), triple) && triple.dimension &&
-            triple.percent == 0) {
-            text = (name == "flex-basis" && triple.px < 0) ? "0px" : px_text(triple.px);
+        if (litebird::calc_eval_text(lower, ensure_calc_ctx(), triple)) {
+            // A `line-height` that a math function reduces to a bare number
+            // computes to the length that number makes of the element's own
+            // font size (CSS 2.1 §10.8.1), as a bare number does: `min(1,
+            // 2)` at 16px is `16px` and `clamp(0.5, 1, 2)` is `16px`
+            // (Chromium 158). A number line-height is inherited as a number,
+            // so the recipient's own font size is the basis. The product is
+            // resolved at the *subject's* font size, not the inherited
+            // declaration's: a number is inherited, so the recipient is where
+            // it is multiplied.
+            if (!triple.dimension && name == "line-height") {
+                const double size = font_size_px(realm, subject, &block);
+                return px_text(std::max(0.0, triple.number * size));
+            }
+            if (triple.dimension && triple.percent == 0) {
+                text = (name == "flex-basis" && triple.px < 0) ? "0px" : px_text(triple.px);
+            }
         }
     } else if (is_function_value(lower, "calc")) {
         // A calc() of a length is a computed length; resolve it against what
         // the tree knows (fonts, the query container). A number-typed calc
-        // stays as written — the plain-number paths handle those.
+        // stays as written — the plain-number paths handle those, save in a
+        // `line-height`, where a number is a length.
         litebird::CalcTriple triple;
         if (!litebird::calc_eval_text(lower, ensure_calc_ctx(), triple)) return value;
-        if (!triple.dimension) return value;
+        if (!triple.dimension) {
+            if (name == "line-height") {
+                // A number line-height is inherited as a number, so the
+                // recipient's own font size is the basis.
+                return px_text(std::max(0.0, triple.number * font_size_px(realm, subject, &block)));
+            }
+            return value;
+        }
         // A calc with a percentage in it keeps its calc at computed-value
         // time (percentages resolve against a basis that is not here); a
         // zero one is written as it came in.
@@ -14634,6 +14753,10 @@ struct GeneratedFont {
     bool italic{false};
     bool kerning{true};
     uint8_t ligature_flags{FontVariantLigatures::Normal};
+    /// CSS `font-variant-caps`, reduced to the features it names: generated
+    /// content is measured here from the computed values, so a `::before` in a
+    /// `small-caps` paragraph has to measure with the caps its own font draws.
+    uint8_t caps_flags{0u};
     double line_height{20.0};
     bool wrap{true};
     /// Whether a newline in the text ends a line whatever the width:
@@ -14644,7 +14767,10 @@ struct GeneratedFont {
 double measure_generated(const GeneratedFont& font, const std::string& text) {
     if (text.empty()) return 0.0;
     return FontRenderer::instance().measure_text(text, static_cast<float>(font.size), font.weight, font.family,
-                                                 font.italic, font.kerning, 5, true, false, font.ligature_flags);
+                                                 font.italic, font.kerning, 5, true, false, font.ligature_flags,
+                                                 FontRenderer::kDfltScriptTag,
+                                                 /*letter_spacing=*/0.0f, /*word_spacing=*/0.0f,
+                                                 font.caps_flags);
 }
 
 /// The preferred minimum width of a text: its widest word, for a text that
@@ -15081,6 +15207,18 @@ bool generated_used_size(Realm& realm, const Element& element, const Block& bloc
         const std::string style = value("font-style");
         font.italic = style == "italic" || style == "oblique";
         font.kerning = value("font-kerning") != "none";
+        {
+            // CSS Fonts 4 §6.2's six keywords, as the bits the shaper takes.
+            const std::string caps_val = ascii_lower(trim(value("font-variant-caps")));
+            if (caps_val == "small-caps") font.caps_flags = CapsFeature::SmallCaps;
+            else if (caps_val == "all-small-caps")
+                font.caps_flags = static_cast<uint8_t>(CapsFeature::SmallCaps | CapsFeature::CapsToSmallCaps);
+            else if (caps_val == "petite-caps") font.caps_flags = CapsFeature::PetiteCaps;
+            else if (caps_val == "all-petite-caps")
+                font.caps_flags = static_cast<uint8_t>(CapsFeature::PetiteCaps | CapsFeature::CapsToPetiteCaps);
+            else if (caps_val == "unicase") font.caps_flags = CapsFeature::Unicase;
+            else if (caps_val == "titling-caps") font.caps_flags = CapsFeature::TitlingCaps;
+        }
         {
             const std::string lig_val = ascii_lower(value("font-variant-ligatures"));
             if (lig_val == "none") font.ligature_flags = FontVariantLigatures::None;

@@ -4,7 +4,7 @@
 
 **The general lesson:** a built-in that starts refusing a call breaks every C++ site that reached it through `[[Call]]`, and the compiler says nothing — `ImageData`'s pixel array (`DomHtmlBindings.cpp`, caught by suite 237) and four `Uint8Array` views in `DomCryptoBindings.cpp` both threw until they became `js_construct`. The audit is a grep for `js_call(<constructor>, …)`. `make test` 450 → **451**; test262 15,153 → 15,153 (0 moved, 0 lost); js-conformance 1,152/1,158 and dom-conformance 678/678 unchanged.
 
-**Still open:** `WeakRef`, `FinalizationRegistry` and `SharedArrayBuffer` do not exist yet and each needs this guard when it arrives (`BigInt64Array` and `BigUint64Array` landed with `requires 'new'` in Phase 1347, [`docs/phases/1347-bigint64array-and-biguint64array.md`](../phases/1347-bigint64array-and-biguint64array.md))
+**Still open:** `SharedArrayBuffer` does not exist yet and needs this guard when it arrives (`WeakRef` and `FinalizationRegistry` landed with it in Phase 1371, [`docs/phases/1371-weakref-and-finalization-registry.md`](../phases/1371-weakref-and-finalization-registry.md); `BigInt64Array` and `BigUint64Array` landed with `requires 'new'` in Phase 1347, [`docs/phases/1347-bigint64array-and-biguint64array.md`](../phases/1347-bigint64array-and-biguint64array.md))
 
 ## Files
 

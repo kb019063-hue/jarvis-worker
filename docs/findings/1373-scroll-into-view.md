@@ -25,8 +25,9 @@ unchanged.
   differences, fixed **22**, **412 mended, LOST 0**.
 - Separate **two-question transformed-geometry control**: main1/fixed2
   differences, **LOST1**, exposing the same wrong bounding rectangle already
-  present on main. Classification requested; still draft/WIP, not a
-  zero-loss-overall claim.
+  present on main. The person classified this as an existing fault exposed
+  through another door, relayed by Junco in the PR; it may land with a
+  lander-written row. This is not a zero-loss-overall claim.
 - Dedicated **548-snapshot** suite plus Promise/conversion/event controls:
   fails with the base binding, passes with the implementation restored.
 - All **1,203 engine suites + 114 cross-origin checks** pass.

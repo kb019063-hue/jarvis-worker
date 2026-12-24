@@ -105,10 +105,13 @@ bash tools/watch/try.sh tests/computed/1373-scroll-into-view-transform-control
 ```
 
 This phase is **not zero-loss overall**. The control asks the already-broken
-getter by the old door as well as the new operation. Classification under the
-existing-fault-by-another-door landing rule has been requested from the landing
-owner; the author cannot write that row or classify it for landing. Until that
-is resolved the PR stays draft/WIP. No special-case guard hides the exposure.
+getter by the old door as well as the new operation. Junco relayed the person's
+ruling in [the PR](https://github.com/kb019063-hue/jarvis-worker/pull/1373#issuecomment-8048925853)
+and [on the board](https://github.com/kb019063-hue/jarvis-worker/pull/1378#issuecomment-8048926176):
+**existing fault by another door; this phase may land with a lander-written
+row and need not repair transformed geometry**. The exact lost/transformed
+cases stay disclosed here and in the control fixture; the landing session,
+not this author, writes the row. No special-case guard hides the exposure.
 
 Chromium matches **548/570** fixed answers in the main fixture. jsdom does not provide a layout or
 scrollIntoView oracle, so this is a Chromium comparison, not a two-reference
@@ -138,8 +141,8 @@ make -j1 asan-suite SUITE=tests/suites/1373-scroll-into-view.cpp
 one_suite: 1 suite(s) passed, each alone: scroll_into_view_aligns_ancestor_scrollports
 ```
 
-Full sanitizer/deep/fuzz runs belong to the landing lot. The sanitizer pass is
-not a resolution of the transformed-geometry classification above.
+Full sanitizer/deep/fuzz runs belong to the landing lot. This isolated pass
+was before the current-main merge; post-merge validation is recorded below.
 
 ## Cost
 
@@ -171,6 +174,7 @@ The [scrollIntoView follow-up](../tasks/1373-scroll-into-view-boundaries.md)
 keeps the 22 transformed-target mismatches, smooth animation/interruption,
 negative/logical scrolling ranges, scroll snap, cross-document frame traversal
 and geometry-model limits explicit. None of the 22 main-fixture differences was newly lost; the separate two-line
-control above does lose one answer and awaits classification. The separate
+control above does lose one answer and has the explicit existing-door ruling
+above. The separate
 painting/clipping and sticky claims are not implemented here. No README
 suite-count change, exception list, floor or expected-debt edit.

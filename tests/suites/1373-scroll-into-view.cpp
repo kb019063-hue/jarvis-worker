@@ -705,4 +705,26 @@ globalThis.makeCase = makeCase; return results.join('\n');
     EventLoop::default_loop().run_until_idle(std::chrono::milliseconds(100));
     assert(page.js.eval("smoothCase.port.scrollTop + '/' + settled").to_string() == "150/true");
     page.js.eval("smoothCase.host.remove()");
+    // Merge integration: main's sticky geometry must remain the source of
+    // target coordinates for the new operation, not its original flow box.
+    page.load(R"HTML(<!doctype html><meta charset="utf-8"><title>Phase 1373 current-main sticky integration</title><style>html,body{margin:0}::-webkit-scrollbar{width:0;height:0}</style><body></body>
+)HTML");
+    assert(page.js.eval(R"JS((function(){
+var output=[]; function OUT(s){output.push(s);}
+// Main acquired sticky geometry while this phase awaited classification.
+// ScrollIntoView must use the same current geometry, not the original flow box.
+for (var mode = 0; mode < 4; mode++) {
+ var host = document.createElement('div');
+ host.innerHTML = '<div id="port" style="width:100px;height:100px;overflow:hidden"><div style="height:100px"></div><div id="sticky" style="position:sticky;top:0;width:80px;height:20px"><div id="child" style="margin-top:5px;width:10px;height:10px"></div></div><div style="height:400px"></div></div>';
+ document.body.appendChild(host);
+ var port=host.querySelector('#port'), sticky=host.querySelector('#sticky'), child=host.querySelector('#child');
+ port.scrollTop=150;
+ var target=mode===1 ? child : sticky;
+ target.scrollIntoView(mode===2 ? {block:'end'} : mode===3 ? {block:'nearest'} : {});
+ OUT('sticky:'+mode+' => '+port.scrollTop);
+ host.remove();
+}
+
+return output.join(' / ');
+})())JS").to_string() == "sticky:0 => 150 / sticky:1 => 150 / sticky:2 => 70 / sticky:3 => 150");
 }

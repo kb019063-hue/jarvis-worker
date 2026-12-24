@@ -5258,6 +5258,46 @@ void setup_canvas_2d_context(Iface& I) {
         operation.set_payload_captured({type_error_prototype});
         define_method_value(I.proto, "setLineDash", std::move(operation));
     }
+    {
+        // lineDashOffset is a shared prototype accessor, not the renderer's
+        // captured-owner own accessor: brand-checked, converting its value as
+        // an unrestricted double (the dash conversion above, with this
+        // property's prefix), ignoring a non-finite result and narrowing to
+        // float with saturation, like setLineDash. It needs no native Realm
+        // and is not stopped by HTML document loss: a saved accessor keeps
+        // working after its originating realm ends, its errors carrying the
+        // traced operation-realm TypeError prototype.
+        const std::string offset_prefix = std::string("Failed to set the 'lineDashOffset' property on '") + interface_name + "': ";
+        JsValue getter = js_make_method("get lineDashOffset", 0,
+            [owner_slot, interface_name](Args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            return num(static_cast<double>(context->line_dash_offset));
+        });
+        JsValue setter = js_make_method("set lineDashOffset", 1,
+            [owner_slot, offset_prefix](Args args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            const double value = dash_value_to_number(args.size() ? args[0] : undefined(), error_prototype, offset_prefix);
+            if (!std::isfinite(value)) return undefined();
+            const float maximum = std::numeric_limits<float>::max();
+            context->line_dash_offset = value > static_cast<double>(maximum) ? maximum
+                : value < -static_cast<double>(maximum) ? -maximum
+                : static_cast<float>(value);
+            return undefined();
+        });
+        const JsValue type_error_prototype = JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
+        getter.set_payload_captured({type_error_prototype});
+        setter.set_payload_captured({type_error_prototype});
+        define_accessor_value(I.proto, "lineDashOffset", getter, setter);
+    }
     I.method("measureText", 1, [owner_slot, interface_name](Realm& r, Args args) {
         return canvas_measure_text(r, args, owner_slot, interface_name);
     });
@@ -5296,7 +5336,7 @@ void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& ca
     // The renderer's standalone JS bridge still supplies its legacy methods;
     // DOM contexts expose only the realm's shared operations, never those
     // captured-owner closures. Do not disturb other legacy context members.
-    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "setLineDash", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse", "roundRect"})
+    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "setLineDash", "lineDashOffset", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse", "roundRect"})
         context.property_cell()->properties.erase(name);
 }
 

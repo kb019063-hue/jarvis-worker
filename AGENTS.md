@@ -654,6 +654,8 @@ was when the last watch ended.
 
 | Task | Files | Described in | Note |
 | :--- | :--- | :--- | :--- |
+| **Relative links in docs/ are written from the repo root and break on GitHub** ([task](docs/tasks/1404-relative-links-in-docs-are-written-from-the-root.md)) | | | |
+| | | | |
 | **Pixels are measured since Phase 120** ([task](docs/tasks/pixels-are-measured-since-phase-120.md)) | | | |
 | | | | |
 | ~~**An invalid token in a box shorthand leaves the others applied**~~ **Done in Phase 1382** ([phase](docs/phases/1382-an-invalid-token-in-a-box-shorthand-leaves-the-others-applied.md), [finding](docs/findings/1382-the-split-keeps-the-parts-that-parse.md)) ([task](docs/tasks/1344-an-invalid-token-in-a-box-shorthand-leaves-the-others-applied.md)) | | | |

@@ -54,15 +54,6 @@ TEST(the_bytecode_vm_jumps_from_catch) {
     agree("function f(){switch(2){case 1:let x=3;case 2:try{throw 1}catch(e){break}}}f()", "undefined");
     agree("function f(){for(var i=0;i<2;i++){try{throw 1}catch(e){switch(2){case 1:let x=3;case 2:continue}}}}f()", "undefined");
     agree("function f(){switch(2){case 1:let x=3;case 2:while(true){try{throw 1}catch(e){break}}}}f()", "undefined");
-    for (const char* source : {
-        "while(true){try{1;throw 2}catch(e){break}}",
-    }) {
-        TestPage page;
-        bool refused = false;
-        try { page.js.eval_bytecode(source); }
-        catch (const std::exception& e) {
-            refused = std::string(e.what()).find("not supported by the bytecode compiler") != std::string::npos;
-        }
-        assert(refused);
-    }
+    // Phase 1369: script-level catch jump with expression completion now agrees.
+    agree("while(true){try{1;throw 2}catch(e){break}}", "undefined");
 }

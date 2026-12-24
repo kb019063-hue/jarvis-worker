@@ -656,13 +656,15 @@ was when the last watch ended.
 | :--- | :--- | :--- | :--- |
 | **Pixels are measured since Phase 120** ([task](docs/tasks/pixels-are-measured-since-phase-120.md)) | | | |
 | | | | |
-| **An invalid token in a box shorthand leaves the others applied** ([task](docs/tasks/1344-an-invalid-token-in-a-box-shorthand-leaves-the-others-applied.md)) | | | |
+| ~~**An invalid token in a box shorthand leaves the others applied**~~ **Done in Phase 1382** ([phase](docs/phases/1382-an-invalid-token-in-a-box-shorthand-leaves-the-others-applied.md), [finding](docs/findings/1382-the-split-keeps-the-parts-that-parse.md)) ([task](docs/tasks/1344-an-invalid-token-in-a-box-shorthand-leaves-the-others-applied.md)) | | | |
 | | | | |
 | ~~**A lone `inherit` answers getComputedStyle, not the used style**~~ **Done in Phase 1388** ([phase](docs/phases/1388-a-lone-css-wide-keyword-answers-the-cascade.md), [finding](docs/findings/1388-a-lone-css-wide-keyword-never-reached-the-cascade.md)) ([task](docs/tasks/1344-a-lone-inherit-answers-getcomputedstyle-not-the-used-style.md)) | | | |
 | | | | |
 | **Reftest pairs from web-platform-tests are graded by pixel agreement since Phase 714** ([task](docs/tasks/714-the-vendored-reftest-pairs-are-triaged-by-hand.md)) | | | |
 | | | | |
 | **An absolutely positioned box among text: an inline one is never painted, a block one breaks its line** ([task](docs/tasks/873-an-absolutely-positioned-box-among-text.md)) | | | |
+| | | | |
+| ~~**A sticky box sticks to its scrollport**~~ **Done in Phase 1367** — `position: sticky` is a `Position`, in flow and a layer, shifted into its scrollport's view rectangle and clamped to its containing block ([phase](docs/phases/1367-a-sticky-box-sticks-to-its-scrollport.md), [finding](docs/findings/1367-sticky-was-a-word-the-cascade-dropped.md)) ([task](docs/tasks/1367-a-sticky-box-sticks-to-its-scrollport.md)) | | | |
 | | | | |
 | ~~**An open `dialog` is one pixel taller than the browser**~~ **Done in Phase 1198** ([phase](docs/phases/1198-line-box-normal-is-the-faces-own-metrics.md), [finding](docs/findings/1198-each-part-of-the-metrics-is-rounded-before-they-are-added.md)) ([task](docs/tasks/1070-an-open-dialog-is-one-pixel-taller-than-the-browser.md)) | | | |
 | | | | |
@@ -814,11 +816,11 @@ was when the last watch ended.
 | | | | |
 | **HTML canvas restore rewrites translucent colours and author-defined shadows** ([task](docs/tasks/1043-html-restore-rewrites-colours-and-own-shadows.md)) | | | |
 | | | | |
+| **A canvas operation that reads the destination stops at the shape: `copy` leaves what the shape misses, and `source-in`, `source-out`, `destination-in`, `destination-atop` do the same** ([task](docs/tasks/a-canvas-operation-that-reads-the-destination-stops-at-the.md)) | | | |
+| | | | |
 | **Offscreen restore leaves stale colour, width and composite mirrors** — an invalid drawing-state assignment is ignored since Phase 1246 ([phase](docs/phases/1246-an-invalid-canvas-assignment-is-ignored.md), [finding](docs/findings/1246-an-invalid-assignment-corrupted-the-drawing-state.md)), so the state a `save()` copies is one the browser could have had; the width-conversion, `currentColor` and prototype pieces stay open ([task](docs/tasks/1043-offscreen-colour-mirrors-remain-stale.md)) | | | |
 | | | | |
 | **A float that comes after text on its line stands a line down and the text after it wraps, and since Phase 940 that reaches a floated `span`, link or inline-block too; an absolutely positioned element with no offsets stands at the start of its line** ([task](docs/tasks/957-a-float-after-text-on-its-line-stands-a-line-down.md)) | | | |
-| | | | |
-| ~~**In an `rtl` container a table, a flex container and an absolutely positioned box with no inset stand at the left, and a block with `margin-inline-start` stands where one with `margin-left` does**~~ **Done in Phase 1304** ([phase](docs/phases/1304-rtl-tables-flex-grid-abspos-and-logical-margins.md), [finding](docs/findings/1304-rtl-tables-flex-grid-abspos-and-logical-margins.md)) ([task](docs/tasks/947-in-an-rtl-container-a-table-a-flex-container-and-a-box-with-no-inset-stand-at-the-left.md)) | | | |
 | | | | |
 | **A multi-layer `background` keeps its relative urls, and a `border-image` shorthand is not read back in full** ([task](docs/tasks/963-a-layered-background-and-a-border-image-keep-their-text.md)) | | | |
 | | | | |
@@ -843,6 +845,8 @@ was when the last watch ended.
 | **A page's cost is measured beside Chromium since Phase 1030** ([task](docs/tasks/1030-a-page-s-cost-is-measured-beside-chromium.md)) | | | |
 | | | | |
 | **The bytecode VM has a differential oracle since Phase 259** ([task](docs/tasks/the-bytecode-vm-has-a-differential-oracle-since-phase-259.md)) | | | |
+| | | | |
+| **A `switch` `break` through a nested `try`/`finally` loses its completion in the tree-walker** ([task](docs/tasks/1369-switch-break-through-finally-loses-completion.md)) | | | |
 | | | | |
 | **`::before` and `::after` generate since Phase 215** ([task](docs/tasks/before-and-after-generate-since-phase-215.md)) | | | |
 | | | | |
@@ -888,7 +892,7 @@ was when the last watch ended.
 | | | | |
 | ~~**Layout and paint find a query container by its id or its `style` attribute only, and `getComputedStyle` reads a container query another way**~~ **Done in Phase 1275** ([phase](docs/phases/1275-a-query-container-is-found-however-its-rule-names-it.md), [finding](docs/findings/1275-a-query-container-is-found-by-its-id-only.md)) ([task](docs/tasks/861-a-query-container-is-found-by-its-id-only.md)) | | | |
 | | | | |
-| **An image takes no margin, and a percentage in its width is dropped** ([task](docs/tasks/898-an-image-takes-no-margin-and-no-percentage-width.md)) | | | |
+| **An image takes no margin, and a percentage in its width is dropped** — a percentage height on an inline-level box is the containing block's share even where a block sibling split the line since Phase 1375 ([phase](docs/phases/1375-a-percentage-height-survives-the-block-in-inline-split.md), [finding](docs/findings/1375-the-split-box-swallowed-the-share.md)); `object-fit` and `object-position` paint nothing differently yet ([task](docs/tasks/898-an-image-takes-no-margin-and-no-percentage-width.md)) | | | |
 | | | | |
 | **`matchMedia` and a sheet's `media` attribute honour `not` and `only` since Phase 949, an unknown media type matches nothing (`not bogus` matches) and an unknown or malformed feature cannot match — the landing session's keep-true tables kept, a query that ends inside a parenthesis closed where the text ends, and the window the evaluator asks is the page's own viewport.** ([task](docs/tasks/868-matchmedia-and-a-sheets-media-drop-not.md)) | | | |
 | | | | |

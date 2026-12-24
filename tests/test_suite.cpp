@@ -20127,8 +20127,10 @@ TEST(js_a_function_is_the_prototype_of_a_function) {
     // Function.prototype is callable now, so `x instanceof Function.prototype`
     // no longer stops at "not callable". With a `prototype` that is there and
     // is not an object, instanceof throws, as it does for any function; with
-    // none it answers false (js_instance_of says why it does not throw).
-    assert(text("var r; try { r = String([] instanceof Function.prototype); } catch (e) { r = e.name; } r") == "false");
+    // none at all it throws too — Node v22.22.3 answers TypeError for
+    // `[] instanceof Function.prototype`, and Phase 1379 removed the native
+    // escape hatch that used to answer `false` here.
+    assert(text("var r; try { r = String([] instanceof Function.prototype); } catch (e) { r = e.name; } r") == "TypeError");
     assert(text("function N() {} N.prototype = 5; var r; try { r = String(({}) instanceof N); } catch (e) { r = e.name; } r") ==
            "TypeError");
     assert(text("N.prototype = 5; 1 instanceof N") == "false");       // a primitive is answered first

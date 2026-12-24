@@ -2,6 +2,7 @@
 #include "litebird/common/TerminalText.hpp"
 #include "litebird/js/BuiltinsIntl.hpp"
 #include "litebird/js/TypedArray.hpp"
+#include "litebird/wasm/Wasm.hpp"
 #include "litebird/dom/Element.hpp"
 #include "litebird/dom/Event.hpp"
 #include "litebird/dom/Document.hpp"
@@ -1243,6 +1244,7 @@ void JsInterpreter::init_builtins() {
     // ArrayBuffer and the typed arrays (Wave 2 #8): the bytes a fetch() body,
     // a binary WebSocket frame and an ImageData are made of.
     install_typed_array_builtins(*m_global_env);
+    install_webassembly_builtins(*m_global_env, m_alive);
     // TextDecoder and TextEncoder need the typed arrays: `encode()` answers a
     // Uint8Array and `decode()` takes an ArrayBufferView.
     install_text_codec_builtins(*m_global_env);

@@ -82,6 +82,9 @@ SRCS = src/common/Color.cpp \
        src/js/JsInterpreter.cpp \
        src/js/TypedArray.cpp \
        src/js/TextCodec.cpp \
+       src/js/BuiltinsWebAssembly.cpp \
+       src/wasm/WasmModule.cpp \
+       src/wasm/WasmInstance.cpp \
        src/js/JsEval.cpp \
        src/js/JsOps.cpp \
        src/js/BuiltinsObject.cpp \
@@ -1076,6 +1079,14 @@ bidi-conformance: $(BIDI_CHECK_TARGET)
 ## tests/wpt/MANIFEST.txt.
 wpt: $(TARGET)
 	@$(WPT) --min-pass $(WPT_FLOOR) --max-pin-age $(WPT_PIN_AGE)
+
+## WebAssembly: the specification's own test scripts (tests/wasm-spec) and the
+## web-platform-tests of its JavaScript and Web interfaces (tests/wpt-wasm).
+## Fails on any failure that is not listed, and on a listed one that passes.
+.PHONY: wasm-conformance
+wasm-conformance: $(TARGET)
+	@python3 tools/conformance/run_wasm_spec.py --engine $(TARGET)
+	@$(WPT) --suite tests/wpt-wasm --binary $(TARGET)
 
 ## Documents nobody wrote, half of them damaged, read by Litebird, by Expat
 ## and by libxml2: no document the two read alike may be read otherwise.

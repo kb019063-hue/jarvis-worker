@@ -766,6 +766,8 @@ jobs:
         # with. The floor in the Makefile is the number that pass today; the
         # rest are host names outside ASCII (see tests/url/README.md).
         run: make url-conformance
+      - name: WebAssembly (the specification's scripts, web-platform-tests)
+        run: make wasm-conformance
       - uses: actions/upload-artifact@v4
         with:
           name: dom-conformance-report

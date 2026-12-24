@@ -1862,6 +1862,14 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
             color: #222222;
             font-size: 16px;
         }
+        /* HTML §Rendering: `hr` is a zero-content block whose inset border is
+           the visible rule. The DOM style sheet already reports this border;
+           layout's separate sheet must carry it too. */
+        hr {
+            border-style: inset;
+            border-width: 1px;
+            color: gray;
+        }
         /* HTML §Rendering 15.3.1: the six headings are bold, sized and
            margined in em of the heading's own font (0.67em of 2em's 32px is
            the 21.44px the standard's sheet answers). The old fixed 28/22/18px

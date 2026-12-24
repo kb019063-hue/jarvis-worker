@@ -30,12 +30,16 @@ unchanged.
   lander-written row. This is not a zero-loss-overall claim.
 - Dedicated **548-snapshot** suite plus Promise/conversion/event controls:
   fails with the base binding, passes with the implementation restored.
-- All **1,203 engine suites + 114 cross-origin checks** pass.
+- All **1,203 engine suites + 114 cross-origin checks** passed before the
+  main merge; the merged-tree refresh passes **1,224 suites + 114 checks**.
+- Current-main sticky integration adds four independent Chromium questions:
+  main1/fixed0 differences, **1 mended, LOST0**, also pinned in the suite.
 - Plain conformance and tree/XML differentials pass; all five CSS/collection
   lanes agree with unchanged ledgers. Phase has commands and exact counts.
 - Two-control cost probe records the intentional extra work replacing a no-op.
 
-Own isolated ASan/UBSan suite passes. Full sanitizer/deep/fuzz is the landing
+Own isolated ASan/UBSan suite passes both before and after the main merge
+(post-merge single-compiler rebuild, exit 0). Full sanitizer/deep/fuzz is the landing
 lot's CI. No floor, expected ledger or README suite-count edit.
 
 ## Still open

@@ -144,6 +144,47 @@ one_suite: 1 suite(s) passed, each alone: scroll_into_view_aligns_ancestor_scrol
 Full sanitizer/deep/fuzz runs belong to the landing lot. This isolated pass
 was before the current-main merge; post-merge validation is recorded below.
 
+## Current-main integration refresh
+
+Merged main `45ffc00a2bcd596d0b44ae2bb7769ff9098bf714` at `c89cdda52`.
+The only code conflict was disjoint helpers: retain the new operation and
+main's landed sticky geometry, rather than overwriting either. The target and
+scrollport now use the same sticky/ancestor-sticky displacement as the existing
+bounding-rectangle getter. This is integration with landed #1367, not a second
+sticky implementation or a transformed-geometry repair.
+
+A permanent independent integration page,
+`tests/computed/1373-scroll-into-view-sticky.{html,js}`, asks a stuck target and
+its child to align, including end and nearest. Chromium answers scrollTop
+150, 150, 70, 150. The dedicated suite pins those four reference answers.
+A saved executable built from the merged tree with **only this phase's engine
+file restored from main** supplies the comparison; then restore the merged
+file and rebuild. `tools/watch/try.sh` against that main executable reports:
+
+```
+1373-scroll-into-view: 570 lines; differ from the browser: main 434, with it 22; mended 412, LOST 0
+1373-scroll-into-view-transform-control: 2 lines; differ from the browser: main 1, with it 2; mended 0, LOST 1
+1373-scroll-into-view-sticky: 4 lines; differ from the browser: main 1, with it 0; mended 1, LOST 0
+```
+
+The transformed control deliberately exits 2 to expose the classified loss;
+it has not been made green by changing its answers. Fresh `make -j2 all`,
+the focused suite and `make -j2 test` pass: **1,224 engine suites and 114
+cross-origin checks**, zero failures. Documentation and suite-shape checks
+also pass with no floor, ledger or README suite-count changes.
+
+The merged-tree own isolated ASan/UBSan refresh also **passes (exit 0)**:
+
+```
+make -j1 asan-suite SUITE=tests/suites/1373-scroll-into-view.cpp
+one_suite: 1 suite(s) passed, each alone: scroll_into_view_aligns_ancestor_scrollports
+```
+
+The initial `-j2` rebuild exhausted the 3.9 GB sandbox while compiling
+DomStyleBindings alongside DomHtmlBindings (cc1plus killed); no test had run.
+Stopped that build and resumed with one compiler, which completed and passed.
+No concurrent heavy work, sanitizer suppression or build-flag change was used.
+
 ## Cost
 
 Measured alone at `cf7ef3374` against two runs of the saved `2fcd5e95` binary:
@@ -167,6 +208,17 @@ These are new-work costs against a no-op, not an equal-work speed comparison.
 Even an already aligned request now resolves styles, checks the ancestry and
 computes alignment. The control also shows cold-run noise; there is no general
 speed claim.
+
+The same 500-operation × three-batch cost probe was repeated alone after
+that merge against the saved current-main executable (two main runs):
+
+| case | main A ms | main B ms | merged fixed ms | sum main → fixed |
+| --- | --- | --- | --- | --- |
+| bounding-rect width control | 6/6/6 | 6/5/6 | 7/6/6 | 15,000 → 15,000 |
+| reset and scrollIntoView | 2/1/2 | 2/2/2 | 57/55/52 | 0 → 120,000 |
+| repeated alignment | 1/2/1 | 1/1/2 | 67/53/51 | 0 → 120,000 |
+
+Again this is added work, not an equal-work speedup claim.
 
 ## Still open
 

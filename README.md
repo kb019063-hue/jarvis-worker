@@ -41,7 +41,7 @@ standard now makes, which is 1,967 of the 1,973.
 | :--- | :--- | :--- |
 | **DOM tree-construction conformance** | **1973 / 1973 (100.0%)** | the corpus as web-platform-tests publishes it (`html/syntax/parsing/resources/`, vendored at `37cfee8`, 62 files), run by `make conformance`. All six `scripted_*.dat` cases, where a script must edit the document while the page is parsed, pass since Phase 101 |
 | Trees for random pages | 6,000 of 6,000 equal to the ones parse5 builds once nine rules of parse5 are corrected to the standard; 5,951 equal to parse5 as published | `make diff-trees` (needs Node.js) |
-| **JavaScript corpus** | **1201 / 1203 (99.8%)<!--metrics:js/frac_pct-->**; of the 2 that fail, one is an iteration case and one a collection iterator (the number and operator cases were BigInt's and passed since Phase 1292; `functions.dat`'s `deep recursion` passed since Phase 744) | `tests/js-conformance`, expected output recorded from Node.js, run by `make js-conformance` |
+| **JavaScript corpus** | **1202 / 1203 (99.9%)<!--metrics:js/frac_pct-->**; of the 2 that fail, one is an iteration case and one a collection iterator (the number and operator cases were BigInt's and passed since Phase 1292; `functions.dat`'s `deep recursion` passed since Phase 744) | `tests/js-conformance`, expected output recorded from Node.js, run by `make js-conformance` |
 | **DOM corpus** (what a script sees) | **678 / 678<!--metrics:dom/frac-->**; 61 of 572 before Phase 27 | `tests/dom-conformance`, expected output recorded from jsdom, run by `make dom-conformance` |
 | **web-platform-tests** (`dom/nodes`, `domparsing`, `encoding`, `css-flexbox`, `css-grid`) | **10135 / 10390<!--metrics:wpt.pass/frac--> subtests** across 208 files; the 255 others listed with a reason (0 `frames` failures since Phase 42). 1,127 before Phase 28, 5421 before Phase 47, 7998 before CSS Grid/Flexbox parsing, 9550 before the CSS Object Model of Phase 72, 9570 before the encoding suite's script tests of Phase 1328, 10123 before the four decoder fixes of Phase 1337, 10128 before the re-vendored encoding tests of Phase 1357 | `tests/wpt`, the tests browsers share, with their own harness, run by `make wpt` |
 | **XML parser** | **1718 / 1718** of the W3C suite's documents that apply; 2,585 run (1702 until Phase 47 read the last 16 encodings) | downloaded by `make xml-conformance` |
@@ -185,7 +185,7 @@ Read the number for what it is:
   strings, arrays, regular expressions, dates, JSON), not every clause of the
   specification. The official suite scores lower: of the 47,967<!--metrics:t262.full.total/num--> tests in
   its `built-ins`, `language` and `annexB` directories that are not modules,
-  39,848<!--metrics:t262.full.pass/num--> pass (83.1%<!--metrics:t262.full/pct-->; 29,450 / 61.4% last recorded before Phase 88, 27,872 /
+  41,416<!--metrics:t262.full.pass/num--> pass (86.3%<!--metrics:t262.full/pct-->; 29,450 / 61.4% last recorded before Phase 88, 27,872 /
   58.1% before Phase 55, 26,012 / 54.2% before Phase 44); of the 15,686
   on functions, classes and objects, 15,448<!--metrics:t262.default.now/num--> pass (98.5%<!--metrics:t262.default/pct-->; 14,993<!--metrics:t262.default.before/num--> / 95.6%<!--metrics:t262.default.before_pct/pct-->
   before Phase 88, 12,359 / 78.8% before Phase 59, 10,835 / 69.1% before

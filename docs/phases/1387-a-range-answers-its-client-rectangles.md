@@ -1,61 +1,64 @@
-# A `Range` answers its client rectangles and its bounding box
+# The range's rectangles answer the browser at the hundredth, and the fold mends four
 
-**Phase 1387, [finding 1387](../findings/1387-the-rectangles-the-browser-hands-out-and-what-joins-them.md).**
+**Phase 1387, [finding 1387](../findings/1387-four-rect-semantics-the-fold-found-and-mended.md).**
 The row "A non-empty `Range` has no client rectangles or bounding box"
-([task](../tasks/1346-range-rectangles-return-empty-geometry.md)): both
-stubs answered an empty list and a zero box for every range. Phase 1346's
-inspection filed the row and fixed the `Selection.modify` caret columns
-beside it; this phase implements the rectangles the row asks for, measured
-first against Chromium 158.0.8127.0 on the task's whole list — single and
-mixed inline fragments, line wrapping, whitespace, and collapsed and empty
-ranges.
+([task](../tasks/1346-range-rectangles-return-empty-geometry.md)): both stubs
+answered an empty list and a zero box for every range. This claim measured the
+task's whole list first and wrote its own implementation; Phase
+[1372](1372-a-range-rect-is-measured-in-the-face-the-page-asked-for.md) —
+racing the same task — landed its own first, struck the row, and carried the
+feature. The fold kept `main`'s implementation, and what the claim had that
+the landing did not stayed: the wider probe page, and four mends the wider
+page found in the landed answer.
 
 ## What happened
 
-The task's note says measure first, so every shape was probed before any
-code was written ([probe-1387](../probe-1387/)): a single text node's
-partial and full ranges, a range through a `<b>` and the text after it, a
-wrapped line, a line break, collapsed double spaces, a centered line, a
-collapsed caret, a range whose only content is a br, fixed-width wrapping
-with the spaces kept, an inline-block, an empty span, sub-word range
-bounds, nested styled inlines, and a styled inline with padding of its own.
-The probes decided the semantics the code then followed — the finding
-records them, including the three places the two answers still part ways
-and why the suite pins none of those.
+The claim's probes (single and mixed inline fragments, a wrapped line, a line
+break, collapsed double spaces, a centered line, a collapsed caret, a range
+whose only content is a br, fixed-width wrapping, an inline-block, an empty
+span, sub-word bounds, nested styled inlines, a padded inline) decided
+semantics the code then followed. Phase 1372's thirteen-case page and this
+claim's twenty-one-answer page agree with the browser on their common ground;
+on four behaviors the wider page covered, the landed implementation answered
+something Chromium 158.0.8127.0 does not, and this phase mends the
+implementation to the browser:
+
+- **Rect edges are LayoutUnits.** A rect's left edge floors to 1/64 px and its
+  right edge ceils, a zero-width one keeping its x on the nearest unit (the
+  `cd` of `abcd`, a range from offset 1, is 19.28 wide — 28.91 − 9.63 — where
+  the whole node's rect of the same two letters is 19.27).
+- **A `br` the range holds whole answers the caret just before it** — the end
+  of the line it ends — including a range whose boundaries sit on the br's own
+  edges (`ab<br>cd` from after `ab` to before `cd`: `19.27,95 0x19`), which
+  the landed code answered with nothing at all.
+- **A gap the line collapses away joins one node's slices on one line**: the
+  second space of `ab  cd` belongs to no fragment, and the browser answers one
+  48.17-wide rect where splitting at the gap answers 28.9 and 19.27.
+  Phase 1372's own seam deviation — Chromium splits where two rendered
+  fragments of one node meet — is untouched; the two rules compose.
+- **Only the outermost covered inline of a chain shows its box**: in
+  `<b><i>xy</i></b>` wholly covered the browser answers the b's box and the
+  text's, no i's box of its own, where the landed code emitted both boxes.
 
 ## What changed
 
-- **`src/js/DomTraversalBindings.cpp`**: the two stubs now build their
-  answer from a shared walk over the `sel_modify::Ctx` layout the
-  caret work already builds. The collapsed range is one zero-width rect at
-  the caret, as tall as its line. A non-empty range's text rects come from
-  the line fragments: one rect per line for each node's covered slice,
-  slices of one node on one line merged into one rect even across a gap in
-  the fragments the selection still covers, an RTL-rewritten line's pieces
-  matched by their carried offsets, and the window over a boundary text
-  node taken from the range's own offsets. The box of the outermost styled
-  inline the range wholly covers synthesizes from the fragments it shows on
-  a line and hands over before its first fragment's rect (the engine gives
-  a styled inline's box no fragment of its own; a decorated inline's
-  decoration fragment joins the union instead of standing alone). The
-  border box of an image or inline-block is its own rect; a `br` wholly
-  inside answers a zero-width rect at the end of the line it ends, after
-  its line's text. Every rect's edges snap to LayoutUnits — left floors to
-  1/64 px, right ceils, a zero-width one keeps its x on the nearest unit —
-  and the painted coordinates lose the document's scroll, as the browser's
-  are viewport coordinates.
-- **`tests/suites/1387-range-client-rectangles.cpp`**: the row's page,
-  twenty-one answers pinned — the seventeen rect tables and four bounding
-  unions of [probe-1387/suite.html](../probe-1387/suite.html), every one
-  Chromium 158.0.8127.0's own, measured beside the file
-  (`tools/watch/chrome.sh`) and answered by the engine to the hundredth of
-  a pixel: the partial and full single node, the mixed `<b>` and tail (the
-  range around the `b`, the range inside it, and the one whose boundaries
-  sit on the b's edges), the wrapped line's two rects and its full three,
-  the br's three and the br-only caret, the merged collapsed-space line,
-  the inline-block and its union, the collapsed caret, the range across two
-  blocks, the centered line, the nested `<b><i>` pair, the padded `b`,
-  and the unions of the mixed, wrapped, cross-block and padded ranges.
+- **`src/js/DomTraversalBindings.cpp`**, inside Phase 1372's machinery: the
+  snap in `range_viewport_rects` (both methods and the union read snapped
+  rects); the br's caret and the outermost-covered-inline rule in the
+  element walk of `Ctx::range_rects`; the collapsed-gap join in the run
+  merge. `Ctx` records which elements hold inline boxes (`inline_nodes`, one
+  walk over the layout root) so the walk can tell a styled inline from a
+  block without re-resolving styles.
+- **`tests/suites/1387-range-client-rectangles.cpp`**: the row's wider page,
+  twenty-one answers pinned — every one Chromium 158.0.8127.0's own, measured
+  beside the file (`tools/watch/chrome.sh`) and answered by the engine to the
+  hundredth of a pixel: the partial and full single node, the mixed `<b>` and
+  tail (the range around the `b`, inside it, and on its edges), the wrapped
+  line's two rects and its full three, the br's three and the br-edges caret,
+  the merged collapsed-space line, the inline-block and its union, the
+  collapsed caret, the range across two blocks, the centered line, the nested
+  `<b><i>` pair, the padded `b`, and the unions of the mixed, wrapped,
+  cross-block and padded ranges.
 - The probes, kept beside this phase ([probe-1387](../probe-1387/)): the
   single and mixed fragment pages, the wrap, atomic and empty page, the
   element-box pages that pinned the outermost-covered-inline rule, and the
@@ -63,22 +66,20 @@ and why the suite pins none of those.
 
 ## The measurements
 
-- **The suite's page** (twenty-one answers): the browser's and the
-  engine's, identical to the hundredth.
-- **rr1/rr2 and the element-box pages**: the browser's, and the engine's
-  identical on every case but the three the finding records.
-- **The battery**, on this head: the whole suite list, all 1,213 pass,
-  including this phase's own.
-- **Time**: the text slices measure through the fonts the fragments already
-  name, and the probes' pages stay linear — nothing to measure beyond what
-  the caret work's context already pays for.
+- **The suite's page** (twenty-one answers): the browser's, the mended
+  engine's — identical to the hundredth, live-measured on this head.
+- **Phase 1372's oracle** (`tests/computed/1372-range-rects`): byte-identical
+  to the browser still, all thirteen cases — the mends change none of the
+  answers the landing measured.
+- **The battery**, on this head: the whole suite list, all 1,238 pass (both
+  range-rect suites in it); the cross-origin suite, 114 checks, 0 failures.
+- **Time**: the snap is four float ops a rect; the br and the outermost rule
+  are boundary compares on the walk the landing already does; nothing to
+  measure beyond what the fold already pays for.
 
 ## What is still open
 
-- The three measured disagreements the finding records stand where they
-  are: an empty undecorated span's zero-width rect, the width of a
-  centered line's rect when the centering offset is not LayoutUnit-exact,
-  and an inline picture's baseline-aligned y. None is the rectangles' —
-  the first has no fragment to synthesize from, the second and third are
-  the layout's own answers, visible the same way through
-  `getBoundingClientRect` on an element.
+- Phase 1372's seam deviation stands where its task file records it: Chromium
+  emits a separate rect where two rendered fragments of one text node meet on
+  one line and this engine merges them — the merge this phase adds covers the
+  collapsed-gap direction only.

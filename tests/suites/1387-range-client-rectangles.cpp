@@ -1,38 +1,30 @@
-// Phase 1387: the row's verification. The row "A non-empty `Range` has no
-// client rectangles or bounding box" (task 1346's note) was true literally:
-// both stubs answered an empty list and a zero box for every range. This
-// phase implements CSSOM View §11's `getClientRects`/`getBoundingClientRect`
-// on `Range` and this suite pins the row's page on the tree as it stands,
-// which is Chromium 158.0.8127.0's own answers, measured on this suite's
-// exact page beside this file (tools/watch/chrome.sh) and answered by the
-// engine to the hundredth of a pixel: one rect per line for the text a range
-// covers (the slices of one node on one line merge into one rect, across a
-// gap in the fragments the selection still covers — the second space of
-// `ab  cd` is collapsed away and no fragment carries it), the box of the
-// outermost styled inline the range wholly covers before the rects of what
-// it contains (`<b>ab</b> cd ef` from before the `b` is three rects, the
-// range `[b,0,b,1]` whose boundaries sit on the b's edges is the text's
-// alone, and of `<b><i>xy</i></b>` only the outer b's box shows), an
-// inline-block's border box beside the text after it, a zero-width rect for
-// a `br` (a range from the start of `ab` to the end of the text `ab` in
-// `ab<br>cd` is the one text rect — the br and the second line join only
-// once the range reaches past the node — and a range whose only content is
-// the br answers the br's caret), a collapsed range's one zero-width
-// line-tall caret rect, one rect per line box a wrapped line spreads the
-// covered text over, and the bounding box as the union of the rects. Rect
-// edges are LayoutUnits: a rect's left edge floors to 1/64 px and its right
-// edge ceils, so the `cd` of `abcd` from offset 1 is 19.28 wide where the
-// whole node's rect of the same letters is 19.27. Not pinned here, measured
-// where the engines disagree: an empty undecorated span's zero-width rect
-// (the engine gives the span no fragment and no box to synthesize from,
-// where the browser answers `0,w 0x19` beside the text), the width of a
-// centered line's rect when the centering offset is not LayoutUnit-exact
-// (the browser floors the line's origin to 1/64 first; the engine centers
-// exactly, so `centered text here`'s `text` is 38.55 wide there and 38.53
-// here, its x the same to the tenth), and an inline picture's y (the engine
-// lays an inline replaced fragment out at the line top where the browser
-// baseline-aligns it — the picture's own `getBoundingClientRect` disagrees
-// the same way, so that is the layout's and not the rectangles').
+// Phase 1387: the row's verification, and the fold's four mends. The row "A
+// non-empty `Range` has no client rectangles or bounding box" (task 1346's
+// row) was true literally: both stubs answered an empty list and a zero box
+// for every range. This claim measured the task's whole list against
+// Chromium 158.0.8127.0 before any code; Phase 1372, racing the same task,
+// landed its own implementation first and carried the feature, and the fold
+// kept `main`'s. This suite is what the claim had that the landing did not:
+// a wider page than the landing's thirteen cases, every one of whose
+// twenty-one answers — the seventeen rect tables and four bounding unions of
+// docs/probe-1387/suite.html — is Chromium's own, measured beside this file
+// (tools/watch/chrome.sh) and answered by the engine to the hundredth of a
+// pixel. Four of the page's behaviors disagreed with the landed answer and
+// are mended in this phase (finding 1387): rect edges snap to LayoutUnits
+// (left floors to 1/64 px, right ceils — the `cd` of `abcd` from offset 1 is
+// 19.28 wide where the whole node's rect of the same letters is 19.27), a br
+// the range holds whole answers the caret just before it even with both
+// boundaries on the br's edges, a gap the line collapses away joins one
+// node's slices on one line (the second space of `ab  cd` belongs to no
+// fragment and the browser answers one 48.17-wide rect), and only the
+// outermost covered inline of a chain shows its box (`<b><i>xy</i></b>`
+// wholly covered is the b's box and the text's, no i's box of its own). One
+// rect per line for each node's covered slice, the box of the outermost
+// styled inline the range wholly covers before the rects of what it
+// contains, an inline-block's border box beside the text after it, a
+// collapsed range's one zero-width line-tall caret rect, and the bounding
+// box as the union of the rects: the page holds them all, on the tree as it
+// stands.
 TEST(a_non_empty_range_answers_its_client_rectangles_and_bounding_box) {
     using namespace litebird;
     TestPage page(TestPage::Built([](litebird::Document& d) {

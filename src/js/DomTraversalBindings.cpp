@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace litebird {
 namespace dom {
@@ -1213,6 +1214,9 @@ struct Ctx {
     std::shared_ptr<Document> doc;
     std::shared_ptr<LayoutBox> root;
     bool ok{false};
+    // The elements whose layout box is an inline box, so a rect walk can tell
+    // a styled inline from a block without re-resolving styles.
+    std::unordered_set<const Node*> inline_nodes;
 
     struct Piece {           // one text node's slice on one line
         std::size_t text_index{0};
@@ -1273,6 +1277,13 @@ struct Ctx {
             resolver.add_stylesheet(author_sets_white_space ? pre_where_sheet : pre_tag_sheet);
         }
         root = LayoutTree::build(doc, resolver, vw, vh);
+        std::function<void(const LayoutBox&)> note_inline = [&](const LayoutBox& b) {
+            if (b.box_type == BoxType::InlineNode && b.node) inline_nodes.insert(b.node.get());
+            for (const auto& child : b.children) {
+                if (child) note_inline(*child);
+            }
+        };
+        if (root) note_inline(*root);
         if (!root) return;
         build_lines(*root);
         if (lines.empty()) return;
@@ -2482,9 +2493,28 @@ struct Ctx {
                     const float right = std::max(xa, xb);
                     // One rect a run, as Chromium answers it: two fragments of
                     // one text node that meet on the line are one piece of the
-                    // same text however the line was broken into them.
+                    // same text however the line was broken into them — and a
+                    // gap the line collapses away joins them just the same,
+                    // because no rendered glyph separates the two sides (the
+                    // second space of `ab  cd` belongs to no piece, and the
+                    // browser answers one 48.17-wide rect where splitting at
+                    // the gap answers 28.9 and 19.27). Whitespace the style
+                    // preserves is rendered and does not join.
+                    const bool collapsed_gap = so > last_end && [&] {
+                        if (!(frag.style && !frag.style->preserves_spaces())) return false;
+                        const auto ti_it = info.find(node.get());
+                        if (ti_it == info.end()) return false;
+                        for (std::size_t k = last_end; k < so && k < ti_it->second.units.size(); ++k) {
+                            const char16_t c = ti_it->second.units[k];
+                            if (c != u' ' && c != u'\t' && c != u'\n' && c != u'\r' && c != u'\f') {
+                                return false;
+                            }
+                        }
+                        return true;
+                    }();
                     if (!out.empty() && last_node && last_node.get() == node.get() &&
-                        last_end == so && std::fabs(last_right - left) <= 0.01f) {
+                        (last_end == so || collapsed_gap) &&
+                        std::fabs(last_right - left) <= 0.01f) {
                         out.back().width += right - left;
                         last_end = eo;
                         last_right = right;
@@ -2512,12 +2542,54 @@ struct Ctx {
                 }
                 if (!node->is_element()) return;
                 const auto& el = static_cast<const Element&>(*node);
-                // An element the range holds whole contributes its box; its
-                // children still contribute theirs in turn.
                 const Boundary first(node, 0);
                 const Boundary last(node, node->children().size());
-                if (compare_points(first, a) > 0 && compare_points(last, b) < 0 && el.has_layout_box() &&
-                    root_of(node) == root_of(a.node)) {
+                const bool holds_whole = compare_points(first, a) > 0 && compare_points(last, b) < 0 &&
+                                         root_of(node) == root_of(a.node);
+                // A `br` the range holds whole answers the zero-width rect a
+                // caret just before it stands in — the end of the line it
+                // ends, as tall as the line (Chromium 158 on `ab<br>cd`, a
+                // range from after `ab` to before `cd`: `19.27,95 0x19`, the
+                // first line's end, with both boundaries sitting on the br's
+                // own edges). A br with no rendered text behind it on the line
+                // has no caret column to ask and adds none here.
+                if (holds_whole && !el.is_foreign() && el.tag_name() == "br") {
+                    for (std::shared_ptr<Node> sib = node->previous_sibling(); sib;
+                         sib = sib->previous_sibling()) {
+                        if (!sib->is_text()) continue;
+                        const auto ti_it = info.find(sib.get());
+                        if (ti_it == info.end() || ti_it->second.vis1 == 0) continue;
+                        RangeRect caret;
+                        if (caret_rect_at(Boundary(sib, ti_it->second.vis1), caret)) {
+                            out.push_back(caret);
+                        }
+                        break;
+                    }
+                    last_node = nullptr;
+                    return;
+                }
+                // An element the range holds whole contributes its box; its
+                // children still contribute theirs in turn — except that only
+                // the outermost covered inline of a chain shows its box: an
+                // inline the browser reaches through a covered inline of its
+                // own adds none (Chromium 158 on `<b><i>xy</i></b>` wholly
+                // covered: the b's box and the text's, no i's box of its own;
+                // a block the range holds whole keeps its box beside its
+                // text's, which is why a whole-paragraph range answers the
+                // paragraph's box as well).
+                bool covered_inline_above = false;
+                for (std::shared_ptr<Node> anc = node->parent();
+                     anc && anc->is_element(); anc = anc->parent()) {
+                    const auto& ae = static_cast<const Element&>(*anc);
+                    const Boundary af(anc, 0);
+                    const Boundary al(anc, anc->children().size());
+                    if (compare_points(af, a) > 0 && compare_points(al, b) < 0 && ae.has_layout_box() &&
+                        inline_nodes.count(anc.get())) {
+                        covered_inline_above = true;
+                        break;
+                    }
+                }
+                if (holds_whole && el.has_layout_box() && !covered_inline_above) {
                     const Rect box = el.bounding_box();
                     float ax = 0.0f, ay = 0.0f;
                     scroll_offsets_of(*node, ax, ay);
@@ -3004,7 +3076,27 @@ std::vector<Ctx::RangeRect> range_viewport_rects(Realm& realm, const RangeState&
     if (!same_boundary_root(state.start, state.end)) return {};
     Ctx ctx(realm, state.start.node);
     if (!ctx.ok) return {};
-    return ctx.range_rects(state.start, state.end, trailing_caret);
+    std::vector<Ctx::RangeRect> rects = ctx.range_rects(state.start, state.end, trailing_caret);
+    // The browser's rect edges are LayoutUnits: a rect's left edge floors to
+    // 1/64 px and its right edge ceils, and a zero-width one keeps its x on
+    // the nearest unit rather than spreading across two (measured against
+    // Chromium 158: the `cd` of `abcd`, a range from offset 1, is 19.28 wide —
+    // 28.91 − 9.63 — where the whole node's rect of the same two letters is
+    // 19.27, its edges already landing on units; the same two letters from
+    // offset 0 answer 19.28 on both sides only through this snap).
+    for (Ctx::RangeRect& rect : rects) {
+        if (rect.width == 0.0f) {
+            rect.x = std::round(rect.x * 64.0f) / 64.0f;
+        } else {
+            const float right = std::ceil((rect.x + rect.width) * 64.0f) / 64.0f;
+            rect.x = std::floor(rect.x * 64.0f) / 64.0f;
+            rect.width = right - rect.x;
+        }
+        const float bottom = std::ceil((rect.y + rect.height) * 64.0f) / 64.0f;
+        rect.y = std::floor(rect.y * 64.0f) / 64.0f;
+        rect.height = bottom - rect.y;
+    }
+    return rects;
 }
 
 JsValue rect_object(Realm& realm, const Ctx::RangeRect& rect) {

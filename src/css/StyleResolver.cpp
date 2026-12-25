@@ -5351,15 +5351,16 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             {"block list-item", "list-item"},
         };
         if (const auto pair = s_pair.find(val_lower); pair != s_pair.end()) val_lower = pair->second;
-        // The forms this engine has no enum for. `flow-root` is a block-level
-        // box that establishes a block formatting context: the box is what
-        // layout needs and the context is not modelled here, so it is a block.
-        // Ruby and an inline `list-item` keep their outside keyword, which is
-        // the half the layout acts on.
+        // `flow-root` keeps its own display value: layout uses it as a block,
+        // while the formatting-context predicate can tell it from a plain
+        // block. Ruby and an inline `list-item` keep their outside keyword,
+        // which is the half the layout acts on.
         if (val_lower == "initial" || val_lower == "unset" || val_lower == "revert" || val_lower == "revert-layer" ||
             val_lower == "inherit") {
             // answered above
-        } else if (val_lower == "flow-root" || val_lower == "block ruby" || val_lower == "block list-item") {
+        } else if (val_lower == "flow-root") {
+            style.display = Display::FlowRoot;
+        } else if (val_lower == "block ruby" || val_lower == "block list-item") {
             style.display = Display::Block;
         } else if (val_lower == "inline ruby" || val_lower == "inline list-item" || val_lower == "ruby") {
             style.display = Display::Inline;

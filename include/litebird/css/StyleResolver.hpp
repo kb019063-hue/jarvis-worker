@@ -82,7 +82,11 @@ enum class Display : uint8_t {
     /// generates a marker box outside it (CSS Lists 3). Layout keeps the value
     /// distinct from `Block` so the marker is made where layout builds the box,
     /// and the principal box itself lays out as a block.
-    ListItem
+    ListItem,
+    /// CSS Display 3 §2.2: `flow-root` is a block-level box whose contents
+    /// form an independent block formatting context. It lays out as a block,
+    /// but keeps its identity so float containment can be answered.
+    FlowRoot
 };
 
 /// CSS `overflow` values (only "does this establish a BFC" matters to layout).
@@ -1289,7 +1293,7 @@ struct ComputedStyle {
     bool contains_paint() const { return (containment & static_cast<uint8_t>(Containment::Paint)) != 0; }
     bool contains_size() const { return (containment & static_cast<uint8_t>(Containment::Size)) != 0; }
 
-    bool is_block() const { return display == Display::Block; }
+    bool is_block() const { return display == Display::Block || display == Display::FlowRoot; }
     bool is_inline_block() const {
         return display == Display::InlineBlock ||
                (inline_outside && (display == Display::Flex || display == Display::Grid ||
@@ -1313,8 +1317,8 @@ struct ComputedStyle {
         if (inline_outside && (display == Display::Flex || display == Display::Grid ||
                                display == Display::InlineFlex || display == Display::InlineGrid ||
                                display == Display::Table || display == Display::InlineTable)) return false;
-        return display == Display::Block || display == Display::ListItem ||
-               display == Display::Flex ||
+        return display == Display::Block || display == Display::FlowRoot ||
+               display == Display::ListItem || display == Display::Flex ||
                display == Display::Grid || display == Display::Table ||
                display == Display::TableRow || display == Display::TableCell ||
                display == Display::TableRowGroup;

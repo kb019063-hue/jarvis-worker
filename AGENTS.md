@@ -894,7 +894,7 @@ was when the last watch ended.
 | | | | |
 | **An image takes no margin, and a percentage in its width is dropped** — a percentage height on an inline-level box is the containing block's share even where a block sibling split the line since Phase 1375 ([phase](docs/phases/1375-a-percentage-height-survives-the-block-in-inline-split.md), [finding](docs/findings/1375-the-split-box-swallowed-the-share.md)); `object-fit` and `object-position` paint nothing differently yet ([task](docs/tasks/898-an-image-takes-no-margin-and-no-percentage-width.md)) | | | |
 | | | | |
-| **A picture on `middle` or `text-bottom`, and a text baseline in a 20px/24px line, differ from Chromium** ([task](docs/tasks/1386-an-image-on-its-baseline-takes-no-strut-descent.md)) | | | |
+| **A picture on `middle` or `text-bottom` differs from Chromium** (the text baseline of a 20px/24px line is done in Phase 1426) ([task](docs/tasks/1386-an-image-on-its-baseline-takes-no-strut-descent.md)) | | | |
 | | | | |
 | **`matchMedia` and a sheet's `media` attribute honour `not` and `only` since Phase 949, an unknown media type matches nothing (`not bogus` matches) and an unknown or malformed feature cannot match — the landing session's keep-true tables kept, a query that ends inside a parenthesis closed where the text ends, and the window the evaluator asks is the page's own viewport.** ([task](docs/tasks/868-matchmedia-and-a-sheets-media-drop-not.md)) | | | |
 | | | | |

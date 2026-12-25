@@ -7541,18 +7541,22 @@ float FontRenderer::css_baseline_offset(float font_size, int font_weight,
                                         int width_class, float line_height) const {
     const auto [ascent, descent] =
         em_ascent_descent(font_size, font_weight, css_family, italic, width_class);
+    // Chromium rounds the face's ascent and its descent to whole pixels
+    // (SkScalarRoundToScalar) before it takes the leading from them, so the
+    // content area is the sum of two whole numbers. Measured on a 20px face
+    // (ascent 18.56, descent 4.72) in a 24px line, Chromium 158 puts the
+    // baseline at 19 where the unrounded sum put it at 18; over the grid of
+    // 142 font sizes and line heights of Phase 1426, the rounded content area
+    // agrees with Chromium on every one, and the unrounded one on 100.
+    const float rounded_ascent = std::floor(ascent + 0.5f);
+    const float rounded_descent = std::floor(descent + 0.5f);
     // CSS 2.1 section 10.8.1: the leading is the line box's height less the
     // content area's, half above and half below -- negative when the content
     // area is the taller, which is how a face with a high ascent still fits
-    // the line-height its span asked for.
-    //
-    // The baseline is a whole pixel below the top: Chromium's face metrics are
-    // whole pixels (its 16px monospace strut is 15px above the baseline and 5px
-    // below it), where this face's are 15.54 and 4.46, so a line holding a
-    // 20px inline-block was 24.46px here and 25px there, and 12.54 against
-    // 13px at 10px/12px (task 990, measured). Layout and the painter both read
-    // this, so the two still agree about where the baseline is.
-    return std::floor(ascent + (line_height - (ascent + descent)) * 0.5f);
+    // the line-height its span asked for. The baseline is a whole pixel below
+    // the top, as the browser's is.
+    return std::floor(rounded_ascent +
+                      (line_height - (rounded_ascent + rounded_descent)) * 0.5f);
 }
 
 std::pair<float, float> FontRenderer::decoration_lines(float font_size, int font_weight,

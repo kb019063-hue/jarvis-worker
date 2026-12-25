@@ -706,9 +706,18 @@ JsIntrinsics* JsValue::function_realm() const {
             return m_extra->bound_target->function_realm();
         // GetFunctionRealm's proxy rule (§7.3.36 step 4): a callable proxy's
         // realm is its target's, however deep the wrapping goes — the proxy
-        // is interposition, not a realm of its own.
+        // is interposition, not a realm of its own. Step 4.a reads the
+        // handler slot first: a revoked one is the `null` the standard reads,
+        // and that is a TypeError (the `new f()` of a proxy revoked in its
+        // own get trap throws before the target is asked for anything — Node
+        // v22.22.3 words it with the nameless slot of this path, 'undefined').
         const std::shared_ptr<ProxyData>& proxy_state = js_proxy_data_of(*this);
-        if (proxy_state) return proxy_state->target.function_realm();
+        if (proxy_state) {
+            if (proxy_state->revoked) {
+                js_throw_type_error("Cannot perform 'undefined' on a proxy that has been revoked");
+            }
+            return proxy_state->target.function_realm();
+        }
         return m_extra->realm;
     }
     return nullptr;

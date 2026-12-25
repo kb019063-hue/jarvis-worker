@@ -350,8 +350,10 @@ JsValue internalize(JsValue holder, const std::string& key, const JsValue& reviv
         // InternalizeJSONProperty captures an array's length once, then Gets
         // every index, including holes and non-enumerable places. Extra named
         // properties do not participate. Arguments use array backing storage
-        // here but are not arrays for the standard's IsArray test.
-        if (value.is_array() && value.object_val->klass != ObjectClass::Arguments) {
+        // here but are not arrays for the standard's IsArray test — and the
+        // test is `? IsArray` (§7.2.2): a proxy of an array walks as one,
+        // its length and every place through the traps, a revoked one throws.
+        if (js_is_array_argument(value)) {
             // A genuine array's length is already an integral uint32, so its
             // LengthOfArrayLike needs no further clamping. Stream the keys:
             // materializing them all would allocate for even unvisited indices.
@@ -513,10 +515,18 @@ public:
     JsonWriter(const JsValue& replacer, const JsValue& space) {
         if (replacer.is_function()) {
             m_replacer = replacer;
-        } else if (replacer.is_array() &&
-                   (!replacer.object_val || replacer.object_val->klass != ObjectClass::Arguments)) {
+        } else if (js_is_array_argument(replacer)) {
+            // §25.5.2's PropertyList: `? IsArray(replacer)` opens the walk and
+            // LengthOfArrayLike + Get read it — a proxy of an array names the
+            // properties its get trap answers for (Node v22.22.3 reads a
+            // length of 2 from the trap and nothing else), and a revoked one
+            // throws from the IsArray.
             m_has_allow_list = true;
-            for (const auto& item : replacer.object_val->array_elements) {
+            const double declared_length = js_to_number(replacer.get_property("length"));
+            const size_t length = declared_length > 0
+                ? static_cast<size_t>(std::min(declared_length, 9007199254740991.0)) : 0;
+            for (size_t index = 0; index < length; ++index) {
+                const JsValue item = replacer.get_property(std::to_string(index));
                 // Step 4: a String item names itself, a Number item is
                 // ToString'd, a String or Number *object* is ToString'd too —
                 // with the hint the call gives, so a toString override
@@ -633,8 +643,10 @@ public:
 
         const std::string outer_indent = m_indent;
         m_indent += m_gap;
-        if (value.is_array() &&
-            (!value.object_val || value.object_val->klass != ObjectClass::Arguments)) {
+        // SerializeJSONArray asks `? IsArray(value)` (§7.2.2) — a proxy of an
+        // array serializes as one, its length and every place through the
+        // traps; a revoked one throws from the question.
+        if (js_is_array_argument(value)) {
             // The array's length, not its storage: a length that names places
             // nothing was written to holds no elements (Phase 288), and JSON
             // writes those places as `null` exactly as it writes a hole.
@@ -652,7 +664,9 @@ public:
                     // index has an accessor of its own or the prototype has
                     // the index, and `undefined` has nothing to write and
                     // becomes null.
-                    JsValue element = js_array_get(value, i);
+                    JsValue element = js_value_is_proxy(value)
+                        ? value.get_property(std::to_string(i))
+                        : js_array_get(value, i);
                     if (!write_value(value, std::to_string(i), element, out)) out += "null";
                 }
                 newline(out, outer_indent);
@@ -669,6 +683,11 @@ public:
             out += '{';
             for (const auto& child : keys) {
                 if (m_has_allow_list && !value.has_own_property(child)) continue;
+                // SerializeJSONObject's K is the *enumerable* own keys
+                // (EnumerableOwnPropertyNames): `own_keys` is already the
+                // enumerable list, and for a proxy it answers the descriptor
+                // ask per key through the traps, so a key that is there but
+                // not enumerable writes nothing.
                 std::string member;
                 if (!write_property(value, child, member)) continue;
                 if (any) out += ',';

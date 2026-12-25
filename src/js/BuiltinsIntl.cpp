@@ -45,6 +45,7 @@
 #include "litebird/js/JsBuiltins.hpp"
 #include "litebird/js/JsInterpreter.hpp"
 #include "litebird/js/JsString.hpp"
+#include "litebird/js/StringUnicodeTables.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -2037,6 +2038,209 @@ JsValue construct_plural_rules(Args args, JsObject* fallback) {
     return JsValue::make_object(cell);
 }
 
+// ---------------------------------------------------------------------------
+// Collator
+// ---------------------------------------------------------------------------
+//
+// ECMA-402 §10 over the UCA 17.0 root collation Phase 60 gave
+// `String.prototype.localeCompare`: `usage`, `sensitivity`, `caseFirst`,
+// `numeric` and `ignorePunctuation`, with a requested tag's `-u-kf-`, `-u-kn-`
+// and `-u-ks-` keywords read into the same five, `compare` as the getter that
+// answers a function, `resolvedOptions` and `supportedLocalesOf`. The
+// fourteen locales' answers below were read out of Node v22.22.3; a `-u-co-`
+// keyword that is not `default` is refused by name, because the engine carries
+// the root collation and no tailoring, and Node would answer a `collation` it
+// never applies.
+
+struct CollatorState : JsExotic {
+    std::string locale{"en-US"};
+    bool search{false};
+    unicode::CollationSensitivity sensitivity{unicode::CollationSensitivity::Variant};
+    bool ignore_punctuation{false};
+    bool numeric{false};
+    uint8_t case_first{0};  // 0 = false, 1 = upper, 2 = lower
+};
+
+/// The `-u-` keywords this engine reads, as `key`/`value` pairs in written order.
+std::vector<std::pair<std::string, std::string>> collator_keywords(const std::string& tag) {
+    std::vector<std::pair<std::string, std::string>> out;
+    const std::size_t ext = tag.find("-u-");
+    if (ext == std::string::npos) return out;
+    const std::vector<std::string> parts = split_tag(tag.substr(ext + 3));
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        if (parts[i].size() != 2) continue;  // a key is exactly two subtags long
+        std::string value;
+        if (i + 1 < parts.size() && parts[i + 1].size() != 2) value = parts[++i];
+        out.emplace_back(parts[i - (value.empty() ? 0 : 1)], value);
+    }
+    return out;
+}
+
+/// What the resolved locale keeps of a requested tag's `-u-` extension: `kf`,
+/// `kn` and `co`, and not `ks`, which the options already answer (Node v22.22.3
+/// keeps `en-u-kf-upper` and `en-u-kn`, and drops `-u-ks-level1`).
+std::string collator_kept_extension(const std::string& tag) {
+    std::string out;
+    for (const auto& keyword : collator_keywords(tag)) {
+        if (keyword.first != "kf" && keyword.first != "kn" && keyword.first != "co") continue;
+        if (!out.empty()) out.push_back('-');
+        out += keyword.first;
+        if (!keyword.second.empty()) {
+            out.push_back('-');
+            out += keyword.second;
+        }
+    }
+    return out;
+}
+
+/// The keywords of the first tag the engine has a pattern for, read into the
+/// state; an option the caller writes afterwards wins, as the standard's
+/// `CoerceOptionsToObject` order says it does.
+void apply_collator_keywords(const std::vector<std::string>& requested, CollatorState& state) {
+    for (const std::string& tag : requested) {
+        const std::string language = strip_locale_extensions(tag).substr(0, tag.find('-'));
+        if (language != "en" && language != "fr" && language != "de") continue;
+        for (const auto& keyword : collator_keywords(tag)) {
+            if (keyword.first == "kf") {
+                if (keyword.second == "upper") state.case_first = 1;
+                else if (keyword.second == "lower") state.case_first = 2;
+                else if (keyword.second == "false") state.case_first = 0;
+            } else if (keyword.first == "kn") {
+                state.numeric = keyword.second != "false";
+            } else if (keyword.first == "co") {
+                if (keyword.second != "default") {
+                    js_throw_range_error("Unicode collation " + keyword.second +
+                                         " is not supported: this engine carries the root collation");
+                }
+            }
+        }
+        return;
+    }
+}
+
+std::string collator_locale_for(const std::vector<std::string>& requested) {
+    for (const std::string& tag : requested) {
+        const std::string base = strip_locale_extensions(tag);
+        const std::string language = base.substr(0, base.find('-'));
+        if (language != "en" && language != "fr" && language != "de") continue;
+        // Node v22.22.3 answers `en-US` for that tag and the bare language for
+        // the other three, and drops a region it does not carry.
+        std::string resolved = base == "en-US" ? "en-US" : language;
+        const std::string kept = collator_kept_extension(tag);
+        if (!kept.empty()) resolved += "-u-" + kept;
+        return resolved;
+    }
+    return "en-US";
+}
+
+void apply_collator_options(const JsValue& options_arg, CollatorState& state) {
+    if (options_arg.is_undefined()) return;
+    // `null` is the one argument Node v22.22.3 refuses outright; every other
+    // primitive is wrapped, and an object made of a number has no options on it.
+    if (options_arg.type == JsType::Null) js_throw_type_error("Intl.Collator called on null or undefined");
+    const JsValue options = options_arg.is_object_like() ? options_arg : js_to_object(options_arg);
+    read_list_matcher_option(options, "Intl.Collator", false);
+
+    const JsValue usage_val = options.get_property("usage");
+    if (!usage_val.is_undefined()) {
+        const std::string text = js_to_string(usage_val);
+        if (text == "sort") {
+            state.search = false;
+        } else if (text == "search") {
+            state.search = true;
+        } else {
+            js_throw_range_error("Value " + text + " out of range for Intl.Collator options property usage");
+        }
+    }
+
+    const JsValue collation_val = options.get_property("collation");
+    if (!collation_val.is_undefined()) {
+        const std::string text = js_to_string(collation_val);
+        if (text != "default") {
+            js_throw_range_error("Value " + text + " out of range for Intl.Collator options property collation");
+        }
+    }
+
+    const JsValue numeric_val = options.get_property("numeric");
+    if (!numeric_val.is_undefined()) state.numeric = numeric_val.is_truthy();
+
+    const JsValue case_first_val = options.get_property("caseFirst");
+    if (!case_first_val.is_undefined()) {
+        const std::string text = js_to_string(case_first_val);
+        if (text == "upper") state.case_first = 1;
+        else if (text == "lower") state.case_first = 2;
+        else if (text == "false") state.case_first = 0;
+        else js_throw_range_error("Value " + text + " out of range for Intl.Collator options property caseFirst");
+    }
+
+    const JsValue sensitivity_val = options.get_property("sensitivity");
+    if (!sensitivity_val.is_undefined()) {
+        const std::string text = js_to_string(sensitivity_val);
+        if (text == "base") state.sensitivity = unicode::CollationSensitivity::Base;
+        else if (text == "accent") state.sensitivity = unicode::CollationSensitivity::Accent;
+        else if (text == "case") state.sensitivity = unicode::CollationSensitivity::Case;
+        else if (text == "variant") state.sensitivity = unicode::CollationSensitivity::Variant;
+        else js_throw_range_error("Value " + text + " out of range for Intl.Collator options property sensitivity");
+    }
+
+    const JsValue ignore_val = options.get_property("ignorePunctuation");
+    if (!ignore_val.is_undefined()) state.ignore_punctuation = ignore_val.is_truthy();
+}
+
+/// `Intl.Collator` may be called without `new`, and answers a collator then.
+JsValue construct_collator(Args args, JsObject* fallback) {
+    JsObject* prototype = fallback;
+    if (const JsValue* derived = JsValue::current_derived_this()) {
+        if (derived->is_object_like() && derived->object_val->prototype) {
+            prototype = derived->object_val->prototype;
+        }
+    } else if (const JsValue* target = JsValue::current_new_target()) {
+        if (JsIntrinsics* realm = target->function_realm()) {
+            if (realm->intl_collator_proto) prototype = realm->intl_collator_proto;
+        }
+    }
+
+    const JsValue locales_arg = args.empty() ? JsValue::make_undefined() : args[0];
+    const JsValue options_arg = args.size() > 1 ? args[1] : JsValue::make_undefined();
+    const std::vector<std::string> requested = canonical_locales(locales_arg);
+
+    CollatorState state;
+    apply_collator_keywords(requested, state);
+    apply_collator_options(options_arg, state);
+    state.locale = collator_locale_for(requested);
+
+    JsObject* cell = Heap::default_heap().allocate_object();
+    cell->prototype = prototype ? prototype : JsIntrinsics::get().object_proto;
+    cell->exotic = std::make_shared<CollatorState>(state);
+    return JsValue::make_object(cell);
+}
+
+CollatorState* collator_of(const char* what) {
+    CollatorState* state = exotic_of<CollatorState>(JsValue::current_this());
+    if (!state) {
+        js_throw_type_error(std::string("Method Intl.Collator.prototype.") + what +
+                            " called on incompatible receiver");
+    }
+    return state;
+}
+
+int compare_or_throw(const CollatorState& state, const JsValue& left, const JsValue& right) {
+    // Both ends are read before either is compared: a `Symbol` at the second
+    // argument is a `TypeError` even where the first already decides.
+    const JsString a = js_to_js_string(left);
+    const JsString b = js_to_js_string(right);
+    if (a == b) return 0;
+    unicode::CollationOptions opts;
+    opts.sensitivity = state.sensitivity;
+    opts.numeric = state.numeric;
+    opts.case_first = state.case_first;
+    opts.ignore_punctuation = state.ignore_punctuation;
+    std::u16string ua = Utf16View(a).copy();
+    std::u16string ub = Utf16View(b).copy();
+    return unicode::locale_compare_utf16(ua.data(), ua.size(), ub.data(), ub.size(), opts);
+}
+
+
 } // namespace
 
 void install_intl_builtins(JsEnvironment& global) {
@@ -2339,12 +2543,69 @@ void install_intl_builtins(JsEnvironment& global) {
         return string_array(supported);
     });
 
+    // ---- Intl.Collator ------------------------------------------------------
+    JsObject* collator_proto = Heap::default_heap().allocate_object();
+    collator_proto->prototype = intrinsics.object_proto;
+    intrinsics.intl_collator_proto = collator_proto;
+    JsValue collator_constructor = js_make_native("Collator", 0, [collator_proto](Args args) {
+        return construct_collator(args, collator_proto);
+    });
+
+    js_define_hidden(collator_proto, "constructor", collator_constructor);
+    collator_constructor.define_property("prototype", JsValue::make_object(collator_proto), 0);
+
+    js_define_method(collator_proto, "resolvedOptions", 0, [](Args) {
+        const CollatorState* state = collator_of("resolvedOptions");
+        static const char* sensitivities[] = {"base", "accent", "case", "variant"};
+        static const char* case_firsts[] = {"false", "upper", "lower"};
+        JsValue out = JsValue::make_object();
+        out.define_property("locale", JsValue::make_string(state->locale), PropertyMap::Default);
+        out.define_property("usage", JsValue::make_string(state->search ? "search" : "sort"),
+                            PropertyMap::Default);
+        out.define_property("sensitivity",
+                            JsValue::make_string(sensitivities[static_cast<int>(state->sensitivity)]),
+                            PropertyMap::Default);
+        out.define_property("ignorePunctuation", JsValue::make_boolean(state->ignore_punctuation),
+                            PropertyMap::Default);
+        out.define_property("collation", JsValue::make_string("default"), PropertyMap::Default);
+        out.define_property("numeric", JsValue::make_boolean(state->numeric), PropertyMap::Default);
+        out.define_property("caseFirst", JsValue::make_string(case_firsts[state->case_first]),
+                            PropertyMap::Default);
+        return out;
+    });
+
+    collator_proto->properties.entry("@@toStringTag").second = JsValue::make_string("Intl.Collator");
+    collator_proto->properties.entry("@@toStringTag").flags = PropertyMap::Configurable;
+    // `compare` is a getter, and answers a function of two arguments: Node
+    // v22.22.3 gives `length` 2, the empty `name`, and `compare` last among the
+    // prototype's own properties.
+    js_define_getter(collator_proto, "compare", [](Args) {
+        const CollatorState state = *collator_of("compare");
+        return js_make_native("", 2, [state](Args args) {
+            const JsValue left = args.empty() ? JsValue::make_undefined() : args[0];
+            const JsValue right = args.size() > 1 ? args[1] : JsValue::make_undefined();
+            return JsValue::make_number(compare_or_throw(state, left, right));
+        });
+    });
+
+
+    js_define_method(collator_constructor, "supportedLocalesOf", 1, [](Args args) {
+        read_list_matcher_option(args.size() > 1 ? args[1] : JsValue::make_undefined(),
+                                 "Intl.Collator.supportedLocalesOf", true);
+        std::vector<std::string> supported;
+        for (const std::string& tag : canonical_locales(args.empty() ? JsValue::make_undefined() : args[0])) {
+            if (list_locale_supported(tag)) supported.push_back(tag);
+        }
+        return string_array(supported);
+    });
+
     // ---- Intl --------------------------------------------------------------
     JsValue intl = JsValue::make_object(Heap::default_heap().allocate_object());
     intl.define_property("NumberFormat", constructor, PropertyMap::Default);
     intl.define_property("DateTimeFormat", date_constructor, PropertyMap::Default);
     intl.define_property("ListFormat", list_constructor, PropertyMap::Hidden);
     intl.define_property("PluralRules", plural_constructor, PropertyMap::Hidden);
+    intl.define_property("Collator", collator_constructor, PropertyMap::Hidden);
     js_define_method(intl, "getCanonicalLocales", 1, [](Args args) {
         return string_array(canonical_locales(args.empty() ? JsValue::make_undefined() : args[0]));
     });

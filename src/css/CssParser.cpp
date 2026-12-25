@@ -516,6 +516,11 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
         add("text-align", {"left", "right", "center", "justify", "start", "end", "match-parent", "-webkit-center"});
         add("font-style", {"normal", "italic", "oblique"});
         add("text-transform", {"none", "capitalize", "uppercase", "lowercase", "full-width"});
+        // CSS Text Decoration 3 §2.3: the style of the three decoration lines is
+        // one of five keywords, and this engine had no grammar for it, so
+        // `text-decoration-style: red`, `2px` and `solid dashed` were
+        // declarations (Phase 1423).
+        add("text-decoration-style", {"solid", "double", "dotted", "dashed", "wavy"});
         add("table-layout", {"auto", "fixed"});
         add("border-collapse", {"separate", "collapse"});
         add("empty-cells", {"show", "hide"});
@@ -641,6 +646,43 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
         return lower == "normal" || lower == "small-caps" || lower == "all-small-caps" ||
                lower == "petite-caps" || lower == "all-petite-caps" || lower == "unicase" ||
                lower == "titling-caps";
+    }
+    // `text-underline-position` (CSS Text Decoration 4 §2.3) is not a keyword
+    // of the table because two of its words may stand together in either
+    // order: `auto`, `from-font`, or one of `under`, `left` and `right` —
+    // `under` beside exactly one of `left`/`right`, whichever is written
+    // first. `left right`, a repeated word and a third word are no value
+    // (Chromium 158, Phase 1423).
+    if (name == "text-underline-position") {
+        const std::string lower_pos = ascii_lower(css_trim_view(value));
+        if (lower_pos == "auto" || lower_pos == "from-font" || lower_pos == "under" ||
+            lower_pos == "left" || lower_pos == "right") {
+            return true;
+        }
+        return lower_pos == "under left" || lower_pos == "left under" ||
+               lower_pos == "under right" || lower_pos == "right under";
+    }
+    // `text-overflow` (CSS Overflow 3 §5.1) is `clip`, `ellipsis` or one
+    // string, and this Chromium keeps exactly one of them: `clip ellipsis`
+    // and `ellipsis ellipsis` are refused, as `red` and `2px` are (Phase
+    // 1423). The string keeps the case it was written in, so the raw value is
+    // read here and not the lowercased one.
+    if (name == "text-overflow") {
+        const std::string_view trimmed = css_trim_view(value);
+        if (trimmed.empty()) return false;
+        if (trimmed.front() == '"' || trimmed.front() == '\'') {
+            const char quote = trimmed.front();
+            std::size_t at = 1;
+            while (at < trimmed.size()) {
+                const char c = trimmed[at];
+                if (c == '\\' && at + 1 < trimmed.size()) { at += 2; continue; }
+                if (c == quote) break;
+                ++at;
+            }
+            return at + 1 == trimmed.size();
+        }
+        const std::string lower_overflow = ascii_lower(trimmed);
+        return lower_overflow == "clip" || lower_overflow == "ellipsis";
     }
     const auto found = s_keyword_values.find(name);
     if (found == s_keyword_values.end()) return true;
@@ -1417,7 +1459,12 @@ bool CssParser::supports_declaration(std::string_view decl) const {
         "animation", "animation-name", "animation-duration", "animation-timing-function", "animation-iteration-count",
         "transition", "transition-property", "transition-duration", "transition-timing-function", "transition-delay",
         "contain", "cursor", "content", "pointer-events", "user-select", "vertical-align", "all",
-        "mask-repeat"
+        "mask-repeat",
+        // Three text properties whose grammars the fallback below answers
+        // itself (Phase 1423): `text-decoration-style` by the keyword table,
+        // and `text-underline-position` and `text-overflow` by the two cases
+        // the table cannot hold.
+        "text-decoration-style", "text-underline-position", "text-overflow"
     };
     if (!supported_props.count(prop)) return false;
     if (!css_keyword_value_is_valid(prop, val)) return false;

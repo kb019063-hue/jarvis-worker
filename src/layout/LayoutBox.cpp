@@ -5100,6 +5100,16 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
             // line's (Phase 1386). The line's own baseline keeps the unclamped
             // value, which is where the text really is.
             float height_ascent = ascent;
+            // Keep the actual top and bottom offsets beside the clamped
+            // ascent/descent pair. With negative half-leading, the strut and
+            // a smaller inline font can put opposite edges outside their own
+            // line-height boxes; taking the largest ascent and descent
+            // separately loses that extent (Phase 1422).
+            float extent_top = -strut_baseline;
+            float extent_bottom = s.effective_line_height() - strut_baseline;
+            float line_baseline = strut_baseline;
+            bool baseline_only = true;
+            bool has_text_baseline = false;
             for (const auto& f : line.fragments) {
                 // CSS 2.1, 10.8.1: the line box's height is at least the
                 // largest of the inline boxes on it, strut included.
@@ -5110,10 +5120,27 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
                     height_ascent = std::max(height_ascent,
                                              std::clamp(*baseline, 0.0f, f.rect.height));
                     descent = std::max(descent, std::max(0.0f, f.rect.height - *baseline));
+                    extent_top = std::min(extent_top, -*baseline);
+                    extent_bottom = std::max(extent_bottom, f.rect.height - *baseline);
+                    line_baseline = std::max(line_baseline, *baseline);
+                    if (f.is_text) has_text_baseline = true;
+                } else if (!(f.is_text && f.style && f.style->font_size <= 0.0f &&
+                             f.style->vertical_align == VerticalAlign::Baseline)) {
+                    // A non-baseline vertical-align fragment keeps the older
+                    // placement path; a zero-font text run has no baseline.
+                    baseline_only = false;
                 }
             }
-            line.baseline = ascent;
-            line.rect.height = std::max(max_h, height_ascent + descent);
+            if (baseline_only && has_text_baseline) {
+                // Align the floored baselines, then measure from the highest
+                // inline-box top to the lowest bottom. This is the line box's
+                // extent, not the sum of two independently clamped metrics.
+                line.baseline = line_baseline;
+                line.rect.height = std::max(max_h, extent_bottom - extent_top);
+            } else {
+                line.baseline = ascent;
+                line.rect.height = std::max(max_h, height_ascent + descent);
+            }
             finished_height = line.rect.height;
             line_starts.push_back(line_top);
             line_boxes.push_back(std::move(line));

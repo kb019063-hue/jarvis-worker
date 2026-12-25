@@ -2253,16 +2253,17 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                                 // (finding 1212).
                                 const float content = inline_content_height(is);
                                 // CSS 2.1 §10.8.1: half of the leading stands
-                                // above the content area, half below it, so a
-                                // box in a 30px line stands 5.5px down its line
-                                // and not at the line's top. Chromium 158 puts
-                                // it there and floors the edge: a span in a
-                                // 30px line at `font: 16px monospace` is at
+                                // above the content area, half below it. The
+                                // leading belongs to this inline box's own
+                                // line-height, not to a taller line made by a
+                                // different font beside it; when this box grows
+                                // the line, the two heights are the same.
+                                // Chromium 158 puts a span in a 30px line at
                                 // y=5 within the line, `line-height: 8px` at
                                 // y=-6, and `line-height: 12px` at y=-4
-                                // (finding 1253).
+                                // (finding 1253), and floors the edge.
                                 border_rect.y = std::floor(
-                                    border_rect.y + (line.rect.height - content) / 2.0f);
+                                    border_rect.y + (is.effective_line_height() - content) / 2.0f);
                                 border_rect.height = content;
                                 // The vertical edges stand outside every
                                 // fragment: an inline's top and bottom padding

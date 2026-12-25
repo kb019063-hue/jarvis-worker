@@ -45,14 +45,12 @@ fragment's baseline no longer grows the line past the fragment's own height, so
 Chromium 158 answers, and the span in a short line stands where the browser puts
 it.
 
-**Still open:** the rectangle of an inline on a line of two font sizes. With
-`<span style="font: 20px/24px monospace">A</span><span>one</span>`, the small
-span's rectangle begins at `39` where Chromium has `40`: the line's baseline is
-the `20px` fragment's exact `18.92`, and the small span's top is that less its
-own `9.28` ascent, `9.64`, floored to `9`. Chromium's is a whole-pixel
-baseline. Rounding that is the inline formatting context's (Phase 1212 leaves
-it as it finds it), and it is a row of its own rather than a corner of this
-one.
+**Done in Phase 1422** ([phase](../phases/1422-a-smaller-font-in-a-short-line.md),
+[finding](../findings/1422-the-short-line-lost-the-fragments-extent.md)): the
+rectangle of an inline on a line of two font sizes now uses the rounded face
+baseline and the inline box's own half-leading. The saved 140-case mixed-font
+probe agrees with Chromium on line height, span top, and span content height;
+the earlier `39`/`40` measurement is no longer open.
 
 The strike of this row waits for room: its four words and two links are 175
 bytes, and `AGENTS.md` on the merge with `main` would weigh 80,192 of the

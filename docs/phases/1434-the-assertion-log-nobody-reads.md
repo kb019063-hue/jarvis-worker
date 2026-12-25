@@ -134,4 +134,4 @@ One figure from the measurement is worth a task of its own, and has one:
 `new RegExp` builds and compiles a pattern every time it is called — 5.8 µs for
 the harness's 24-character `/\btestharness.js:\d+:\d+/`, where a `test()` on a
 31-character line is 2.7 µs — and the engine keeps no cache of a compiled
-pattern by source and flags ([`docs/tasks/a-new-regexp-of-the-same-source-compiles-again.md`](../tasks/a-new-regexp-of-the-same-source-compiles-again.md)).
+pattern by source and flags ([`docs/tasks/1434-a-new-regexp-of-the-same-source-compiles-again.md`](../tasks/1434-a-new-regexp-of-the-same-source-compiles-again.md)).

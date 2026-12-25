@@ -172,4 +172,4 @@ assertion, and a comparison that passes through the harness's `rest`-argument
 wrapper and `.apply` is 2.5–5 µs of that. And one piece of the harness's cost
 that is the engine's: `new RegExp` compiles its pattern every time, 5.8 µs for a
 24-character one, with no cache by source and flags
-([`docs/tasks/a-new-regexp-of-the-same-source-compiles-again.md`](../tasks/a-new-regexp-of-the-same-source-compiles-again.md)).
+([`docs/tasks/1434-a-new-regexp-of-the-same-source-compiles-again.md`](../tasks/1434-a-new-regexp-of-the-same-source-compiles-again.md)).

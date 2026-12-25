@@ -1,5 +1,6 @@
 #include "litebird/render/SvgRenderer.hpp"
 #include "litebird/css/CssParser.hpp"
+#include "litebird/css/CssText.hpp"
 #include "litebird/css/DocumentStyles.hpp"
 #include "litebird/dom/Document.hpp"
 #include "litebird/dom/ProcessingInstruction.hpp"
@@ -48,6 +49,8 @@ std::string_view trim_wsp(std::string_view sv) {
     return sv;
 }
 
+bool svg_paint_property(std::string_view property);
+
 bool get_attr_ci(const std::shared_ptr<Element>& el, std::string_view name, std::string& out) {
     if (!el) return false;
     std::string exact(name);
@@ -93,8 +96,8 @@ bool parse_svg_color(std::string_view raw, Color& out) {
     return Color::try_parse(raw, out);
 }
 
-bool parse_svg_color(std::string_view raw, Color& out, const Color& current_color) {
-    return Color::try_parse(raw, out, current_color);
+bool parse_svg_color(std::string_view raw, Color& out, const Color& current_color, bool dark = false) {
+    return Color::try_parse(raw, out, current_color, dark);
 }
 
 bool parse_float_value(std::string_view raw, float& out, float pct_ref = 100.0f) {
@@ -244,6 +247,7 @@ struct PaintServer {
     std::string url_id;
     bool has_fallback{false};
     Color fallback{Color::black()};
+    std::string fallback_value;
 };
 
 bool parse_url_ref(std::string_view raw, std::string& out_id, std::string_view& remainder) {
@@ -264,40 +268,89 @@ bool parse_url_ref(std::string_view raw, std::string& out_id, std::string_view& 
     return !out_id.empty();
 }
 
-bool parse_paint_server(std::string_view raw, PaintServer& out, const Color& current_color) {
+bool svg_paint_url(std::string_view raw, std::string& id, std::string_view& remainder) {
+    std::string_view s = trim_wsp(raw);
+    if (s.size() < 5 || to_lower_ascii(s.substr(0, 4)) != "url(") return false;
+    std::size_t at = 4;
+    while (at < s.size() && std::isspace(static_cast<unsigned char>(s[at]))) ++at;
+    std::string url;
+    if (at < s.size() && (s[at] == '\'' || s[at] == '"')) {
+        const char quote = s[at++];
+        const std::size_t start = at;
+        while (at < s.size() && s[at] != quote) {
+            if (s[at] == '\\' && at + 1 < s.size()) ++at;
+            ++at;
+        }
+        if (at == s.size()) return false;
+        url = css_decode_escapes(s.substr(start, at - start));
+        ++at;
+        while (at < s.size() && std::isspace(static_cast<unsigned char>(s[at]))) ++at;
+        if (at == s.size() || s[at] != ')') return false;
+    } else {
+        const std::size_t start = at;
+        bool whitespace = false;
+        while (at < s.size() && s[at] != ')') {
+            const char c = s[at];
+            if (c == '\\' && at + 1 < s.size()) {
+                if (whitespace) return false;
+                ++at;
+                const auto hex = [](char c) {
+                    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+                };
+                if (hex(s[at])) {
+                    int digits = 0;
+                    while (at < s.size() && digits < 6 && hex(s[at])) { ++at; ++digits; }
+                    if (at < s.size() && std::isspace(static_cast<unsigned char>(s[at]))) {
+                        if (s[at++] == '\r' && at < s.size() && s[at] == '\n') ++at;
+                    }
+                } else if (s[at] == '\r' && at + 1 < s.size() && s[at + 1] == '\n') at += 2;
+                else ++at;
+                continue;
+            }
+            if (std::isspace(static_cast<unsigned char>(c))) {
+                whitespace = true; ++at; continue;
+            }
+            if (whitespace || c == '\'' || c == '"' || c == '(') return false;
+            ++at;
+        }
+        if (at == s.size()) return false;
+        url = css_decode_escapes(trim_wsp(s.substr(start, at - start)));
+    }
+    id = url.starts_with('#') && url.size() > 1 ? url.substr(1) : std::string();
+    remainder = trim_wsp(s.substr(at + 1));
+    return true;
+}
+
+bool parse_paint_server(std::string_view raw, PaintServer& out, const Color& current_color, bool dark = false) {
     std::string_view s = trim_wsp(raw);
     if (s.empty()) return false;
-    std::string lower = to_lower_ascii(s);
-    if (lower == "none") {
-        out.kind = PaintServer::Kind::None;
-        return true;
-    }
+    const std::string lower = to_lower_ascii(s);
+    if (lower == "none") { out = PaintServer{}; return true; }
     if (lower == "currentcolor") {
-        out.kind = PaintServer::Kind::CurrentColor;
-        return true;
+        out = PaintServer{}; out.kind = PaintServer::Kind::CurrentColor; return true;
     }
-    std::string id;
-    std::string_view rem;
-    if (parse_url_ref(s, id, rem)) {
-        out.kind = PaintServer::Kind::Url;
-        out.url_id = std::move(id);
-        out.has_fallback = false;
-        if (!rem.empty() && to_lower_ascii(rem) != "none") {
-            Color fb;
-            if (parse_svg_color(rem, fb, current_color)) {
-                out.has_fallback = true;
-                out.fallback = fb;
-            }
+    if (lower.starts_with("url(")) {
+        std::string id;
+        std::string_view remainder;
+        if (!svg_paint_url(s, id, remainder)) return false;
+        PaintServer value;
+        value.kind = PaintServer::Kind::Url;
+        value.url_id = std::move(id);
+        if (!remainder.empty() && to_lower_ascii(remainder) != "none") {
+            if (!CssColor::is_valid_syntax(remainder)) return false;
+            value.has_fallback = true;
+            value.fallback_value = std::string(remainder);
+            parse_svg_color(remainder, value.fallback, current_color, dark);
         }
+        out = std::move(value);
         return true;
     }
     Color c;
-    if (parse_svg_color(s, c, current_color)) {
-        out.kind = PaintServer::Kind::Solid;
-        out.color = c;
-        return true;
-    }
-    return false;
+    if (!parse_svg_color(s, c, current_color, dark)) return false;
+    out = PaintServer{};
+    out.kind = PaintServer::Kind::Solid;
+    out.color = c;
+    return true;
 }
 
 // `letter-spacing` and `word-spacing`, in the two parts a computed value has:
@@ -315,8 +368,8 @@ struct SvgSpacing {
 
 struct SvgStyle {
     Color color{Color::black()};
-    PaintServer fill{PaintServer::Kind::Solid, Color::black(), {}, false, Color::black()};
-    PaintServer stroke{PaintServer::Kind::None, Color::transparent(), {}, false, Color::black()};
+    PaintServer fill{PaintServer::Kind::Solid, Color::black(), {}, false, Color::black(), {}};
+    PaintServer stroke{PaintServer::Kind::None, Color::transparent(), {}, false, Color::black(), {}};
     float stroke_width{1.0f};
     std::string stroke_linecap{"butt"};
     std::string stroke_linejoin{"miter"};
@@ -469,7 +522,8 @@ void apply_style_property(SvgStyle& style, std::string_view prop_raw, std::strin
     }
 }
 
-void parse_inline_style_attr(SvgStyle& style, std::string_view css_text, float ref_size) {
+void parse_inline_style_attr(SvgStyle& style, std::string_view css_text, float ref_size,
+                             bool skip_paint = false) {
     size_t i = 0;
     const size_t n = css_text.size();
     while (i < n) {
@@ -479,7 +533,9 @@ void parse_inline_style_attr(SvgStyle& style, std::string_view css_text, float r
             : css_text.substr(i, semi - i);
         const size_t colon = decl.find(':');
         if (colon != std::string_view::npos) {
-            apply_style_property(style, decl.substr(0, colon), decl.substr(colon + 1), ref_size);
+            const std::string property = to_lower_ascii(trim_wsp(decl.substr(0, colon)));
+            if (!skip_paint || !svg_paint_property(property))
+                apply_style_property(style, property, decl.substr(colon + 1), ref_size);
         }
         if (semi == std::string_view::npos) break;
         i = semi + 1;
@@ -487,11 +543,129 @@ void parse_inline_style_attr(SvgStyle& style, std::string_view css_text, float r
 }
 
 // The SVG painter's own style has paint servers and spacing that the document
-// cascade does not model. Font size does have a document cascade: use that one
-// and copy only its result. The probe resets in an unnameable, first layer so
-// that it cannot hide an author's font-size, including one in a real layer.
+// cascade does not model. Font size is modeled there; paint uses declaration
+// probes through that same cascade and keeps its SVG-specific values here.
+// The probes reset in an unnameable, first layer so they cannot hide author
+// declarations, including ones in a real layer.
 constexpr char kSvgFontProbeLayer[] = "!svg-font-probe";
 constexpr char kSvgFontProbe[] = "--litebird-svg-font-size-probe-1366";
+constexpr char kSvgFillProbe[] = "--litebird-svg-fill-probe-1431";
+constexpr char kSvgStrokeProbe[] = "--litebird-svg-stroke-probe-1431";
+constexpr char kSvgColorProbe[] = "--litebird-svg-color-probe-1431";
+constexpr char kSvgFillValue[] = "--litebird-svg-fill-value-1431";
+constexpr char kSvgStrokeValue[] = "--litebird-svg-stroke-value-1431";
+constexpr char kSvgColorValue[] = "--litebird-svg-color-value-1431";
+
+bool svg_paint_property(std::string_view property) {
+    return property == "fill" || property == "stroke" || property == "color";
+}
+
+bool svg_paint_bucket_name(std::string_view name) {
+    return name.starts_with("--litebird-svg-fill-bucket-1431-") ||
+           name.starts_with("--litebird-svg-stroke-bucket-1431-") ||
+           name.starts_with("--litebird-svg-color-bucket-1431-");
+}
+
+bool svg_internal_paint_property(std::string_view name) {
+    return name == kSvgFontProbe || name == kSvgFillProbe || name == kSvgStrokeProbe || name == kSvgColorProbe ||
+           name == kSvgFillValue || name == kSvgStrokeValue || name == kSvgColorValue || svg_paint_bucket_name(name);
+}
+
+struct SvgPaintWinner {
+    bool important{false};
+    std::string bucket, value;
+};
+
+const char* svg_paint_probe(std::string_view property);
+
+std::optional<SvgPaintWinner> svg_paint_winner(const ComputedStyle& style, std::string_view property) {
+    const auto it = style.custom_properties.find(svg_paint_probe(property));
+    if (it == style.custom_properties.end() || it->second.size() < 4 ||
+        (it->second[0] != 'n' && it->second[0] != 'i') || it->second[1] != ':') return std::nullopt;
+    const std::size_t colon = it->second.find(':', 2);
+    if (colon == std::string::npos || colon == 2 || colon + 1 == it->second.size()) return std::nullopt;
+    return SvgPaintWinner{it->second[0] == 'i', it->second.substr(2, colon - 2), it->second.substr(colon + 1)};
+}
+
+bool svg_paint_hint_element(const std::shared_ptr<Element>& el) {
+    if (!el) return false;
+    if (el->element_namespace() == ElementNamespace::SVG) return true;
+    const std::string tag = to_lower_ascii(el->tag_name());
+    if (tag == "svg") return true;
+    static const std::unordered_set<std::string> tags = {
+        "a", "circle", "ellipse", "g", "line", "path", "polygon", "polyline", "rect", "symbol",
+        "text", "textpath", "tspan", "use", "foreignobject", "image", "marker", "pattern"
+    };
+    if (!tags.count(tag)) return false;
+    for (auto node = el->parent(); node; node = node->parent()) {
+        if (auto parent = std::dynamic_pointer_cast<Element>(node)) {
+            if (to_lower_ascii(parent->tag_name()) == "svg") return true;
+        }
+    }
+    return false;
+}
+
+std::string svg_color_value(const Color& color) {
+    return CssColor::from_srgb8(color).serialize_computed();
+}
+
+std::string svg_paint_initial(std::string_view property) {
+    return property == "stroke" ? "none" : "black";
+}
+
+bool svg_css_wide(std::string_view value) {
+    const std::string lower = to_lower_ascii(trim_wsp(value));
+    return lower == "inherit" || lower == "initial" || lower == "unset" ||
+           lower == "revert" || lower == "revert-layer";
+}
+
+std::optional<std::string> svg_paint_value(std::string_view property, std::string_view raw) {
+    const std::string value(trim_wsp(raw));
+    if (value.empty()) return std::nullopt;
+    if (svg_css_wide(value)) return value;
+    const CssVarScan vars = css_scan_var_functions(value);
+    if (vars == CssVarScan::Broken) return std::nullopt;
+    if (vars == CssVarScan::Present) return value;
+    if (property == "color") return CssColor::is_valid_syntax(value) ? std::optional<std::string>(value) : std::nullopt;
+    if (property == "fill" || property == "stroke") {
+        PaintServer paint;
+        if (parse_paint_server(value, paint, Color::black())) return value;
+    }
+    return std::nullopt;
+}
+
+const char* svg_paint_probe(std::string_view property) {
+    if (property == "fill") return kSvgFillProbe;
+    if (property == "stroke") return kSvgStrokeProbe;
+    return kSvgColorProbe;
+}
+
+const char* svg_paint_computed(std::string_view property) {
+    if (property == "fill") return kSvgFillValue;
+    if (property == "stroke") return kSvgStrokeValue;
+    return kSvgColorValue;
+}
+
+std::string svg_paint_bucket(std::string_view layer, bool inline_style = false) {
+    if (inline_style) return "s";
+    if (layer.empty()) return "u";
+    static constexpr char hex[] = "0123456789abcdef";
+    std::string out = "l";
+    for (unsigned char c : layer) { out += hex[c >> 4]; out += hex[c & 15]; }
+    return out;
+}
+
+std::string svg_paint_bucket_property(std::string_view property, bool important, const std::string& bucket) {
+    return "--litebird-svg-" + std::string(property) + "-bucket-1431-" + (important ? "i-" : "n-") + bucket;
+}
+
+void svg_add_paint_probes(std::vector<Declaration>& out, const Declaration& declaration,
+                          const std::string& bucket) {
+    const std::string prefix = std::string(declaration.important ? "i:" : "n:") + bucket + ":";
+    out.push_back({svg_paint_probe(declaration.property), prefix + declaration.value, declaration.important});
+    out.push_back({svg_paint_bucket_property(declaration.property, declaration.important, bucket),
+                   declaration.value, declaration.important});
+}
 
 bool svg_css_keyword_at(std::string_view text, std::size_t at, std::string_view keyword) {
     if (at + keyword.size() > text.size()) return false;
@@ -858,8 +1032,9 @@ Declaration svg_font_probe(const std::string& value, bool important) {
     return {kSvgFontProbe, std::string(important ? "i:" : "n:") + value, important};
 }
 
-void svg_filter_font_declarations(std::vector<Declaration>& declarations) {
+void svg_filter_font_declarations(std::vector<Declaration>& declarations, const std::string& layer) {
     std::vector<Declaration> filtered;
+    const std::string bucket = svg_paint_bucket(layer);
     for (auto& declaration : declarations) {
         if (declaration.property == "font-size") {
             auto value = svg_font_size_value(declaration.value);
@@ -875,6 +1050,21 @@ void svg_filter_font_declarations(std::vector<Declaration>& declarations) {
             filtered.push_back({"font-size", *size, declaration.important});
             filtered.push_back(svg_font_probe(*size, declaration.important));
             continue;
+        } else if (svg_paint_property(declaration.property)) {
+            auto value = svg_paint_value(declaration.property, declaration.value);
+            if (!value) continue;
+            declaration.value = std::move(*value);
+            filtered.push_back(declaration);
+            svg_add_paint_probes(filtered, declaration, bucket);
+            continue;
+        } else if (declaration.property == "all" &&
+                   (svg_css_wide(declaration.value) || css_scan_var_functions(declaration.value) == CssVarScan::Present)) {
+            filtered.push_back(declaration);
+            for (const char* property : {"fill", "stroke", "color"}) {
+                Declaration part{property, declaration.value, declaration.important};
+                svg_add_paint_probes(filtered, part, bucket);
+            }
+            continue;
         }
         filtered.push_back(std::move(declaration));
     }
@@ -883,15 +1073,15 @@ void svg_filter_font_declarations(std::vector<Declaration>& declarations) {
 
 StyleSheet svg_font_sheet(std::string_view css) {
     StyleSheet sheet = CssParser::parse(css);
-    for (auto& rule : sheet.rules) svg_filter_font_declarations(rule.declarations);
+    for (auto& rule : sheet.rules) svg_filter_font_declarations(rule.declarations, rule.layer_name);
     return sheet;
 }
 
 // The shared CSS parser accepts arbitrary values for font-size; its resolver
-// answers invalid ones as 16px. Filter only that property for SVG. Inline
-// declarations are read directly from the element by the shared resolver, so
-// temporarily substitute the filtered spelling while it runs; the original
-// attribute value is restored before returning and no DOM hooks are invoked.
+// answers invalid ones as 16px. Filter it and the paint properties for SVG.
+// Inline declarations are read directly from the element by the shared resolver,
+// so temporarily inject paint probes and filter invalid values while it runs;
+// the original attribute is restored before returning and no DOM hooks run.
 class SvgInlineFontGuard {
 public:
     explicit SvgInlineFontGuard(const std::shared_ptr<Element>& el) {
@@ -899,9 +1089,19 @@ public:
         if (it == el->m_attributes.end() || it->value.empty()) return;
         const std::string& raw = it->value;
         const std::string lower = to_lower_ascii(raw);
-        if (lower.find("font") == std::string::npos) return;
+        if (lower.find("font") == std::string::npos && lower.find("fill") == std::string::npos &&
+            lower.find("stroke") == std::string::npos && lower.find("color") == std::string::npos &&
+            lower.find("all") == std::string::npos && lower.find('\\') == std::string::npos) return;
         std::string clean;
         bool changed = false;
+        auto paint_probes = [&](const Declaration& declaration) {
+            std::vector<Declaration> probes;
+            svg_add_paint_probes(probes, declaration, svg_paint_bucket({}, true));
+            for (const auto& probe : probes) {
+                clean += probe.property + ":" + probe.value + (probe.important ? "!important" : "") + ";";
+            }
+            changed = true;
+        };
         for (std::size_t at = 0; at < raw.size();) {
             const std::size_t after = declaration_end(raw, at);
             const std::size_t end = after > at && raw[after - 1] == ';' ? after - 1 : after;
@@ -929,6 +1129,21 @@ public:
                         clean += "font-size:" + *size + (d->important ? "!important" : "") + ";";
                         changed = true;
                     }
+                }
+            } else if (d && svg_paint_property(d->property)) {
+                auto value = svg_paint_value(d->property, d->value);
+                if (!value) changed = true;
+                else {
+                    clean += segment + ";";
+                    Declaration paint{d->property, *value, d->important};
+                    paint_probes(paint);
+                }
+            } else if (d && d->property == "all" &&
+                       (svg_css_wide(d->value) || css_scan_var_functions(d->value) == CssVarScan::Present)) {
+                clean += segment + ";";
+                for (const char* property : {"fill", "stroke", "color"}) {
+                    Declaration paint{property, d->value, d->important};
+                    paint_probes(paint);
                 }
             } else clean += segment + ";";
             at = after;
@@ -1162,6 +1377,9 @@ public:
         universal.finalize_metadata();
         reset.selectors.push_back(std::move(universal));
         reset.declarations.push_back({kSvgFontProbe, "initial", false});
+        reset.declarations.push_back({kSvgFillProbe, "initial", false});
+        reset.declarations.push_back({kSvgStrokeProbe, "initial", false});
+        reset.declarations.push_back({kSvgColorProbe, "initial", false});
         probe_sheet.rules.push_back(std::move(reset));
         std::unordered_set<const Element*> seen;
         auto note = [&](const std::shared_ptr<Element>& el) {
@@ -1241,6 +1459,123 @@ public:
     }
 
 private:
+    void normalize_paint_variables(ComputedStyle& style, const ComputedStyle* parent) const {
+        for (auto it = style.custom_properties.begin(); it != style.custom_properties.end();) {
+            if (svg_internal_paint_property(it->first)) { ++it; continue; }
+            const std::string keyword = to_lower_ascii(trim_wsp(it->second));
+            if (keyword == "initial") { it = style.custom_properties.erase(it); continue; }
+            if (keyword == "inherit" || keyword == "unset" || keyword == "revert" || keyword == "revert-layer") {
+                const auto found = parent ? parent->custom_properties.find(it->first) : style.custom_properties.end();
+                if (parent && found != parent->custom_properties.end()) { it->second = found->second; ++it; }
+                else it = style.custom_properties.erase(it);
+                continue;
+            }
+            ++it;
+        }
+    }
+
+    std::optional<std::string> paint_hint(const std::shared_ptr<Element>& el, std::string_view property) const {
+        if (!svg_paint_hint_element(el)) return std::nullopt;
+        std::string raw;
+        if (!get_attr_ci(el, property, raw)) return std::nullopt;
+        return svg_paint_value(property, raw);
+    }
+
+    std::optional<std::string> paint_substitute(const std::string& raw, const ComputedStyle& style) const {
+        if (css_scan_var_functions(raw) != CssVarScan::Present) return raw;
+        bool invalid = false;
+        std::string value = m_resolver.resolve_var_functions(raw, style.custom_properties, 0, &invalid);
+        if (invalid || trim_wsp(value).empty()) return std::nullopt;
+        return value;
+    }
+
+    std::vector<std::string> paint_rollback_buckets(const SvgPaintWinner& winner) const {
+        std::vector<std::string> out;
+        if (winner.bucket == "s") out.push_back("u");
+        if (winner.bucket == "u") {
+            if (winner.important) {
+                out.insert(out.end(), m_paint_layers.begin(), m_paint_layers.end());
+            } else {
+                out.insert(out.end(), m_paint_layers.rbegin(), m_paint_layers.rend());
+            }
+            return out;
+        }
+        if (winner.bucket == "s") {
+            if (winner.important) out.insert(out.end(), m_paint_layers.begin(), m_paint_layers.end());
+            else out.insert(out.end(), m_paint_layers.rbegin(), m_paint_layers.rend());
+            return out;
+        }
+        const auto it = std::find(m_paint_layers.begin(), m_paint_layers.end(), winner.bucket);
+        if (it == m_paint_layers.end()) return out;
+        if (winner.important) out.insert(out.end(), it + 1, m_paint_layers.end());
+        else {
+            for (auto below = it; below != m_paint_layers.begin();) out.push_back(*--below);
+        }
+        return out;
+    }
+
+    std::string paint_value(std::string_view property, const std::shared_ptr<Element>& el,
+                            const ComputedStyle& style, const std::string& inherited,
+                            const std::string& without_winner) const {
+        const auto hint = paint_hint(el, property);
+        auto interpret = [&](const std::string& raw) -> std::optional<std::string> {
+            auto value = paint_substitute(raw, style);
+            if (!value) return std::nullopt;
+            const std::string lower = to_lower_ascii(trim_wsp(*value));
+            if (lower == "revert-layer") return lower;
+            if (lower == "inherit" || lower == "unset" || lower == "revert") return inherited;
+            if (lower == "initial") return svg_paint_initial(property);
+            return svg_paint_value(property, *value);
+        };
+        auto winner = svg_paint_winner(style, property);
+        if (!winner) {
+            if (hint) return interpret(*hint).value_or(inherited);
+            return without_winner;
+        }
+        auto value = interpret(winner->value);
+        if (!value) return inherited;
+        if (*value != "revert-layer") return *value;
+        for (const auto& bucket : paint_rollback_buckets(*winner)) {
+            const auto found = style.custom_properties.find(svg_paint_bucket_property(property, winner->important, bucket));
+            if (found == style.custom_properties.end()) continue;
+            auto below = interpret(found->second);
+            if (!below) return inherited;
+            if (*below == "revert-layer") continue;
+            return *below;
+        }
+        if (hint) return interpret(*hint).value_or(inherited);
+        return inherited;
+    }
+
+    void resolve_paints(const std::shared_ptr<Element>& el, ComputedStyle& style,
+                        const ComputedStyle* parent) const {
+        normalize_paint_variables(style, parent);
+        const Color parent_color = parent ? parent->color : Color::black();
+        const std::string inherited_color = svg_color_value(parent_color);
+        const std::string color_raw = paint_value("color", el, style, inherited_color, svg_color_value(style.color));
+        Color color = parent_color;
+        if (!parse_svg_color(color_raw, color, parent_color, style.dark_color_scheme)) color = parent_color;
+        style.color = color;
+        style.custom_properties[kSvgColorValue] = svg_color_value(color);
+        for (const char* property : {"fill", "stroke"}) {
+            std::string inherited = svg_paint_initial(property);
+            if (parent) {
+                const auto found = parent->custom_properties.find(svg_paint_computed(property));
+                if (found != parent->custom_properties.end()) inherited = found->second;
+            }
+            std::string value = paint_value(property, el, style, inherited, inherited);
+            PaintServer parsed;
+            if (!parse_paint_server(value, parsed, color, style.dark_color_scheme)) value = inherited;
+            style.custom_properties[svg_paint_computed(property)] = std::move(value);
+        }
+        for (auto it = style.custom_properties.begin(); it != style.custom_properties.end();) {
+            if (it->first == kSvgFillProbe || it->first == kSvgStrokeProbe || it->first == kSvgColorProbe ||
+                svg_paint_bucket_name(it->first))
+                it = style.custom_properties.erase(it);
+            else ++it;
+        }
+    }
+
     std::shared_ptr<ComputedStyle> resolve_element(const std::shared_ptr<Element>& el,
                                                    const ComputedStyle* parent) const {
         SvgInlineFontGuard guard(el);
@@ -1282,6 +1617,7 @@ private:
             }
         }
         style->custom_properties.erase(kSvgFontProbe);
+        resolve_paints(el, *style, parent);
         return style;
     }
 
@@ -1348,6 +1684,14 @@ private:
     }
 
     void add_author_sheet(const StyleSheet& sheet) {
+        auto note_layer = [&](const std::string& name) {
+            if (name.empty() || name == kSvgFontProbeLayer) return;
+            const std::string bucket = svg_paint_bucket(name);
+            if (std::find(m_paint_layers.begin(), m_paint_layers.end(), bucket) == m_paint_layers.end())
+                m_paint_layers.push_back(bucket);
+        };
+        // The parser registers statement, block and anonymous layers in order.
+        for (const auto& layer : sheet.layers) note_layer(layer);
         // The stylesheet parser folds type selectors; HTML's SVG names are
         // case-adjusted (textPath, clipPath, ...). Keep the matching and index
         // on the DOM spelling without changing the shared selector parser.
@@ -1385,6 +1729,7 @@ private:
     StyleResolver m_resolver;
     std::unordered_map<const Element*, std::string> m_hints;
     std::unordered_map<std::string, std::string> m_svg_tags;
+    std::vector<std::string> m_paint_layers;
     std::shared_ptr<Element> m_top;
     std::shared_ptr<ComputedStyle> m_top_style;
 };
@@ -1393,7 +1738,14 @@ void apply_svg_font_cascade(SvgStyle& style, const std::shared_ptr<Element>& el,
                             const SvgStyle& parent_style, const SvgFontCascade* cascade) {
     if (!cascade) return;
     style.cascade_style = cascade->resolve(el, parent_style.cascade_style);
-    if (style.cascade_style) style.font_size = style.cascade_style->font_size;
+    if (!style.cascade_style) return;
+    style.font_size = style.cascade_style->font_size;
+    const auto& values = style.cascade_style->custom_properties;
+    style.color = style.cascade_style->color;
+    const auto fill = values.find(kSvgFillValue);
+    if (fill != values.end()) parse_paint_server(fill->second, style.fill, style.color, style.cascade_style->dark_color_scheme);
+    const auto stroke = values.find(kSvgStrokeValue);
+    if (stroke != values.end()) parse_paint_server(stroke->second, style.stroke, style.color, style.cascade_style->dark_color_scheme);
 }
 
 SvgStyle resolve_element_style(
@@ -1412,12 +1764,13 @@ SvgStyle resolve_element_style(
     };
     std::string attr_val;
     for (const char* name : kPresAttrs) {
+        if (cascade && svg_paint_property(name)) continue;
         if (get_attr_ci(el, name, attr_val)) {
             apply_style_property(style, name, attr_val, ref_size);
         }
     }
     if (get_attr_ci(el, "style", attr_val)) {
-        parse_inline_style_attr(style, attr_val, ref_size);
+        parse_inline_style_attr(style, attr_val, ref_size, cascade != nullptr);
     }
     apply_svg_font_cascade(style, el, parent_style, cascade);
     return style;
@@ -2328,6 +2681,9 @@ bool resolve_svg_paint(const SvgDocumentContext& doc_ctx, const SvgStyle& style,
         if (out_grad) return true;
         if (ps.has_fallback) {
             out_color = ps.fallback;
+            if (!ps.fallback_value.empty())
+                parse_svg_color(ps.fallback_value, out_color, style.color,
+                                style.cascade_style && style.cascade_style->dark_color_scheme);
             out_color.a = static_cast<uint8_t>(std::lround(static_cast<float>(out_color.a) * eff_op));
             return out_color.a > 0;
         }
@@ -3362,8 +3718,8 @@ void render_element(
                     auto target = it->second;
                     std::string target_tag = to_lower_ascii(target->tag_name());
                     if (target_tag == "symbol") {
-                        // A symbol's own font size is inherited by its instance's
-                        // children. Its other SVG-only style handling is unchanged.
+                        // A symbol's own font size and paint are inherited by its
+                        // instance's children. Other SVG-only style handling is unchanged.
                         SvgStyle symbol_style = style;
                         apply_svg_font_cascade(symbol_style, target, style, doc_ctx.font_cascade);
                         float uw = ref_w, uh = ref_h;

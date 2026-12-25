@@ -7552,7 +7552,15 @@ float FontRenderer::css_baseline_offset(float font_size, int font_weight,
     // 20px inline-block was 24.46px here and 25px there, and 12.54 against
     // 13px at 10px/12px (task 990, measured). Layout and the painter both read
     // this, so the two still agree about where the baseline is.
-    return std::floor(ascent + (line_height - (ascent + descent)) * 0.5f);
+    // Task 1425: Chromium rounds the ascent and the descent to whole pixels
+    // before it takes the half-leading, so the baseline is the rounded
+    // ascent plus half the rest. At 14px/20px the raw metrics (13.00 and
+    // 3.30) gave 14 where Chromium's 13 and 3 give 15; at 20px/24px they gave
+    // 18 where it gives 19, and at 40px/52px 39 where it gives 40
+    // (docs/probe-1425). The other sizes agree either way.
+    const float rounded_ascent = std::round(ascent);
+    const float rounded_descent = std::round(descent);
+    return std::floor(rounded_ascent + (line_height - (rounded_ascent + rounded_descent)) * 0.5f);
 }
 
 std::pair<float, float> FontRenderer::decoration_lines(float font_size, int font_weight,

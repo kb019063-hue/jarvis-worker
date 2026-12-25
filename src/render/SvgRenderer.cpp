@@ -2591,6 +2591,8 @@ struct TextGlyph {
     int style{0};       // index into TextLayoutData::styles
     int path{-1};       // index into TextLayoutData::paths, -1 for straight text
     int transform{-1};  // index into TextLayoutData::transforms, -1 for none
+    int adjust{-1};     // index into TextLayoutData::adjustments, -1 for none
+    const Element* owner{nullptr};  // the element whose text node this came from
     float x{0.0f}, y{0.0f};
     bool has_x{false}, has_y{false};
     float dx{0.0f}, dy{0.0f};
@@ -2606,10 +2608,18 @@ struct TextPathRef {
 };
 
 struct TextLayoutData {
+    // SVG 2 §10.3.4 `textLength`: the declared total advance of the run of
+    // glyphs the attribute names, and whether `lengthAdjust` spreads the
+    // glyphs apart (`spacing`, the default) or scales them (`spacingAndGlyphs`).
+    struct Adjustment {
+        float target{0.0f};
+        bool scale{false};
+    };
     std::vector<TextGlyph> glyphs;
     std::vector<SvgStyle> styles;
     std::vector<TextPathRef> paths;
     std::vector<TransformMatrix2D> transforms;
+    std::vector<Adjustment> adjustments;
 };
 
 class TextCollector {
@@ -2621,17 +2631,37 @@ public:
         TextLayoutData out;
         out.styles.push_back(style);
         bool started = false, pending_space = false;
-        walk(el, style, 0, 0, started, pending_space, false, -1, -1, out);
+        walk(el, style, 0, 0, started, pending_space, false, -1, -1, -1, out);
         return out;
     }
 
 private:
     void walk(const std::shared_ptr<Element>& el, const SvgStyle& style, int style_id, int depth,
               bool& started, bool& pending_space, bool preserve_space, int path, int transform,
-              TextLayoutData& out) {
+              int adjust, TextLayoutData& out) {
         if (!el || depth > 256 || stack_is_exhausted() || style.display_none) return;
 
         std::string attr;
+        // SVG 2 §10.3.4: an element's own `textLength` is the total advance
+        // its glyphs are adjusted to, and it applies to them and to the
+        // descendants until one names a `textLength` of its own. A value that
+        // does not parse, or that is not positive, is not an adjustment at
+        // all: Chromium renders such a run at its natural length.
+        int child_adjust = adjust;
+        if (get_attr_ci(el, "textlength", attr)) {
+            float len = 0.0f;
+            if (parse_float_value(attr, len, m_ref_w) && len > 0.0f) {
+                bool scale = false;
+                std::string length_adjust;
+                if (get_attr_ci(el, "lengthadjust", length_adjust) &&
+                    to_lower_ascii(trim_wsp(length_adjust)) == "spacingandglyphs") {
+                    scale = true;
+                }
+                out.adjustments.push_back(TextLayoutData::Adjustment{len, scale});
+                child_adjust = static_cast<int>(out.adjustments.size()) - 1;
+            }
+        }
+
         if (get_attr_ci(el, "xml:space", attr)) {
             if (attr == "preserve") preserve_space = true;
             else if (attr == "default") preserve_space = false;
@@ -2705,6 +2735,8 @@ private:
                     // characters it holds, not only to the ones below it.
                     glyph.path = child_path;
                     glyph.transform = child_transform;
+                    glyph.adjust = child_adjust;
+                    glyph.owner = el.get();
                     for (auto& pl : m_lists) {
                         const size_t i = pl.index;
                         if (i < pl.x.size()) { glyph.x = pl.x[i]; glyph.has_x = true; }
@@ -2733,7 +2765,7 @@ private:
                 // reference into it would then point at freed storage.
                 const SvgStyle child_style_value = out.styles[static_cast<size_t>(child_style)];
                 walk(span, child_style_value, child_style, depth + 1, started, pending_space,
-                     preserve_space, child_path, child_transform, out);
+                     preserve_space, child_path, child_transform, child_adjust, out);
             }
         }
 
@@ -2755,6 +2787,11 @@ struct TextSegment {
     bool has_transform{false};
     TransformMatrix2D transform{};
     float width{0.0f};
+    int glyphs{0};        // the code points this segment holds, for textLength
+    int adjust{-1};       // TextLayoutData::adjustments index of the run
+    float extra{0.0f};    // per-gap letter-spacing a textLength spacing adds
+    float ink_scale{1.0f};  // horizontal scale a `spacingAndGlyphs` run draws at
+    const Element* owner{nullptr};  // every glyph in the segment came from here
 };
 
 // The element's own spacing, resolved. CSS Text 3 §3.1 makes both inherited
@@ -2815,6 +2852,9 @@ void paint_text_segment(CanvasRenderingContext2D& ctx, const SvgDocumentContext&
     ctx.save();
     // Each segment carries its own style: its face, its size and its spacing.
     set_svg_canvas_font(ctx, style);
+    // A `textLength` in `spacing` mode spreads the glyphs apart with the gap
+    // it adds, which the context draws as letter-spacing between them.
+    ctx.letter_spacing_px += seg.extra;
     if (seg.has_transform) {
         // A <tspan transform> applies to the run it wraps, exactly as the
         // element's own transform would.
@@ -2844,9 +2884,33 @@ void paint_text_segment(CanvasRenderingContext2D& ctx, const SvgDocumentContext&
 }
 
 // Measure a chunk's segments, then draw them shifted by the chunk's anchor.
-void paint_text(CanvasRenderingContext2D& ctx, const SvgDocumentContext& doc_ctx,
-                const TextLayoutData& layout) {
-    if (layout.glyphs.empty()) return;
+// Whether two styles shape text the same way: the same face and the same
+// two spacings. A `<tspan>` resolves a style index of its own even when
+// nothing about the font differs, and the browser still shapes across that
+// seam as one string — kern pair included.
+bool svg_style_shapes_alike(const SvgStyle& a, const SvgStyle& b) {
+    return a.font_size == b.font_size && a.font_weight == b.font_weight &&
+           a.font_family == b.font_family && a.font_style == b.font_style &&
+           a.letter_spacing.px == b.letter_spacing.px &&
+           a.letter_spacing.em == b.letter_spacing.em &&
+           a.word_spacing.px == b.word_spacing.px && a.word_spacing.em == b.word_spacing.em;
+}
+
+// One chunk's laid-out segments: where each run of glyphs is drawn after
+// `textLength` has adjusted it and `text-anchor` has shifted it, and the box
+// an `objectBoundingBox` gradient is resolved against.
+struct TextChunkLayout {
+    std::vector<TextSegment> segments;
+    BBox gradient_bbox;
+};
+
+// Measure a chunk's segments and apply the chunk's adjustments and anchor.
+// This is the geometry both the painter and `getBBox()` answer from, so the
+// two cannot drift apart.
+std::vector<TextChunkLayout> layout_text_chunks(const TextLayoutData& layout,
+                                                CanvasRenderingContext2D& ctx) {
+    std::vector<TextChunkLayout> chunks;
+    if (layout.glyphs.empty()) return chunks;
 
     std::unordered_map<int, PathSampler> samplers;
     for (size_t i = 0; i < layout.paths.size(); ++i) {
@@ -2921,6 +2985,9 @@ void paint_text(CanvasRenderingContext2D& ctx, const SvgDocumentContext& doc_ctx
                 seg.rotated = true;
                 seg.rotate = angle;
                 seg.width = width;
+                seg.glyphs = 1;
+                seg.adjust = glyph.adjust;
+                seg.owner = glyph.owner;
                 give_transform(seg);
                 segments.push_back(std::move(seg));
                 along += width;
@@ -2929,6 +2996,9 @@ void paint_text(CanvasRenderingContext2D& ctx, const SvgDocumentContext& doc_ctx
             float cursor_x = carry_x, cursor_y = carry_y;
             std::string open_text;
             int open_style = -1;
+            int open_adjust = -1;
+            int open_glyphs = 0;
+            const Element* open_owner = nullptr;
             float open_x = 0.0f, open_y = 0.0f;
 
             auto flush = [&]() {
@@ -2938,6 +3008,9 @@ void paint_text(CanvasRenderingContext2D& ctx, const SvgDocumentContext& doc_ctx
                 seg.text = open_text;
                 seg.x = open_x;
                 seg.y = open_y;
+                seg.glyphs = open_glyphs;
+                seg.adjust = open_adjust;
+                seg.owner = open_owner;
                 give_transform(seg);
                 const SvgStyle& seg_style = layout.styles[static_cast<size_t>(seg.style)];
                 set_svg_canvas_font(ctx, seg_style);
@@ -2948,6 +3021,9 @@ void paint_text(CanvasRenderingContext2D& ctx, const SvgDocumentContext& doc_ctx
                 segments.push_back(std::move(seg));
                 open_text.clear();
                 open_style = -1;
+                open_adjust = -1;
+                open_glyphs = 0;
+                open_owner = nullptr;
             };
 
             for (size_t i = begin; i < end; ++i) {
@@ -2971,6 +3047,9 @@ void paint_text(CanvasRenderingContext2D& ctx, const SvgDocumentContext& doc_ctx
                     seg.y = cursor_y;
                     seg.rotated = true;
                     seg.rotate = glyph.rotate;
+                    seg.glyphs = 1;
+                    seg.adjust = glyph.adjust;
+                    seg.owner = glyph.owner;
                     give_transform(seg);
                     const SvgStyle& seg_style = layout.styles[static_cast<size_t>(seg.style)];
                     set_svg_canvas_font(ctx, seg_style);
@@ -2980,21 +3059,139 @@ void paint_text(CanvasRenderingContext2D& ctx, const SvgDocumentContext& doc_ctx
                     segments.push_back(std::move(seg));
                     continue;
                 }
-                if (open_text.empty() || glyph.style != open_style) {
+                if (open_text.empty() || glyph.style != open_style ||
+                    glyph.adjust != open_adjust || glyph.owner != open_owner) {
                     flush();
                     open_style = glyph.style;
+                    open_adjust = glyph.adjust;
+                    open_owner = glyph.owner;
                     open_x = cursor_x;
                     open_y = cursor_y;
+                    // The browser shapes across this seam as one string, kern
+                    // pair across it included, while each segment here is
+                    // measured alone. The pair's own adjustment — the pair's
+                    // width minus the two singles' — is what the seam costs,
+                    // answered by the same `measure()` that gave the widths.
+                    // A run a `textLength` has adjusted is shaped on its own
+                    // and the seam after it gets no pair: Chromium puts the
+                    // follower of a scaled `AB` run exactly at the declared
+                    // total with no `A`+`C` pair in between.
+                    if (!segments.empty()) {
+                        const TextSegment& prev = segments.back();
+                        const SvgStyle& prev_style =
+                            layout.styles[static_cast<size_t>(prev.style)];
+                        const SvgStyle& glyph_style =
+                            layout.styles[static_cast<size_t>(glyph.style)];
+                        if (!prev.rotated && prev.adjust < 0 && !prev.text.empty() &&
+                            svg_style_shapes_alike(prev_style, glyph_style)) {
+                            const auto prev_units = split_utf8_codepoints(prev.text);
+                            if (!prev_units.empty()) {
+                                set_svg_canvas_font(ctx, prev_style);
+                                // The pen already carries the style's own
+                                // spacing — the previous segment's advance
+                                // ends after it — so the pair is measured
+                                // bare: what is wanted is the kern alone.
+                                ctx.letter_spacing_px = 0.0f;
+                                ctx.word_spacing_px = 0.0f;
+                                const std::string pair_text = prev_units.back() + glyph.utf8;
+                                const float pair = ctx.measure_text(pair_text).width;
+                                const float apart = ctx.measure_text(prev_units.back()).width +
+                                                    ctx.measure_text(glyph.utf8).width;
+                                open_x += pair - apart;
+                            }
+                        }
+                    }
                 }
                 open_text += glyph.utf8;
+                ++open_glyphs;
             }
             flush();
 
             if (segments.empty()) { begin = end; continue; }
 
+            // SVG 2 §10.3.4: each run of glyphs under one `textLength` is
+            // adjusted to the declared total. `spacing` — the default — adds
+            // the difference between the declared and the natural advances to
+            // the gaps between the glyphs, so the segment after the run starts
+            // where the adjusted pen left off, and `spacingAndGlyphs` scales
+            // the run about its start, glyphs and pen together. A run of one
+            // glyph has no gap to spread over and keeps its natural advance.
+            size_t run = 0;
+            while (run < segments.size()) {
+                const int adjust_id = segments[run].adjust;
+                size_t stop = run + 1;
+                while (stop < segments.size() && segments[stop].adjust == adjust_id) ++stop;
+                if (adjust_id >= 0) {
+                    const TextLayoutData::Adjustment& adj =
+                        layout.adjustments[static_cast<size_t>(adjust_id)];
+                    float natural = 0.0f;
+                    int glyphs = 0;
+                    for (size_t k = run; k < stop; ++k) {
+                        natural += segments[k].width;
+                        glyphs += segments[k].glyphs;
+                    }
+                    // `spacing` has no gap to spread over in a run of one
+                    // glyph and leaves it natural; `spacingAndGlyphs` scales
+                    // that one glyph like any longer run.
+                    if (natural > 0.0f && (adj.scale || glyphs > 1)) {
+                        const float run_start = segments[run].x;
+                        float shift_run = adj.target - natural;
+                        if (adj.scale) {
+                            const float factor = adj.target / natural;
+                            for (size_t k = run; k < stop; ++k) {
+                                segments[k].x = run_start + (segments[k].x - run_start) * factor;
+                                segments[k].width *= factor;
+                                segments[k].ink_scale *= factor;
+                                // The ink is scaled about the pen the segment
+                                // now starts at, so that pen does not move a
+                                // second time: the transform maps it to itself.
+                                if (!segments[k].rotated) {
+                                    const TransformMatrix2D ink =
+                                        TransformMatrix2D::translation(segments[k].x, 0.0f)
+                                            .multiply(TransformMatrix2D::scale(factor, 1.0f))
+                                            .multiply(
+                                                TransformMatrix2D::translation(-segments[k].x, 0.0f));
+                                    if (segments[k].has_transform) {
+                                        segments[k].transform =
+                                            segments[k].transform.multiply(ink);
+                                    } else {
+                                        segments[k].has_transform = true;
+                                        segments[k].transform = ink;
+                                    }
+                                }
+                            }
+                        } else {
+                            const float per_gap =
+                                (adj.target - natural) / static_cast<float>(glyphs - 1);
+                            int before = 0;
+                            for (size_t k = run; k < stop; ++k) {
+                                segments[k].x += per_gap * static_cast<float>(before);
+                                segments[k].width +=
+                                    per_gap * static_cast<float>(segments[k].glyphs - 1);
+                                segments[k].extra += per_gap;
+                                before += segments[k].glyphs;
+                            }
+                            // Chromium's pen takes a gap after the last glyph
+                            // of the run too: what follows the run starts one
+                            // `per_gap` past the declared total.
+                            shift_run += per_gap;
+                        }
+                        // Whatever the run gained or lost, every later
+                        // segment starts where the adjusted pen left off.
+                        for (size_t k = stop; k < segments.size(); ++k) {
+                            segments[k].x += shift_run;
+                        }
+                    }
+                }
+                run = stop;
+            }
+
             // text-anchor is measured over the whole chunk, which is why the
-            // segments are laid out before any of them is drawn.
-            const float extent = cursor_x - segments.front().x;
+            // segments are laid out before any of them is drawn. The extent is
+            // the adjusted one: a `textLength` has already said how wide the
+            // run it names is.
+            const float extent =
+                segments.back().x + segments.back().width - segments.front().x;
             const std::string& anchor =
                 layout.styles[static_cast<size_t>(layout.glyphs[begin].style)].text_anchor;
             float shift = 0.0f;
@@ -3002,7 +3199,7 @@ void paint_text(CanvasRenderingContext2D& ctx, const SvgDocumentContext& doc_ctx
             else if (anchor == "end") shift = -extent;
             for (auto& seg : segments) seg.x += shift;
 
-            carry_x = cursor_x + shift;
+            carry_x = segments.back().x + segments.back().width + shift;
             carry_y = cursor_y;
         }
 
@@ -3027,11 +3224,20 @@ void paint_text(CanvasRenderingContext2D& ctx, const SvgDocumentContext& doc_ctx
                 bbox.include(seg.x + seg.width, seg.y + descent);
             }
         }
-        for (const auto& seg : segments) {
-            paint_text_segment(ctx, doc_ctx, layout.styles[static_cast<size_t>(seg.style)], seg,
-                               bbox);
-        }
+        chunks.push_back(TextChunkLayout{std::move(segments), bbox});
         begin = end;
+    }
+    return chunks;
+}
+
+void paint_text(CanvasRenderingContext2D& ctx, const SvgDocumentContext& doc_ctx,
+                const TextLayoutData& layout) {
+    const std::vector<TextChunkLayout> chunks = layout_text_chunks(layout, ctx);
+    for (const TextChunkLayout& chunk : chunks) {
+        for (const TextSegment& seg : chunk.segments) {
+            paint_text_segment(ctx, doc_ctx, layout.styles[static_cast<size_t>(seg.style)], seg,
+                               chunk.gradient_bbox);
+        }
     }
 }
 
@@ -3332,6 +3538,104 @@ BBox svg_map_bbox(const BBox& box, const TransformMatrix2D& matrix) {
     return mapped;
 }
 
+// Whether `owner` is `scope` or below it. A `<tspan>`'s box is the segments
+// its own text produced — and those of a deeper tspan inside it — while the
+// text on either side of it belongs to the parent alone.
+bool svg_owner_within(const Element* owner, const std::shared_ptr<Element>& scope) {
+    for (const Element* node = owner; node;) {
+        if (node == scope.get()) return true;
+        auto parent = std::dynamic_pointer_cast<Element>(node->parent());
+        node = parent.get();
+    }
+    return false;
+}
+
+// The box a `<text>` or `<tspan>` draws: the union of its laid-out glyph
+// segments' boxes, exactly where the painter puts them — the font's rounded
+// ascent and descent above and below each baseline, and the segment's
+// `textLength`-adjusted advance across. `getBoundingClientRect` follows the
+// same geometry, so both answers come from the one layout. The layout is
+// always collected from the root `<text>`, because that is where the pen
+// starts: a tspan's own box is its share of that one run.
+BBox svg_text_box(const std::shared_ptr<Element>& el, float ref_w, float ref_h) {
+    std::shared_ptr<Element> root = el;
+    while (root && to_lower_ascii(root->tag_name()) != "text") {
+        auto parent = std::dynamic_pointer_cast<Element>(root->parent());
+        if (!parent) break;
+        root = parent;
+    }
+    if (!root) return BBox();
+
+    // The style chain the painter resolves for the root: the nearest `<svg>`
+    // down to it, each resolving against its parent. A tspan's own style is
+    // resolved again inside the collector's walk, as the painter does.
+    std::vector<std::shared_ptr<Element>> chain;
+    for (std::shared_ptr<Node> node = root; node;) {
+        auto ancestor = std::dynamic_pointer_cast<Element>(node);
+        if (!ancestor) break;
+        chain.push_back(ancestor);
+        if (to_lower_ascii(ancestor->tag_name()) == "svg") break;
+        node = ancestor->parent();
+    }
+    std::reverse(chain.begin(), chain.end());
+    const float ref_size = std::hypot(ref_w, ref_h) / 1.41421356f;
+    SvgStyle style;
+    for (const auto& ancestor : chain) {
+        style = resolve_element_style(ancestor, style, ref_size);
+    }
+
+    // The document context the collector reads `<textPath>` references from:
+    // the nearest `<svg>`'s tree, indexed the way the painter indexes it.
+    SvgDocumentContext doc_ctx;
+    if (!chain.empty()) {
+        doc_ctx.viewport_w = ref_w;
+        doc_ctx.viewport_h = ref_h;
+        doc_ctx.index_tree(chain.front());
+    }
+
+    TextCollector collector(doc_ctx, ref_w, ref_h);
+    const TextLayoutData layout = collector.collect(root, style);
+    CanvasRenderingContext2D sink(1, 1);
+    const std::vector<TextChunkLayout> chunks = layout_text_chunks(layout, sink);
+
+    BBox box;
+    for (const TextChunkLayout& chunk : chunks) {
+        for (const TextSegment& seg : chunk.segments) {
+            if (seg.text.empty()) continue;
+            if (!svg_owner_within(seg.owner, el)) continue;
+            set_svg_canvas_font(sink, layout.styles[static_cast<size_t>(seg.style)]);
+            const auto metrics = sink.measure_text(seg.text);
+            const float ascent = std::round(metrics.font_bounding_box_ascent);
+            const float descent = std::round(metrics.font_bounding_box_descent);
+            if (seg.rotated) {
+                // A turned glyph can reach in any direction; its own advance
+                // and height are the reach, on both axes.
+                const float reach = ascent + descent + seg.width;
+                box.include(seg.x - reach, seg.y - reach);
+                box.include(seg.x + reach, seg.y + reach);
+            } else {
+                // The box reaches as far as the ink when the ink reaches
+                // further than the advance — a glyph whose ink runs past its
+                // own advance, and a `textLength` run whose declared total
+                // lands before its ink does — and no further left than the
+                // ink starts. Chromium 158 answers this way: a single `A`
+                // whose ink ends at 28 measures 28 where its advance is
+                // 27.375, and an `E` whose ink stops short measures its
+                // advance.
+                const float ink_right = (metrics.actual_bounding_box_right +
+                                         seg.extra * (seg.glyphs - 1)) *
+                                        seg.ink_scale;
+                const float right = seg.x + std::max(seg.width, ink_right);
+                const float ink_left = -metrics.actual_bounding_box_left * seg.ink_scale;
+                const float left = seg.x + std::min(0.0f, ink_left);
+                box.include(left, seg.y - ascent);
+                box.include(right, seg.y + descent);
+            }
+        }
+    }
+    return box;
+}
+
 // The box of `el` and everything it draws below it, with every descendant's
 // `transform` applied and `el`'s own excluded.
 BBox svg_bbox_walk(const std::shared_ptr<Element>& el, float ref_w, float ref_h, int depth,
@@ -3379,7 +3683,12 @@ BBox svg_bbox_walk(const std::shared_ptr<Element>& el, float ref_w, float ref_h,
             }
         }
     }
-    BBox box = svg_own_geometry(el, ref_w, ref_h);
+    BBox box;
+    if (tag == "text" || tag == "tspan") {
+        box = svg_text_box(el, ref_w, ref_h);
+    } else {
+        box = svg_own_geometry(el, ref_w, ref_h);
+    }
     // A zero-sided rectangle has a box when queried directly, but it does
     // not contribute geometry to an instanced symbol's container box.
     if ((in_symbol_instance || in_svg_container) && tag == "rect" && box.valid() &&
@@ -3445,6 +3754,11 @@ BBox svg_bbox_walk(const std::shared_ptr<Element>& el, float ref_w, float ref_h,
         }
         return target_box;
     }
+    // A text element's box is its own laid-out glyphs. A `<tspan>` below it
+    // is already part of that layout, and walking into it would answer the
+    // tspan's box on its own — with no pen before it — and union a phantom
+    // at the origin into the parent's box.
+    if (tag == "text" || tag == "tspan") return box;
     for (const auto& child : el->children()) {
         auto child_el = std::dynamic_pointer_cast<Element>(child);
         if (!child_el) continue;

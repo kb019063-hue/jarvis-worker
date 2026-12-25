@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><style>html,body{margin:0;background:white}canvas{display:block}</style><canvas id="c" width="320" height="160"></canvas><script>
+var out=document.getElementById('c').getContext('2d');out.fillStyle='white';out.fillRect(0,0,320,160);
+function attempt(x,v){try{x.globalAlpha=v;}catch(e){}}
+function paint(x){
+ x.fillStyle='white';x.fillRect(0,0,320,80);
+ x.globalAlpha=0.1;x.fillStyle='#ff0000';x.fillRect(0,0,64,80);
+ attempt(x,0.5);x.fillStyle='#00ff00';x.fillRect(64,0,64,80);
+ attempt(x,Symbol());x.fillStyle='#0000ff';x.fillRect(128,0,64,80);
+ attempt(x,{valueOf:function(){return 0.25;}});x.fillStyle='#ff00ff';x.fillRect(192,0,64,80);
+ attempt(x,2);x.fillStyle='#00ffff';x.fillRect(256,0,64,80);
+}
+var a=document.createElement('canvas');a.width=320;a.height=80;paint(a.getContext('2d'));out.drawImage(a,0,0);
+var b=new OffscreenCanvas(320,80),x=b.getContext('2d');paint(x);out.putImageData(x.getImageData(0,0,320,80),0,80);
+</script>

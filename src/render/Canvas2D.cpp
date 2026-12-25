@@ -1454,7 +1454,7 @@ void CanvasRenderingContext2D::record_captured_off_pixel(long long x, long long 
     // Fold the paint alpha, the coverage and the global alpha into the pixel
     // exactly as `set_pixel_safe`'s capture branch does on-canvas. The whole
     // pixel survives: a shadow's blur consumes its alpha, a filter its colour.
-    const float ga = std::clamp(global_alpha, 0.0f, 1.0f);
+    const float ga = static_cast<float>(std::clamp(global_alpha, 0.0, 1.0));
     Color recorded = c;
     recorded.a = static_cast<uint8_t>(std::clamp(
         std::lround(static_cast<float>(recorded.a) * ga * (static_cast<float>(coverage) / 255.0f)), 0l, 255l));
@@ -2242,7 +2242,7 @@ Color compose_source_over_with_coverage(
     };
     const float shape_share = static_cast<float>(metadata.shape_coverage) / 255.0f;
     const float clip_factor = static_cast<float>(metadata.clip_coverage) / 255.0f;
-    const float global_alpha = std::clamp(metadata.global_alpha, 0.0f, 1.0f);
+    const float global_alpha = static_cast<float>(std::clamp(metadata.global_alpha, 0.0, 1.0));
     const float source_alpha = (static_cast<float>(metadata.original_alpha) * kInv255f) *
                                global_alpha * shape_share;
     const int sa = round_byte(source_alpha * 255.0f);
@@ -3103,7 +3103,7 @@ void CanvasRenderingContext2D::replay_captured() {
     // The source alpha includes paint alpha, glyph/shape coverage, and global
     // alpha. Geometry coverage alone would cast an opaque shadow even for a
     // transparent gradient (or a transparent image).
-    const float saved_global_alpha = global_alpha;
+    const double saved_global_alpha = global_alpha;
     global_alpha = 1.0f; // capture has already applied it to each pixel
     if (m_captured_pixels.size() == size) {
         paint_shadow();
@@ -3474,7 +3474,7 @@ void CanvasRenderingContext2D::composite_pixel_at(long long x, long long y, Colo
         // Inside a ShadowCapture: the primitive is not painted yet. Its colour
         // and coverage are kept, and the capture paints the shadow and then the
         // primitive when the primitive's own call returns.
-        const float ga_c = std::clamp(global_alpha, 0.0f, 1.0f);
+        const float ga_c = static_cast<float>(std::clamp(global_alpha, 0.0, 1.0));
         Color recorded = c;
         recorded.a = static_cast<uint8_t>(std::clamp(
             std::lround(static_cast<float>(recorded.a) * ga_c * (static_cast<float>(eff_cov) / 255.0f)), 0l, 255l));
@@ -3488,7 +3488,7 @@ void CanvasRenderingContext2D::composite_pixel_at(long long x, long long y, Colo
     }
 
     const uint8_t original_alpha = c.a;
-    const float ga = std::clamp(global_alpha, 0.0f, 1.0f);
+    const float ga = static_cast<float>(std::clamp(global_alpha, 0.0, 1.0));
     // Under a `DestinationReadGuard` the destination is the pixel as it was
     // before this primitive; the bitmap already holds the empty-source result.
     Color dst = Color::from_argb(m_image->pixels[idx]);
@@ -7307,7 +7307,7 @@ JsValue CanvasRenderingContext2D::to_js_value(std::shared_ptr<CanvasRenderingCon
             if (!args.empty()) {
                 const double v = args[0].to_number();
                 if (std::isfinite(v) && v >= 0.0 && v <= 1.0) {
-                    get_ctx()->global_alpha = static_cast<float>(v);
+                    get_ctx()->global_alpha = v;
                 }
             }
             return JsValue::make_undefined();

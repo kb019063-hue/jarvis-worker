@@ -28,6 +28,16 @@ the record on is the element's own `disabled` attribute: it reflects into the
 sheet's `disabled`, switching the sheet off and on while the record and its
 rules stay.
 
+The cut that keeps the added work off the `getComputedStyle` hot path: the
+cascade's `type` check reads the attribute through the pointer, not
+`get_attribute` (one map lookup when the sheet has no `type`, the common
+case), and `sheet_of` reads a `<style>`'s text again only when the connection
+epoch moved or a `textContent` write is pending -- the two ways its text
+changes -- instead of on every call. A `<link>`'s text is a loaded resource
+whose `href` can change without either, so it is still read on every call.
+The branches fire on the same conditions as before; the lifetime behaviour
+this task holds is unchanged.
+
 ## Files
 
 `src/js/DomStyleBindings.cpp` (`sheet_of`, the gCS collect loops),

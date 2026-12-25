@@ -9621,17 +9621,28 @@ std::shared_ptr<ParsedSheet> sheet_of(Realm& realm, Element& element) {
     StylePart& part = realm.part<StylePart>();
     SheetEntry& entry = part.sheet_objects[&element];
     element.watch_sheet_connection();
+    // A `<style>`'s text changes only through a child-list mutation, a text
+    // node's data write, a `textContent` write or a round trip out of and back
+    // into the document -- each of which moves the connection epoch or leaves
+    // a pending text-write. When neither moved, the text is the one the entry
+    // names, and reading it again would cost the read on every `sheet_of` of
+    // the page for nothing. A `<link>`'s text is a loaded resource, and its
+    // `href` can be written without any of those, so its text is read again on
+    // every call.
+    bool epoch_moved = false;
+    // The pending flag is consumed on every call, as it was: a write before
+    // the sheet was first built must not stay pending and make the next
+    // access re-make a sheet that was already made from the text.
+    const bool text_write_pending = element.take_sheet_text_write();
+    if (entry.sheet && !is_html_element(element, "link")) {
+        epoch_moved = entry.connection_epoch != element.sheet_connection_epoch();
+        if (!epoch_moved && !text_write_pending) return entry.sheet;
+    }
     // Phase 1179: the text as written — an `@import` stays a rule — and the
     // URL its imports resolve against: the document base URL for a `<style>`,
     // the address the sheet was loaded from for a `<link>`.
     std::string base_url;
     const std::string text = sheet_text_and_base(element, base_url);
-    // A `textContent` write whose text changed made the browser's sheet again
-    // from the text (recorded by `set_text_content` under its sheet-children
-    // suppression). Consume it here, whatever the entry holds: the write's
-    // effect is applied on the next sheet access, and a later access must not
-    // re-make a sheet that was already made from the text.
-    const bool text_write_pending = element.take_sheet_text_write();
     // The record of a written sheet ends when the browser's sheet does: the
     // element's children change (text set, a node added, a text node's data
     // written), the element leaves a document or enters one, its `innerHTML`
@@ -9658,7 +9669,7 @@ std::shared_ptr<ParsedSheet> sheet_of(Realm& realm, Element& element) {
     // a write through an object held before the round trip reaches neither
     // cascade (`refresh_element_record` skips it). The entry's object is cleared
     // so `sheet_object` makes the new one.
-    if (entry.sheet && entry.connection_epoch != element.sheet_connection_epoch()) {
+    if (entry.sheet && epoch_moved) {
         auto parsed = std::make_shared<ParsedSheet>();
         parsed->owner_realm_id = realm.id;
         std::size_t at = 0;
@@ -11011,7 +11022,13 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                 // whose only rule came from such a sheet (suite 1107, Virel's
                 // Chromium 158 trial of 22 December).
                 if (owner->has_attribute("disabled")) continue;
-                if (owner && !DocumentStyles::is_css_type_attr(owner->get_attribute("type"))) continue;
+                // The `type` attribute is read through the pointer, not
+                // `get_attribute`: a sheet of the common kind has no `type`
+                // at all, and the check is one map lookup then, not a string
+                // built on every `getComputedStyle` of the page.
+                if (const std::string* type = owner->attribute("type")) {
+                    if (!DocumentStyles::is_css_type_attr(*type)) continue;
+                }
                 if (part.is_disabled(part.style_sheets[i].get())) continue;
             }
             // The sheet's own media list decides, through the one evaluator
@@ -11155,7 +11172,11 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                 // cascade skips it entirely, as it does for the document's
                 // sheets above.
                 if (owner->has_attribute("disabled")) return true;
-                if (!DocumentStyles::is_css_type_attr(owner->get_attribute("type"))) return true;
+                // The `type` attribute is read through the pointer, as the
+                // document's sheets above.
+                if (const std::string* type = owner->attribute("type")) {
+                    if (!DocumentStyles::is_css_type_attr(*type)) return true;
+                }
                 if (part.is_disabled(sheet.get())) return true;
                 // The owner's `media` attribute feeds the sheet's list, the
                 // way the document's sheets get it above (Phase 864), so a

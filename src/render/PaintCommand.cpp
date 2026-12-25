@@ -1878,13 +1878,27 @@ if (!box->line_boxes.empty()) {
                     place_object_image(*frag.box->style, frag.box->dimensions.content,
                                        static_cast<float>(img_cmd.image->width),
                                        static_cast<float>(img_cmd.image->height));
-                if (placed.clip) {
-                    list.add(PushClipCommand{frag.box->dimensions.content, fs.border_radius});
+                // The border radius belongs to the box, not to the picture
+                // inside it: a letterboxed or shifted picture has crisp
+                // corners where the box's edge is straight (Chromium 158
+                // paints `contain`'s band square inside a rounded box), so
+                // once the picture is not the content rectangle itself the
+                // rounded clip goes around the content box and the draw
+                // takes no radius of its own (Virel's trial, row 118).
+                const float radius = fs.border_radius;
+                const bool moved =
+                    placed.dest.x != frag.box->dimensions.content.x ||
+                    placed.dest.y != frag.box->dimensions.content.y ||
+                    placed.dest.width != frag.box->dimensions.content.width ||
+                    placed.dest.height != frag.box->dimensions.content.height;
+                const bool need_clip = placed.clip || (moved && radius > 0.0f);
+                if (need_clip) {
+                    list.add(PushClipCommand{frag.box->dimensions.content, radius});
                 }
                 img_cmd.rect = placed.dest;
-                img_cmd.border_radius = fs.border_radius;
+                img_cmd.border_radius = need_clip ? 0.0f : radius;
                 list.add(img_cmd);
-                if (placed.clip) list.add(PopClipCommand{});
+                if (need_clip) list.add(PopClipCommand{});
             }
 
             // Use each ancestor's original style so a child declaration cannot
@@ -1970,16 +1984,28 @@ if (box->image || node_animation) {
     cmd.image = node_animation ? node_animation->current_frame() : box->image;
     // Where in the content box the picture stands: `object-fit` sizes it
     // and `object-position` moves it (CSS Images 3 §4.4, §4.3); a fit that
-    // overflows the box is clipped to it (Phase 1418).
+    // overflows the box is clipped to it (Phase 1418). The border radius
+    // is the box's and not the picture's: a letterboxed or shifted
+    // picture has crisp corners where the box's edge is straight, so once
+    // the picture is not the content rectangle itself the rounded clip
+    // goes around the content box and the draw takes no radius of its own
+    // (Virel's trial, row 118).
     const ObjectImagePlacement placed =
         place_object_image(s, box->dimensions.content,
                            static_cast<float>(cmd.image->width),
                            static_cast<float>(cmd.image->height));
-    if (placed.clip) list.add(PushClipCommand{box->dimensions.content, s.border_radius});
+    const float radius = s.border_radius;
+    const bool moved =
+        placed.dest.x != box->dimensions.content.x ||
+        placed.dest.y != box->dimensions.content.y ||
+        placed.dest.width != box->dimensions.content.width ||
+        placed.dest.height != box->dimensions.content.height;
+    const bool need_clip = placed.clip || (moved && radius > 0.0f);
+    if (need_clip) list.add(PushClipCommand{box->dimensions.content, radius});
     cmd.rect = placed.dest;
-    cmd.border_radius = s.border_radius;
+    cmd.border_radius = need_clip ? 0.0f : radius;
     list.add(cmd);
-    if (placed.clip) list.add(PopClipCommand{});
+    if (need_clip) list.add(PopClipCommand{});
 }
 }
 

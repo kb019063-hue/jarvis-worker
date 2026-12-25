@@ -754,6 +754,9 @@ void Element::attribute_changed(const Attribute& attribute, const std::string* o
     const std::string old_val = had_old ? *old_value : std::string();
     mark_needs_layout();
     bump_tree_version();
+    if (!is_foreign() && !ns && local == "popover" && m_rare && m_rare->popover_open) {
+        if (had_old && normalize_popover_mode(old_val) != popover_mode()) set_popover_open(false);
+    }
     if (m_tag_name == "input" || m_tag_name == "option") {
         forms::attribute_changed(*this, name, had_old, old_val);
     }
@@ -789,6 +792,7 @@ void Element::attribute_removed(const Attribute& attribute, const std::string& o
     const std::string* ns = attribute.ns;
     mark_needs_layout();
     bump_tree_version();
+    if (!is_foreign() && !ns && local == "popover") set_popover_open(false);
     if (m_tag_name == "input" || m_tag_name == "option") {
         forms::attribute_changed(*this, name, true, old_value);
     }

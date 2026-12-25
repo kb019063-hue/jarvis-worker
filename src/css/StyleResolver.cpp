@@ -1825,6 +1825,18 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
         center, hgroup, menu, dir, search, listing, hr {
             display: block;
         }
+        /* HTML's popover rendering: closed by default, fixed and fit-content
+           when shown. The hiding rule is a normal UA declaration: an author
+           display value can override it, as it can for a closed dialog. */
+        [popover] {
+            position: fixed;
+            top: 0; right: 0; bottom: 0; left: 0;
+            width: fit-content; height: fit-content;
+            margin: auto; border: solid; padding: 0.25em; overflow: auto;
+            color: #000000; background-color: #ffffff;
+        }
+        [popover]:not(:popover-open) { display: none; }
+        [popover]:popover-open { display: block; }
         li { display: list-item; }
         ol { list-style-type: decimal; }
         :is(ol, ul, menu, dir) :is(ul, menu, dir) { list-style-type: circle; }
@@ -2418,6 +2430,8 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
                 // to "matches", which made `dialog:modal` true for every dialog.
                 auto document = element->owner_document();
                 if (!document || document->modal_dialog().get() != element.get()) return false;
+            } else if (name == "popover-open") {
+                if (!element->popover_open()) return false;
             } else if (name == "open") {
                 if (element->is_foreign() ||
                     (element->tag_name() != "details" && element->tag_name() != "dialog") ||

@@ -413,7 +413,35 @@ void define_common_element_members(Iface& I, bool (*accepts)(const Node&)) {
 void setup_html_element(Iface& I) {
     Html H(I);
     reflect(I, "s:title s:lang b:hidden s:accessKey:accesskey b:inert s:inputMode:inputmode "
-               "s:enterKeyHint:enterkeyhint s:autocapitalize s:popover s:role");
+               "s:enterKeyHint:enterkeyhint s:autocapitalize s:role");
+    H.accessor("popover",
+        [](Realm&, Element& el) {
+            const std::string mode = el.popover_mode();
+            return mode.empty() ? null() : str(mode);
+        },
+        [](Realm&, Element& el, const JsValue& value) {
+            if (value.is_nullish()) el.remove_attribute("popover");
+            else el.set_attribute("popover", to_str(value));
+        });
+    H.method("showPopover", 0, [](Realm& r, Element& el, Args) {
+        set_popover_visibility(r, el, true);
+        return undefined();
+    });
+    H.method("hidePopover", 0, [](Realm& r, Element& el, Args) {
+        set_popover_visibility(r, el, false);
+        return undefined();
+    });
+    H.method("togglePopover", 0, [](Realm& r, Element& el, Args args) {
+        bool open = !el.popover_open();
+        if (!args.empty() && !args[0].is_undefined()) {
+            if (args[0].is_object_like()) {
+                const JsValue force = args[0].get_property("force");
+                if (!force.is_undefined()) open = to_bool(force);
+            } else open = to_bool(args[0]);
+        }
+        set_popover_visibility(r, el, open);
+        return boolean(el.popover_open());
+    });
     H.keyword("dir", {"ltr", "rtl", "auto"}, "", "");
     H.accessor("draggable",
         [](Realm&, Element& el) {
@@ -6273,6 +6301,55 @@ void setup_link_element(Iface& I) {
 }
 
 } // namespace
+
+bool set_popover_visibility(Realm& realm, Element& element, bool open) {
+    if (element.popover_mode().empty()) {
+        throw_dom(realm, "NotSupportedError", "The element has no popover attribute.");
+    }
+    if (open && !element.is_connected()) {
+        throw_dom(realm, "InvalidStateError", "A disconnected popover cannot be shown.");
+    }
+    const bool old = element.popover_open();
+    if (old == open) return true;
+    const JsValue target = wrap(realm, element);
+    auto event = [&](const char* type, bool cancelable) {
+        return make_event(realm, "ToggleEvent", type, false, cancelable,
+                          {{"oldState", str(old ? "open" : "closed")},
+                           {"newState", str(open ? "open" : "closed")}}, false);
+    };
+    if (!dispatch(realm, target, event("beforetoggle", open), true)) return false;
+    if (element.popover_open() == open) return true;
+    if (element.popover_mode().empty()) return false;
+    element.set_popover_open(open);
+    if (element.queue_popover_toggle(old)) {
+        Realm* live = &realm;
+        std::weak_ptr<Element> weak = shared(element);
+        EventLoop::default_loop().post_task([live, weak]() {
+            auto el = weak.lock();
+            if (!el || !live->alive) return;
+            bool initial = false;
+            if (!el->take_popover_toggle(initial) || !el->is_connected()) return;
+            const bool current = el->popover_open();
+            JsValue toggle = make_event(*live, "ToggleEvent", "toggle", false, false,
+                                        {{"oldState", str(initial ? "open" : "closed")},
+                                         {"newState", str(current ? "open" : "closed")}}, false);
+            dispatch(*live, wrap(*live, *el), toggle, true);
+        });
+    }
+    return true;
+}
+
+void activate_popover(Realm& realm, Element& invoker) {
+    const std::string* id = invoker.attribute("popovertarget");
+    if (!id || id->empty()) return;
+    auto root = invoker.shared_from_this();
+    for (auto parent = root->parent(); parent; parent = root->parent()) root = std::move(parent);
+    auto target = root->descendant_with_id(*id);
+    if (!target || !target->is_connected() || target->popover_mode().empty()) return;
+    const std::string action = ascii_lower(invoker.get_attribute("popovertargetaction"));
+    const bool open = action == "show" ? true : action == "hide" ? false : !target->popover_open();
+    set_popover_visibility(realm, *target, open);
+}
 
 void close_dialog(Realm& r, Element& el, const JsValue& return_value) {
     if (!el.has_attribute("open")) return;

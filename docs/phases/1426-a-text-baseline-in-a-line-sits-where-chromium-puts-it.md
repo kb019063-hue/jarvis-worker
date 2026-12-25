@@ -49,6 +49,18 @@ Suite `tests/suites/1426-a-text-baseline-in-a-line-sits-where-chromium-puts-it.c
 asserts the 142 Chromium answers in one string; it passes (`make suite`, and
 `make -j2 test` with every existing suite: 1237 passed).
 
+## What the lanes said
+
+On the head of this phase, with the same build:
+
+- `make -j2 test`: all 1237 engine suites passed (the new suite was added after
+  that run, and was run on its own: `make suite`, passed; `make asan-suite`, passed).
+- `make reftests`: exit 0; the pairs that differ are the ones already listed.
+- `make reference-diff`: 36 pages measured, 321 boxes graded, 0 disagree with Chromium.
+- `make diff-trees`: 1500 trees equal to parse5 in both runs, 0 differ.
+- `make wpt`: 10135 of 10390 subtests pass; 0 failures that are not listed.
+- `make diff-computed` and `make diff-style-api`: every graded answer agrees.
+
 ## Still open
 
 - A picture on `vertical-align: middle` and `text-bottom`: #1425 (Quail).

@@ -107,6 +107,14 @@ one_suite: 1 suite(s) passed, each alone: element_reflects_role_and_aria_strings
 The clean sanitizer rebuild used one compiler from the outset to fit the
 3.9 GB sandbox; no concurrent heavy work or suppression. Full sanitizer/deep
 suites remain the landing lot's CI, not a local full-run claim.
+Exclusive `make -j1 fuzz` then passes (exit 0), with nothing heavy beside it:
+400 parser mutations; 400 layout/render/image runs; 1,927 original XML inputs
+and 600 XML mutations; 2,400 media mutations; 5,009 color inputs; Brotli's 53
+valid/49 cap/6 invalid/2,000 mutated inputs; network 57 curated cases plus 150
+mutations, all four planted controls caught. No finding or known exception.
+The parser/pipeline/XML lanes use the built sanitizer executable; media,
+color, Brotli and network use the target's normal-build helpers/binary.
+
 No README suite count, expected ledger or floor changes.
 
 ## Cost

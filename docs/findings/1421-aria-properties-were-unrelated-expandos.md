@@ -29,7 +29,8 @@ All **1,238 plain suites + 114 cross-origin checks** pass. The phase records
 commands and costs; broad HTML/JS/DOM/URL/XML/WPT checks and tree/XML
 differentials pass, as do all five CSS/collection lanes with unchanged ledgers.
 The own isolated ASan/UBSan suite also passes (exit 0, one compiler). Full
-sanitizer/deep suites remain the landing lot’s CI.
+sanitizer/deep suites remain the landing lot’s CI. Exclusive `make -j1 fuzz`
+also passes all seven lanes, zero findings and all four network controls caught.
 
 ## Still open
 

@@ -73,7 +73,7 @@ standard now makes, which is 1,967 of the 1,973.
 | **`delete` in strict code** | The operator is ECMAScript `DeletePropertyOrThrow`: a property that is not configurable answers `false` in sloppy code and is a `TypeError` in strict code, with V8's words (`Cannot delete property 'x' of #<Object>`, `of [object Array]`, `of #<Map>`, …). An array's `length` is now refused at all — it is computed, not stored, and used to answer `true` without removing anything. `delete name` is answered rather than always `false`: a `var` is not deletable, a configurable property of the global object goes, a name that resolves to nothing is `true`, and `this` is `true`; in strict code it is the language's early `SyntaxError`. `Reflect.deleteProperty` keeps answering `false` in both modes (Phase 123, finding 128). Still open: an array index defined by a descriptor keeps no attributes of its own, so deleting one does not throw | `make test`, suite `a_strict_delete_refuses_what_it_cannot_remove` |
 | **Collection's answer, invariants checked** | The collector's answer is checked in-process and through the CLI: unreachable cycles of every shape are reclaimed (self, mutual, closure, self-containing array), a global-kept thread of a graph is untouched while the cyclic pile around it is reclaimed, and the live set stays flat across 24 churn rounds within 16 cells | `make test`, suites `gc_oracle_cycles_are_reclaimed`, `gc_oracle_retention_is_exact`, `gc_oracle_repeated_churn_stays_flat`; `make gc-oracle` |
 | **Automatic GC at safe points** | Per-agent allocation threshold (`kDefaultAutoGcMinThreshold = 8192` cells, growing geometrically as `max(min_threshold, surviving_agent_cells)` after each collection) triggers collection automatically at the existing statement and bytecode safe points without calling `gc()` (Phase 145, finding 150). Peak RSS on `for (var i = 0; i < 400000; i++) o = { a: i }` drops **412.4 → 18.1 MiB** (-95.6%) and 3,000,000 iterations finishes in **2.16 s at 18.0 MiB** (previously >3 GB). Still open: native-capture leaks (`o.b = f.bind(o)`, pending timers), event-loop turn safe points, and incremental/generational collection | `make test`, suites `automatic_gc_threshold_and_geometric_growth`, `automatic_gc_reclaims_churn_without_calling_gc`; `make gc-oracle`; `make verify-gc-stress` |
-| Engine unit tests | 1202<!--metrics:unit_suites/int--> suites + 114 cross-origin/channel checks, all passing | `make test` |
+| Engine unit tests | 1223<!--metrics:unit_suites/int--> suites + 114 cross-origin/channel checks, all passing | `make test` |
 | **Shared `ComputedStyle` & enum compaction** | At Phase 71, `LayoutBox` fell from 1,320 to **344 B** (352 B after the canvas metadata of Phase 170) and `InlineFragment` from 1,064 to **88 B**. They hold a 16-byte `SharedComputedStyle` deduplicated per layout build (`ComputedStylePool`), with copy-on-write percentage resolution and `uint8_t` enums/bitmasks (Phase 71, finding 77). Peak RSS on 100k `word <b>bold</b> ` drops **1,382.3 → 352.0 MiB** (-74.5%) with identical paint dumps | `make bench-styles`; `make test` |
 | **Map/Set iterator cursors** | A completed iterator unregisters its remapping cursor immediately; `new_cursor()` prunes abandoned partial iterators only at geometric registry sizes. Node-recorded cases keep two iterators live across compaction, insertion, `clear()`, and `done`; in two equal 8,192-loop batches in one process with no `gc()`, the later Map and Set batch may take no more than 2.25× the earlier one plus 40 ms, and both batches must sum every value | `make verify-collection-iterators`; `make bench-collections` |
 | **Per-glyph font fallback** | A codepoint the primary face does not cover is drawn from the next discovered system face that has it, loaded lazily (Phase 64). The oracle is the measured `cmap` coverage of two faces, not an assumption: `'A'` is in both DejaVuSans and the vendored Ahem, `'Ā'` in DejaVu only, `'一'` (`U+4E00`) in Ahem only | `make test`, suite `per_glyph_font_fallback` |
@@ -134,7 +134,7 @@ make url-conformance # URL parsing and setters (web-platform-tests data)
 make xml-conformance # the XML parser: the W3C suite, downloaded the first time
 make wpt             # web-platform-tests for dom/nodes and domparsing, with testharness.js
 make diff-xml        # generated XML read here, by Expat and by libxml2; serialized trees read back
-make test            # 1202<!--metrics:unit_suites/int--> engine suites + 114 cross-origin Window/Location/channel checks
+make test            # 1223<!--metrics:unit_suites/int--> engine suites + 114 cross-origin Window/Location/channel checks
 make gc-oracle       # the collector's invariants through the CLI: cycles reclaimed, the live set flat, reached data intact
 make check-numbers   # the numbers above still divide and still count, and every marked figure and floor agrees (tools/ci/check_numbers.py)
 make check-suites    # every suite that runs script begins through TestPage, so two new ones merge cleanly (tools/ci/check_suites.py)
@@ -660,7 +660,7 @@ Litebird implements the complete modern browser rendering pipeline:
 - **Percentage lengths (Phase 18):** `width`, `height`, `min`/`max` dimensions, `margin` and `padding` percentages resolve against the containing block at layout time (`width: 50%` is half the parent, not fifty pixels), and percentage table cells resolve against the table width.
 - **Relative and viewport units (Phase 15):** `em`/`ex`/`ch` resolve against the element's own computed font size, `rem` against the root size, and `vw`/`vh`/`vmin`/`vmax` against the viewport; `pt`, `pc`, `in`, `cm`, `mm` and `q` are converted to CSS pixels.
 - **Specificity Calculation:** Computes `(ID, Class, Tag)` triples for accurate cascade resolution.
-- **Built-in User-Agent Stylesheet:** Default styling for headings, paragraphs and layout blocks. Layout reads a short sheet of its own, not the standard's that `getComputedStyle` reads: a list has no marker and no indent yet, and `form`, `figure`, `dl` and `hr` are not blocks ([task](docs/tasks/873-layout-has-a-user-agent-sheet-of-its-own.md)).
+- **Built-in User-Agent Stylesheet:** Default styling for headings, paragraphs and layout blocks. Layout reads a short sheet of its own, not the standard's that `getComputedStyle` reads: it now paints `hr`'s standard inset border; remaining gaps are the lines and colors of `u`/`ins`/`s`/`del`/`mark`/links/`code` ([task](docs/tasks/873-layout-has-a-user-agent-sheet-of-its-own.md)).
 - **Style Resolver:** Combines User-Agent styles, Author stylesheets, and inline `style="..."` attributes with property inheritance (`color`, `font-size`, `text-align`).
 
 ### 5. Layout Engine: Block, Flexbox, Grid, Positioning & IFC (`include/litebird/layout/`)
@@ -832,7 +832,7 @@ twice.
 # Build the main litebird CLI
 make
 
-# Run the 1202<!--metrics:unit_suites/int--> engine test suites
+# Run the 1223<!--metrics:unit_suites/int--> engine test suites
 make test
 
 # Check the collector's invariants through the CLI
@@ -860,13 +860,13 @@ make gc-oracle
 # 6. Run the live EventLoop Timer & Interactive Counter application
 ./build/litebird examples/timer_counter.html
 
-# 6. Run the DOM EventTarget and Mark-and-Sweep GC showcase
+# 7. Run the DOM EventTarget and Mark-and-Sweep GC showcase
 ./build/litebird examples/events_and_gc.html
 
-# 7. Render an Inline Formatting Context (IFC) page with mixed inline badges
+# 8. Render an Inline Formatting Context (IFC) page with mixed inline badges
 ./build/litebird examples/ifc.html
 
-# 8. Render a Flexbox layout with responsive cards and navbar
+# 9. Render a Flexbox layout with responsive cards and navbar
 ./build/litebird examples/flexbox.html
 ```
 
@@ -878,6 +878,7 @@ make gc-oracle
 | :--- | :--- |
 | `--shell [file/url]` | Launch interactive TUI Browser Shell |
 | `--dump-dom` | Print the hierarchical DOM tree |
+| `--dump-dom-webplatform` | Print the DOM in the WPT/html5lib tree-dump format |
 | `--dump-css` | Print parsed CSS rules and specificity calculations |
 | `--dump-layout` | Print the computed Layout Box tree with geometry |
 | `--dump-paint` | Print atomic display list commands |
@@ -893,6 +894,10 @@ make gc-oracle
 | `--wall-limit=<seconds>` | How much real time the page's callbacks get once it has loaded (default 10). When that limit ends a run with callbacks still due, one line on standard error says so; a test runner with a timeout of its own passes it here (`run_wpt.py` does) |
 | `--xml-canonical <file>` | Read the file as XML and print its canonical form, the one the XML conformance suite compares. Exits 0 for a well-formed document, 1 for one that is not (the reason on standard error), 3 for an encoding this build cannot read |
 | `--xml-events <file>` | Read the file as XML and print what the parser reports, one line an event (`tools/fuzz/diff_xml.py` compares these with Expat and libxml2). The same exit statuses |
+| `--fragment-context=<C>` | Parse the input as a fragment with context element `C` |
+| `--scripting=off` | Parse with the scripting flag disabled |
+| `--gc-stress=<SEED>[:<N>]` | Collect garbage at a seeded safe point about every `N` allocations (default 16), so a program's output must not depend on when it is collected |
+| `--map-origin=<ORIG>=<DIR>` | Serve HTTP(S) requests to origin `ORIG` from the local directory `DIR` |
 | `--repl` | Launch the interactive JavaScript & DOM REPL |
 
 ---
@@ -903,14 +908,14 @@ make gc-oracle
 make test
 ```
 
-Output (1202<!--metrics:unit_suites/int--> suites; the first and last lines shown):
+Output (1223<!--metrics:unit_suites/int--> suites; the first and last lines shown):
 ```text
 === Running Litebird Browser Engine Test Suite ===
 
 Running test: a_suite_in_a_file_of_its_own_is_run_without_a_line_in_main... PASSED
 Running test: color_parsing... PASSED
 ...
-All 1202<!--metrics:unit_suites/int--> engine test suites passed successfully!
+All 1223<!--metrics:unit_suites/int--> engine test suites passed successfully!
 ```
 
 ```bash
@@ -1070,7 +1075,7 @@ between halves, `indexOf` between halves, and a `substring` piece read then
 completed) against Node.js under a one-second guard (`14 / 22 / 11 / 17 / 154 /
 17 ms`, versus `58 / 242 / 893 ms` at 5k/10k/20k for read-between-halves
 before), `make bench` runs all 45 cases, `make tsan` passes under TSan and
-ASan+UBSan, `make test` passes 1202/1202<!--metrics:unit_suites/pair--> suites, and `make diff-strings` prints
+ASan+UBSan, `make test` passes 1223/1223<!--metrics:unit_suites/pair--> suites, and `make diff-strings` prints
 `50485 / 50580`. Remaining nuances: in JS, `s += '\uD83D\uDE00'; s =
 s.substring(0, s.length - 1); s += '\uDE00'` still keeps `refs == 2` across
 the variable slot and operand temporary during `+=` (though single-owner C++

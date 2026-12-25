@@ -1450,6 +1450,593 @@ DateFormatState* date_format_of(const char* what) {
     return state;
 }
 
+// ---------------------------------------------------------------------------
+// ListFormat
+// ---------------------------------------------------------------------------
+//
+// ECMA-402 §14 over the four locale patterns this engine carries (`en-US`,
+// `en-GB`, `fr-FR`, `de-DE`): conjunction, disjunction and unit in long, short
+// and narrow widths, with `format`, `formatToParts`, `resolvedOptions` and
+// `supportedLocalesOf`. Every separator — Oxford comma in `en-US` vs none in
+// `en-GB`, `&` in `en-US` short conjunction, `de-DE` `unit` keeping `, ` for
+// pairs and ` und ` for three or more — was read out of Node v22.22.3.
+
+enum class ListType : int { Conjunction = 0, Disjunction = 1, Unit = 2 };
+enum class ListStyle : int { Long = 0, Short = 1, Narrow = 2 };
+
+struct ListPattern {
+    const char* pair;
+    const char* start;
+    const char* middle;
+    const char* end;
+};
+
+constexpr ListPattern kListPatterns[4][3][3] = {
+    // en-US
+    {
+        {
+            {" and ", ", ", ", ", ", and "},
+            {" & ", ", ", ", ", ", & "},
+            {", ", ", ", ", ", ", "},
+        },
+        {
+            {" or ", ", ", ", ", ", or "},
+            {" or ", ", ", ", ", ", or "},
+            {" or ", ", ", ", ", ", or "},
+        },
+        {
+            {", ", ", ", ", ", ", "},
+            {", ", ", ", ", ", ", "},
+            {" ", " ", " ", " "},
+        },
+    },
+    // en-GB
+    {
+        {
+            {" and ", ", ", ", ", " and "},
+            {" and ", ", ", ", ", " and "},
+            {", ", ", ", ", ", ", "},
+        },
+        {
+            {" or ", ", ", ", ", " or "},
+            {" or ", ", ", ", ", " or "},
+            {" or ", ", ", ", ", " or "},
+        },
+        {
+            {", ", ", ", ", ", ", "},
+            {", ", ", ", ", ", ", "},
+            {" ", " ", " ", " "},
+        },
+    },
+    // fr-FR
+    {
+        {
+            {" et ", ", ", ", ", " et "},
+            {" et ", ", ", ", ", " et "},
+            {", ", ", ", ", ", ", "},
+        },
+        {
+            {" ou ", ", ", ", ", " ou "},
+            {" ou ", ", ", ", ", " ou "},
+            {" ou ", ", ", ", ", " ou "},
+        },
+        {
+            {" et ", ", ", ", ", " et "},
+            {" et ", ", ", ", ", " et "},
+            {" ", " ", " ", " "},
+        },
+    },
+    // de-DE
+    {
+        {
+            {" und ", ", ", ", ", " und "},
+            {" und ", ", ", ", ", " und "},
+            {" und ", ", ", ", ", " und "},
+        },
+        {
+            {" oder ", ", ", ", ", " oder "},
+            {" oder ", ", ", ", ", " oder "},
+            {" oder ", ", ", ", ", " oder "},
+        },
+        {
+            {", ", ", ", ", ", " und "},
+            {", ", ", ", ", ", " und "},
+            {", ", ", ", ", ", " und "},
+        },
+    },
+};
+
+struct ListFormatState : JsExotic {
+    std::string locale{"en-US"};
+    ListType type{ListType::Conjunction};
+    ListStyle style{ListStyle::Long};
+};
+
+struct ListPart {
+    const char* type;
+    std::string value;
+};
+
+struct ListWalkRoots {
+    std::vector<const JsValue*> values;
+    std::vector<std::vector<JsValue>*> lists;
+    ListWalkRoots(std::initializer_list<const JsValue*> v,
+                  std::initializer_list<std::vector<JsValue>*> l = {})
+        : values(v), lists(l) {
+        Heap::default_heap().add_root_provider(this, [this](std::vector<JsValue*>& roots) {
+            for (const JsValue* value : values) {
+                if (value) roots.push_back(const_cast<JsValue*>(value));
+            }
+            for (std::vector<JsValue>* list : lists) {
+                if (!list) continue;
+                for (JsValue& item : *list) roots.push_back(&item);
+            }
+        });
+    }
+    ~ListWalkRoots() { Heap::default_heap().remove_root_provider(this); }
+    ListWalkRoots(const ListWalkRoots&) = delete;
+    ListWalkRoots& operator=(const ListWalkRoots&) = delete;
+};
+
+std::string canonicalize_list_locale(const std::string& tag) {
+    const std::string canonical = canonicalize_locale(tag);
+    if (canonical.empty()) return {};
+    // Reject dangling or empty extension singletons (e.g. `en-u` or `en-u-x-a`)
+    // and malformed `t` extensions that carry only a single 2-char tkey.
+    const std::vector<std::string> parts = split_tag(canonical);
+    for (std::size_t i = 1; i < parts.size(); ++i) {
+        if (parts[i].size() == 1) {
+            if (parts[i][0] == 'x') break;
+            if (i + 1 >= parts.size() || parts[i + 1].size() == 1) return {};
+            if (parts[i][0] == 't') {
+                // `t` requires either a tlang (>=2 alpha/3 digit first subtag)
+                // or at least one tkey (alpha+digit) followed by >=1 tvalue.
+                std::size_t j = i + 1;
+                while (j < parts.size() && parts[j].size() != 1) ++j;
+                const std::size_t count = j - (i + 1);
+                const std::string& first = parts[i + 1];
+                const bool starts_tkey = first.size() == 2 && is_alpha(first[0]) && is_digit(first[1]);
+                if (starts_tkey && count == 1) return {};
+            }
+        }
+    }
+    return canonical;
+}
+
+std::string strip_locale_extensions(const std::string& tag) {
+    const std::vector<std::string> parts = split_tag(tag);
+    std::string out;
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        if (i > 0 && parts[i].size() == 1) break;
+        if (!out.empty()) out.push_back('-');
+        out += parts[i];
+    }
+    return out;
+}
+
+std::vector<std::string> canonical_list_locales(const JsValue& locales) {
+    std::vector<std::string> out;
+    if (locales.is_undefined()) return out;
+    if (locales.type == JsType::Null) {
+        js_throw_type_error("Cannot convert undefined or null to object");
+    }
+    if (locales.type == JsType::String) {
+        const std::string canonical = canonicalize_list_locale(locales.to_string());
+        if (canonical.empty()) js_throw_range_error("Incorrect locale information provided");
+        out.push_back(canonical);
+        return out;
+    }
+    if (!locales.is_object_like()) {
+        // `ToObject(primitive)` has no own `length` property -> empty list.
+        return out;
+    }
+    const double raw_len = js_to_number(locales.get_property("length"));
+    const std::size_t length = (std::isnan(raw_len) || raw_len <= 0.0)
+                                   ? 0
+                                   : static_cast<std::size_t>(std::min(raw_len, 9007199254740991.0));
+    for (std::size_t i = 0; i < length; ++i) {
+        const std::string key = std::to_string(i);
+        if (!locales.has_property(key)) continue;
+        const JsValue elem = locales.get_property(key);
+        if (elem.type != JsType::String && !elem.is_object_like()) {
+            js_throw_type_error("Language ID should be string or object.");
+        }
+        const std::string canonical = canonicalize_list_locale(js_to_string(elem));
+        if (canonical.empty()) js_throw_range_error("Incorrect locale information provided");
+        if (std::find(out.begin(), out.end(), canonical) == out.end()) out.push_back(canonical);
+    }
+    return out;
+}
+
+std::string resolve_list_locale(const std::vector<std::string>& requested) {
+    for (const std::string& tag : requested) {
+        const std::string base = strip_locale_extensions(tag);
+        if (locale_supported(base)) return base;
+        const std::string language = base.substr(0, base.find('-'));
+        if (language == "en") return "en-US";
+        if (language == "fr") return "fr-FR";
+        if (language == "de") return "de-DE";
+    }
+    return "en-US";
+}
+
+int list_locale_index(const std::string& locale) {
+    if (locale == "en-US") return 0;
+    if (locale == "en-GB") return 1;
+    if (locale == "fr-FR") return 2;
+    if (locale == "de-DE") return 3;
+    return 0;
+}
+
+const ListPattern& list_pattern_for(const ListFormatState& state) {
+    return kListPatterns[list_locale_index(state.locale)][static_cast<int>(state.type)]
+                        [static_cast<int>(state.style)];
+}
+
+bool list_locale_supported(const std::string& tag) {
+    const std::string base = strip_locale_extensions(tag);
+    if (locale_supported(base)) return true;
+    const std::string language = base.substr(0, base.find('-'));
+    return language == "en" || language == "fr" || language == "de";
+}
+
+void read_list_matcher_option(const JsValue& options, const char* context, bool allow_primitive) {
+    if (options.is_undefined()) return;
+    JsValue obj = options;
+    if (!obj.is_object_like()) {
+        if (!allow_primitive) js_throw_type_error("Options must be an object");
+        obj = js_to_object(obj);
+    }
+    ListWalkRoots roots({&obj});
+    const JsValue matcher_val = obj.get_property("localeMatcher");
+    if (!matcher_val.is_undefined()) {
+        const std::string matcher = js_to_string(matcher_val);
+        if (matcher != "lookup" && matcher != "best fit") {
+            js_throw_range_error(std::string("Value ") + matcher + " out of range for " + context +
+                                 " options property localeMatcher");
+        }
+    }
+}
+
+void apply_list_options(const JsValue& options, ListFormatState& state) {
+    if (options.is_undefined()) return;
+    read_list_matcher_option(options, "Intl.ListFormat", false);
+
+    const JsValue type_val = options.get_property("type");
+    if (!type_val.is_undefined()) {
+        const std::string text = js_to_string(type_val);
+        if (text == "conjunction") {
+            state.type = ListType::Conjunction;
+        } else if (text == "disjunction") {
+            state.type = ListType::Disjunction;
+        } else if (text == "unit") {
+            state.type = ListType::Unit;
+        } else {
+            js_throw_range_error("Value " + text + " out of range for Intl.ListFormat options property type");
+        }
+    }
+
+    const JsValue style_val = options.get_property("style");
+    if (!style_val.is_undefined()) {
+        const std::string text = js_to_string(style_val);
+        if (text == "long") {
+            state.style = ListStyle::Long;
+        } else if (text == "short") {
+            state.style = ListStyle::Short;
+        } else if (text == "narrow") {
+            state.style = ListStyle::Narrow;
+        } else {
+            js_throw_range_error("Value " + text + " out of range for Intl.ListFormat options property style");
+        }
+    }
+}
+
+JsValue construct_list_format(Args args, JsObject* fallback) {
+    if (JsValue::current_requires_new()) {
+        js_throw_type_error("Constructor Intl.ListFormat requires 'new'");
+    }
+    JsObject* prototype = fallback;
+    if (const JsValue* derived = JsValue::current_derived_this()) {
+        if (derived->is_object_like() && derived->object_val->prototype) {
+            prototype = derived->object_val->prototype;
+        }
+    } else if (const JsValue* target = JsValue::current_new_target()) {
+        if (JsIntrinsics* realm = target->function_realm()) {
+            if (realm->intl_listformat_proto) prototype = realm->intl_listformat_proto;
+        }
+    }
+
+    JsValue proto_root = JsValue::make_object(prototype);
+    JsValue locales_arg = args.empty() ? JsValue::make_undefined() : args[0];
+    JsValue options_arg = args.size() > 1 ? args[1] : JsValue::make_undefined();
+    ListWalkRoots roots({&proto_root, &locales_arg, &options_arg});
+
+    ListFormatState state;
+    const std::vector<std::string> requested = canonical_list_locales(locales_arg);
+    apply_list_options(options_arg, state);
+    state.locale = resolve_list_locale(requested);
+
+    JsObject* cell = Heap::default_heap().allocate_object();
+    cell->prototype = proto_root.object_val ? proto_root.object_val.get() : JsIntrinsics::get().object_proto;
+    cell->exotic = std::make_shared<ListFormatState>(state);
+    return JsValue::make_object(cell);
+}
+
+ListFormatState* list_format_of(const char* what) {
+    ListFormatState* state = exotic_of<ListFormatState>(JsValue::current_this());
+    if (!state) {
+        js_throw_type_error(std::string("Method Intl.ListFormat.prototype.") + what +
+                            " called on incompatible receiver");
+    }
+    return state;
+}
+
+std::vector<std::string> string_list_from_iterable(const JsValue& list) {
+    std::vector<std::string> items;
+    if (list.is_undefined()) return items;
+    js_iterate(list, [&](const JsValue& item) {
+        if (item.type != JsType::String) {
+            js_throw_type_error("Iterable yielded a non-string value");
+        }
+        items.push_back(item.to_string());
+        return true;
+    });
+    return items;
+}
+
+void emit_list_part(std::vector<ListPart>& parts, const char* type, const std::string& value) {
+    if (value.empty()) return;
+    if (!parts.empty() && std::string(parts.back().type) == "literal" && std::string(type) == "literal") {
+        parts.back().value += value;
+        return;
+    }
+    parts.push_back({type, value});
+}
+
+std::string format_list_items(const ListFormatState& state, const std::vector<std::string>& items,
+                              std::vector<ListPart>* parts) {
+    const std::size_t n = items.size();
+    if (n == 0) return {};
+    if (n == 1) {
+        if (parts) emit_list_part(*parts, "element", items[0]);
+        return items[0];
+    }
+    const ListPattern& pat = list_pattern_for(state);
+    if (n == 2) {
+        if (parts) {
+            emit_list_part(*parts, "element", items[0]);
+            emit_list_part(*parts, "literal", pat.pair);
+            emit_list_part(*parts, "element", items[1]);
+        }
+        return items[0] + pat.pair + items[1];
+    }
+
+    std::string out = items[0] + pat.start + items[1];
+    if (parts) {
+        emit_list_part(*parts, "element", items[0]);
+        emit_list_part(*parts, "literal", pat.start);
+        emit_list_part(*parts, "element", items[1]);
+    }
+    for (std::size_t i = 2; i + 1 < n; ++i) {
+        out += pat.middle;
+        out += items[i];
+        if (parts) {
+            emit_list_part(*parts, "literal", pat.middle);
+            emit_list_part(*parts, "element", items[i]);
+        }
+    }
+    out += pat.end;
+    out += items[n - 1];
+    if (parts) {
+        emit_list_part(*parts, "literal", pat.end);
+        emit_list_part(*parts, "element", items[n - 1]);
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// PluralRules
+// ---------------------------------------------------------------------------
+//
+// CLDR's cardinal and ordinal plural rules for the four locales this engine
+// carries: which of a locale's plural categories a number falls in
+// (`one`, `other`, and `two`/`few` for English ordinals, `many` for French
+// cardinals), and which category a *range* of two numbers falls in.
+//
+// The operands are the number as it formats — rounded to
+// `maximumFractionDigits`, padded to `minimumFractionDigits` — so the rule a
+// number falls under is the rule of the text a page would print. That is why
+// `{minimumFractionDigits: 1}` moves `select(1)` from `one` to `other`: the
+// printed `1.0` has a fraction digit, and English's rule asks for none.
+//
+// Every rule below was read out of Node v22.22.3, one number at a time, and
+// every one of the 306 rows of
+// `tests/suites/1391-intl-pluralrules-answers-a-numbers-category.cpp` is its
+// answer. The ranges are ICU's plural-range data, also measured.
+//
+// One divergence is deliberate and named in the phase document: ICU keeps 18
+// significant digits, and past that it answers from an approximation
+// (`Intl.PluralRules("fr-FR").select(1e18)` is `one` there). This engine
+// evaluates the operands the standard defines, so it answers `many`. The suite
+// pins numbers below 10^18, where the two agree.
+
+enum class PluralType : int { Cardinal = 0, Ordinal = 1 };
+
+struct PluralRulesState : JsExotic {
+    /// What `resolvedOptions` answers: the locale's language (`en`, `fr`,
+    /// `de`), or `en-US` for the default locale, which ICU keeps whole.
+    std::string locale{"en-US"};
+    PluralType type{PluralType::Cardinal};
+    int min_integer{1};
+    int min_fraction{0};
+    int max_fraction{3};
+};
+
+PluralRulesState* plural_rules_of(const char* what) {
+    PluralRulesState* state = exotic_of<PluralRulesState>(JsValue::current_this());
+    if (!state) {
+        js_throw_type_error(std::string("Failed to execute '") + what +
+                            "' on 'Intl.PluralRules': Illegal invocation");
+    }
+    return state;
+}
+
+/// The operands a plural rule is evaluated over, read from the decimal text
+/// the number formats to: `i` the integer part, `v` the number of fraction
+/// digits the text carries, `f` those digits as an integer, and `n` the number.
+struct PluralOperands {
+    double n{0};
+    double i{0};
+    double f{0};
+    int v{0};
+};
+
+PluralOperands plural_operands(double value, const PluralRulesState& state) {
+    const std::string text = round_fraction(shortest_decimal(std::fabs(value)), state.max_fraction, state.min_fraction);
+    const std::size_t point = text.find('.');
+    const std::string integer = point == std::string::npos ? text : text.substr(0, point);
+    const std::string fraction = point == std::string::npos ? std::string() : text.substr(point + 1);
+    PluralOperands operands;
+    operands.n = std::strtod(text.c_str(), nullptr);
+    operands.i = std::strtod(integer.c_str(), nullptr);
+    operands.f = fraction.empty() ? 0 : std::strtod(fraction.c_str(), nullptr);
+    operands.v = static_cast<int>(fraction.size());
+    return operands;
+}
+
+std::string plural_language(const PluralRulesState& state) {
+    return state.locale.size() >= 2 ? state.locale.substr(0, 2) : state.locale;
+}
+
+/// The category a number falls in. A `NaN` and an infinity are `other`, as
+/// Chromium answers: they match none of the rules, and none of the four
+/// locales here names a category for them.
+const char* plural_category(const PluralRulesState& state, double value) {
+    if (!std::isfinite(value)) return "other";
+    const PluralOperands operands = plural_operands(value, state);
+    const std::string language = plural_language(state);
+    if (state.type == PluralType::Ordinal) {
+        if (language == "fr") return operands.n == 1 ? "one" : "other";
+        if (language == "de") return "other";
+        // English ordinals: 1st, 2nd, 3rd, 4th, and 11th, 12th, 13th, which are
+        // the exceptions the hundred digit decides.
+        const double tens = std::fmod(operands.n, 10);
+        const double hundreds = std::fmod(operands.n, 100);
+        if (tens == 1 && hundreds != 11) return "one";
+        if (tens == 2 && hundreds != 12) return "two";
+        if (tens == 3 && hundreds != 13) return "few";
+        return "other";
+    }
+    if (language == "fr") {
+        // `0` and `1` are `one` (and so are 0.5 and 1.5, whose integer part is
+        // 0 and 1); a whole million and its multiples are `many`.
+        if (operands.i == 0 || operands.i == 1) return "one";
+        if (operands.i != 0 && std::fmod(operands.i, 1000000) == 0 && operands.v == 0) return "many";
+        return "other";
+    }
+    // English and German: one and no fraction digits.
+    if (operands.i == 1 && operands.v == 0) return "one";
+    return "other";
+}
+
+/// The categories a locale's rules can answer, in CLDR's own order (ICU's
+/// `resolvedOptions` enumeration answers a different order, which is its
+/// hash set's and not the data's; the suite compares the set, and the phase
+/// document names this).
+std::vector<std::string> plural_categories(const PluralRulesState& state) {
+    const std::string language = plural_language(state);
+    if (state.type == PluralType::Ordinal) {
+        if (language == "en") return {"one", "two", "few", "other"};
+        if (language == "fr") return {"one", "other"};
+        return {"other"};
+    }
+    if (language == "fr") return {"one", "many", "other"};
+    return {"one", "other"};
+}
+
+/// Which category a pair of numbers falls in, from ICU's plural-range data:
+/// English answers `other` for every pair; French only `one` and `one`; German
+/// a French `one` on the right and anything on the left is `one`.
+const char* plural_range(const PluralRulesState& state, const std::string& start, const std::string& end) {
+    const std::string language = plural_language(state);
+    if (state.type == PluralType::Ordinal) {
+        return language == "fr" && start == "one" && end == "one" ? "one" : "other";
+    }
+    if (language == "fr") return start == "one" && end == "one" ? "one" : "other";
+    if (language == "de") return start == "other" && end == "one" ? "one" : "other";
+    return "other";
+}
+
+void apply_plural_options(const JsValue& options, PluralRulesState& state) {
+    if (options.is_undefined()) return;
+    const JsValue type = options.get_property("type");
+    if (!type.is_undefined()) {
+        const std::string text = js_to_string(type);
+        if (text == "cardinal") {
+            state.type = PluralType::Cardinal;
+        } else if (text == "ordinal") {
+            state.type = PluralType::Ordinal;
+        } else {
+            js_throw_range_error("Value " + text + " out of range for Intl.PluralRules options property type");
+        }
+    }
+
+    // The six rounding options of the number format this engine has no
+    // machinery for are refused by name rather than read and dropped: a
+    // category computed from a rounding the page asked for and did not get is
+    // a wrong answer, and one that says it cannot answer is not.
+    for (const char* refused : {"roundingIncrement", "roundingMode", "roundingPriority", "trailingZeroDisplay",
+                                "minimumSignificantDigits", "maximumSignificantDigits"}) {
+        if (!options.get_property(refused).is_undefined()) {
+            js_throw_range_error(std::string("Intl.PluralRules option ") + refused +
+                                 " is not implemented in this engine: see docs/tasks/1311-the-rest-of-intl.md");
+        }
+    }
+
+    state.min_integer = read_int_option(options, "minimumIntegerDigits", 1, 1, 21);
+    state.min_fraction = read_int_option(options, "minimumFractionDigits", 0, 0, 100);
+    const bool has_max = !options.get_property("maximumFractionDigits").is_undefined();
+    state.max_fraction = read_int_option(options, "maximumFractionDigits", 3, 0, 100);
+    // A minimum widens the maximum unless the caller set one smaller, which the
+    // standard calls out of range: `{minimumFractionDigits: 5}` reads back
+    // `5, 5`, while `{5, 2}` is a `RangeError`.
+    if (has_max && state.max_fraction < state.min_fraction) {
+        js_throw_range_error("maximumFractionDigits value is out of range.");
+    }
+    if (!has_max && state.max_fraction < state.min_fraction) state.max_fraction = state.min_fraction;
+}
+
+JsValue construct_plural_rules(Args args, JsObject* fallback) {
+    if (JsValue::current_requires_new()) {
+        js_throw_type_error("Constructor Intl.PluralRules requires 'new'");
+    }
+    JsObject* prototype = fallback;
+    if (const JsValue* target = JsValue::current_new_target()) {
+        if (target->is_object_like()) {
+            const JsValue candidate = target->get_property("prototype");
+            if (candidate.is_object_like()) {
+                prototype = candidate.object_val.get();
+            } else if (JsIntrinsics* realm = target->function_realm()) {
+                if (realm->intl_pluralrules_proto) prototype = realm->intl_pluralrules_proto;
+            }
+        }
+    }
+
+    const bool asked = !args.empty() && !args[0].is_undefined();
+    const std::vector<std::string> requested = canonical_locales(asked ? args[0] : JsValue::make_undefined());
+    PluralRulesState state;
+    apply_plural_options(args.size() > 1 ? args[1] : JsValue::make_undefined(), state);
+    const std::string resolved = resolve_locale(requested);
+    // ICU answers the language for a locale a page named (`en` for `en-US`),
+    // and keeps the whole tag for the default locale a page did not.
+    state.locale = asked && !requested.empty() ? resolved.substr(0, resolved.find('-')) : resolved;
+
+    JsObject* cell = Heap::default_heap().allocate_object();
+    cell->prototype = prototype ? prototype : JsIntrinsics::get().object_proto;
+    cell->exotic = std::make_shared<PluralRulesState>(state);
+    return JsValue::make_object(cell);
+}
+
 } // namespace
 
 void install_intl_builtins(JsEnvironment& global) {
@@ -1624,10 +2211,140 @@ void install_intl_builtins(JsEnvironment& global) {
         return string_array(supported);
     });
 
+    // ---- Intl.ListFormat ---------------------------------------------------
+    JsObject* list_proto = Heap::default_heap().allocate_object();
+    list_proto->prototype = intrinsics.object_proto;
+    intrinsics.intl_listformat_proto = list_proto;
+    JsValue list_constructor = js_make_native("ListFormat", 0, [list_proto](Args args) {
+        return construct_list_format(args, list_proto);
+    });
+
+    js_define_method(list_proto, "resolvedOptions", 0, [](Args) {
+        static const char* types[] = {"conjunction", "disjunction", "unit"};
+        static const char* styles[] = {"long", "short", "narrow"};
+        const ListFormatState* state = list_format_of("resolvedOptions");
+        JsValue out = JsValue::make_object();
+        out.define_property("locale", JsValue::make_string(state->locale), PropertyMap::Default);
+        out.define_property("type", JsValue::make_string(types[static_cast<int>(state->type)]), PropertyMap::Default);
+        out.define_property("style", JsValue::make_string(styles[static_cast<int>(state->style)]),
+                            PropertyMap::Default);
+        return out;
+    });
+
+    js_define_method(list_proto, "format", 1, [](Args args) {
+        const ListFormatState state = *list_format_of("format");
+        const std::vector<std::string> items =
+            string_list_from_iterable(args.empty() ? JsValue::make_undefined() : args[0]);
+        return JsValue::make_string(format_list_items(state, items, nullptr));
+    });
+
+    js_define_method(list_proto, "formatToParts", 1, [](Args args) {
+        const ListFormatState state = *list_format_of("formatToParts");
+        const std::vector<std::string> items =
+            string_list_from_iterable(args.empty() ? JsValue::make_undefined() : args[0]);
+        std::vector<ListPart> parts;
+        format_list_items(state, items, &parts);
+        std::vector<JsValue> elements;
+        JsValue element = JsValue::make_undefined();
+        ListWalkRoots roots({&element}, {&elements});
+        elements.reserve(parts.size());
+        for (const ListPart& part : parts) {
+            element = JsValue::make_object();
+            element.define_property("type", JsValue::make_string(part.type), PropertyMap::Default);
+            element.define_property("value", JsValue::make_string(part.value), PropertyMap::Default);
+            elements.push_back(element);
+        }
+        return JsValue::make_array(elements);
+    });
+
+    list_proto->properties.entry("@@toStringTag").second = JsValue::make_string("Intl.ListFormat");
+    list_proto->properties.entry("@@toStringTag").flags = PropertyMap::Configurable;
+    js_define_hidden(list_proto, "constructor", list_constructor);
+    list_constructor.define_property("prototype", JsValue::make_object(list_proto), 0);
+
+    js_define_method(list_constructor, "supportedLocalesOf", 1, [](Args args) {
+        JsValue locales_arg = args.empty() ? JsValue::make_undefined() : args[0];
+        JsValue options_arg = args.size() > 1 ? args[1] : JsValue::make_undefined();
+        ListWalkRoots roots({&locales_arg, &options_arg});
+        const std::vector<std::string> requested = canonical_list_locales(locales_arg);
+        read_list_matcher_option(options_arg, "Intl.ListFormat.supportedLocalesOf", true);
+        std::vector<std::string> supported;
+        for (const std::string& tag : requested) {
+            if (list_locale_supported(tag)) supported.push_back(tag);
+        }
+        return string_array(supported);
+    });
+
+    // ---- Intl.PluralRules --------------------------------------------------
+    JsObject* plural_proto = Heap::default_heap().allocate_object();
+    plural_proto->prototype = intrinsics.object_proto;
+    intrinsics.intl_pluralrules_proto = plural_proto;
+    JsValue plural_constructor = js_make_native("PluralRules", 0, [plural_proto](Args args) {
+        return construct_plural_rules(args, plural_proto);
+    });
+
+    js_define_method(plural_proto, "select", 1, [](Args args) {
+        const PluralRulesState state = *plural_rules_of("select");
+        const double number = js_to_number(args.empty() ? JsValue::make_undefined() : args[0]);
+        return JsValue::make_string(plural_category(state, number));
+    });
+
+    js_define_method(plural_proto, "selectRange", 2, [](Args args) {
+        const PluralRulesState state = *plural_rules_of("selectRange");
+        // A range needs two numbers, and its ends are read before either is
+        // checked: `selectRange(1)` is a `TypeError` about the end it was not
+        // given, as Chromium says.
+        const JsValue start_value = args.empty() ? JsValue::make_undefined() : args[0];
+        const JsValue end_value = args.size() > 1 ? args[1] : JsValue::make_undefined();
+        if (start_value.is_undefined() || end_value.is_undefined()) {
+            js_throw_type_error(std::string("Invalid ") + (start_value.is_undefined() ? "startRange" : "endRange") +
+                                " : " + (start_value.is_undefined() ? "undefined" : "undefined"));
+        }
+        const double start = js_to_number(start_value);
+        const double end = js_to_number(end_value);
+        if (std::isnan(start)) js_throw_range_error("Invalid startRange : NaN");
+        if (std::isnan(end)) js_throw_range_error("Invalid endRange : NaN");
+        return JsValue::make_string(plural_range(state, plural_category(state, start), plural_category(state, end)));
+    });
+
+    js_define_method(plural_proto, "resolvedOptions", 0, [](Args) {
+        static const char* types[] = {"cardinal", "ordinal"};
+        const PluralRulesState* state = plural_rules_of("resolvedOptions");
+        JsValue out = JsValue::make_object();
+        out.define_property("locale", JsValue::make_string(state->locale), PropertyMap::Default);
+        out.define_property("type", JsValue::make_string(types[static_cast<int>(state->type)]), PropertyMap::Default);
+        out.define_property("minimumIntegerDigits", JsValue::make_number(state->min_integer), PropertyMap::Default);
+        out.define_property("minimumFractionDigits", JsValue::make_number(state->min_fraction), PropertyMap::Default);
+        out.define_property("maximumFractionDigits", JsValue::make_number(state->max_fraction), PropertyMap::Default);
+        JsValue categories = JsValue::make_undefined();
+        categories = string_array(plural_categories(*state));
+        out.define_property("pluralCategories", categories, PropertyMap::Default);
+        out.define_property("roundingIncrement", JsValue::make_number(1), PropertyMap::Default);
+        out.define_property("roundingMode", JsValue::make_string("halfExpand"), PropertyMap::Default);
+        out.define_property("roundingPriority", JsValue::make_string("auto"), PropertyMap::Default);
+        out.define_property("trailingZeroDisplay", JsValue::make_string("auto"), PropertyMap::Default);
+        return out;
+    });
+
+    plural_proto->properties.entry("@@toStringTag").second = JsValue::make_string("Intl.PluralRules");
+    plural_proto->properties.entry("@@toStringTag").flags = PropertyMap::Configurable;
+    js_define_hidden(plural_proto, "constructor", plural_constructor);
+    plural_constructor.define_property("prototype", JsValue::make_object(plural_proto), 0);
+
+    js_define_method(plural_constructor, "supportedLocalesOf", 1, [](Args args) {
+        std::vector<std::string> supported;
+        for (const std::string& tag : canonical_locales(args.empty() ? JsValue::make_undefined() : args[0])) {
+            if (locale_supported(tag)) supported.push_back(tag);
+        }
+        return string_array(supported);
+    });
+
     // ---- Intl --------------------------------------------------------------
     JsValue intl = JsValue::make_object(Heap::default_heap().allocate_object());
     intl.define_property("NumberFormat", constructor, PropertyMap::Default);
     intl.define_property("DateTimeFormat", date_constructor, PropertyMap::Default);
+    intl.define_property("ListFormat", list_constructor, PropertyMap::Hidden);
+    intl.define_property("PluralRules", plural_constructor, PropertyMap::Hidden);
     js_define_method(intl, "getCanonicalLocales", 1, [](Args args) {
         return string_array(canonical_locales(args.empty() ? JsValue::make_undefined() : args[0]));
     });

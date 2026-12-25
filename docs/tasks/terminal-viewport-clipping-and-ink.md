@@ -36,6 +36,8 @@
 
 **Phase 1370** ([phase](../phases/1370-terminal-comment-line-safety.md), [finding](../findings/1370-terminal-comment-line-safety.md)) makes newlines and tabs visible in human DOM comment and processing-instruction fields, without changing console output or the DOM. Other fields remain open.
 
+**Phase 1393** ([phase](../phases/1393-terminal-attribute-line-safety.md), [finding](../findings/1393-terminal-attribute-line-safety.md)) applies the single-line filter to attribute fields in human DOM dumps.
+
 **Still open:** the filter assumes a UTF-8 terminal, and other fields retain tabs and newlines, so log-line spoofing remains possible elsewhere; other direct terminal writes and terminal input/prompt echo; cell-origin rather than pixel clipping (a cell is painted whole when one of its pixels survives, the same rule read the other way), and shadow blur (the bitmap painter's unrolled core alpha, not a kernel).
 
 ## Files

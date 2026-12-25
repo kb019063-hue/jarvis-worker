@@ -26,7 +26,7 @@ no document-lifetime rejection.
 ## Evidence
 
 `PYTHONPATH=build/python python3 tests/canvas/check_1424.py --main MAIN_BINARY
---candidate build/litebird` reports 162 readings, 94 mended, 0 LOST and 0
+--candidate build/litebird` reports 164 readings, 96 mended, 0 LOST and 0
 wrong; Phase 1401's `reset` page, Phase 1359's `lineDashOffset` page and
 the other predecessors are exact or unchanged, and the alpha pixel page is
 exact against Chromium with 30720 pixels mended vs main. The C++ suite is

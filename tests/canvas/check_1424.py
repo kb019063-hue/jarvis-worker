@@ -42,7 +42,7 @@ def main():
                TRY_LOT=str(args.candidate.resolve()), NODE_PATH=str(ROOT / 'build/reference/node_modules'),
                LD_LIBRARY_PATH=str(ROOT / 'build/reference/lib/lib') + ':' + os.environ.get('LD_LIBRARY_PATH', ''))
     fixtures = [
-        ('alpha', '1424-global-alpha', '1424-global-alpha', 162, True),
+        ('alpha', '1424-global-alpha', '1424-global-alpha', 164, True),
         ('reset', '1401-canvas-reset', '1401-canvas-reset', 78, True),
         ('offset', '1359-line-dash-offset', '1359-line-dash-offset', 153, True),
         ('setlinedash', '1345-set-line-dash', '1345-set-line-dash', 270, True),

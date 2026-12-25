@@ -5358,6 +5358,10 @@ void setup_canvas_2d_context(Iface& I) {
                 js_throw_type_error("Illegal invocation", error_prototype);
             const double value = dash_value_to_number(args.size() ? args[0] : undefined(), error_prototype, alpha_prefix);
             if (!std::isfinite(value) || value < 0.0 || value > 1.0) return undefined();
+            // An assignment equal to the current alpha is skipped entirely,
+            // as in Blink: assigning -0 over 0 (or 0 over -0) retains the
+            // previous sign, since -0 == 0.
+            if (value == context->global_alpha) return undefined();
             context->global_alpha = value;
             return undefined();
         });

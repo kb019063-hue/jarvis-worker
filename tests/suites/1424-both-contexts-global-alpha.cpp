@@ -75,6 +75,12 @@ TEST(both_contexts_expose_global_alpha) {
         }
         assert(js.eval("x.globalAlpha=0.5;x.globalAlpha=-0;Object.is(x.globalAlpha,-0)&&Object.is(dget.call(x),-0)").is_truthy());
         assert(std::signbit(js.eval("x").canvas_context()->global_alpha));
+        // An equal assignment is skipped: the sign of zero survives a
+        // 0 <-> -0 assignment either way round.
+        assert(js.eval("x.globalAlpha=0.5;x.globalAlpha=0;x.globalAlpha=-0;x.globalAlpha===0&&!Object.is(x.globalAlpha,-0)").is_truthy());
+        assert(!std::signbit(js.eval("x").canvas_context()->global_alpha));
+        assert(js.eval("x.globalAlpha=0.5;x.globalAlpha=-0;x.globalAlpha=0;Object.is(x.globalAlpha,-0)").is_truthy());
+        assert(std::signbit(js.eval("x").canvas_context()->global_alpha));
         // Prototype doors and the state around the accessor.
         assert(js.eval("x.globalAlpha=0.3;Object.defineProperty(x,'globalAlpha',{value:0.42,configurable:true});var a=x.globalAlpha;delete x.globalAlpha;a===0.42&&x.globalAlpha===0.3").is_truthy());
         assert(js.eval("delete p.globalAlpha;var a=typeof x.globalAlpha;Object.defineProperty(p,'globalAlpha',desc);a==='undefined'&&x.globalAlpha===0.3").is_truthy());

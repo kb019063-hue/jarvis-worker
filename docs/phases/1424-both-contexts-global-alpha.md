@@ -31,7 +31,9 @@ ignored, as is any result outside [0, 1] (`2`, `-1`, `1.0000000000000002`,
 `-5e-324`): the previous alpha is retained in each case. An accepted value
 is stored as a double (native state, saved state and per-pixel metadata all
 moved from float to double), so readback is exact: `0.1` reads `0.1`,
-`5e-324` is preserved, and `-0` is accepted with its sign. Painting clamps
+`5e-324` is preserved, and `-0` is accepted with its sign. An assignment
+equal to the current alpha is skipped entirely, as in Blink: `-0` over `0`
+(or `0` over `-0`) retains the previous sign, since `-0 == 0`. Painting clamps
 the stored double to float exactly as before, so raster output for
 previously-valid assignments is unchanged. Errors carry the operation
 realm's traced TypeError prototype, so a saved accessor keeps working after
@@ -51,7 +53,7 @@ python3 -m pip install --target build/python Pillow lxml
 PYTHONPATH=build/python python3 tests/canvas/check_1424.py --main MAIN_BINARY --candidate build/litebird
 ```
 
-Chromium 158 vs main and candidate: **162 readings, 94 mended, 0 LOST and 0
+Chromium 158 vs main and candidate: **164 readings, 96 mended, 0 LOST and 0
 wrong** — every shape, brand, conversion, message, realm, storage and
 lifetime reading matches. A separate navigation page checks saved and local
 setters both apply after frame removal on both interfaces. The C++ suite

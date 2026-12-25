@@ -67,6 +67,7 @@ var W=document.getElementById('frame').contentWindow;
  q('readback precision',function(){var out=[];[0.1,1/3,0.30000000000000004,1e-320,0.12345678901234568].forEach(function(v){x.globalAlpha=v;out.push(alpha(x));});return out.join(',');});
  q('negzero',function(){x.globalAlpha=0.5;x.globalAlpha=-0;return Object.is(x.globalAlpha,-0)+','+alpha(x);});
  q('negzero via object',function(){x.globalAlpha={valueOf:function(){return -0;}};return Object.is(x.globalAlpha,-0);});
+ q('zero transitions',function(){var out=[];x.globalAlpha=0;x.globalAlpha=-0;out.push(alpha(x));x.globalAlpha=0;out.push(alpha(x));x.globalAlpha={valueOf:function(){return -0;}};out.push(alpha(x));x.globalAlpha=0.5;x.globalAlpha=0;out.push(alpha(x));x.globalAlpha=-0;out.push(alpha(x));return out.join(',');});
  // State around the accessor.
  q('saved state',function(){x.globalAlpha=0.1;x.save();x.globalAlpha=0.9;var a=alpha(x);x.restore();return a+','+alpha(x);});
  q('resized clears',function(){x.globalAlpha=0.4;x.canvas.width=9;return alpha(x);});

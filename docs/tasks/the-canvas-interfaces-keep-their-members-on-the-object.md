@@ -125,7 +125,7 @@ this property's prefix, retention of the previous alpha on any failure,
 non-finite and out-of-range results ignored, and accepted values stored as
 doubles for exact readback (`0.1` stays `0.1`, `5e-324` survives) — closing
 the "`globalAlpha` semantics" Phases 1359 and 1401 left open. There is no
-document-lifetime rejection. The 162-reading browser trial mends 94 with
+document-lifetime rejection. The 164-reading browser trial mends 96 with
 zero LOST and zero wrong. `direction` and `font` keep the same
 own-accessor conversion defects and other members remain open; painting
 clamps the stored double as before, so raster output is unchanged.

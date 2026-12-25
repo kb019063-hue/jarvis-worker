@@ -909,6 +909,30 @@ JsValue VM::run(size_t stop_depth) {
                 push(JsValue::make_array(elems));
                 break;
             }
+            case OpCode::OpArrayPush: {
+                JsValue value = pop();
+                m_stack.back().array_elements().push_back(std::move(value));
+                break;
+            }
+            case OpCode::OpArrayHole: {
+                JsValue& target = m_stack.back();
+                target.set_array_hole(target.array_elements().size());
+                break;
+            }
+            case OpCode::OpArraySpread: {
+                // Keep both the target array and the iterable on the stack so
+                // GC roots them during iterator calls, and re-index by slot
+                // because a compiled iterator's `next()` may reallocate m_stack/m_frames.
+                const size_t target_idx = m_stack.size() - 2;
+                JsValue iterable = m_stack.back();
+                js_iterate(iterable, [&](const JsValue& item) {
+                    m_stack[target_idx].array_elements().push_back(item);
+                    return true;
+                });
+                pop();
+                frame = &m_frames.back();
+                break;
+            }
             case OpCode::OpNewObject: {
                 uint8_t count = read_byte();
                 JsValue obj = JsValue::make_object();

@@ -41,6 +41,12 @@ enum class OpCode : uint8_t {
     OpGetIndex,
     OpSetIndex,
     OpNewArray,
+    // The array literal with a hole or spread, built left to right on the stack:
+    // one empty array is pushed first, and each element, elision or spread
+    // appends to it in source order.
+    OpArrayPush,    // append the top value onto the array below it
+    OpArrayHole,    // append an elision (hole) onto the array on top of the stack
+    OpArraySpread,  // iterate the top value and append each yielded element onto the array below it
     OpNewObject,
     // The object literal with a spread, built left to right on the stack:
     // one empty object is pushed first, and every property defines onto it.
@@ -148,6 +154,9 @@ inline std::string_view opcode_name(OpCode op) {
         case OpCode::OpGetIndex:     return "OP_GET_INDEX";
         case OpCode::OpSetIndex:     return "OP_SET_INDEX";
         case OpCode::OpNewArray:     return "OP_NEW_ARRAY";
+    case OpCode::OpArrayPush:    return "OP_ARRAY_PUSH";
+    case OpCode::OpArrayHole:    return "OP_ARRAY_HOLE";
+    case OpCode::OpArraySpread:  return "OP_ARRAY_SPREAD";
         case OpCode::OpNewObject:    return "OP_NEW_OBJECT";
     case OpCode::OpObjectDefine: return "OP_OBJECT_DEFINE";
     case OpCode::OpObjectSpread: return "OP_OBJECT_SPREAD";

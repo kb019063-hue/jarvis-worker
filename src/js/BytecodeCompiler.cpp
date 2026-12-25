@@ -1814,17 +1814,36 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
         compile_expr(idx_expr->index.get());
         emit_opcode(OpCode::OpGetIndex);
     } else if (auto arr = dynamic_cast<const ArrayLiteralExpr*>(expr)) {
-        if (arr->elements.size() > 255) {
-            throw std::runtime_error("Large array literals (>255 elements) are not supported by the bytecode compiler");
-        }
-        for (const auto& elem : arr->elements) {
-            if (!elem || elem->kind == NodeKind::Spread) {
-                throw std::runtime_error("Array holes and spread are not supported by the bytecode compiler");
+        const bool has_hole_or_spread = std::any_of(
+            arr->elements.begin(), arr->elements.end(),
+            [](const auto& elem) { return !elem || elem->kind == NodeKind::Spread; });
+        if (has_hole_or_spread) {
+            // ECMA-262 §13.2.4: build the array left to right on the stack so
+            // spreads and element expressions evaluate in source order and
+            // elisions mark holes at the exact index reached after earlier spreads.
+            emit_opcode(OpCode::OpNewArray);
+            emit_byte(0);
+            for (const auto& elem : arr->elements) {
+                if (!elem) {
+                    emit_opcode(OpCode::OpArrayHole);
+                } else if (elem->kind == NodeKind::Spread) {
+                    compile_expr(static_cast<const SpreadExpr*>(elem.get())->argument.get());
+                    emit_opcode(OpCode::OpArraySpread);
+                } else {
+                    compile_expr(elem.get());
+                    emit_opcode(OpCode::OpArrayPush);
+                }
             }
-            compile_expr(elem.get());
+        } else {
+            if (arr->elements.size() > 255) {
+                throw std::runtime_error("Large array literals (>255 elements) are not supported by the bytecode compiler");
+            }
+            for (const auto& elem : arr->elements) {
+                compile_expr(elem.get());
+            }
+            emit_opcode(OpCode::OpNewArray);
+            emit_byte(static_cast<uint8_t>(arr->elements.size()));
         }
-        emit_opcode(OpCode::OpNewArray);
-        emit_byte(static_cast<uint8_t>(arr->elements.size()));
     } else if (auto obj_lit = dynamic_cast<const ObjectLiteralExpr*>(expr)) {
         const bool has_spread = std::any_of(obj_lit->properties.begin(), obj_lit->properties.end(),
             [](const ObjectProperty& p) { return p.kind == ObjectProperty::Kind::Spread; });

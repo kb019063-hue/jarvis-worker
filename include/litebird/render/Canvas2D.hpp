@@ -165,7 +165,7 @@ struct FilterEnvironment {
 
 namespace detail {
 struct CanvasCompositePixelMetadata {
-    float global_alpha{1.0f};
+    double global_alpha{1.0};
     uint8_t original_alpha{255};
     uint8_t shape_coverage{255};
     uint8_t clip_coverage{255};
@@ -242,7 +242,7 @@ public:
     static bool is_composite_operation_name(std::string_view name);
 
     // Extended Canvas 2D state properties
-    float global_alpha{1.0f};
+    double global_alpha{1.0};
     std::string line_cap{"butt"};   // "butt" | "round" | "square"
     std::string line_join{"miter"}; // "miter" | "round" | "bevel"
     float miter_limit{10.0f};
@@ -466,7 +466,7 @@ private:
         Color stroke_style;
         float line_width{1.0f};
         std::string global_composite_operation;
-        float global_alpha{1.0f};
+        double global_alpha{1.0};
         std::string line_cap;
         std::string line_join;
         float miter_limit{10.0f};

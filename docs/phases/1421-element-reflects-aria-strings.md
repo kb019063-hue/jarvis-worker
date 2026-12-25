@@ -96,7 +96,17 @@ At the same implementation, broad plain checks pass:
   **2,646/36**, **14,012/0**; zero disagreements, unanswered questions or
   refusals in every lane, exact empty ledgers unchanged.
 
-Own isolated sanitizer validation is recorded before the ready handoff.
+The own isolated ASan/UBSan suite passes (exit 0) on the same engine and
+suite code, after the implementation was pushed:
+
+```
+make -j1 asan-suite SUITE=tests/suites/1421-element-reflects-aria-strings.cpp
+one_suite: 1 suite(s) passed, each alone: element_reflects_role_and_aria_strings
+```
+
+The clean sanitizer rebuild used one compiler from the outset to fit the
+3.9 GB sandbox; no concurrent heavy work or suppression. Full sanitizer/deep
+suites remain the landing lot's CI, not a local full-run claim.
 No README suite count, expected ledger or floor changes.
 
 ## Cost

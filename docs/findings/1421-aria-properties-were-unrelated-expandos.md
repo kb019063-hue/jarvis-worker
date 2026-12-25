@@ -28,7 +28,8 @@ The native snapshot suite fails on the baseline and passes with the change.
 All **1,238 plain suites + 114 cross-origin checks** pass. The phase records
 commands and costs; broad HTML/JS/DOM/URL/XML/WPT checks and tree/XML
 differentials pass, as do all five CSS/collection lanes with unchanged ledgers.
-Sanitizer results are recorded before handoff.
+The own isolated ASan/UBSan suite also passes (exit 0, one compiler). Full
+sanitizer/deep suites remain the landing lot’s CI.
 
 ## Still open
 

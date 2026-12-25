@@ -22,8 +22,13 @@ supply observer records, live Attr updates and custom-element reactions.
 
 The independent Chromium fixture and native suite ask 238 snapshot questions,
 covering the full string-member surface on HTML/SVG/MathML/XML, descriptors,
-conversion, namespaces and mutation hooks. The phase records replay commands
-and the final measured results before handoff.
+conversion, namespaces and mutation hooks. Chromium and jsdom both agree
+on every answer: **235 mended, LOST 0**, main 235 differences, fixed zero.
+The native snapshot suite fails on the baseline and passes with the change.
+All **1,238 plain suites + 114 cross-origin checks** pass. The phase records
+commands and costs; broad HTML/JS/DOM/URL/XML/WPT checks and tree/XML
+differentials pass, as do all five CSS/collection lanes with unchanged ledgers.
+Sanitizer results are recorded before handoff.
 
 ## Still open
 

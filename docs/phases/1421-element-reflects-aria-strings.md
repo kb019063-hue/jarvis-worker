@@ -59,5 +59,64 @@ make suite SUITE=element_reflects_role_and_aria_strings
 TRY_LOT="$PWD/build/litebird" bash tools/watch/try.sh tests/computed/1421-aria-reflection
 ```
 
-Validation results will be recorded on the tested implementation before the
-ready handoff. No README suite count, expected ledger or floor changes.
+At implementation commit `7443ee4`, against the saved base executable:
+
+```
+1421-aria-reflection: 238 lines; differ from the browser: main 235, with it 0; mended 235, LOST 0
+```
+
+The same independent page through the second reference:
+
+```
+python3 tools/conformance/compare_with_jsdom.py --binary build/litebird-main1421 tests/computed/1421-aria-reflection.html tests/computed/1421-aria-reflection.js
+238 lines, 3 the same
+python3 tools/conformance/compare_with_jsdom.py tests/computed/1421-aria-reflection.html tests/computed/1421-aria-reflection.js
+238 lines, 238 the same
+```
+
+The native suite was run before the two engine changes: its snapshot assertion
+fails (signal 6, make exit 2). Rebuilding with the implementation makes it pass:
+
+```
+one_suite: 1 suite(s) passed, each alone: element_reflects_role_and_aria_strings
+```
+
+Fresh `make -j2 test` passes **1,238 engine suites and 114 cross-origin checks**.
+At the same implementation, broad plain checks pass:
+
+- `make conformance js-conformance dom-conformance url-conformance xml-conformance wpt`:
+  HTML **1,973/1,973**, JS **1,202/1,203** (one existing failure), DOM
+  **678/678**, URL **1,188/1,188**, XML **1,718/1,718**; WPT
+  **10,135/10,390**, 255 failures all listed, no unlisted failure.
+- `make diff-trees`: four 1,500-page variants agree with corrected parse5.
+- `make diff-xml` (lxml 6.2.1): 4,000 documents, zero differential failures;
+  3,000 round trips, zero losses.
+- `make diff-declarations diff-style-api diff-rules diff-computed diff-collections`:
+  graded/excluded answers **5,930/195**, **4,340/73**, **7,706/0**,
+  **2,646/36**, **14,012/0**; zero disagreements, unanswered questions or
+  refusals in every lane, exact empty ledgers unchanged.
+
+Own isolated sanitizer validation is recorded before the ready handoff.
+No README suite count, expected ledger or floor changes.
+
+## Cost
+
+Run alone at `7443ee4`, using `tests/computed/1421-aria-reflection-cost.js`:
+
+```
+build/litebird --run-script tests/computed/1421-aria-reflection-cost.js tests/computed/1421-aria-reflection.html
+```
+
+Each case is 2,000 write/read pairs × three batches, with gc() between batches.
+Two copies of the saved main executable establish the comparison noise.
+
+| case | main A ms | main B ms | fixed ms | checksum main → fixed |
+| --- | --- | --- | --- | --- |
+| setAttribute/getAttribute control | 6/4/5 | 6/6/4 | 6/6/6 | 22,000 → 22,000 |
+| ariaLabel assignment/getAttribute | 5/5/4 | 5/4/6 | 6/6/6 | 8,000 → 22,000 |
+
+The second case now performs real attribute writes rather than expando writes;
+this is added work, not an equal-work speedup claim. Millisecond-scale timings
+are too coarse to distinguish a small regression from control noise. Each realm
+also now registers 44 pairs of prototype accessors rather than no ARIA strings
+and a single HTML-only role pair; that setup is not timed by this warm-loop probe.

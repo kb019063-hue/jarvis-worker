@@ -115,6 +115,21 @@ resets, and no native Realm is captured. The 78-reading browser trial mends
 `direction` and `font` keep the same own-accessor conversion defects and
 other members remain open.
 
+**Shared alpha in Phase 1424**
+([phase](../phases/1424-both-contexts-global-alpha.md),
+[finding](../findings/1424-global-alpha-kept-its-own-accessor.md))
+moves `globalAlpha` to both branded context prototypes as a shared
+accessor pair with unrestricted-double conversion: brand checks on both
+halves before any conversion, Phase 1345's number-hint item conversion with
+this property's prefix, retention of the previous alpha on any failure,
+non-finite and out-of-range results ignored, and accepted values stored as
+doubles for exact readback (`0.1` stays `0.1`, `5e-324` survives) — closing
+the "`globalAlpha` semantics" Phases 1359 and 1401 left open. There is no
+document-lifetime rejection. The 162-reading browser trial mends 94 with
+zero LOST and zero wrong. `direction` and `font` keep the same
+own-accessor conversion defects and other members remain open; painting
+clamps the stored double as before, so raster output is unchanged.
+
 **Path boundaries in Phase 1154**
 ([phase](../phases/1154-both-contexts-bound-paths.md),
 [finding](../findings/1154-path-boundaries-kept-a-captured-context.md))

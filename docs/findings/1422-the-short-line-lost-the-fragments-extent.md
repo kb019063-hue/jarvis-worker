@@ -42,8 +42,9 @@ The full normal run passes all **1238 engine suites** and **114 cross-origin
 checks, 0 failures**.
 
 The saved `docs/probe-1422/` browser and engine outputs have empty diffs:
-**150/150 grid lines** and **12/12 short-line cases**. The landing-style trial
-reports **111 mended, 0 lost** on the grid and **7 mended, 0 lost** on the short
+**150/150 grid lines**, **12/12 short-line cases**, and **3/3 two-sibling-font
+cases**. The landing-style trial reports **111 mended, 0 lost** on the grid,
+**7 mended, 0 lost** on the short probe, and **3 mended, 0 lost** on the sibling
 probe. No table-cell or replaced-inline arithmetic was changed; the saved
 Phase 1386 engine probe outputs are unchanged.
 

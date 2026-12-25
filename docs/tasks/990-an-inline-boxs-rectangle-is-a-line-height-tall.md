@@ -49,8 +49,9 @@ it.
 [finding](../findings/1422-the-short-line-lost-the-fragments-extent.md)): the
 rectangle of an inline on a line of two font sizes now uses the rounded face
 baseline and the inline box's own half-leading. The saved 140-case mixed-font
-probe agrees with Chromium on line height, span top, and span content height;
-the earlier `39`/`40` measurement is no longer open.
+probe and the 3-case two-sibling-font probe agree with Chromium on line height,
+span top, and span content height; the earlier `39`/`40` measurement is no
+longer open.
 
 The strike of this row waits for room: its four words and two links are 175
 bytes, and `AGENTS.md` on the merge with `main` would weigh 80,192 of the

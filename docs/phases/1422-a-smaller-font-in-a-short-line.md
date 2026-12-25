@@ -79,10 +79,13 @@ commands are:
 The diff is empty: **150/150 lines agree**, including 140 mixed-font cases and
 10 plain-strut controls. The line height, span top, and span content height are
 all compared. The short probe likewise has an empty diff for **12/12 cases**.
-The landing-style comparison with the unfixed binary reports:
+`siblings.js` checks the exact two-sibling-font example from the inline-rectangle
+task and has an empty diff for **3/3 cases**. The landing-style comparison with
+the unfixed binary reports:
 
     grid: 150 lines; differ from the browser: main 111, with it 0; mended 111, LOST 0
     short: 12 lines; differ from the browser: main 7, with it 0; mended 7, LOST 0
+    siblings: 3 lines; differ from the browser: main 3, with it 0; mended 3, LOST 0
 
 `python3 tools/ci/check_suites.py` and `git diff --check` pass.
 

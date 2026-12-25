@@ -4082,6 +4082,49 @@
             "describe": "border: 1px 2px solid red has two widths in the other order and paints none"
         }
     ]
-}
+},
+    {
+      "name": "hr_uses_the_user_agent_inset_border",
+      "title": "An hr without author border declarations paints its standard inset border",
+      "html": "<!doctype html><html><head><style>html,body{margin:0;background:#fff}hr{position:absolute;left:20px;top:20px;width:40px;margin:0}</style></head><body><hr></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 40,
+          "y": 20,
+          "colour": "#404040",
+          "describe": "the middle of the standard gray inset top edge shades toward black"
+        },
+        {
+          "kind": "pixel",
+          "x": 40,
+          "y": 21,
+          "colour": "#bfbfbf",
+          "describe": "the middle of its bottom edge shades the same gray toward white"
+        },
+        {
+          "kind": "pixel",
+          "x": 19,
+          "y": 21,
+          "colour": "#ffffff",
+          "describe": "the border does not extend to the left of its 42px border box"
+        },
+        {
+          "kind": "pixel",
+          "x": 62,
+          "y": 21,
+          "colour": "#ffffff",
+          "describe": "the border does not extend to the right of its 42px border box"
+        },
+        {
+          "kind": "pixel",
+          "x": 40,
+          "y": 22,
+          "colour": "#ffffff",
+          "describe": "the zero-content hr ends after its two 1px border rows"
+        }
+      ],
+      "note": "Phase 1399: the layout user-agent sheet now carries the standard hr border; the separate script-facing defaults already answered with it. For gray, the inset painter's dark and light tones are #404040 and #bfbfbf (Phase 512)."
+    }
 ]
 }

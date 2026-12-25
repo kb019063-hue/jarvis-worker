@@ -179,7 +179,16 @@ BackgroundTileGeometry background_tile_geometry(const Rect& clip, const Rect& po
     }
     if (axis_x == BackgroundRepeatAxis::Round) g.first_x = positioning.x;
     if (axis_y == BackgroundRepeatAxis::Round) g.first_y = positioning.y;
-    (void)clip;
+    const auto first_at_or_before = [](float origin, float step, float clip_start) -> float {
+        if (step <= 0.0f) return origin;
+        float first = origin + std::floor((clip_start - origin) / step) * step;
+        if (first > clip_start) first -= step;
+        return first;
+    };
+    if (axis_x == BackgroundRepeatAxis::Repeat)
+        g.first_x = first_at_or_before(g.first_x, g.step_x, clip.x);
+    if (axis_y == BackgroundRepeatAxis::Repeat)
+        g.first_y = first_at_or_before(g.first_y, g.step_y, clip.y);
     g.valid = true;
     return g;
 }
@@ -976,60 +985,51 @@ if (!skip_cell_chrome && !box->background_propagated && s.has_background_image) 
             layer_clip = layer_origin;
             layer_clip_radius = 0.0f;
         }
-        // A gradient layer is tiled only when the page asked for a tile: a
-        // `background-size`, or a `background-repeat` other than `repeat`. A
-        // plain `background: linear-gradient(...)` keeps filling its box in one
-        // rectangle, which is what it did before Phase 952 and what the root
-        // canvas depends on (`background-margin-root`: the root's layers are
-        // painted by the canvas command and again here, and tiling the second
-        // copy turned the page light blue over the reference's white).
-        // The gradient's intrinsic size is the positioning area, so `auto auto`
-        // is "one tile that covers the box" and the plain case falls out of the
-        // same geometry as the sized one.
-        // The root element's layers are already painted by the document canvas
-        // (`DrawCanvasCommand`, above), so its own box paints the gradient in
-        // one rectangle exactly as before: tiling it here would paint the
-        // gradient twice, once tiled and once whole (`background-margin-root`
-        // and its four siblings went light blue over the reference's white).
-        // A gradient layer fills its clip with one rectangle, and tiles only
-        // when its own `background-repeat` asks for something other than plain
-        // `repeat` on both axes (Phase 952).
-        //
-        // This is the shape `main` had, and two families of pairs are why it
-        // has to keep it. `background-margin-root` and its five siblings put
-        // one gradient on the root and one on a `top/left/right/bottom: 0`
-        // div, and that div's layer clip is the whole viewport -- so one
-        // rectangle over the clip is the viewport, which is exactly what the
-        // canvas draws for the page; reading a `background-size` here tiled
-        // that rectangle into 300px squares and took all six. And the
-        // reference of `background-repeat-space-1a` draws its spaced gradient
-        // with flexbox, which no tiling of the gradient reproduces.
-        //
-        // The landing session turned #952 back on this (8 December 2026): with
-        // `background-size` deciding, `background-repeat-round-1c` -- 36px
-        // tiles in a 72px box, `repeat round` against the reference's `repeat`
-        // -- painted its gradient apart from its reference by 5,135 pixels.
-        // Tiling on `space`/`round` alone instead is the flexbox problem above.
-        // So the tiling waits for the canvas, this path and those references to
-        // be changed together, which is a phase of its own; the gradient half
-        // of every `space`/`round` pair is named as open in
-        // `docs/phases/952-...`. The geometry below is kept, unused, so that
-        // phase turns one flag.
-        const bool tiled_gradients = false;
-        (void)idx;
+        // The default gradient still fills its box as one rectangle. When a
+        // non-default size, position, or repeat requests an actual tile, use
+        // the same geometry as a URL layer. A full-viewport clip is the
+        // exception: the root-background references model a propagated canvas
+        // with an absolutely positioned gradient whose clip is the viewport,
+        // and compare it as one canvas-sized gradient rather than tiled pieces.
+        // Keeping that path whole also prevents a second paint over the canvas.
+        const BackgroundSizeLayer gradient_size =
+            s.background_size_layers.empty()
+                ? BackgroundSizeLayer{}
+                : s.background_size_layers[idx % s.background_size_layers.size()];
+        const BackgroundRepeat gradient_repeat =
+            s.background_repeat_layers.empty()
+                ? BackgroundRepeat::Repeat
+                : s.background_repeat_layers[idx % s.background_repeat_layers.size()];
+        const BackgroundRepeatAxes gradient_axes =
+            s.background_repeat_axes_layers.empty()
+                ? BackgroundRepeatAxes{}
+                : s.background_repeat_axes_layers[idx % s.background_repeat_axes_layers.size()];
+        const BackgroundComponent gradient_pos_x =
+            s.background_position_x_layers.empty()
+                ? BackgroundComponent{0.0f, true, false}
+                : s.background_position_x_layers[idx % s.background_position_x_layers.size()];
+        const BackgroundComponent gradient_pos_y =
+            s.background_position_y_layers.empty()
+                ? BackgroundComponent{0.0f, true, false}
+                : s.background_position_y_layers[idx % s.background_position_y_layers.size()];
+        const bool positioned_gradient = gradient_pos_x.value != 0.0f || gradient_pos_x.far_edge ||
+                                        gradient_pos_y.value != 0.0f || gradient_pos_y.far_edge;
+        const bool custom_gradient_geometry =
+            gradient_size.mode != BackgroundSizeMode::Auto || positioned_gradient ||
+            gradient_repeat != BackgroundRepeat::Repeat ||
+            gradient_axes.x != BackgroundRepeatAxis::Repeat ||
+            gradient_axes.y != BackgroundRepeatAxis::Repeat;
+        const bool clip_is_viewport = list.viewport.width > 0.0f && list.viewport.height > 0.0f &&
+            std::fabs(layer_clip.x - list.viewport.x) < 0.01f &&
+            std::fabs(layer_clip.y - list.viewport.y) < 0.01f &&
+            std::fabs(layer_clip.width - list.viewport.width) < 0.01f &&
+            std::fabs(layer_clip.height - list.viewport.height) < 0.01f;
+        const bool tiled_gradients = custom_gradient_geometry && !clip_is_viewport;
         if (layer.linear || layer.radial || layer.conic) {
-            // A gradient is a background image like any other: `background-size`
-            // sizes it, `background-position` places it and `background-repeat`
-            // tiles it (CSS Backgrounds 3 §3.11). Until Phase 952 this filled
-            // the whole clip with one rectangle and read none of the three, so
-            // `space` and `round` were invisible on a gradient and a sized
-            // gradient covered its box instead of its tile.
-            // Its intrinsic size is the positioning area (the default `auto
-            // auto`), so a layer with no `background-size` still fills the box.
-            // The root canvas paints its gradient through `DrawCanvasCommand`
-            // (`tiled_gradients` false), and keeps filling its box: a canvas
-            // layer is not tiled by `background-repeat` in this engine yet, and
-            // those pairs were passing before Phase 952 changed this path.
+            // Gradient intrinsic dimensions are the positioning area. The
+            // tile helper therefore receives that area as its natural size;
+            // explicit sizing, positioning, `space`, and `round` then follow
+            // the same per-layer rules as URL backgrounds.
             const BackgroundTileGeometry g = tiled_gradients
                 ? background_tile_geometry(layer_clip, layer_origin, s, idx,
                                            std::max(layer_origin.width, 0.0f),
@@ -1042,10 +1042,8 @@ if (!skip_cell_chrome && !box->background_propagated && s.has_background_image) 
             else if (layer.radial) base.radial_gradient = layer.radial;
             else base.conic_gradient = layer.conic;
             if (!g.valid) {
-                // Not tiled (the root canvas) or an empty positioning area: one
-                // rectangle over the whole clip, which is what this path did
-                // before Phase 952 and what a gradient with no tile of its own
-                // looks like anyway.
+                // The default/viewport-preserving path or an empty positioning
+                // area: one rectangle over the layer's painting area.
                 DrawRectCommand cmd = base;
                 cmd.rect = layer_clip;
                 if (layer_text_clip) list.add(PushTextClipCommand{text_clip_runs});

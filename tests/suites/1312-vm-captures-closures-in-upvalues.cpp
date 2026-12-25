@@ -96,9 +96,10 @@ TEST(vm_captures_closures_in_upvalues) {
         assert(g_dis.find("OP_SET_UPVALUE_CHECKED") != std::string::npos);
     }
 
-    // Retained boundary refusals: catch/finally closures, per-iteration for(let), strict self-write.
-    refused("try{throw 3}catch(e){function f(){return e}f()}");
-    refused("try{}finally{let x=2;var f=function(){return x};f()}");
+    // Phase 1410 enabled closures inside catch and finally.
+    agree("try{throw 3}catch(e){function f(){return e}f()}", "3");
+    agree("try{}finally{let x=2;var f=function(){return x};f()}", "undefined");
+    // Retained boundary refusals: per-iteration for(let), strict self-write.
     refused("for(let i=0;i<3;i++){var f=()=>i;}");
     refused("var f = function self() { 'use strict'; self = 1; }; f()");
 }

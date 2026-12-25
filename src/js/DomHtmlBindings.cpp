@@ -413,7 +413,7 @@ void define_common_element_members(Iface& I, bool (*accepts)(const Node&)) {
 void setup_html_element(Iface& I) {
     Html H(I);
     reflect(I, "s:title s:lang b:hidden s:accessKey:accesskey b:inert s:inputMode:inputmode "
-               "s:enterKeyHint:enterkeyhint s:autocapitalize s:role");
+               "s:enterKeyHint:enterkeyhint s:autocapitalize");
     H.accessor("popover",
         [](Realm&, Element& el) {
             const std::string mode = el.popover_mode();

@@ -684,6 +684,8 @@ was when the last watch ended.
 | | | | |
 | **A selection, its anchor and its focus, by three implementations** ([task](docs/tasks/894-a-selection-its-anchor-and-its-focus.md)) | | | |
 | | | | |
+| [Accessibility beyond Element’s ARIA string reflection](docs/tasks/1421-accessibility-beyond-aria-strings.md) | `src/js/DomElementBindings.cpp`, `src/js/DomHtmlBindings.cpp`, `include/litebird/dom/Element.hpp` | Phase 1421 | L |
+| | | | |
 | ~~**`Selection.modify` measures line-movement caret columns at normal width**~~ **Done in Phase 1346** ([phase](docs/phases/1346-selection-modify-uses-fragment-font-width.md), [finding](docs/findings/1346-selection-modify-used-normal-width-for-caret-columns.md)) ([task](docs/tasks/1325-a-range-rect-is-measured-at-the-normal-width.md)) | | | |
 | | | | |
 | ~~**A non-empty `Range` has no client rectangles or bounding box**~~ **Done in Phase 1372** ([phase](docs/phases/1372-a-range-rect-is-measured-in-the-face-the-page-asked-for.md), [finding](docs/findings/1372-the-range-asked-for-the-normal-face.md)) ([task](docs/tasks/1346-range-rectangles-return-empty-geometry.md)) | | | |

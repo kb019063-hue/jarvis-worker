@@ -548,6 +548,70 @@ void setup_element(Iface& I) {
         const std::string name = qualified_name(el);
         return str(is_html_in_html_document(el) ? ascii_upper(name) : name);
     });
+    // WAI-ARIA ARIAMixin's DOMString? members, including role. This is
+    // content-attribute reflection, not token validation or a computed role.
+    // Use the null namespace even when a foreign attribute has the same
+    // qualified name; setAttribute's qualified-name lookup is not reflection.
+    static constexpr struct { const char* property; const char* attribute; } aria_strings[] = {
+        {"role", "role"},
+        {"ariaAtomic", "aria-atomic"},
+        {"ariaAutoComplete", "aria-autocomplete"},
+        {"ariaBrailleLabel", "aria-braillelabel"},
+        {"ariaBrailleRoleDescription", "aria-brailleroledescription"},
+        {"ariaBusy", "aria-busy"},
+        {"ariaChecked", "aria-checked"},
+        {"ariaColCount", "aria-colcount"},
+        {"ariaColIndex", "aria-colindex"},
+        {"ariaColIndexText", "aria-colindextext"},
+        {"ariaColSpan", "aria-colspan"},
+        {"ariaCurrent", "aria-current"},
+        {"ariaDescription", "aria-description"},
+        {"ariaDisabled", "aria-disabled"},
+        {"ariaExpanded", "aria-expanded"},
+        {"ariaHasPopup", "aria-haspopup"},
+        {"ariaHidden", "aria-hidden"},
+        {"ariaInvalid", "aria-invalid"},
+        {"ariaKeyShortcuts", "aria-keyshortcuts"},
+        {"ariaLabel", "aria-label"},
+        {"ariaLevel", "aria-level"},
+        {"ariaLive", "aria-live"},
+        {"ariaModal", "aria-modal"},
+        {"ariaMultiLine", "aria-multiline"},
+        {"ariaMultiSelectable", "aria-multiselectable"},
+        {"ariaOrientation", "aria-orientation"},
+        {"ariaPlaceholder", "aria-placeholder"},
+        {"ariaPosInSet", "aria-posinset"},
+        {"ariaPressed", "aria-pressed"},
+        {"ariaReadOnly", "aria-readonly"},
+        {"ariaRelevant", "aria-relevant"},
+        {"ariaRequired", "aria-required"},
+        {"ariaRoleDescription", "aria-roledescription"},
+        {"ariaRowCount", "aria-rowcount"},
+        {"ariaRowIndex", "aria-rowindex"},
+        {"ariaRowIndexText", "aria-rowindextext"},
+        {"ariaRowSpan", "aria-rowspan"},
+        {"ariaSelected", "aria-selected"},
+        {"ariaSetSize", "aria-setsize"},
+        {"ariaSort", "aria-sort"},
+        {"ariaValueMax", "aria-valuemax"},
+        {"ariaValueMin", "aria-valuemin"},
+        {"ariaValueNow", "aria-valuenow"},
+        {"ariaValueText", "aria-valuetext"},
+    };
+    for (const auto& entry : aria_strings) {
+        const std::string attr = entry.attribute;
+        E.accessor(entry.property,
+            [attr](Realm&, Element& el) {
+                const Attribute* value = el.find_attribute_ns("", attr);
+                return value ? str(value->value) : null();
+            },
+            [attr](Realm&, Element& el, const JsValue& value) {
+                // Nullable DOMString maps both null and undefined to removal;
+                // all other values undergo ToString before any mutation.
+                if (value.is_nullish()) el.remove_attribute_ns("", attr);
+                else el.set_attribute_ns("", attr, to_str(value));
+            });
+    }
     E.string("id");
     E.string("className", "class");
     E.string("slot");

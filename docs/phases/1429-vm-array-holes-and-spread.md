@@ -2,7 +2,7 @@
 
 **Finding:** [1429](../findings/1429-vm-array-holes-and-spread.md)
 **Task:** `docs/tasks/the-bytecode-vm-has-a-differential-oracle-since-phase-259.md` (`ROADMAP.md` Wave 2, row 7)
-**Test suite:** `tests/suites/1429-vm-array-holes-and-spread.cpp` (plus updated `tests/suites/936-the-vm-enforces-block-and-catch-tdz.cpp`)
+**Test suite:** `tests/suites/1429-vm-array-holes-and-spread.cpp` (plus updated `tests/suites/634-catch-destructuring-shadow.cpp`, `tests/suites/666-catch-rest-shadow.cpp`, and `tests/suites/936-the-vm-enforces-block-and-catch-tdz.cpp`)
 
 ## Summary
 
@@ -17,5 +17,5 @@ Compiles `ArrayLiteralExpr` nodes containing elisions (holes) or `SpreadExpr` el
   - `OpArrayHole`: calls `target.set_array_hole(target.array_elements().size())` on `m_stack.back()`.
   - `OpArraySpread`: keeps both the target array and the iterable on `m_stack` while calling `js_iterate(...)` so GC roots both across iterator calls, appends each yielded value via `m_stack[target_idx].array_elements().push_back(item)` (avoiding dangling references if `m_stack` reallocates), pops the iterable, and refreshes `frame = &m_frames.back()` in case `m_frames` reallocates.
 - **`tools/conformance/verify_bytecode_agreement.py`**: Moved `"rest spread source"` (`try{throw [1]}catch([a]){{let [...a]=[...[3]];a}}`) from `REFUSES` to `AGREES` and added 25 array hole and spread differential witnesses (`1045 → 1071` agreeing, `7 → 6` refused).
-- **`tests/suites/936-the-vm-enforces-block-and-catch-tdz.cpp`**: Updated the former refusal assertion for `"rest spread source"` to `agree(...)`.
+- **`tests/suites/634-catch-destructuring-shadow.cpp`**, **`tests/suites/666-catch-rest-shadow.cpp`**, and **`tests/suites/936-the-vm-enforces-block-and-catch-tdz.cpp`**: Updated the former array-spread refusal assertions to `agree(...)`.
 - **`tests/suites/1429-vm-array-holes-and-spread.cpp`**: Covers elisions, trailing commas, `undefined` vs holes, `Object.keys`, `JSON.stringify`, `.map()` hole preservation, spread filling holes, evaluation order, strings and surrogate pairs, nested spreads, getters, Symbols, custom iterables, re-entrant compiled `next()`, 500-item stress loop, GC rooting inside `next()`, non-iterable/throwing iterator unwinding, `> 255` hole/spread arrays vs plain `> 255` refusal, and disassembly of all three new opcodes.

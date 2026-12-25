@@ -5,7 +5,7 @@
 
 ## What changed
 
-`BytecodeCompiler::compile_expr` previously refused any `ArrayLiteralExpr` containing an elision (`!elem`) or a `SpreadExpr` (`elem->kind == NodeKind::Spread`) with `"Array holes and spread are not supported by the bytecode compiler"`. That also left the `"rest spread source"` case (`try{throw [1]}catch([a]){{let [...a]=[...[3]];a}}`) pinned in `REFUSES` in `tools/conformance/verify_bytecode_agreement.py` and in `tests/suites/936-the-vm-enforces-block-and-catch-tdz.cpp`.
+`BytecodeCompiler::compile_expr` previously refused any `ArrayLiteralExpr` containing an elision (`!elem`) or a `SpreadExpr` (`elem->kind == NodeKind::Spread`) with `"Array holes and spread are not supported by the bytecode compiler"`. That also left the `"rest spread source"` case (`try{throw [1]}catch([a]){{let [...a]=[...[3]];a}}`) pinned in `REFUSES` in `tools/conformance/verify_bytecode_agreement.py` and in `tests/suites/634-catch-destructuring-shadow.cpp`, `tests/suites/666-catch-rest-shadow.cpp`, and `tests/suites/936-the-vm-enforces-block-and-catch-tdz.cpp`.
 
 Three zero-operand opcodes (`OpArrayPush`, `OpArrayHole`, `OpArraySpread`) now construct sparse/spread arrays left to right on the operand stack using the same `JsValue::array_elements()`, `JsValue::set_array_hole()`, and `js_iterate()` helpers as the tree-walker's `eval_array_literal()`.
 

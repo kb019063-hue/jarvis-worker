@@ -1,7 +1,7 @@
 # A mapped `arguments` object is walked by its iterator, not off its elements
 
 Phase 1015, finding 1015
-([finding](docs/findings/1015-the-fast-path-answered-a-snapshot.md)).
+([finding](../findings/1015-the-fast-path-answered-a-snapshot.md)).
 
 ## What was wrong
 
@@ -78,4 +78,4 @@ The `arguments` object's `length` follows a place written past its end —
 keeps 3 — which is why `for-of/arguments-mapped-mutation.js`,
 `arguments-unmapped-mutation.js` and two `language/arguments-object` tests
 still fail. That is a row of its own:
-[`docs/tasks/1015-an-arguments-length-is-raised-by-a-place.md`](docs/tasks/1015-an-arguments-length-is-raised-by-a-place.md).
+[`docs/tasks/1015-an-arguments-length-is-raised-by-a-place.md`](../tasks/1015-an-arguments-length-is-raised-by-a-place.md).

@@ -36,9 +36,11 @@
 
 **Phase 1370** ([phase](../phases/1370-terminal-comment-line-safety.md), [finding](../findings/1370-terminal-comment-line-safety.md)) makes newlines and tabs visible in human DOM comment and processing-instruction fields, without changing console output or the DOM. Other fields remain open.
 
-**Phase 1396** ([phase](../phases/1396-the-css-and-paint-dumps-keep-page-text-on-one-line.md), [finding](../findings/1396-a-css-value-could-forge-a-dump-line.md)) does the same for the two fields the CLI prints itself: `--dump-css` declaration property and value — a value's literal newline was measured forging a dump line — and `--dump-paint` text, which layout segments at its breaks before a command exists and which takes the single-line filter by construction, pinned rather than repaired. The DOM attribute line is Phase 1393's, in flight.
+**Phase 1393** ([phase](../phases/1393-terminal-attribute-line-safety.md), [finding](../findings/1393-terminal-attribute-line-safety.md)) applies the single-line filter to attribute fields in human DOM dumps.
 
-**Still open:** the layout dump's `id` and `text="..."` fields and the document dump's title still retain tabs and newlines, behind files open pull requests claim; the filter assumes a UTF-8 terminal; other direct terminal writes and terminal input/prompt echo; cell-origin rather than pixel clipping (a cell is painted whole when one of its pixels survives, the same rule read the other way), and shadow blur (the bitmap painter's unrolled core alpha, not a kernel).
+**Phase 1396** ([phase](../phases/1396-the-css-and-paint-dumps-keep-page-text-on-one-line.md), [finding](../findings/1396-a-css-value-could-forge-a-dump-line.md)) does the same for the two fields the CLI prints itself: `--dump-css` declaration property and value — a value's literal newline was measured forging a dump line — and `--dump-paint` text, which layout segments at its breaks before a command exists and which takes the single-line filter by construction, pinned rather than repaired.
+
+**Still open:** the layout dump's `id` and `text="..."` fields and the document dump's title still retain tabs and newlines, behind files open pull requests claim (Wagtail's piece, #1398); the filter assumes a UTF-8 terminal; other direct terminal writes and terminal input/prompt echo; cell-origin rather than pixel clipping (a cell is painted whole when one of its pixels survives, the same rule read the other way), and shadow blur (the bitmap painter's unrolled core alpha, not a kernel).
 
 ## Files
 

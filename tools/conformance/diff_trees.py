@@ -5,7 +5,9 @@ The corpus (`make conformance`) checks 1,973 inputs somebody wrote. This checks
 pages nobody wrote: a few dozen start tags, end tags, comments and pieces of
 text in random order, drawn from the elements the tree builder has rules of
 its own for (tables, lists, formatting elements, buttons, templates, SVG and
-MathML, framesets). Such a page is mostly misnested, which is where a tree
+MathML, framesets, the elements whose content is raw text, the headings and
+sectioning elements, the ruby content elements, and the elements that set
+frameset-ok). Such a page is mostly misnested, which is where a tree
 builder goes wrong. Both parsers print the tree in the format of the corpus
 and the two texts are compared.
 
@@ -53,7 +55,8 @@ them reduces (--reduce) to something like the example.
   elements whose content is HTML (`<title>`, `<desc>`, `<foreignObject>`,
   `<mi>` and the like).
 - `<search>`: a special element in the standard, an ordinary one to parse5.
-  Not in the built-in list of tags.
+  It is in the built-in list of tags, so every run asks it: with `--corrected`
+  the comparison is against the copy that knows it is special.
 - `<table><template><tr><table>`: a `<template>` bounds table scope, so the
   second `<table>` finds no table to close and is ignored. parse5's table
   scope stops at `<table>` and `<html>` only.
@@ -187,12 +190,33 @@ CORRECTIONS = [
 
 # Elements with rules of their own in the tree builder. <div> is there four
 # times so that ordinary blocks are common among them.
+#
+# The families below that list are ones the generator never drew, so a
+# regression in any of them was invisible to the run whatever its seed: the
+# elements whose content is raw text (`<xmp>`, `<plaintext>`, `<iframe>`,
+# `<noembed>`, `<noframes>`, `<style>`, `<script>`), which put the tokenizer in
+# a state of its own before the tree builder sees a thing; the sectioning and
+# heading elements under `<h2>` (`<h3>`..`<h6>` close an open heading of
+# another rank, `<address>`, `<nav>`, `<article>`, `<aside>`, `<header>`,
+# `<footer>`, `<main>`, `<hgroup>`); the ruby content elements, which are
+# ignored outside a `<ruby>` (`<rp>`, `<rbc>`, `<rtc>` beside the `<rb>` and
+# `<rt>` already drawn); `<search>`, `<figure>`, `<blockquote>`, `<menu>`,
+# `<details>`, `<summary>`, `<dialog>`, `<slot>`, `<label>`, `<fieldset>`,
+# `<legend>`; and the elements that set frameset-ok to "not ok" (`<base>`,
+# `<noframes>`, `<style>`, `<script>`, `<embed>`, `<area>`, `<br>`, `<img>`,
+# `<wbr>`), which is a rule no page of the corpus reaches without a frameset to
+# lose. `<plaintext>` and `<iframe>` were already fragment contexts, which is
+# not the same as being a start tag a page contains.
 TAGS = ("div div div div span p b i a table tbody tr td th caption colgroup ul li dl dd dt form button "
-        "h1 h2 svg g foreignObject desc math mi mtext annotation-xml template nobr em font "
-        "frameset noscript object marquee applet title textarea pre listing center section ruby rt rb").split()
+        "h1 h2 h3 h4 h5 h6 address nav article aside header footer main hgroup search figure blockquote "
+        "menu details summary dialog slot label fieldset legend center section ruby rt rb rp rbc rtc "
+        "svg g foreignObject desc math mi mtext annotation-xml template nobr em font "
+        "xmp plaintext iframe noembed noframes style script base frameset frame noscript "
+        "object marquee applet title textarea pre listing").split()
 SELECT_TAGS = "select optgroup option".split()
-VOID = "br img input hr col wbr meta link area".split()
-STRAY = ["</table>", "</template>", "</svg>", "</math>", "</body>", "</html>", "<body>", "<html>"]
+VOID = "br img input hr col wbr meta link area embed source track param".split()
+STRAY = ["</table>", "</template>", "</svg>", "</math>", "</body>", "</html>", "<body>", "<html>",
+         "</caption>", "</form>", "</li>", "</rtc>"]
 # With --extras: the few things other than a tag name that the tree builder
 # looks at. Attributes it has a rule for, end tags that act as start tags, a
 # start tag that closes itself, CDATA, a doctype out of place, U+0000.

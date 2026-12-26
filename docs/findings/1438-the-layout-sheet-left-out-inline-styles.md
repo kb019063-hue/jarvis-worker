@@ -22,8 +22,14 @@ to the layout sheet, and removes the code background. The focused suite checks
 used style and paint, including that an `a` without `href` gets no link
 presentation.
 
-**Verification:** `make -j2 suite SUITE=tests/suites/1438-inline-elements-use-the-standard-user-agent-styles.cpp`
-passed **1/1** suite.
+**Verification:** the focused suite passed **1/1**; `make -j2 test` passed
+**1,238/1,238** engine suites and **114/114** cross-origin checks.
+`make -j1 render-conformance` passed **94/94** pixel pages, **41/41**
+body-origin pages and **45,016/45,016** Canvas checks. `make -j1 reftests`
+rendered **502** pairs, exactly the existing **368/134** agree/disagree
+ledger, with **0** ungraded. A Chromium paint trial had 16 lines (main 3
+different, this change 0; mended 3, lost 0). The ASan build timed out while
+compiling `DomHtmlBindings.cpp`, before this suite ran; no sanitizer result.
 
 **Still open:** no remaining part of Task 873. Its separate `center` and `q`
 observations are outside the task's five steps.

@@ -29,6 +29,20 @@ remaining unstyled, and `code` having a transparent background.
 
 - `make -j2 suite SUITE=tests/suites/1438-inline-elements-use-the-standard-user-agent-styles.cpp`:
   **1/1** suite passed.
+- `make -j2 test`: **1,238/1,238** engine suites passed; cross-origin
+  Window/Location suite: **114/114** checks passed.
+- `make -j1 render-conformance`: **94/94** pixel pages, **41/41**
+  body-origin pages, and **45,016/45,016** Canvas `toDataURL` checks passed.
+- `make -j1 reftests`: **502** pairs rendered; **368** agreed, **134**
+  disagreed exactly as listed in the existing ledger, and **0** could not be
+  graded.
+- Chromium paint trial: **16** lines; main differed in **3**, this change in
+  **0**; **3** mended, **0** lost.
+- `python3 tools/ci/check_suites.py` and `python3 tools/ci/check_docs.py`:
+  both passed.
+- The sanitizer suite command timed out while compiling
+  `src/js/DomHtmlBindings.cpp`; the suite did not run, so there is no ASan
+  result.
 
 ## Still open
 

@@ -765,6 +765,11 @@ bool is_event_target(Realm& realm, const JsValue& value);
 /// Runs `algorithm` when `signal` (an AbortSignal) aborts. False when
 /// `signal` is not one; `aborted` says whether it has aborted already.
 bool on_abort(const JsValue& signal, std::function<void()> algorithm, bool& aborted);
+/// A signal whose controller no script holds, how the engine aborts it, and
+/// why a signal aborted (undefined when it has not).
+JsValue new_abort_signal(Realm& realm);
+void abort_signal(Realm& realm, const JsValue& signal, const JsValue& reason);
+JsValue abort_signal_reason(const JsValue& signal);
 /// Milliseconds since the realm's time origin.
 double time_now(Realm& realm);
 /// `window.event`: the event whose listener is running, or undefined.

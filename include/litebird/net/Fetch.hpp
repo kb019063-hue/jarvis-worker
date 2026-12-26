@@ -47,15 +47,41 @@ public:
     static JsValue create_constructor();
 };
 
+/// The body of a Request or a Response (Fetch §2.2.4, §5.3). It is a string
+/// until a script asks for `body`, or is given a stream to begin with; from
+/// then on the stream is the body and `bytes` is not read again.
+struct FetchBody {
+    bool present{false};        // false: a null body
+    std::string bytes;
+    std::string mime_type;
+    JsValue stream;             // undefined until there is one
+    bool used{false};           // the bytes were taken
+
+    /// `bodyUsed`: something was read from it.
+    bool disturbed() const;
+    /// Disturbed or locked: it can be neither read nor cloned.
+    bool unusable() const;
+    /// `body`: null, or the stream, the same one every time.
+    JsValue stream_value();
+    /// Another body with the same content; this one stays readable.
+    FetchBody clone();
+    /// Takes the content away into another body, for `new Request(request)`.
+    FetchBody take();
+};
+
 class ResponseObject {
 public:
     int status{200};
     std::string status_text{"OK"};
     bool ok{true};
     std::string url;
-    std::string body;
+    std::shared_ptr<FetchBody> body;
     std::shared_ptr<HeadersObject> headers;
     std::string type{"default"};
+
+    static std::shared_ptr<ResponseObject> from_js_value(const JsValue& val);
+    /// The script object of a response that is complete but for `ok`.
+    static JsValue create_js_instance(std::shared_ptr<ResponseObject> response);
 
     static JsValue create_js_instance(
         const std::string& body = "",
@@ -74,10 +100,7 @@ public:
     std::string method{"GET"};
     std::shared_ptr<HeadersObject> headers;
     JsValue headers_js;
-    bool has_body{false};
-    std::string body;
-    std::string body_mime_type;
-    bool body_used{false};
+    std::shared_ptr<FetchBody> body{std::make_shared<FetchBody>()};
     std::string mode{"cors"};
     std::string credentials{"same-origin"};
     std::string cache{"default"};

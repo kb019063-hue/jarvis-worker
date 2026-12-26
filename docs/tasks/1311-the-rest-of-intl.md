@@ -52,11 +52,15 @@ the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
   language's default, and the Unicode extension keywords (`-u-nu-…`,
   `-u-ca-…`) that this phase carries as text. A fifth locale's pattern is a
   measurement against the reference, not a table entry.
-- **`Intl.Collator`**, **`Intl.PluralRules`**, **`Intl.Segmenter`**,
-  **`Intl.DisplayNames`**, **`Intl.RelativeTimeFormat`**,
-  **`Intl.DurationFormat`**. (**`Intl.ListFormat`** landed in
-  [phase 1384](../phases/1384-intl-listformat.md) over the same four
-  locale patterns.) **`Intl.Segmenter`** landed in
+- **`Intl.Collator`**, **`Intl.Segmenter`**, **`Intl.DisplayNames`**,
+  **`Intl.RelativeTimeFormat`**, **`Intl.DurationFormat`**. (**`Intl.ListFormat`**
+  landed in [phase 1384](../phases/1384-intl-listformat.md) over the same four
+  locale patterns, and **`Intl.PluralRules`** in
+  [phase 1391](../phases/1391-intl-pluralrules-answers-a-numbers-category.md):
+  both types and the plural ranges, six number-rounding options refused by
+  name, and CLDR's operands answered where ICU approximates past 18
+  significant digits.)
+  **`Intl.Segmenter`** landed in
   [phase 1442](../phases/1442-intl-segmenter.md) for `granularity:
   "grapheme"`; `"word"` and `"sentence"` still throw a RangeError.
 - **`Number.prototype.toLocaleString`, `Date.prototype.toLocaleString` and

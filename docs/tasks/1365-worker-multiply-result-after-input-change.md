@@ -2,7 +2,9 @@
 
 **The worker multiply result stays at zero after input changes.** On the December 23, 2026 rerun of frozen November holdout-02 H2, Litebird read `Result: 0` initially and still read `Result: 0` after typing `6` and `7` and pressing Tab after each. Chromium 131 reached `Result: 42`; Litebird's H2 remains failed (holdout-02: 2/4). A separate read-only diagnostic found `typeof Worker` is `function` and Tab moves focus from `number1` to `number2` and then to an empty ID. The field values were `06` and `07` in both engines; that is not itself a failure. The native process exited 0.
 
-**Still open:** determine where the frozen page's input `change` → `Worker.postMessage` → worker reply → `.result` update path stops, and make the frozen end-to-end assertion pass. The earlier November attribution that Tab never moved focus no longer describes this run. The frozen gate does not distinguish `change` delivery from message handling; the diagnostic's result does not prove that a worker received or returned a message. Keep that uncertainty until an event/message probe separates the stages.
+**Phase 1394:** the event probe showed `input` and `blur` but no `change`. Focus loss now commits an edited text control before `blur`; Enter commits once. The shell also gives queued owner-agent replies a bounded input turn after a commit. The frozen H2 now passes with `Result: 42`; the worker itself was not changed. See [Phase 1394](../phases/1394-november-holdout-interactions.md) and [finding 1394](../findings/1394-holdout-interaction-state-and-targets.md).
+
+**Still open:** no frozen worker gate remains open. The historical visual differences are not part of this fix.
 
 ## Files
 

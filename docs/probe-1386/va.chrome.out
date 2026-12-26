@@ -1,0 +1,9 @@
+middle 20 h=20.5 next=20.5 img=0.5
+middle 8 h=20 next=40.5 img=27
+middle 40 h=40 next=80.5 img=40.5
+text-bottom 20 h=21 next=101.5 img=80.5
+text-bottom 8 h=20 next=121.5 img=112.5
+text-bottom 40 h=41 next=162.5 img=121.5
+baseline 20 h=25 next=187.5 img=162.5
+baseline 8 h=20 next=207.5 img=194.5
+baseline 40 h=45 next=252.5 img=207.5

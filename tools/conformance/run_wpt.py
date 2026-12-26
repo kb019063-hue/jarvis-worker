@@ -98,6 +98,16 @@ DEFAULT_TIMEOUT = 60.0      # seconds for one test file, in a build of ordinary 
 REPORTER = r"""
 (function () {
   var multiplier = @MULTIPLIER@;
+  // The harness reads every assertion it is given into `tests.asserts_run`
+  // when `settings.output` is true, which is its default, and a page has a
+  // document: `assert_wrapper` then calls `get_stack()` for each one — a
+  // stack split, a RegExp built and tested against every frame — and keeps
+  // the answer. Nothing here reads that list; a line is printed for each
+  // subtest and once for the harness. `encoding/encodeInto-tail-unmodified
+  // .any.js` asserts 1,721,440 times inside one `test()`, which with the log
+  // on ran past ten minutes and grew without bound (it was listed as
+  // too-slow-for-the-runner), and with it off the file passes in 14 s.
+  setup({output: false});
   if (multiplier > 1) setup({timeout_multiplier: multiplier});
   var names = ['PASS', 'FAIL', 'TIMEOUT', 'NOTRUN', 'PRECONDITION_FAILED'];
   var harness = ['OK', 'ERROR', 'TIMEOUT', 'PRECONDITION_FAILED'];
@@ -499,6 +509,12 @@ def self_test() -> int:
         checks.append(("the reporter replaces testharnessreport.js",
                        "WPT-SUBTEST" in inlined_text and 'src="/resources/testharnessreport.js"' not in inlined_text, ""))
         checks.append(("the test's own script is left alone", "assert_equals(1, 1)" in inlined_text, ""))
+        checks.append(("the reporter keeps no assertion log", "setup({output: false})" in inlined_text, ""))
+        checks.append(("an ordinary run leaves the harness's limit alone",
+                       "var multiplier = 1;" in inlined_text, ""))
+        scaled, _ = inline_scripts(staged, suite, 6)
+        checks.append(("a longer limit is the harness's own multiplier",
+                       "var multiplier = 6;" in scaled.decode("utf-8"), ""))
 
         # The head of MANIFEST.txt: what the copy is pinned to, when, and the
         # files taken at a newer commit. A run says the age and can refuse an

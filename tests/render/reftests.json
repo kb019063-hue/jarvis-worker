@@ -3137,6 +3137,99 @@
       "note": "Phase 1210: a descendant's band paints after its ancestor's, so the cell's red left band keeps the corner square [0,6]x[0,6] over the row's green top band (Chromium identical, probe p17)."
     },
     {
+      "name": "collapsed_table_corner_ties_follow_the_edge_grid_order",
+      "html": "<!doctype html><style>html{background:#fff}body{margin:0}table{border-collapse:collapse;border-spacing:0;width:204px;table-layout:fixed}col{width:100px}td{height:40px;border-top:4px solid #ff0000}td:first-child{border-left:4px solid #000000}td:last-child{border-right:4px solid #000000}</style><table><colgroup><col><col></colgroup><tr><td></td><td></td></tr></table>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 2,
+          "y": 2,
+          "colour": "#ff0000",
+          "describe": "the leading corner square is the horizontal band: at the table's first edge the grid paints the vertical band first, so the top band covers the tie"
+        },
+        {
+          "kind": "pixel",
+          "x": 201,
+          "y": 2,
+          "colour": "#000000",
+          "describe": "the trailing corner square is the vertical band: at the table's last edge the grid paints the vertical band last, so the side band covers the tie"
+        },
+        {
+          "kind": "pixel",
+          "x": 0,
+          "y": 6,
+          "colour": "#000000",
+          "describe": "the left band runs below the corner it lost"
+        },
+        {
+          "kind": "pixel",
+          "x": 203,
+          "y": 6,
+          "colour": "#000000",
+          "describe": "the right band runs below the corner it won"
+        },
+        {
+          "kind": "pixel",
+          "x": 150,
+          "y": 2,
+          "colour": "#ff0000",
+          "describe": "the top band spans both columns"
+        },
+        {
+          "kind": "pixel",
+          "x": 150,
+          "y": 8,
+          "colour": "#ffffff",
+          "describe": "the interior stays unpainted"
+        }
+      ],
+      "note": "Phase 1407: both corners are the same box's two edges meeting, so Chromium's TableCollapsedEdge finds a tie and the edge grid's paint order decides — the horizontal band at the table's leading edge, the vertical at the trailing one. Two cells, both tops red, the outer sides black; Chromium identical."
+    },
+    {
+      "name": "collapsed_table_vertical_band_runs_through_the_row_top_at_the_crossing",
+      "html": "<!doctype html><style>html{background:#fff}body{margin:0}table{border-collapse:collapse;border-spacing:0;width:200px;table-layout:fixed}col{width:100px}tr{border-top:6px solid #008000}td{height:40px}td:last-child{border-left:6px solid #ff0000}</style><table><colgroup><col><col></colgroup><tr><td></td><td></td></tr><tr><td></td><td></td></tr></table>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 99,
+          "y": 50,
+          "colour": "#ff0000",
+          "describe": "the vertical band runs through the row's top line at the interior crossing: it wins both joints by box order (the row precedes its cell), so it reaches across the line"
+        },
+        {
+          "kind": "pixel",
+          "x": 96,
+          "y": 50,
+          "colour": "#008000",
+          "describe": "the row's top band stops at the vertical band's edge"
+        },
+        {
+          "kind": "pixel",
+          "x": 104,
+          "y": 50,
+          "colour": "#008000",
+          "describe": "the next row's top band starts at the vertical band's other edge"
+        },
+        {
+          "kind": "pixel",
+          "x": 99,
+          "y": 44,
+          "colour": "#ff0000",
+          "describe": "the vertical band is continuous above the line"
+        },
+        {
+          "kind": "rect",
+          "x": 104,
+          "y": 48,
+          "width": 96,
+          "height": 6,
+          "colour": "#008000",
+          "describe": "the row's top band runs to the table's right edge past the crossing"
+        }
+      ],
+      "note": "Phase 1407: the interior crossing where the vertical band wins by box order rather than by grid tie — Chromium keeps it running through the line while the row's top stops at its edges. Before the fix the top band reached across and painted over it (Chromium identical)."
+    },
+    {
       "name": "collapsed_table_adjacent_top_bands_meet_at_the_crossing_band",
       "html": "<!doctype html><style>html{background:#fff}body{margin:0}table{border-collapse:collapse;border-spacing:0;width:200px;table-layout:fixed}td{height:60px}td:first-child{border:6px solid #ff0000}td:last-child{border:6px solid #0000ff}</style><table><tr><td></td><td></td></tr></table>",
       "assert": [
@@ -4082,6 +4175,49 @@
             "describe": "border: 1px 2px solid red has two widths in the other order and paints none"
         }
     ]
-}
+},
+    {
+      "name": "hr_uses_the_user_agent_inset_border",
+      "title": "An hr without author border declarations paints its standard inset border",
+      "html": "<!doctype html><html><head><style>html,body{margin:0;background:#fff}hr{position:absolute;left:20px;top:20px;width:40px;margin:0}</style></head><body><hr></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 40,
+          "y": 20,
+          "colour": "#404040",
+          "describe": "the middle of the standard gray inset top edge shades toward black"
+        },
+        {
+          "kind": "pixel",
+          "x": 40,
+          "y": 21,
+          "colour": "#bfbfbf",
+          "describe": "the middle of its bottom edge shades the same gray toward white"
+        },
+        {
+          "kind": "pixel",
+          "x": 19,
+          "y": 21,
+          "colour": "#ffffff",
+          "describe": "the border does not extend to the left of its 42px border box"
+        },
+        {
+          "kind": "pixel",
+          "x": 62,
+          "y": 21,
+          "colour": "#ffffff",
+          "describe": "the border does not extend to the right of its 42px border box"
+        },
+        {
+          "kind": "pixel",
+          "x": 40,
+          "y": 22,
+          "colour": "#ffffff",
+          "describe": "the zero-content hr ends after its two 1px border rows"
+        }
+      ],
+      "note": "Phase 1399: the layout user-agent sheet now carries the standard hr border; the separate script-facing defaults already answered with it. For gray, the inset painter's dark and light tones are #404040 and #bfbfbf (Phase 512)."
+    }
 ]
 }

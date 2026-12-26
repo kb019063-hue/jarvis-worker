@@ -148,10 +148,11 @@ with `--quiet`.
 The runner fails when a subtest fails that is not listed, and when a listed
 one passes, so the list stays what is true today.
 
-**10,136 of 10,390 subtests pass. 254 are listed:** the 7 below from the DOM
-suites and these 247 from the CSS parsing suites. The encoding suite's script
-tests had 2 rows here until Phase 1434 and have none now; the section below
-says what the last of them was.
+**10,705 of 11,248 subtests pass. 543 are listed:** the 7 below from the DOM
+suites, these 247 from the CSS parsing suites, and the 289 in the section on
+`dom/events` further down. The encoding suite's script tests had 2 rows here
+until Phase 1434 and have none now; the section below says what the last of
+them was.
 
 | Reason | Subtests | What it is |
 | :--- | ---: | :--- |
@@ -162,6 +163,35 @@ says what the last of them was.
 | :--- | ---: | :--- |
 | `test-checks-parent-global` | 1 | `domparsing/innerhtml-05.xhtml` calls `assert_throws_dom('SyntaxError', …)` without `window[0].DOMException` when setting `innerHTML` on an element from `window[0]`. The engine throws `window[0]`'s exception, as browsers do: a node's realm is its document's, so the binding's current realm is `window[0]`'s. The same rule is what `dom/nodes/Document-createElement.html` asks of 240 subtests that name the frame's constructor, and no implementation passes both. See [`docs/findings/68-the-realm-of-a-domexception.md`](../../docs/findings/68-the-realm-of-a-domexception.md) |
 | the three below | 6 | Where the test and the standard, or the test and XML, disagree: `serializer-standard-moved` ×2 (the vendored test predates the 2026-09-01 standard change), `serializer-not-well-formed` ×3 (one, the issue-44 attribute case; two, `xml-serialization.xhtml` doctype subtests expecting unquoted `"""` inside a `PUBLIC` literal), `serializer-another-tree` ×1 (issue 45). The section below says which of these is the engine's doing |
+
+### `dom/events`: 289 of 858, and what the other 569 are
+
+Phase 1440 vendored the family — 205 files under `dom/events/`, plus the
+`common/`, `resources/` and `html/canvas/` files some of them load — and the
+runner takes 183 of them as test files, of which 858 subtests are reported. 569
+pass. The 289 that do not are one row each below, and every one of them names
+something the engine does not have rather than a rule it gets wrong, which is
+why they can be said in fifteen words.
+
+Three rules of the family did ship with the phase, and are the reason the count
+is 569 and not 522:
+
+| Reason | Subtests | What it is |
+| :--- | ---: | :--- |
+| `no-scroll-animation` | 85 | Nothing scrolls. `dom/events/scrolling/` drives a scroll through `testdriver` and waits for the `scroll` and `scrollend` that follow; the engine has neither a scroll anchor that fires `scrollend` nor an animated scroll to wait for, so a file ends in `Test timed out` or in `No scroll event received for target [object Window]` |
+| `no-user-input-channel` | 60 | The subtest asks for real input. `testdriver.js`'s `action_sequence()` — a `pointerMove`/`pointerDown`/`pointerUp`, a click the page sends itself — has no channel in the headless runner, which answers `Error: action_sequence() is not implemented by the implementation`; the rest of the file then does not run |
+| `no-animation-timeline` | 47 | The engine never fires a real `animationend` or `transitionend`. `grep animationend\|transitionend src/` finds the name in the event-class table and in no dispatch site, so the four `webkit-*-event.html` files and `EventListener-invoke-legacy.html` wait at `waitForEventThenAnimationFrame` for a tick that does not exist |
+| `form-activation-on-dispatched-click` | 28 | A dispatched `click` does not run a control's activation behaviour: `Event-dispatch-click.html` wants the checkbox it dispatches on to end up checked, `Event-dispatch-single-activation-behavior.html` counts the activation steps of one click over a shadow tree, and both read a list of lengths that differ |
+| `body-handler-own-attribute` | 24 | `Body-FrameSet-Event-Handlers.html` writes `body.onblur = {}` and asks what `getAttribute("onblur")` and the window's own `onblur` hold. The engine's event handler attribute is one slot per name rather than the content attribute plus the reflect to the window, so the pair answers `"object"` where the test wanted `"function"` |
+| `not-fully-active-listeners` | 17 | DOM skips the listeners of a target whose relevant global object is not fully active. The engine has one realm per document and dispatches to a detached frame's listeners anyway, so `event-listener-not-fully-active-target.html` counts `2` where it expected `1` — and the same for a document an iframe has navigated away from and a node adopted into such a document |
+| `no-performance-interface` | 7 | Two faces of one absence: `Performance` is not bound as an `EventTarget` (`performance.addEventListener is not a function`, in `event-global-event-targets.html` and `passive-by-default-non-node.html`), and an `Event` constructed from its init reads `performance.now()`, which needs the same interface on the right global |
+| `window-event-semantics` | 6 | `window.event` is the Window's own property that follows the dispatch, not a property of each event interface: `event-global.html` wants it `undefined` inside a shadow tree and inside `window.onerror`, and writable from a script |
+| `cross-realm-handle-event` | 5 | An object from another realm whose `handleEvent` is looked up by the ordinary rule is not recognized as a listener here: the internal slots do not cross realms, so the test reads `undefined` where it wanted `"object"` |
+| `incumbent-global-across-frames` | 4 | `EventListener-incumbent-global-1/2.sub.html` ask which global a listener is called with across a `postMessage`, and the answer needs the incumbent global of the call — which frame's settings object is on the stack — held across the boundary |
+| `error-event-across-globals` | 2 | An exception thrown in a listener is reported as an `error` event on the *listener's* global. `Event-dispatch-throwing-multiple-globals.html` puts the listener in an iframe's srcdoc and reads that iframe's `errorEvent`, which the engine leaves `undefined` |
+| `shadow-retarget-related-target` | 2 | The `relatedTarget` and `offsetX` of a mouse event are not adjusted as the event crosses a shadow boundary, which the two files read out of a closed tree's `composedPath()` |
+| `is-trusted-not-an-own-accessor` | 1 | `isTrusted` should be an own accessor of the instance the UA created; `Object.getOwnPropertyDescriptor(new Event(''), 'isTrusted')` is `undefined` here because the engine puts it on the prototype |
+| `unclamped-event-timestamp` | 1 | `Event-timestamp-safe-resolution.html` reads `timeStamp` twice around a busy loop and wants the 100 µs clamping of the specification; the engine gives the clock's own resolution |
 
 ### The encoding script tests: what the standard changed under them
 

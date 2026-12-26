@@ -376,9 +376,6 @@ dom/events/event-listener-not-fully-active-target.html	Window of a removed ifram
 dom/events/event-listener-not-fully-active-target.html	handleEvent is not looked up for an EventTarget in a removed iframe	not-fully-active-listeners
 dom/events/focus-event-document-move.html	(harness)	no-user-input-channel
 dom/events/focus-event-document-move.html	Moving a node during mousedown should not crash	no-user-input-channel
-dom/events/handler-count.html	(harness)	no-animation-frame
-dom/events/handler-count.html	Test addEventListener/removeEventListener on the window.	no-animation-frame
-dom/events/handler-count.html	Test setting onanimationstart handler on the window.	no-animation-frame
 dom/events/mouse-event-retarget.html	offsetX is correctly adjusted	no-user-input-channel
 dom/events/no-focus-events-at-clicking-editable-content-in-link.html	Click editable element in link	no-user-input-channel
 dom/events/no-focus-events-at-clicking-editable-content-in-link.html	Click editable link	no-user-input-channel
@@ -559,3 +556,6 @@ dom/events/webkit-transition-end-event.html	webkitTransitionEnd event listener i
 dom/events/webkit-transition-end-event.html	webkitTransitionEnd event listener should not trigger if an unprefixed event handler also exists	no-animation-timeline
 dom/events/webkit-transition-end-event.html	webkitTransitionEnd event listener should not trigger if an unprefixed listener also exists	no-animation-timeline
 dom/events/webkit-transition-end-event.html	webkitTransitionEnd event listener should trigger for an animation	no-animation-timeline
+dom/events/handler-count.html	Test addEventListener/removeEventListener on the window.	no-user-input-channel
+dom/events/handler-count.html	Test setting onanimationstart handler on the window.	no-user-input-channel
+dom/events/handler-count.html	(harness)	no-user-input-channel

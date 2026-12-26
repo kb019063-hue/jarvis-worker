@@ -638,8 +638,11 @@ int main(int argc, char* argv[]) {
                           << " cls=" << r.selectors[0].specificity().classes
                           << " tags=" << r.selectors[0].specificity().tags << "\n";
                 for (const auto& d : r.declarations) {
-                    std::cout << "    " << litebird::terminal_safe(d.property) << ": "
-                              << litebird::terminal_safe(d.value) << ";\n";
+                    // One declaration per line: a value's own newline or tab
+                    // shows as two characters instead of forging a line of
+                    // the dump (Phase 1396, as comments in Phase 1370).
+                    std::cout << "    " << litebird::terminal_safe_line(d.property) << ": "
+                              << litebird::terminal_safe_line(d.value) << ";\n";
                 }
             }
         }
@@ -676,8 +679,11 @@ int main(int argc, char* argv[]) {
                               << " period=" << arg.period << " thickness=" << arg.thickness
                               << " Color: " << arg.color.to_hex() << "\n";
                 } else if constexpr (std::is_same_v<T, litebird::DrawTextCommand>) {
+                    // The text sits inside one structured line, so it takes
+                    // the single-line filter even though layout segments
+                    // its breaks away today (Phase 1396).
                     std::cout << "  DrawText: (" << arg.position.x << ", " << arg.position.y
-                              << ") \"" << litebird::terminal_safe(arg.text) << "\" Color: " << arg.color.to_hex() << "\n";
+                              << ") \"" << litebird::terminal_safe_line(arg.text) << "\" Color: " << arg.color.to_hex() << "\n";
                 }
             }, cmd);
         }

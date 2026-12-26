@@ -1355,44 +1355,11 @@ void JsInterpreter::init_builtins() {
     // targets (see DomEventBindings.cpp).
     if (!m_document) m_global_env->define("AbortSignal", abort_sig_ctor);
 
-    // IntersectionObserver
-    JsValue intersection_obs_ctor = JsValue::make_native_function([](const std::vector<JsValue>& args) {
-        if (args.empty()) return JsValue::make_undefined();
-        JsValue callback = args[0];
-        IntersectionObserverInit opts;
-        if (args.size() > 1 && args[1].is_object()) {
-            JsValue root_val = args[1].get_property("root");
-            if (root_val.dom_node_value()) {
-                opts.root = std::dynamic_pointer_cast<Element>(root_val.dom_node_value());
-            }
-            JsValue rm_val = args[1].get_property("rootMargin");
-            if (rm_val.type == JsType::String) {
-                opts.root_margin = rm_val.to_string();
-            }
-            JsValue th_val = args[1].get_property("threshold");
-            if (th_val.type == JsType::Number) {
-                opts.thresholds = {static_cast<float>(th_val.to_number())};
-            } else if (th_val.is_array()) {
-                double len = th_val.get_property("length").to_number();
-                opts.thresholds.clear();
-                for (size_t i = 0; i < static_cast<size_t>(len); ++i) {
-                    opts.thresholds.push_back(static_cast<float>(th_val.get_property(std::to_string(i)).to_number()));
-                }
-            }
-        }
-        auto obs = std::make_shared<IntersectionObserver>(callback, opts);
-        return obs->to_js_value();
-    });
-    m_global_env->define("IntersectionObserver", intersection_obs_ctor);
-
-    // ResizeObserver
-    JsValue resize_obs_ctor = JsValue::make_native_function([](const std::vector<JsValue>& args) {
-        if (args.empty()) return JsValue::make_undefined();
-        JsValue callback = args[0];
-        auto obs = std::make_shared<ResizeObserver>(callback);
-        return obs->to_js_value();
-    });
-    m_global_env->define("ResizeObserver", resize_obs_ctor);
+    // IntersectionObserver and ResizeObserver: the constructors with their
+    // per-realm interface prototype objects (Phase 1379) live beside the
+    // classes they make.
+    m_global_env->define("IntersectionObserver", make_intersection_observer_constructor());
+    m_global_env->define("ResizeObserver", make_resize_observer_constructor());
 
     init_language_builtins();
 

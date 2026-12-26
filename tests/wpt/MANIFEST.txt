@@ -1,9 +1,14 @@
-# web-platform-tests/wpt at f2b7b7add021b5f40e30c65dd348135058996249 (2026-11-14):
+# web-platform-tests/wpt at f2b7b7add021b5f40e30c65dd348135058996249:
 # the Git blob id of each file copied here, as that commit has it.
-# tools/conformance/run_wpt.py checks every file against this before it runs.
-# Two of them are not that commit's copy: encoding/textdecoder-mistakes.any.js and
-# encoding/textdecoder-fatal-streaming.any.js are f0045110fe (2026-11-20), taken in
-# Phase 1357 because the standard changed under the pinned copy. README.md says why.
+# tools/conformance/run_wpt.py checks every file against this before it runs,
+# and says how old the copy is: `# pin:` and `# later:` below are read by it,
+# and README.md says what an age means and what to do about one.
+# pin: f2b7b7add021b5f40e30c65dd348135058996249 2026-11-14
+# Two files are later than the pin, because the standard changed under it
+# (Phase 1357): the copy of 13 November held the engine to a rule the Encoding
+# Standard had already dropped.
+# later: encoding/textdecoder-mistakes.any.js f0045110fe 2026-11-20
+# later: encoding/textdecoder-fatal-streaming.any.js f0045110fe 2026-11-20
 39c46d03ac2988226f949ee7ab3c7347d5481bd8  LICENSE.md
 e69de29bb2d1d6434b8b29ae775ad8c2e48c5391  common/blank.html
 dba6945f4baf55d6f3ecdc7884499919f471c97c  common/dummy.xhtml

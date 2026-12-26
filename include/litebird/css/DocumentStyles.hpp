@@ -89,6 +89,7 @@ public:
     /// True when `rel` names a stylesheet (and not an alternate one), which is
     /// the same test `build_resolver` makes before it loads a `<link>`.
     static bool is_stylesheet_rel(std::string_view rel);
+    static bool is_css_type_attr(std::string_view raw_type);
 
     /// Extracts the plain URL and optional external stylesheet origin from a
     /// `BackgroundImageLayer::url` value produced by `build_resolver`. Untagged

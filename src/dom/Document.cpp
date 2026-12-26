@@ -305,6 +305,9 @@ const Document::CssomSheet* Document::cssom_sheet(const Element& owner, const st
 
 void Document::forget_cssom_sheet(const Element& owner) {
     m_cssom_sheets.erase(&owner);
+    // The layout's cascade read the snapshot that is gone; invalidate so the
+    // next layout pass reads the element's text instead.
+    invalidate_layout();
 }
 
 void Document::register_frame_element(const std::shared_ptr<Element>& frame) {

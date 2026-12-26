@@ -469,7 +469,15 @@ void set_text_content(Node& node, const std::string& text) {
     if (!text.empty()) nodes.push_back(text_node_for(realm, node, text));
     // Replacing a <style>'s textContent with the same characters keeps its
     // sheet in Chromium. Still perform the child replacement and notifications;
-    // suppress only the intermediate empty/filled sheet invalidations.
+    // suppress only the intermediate empty/filled sheet invalidations. A write
+    // whose text changed makes the browser's sheet again from the text: the
+    // entry's sheet is made again from the text (the written rules do not
+    // survive) and the layout's CSSOM snapshot is forgotten here -- not only
+    // in `sheet_of`'s source-change branch, which runs on the next sheet
+    // access, because the layout may read the sheet before that (suite 1143's
+    // source round trip: two writes back to back, then `offsetWidth`). The
+    // pending flag tells `sheet_of` to take that path even when a later write
+    // brings the text back to what the entry names.
     Element* style = node.is_element() ? &static_cast<Element&>(node) : nullptr;
     const bool unchanged_style = style && style->tag_name() == "style" && node.text_content() == text;
     struct SheetMutationGuard {
@@ -478,6 +486,10 @@ void set_text_content(Node& node, const std::string& text) {
         ~SheetMutationGuard() { if (element) element->suppress_sheet_children(previous); }
     } guard{unchanged_style ? style : nullptr, unchanged_style && style->sheet_children_suppressed()};
     if (guard.element) guard.element->suppress_sheet_children(true);
+    if (style && style->tag_name() == "style" && !unchanged_style) {
+        style->note_sheet_text_write();
+        if (auto doc = style->owner_document()) doc->forget_cssom_sheet(*style);
+    }
     replace_all_children(realm, node, nodes);
 }
 

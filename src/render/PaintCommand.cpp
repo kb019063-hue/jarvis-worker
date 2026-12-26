@@ -1254,6 +1254,61 @@ private:
     float last_end_{0.0f};
 };
 
+// CSS Images 3 §4.4 (`object-fit`) and §4.3 (`object-position`): where a
+// replaced element's picture stands inside its content box. The fit sizes
+// the picture — `fill` stretches it to the box, the others scale it
+// uniformly (`none` at its intrinsic size, `scale-down` as `none` or
+// `contain`, whichever scales down less) — and the position moves it
+// through the leftover space: a percentage of the free space, the
+// keyword positions being 0% / 50% / 100%, exactly as a background's
+// first tile is placed. A fit that makes the picture larger than the box
+// (`cover`, an intrinsic `none` that does not fit) is clipped to the
+// content box, which is what the box does with its picture.
+struct ObjectImagePlacement {
+    Rect dest;
+    bool clip{false};
+};
+
+ObjectImagePlacement place_object_image(const ComputedStyle& s, const Rect& content,
+                                        float natural_w, float natural_h) {
+    ObjectImagePlacement out;
+    if (content.width <= 0.0f || content.height <= 0.0f ||
+        natural_w <= 0.0f || natural_h <= 0.0f) {
+        out.dest = content;
+        return out;
+    }
+    float dest_w = content.width;
+    float dest_h = content.height;
+    if (s.object_fit != ObjectFit::Fill) {
+        const float contain = std::min(content.width / natural_w, content.height / natural_h);
+        float scale = contain;
+        if (s.object_fit == ObjectFit::Cover) {
+            scale = std::max(content.width / natural_w, content.height / natural_h);
+        } else if (s.object_fit == ObjectFit::None) {
+            scale = 1.0f;
+        } else if (s.object_fit == ObjectFit::ScaleDown) {
+            scale = std::min(1.0f, contain);
+        }
+        dest_w = natural_w * scale;
+        dest_h = natural_h * scale;
+    }
+    const auto offset = [](const BackgroundComponent& c, float free) -> float {
+        const float d = c.percent ? free * c.value / 100.0f : c.value;
+        return c.far_edge ? free - d : d;
+    };
+    // A negative free space is `cover`'s: the picture overhangs the box,
+    // and0% / 50% / 100% align its near edge, its middle or its far edge
+    // with the box's, so the crop moves with the position.
+    out.dest = Rect(content.x + offset(s.object_position_x, content.width - dest_w),
+                    content.y + offset(s.object_position_y, content.height - dest_h),
+                    dest_w, dest_h);
+    out.clip = dest_w > content.width + 0.01f || dest_h > content.height + 0.01f ||
+               out.dest.x < content.x - 0.01f || out.dest.y < content.y - 0.01f ||
+               out.dest.x + dest_w > content.x + content.width + 0.01f ||
+               out.dest.y + dest_h > content.y + content.height + 0.01f;
+    return out;
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -1814,14 +1869,36 @@ if (!box->line_boxes.empty()) {
                 // A replaced element's fragment is its margin box, and the
                 // image is drawn in the content box inside it: the margin is
                 // the line's room around the picture, not ink (CSS 2.1
-                // §10.3.2).
-                img_cmd.rect = frag.box->dimensions.content;
-                // An animated image answers the frame that is showing: the
-                // clock is a pure function of the elapsed time, so a render
-                // is a function of the moment it runs at.
+                // §10.3.2). Where in that box the picture stands is
+                // `object-fit`'s and `object-position's` (CSS Images 3
+                // §4.4, §4.3): the fit sizes it, the position moves it, and
+                // a fit that overflows the box is clipped to it.
                 img_cmd.image = frag_animation ? frag_animation->current_frame() : frag.box->image;
-                img_cmd.border_radius = fs.border_radius;
+                const ObjectImagePlacement placed =
+                    place_object_image(*frag.box->style, frag.box->dimensions.content,
+                                       static_cast<float>(img_cmd.image->width),
+                                       static_cast<float>(img_cmd.image->height));
+                // The border radius belongs to the box, not to the picture
+                // inside it: a letterboxed or shifted picture has crisp
+                // corners where the box's edge is straight (Chromium 158
+                // paints `contain`'s band square inside a rounded box), so
+                // once the picture is not the content rectangle itself the
+                // rounded clip goes around the content box and the draw
+                // takes no radius of its own (Virel's trial, row 118).
+                const float radius = fs.border_radius;
+                const bool moved =
+                    placed.dest.x != frag.box->dimensions.content.x ||
+                    placed.dest.y != frag.box->dimensions.content.y ||
+                    placed.dest.width != frag.box->dimensions.content.width ||
+                    placed.dest.height != frag.box->dimensions.content.height;
+                const bool need_clip = placed.clip || (moved && radius > 0.0f);
+                if (need_clip) {
+                    list.add(PushClipCommand{frag.box->dimensions.content, radius});
+                }
+                img_cmd.rect = placed.dest;
+                img_cmd.border_radius = need_clip ? 0.0f : radius;
                 list.add(img_cmd);
+                if (need_clip) list.add(PopClipCommand{});
             }
 
             // Use each ancestor's original style so a child declaration cannot
@@ -1904,10 +1981,31 @@ if (box->box_type == BoxType::TextNode) {
 std::shared_ptr<AnimatedImage> node_animation = box_animation(*box);
 if (box->image || node_animation) {
     DrawImageCommand cmd;
-    cmd.rect = box->dimensions.content;
     cmd.image = node_animation ? node_animation->current_frame() : box->image;
-    cmd.border_radius = s.border_radius;
+    // Where in the content box the picture stands: `object-fit` sizes it
+    // and `object-position` moves it (CSS Images 3 §4.4, §4.3); a fit that
+    // overflows the box is clipped to it (Phase 1418). The border radius
+    // is the box's and not the picture's: a letterboxed or shifted
+    // picture has crisp corners where the box's edge is straight, so once
+    // the picture is not the content rectangle itself the rounded clip
+    // goes around the content box and the draw takes no radius of its own
+    // (Virel's trial, row 118).
+    const ObjectImagePlacement placed =
+        place_object_image(s, box->dimensions.content,
+                           static_cast<float>(cmd.image->width),
+                           static_cast<float>(cmd.image->height));
+    const float radius = s.border_radius;
+    const bool moved =
+        placed.dest.x != box->dimensions.content.x ||
+        placed.dest.y != box->dimensions.content.y ||
+        placed.dest.width != box->dimensions.content.width ||
+        placed.dest.height != box->dimensions.content.height;
+    const bool need_clip = placed.clip || (moved && radius > 0.0f);
+    if (need_clip) list.add(PushClipCommand{box->dimensions.content, radius});
+    cmd.rect = placed.dest;
+    cmd.border_radius = need_clip ? 0.0f : radius;
     list.add(cmd);
+    if (need_clip) list.add(PopClipCommand{});
 }
 }
 

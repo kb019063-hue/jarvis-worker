@@ -313,6 +313,19 @@ enum class BackgroundSizeMode : uint8_t {
     Explicit
 };
 
+/// CSS `object-fit` (CSS Images 3 §4.4): how a replaced element's picture
+/// is sized inside its content box. The initial value is `fill` — the
+/// picture stretched to the box, which is all this engine painted before
+/// Phase 1418. `scale-down` behaves as `none` or `contain`, whichever
+/// scales the picture down less.
+enum class ObjectFit : uint8_t {
+    Fill,
+    Contain,
+    Cover,
+    None,
+    ScaleDown
+};
+
 /// One component of `background-position` or the explicit `background-size`:
 /// a length in px, a percentage, or (for size alone) the `auto` keyword.
 struct BackgroundComponent {
@@ -683,6 +696,14 @@ struct ComputedStyle {
     /// against the viewport — the display list's viewport rect, the root box's
     /// border box — while its painting area stays the box's own clip.
     std::vector<BackgroundAttachment> background_attachment_layers{BackgroundAttachment::Scroll};
+    /// CSS `object-fit` (CSS Images 3 §4.4) and `object-position` (§4.3):
+    /// how a replaced element's picture fills its content box and where it
+    /// stands when the fit leaves room. Neither is inherited; `fill` and
+    /// `50% 50%` are their initial values, and the painter reads them at
+    /// the image's two emission sites (Phase 1418, row 118).
+    ObjectFit object_fit{ObjectFit::Fill};
+    BackgroundComponent object_position_x{50.0f, true, false};
+    BackgroundComponent object_position_y{50.0f, true, false};
     bool dark_color_scheme{false};
     /// The element's own `zoom` as a number (CSS Viewport 1 §5.3, Phase 1310):
     /// `normal` is 1, a percentage is its share, and a zoom that is not a

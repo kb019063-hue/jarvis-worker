@@ -914,8 +914,10 @@ JsValue array_species_create(const JsValue& original, size_t length, const char*
     // limit of 2^32 - 1 places, and the RangeError comes before any
     // allocation. A species constructor of the script's is asked for a length
     // and may answer however it likes, so the limit is not applied to it.
-    if (!original.is_array() ||
-        (original.object_val && original.object_val->klass == ObjectClass::Arguments)) {
+    // §10.4.2.3 step 3 asks `? IsArray(originalArray)` — a proxy of an array
+    // unwraps to it (a revoked one throws), and only then does step 5 read the
+    // species, through the proxy's get trap when the original is one.
+    if (!js_is_array_argument(original)) {
         array_result_length(length, method);
         return make_holey_array(length);
     }
@@ -1113,12 +1115,30 @@ void flatten_into(std::vector<JsValue>& out, std::vector<bool>& holes, const JsV
     // `flat` asks HasProperty: a place that is not there is neither flattened
     // nor an element, so a receiver with a huge `length` and no places costs
     // nothing (there used to be a copy of every place first).
+    // §23.1.3.12.1's FlattenIntoArray walks HasProperty then Get **per index**;
+    // a proxy receiver answers each through its traps in that order, so it
+    // takes the plain loop where a genuine array may take the index-walk one.
+    // The recursion question is §7.2.2's `? IsArray(item)` — a proxy of an
+    // array flattens, a revoked one throws.
+    const bool per_index = js_value_is_proxy(array);
+    if (per_index) {
+        for (size_t i = 0; i < length; ++i) {
+            if (!has_index_property(array, i)) continue;
+            JsValue item = get_index(array, i);
+            if (depth >= 1 && js_is_array_argument(item)) {
+                flatten_into(out, holes, item, depth - 1);
+            } else {
+                out.push_back(std::move(item));
+                holes.push_back(false);
+            }
+        }
+        return;
+    }
     const IndexWalk walk = present_indices(array, length);
     for (size_t i : walk.indices) {
         if (!has_index_property(array, i)) continue;
         JsValue item = get_index(array, i);
-        if (depth >= 1 && item.is_array() && item.object_val &&
-            item.object_val->klass != ObjectClass::Arguments) {
+        if (depth >= 1 && js_is_array_argument(item)) {
             flatten_into(out, holes, item, depth - 1);
         } else {
             out.push_back(std::move(item));
@@ -1312,12 +1332,9 @@ void install_array_builtins(JsIntrinsics& realm) {
         const JsValue& value = js_arg(args, 0);
         // §25.2.2.1 step 2.c: a proxy's answer is its *target's* — the proxy
         // cell is one no array bit is stored on — and a target that is itself
-        // a proxy is asked again, however deep the wrapping goes.
-        if (js_value_is_proxy(value)) {
-            const std::shared_ptr<ProxyData>& state = js_proxy_data_of(value);
-            return JsValue::make_boolean(js_is_proxy_target_array(state));
-        }
-        return JsValue::make_boolean(value.is_array() && value.object_val->klass != ObjectClass::Arguments);
+        // a proxy is asked again, however deep the wrapping goes. A revoked
+        // proxy at any depth throws (js_is_array_argument).
+        return JsValue::make_boolean(js_is_array_argument(value));
     });
     // Array.of ( ...items ) (§23.1.2.3): the *constructor* the method was
     // called on makes the result, so `List.of(1)` is a `List` and
@@ -2227,8 +2244,9 @@ void install_array_builtins(JsIntrinsics& realm) {
             if (!value.is_object_like()) return false;
             JsValue spreadable = value.get_property(kSymbolIsConcatSpreadableKey);
             if (!spreadable.is_undefined()) return spreadable.is_truthy();
-            return value.is_array() && value.object_val &&
-                   value.object_val->klass != ObjectClass::Arguments;
+            // §23.1.3.2's IsArray — a proxy of an array is spreadable, and a
+            // revoked one throws from the question itself.
+            return js_is_array_argument(value);
         };
 
         auto append_item = [&](const JsValue& item) {
@@ -2349,10 +2367,15 @@ void install_array_builtins(JsIntrinsics& realm) {
                 const bool upper_exists = has_place(array, upper);
                 JsValue upper_value;
                 if (upper_exists) upper_value = get_place(array, upper);
+                // A pair the object has is exchanged with one: the side that
+                // exists is written and the side that does not is deleted
+                // **only against a place that exists** — an exchange of two
+                // absent places asks nothing of them at all, which is what a
+                // trap log sees (§23.1.3.27 step 4's four branches).
                 if (upper_exists) set_place_or_throw(array, lower, upper_value);
-                else delete_place_or_throw(array, lower);
+                else if (lower_exists) delete_place_or_throw(array, lower);
                 if (lower_exists) set_place_or_throw(array, upper, lower_value);
-                else delete_place_or_throw(array, upper);
+                else if (upper_exists) delete_place_or_throw(array, upper);
             };
             std::vector<size_t> places;
             if (few_places(array, length, places)) {
@@ -2792,11 +2815,14 @@ void install_array_builtins(JsIntrinsics& realm) {
         JsValue array = this_object("flat");
         const size_t source_len = length_of(array);
         double depth = js_arg(args, 0).is_undefined() ? 1 : js_to_integer(js_to_number(js_arg(args, 0)));
+        // §23.1.3.12 step 5: the answer exists **before** the first place is
+        // read — a trap log sees `length`, then `constructor`, then the
+        // places — so ArraySpeciesCreate(O, 0) runs ahead of the walk.
+        JsValue made = array_species_create(array, 0, "flat");
         std::vector<JsValue> result;
         std::vector<bool> holes;
         flatten_into(result, holes, array, depth, source_len);
-        // ArraySpeciesCreate(O, 0), one place per flattened element (§23.1.3.12).
-        return fill_species_result(array_species_create(array, 0, "flat"), result, holes, false);
+        return fill_species_result(made, result, holes, false);
     });
     js_define_method(ap, "at", 1, [](Args args) {
         JsValue array = this_object("at");
@@ -3003,24 +3029,60 @@ void install_array_builtins(JsIntrinsics& realm) {
         const size_t length = array_like_length(array, "flatMap");
         JsValue callback = require_callback(js_arg(args, 0), "flatMap");
         const JsValue this_arg = js_arg(args, 1);
+        // §23.1.3.11: ArraySpeciesCreate(O, 0) runs before the first element
+        // is read — a trap log sees `length`, then `constructor`, then the
+        // places.
+        JsValue made = array_species_create(array, 0, "flatMap");
         std::vector<JsValue> result;
         std::vector<bool> holes;
-        walk_present_indices(array, length, prototype_holds_an_index(array), [&](size_t i) {
-            JsValue mapped = callback.call_with_this(this_arg, {get_index(array, i), JsValue::make_number(static_cast<double>(i)), array});
-            if (mapped.is_array() && mapped.object_val &&
-                mapped.object_val->klass != ObjectClass::Arguments) {
-                const auto& inner = elements_of(mapped);
-                result.insert(result.end(), inner.begin(), inner.end());
-                for (size_t k = 0; k < inner.size(); ++k) holes.push_back(mapped.is_array_hole(k));
-            } else {
-                result.push_back(std::move(mapped));
+        // The flattened half of a mapped array. §23.1.3.11.1 asks `? IsArray`
+        // of it (a proxy of an array flattens, a revoked one throws) and then
+        // walks HasProperty then Get per place — the proxy path is the one a
+        // trap log can check; a plain array answers from its storage, as it
+        // always has, holes kept as the places they are.
+        auto append_mapped = [&](const JsValue& mapped) {
+            if (!js_is_array_argument(mapped)) {
+                result.push_back(mapped);
                 holes.push_back(false);
+                return;
             }
-            return true;
-        });
+            if (js_value_is_proxy(mapped)) {
+                const size_t inner_len = length_of(mapped);
+                for (size_t k = 0; k < inner_len; ++k) {
+                    if (!has_index_property(mapped, k)) continue;
+                    JsValue item = get_index(mapped, k);
+                    if (js_is_array_argument(item)) {
+                        const size_t deepest = length_of(item);
+                        for (size_t j = 0; j < deepest; ++j) {
+                            if (!has_index_property(item, j)) continue;
+                            result.push_back(get_index(item, j));
+                            holes.push_back(false);
+                        }
+                    } else {
+                        result.push_back(std::move(item));
+                        holes.push_back(false);
+                    }
+                }
+                return;
+            }
+            const auto& inner = elements_of(mapped);
+            result.insert(result.end(), inner.begin(), inner.end());
+            for (size_t k = 0; k < inner.size(); ++k) holes.push_back(mapped.is_array_hole(k));
+        };
+        if (js_value_is_proxy(array)) {
+            for (size_t i = 0; i < length; ++i) {
+                if (!has_index_property(array, i)) continue;
+                append_mapped(callback.call_with_this(this_arg, {get_index(array, i), JsValue::make_number(static_cast<double>(i)), array}));
+            }
+        } else {
+            walk_present_indices(array, length, prototype_holds_an_index(array), [&](size_t i) {
+                append_mapped(callback.call_with_this(this_arg, {get_index(array, i), JsValue::make_number(static_cast<double>(i)), array}));
+                return true;
+            });
+        }
         // flatMap is a map that flattens one level, and its result is made the
         // same way: by the species constructor (§23.1.3.11 step 7).
-        return fill_species_result(array_species_create(array, 0, "flatMap"), result, holes, false);
+        return fill_species_result(made, result, holes, false);
     });
     js_define_method(ap, "some", 1, [](Args args) {
         JsValue array = this_object("some");

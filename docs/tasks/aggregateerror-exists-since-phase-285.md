@@ -26,5 +26,8 @@ wanted by the tests of the next row, and is not one of these two.
 ## Note
 
 Node v22.22.3 is the oracle; test262 `built-ins/AggregateError` 0/25 → 21/25 →
-22/25 on main before Phase 1330 → **23/25** with it (the realm test fixed; the
-two `Proxy` tests still fail for the absent feature)
+22/25 on main before Phase 1330 → **23/25** with it (the realm test fixed; ~~the
+two `Proxy` tests still fail for the absent feature~~ **the Proxy answers for
+every internal method since Phase 1323** ([phase](../phases/1323-proxy-traps-answer-for-every-internal-method.md),
+[finding](../findings/1323-proxy-traps-answer-for-every-internal-method.md))
+**and the pair passes: 25/25, measured at Phase 1416**)

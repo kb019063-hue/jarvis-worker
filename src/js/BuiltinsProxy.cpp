@@ -802,7 +802,14 @@ JsValue js_proxy_construct(const JsValue& proxy, const std::vector<JsValue>& arg
     JsValue trap_result;
     if (run_trap(state, "construct", {state->target, argument_list, new_target_value},
                  trap_result) == TrapOutcome::Absent) {
-        return js_construct(state->target, args, new_target);
+        // §13.3.7.6's fall-through constructs the target with the **proxy** as
+        // new.target: the implicit one is F itself, never the target. The
+        // instance therefore takes `prototype` through the proxy's get trap,
+        // and a default prototype asked of a revoked F throws from
+        // GetFunctionRealm (§7.3.36 step 4.a) — test262's base-ctor-revoked
+        // pair. A named new.target passes through as it was.
+        const JsValue& effective = new_target ? *new_target : proxy;
+        return js_construct(state->target, args, &effective);
     }
     if (!trap_result.is_object_like()) {
         js_throw_type_error("'construct' on proxy: trap returned non-object ('" +
@@ -906,6 +913,22 @@ bool js_is_proxy_target_array(const std::shared_ptr<ProxyData>& state) {
         return js_is_proxy_target_array(js_proxy_data_of(state->target));
     }
     return state->target.is_array() && state->target.object_val->klass != ObjectClass::Arguments;
+}
+
+/// §7.2.2 IsArray, for the built-ins that ask it of a script value: a proxy
+/// unwraps to its target (each level's revoked handler is the `null` the
+/// standard reads and refuses — V8 words it `Cannot perform 'IsArray' on a
+/// proxy that has been revoked`), and only a genuine array counts (an
+/// arguments object keeps array storage but is not an array to this question).
+bool js_is_array_argument(const JsValue& value) {
+    if (js_value_is_proxy(value)) {
+        const std::shared_ptr<ProxyData>& state = js_proxy_data_of(value);
+        if (!state || state->revoked) {
+            js_throw_type_error("Cannot perform 'IsArray' on a proxy that has been revoked");
+        }
+        return js_is_array_argument(state->target);
+    }
+    return value.is_array() && value.object_val && value.object_val->klass != ObjectClass::Arguments;
 }
 
 /// [[Get]] reached from a chain walk, where the exotic hook's one-argument

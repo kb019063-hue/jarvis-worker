@@ -764,6 +764,10 @@ JsValue js_proxy_value_of_cell(JsObject* cell);
 /// is itself a proxy is asked again (BuiltinsProxy.cpp).
 bool js_is_proxy_target_array(const std::shared_ptr<ProxyData>& state);
 
+/// §7.2.2 IsArray for a script value: a proxy unwraps to its target (revoked
+/// at any level throws), and only a genuine array answers true.
+bool js_is_array_argument(const JsValue& value);
+
 /// [[Get]] (§13.3.5) with the receiver the read carries: the proxy for a
 /// direct read, the reading object when the proxy is up a chain. The cell
 /// forms are what the chain walks call; the value form is Reflect.get's.

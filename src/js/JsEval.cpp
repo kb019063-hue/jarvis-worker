@@ -4680,14 +4680,18 @@ JsInterpreter::Flow JsInterpreter::exec_switch(const SwitchStmt* stmt, const Env
             if (flow != Flow::Normal) {
                 if (flow == Flow::Break && !frame.label) {   // the switch consumes a plain break
                     // What the clause left is the switch's answer, an empty
-                    // clause's `undefined` included.
-                    if (frame.track_completion && written) {
-                        if (frame.completion_empty) {
-                            frame.completion = JsValue::make_undefined();
-                            frame.completion_empty = false;
-                        }
-                    } else if (frame.track_completion) {
+                    // clause's `undefined` included. What it left is read from
+                    // the slot and not from the count of statements that
+                    // ended normally: a statement that left abruptly wrote
+                    // too — `try { 10; break } finally { … }` leaves the 10
+                    // in the slot for §14.12.11's UpdateEmpty to carry out,
+                    // and counting only the Normal ones answered `undefined`
+                    // for it (row 95, finding 1414). An empty slot is the
+                    // UpdateEmpty of the case block itself, and it writes
+                    // `undefined` as a value, not as another emptiness.
+                    if (frame.track_completion && frame.completion_empty) {
                         frame.completion = JsValue::make_undefined();
+                        frame.completion_empty = false;
                     }
                     return Flow::Normal;
                 }

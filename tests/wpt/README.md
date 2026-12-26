@@ -148,11 +148,11 @@ with `--quiet`.
 The runner fails when a subtest fails that is not listed, and when a listed
 one passes, so the list stays what is true today.
 
-**10,708 of 11,263 subtests pass. 553 lines, covering 555 failing subtests,
+**10,706 of 11,254 subtests pass. 542 lines, covering 548 failing subtests,
 are listed:** the 7 below from the DOM suites, these 247 from the CSS parsing
-suites, and the 299 in the section on `dom/events` further down. The encoding suite's script tests had 2 rows here
-until Phase 1434 and have none now; the section below says what the last of
-them was.
+suites, and the 288 in the section on `dom/events` further down. The encoding
+suite's script tests had 2 rows here until Phase 1434 and have none now; the
+section below says what the last of them was.
 
 | Reason | Subtests | What it is |
 | :--- | ---: | :--- |
@@ -164,15 +164,24 @@ them was.
 | `test-checks-parent-global` | 1 | `domparsing/innerhtml-05.xhtml` calls `assert_throws_dom('SyntaxError', …)` without `window[0].DOMException` when setting `innerHTML` on an element from `window[0]`. The engine throws `window[0]`'s exception, as browsers do: a node's realm is its document's, so the binding's current realm is `window[0]`'s. The same rule is what `dom/nodes/Document-createElement.html` asks of 240 subtests that name the frame's constructor, and no implementation passes both. See [`docs/findings/68-the-realm-of-a-domexception.md`](../../docs/findings/68-the-realm-of-a-domexception.md) |
 | the three below | 6 | Where the test and the standard, or the test and XML, disagree: `serializer-standard-moved` ×2 (the vendored test predates the 2026-09-01 standard change), `serializer-not-well-formed` ×3 (one, the issue-44 attribute case; two, `xml-serialization.xhtml` doctype subtests expecting unquoted `"""` inside a `PUBLIC` literal), `serializer-another-tree` ×1 (issue 45). The section below says which of these is the engine's doing |
 
-### `dom/events`: 301 of 873, and what the other 572 are
+### `dom/events`: 294 of 864, and what the other 570 are
 
-Phase 1440 vendored the family — 205 files under `dom/events/`, plus the six
-support files some of them load — and the runner takes 183 of them as test
-files, of which 873 subtests are reported at the default sixty-second wall
-clock. 572 pass. The 301 that do not are 299 lines below, six of them a
-`glob:` for a name the harness only writes when it gets that far, and every one
-of them names something the engine does not have rather than a rule it gets
-wrong, which is why they can be said in fourteen words.
+Phase 1440 vendored the family — 205 files under `dom/events/` at the pin, of
+which the copy keeps 203 (two are named below), plus the six support files some
+of them load — and the runner takes 181 of them as test files, of which 864
+subtests are reported at the default sixty-second wall clock. 570 pass. The 294
+that do not are 288 lines below, four of them a `glob:` for a name the harness
+only writes when it gets that far, and every one of them names something the
+engine does not have rather than a rule it gets wrong, which is why they can be
+said in fourteen words.
+
+**Two files are in the tree and not in the run.** `scrolling/scrollend-event-handler-content-attributes.html`
+and `scrolling/scrollend-event-not-fired-after-removing-scroller.tentative.html`
+were vendored and then taken out again: which subtests either one reports
+changes with how fast the page runs, because a `promise_test` that never settles
+leaves its neighbours `NOTRUN`, and one of the two asks a question that then
+never gets asked — so a line for it is sometimes a stale line and sometimes an
+unlisted failure, and the copy refuses the file rather than the listing.
 
 **The listing is measured at the runner's own wall clock.** `make wpt` runs a
 file for sixty seconds and gives the harness a timeout multiplier from that
@@ -183,17 +192,15 @@ subtests are named only at the default sixty seconds, which CI found on the head
 commit: a listing written from a run with `--timeout 120` is not the listing
 `make wpt` needs. Six of the family's lines are therefore a `glob:` — for the
 files whose names move, `Event-dispatch-on-disabled-elements.html`,
-`scrollend-event-fired-for-scrollIntoView.html` and
-`scrollend-event-not-fired-after-removing-scroller.tentative.html`, where every
-subtest the pattern could catch is a failing one and no passing subtest of the
-file matches it.
+`scrollend-event-fired-for-scrollIntoView.html`, where every subtest the pattern
+could catch is a failing one and no passing subtest of the file matches it.
 
 Three rules of the family did ship with the phase, and are the reason the count
-is 572 and not 522:
+is 570 and not 522:
 
 | Reason | Subtests | What it is |
 | :--- | ---: | :--- |
-| `no-scroll-animation` | 92 | Nothing scrolls. `dom/events/scrolling/` drives a scroll through `testdriver` and waits for the `scroll` and `scrollend` that follow; the engine has neither a scroll anchor that fires `scrollend` nor an animated scroll to wait for, so a file ends in `Test timed out` or in `No scroll event received for target [object Window]` |
+| `no-scroll-animation` | 81 | Nothing scrolls. `dom/events/scrolling/` drives a scroll through `testdriver` and waits for the `scroll` and `scrollend` that follow; the engine has neither a scroll anchor that fires `scrollend` nor an animated scroll to wait for, so a file ends in `Test timed out` or in `No scroll event received for target [object Window]` |
 | `no-user-input-channel` | 61 | The subtest asks for real input. `testdriver.js`'s `action_sequence()` — a `pointerMove`/`pointerDown`/`pointerUp`, a click the page sends itself — has no channel in the headless runner, which answers `Error: action_sequence() is not implemented by the implementation`; the rest of the file then does not run |
 | `no-animation-timeline` | 49 | The engine never fires a real `animationend` or `transitionend`. `grep animationend\|transitionend src/` finds the name in the event-class table and in no dispatch site, so the four `webkit-*-event.html` files and `EventListener-invoke-legacy.html` wait at `waitForEventThenAnimationFrame` for a tick that does not exist |
 | `form-activation-on-dispatched-click` | 28 | A dispatched `click` does not run a control's activation behaviour: `Event-dispatch-click.html` wants the checkbox it dispatches on to end up checked, `Event-dispatch-single-activation-behavior.html` counts the activation steps of one click over a shadow tree, and both read a list of lengths that differ |

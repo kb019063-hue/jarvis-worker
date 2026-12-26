@@ -295,8 +295,6 @@ d2fd6f4d3158a5efa40b9621a057ee0bc26f71ab  dom/events/scrolling/scrollend-event-f
 115e583c067ebd381da8f9665b3a322c29b41268  dom/events/scrolling/scrollend-event-fires-to-iframe-inner-frame.html
 d90203e2880a8f4322352038c8025bf9b12cc118  dom/events/scrolling/scrollend-event-fires-to-iframe-window.html
 a06843a35e7ec9c827d70fd8f6eefa5f9bfdf724  dom/events/scrolling/scrollend-event-for-user-scroll.html
-47f563c39bd9072267529e72bd43c89948c9f962  dom/events/scrolling/scrollend-event-handler-content-attributes.html
-95447fbd12ea2a0c149d196a3ef0fe681ea03131  dom/events/scrolling/scrollend-event-not-fired-after-removing-scroller.tentative.html
 761574605d581db6677758e51416d6c6e636ad5c  dom/events/scrolling/scrollend-event-not-fired-on-no-scroll.html
 540fa730b0e56ae02e5946b9e23d65b4f501366b  dom/events/scrolling/scrollend-fires-to-text-input.html
 1b63723388284352dd5e83533e996a826fa37d00  dom/events/scrolling/scrollend-user-scroll-common.js

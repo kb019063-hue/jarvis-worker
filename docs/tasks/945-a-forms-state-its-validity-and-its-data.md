@@ -6,7 +6,9 @@
 
 **Excluded, not asked:** `selectionDirection` (jsdom `none`, Blink `forward`) and `input[type=image].willValidate` (jsdom `true`, Blink `false`).
 
-**Still open:** the `validationMessage` text where the engine's sentence is neither reference's (the `type=email` message: Chromium quotes the offending value, jsdom has one generic line, the engine a third — the other messages match Chromium and are recorded in the finding); the firing `formdata` event in the lane itself (jsdom fires none, so its answers live in the recorded-Chromium suite until it does); and jsdom's `willValidate` on a readonly checkbox (jsdom `true`, Chromium and the engine `false`, no question asks it yet).
+**Still open:** the firing `formdata` event in the lane itself (jsdom fires none, so its answers live in the recorded-Chromium suite until it does); jsdom's `willValidate` on a readonly checkbox (jsdom `true`, Chromium and the engine `false`, no question asks it yet); and the validity **flags** at the edges of `blink::Decimal` — 381 controls of two probes where a `double` has lost the digit Chromium's arithmetic keeps, or where the engine's number parser rejects a literal Chromium's accepts (`39.e0`, `1e-324`) — which is what still separates the corpus from a full `validationMessage` lane.
+
+**`validationMessage` is a browser's own sentences since Phase 1436** ([phase](../phases/1436-validationmessage-answers-the-sentence-chromium-writes.md), [finding](../findings/1436-the-messages-were-the-engines-own.md)): two probes, 3,926 controls in the row's own families and 1,516 at the edges (crossed ranges, both ends of every default bound, 51 punycode labels in five shapes, 700 random `step`/`min` pairs), each control read as `id \t flags \t message` from Chromium 158 and from the engine. 5,059 of 5,442 identical, 381 differing in validity flags only, and 2 in wording. The engine's five invented sentences were replaced by Chromium's: six `valueMissing` texts, the ten `email` diagnostics that quote the offending token and character, `Please enter a URL.`, `Please match the requested format.`, the two bound texts and the two step texts, and — for `date`, `time`, `month`, `week` and `datetime-local` — a bound localised (`01/09/2020`, `9:00 AM`, `February 2020`, `Week 02, 2020`) and a stepped pair computed in Chromium's `blink::Decimal` and its own type limits. A `time` whose `min` is past its `max` words a crossing-midnight sentence for a control Chromium reports **valid**; the engine now does the same, flags unchanged. `tests/suites/1436-validation-messages-answer-what-chromium-writes.cpp` holds 52 of those answers, red before the rewrite and green after.
 
 **The date/time/color sanitisers are measured since Phase 992** ([phase](../phases/992-the-value-sanitisers-are-asked.md), [finding](../findings/992-the-sanitisers-were-written-and-never-asked.md)): eleven questions ask the value sanitisers of `date`, `time`, `datetime-local`, `month`, `week` and `color` on controls of their own. 530 graded answers, all three agreeing, none lost; nothing was wrong in the engine, only unasked. The two `color` questions are excluded (122 answers): the references split — jsdom 31.0.0 takes a simple color only, Chromium 158 parses a CSS color (`red` → `#ff0000`, `#abc` → `#aabbcc`) — so the color rule is ungradeable until a third oracle decides it, and the engine keeps jsdom's answer as it stands.
 
@@ -16,11 +18,11 @@
 
 ## Files
 
-`tools/computed/forms_corpus.py`, `tools/computed/diff_forms.py`, `tests/computed/forms-ledger.txt`, `Makefile`, `.github/workflows/ci.yml`
+`tools/computed/forms_corpus.py`, `tools/computed/diff_forms.py`, `tests/computed/forms-ledger.txt`, `src/dom/FormState.cpp`, `tests/suites/1436-validation-messages-answer-what-chromium-writes.cpp`, `Makefile`, `.github/workflows/ci.yml`
 
 ## Described in
 
-HTML §4.10 (`form`, `input`, `select`, `textarea`, `output`), §4.10.20 (constraint validation), §4.10.21 (`FormData` and submission), DOM §4.2.10.3 (`HTMLFormControlsCollection`), `docs/phases/945-a-forms-state-its-validity-and-its-data.md`
+HTML §4.10 (`form`, `input`, `select`, `textarea`, `output`), §4.10.20 (constraint validation), §4.10.21 (`FormData` and submission), DOM §4.2.10.3 (`HTMLFormControlsCollection`), `docs/phases/945-a-forms-state-its-validity-and-its-data.md`, `docs/phases/1436-validationmessage-answers-the-sentence-chromium-writes.md`
 
 ## Note
 

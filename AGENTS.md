@@ -936,6 +936,8 @@ was when the last watch ended.
 | | | | |
 | ~~**A box answers the area it would scroll**~~ ([task](docs/tasks/a-box-answers-the-area-it-would-scroll.md)) | | [phase 1355](docs/phases/1355-a-scroll-offset-moves-what-the-box-holds.md) | the offsets move it |
 | | | | |
+| ~~**A run is shaped under `defaultLangSys` whatever language the page writes it in**~~ **Done in Phase 1350** ([phase](docs/phases/1350-the-language-a-run-is-written-in-selects-its-language-system.md)) ([task](docs/tasks/1350-a-run-is-shaped-under-the-language-it-is-written-in.md)) | | | |
+| | | | |
 | **scrollIntoView: transformed geometry and asynchronous boundaries** ([task](docs/tasks/1373-scroll-into-view-boundaries.md)) | | | |
 | | | | |
 | **A `new RegExp` of the same source compiles again** ([task](docs/tasks/1434-a-new-regexp-of-the-same-source-compiles-again.md)) | | [phase 1434](docs/phases/1434-the-assertion-log-nobody-reads.md) | 5.8 µs for a 24-character pattern, per construction, and no cache by source and flags |

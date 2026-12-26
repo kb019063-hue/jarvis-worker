@@ -14884,6 +14884,9 @@ struct GeneratedFont {
     /// content is measured here from the computed values, so a `::before` in a
     /// `small-caps` paragraph has to measure with the caps its own font draws.
     uint8_t caps_flags{0u};
+    /// The originating element's language (Phase 1350): generated text is
+    /// measured and painted under the same language system its element is.
+    std::string lang;
     double line_height{20.0};
     bool wrap{true};
     /// Whether a newline in the text ends a line whatever the width:
@@ -14897,7 +14900,7 @@ double measure_generated(const GeneratedFont& font, const std::string& text) {
                                                  font.italic, font.kerning, 5, true, false, font.ligature_flags,
                                                  FontRenderer::kDfltScriptTag,
                                                  /*letter_spacing=*/0.0f, /*word_spacing=*/0.0f,
-                                                 font.caps_flags);
+                                                 font.caps_flags, font.lang);
 }
 
 /// The preferred minimum width of a text: its widest word, for a text that
@@ -15319,6 +15322,7 @@ bool generated_used_size(Realm& realm, const Element& element, const Block& bloc
     if (!generated_box_text(element, content, block.generated_after, text)) return false;
 
     GeneratedFont font;
+    element_language(element, font.lang);
     BoxUnits units;
     units.rem = root_font_size(realm, element);
     units.viewport_width = document->viewport_width();

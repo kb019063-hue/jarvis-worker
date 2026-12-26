@@ -52,14 +52,19 @@ the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
   language's default, and the Unicode extension keywords (`-u-nu-…`,
   `-u-ca-…`) that this phase carries as text. A fifth locale's pattern is a
   measurement against the reference, not a table entry.
-- **`Intl.Collator`**, **`Intl.Segmenter`**, **`Intl.DisplayNames`**,
+- **`Intl.Segmenter`**, **`Intl.DisplayNames`**,
   **`Intl.RelativeTimeFormat`**, **`Intl.DurationFormat`**. (**`Intl.ListFormat`**
   landed in [phase 1384](../phases/1384-intl-listformat.md) over the same four
   locale patterns, and **`Intl.PluralRules`** in
   [phase 1391](../phases/1391-intl-pluralrules-answers-a-numbers-category.md):
   both types and the plural ranges, six number-rounding options refused by
   name, and CLDR's operands answered where ICU approximates past 18
-  significant digits.)
+  significant digits. **`Intl.Collator`** landed in
+  [phase 1427](../phases/1427-intl-collator-compares-the-way-its-options-say.md),
+  over the UCA 17.0 root collation Phase 60 landed: the five options, the
+  requested tag's `-u-kf-` and `-u-kn-` keywords, `compare` as the accessor
+  ECMA-402 makes it, and a `-u-co-` keyword refused by name because the engine
+  carries no tailoring.)
 - **`Number.prototype.toLocaleString`, `Date.prototype.toLocaleString` and
   `toLocaleDateString`** still answer their own English-shaped text;
   `DateTimeFormat` now exists for them to route through, and they do not yet.

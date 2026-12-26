@@ -589,6 +589,7 @@ struct JsIntrinsics {
     JsObject* intl_numberformat_proto{nullptr};
     JsObject* intl_listformat_proto{nullptr};
     JsObject* intl_pluralrules_proto{nullptr};
+    JsObject* intl_collator_proto{nullptr};
 
     /// `AggregateError.prototype`, made the first time one is needed: the
     /// error types above are made in the constructor of this class, and this

@@ -10,7 +10,6 @@
 # later: encoding/textdecoder-mistakes.any.js f0045110fe 2026-11-20
 # later: encoding/textdecoder-fatal-streaming.any.js f0045110fe 2026-11-20
 39c46d03ac2988226f949ee7ab3c7347d5481bd8  LICENSE.md
-f0702603d0f90a9f469087de9ee5247030340e3d  README.md
 e69de29bb2d1d6434b8b29ae775ad8c2e48c5391  common/blank.html
 dba6945f4baf55d6f3ecdc7884499919f471c97c  common/dummy.xhtml
 4a60c3035fcc3617de38a514159a281e2422b067  common/dummy.xml
@@ -481,7 +480,6 @@ b7294f314745d2dd3b95cf10197294f972696bca  encoding/textencoder-utf16-surrogates.
 50c9d07c88052ed935bff2865a508a962f228e2c  encoding/unsupported-encodings.any.js
 7b4a3d0c956bd519f09a68d322f22969eafa3cda  encoding/utf-32-from-win1252.html
 ec72eb6fbf64706791ceaf51ed11347c31335d11  encoding/utf-32.html
-6a8e1051622ed5b464bf2aca5553e381a805cffe  expected-failures.txt
 4d4785a4123287a5ca08439a6230514de91df0e7  fonts/Ahem.ttf
 b278cc14c54af7f6a2d893c6453778bceb65a8ce  fonts/ahem.css
 e828b629858d07afd989b80894986315bac16cc7  fonts/ahem.css.headers

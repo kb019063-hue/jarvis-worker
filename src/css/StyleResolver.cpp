@@ -1825,6 +1825,18 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
         center, hgroup, menu, dir, search, listing, hr {
             display: block;
         }
+        /* HTML's popover rendering: closed by default, fixed and fit-content
+           when shown. The hiding rule is a normal UA declaration: an author
+           display value can override it, as it can for a closed dialog. */
+        [popover] {
+            position: fixed;
+            top: 0; right: 0; bottom: 0; left: 0;
+            width: fit-content; height: fit-content;
+            margin: auto; border: solid; padding: 0.25em; overflow: auto;
+            color: #000000; background-color: #ffffff;
+        }
+        [popover]:not(:popover-open) { display: none; }
+        [popover]:popover-open { display: block; }
         li { display: list-item; }
         ol { list-style-type: decimal; }
         :is(ol, ul, menu, dir) :is(ul, menu, dir) { list-style-type: circle; }
@@ -1861,6 +1873,14 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
             margin: 8px;
             color: #222222;
             font-size: 16px;
+        }
+        /* HTML §Rendering: `hr` is a zero-content block whose inset border is
+           the visible rule. The DOM style sheet already reports this border;
+           layout's separate sheet must carry it too. */
+        hr {
+            border-style: inset;
+            border-width: 1px;
+            color: gray;
         }
         /* HTML §Rendering 15.3.1: the six headings are bold, sized and
            margined in em of the heading's own font (0.67em of 2em's 32px is
@@ -2418,6 +2438,8 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
                 // to "matches", which made `dialog:modal` true for every dialog.
                 auto document = element->owner_document();
                 if (!document || document->modal_dialog().get() != element.get()) return false;
+            } else if (name == "popover-open") {
+                if (!element->popover_open()) return false;
             } else if (name == "open") {
                 if (element->is_foreign() ||
                     (element->tag_name() != "details" && element->tag_name() != "dialog") ||
@@ -5337,15 +5359,16 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             {"block list-item", "list-item"},
         };
         if (const auto pair = s_pair.find(val_lower); pair != s_pair.end()) val_lower = pair->second;
-        // The forms this engine has no enum for. `flow-root` is a block-level
-        // box that establishes a block formatting context: the box is what
-        // layout needs and the context is not modelled here, so it is a block.
-        // Ruby and an inline `list-item` keep their outside keyword, which is
-        // the half the layout acts on.
+        // `flow-root` keeps its own display value: layout uses it as a block,
+        // while the formatting-context predicate can tell it from a plain
+        // block. Ruby and an inline `list-item` keep their outside keyword,
+        // which is the half the layout acts on.
         if (val_lower == "initial" || val_lower == "unset" || val_lower == "revert" || val_lower == "revert-layer" ||
             val_lower == "inherit") {
             // answered above
-        } else if (val_lower == "flow-root" || val_lower == "block ruby" || val_lower == "block list-item") {
+        } else if (val_lower == "flow-root") {
+            style.display = Display::FlowRoot;
+        } else if (val_lower == "block ruby" || val_lower == "block list-item") {
             style.display = Display::Block;
         } else if (val_lower == "inline ruby" || val_lower == "inline list-item" || val_lower == "ruby") {
             style.display = Display::Inline;

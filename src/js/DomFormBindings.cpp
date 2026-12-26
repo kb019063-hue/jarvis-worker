@@ -515,6 +515,15 @@ bool is_focusable(const Element& element) {
     return element.has_attribute("tabindex");
 }
 
+bool text_change_control(const Element& element) {
+    if (element.is_foreign()) return false;
+    if (element.tag_name() == "textarea") return true;
+    if (element.tag_name() != "input") return false;
+    const std::string type = forms::input_type(element);
+    return type == "text" || type == "search" || type == "tel" || type == "url" || type == "email" ||
+           type == "password" || type == "number";
+}
+
 void focus_element(Realm& realm, Element* element, const std::shared_ptr<Document>& blur_in) {
     if (element && !is_focusable(*element)) return;
     // With no element this is a blur: of the given document, or the window's.
@@ -539,10 +548,17 @@ void focus_element(Realm& realm, Element* element, const std::shared_ptr<Documen
     if (old_focus) {
         old_focus->set_focused(false);
         document->set_focused_element(nullptr);
+        if (text_change_control(*old_focus)) {
+            const std::string value = forms::value(*old_focus);
+            const bool changed = old_focus->text_edit_changed(value);
+            old_focus->acknowledge_text_edit(value, true);
+            if (changed) fire(realm, *old_focus, "change", true);
+        }
         dispatch(realm, old_value, focus_event("blur", false, new_value), true);
         dispatch(realm, old_value, focus_event("focusout", true, new_value), true);
     }
     if (new_focus && new_focus->is_connected()) {
+        if (text_change_control(*new_focus)) new_focus->begin_text_focus(forms::value(*new_focus));
         new_focus->set_focused(true);
         document->set_focused_element(new_focus);
         dispatch(realm, new_value, focus_event("focus", false, old_value), true);
@@ -758,9 +774,10 @@ bool has_activation_behavior(const Element& element) {
     const std::string& tag = element.tag_name();
     if (tag == "input") {
         const std::string type = forms::input_type(element);
-        return type == "checkbox" || type == "radio" || type == "submit" || type == "image" || type == "reset";
+        return type == "checkbox" || type == "radio" || type == "submit" || type == "image" || type == "reset" ||
+               (type == "button" && element.has_attribute("popovertarget"));
     }
-    if (tag == "button") return forms::button_type(element) != "button";
+    if (tag == "button") return forms::button_type(element) != "button" || element.has_attribute("popovertarget");
     if (tag == "a" || tag == "area") return element.has_attribute("href");
     return tag == "label" || tag == "summary";
 }
@@ -823,6 +840,10 @@ void after_click(Realm& realm, Activation& activation, const JsValue& event, boo
         return;
     }
     if (tag == "input" || tag == "button") {
+        if ((tag == "button" || type == "button") && target.has_attribute("popovertarget")) {
+            activate_popover(realm, target);
+            return;
+        }
         auto form = forms::form_owner(target);
         if (!form) return;
         const bool reset = tag == "input" ? type == "reset" : forms::button_type(target) == "reset";
@@ -1063,6 +1084,7 @@ void setup_input(Iface& I) {
     M.accessor("type",
         [](Realm&, Element& el) { return str(forms::input_type(el)); },
         [](Realm&, Element& el, const JsValue& value) { el.set_attribute("type", to_str(value)); });
+    M.keyword("popoverTargetAction", {"hide", "show", "toggle"}, "toggle", "toggle", "popovertargetaction");
     M.accessor("value",
         [](Realm&, Element& el) { return str(forms::value(el)); },
         [](Realm& r, Element& el, const JsValue& value) {
@@ -1375,6 +1397,7 @@ void setup_button(Iface& I) {
     M.accessor("type",
         [](Realm&, Element& el) { return str(forms::button_type(el)); },
         [](Realm&, Element& el, const JsValue& value) { el.set_attribute("type", to_str(value)); });
+    M.keyword("popoverTargetAction", {"hide", "show", "toggle"}, "toggle", "toggle", "popovertargetaction");
     M.accessor("formAction",
         [](Realm& r, Element& el) {
             return str(action_url(r, el, "formaction"));

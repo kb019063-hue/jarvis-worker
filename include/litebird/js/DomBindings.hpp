@@ -936,9 +936,13 @@ void after_click(Realm& realm, Activation& activation, const JsValue& event, boo
 /// (`form[0]`, `select[2]`); null for the elements that compute nothing.
 std::shared_ptr<JsExotic> element_exotic(Realm& realm, Element& element);
 /// Focus, as `element.focus()` and `blur()` do it.
+bool text_change_control(const Element& element);
 void focus_element(Realm& realm, Element* element, const std::shared_ptr<Document>& blur_in = nullptr);
 /// Run HTML's dialog close steps without dispatching an author-overridable method.
 void close_dialog(Realm& realm, Element& dialog, const JsValue& return_value);
+/// HTML popover state and declarative invoker activation.
+bool set_popover_visibility(Realm& realm, Element& element, bool open);
+void activate_popover(Realm& realm, Element& invoker);
 bool is_focusable(const Element& element);
 /// form.reset() and form.requestSubmit(submitter).
 void reset_form(Realm& realm, Element& form);

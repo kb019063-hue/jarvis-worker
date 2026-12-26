@@ -108,9 +108,43 @@ TEST(a_declaration_block_lists_its_important_declarations_last) {
     assert(ev("document.getElementById('s').sheet.cssRules[0].style.cssText")
            == "padding: 1px; margin: 2px !important;");
 
-    // 9. A script's own writes are not a parse: `setProperty` appends where it
-    //    is called, so the block keeps its insertion order (CSSOM §6.2's
-    //    serialisation does not reorder a block a script built).
+    // 9. A parsed block's order is decided once and then frozen: a script
+    //    write updates in place or appends at the end and never partitions
+    //    again. Chromium 158 keeps `color` first when it is made important
+    //    after the parse, and appends a new normal property after an important
+    //    one.
+    assert(ev("(function () { var el = document.createElement('div');"
+              " el.style.cssText = 'color: red; width: 10px; height: 20px;';"
+              " el.style.setProperty('color', 'red', 'important');"
+              " var o = []; for (var i = 0; i < el.style.length; i++) o.push(el.style.item(i));"
+              " return o.join(','); })()") == "color,width,height");
+    assert(ev("(function () { var el = document.createElement('div');"
+              " el.style.cssText = 'color: red !important; width: 10px;';"
+              " el.style.setProperty('height', '20px');"
+              " var o = []; for (var i = 0; i < el.style.length; i++) o.push(el.style.item(i));"
+              " return o.join(','); })()") == "width,color,height");
+    assert(ev("(function () { var el = document.createElement('div');"
+              " el.style.cssText = 'width: 10px; color: red !important; height: 20px;';"
+              " el.style.setProperty('color', 'green');"
+              " var o = []; for (var i = 0; i < el.style.length; i++) o.push(el.style.item(i));"
+              " return o.join(',') + '|' + el.style.cssText; })()")
+           == "width,height,color|width: 10px; height: 20px; color: green;");
+
+    // 10. The `cssText` setter is the one parse Chromium partitions at every
+    //     size: two properties written important-first come out normal-first
+    //     there, while the same text as a `style` attribute keeps the written
+    //     order. Both are measured, and both are kept.
+    assert(ev("(function () { var el = document.createElement('div');"
+              " el.style.cssText = 'color: red !important; width: 10px;';"
+              " return el.style.item(0) + ',' + el.style.item(1); })()") == "width,color");
+    assert(ev("(function () { var el = document.createElement('p');"
+              " el.setAttribute('style', 'color: red !important; width: 10px;');"
+              " return el.style.item(0) + ',' + el.style.item(1); })()") == "color,width");
+    assert(ev("(function () { var el = document.createElement('p');"
+              " el.style = 'color: red !important; width: 10px;';"
+              " return el.style.item(0) + ',' + el.style.item(1); })()") == "width,color");
+
+    // 11. A script's own writes on a fresh block keep their insertion order.
     assert(ev("(function () { var st = document.getElementById('script').style;"
               " st.setProperty('color', 'red', 'important'); st.setProperty('width', '10px');"
               " var o = []; for (var i = 0; i < st.length; i++) o.push(st.item(i));"

@@ -69,9 +69,12 @@ TEST(a_parsed_duplicate_occupies_its_winning_position) {
                         " s.setProperty('width', '30px'); s.color = 'blue';"
                         " return Array.from(s).join(',') + ' / ' + s.cssText; })()").to_string() ==
            "width,color,height / width: 30px; color: blue; height: 20px;");
+    // The `cssText` parse puts the normal declaration first even when the block
+    // lists two (Phase 1445: Chromium 158 answers `color, width` there), and
+    // the later `setProperty` only replaces in place.
     assert(page.js.eval("(function () { var s = document.createElement('div').style;"
                         " s.cssText = 'width:10px !important; color:red;';"
                         " s.setProperty('width', '30px');"
                         " return Array.from(s).join(',') + ' / ' + s.cssText; })()").to_string() ==
-           "width,color / width: 30px; color: red;");
+           "color,width / color: red; width: 30px;");
 }

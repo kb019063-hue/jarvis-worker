@@ -32,8 +32,21 @@ Two lessons for the next reader:
   `195 excluded` and its silence was structural, not evidence. A hand page
   measured against the browser is what found the 16 lines.
 - **A quirk can be the agreement.** Partitioning unconditionally would have
-  matched the standard and broken the two-property block, where both references
-  keep the written order. The rule that matches everything measured is "the
-  written order up to two listed properties, the partition from three", and the
-  suite holds both halves so that a later tidying cannot quietly drop the
-  second.
+  matched the standard and broken the two-property block of a rule and a `style`
+  attribute, where both references keep the written order. The rule that
+  matches everything measured is "the written order up to two listed
+  properties, the partition from three", and the suite holds both halves so
+  that a later tidying cannot quietly drop the second.
+
+- **The order is decided at the parse, not read from the entries.** The first
+  cut of this phase partitioned at every listing — `listed_count`, `item(i)`
+  and `cssText` computed the order from the entries each time — and it matched
+  the browser on every rule page. It was wrong: Chromium freezes the order when
+  the block is parsed, and a script write afterwards replaces in place or
+  appends at the end. `#c {color: red; width: 10px; height: 20px}` then
+  `setProperty('color', 'red', 'important')` is `color, width, height` in
+  Chromium, not `width, height, color`; `csd-update-order` in the collections
+  differential went from 0 to 200 disagreements and named it in CI. A
+  read-time function over a mutable store is not the same object as an order
+  written once.
+

@@ -36,8 +36,11 @@ patterns at all three parse doors plus priority-value/script-write controls.
 a parsed block lists and writes its normal declarations first and its important
 ones after them, as CSSOM §6.2 says and as Chromium 158 answers — with the one
 block where the two references agree and Chromium does not partition, a block of
-one or two listed properties, kept in the order it was written. The probe's 24
-lines agree with Chromium, 16 of which had differed.
+one or two listed properties, kept in the order it was written, and the
+`cssText` setter, which that browser partitions at every size. The order is
+decided when a parse completes and frozen: a script write afterwards replaces in
+place or appends at the end. The phase's six probe pages — 61 lines — agree with
+Chromium 158, 31 of which had differed.
 
 **Still open:** pending-substitution shorthand indexing. A pending `margin: var(--x)` is still listed as
 `margin` here rather than its four covered longhands, including when duplicated; that is a

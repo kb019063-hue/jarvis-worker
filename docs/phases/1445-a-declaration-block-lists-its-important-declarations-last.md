@@ -46,46 +46,61 @@ Chromium) everywhere else.
 
 `src/js/DomStyleBindings.cpp`, `Block`:
 
-- `serialization_order()` — the entries in the order the block is listed and
-  written: as they stand when one or two properties are listed, and the normal
-  ones followed by the important ones otherwise.
-- `listed_count()`, `listed_name()` and `text()` walk that order. `text()` is
-  the block's own serialiser, with its shorthand composition, `mask`/`background`
-  layer reads and the place a shorthand takes in the walk; it now iterates the
-  same vector, so every rule it already carried (a shorthand standing where its
-  first longhand stands, `font` at its first covered longhand) applies at the
-  place the partition puts the declaration.
+- `partition_by_importance(bool always)` — a stable partition of the stored
+  entries, normal declarations first and important ones after them, run **once,
+  when a parse completes**, so the block's order is frozen from then on: a
+  script write (`setProperty`, a property's setter, `removeProperty`) replaces
+  in place or appends at the end and never partitions again. Chromium 158's
+  mutations are what fix that: parse `color: red; width: 10px; height: 20px`
+  and then `setProperty('color', 'red', 'important')` and the block is
+  `color, width, height` there — the important declaration does not travel to
+  the end — while appending `height` to `color: red !important; width: 10px`
+  (parsed as `width, color`) gives `width, color, height`.
+- `apply_declarations` takes `partition_always`; the `cssText` setter and
+  `element.style = text` pass it, because Chromium partitions that parse at
+  **every** size: `style.cssText = 'color: red !important; width: 10px'` is
+  `width, color` while the same text as a `style` attribute is `color, width`.
+  The rule's own block (`StyleState::load`, the sheet's declarations) and the
+  attribute parse keep the written order when the block lists one or two.
 - Nothing about the cascade, the values or `getPropertyPriority` changed: the
-  store keeps its application order, and only the read is reordered.
+  store keeps its application order and `finish_parse_order`'s
+  `cascade_order` sort still decides which duplicates survive; the partition is
+  the last thing a parse does.
 
-`tests/suites/879-important-is-not-replaced-by-a-later-normal-declaration.cpp`
-pinned jsdom's order for one block (`margin-top: 1px !important; margin: 2px`);
-it now pins the Chromium answer the phase measured, with the reason in the
-file.
+`tests/suites/879-…` and `tests/suites/1278-…` pinned jsdom's / the old
+engine's order for two blocks; both now pin the Chromium answer the phase
+measured, with the reason in the file.
 
 ## Verification
 
-- The probe page of the phase — ten rules, one `cssText` write and one
-  `insertRule`, 24 lines — against `tools/watch/chrome.sh` and
-  `build/litebird --run-script`: **24 of 24 lines identical** to Chromium
-  158.0.0. The tree before the change differed on **16** of them: **mended 16,
-  LOST 0**.
+- Six probe pages (rules, a `style` attribute, a `cssText` write,
+  `element.style = text`, `insertRule`, and the mutations above) against
+  `tools/watch/chrome.sh` and `build/litebird --run-script`: **61 of 61 lines
+  identical** to Chromium 158.0.0. The pre-phase tree differed on **16 of the
+  24** lines of the first page — the partition — and the phase's first cut (a
+  read-time partition over the stored entries) still differed on **15 of the
+  other 37**: a frozen order is what the browser keeps, and reading a partition
+  at every listing is not the same thing. Mended 31, LOST 0.
 - `tests/suites/1445-a-declaration-block-lists-its-important-declarations-last.cpp`
-  (`make suite SUITE=…`): the ten rules by `item()` and by `cssText`, the
-  `cssText` write, the inserted rule, the two-property block, the script's own
-  `setProperty` writes, and the value and priority that must not move.
-- `make diff-declarations`: 200 cases, 5,930 graded answers, 0 disagreements,
-  ledger exact.
+  (`make suite SUITE=…`): ten rules by `item()` and `cssText`, the `cssText`
+  write and `element.style = text`, the attribute, the inserted rule, the
+  two-property carve-out, three mutation cases, the script's own writes, and
+  the value and priority that must not move.
+- `make diff-collections`: 200 cases, 14,012 graded answers, 0 disagreements
+  (200 **before** the frozen order was in: its `csd-update-order` question
+  appends after a parse). `make diff-declarations`, `diff-computed`,
+  `diff-style-api`, `diff-rules`, `diff-values`, `diff-vars`: 0 disagreements,
+  ledgers exact.
 - `make test`: 1,238 suites pass. `make dom-conformance`: 678/678.
   `make js-conformance`: **1,202/1,203** (one answer mended, none lost).
 - `python3 tools/ci/check_docs.py --base origin/main` and
   `python3 tools/ci/check_suites.py`: 0 failures.
 
-**Bite proof.** Removing `serialization_order()` from the three reads brings the
-probe's 16 differing lines back and fails the suite's first check
-(`c1`'s names). Making it partition unconditionally fails the two-property
-checks (`c2`, and the script's `setProperty` block), which is Chromium's own
-divergence.
+**Bite proof.** Taking the partition out of a parse brings back the first
+page's 16 differing lines and fails the suite's first check (`c1`'s names);
+partitioning at every size fails the two-property rule and attribute checks
+(`c2`, `r2`), and re-partitioning on a listing after a script write fails
+`csd-update-order` and the suite's three mutation checks.
 
 ## Still open
 

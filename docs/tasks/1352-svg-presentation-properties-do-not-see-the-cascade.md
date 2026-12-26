@@ -15,11 +15,15 @@ reported 40px, 40px spacing and `getComputedTextLength()` 134.813; the engine
 painted 16px with no spacing. The font size is fixed; the stylesheet spacing is
 still open.
 
+Phase 1431 routes **`fill` and `stroke`** through the document cascade without
+losing SVG paint servers. Presentation attributes precede author rules; normal
+inline beats normal stylesheet declarations, and `!important` reverses that
+order. Paint inheritance and `currentColor` reach descendants and use instances
+([phase](../phases/1431-svg-fill-and-stroke-follow-the-document-cascade.md),
+[finding](../findings/1431-svg-fill-and-stroke-did-not-follow-the-document-cascade.md)).
+
 **Still open:** route the other SVG presentation properties (including
-`letter-spacing`, `word-spacing`, `fill`, `stroke` and `opacity`) through the
-same cascade, keeping SVG-only properties and paint servers that `ComputedStyle`
-does not model. Presentation attributes precede author rules; normal inline
-beats normal stylesheet declarations, and `!important` reverses that order.
+`letter-spacing`, `word-spacing` and `opacity`) through the same cascade.
 A `<style>` rule for spacing still does not reach `<tspan>` inheritance.
 
 ## Files

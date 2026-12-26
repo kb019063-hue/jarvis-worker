@@ -1,4 +1,4 @@
-// Phase 1418: bidi resolution belongs to a paragraph, not to each physical
+// Phase 1446: bidi resolution belongs to a paragraph, not to each physical
 // line. A soft wrap keeps the paragraph's neutral and embedding context; a
 // `<br>` is a forced bidi paragraph break and closes/reopens the CSS-injected
 // inline controls. The checks below use fixed-size inline-block markers and

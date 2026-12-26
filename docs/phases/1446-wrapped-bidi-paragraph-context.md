@@ -1,8 +1,8 @@
-# Phase 1418 — wrapped bidi lines share context, forced breaks do not
+# Phase 1446 — wrapped bidi lines share context, forced breaks do not
 
 ## Finding
 
-[`docs/findings/1418-wrapped-lines-lost-their-bidi-paragraph-context.md`](../findings/1418-wrapped-lines-lost-their-bidi-paragraph-context.md)
+[`docs/findings/1446-wrapped-lines-lost-their-bidi-paragraph-context.md`](../findings/1446-wrapped-lines-lost-their-bidi-paragraph-context.md)
 
 ## What changed
 
@@ -22,7 +22,7 @@
 
 ## Regression coverage
 
-`tests/suites/1418-wrapped-bidi-paragraph-context.cpp` checks three cases with
+`tests/suites/1446-wrapped-bidi-paragraph-context.cpp` checks three cases with
 fixed-size inline-block markers and element rectangles:
 
 1. a plain RTL soft-wrapped paragraph keeps the marker at the paragraph's
@@ -36,19 +36,24 @@ based `isolate-override` computed value for `<bdo>`.
 
 ## Measured gates
 
-Against Chromium 158.0.0:
+Against Chromium 158.0.8127.0:
 
-- `/tmp/bidi-controlled`: **100 pages / 200 boxes, 100 pages agreeing, 0
-  disagreeing boxes**.
-- `/tmp/bidi-soft-context` (new soft-wrap isolate/override and `<br>` probes):
-  **22 pages / 44 boxes, 22 pages agreeing, 0 disagreeing boxes**.
+- Controlled differential corpus: **100 pages / 200 boxes, 100 pages
+  agreeing, 0 disagreeing boxes**.
+- Soft-context differential corpus: **22 pages / 44 boxes, 22 pages agreeing,
+  0 disagreeing boxes**.
 - `make reference-diff`: **36 pages / 321 boxes, all agreeing**.
-- The focused suites 468, 1035, 1083, and 1418 pass.
+- Focused suites 468, 1035, 1083, and 1446 pass.
 - `make -j2 test`: **1,238/1,238 engine suites** and **114/114 cross-origin
   checks**.
 - `make bidi-conformance`: **861,948/861,948** conformance cases.
 
-The older `/tmp/bidi-markers` corpus still has two differing boxes, `ltr-bdo`
-and `rtl-iso`; both use `white-space: pre-wrap` and their preserved-space
-line breaking remains a separate open issue. This phase does not claim that
-those cases or every broader whitespace corpus are fixed.
+## Still open
+
+The broader `/tmp/atomic-wrap` probes still have the `ascii-pre` and
+`text-fffc-no-space` atomic-inline placement mismatches. They are tracked in
+[the follow-up task](../tasks/1446-atomic-inline-placement-across-wrapped-bidi-lines.md).
+The older `/tmp/bidi-markers` corpus also has `ltr-bdo` and `rtl-iso`
+differences; both use `white-space: pre-wrap`, and their preserved-space line
+breaking remains a separate open issue. This phase does not claim those cases
+or every broader whitespace corpus are fixed.

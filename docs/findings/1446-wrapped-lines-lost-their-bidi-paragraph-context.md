@@ -1,4 +1,4 @@
-# Finding 1418 — wrapped lines lost their bidi paragraph context
+# Finding 1446 — wrapped lines lost their bidi paragraph context
 
 `apply_bidi_to_line_impl` resolved a fresh UAX #9 paragraph for every physical
 line. That is sufficient for a single line, but neutral characters, numbers,
@@ -17,5 +17,7 @@ There was also a UA-default mismatch: Litebird gave `<bdo>` the legacy
 `isolate-override`. The isolation part changes how surrounding neutral text
 resolves around the override.
 
-The fix is in Phase 1418. General `white-space: pre-wrap` preserved-space
-wrapping is a separate issue and is not changed here.
+The fix is in Phase 1446. General `white-space: pre-wrap` preserved-space
+wrapping is a separate issue and is not changed here. Atomic inline placement
+also remains open in the `ascii-pre` and `text-fffc-no-space` probes; see
+[the follow-up task](../tasks/1446-atomic-inline-placement-across-wrapped-bidi-lines.md).

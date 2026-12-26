@@ -70,11 +70,10 @@ TEST(the_codec_row_was_wrong_about_streaming) {
     assert(text("Array.from(new TextEncoder().encode('\\uD800')).join(',')") == "239,191,189");
     assert(text("Array.from(new TextEncoder().encode('\\u00e9')).join(',')") == "195,169");
 
-    // ---- and the thing the row was right about ----------------------------
-    // The stream classes are genuinely absent. They sit on Streams, which the
-    // engine has none of, so this asserts the gap rather than hiding it: the
-    // day one appears, this suite fails and the row moves.
-    assert(text("typeof TextDecoderStream") == "undefined");
-    assert(text("typeof TextEncoderStream") == "undefined");
-    assert(text("typeof ReadableStream") == "undefined");
+    // ---- and the thing the row was right about then ------------------------
+    // The stream classes were absent, and this suite was to fail the day one
+    // appeared. Phase 1389 brought them, with the Streams API they sit on.
+    assert(text("typeof TextDecoderStream") == "function");
+    assert(text("typeof TextEncoderStream") == "function");
+    assert(text("typeof ReadableStream") == "function");
 }

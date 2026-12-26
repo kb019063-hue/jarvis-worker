@@ -30,10 +30,16 @@ later values do not acquire a new position, and importance still selects the win
 The tracked browser trial has 68 snapshots, 27 mended, LOST 0; the dedicated suite pins ten
 patterns at all three parse doors plus priority-value/script-write controls.
 
-**Still open:** priority-list ordering and pending-substitution shorthand indexing. Chromium puts
-normal declarations before important ones; jsdom preserves source-relative positions, so the
-references disagree on the priority cases measured in Phase 1278. This change does not partition
-by priority or claim to settle that difference. A pending `margin: var(--x)` is still listed as
+**Priority-list ordering done in Phase 1445**
+([phase](../phases/1445-a-declaration-block-lists-its-important-declarations-last.md),
+[finding](../findings/1445-the-important-declaration-stood-where-it-was-written.md)):
+a parsed block lists and writes its normal declarations first and its important
+ones after them, as CSSOM §6.2 says and as Chromium 158 answers — with the one
+block where the two references agree and Chromium does not partition, a block of
+one or two listed properties, kept in the order it was written. The probe's 24
+lines agree with Chromium, 16 of which had differed.
+
+**Still open:** pending-substitution shorthand indexing. A pending `margin: var(--x)` is still listed as
 `margin` here rather than its four covered longhands, including when duplicated; that is a
 representation gap, not repaired by ordering concrete entries. The row therefore stays open.
 `word-wrap`/`overflow-wrap` name aliasing, also found by the probe, is tracked in
@@ -44,9 +50,13 @@ representation gap, not repaired by ordering concrete entries. The row therefore
 `src/js/DomStyleBindings.cpp` (`set_while_parsing`, `apply_declarations`, `Block`),
 `tools/computed/declarations.py`, `tools/computed/diff_declarations.py`,
 `tests/suites/1278-a-parsed-duplicate-occupies-its-winning-position.cpp`,
-`tests/computed/1278-declaration-order.html`, `tests/computed/1278-declaration-order.js`
+`tests/computed/1278-declaration-order.html`, `tests/computed/1278-declaration-order.js`,
+`tests/suites/1445-a-declaration-block-lists-its-important-declarations-last.cpp`
 
 ## Described in
+
+[Phase 1445](../phases/1445-a-declaration-block-lists-its-important-declarations-last.md),
+[finding 1445](../findings/1445-the-important-declaration-stood-where-it-was-written.md).
 
 CSSOM §6.6.1 (CSSStyleDeclaration and parsing CSS declarations), CSS Syntax §5.4
 (declaration lists), the three-implementation probe above.

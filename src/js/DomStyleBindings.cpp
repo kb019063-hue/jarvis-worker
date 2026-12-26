@@ -6183,6 +6183,34 @@ public:
         });
     }
 
+    // CSSOM §6.2 serialises a declaration block in two passes: the
+    // declarations that are not important, in order, and then the important
+    // ones. Chromium 158 answers that for a block of three or more listed
+    // properties and keeps the written order for a block of one or two --
+    // the shape of its own small-set storage -- and jsdom 31 keeps the
+    // written order throughout; both were measured on the pages of Phase
+    // 1445's probe. A block of one or two is the same answer either way
+    // unless the important one is written first, and there both references
+    // keep it there.
+    std::vector<const Entry*> serialization_order() const {
+        std::size_t listed = 0;
+        for (const auto& entry : entries) {
+            if (!entry.implicit) ++listed;
+        }
+        std::vector<const Entry*> out;
+        out.reserve(entries.size());
+        if (listed <= 2) {
+            for (const auto& entry : entries) out.push_back(&entry);
+            return out;
+        }
+        for (const bool important : {false, true}) {
+            for (const auto& entry : entries) {
+                if (entry.important == important) out.push_back(&entry);
+            }
+        }
+        return out;
+    }
+
     // A value carrying var() cannot be told apart into components, so the
     // shorthand stays whole under its own name (set() below). Both references
     // still list its covered longhands for it: `transition: var(--x)` answers
@@ -6195,7 +6223,8 @@ public:
 
     std::size_t listed_count() const {
         std::size_t count = 0;
-        for (const auto& entry : entries) {
+        for (const Entry* listed : serialization_order()) {
+            const Entry& entry = *listed;
             if (entry.implicit) continue;
             if (pending_transition(entry)) {
                 for (const char* longhand : {"transition-property", "transition-duration", "transition-timing-function",
@@ -6209,7 +6238,8 @@ public:
         return count;
     }
     std::string listed_name(std::size_t index) const {
-        for (const auto& entry : entries) {
+        for (const Entry* listed : serialization_order()) {
+            const Entry& entry = *listed;
             if (entry.implicit) continue;
             if (pending_transition(entry)) {
                 for (const char* longhand : {"transition-property", "transition-duration", "transition-timing-function",
@@ -7312,7 +7342,9 @@ public:
                 }
                 return block_has_var;
             };
-            for (const auto& entry : entries) {
+            const auto order = serialization_order();
+            for (const Entry* listed : order) {
+                const Entry& entry = *listed;
                 if (entry.implicit || emitted.count(entry.name)) continue;
                 // A system font is written where its first covered longhand
                 // stands: its marker is last in the block but the declaration
@@ -7514,7 +7546,9 @@ public:
             }
             return out;
         }
-        for (const auto& entry : entries) {
+        const auto order = serialization_order();
+        for (const Entry* listed : order) {
+            const Entry& entry = *listed;
             if (entry.implicit) continue;
             const Shorthand* shorthand = find_shorthand(entry.name);
             if (!shorthand) {

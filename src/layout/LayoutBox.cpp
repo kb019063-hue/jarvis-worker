@@ -5124,6 +5124,13 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
                     extent_bottom = std::max(extent_bottom, f.rect.height - *baseline);
                     line_baseline = std::max(line_baseline, *baseline);
                     if (f.is_text) has_text_baseline = true;
+                    // A replaced inline uses its margin box's bottom edge as
+                    // the baseline. Keep the existing replaced-inline placement
+                    // arithmetic (Phase 1386), rather than moving it with the
+                    // text-extent path beside a sibling's font.
+                    if (f.box && f.box->box_type == BoxType::ImageNode) {
+                        baseline_only = false;
+                    }
                 } else if (!(f.is_text && f.style && f.style->font_size <= 0.0f &&
                              f.style->vertical_align == VerticalAlign::Baseline)) {
                     // A non-baseline vertical-align fragment keeps the older

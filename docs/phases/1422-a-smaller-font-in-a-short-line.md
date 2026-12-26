@@ -34,8 +34,8 @@ re-centre this box. Phase 1253 had named the mixed-font case as still open.
 - `LayoutBox::finish_line` keeps the actual top and bottom offsets of the
   baseline-aligned line-height boxes. On the baseline-only text path it takes
   the line's extent from their union and keeps the unclamped baseline. The
-  existing clamped-ascent path remains for non-baseline fragments and the
-  Phase 1402 plain-strut/negative-half-leading guards.
+  existing clamped-ascent path remains for non-baseline fragments, replaced
+  image fragments, and the Phase 1402 plain-strut/negative-half-leading guards.
 - `LayoutTree.cpp` positions an inline box's content area with that box's own
   used `line-height`, rather than with a taller line made by a different font.
   The content area's height is unchanged.
@@ -87,9 +87,10 @@ the unfixed binary reports:
     short: 12 lines; differ from the browser: main 7, with it 0; mended 7, LOST 0
     siblings: 3 lines; differ from the browser: main 3, with it 0; mended 3, LOST 0
 
-`python3 tools/ci/check_suites.py` and `git diff --check` pass. The focused
-ASan build was attempted, but `cc1plus` was killed for memory exhaustion before
-the test ran; no sanitizer pass is claimed.
+`python3 tools/ci/check_suites.py` and `git diff --check` pass. The replaced-image
+guard also passes `make verify-gif-animation`: **42 checks, 0 failures**. The
+focused ASan build was attempted, but `cc1plus` was killed for memory exhaustion
+before the test ran; no sanitizer pass is claimed.
 
 ## What is still open
 

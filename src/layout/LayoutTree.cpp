@@ -523,13 +523,13 @@ void normalize_block_children(
         box->box_type != BoxType::TableCellNode) return;
     if (box->children.empty()) return;
 
-    // An out-of-flow box is not part of the flow: it neither joins an inline
-    // run nor splits one (finding 940). `establishes_ifc` skips such children
-    // the same way, so a blockified `position: absolute` span among text
-    // leaves the paragraph one line -- Chromium 158 keeps `abcd efgh` on a
-    // single line with the span at (100,120) above it. Counting it as a
-    // block here would wrap each side of it into its own anonymous block and
-    // break the line in two.
+    // An out-of-flow box is not part of the flow and never splits an inline
+    // run (finding 940). Keep it in the adjacent anonymous inline run as a
+    // zero-width marker, though, so layout can record the line's static
+    // position before skipping it. `establishes_ifc` and the inline collector
+    // ignore the box for line breaking, so a blockified `position: absolute`
+    // span among text leaves the paragraph one line -- Chromium 158 keeps
+    // `abcd efgh` on a single line with the span at (100,120) above it.
     auto in_flow = [](const std::shared_ptr<LayoutBox>& ch) {
         // A `list-item`'s marker box is out of the flow as an out-of-flow box
         // is (finding 940's rule for it): it neither joins an inline run nor
@@ -556,42 +556,73 @@ void normalize_block_children(
     std::shared_ptr<LayoutBox> current_anon = nullptr;
     SharedComputedStyle anon_style;
 
-    for (const auto& ch : box->children) {
-        if (!in_flow(ch) || (ch && ch->style && ch->style->is_floated())) {
-            // Kept where it is, between the runs: the box is out of the flow
-            // and the inline formatting context skips it when it lays the
-            // runs out (finding 940). A float is out of the flow as well
-            // (CSS 2.1 §9.5): it is shifted to the left or right of the
-            // current line box, and the line is laid out around it, so it
-            // does not end the run either. Chromium 158 keeps an
-            // `inline-block`, a float and a word on one line of 20px in a
-            // 300px block, where a run split at the float put the word on a
-            // second line and the block stood 40px tall. `layout_block`
-            // places a float that follows a run on the run's last line when
-            // it fits there and lays the run out again around it.
+    auto ensure_inline_run = [&]() {
+        if (current_anon) return;
+        if (!anon_style) {
+            anon_style = pool.inherited_only(parent_style, Display::Block);
+        }
+        current_anon = LayoutBox::create_anonymous(anon_style);
+        normalized.push_back(current_anon);
+    };
+
+    for (size_t i = 0; i < box->children.size(); ++i) {
+        const auto& ch = box->children[i];
+        if (ch && ch->style && ch->style->is_floated()) {
+            // Kept where it is, between the runs: a float is out of the flow as
+            // well (CSS 2.1 §9.5) — it is shifted to the left or right of the
+            // current line box, and the line is laid out around it, so it does
+            // not end the run either. Chromium 158 keeps an `inline-block`, a
+            // float and a word on one line of 20px in a 300px block, where a
+            // run split at the float put the word on a second line and the
+            // block stood 40px tall. `layout_block` places a float that follows
+            // a run on the run's last line when it fits there and lays the run
+            // out again around it.
             normalized.push_back(ch);
             continue;
         }
-        bool is_block_level = is_block_level_box(*ch);
-        if (is_block_level) {
+        if (!in_flow(ch)) {
+            // An out-of-flow box is not part of the flow: it neither joins an
+            // inline run nor splits one (finding 940). An originally inline-level
+            // one still has a static position in the line it would have been in
+            // (CSS 2.1 §10.3.7), so it joins the adjacent anonymous run as a
+            // zero-width marker; the collector keeps it in source order and the
+            // line pass reads the pen without making a fragment. An originally
+            // block-level one keeps the block flow's cursor and stays a sibling.
+            // If a block precedes an inline-level marker, look ahead past
+            // out-of-flow and collapsible whitespace children so the marker
+            // joins the next inline run rather than sitting between blocks.
+            bool belongs_to_inline_run = false;
+            if (ch && ch->style && ch->style->out_of_flow_was_inline_level) {
+                belongs_to_inline_run = static_cast<bool>(current_anon);
+                for (size_t j = i + 1; !belongs_to_inline_run && j < box->children.size(); ++j) {
+                    if (!in_flow(box->children[j]) ||
+                        is_whitespace_text_box(*box->children[j])) {
+                        continue;
+                    }
+                    belongs_to_inline_run = !is_block_level_box(*box->children[j]);
+                }
+            }
+            if (belongs_to_inline_run) {
+                ensure_inline_run();
+                current_anon->append_child(ch);
+            } else {
+                normalized.push_back(ch);
+            }
+            continue;
+        }
+        if (is_block_level_box(*ch)) {
             current_anon = nullptr;
             normalized.push_back(ch);
         } else {
             // Whitespace that survived drop_collapsible_whitespace stands
             // between two inline children, so it stays in their group.
-            if (!current_anon) {
-                if (!anon_style) {
-                    anon_style = pool.inherited_only(parent_style, Display::Block);
-                }
-                current_anon = LayoutBox::create_anonymous(anon_style);
-                // The box a block sibling's arrival split the inline run
-                // into (CSS 2.1 §9.2.2.1): its height is its content's and
-                // must not swallow the percentage heights inside it -- they
-                // are shares of the height this run's parent was laid out
-                // against (row 111, `split_from_inline`).
-                current_anon->split_from_inline = true;
-                normalized.push_back(current_anon);
-            }
+            ensure_inline_run();
+            // The box a block sibling's arrival split the inline run into
+            // (CSS 2.1 §9.2.2.1): its height is its content's and must not
+            // swallow the percentage heights inside it -- they are shares of
+            // the height this run's parent was laid out against (row 111,
+            // `split_from_inline`).
+            current_anon->split_from_inline = true;
             current_anon->append_child(ch);
         }
     }

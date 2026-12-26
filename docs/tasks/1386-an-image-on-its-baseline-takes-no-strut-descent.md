@@ -47,8 +47,10 @@ now contributes its height, and the strut keeps its descent). Measured against C
   40px one). Probe: `docs/probe-1386/va.html`, `va.js`, with Chromium's output in
   `va.chrome.out` and this engine's in `va.engine.out` (heights 20 to 41, with the
   drift of earlier lines in the tops).
-- The text baseline of a `20px/24px` line is 18 in this engine and 19 in Chromium 158.
-  A picture on that line's baseline is one pixel off for the same reason.
+- **Done in Phase 1426** ([phase](../phases/1426-a-text-baseline-in-a-line-sits-where-chromium-puts-it.md),
+  [finding](../findings/1426-the-baseline-took-the-unrounded-face.md)): the text baseline of a
+  `20px/24px` line is 19 here as in Chromium 158, from rounding the face's ascent and descent
+  before the leading is taken. A picture on that baseline follows it.
 
 ## Files
 

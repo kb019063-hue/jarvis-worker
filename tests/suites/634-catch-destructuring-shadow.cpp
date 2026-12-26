@@ -108,14 +108,12 @@ TEST(the_bytecode_vm_destructures_a_nested_catch_shadow) {
     agree("try{throw [1]}catch([a]){{let [a,b]=[3,4];a}}", "3");
     agree("try{throw [1]}catch([a]){{let [a]=[3],b=4;a}}", "3");
     agree("try{throw [1]}catch([a]){switch(2){case 1:let x=3;case 2:{let [a]=[3];a}}}", "3");
-    // Array spread literals and >255-element array literals stay guarded.
-    for (const char* source : {
-        "try{throw [1]}catch([a]){{let [a]=[...[3]];a}}",
-        too_large.c_str(),
-    }) {
+    // Phase 1429: array spread literals now compile; >255-element plain array literals stay guarded.
+    agree("try{throw [1]}catch([a]){{let [a]=[...[3]];a}}", "3");
+    {
         TestPage page;
         bool refused = false;
-        try { page.js.eval_bytecode(source); }
+        try { page.js.eval_bytecode(too_large.c_str()); }
         catch (const std::exception& e) {
             refused = std::string(e.what()).find("not supported by the bytecode compiler") != std::string::npos;
         }

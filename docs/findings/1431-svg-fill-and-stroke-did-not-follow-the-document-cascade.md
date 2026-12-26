@@ -13,14 +13,19 @@ existing document cascade. Presentation hints are below author declarations;
 normal inline beats normal stylesheet rules, and `!important` reverses that
 order. It retains raw paint values for per-element `currentColor` and URL
 fallback resolution, and preserves gradient lookup. The computed parent is
-passed through SVG groups, text spans and use/symbol instances. Invalid values
-are ignored at parse time; an invalid substituted variable inherits instead
-of reviving an earlier hint or declaration.
+passed through SVG groups, text spans and use/symbol instances. A use instance
+copies the referenced subtree beneath a selector boundary: simple selectors
+and relations inside the target still apply, but outer selectors cannot cross
+the host or see the template's original `<defs>` ancestry. Invalid values are
+ignored at parse time; an invalid substituted variable inherits instead of
+reviving an earlier hint or declaration.
 
 The pixel suite covers precedence and layers, CSS-wide rollback, variables,
 quoted and escaped local URLs, gradients and missing-server fallbacks,
 `currentColor` inside color functions, text and use/symbol instances, detached
-and standalone SVG, and live stylesheet changes. Run it and the prior
+and standalone SVG, and live stylesheet changes. The use cases include direct
+rectangles, groups and symbols, outer versus internal/simple selectors,
+structural selectors, host inheritance and href lookup. Run it and the prior
 font-size control with:
 
     make -j2 suite SUITE='tests/suites/1431-svg-fill-and-stroke-follow-the-document-cascade.cpp tests/suites/1366-svg-font-size-follows-the-document-cascade.cpp'
@@ -31,8 +36,12 @@ font-size control with:
         1 suite passed, each alone
 
 Chromium 158's control trial returned 14 matching lines on `main` and this
-branch, with 0 lost. The paint-specific pixel suite distinguishes the two:
-main ignores stylesheet paint, whereas this branch paints it.
+branch, with 0 lost. A separate rendered-pixel grid compared 35 `<use>` tiles:
+`main` differed on 23; this branch matched 35/35, with 0 lost. It includes
+Virel's red/green/green regressions, direct targets, groups and symbols, and
+outer versus internal/simple selectors. The paint-specific pixel suite also
+distinguishes the two: main ignores stylesheet paint, whereas this branch
+paints it.
 
 Text spacing and opacity remain separate; this finding is fixed in
 [Phase 1431](../phases/1431-svg-fill-and-stroke-follow-the-document-cascade.md).

@@ -2,9 +2,11 @@
 #include "litebird/css/CssParser.hpp"
 #include "litebird/css/CssText.hpp"
 #include "litebird/css/DocumentStyles.hpp"
+#include "litebird/dom/Comment.hpp"
 #include "litebird/dom/Document.hpp"
 #include "litebird/dom/ProcessingInstruction.hpp"
 #include "litebird/dom/Selector.hpp"
+#include "litebird/dom/Text.hpp"
 #include "litebird/dom/TreeWalk.hpp"
 #include "litebird/render/Canvas2D.hpp"
 #include "litebird/render/RasterBudget.hpp"
@@ -1594,6 +1596,15 @@ private:
         if (!value) {
             auto hint = m_hints.find(el.get());
             if (hint != m_hints.end()) { value = hint->second; presentation = true; }
+            else {
+                // A use instance is a fresh tree, not one of the originals
+                // indexed at construction. Its copied hints must still apply.
+                std::string raw;
+                if (get_attr_ci(el, "font-size", raw)) {
+                    value = svg_font_size_value(raw, true);
+                    presentation = value.has_value();
+                }
+            }
         }
         if (value && value->find("var(") != std::string::npos) {
             auto props = style->custom_properties;
@@ -2502,6 +2513,73 @@ struct SvgDocumentContext {
         }
     }
 };
+
+// SVG use instances have their own selector ancestry. The referenced subtree
+// is copied below a non-element boundary: document selectors still apply to
+// simple selectors and to relationships inside the copy, but cannot reach the
+// original defs/ancestors or the use host. A plain fragment is intentional:
+// the shared resolver treats a DOM ShadowRoot as an isolated stylesheet scope,
+// whereas SVG use instances are styled by the document's sheets. Inheritance
+// is separate and is passed explicitly from the use host by the painter.
+// The fragment owns the copy for this invocation; the live document and its
+// href/gradient index stay untouched, and distinct uses get distinct siblings.
+struct SvgUseInstance {
+    std::shared_ptr<Node> boundary{std::make_shared<Node>(NodeType::DocumentFragment)};
+    std::shared_ptr<Element> target;
+};
+
+SvgUseInstance svg_use_instance(const std::shared_ptr<Element>& target) {
+    SvgUseInstance result;
+    if (!target) return result;
+    auto clone = [](const std::shared_ptr<Node>& source) -> std::shared_ptr<Node> {
+        if (!source) return std::shared_ptr<Node>{};
+        if (auto el = std::dynamic_pointer_cast<Element>(source)) {
+            auto copy = std::make_shared<Element>(el->tag_name(), el->element_namespace());
+            copy->m_attributes = el->m_attributes;
+            if (!el->prefix().empty()) copy->set_prefix(el->prefix());
+            if (!el->other_namespace_uri().empty()) copy->set_other_namespace_uri(el->other_namespace_uri());
+            return copy;
+        }
+        if (auto text = std::dynamic_pointer_cast<Text>(source)) {
+            auto copy = std::make_shared<Text>(text->text());
+            copy->set_cdata_section(text->cdata_section());
+            return copy;
+        }
+        if (auto comment = std::dynamic_pointer_cast<Comment>(source)) {
+            return std::make_shared<Comment>(comment->data());
+        }
+        if (auto pi = std::dynamic_pointer_cast<ProcessingInstruction>(source)) {
+            return std::make_shared<ProcessingInstruction>(pi->target(), pi->data());
+        }
+        if (source->is_document_fragment()) return std::make_shared<Node>(NodeType::DocumentFragment);
+        return {};
+    };
+    struct Work {
+        std::shared_ptr<Node> source;
+        std::shared_ptr<Node> parent;
+    };
+    std::vector<Work> open{{target, result.boundary}};
+    while (!open.empty()) {
+        auto work = std::move(open.back());
+        open.pop_back();
+        auto copy = clone(work.source);
+        if (!copy) continue;
+        if (auto doc = work.source->owner_document()) copy->set_owner_document(doc);
+        // These are render-only nodes. Do not call append_child: it would
+        // notify DOM mutation hooks and mark a live document dirty.
+        work.parent->children().push_back(copy);
+        copy->set_parent(work.parent);
+        if (auto el = std::dynamic_pointer_cast<Element>(copy)) {
+            if (!result.target) result.target = el;
+            for (auto it = work.source->children().rbegin(); it != work.source->children().rend(); ++it)
+                open.push_back({*it, copy});
+        } else if (copy->is_document_fragment()) {
+            for (auto it = work.source->children().rbegin(); it != work.source->children().rend(); ++it)
+                open.push_back({*it, copy});
+        }
+    }
+    return result;
+}
 
 std::shared_ptr<CanvasGradient> build_svg_gradient(
     const SvgDocumentContext& doc_ctx,
@@ -3715,7 +3793,8 @@ void render_element(
                     if (ux != 0.0f || uy != 0.0f) ctx.translate(ux, uy);
 
                     active_use_ids.insert(target_id);
-                    auto target = it->second;
+                    const auto instance = svg_use_instance(it->second);
+                    const auto& target = instance.target;
                     std::string target_tag = to_lower_ascii(target->tag_name());
                     if (target_tag == "symbol") {
                         // A symbol's own font size and paint are inherited by its

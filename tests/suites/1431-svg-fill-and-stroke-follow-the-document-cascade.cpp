@@ -3,14 +3,14 @@ TEST(svg_fill_and_stroke_follow_the_document_cascade) {
     using namespace litebird;
 
     const auto render = [](const std::string& head, const std::string& body,
-                           const std::string& root_attrs = "") {
+                           const std::string& root_attrs = "", const std::string& root_id = "s") {
         const std::string html = "<!doctype html><html><head>" + head + "</head><body style=\"margin:0\">"
-            "<svg id=\"s\" width=\"120\" height=\"80\" font-family=\"DejaVu Sans\" " + root_attrs + ">" +
+            "<svg id=\"" + root_id + "\" width=\"120\" height=\"80\" font-family=\"DejaVu Sans\" " + root_attrs + ">" +
             body + "</svg></body></html>";
         auto doc = HtmlParser::parse(html);
         assert(doc);
         doc->set_viewport_size(120, 80);
-        auto svg = doc->get_element_by_id("s");
+        auto svg = doc->get_element_by_id(root_id);
         assert(svg);
         auto image = SvgRenderer::render(svg, 120.0f, 80.0f);
         assert(image && image->is_valid());
@@ -157,6 +157,104 @@ TEST(svg_fill_and_stroke_follow_the_document_cascade) {
     const std::string symbol = "<defs><symbol id=\"mark\"><rect x=\"12\" y=\"12\" width=\"60\" height=\"40\"/></symbol></defs>";
     paints(render("<style>#mark{fill:red;stroke:blue}</style>", symbol + "<use href=\"#mark\" " + wide + "/>"), red, blue);
     paints(render("", symbol + "<use href=\"#mark\" fill=\"green\" stroke=\"orange\" " + wide + "/>"), green, orange);
+
+    // Virel's rendered regressions: selectors cannot cross the use boundary
+    // or see the original defs ancestry. Both simple selectors and relations
+    // wholly inside the copied target still apply; the use supplies inheritance.
+    const Color boundary_red(220, 30, 30), boundary_green(20, 160, 60);
+    const std::string boundary_rect = "<rect x=\"12\" y=\"12\" width=\"60\" height=\"40\"/>";
+    const std::string boundary_path = "<path d=\"M12 12H72V52H12Z\"/>";
+    const std::string boundary_host_red = "<use href=\"#mark\" fill=\"rgb(220,30,30)\" stroke=\"blue\" " + wide + "/>";
+    const std::string boundary_host_green = "<use href=\"#mark\" fill=\"rgb(20,160,60)\" stroke=\"blue\" " + wide + "/>";
+    const auto symbol_of = [&](const std::string& content) { return "<defs><symbol id=\"mark\">" + content + "</symbol></defs>"; };
+    const auto group_of = [&](const std::string& content) { return "<defs><g id=\"mark\">" + content + "</g></defs>"; };
+    paints(render("<style>#s27 path{fill:rgb(20,160,60);stroke:rgb(20,160,60)}</style>",
+                  symbol_of(boundary_path) + boundary_host_red, "", "s27"), boundary_red, blue);
+    paints(render("<style>#s28 defs rect{fill:rgb(220,30,30);stroke:rgb(220,30,30)}</style>",
+                  "<defs><rect id=\"mark\" x=\"12\" y=\"12\" width=\"60\" height=\"40\"/></defs>" + boundary_host_green,
+                  "", "s28"), boundary_green, blue);
+    paints(render("<style>#s29 defs rect{fill:rgb(220,30,30);stroke:rgb(220,30,30)}</style>",
+                  symbol_of(boundary_rect) + boundary_host_green, "", "s29"), boundary_green, blue);
+    paints(render("<style>#s defs g rect{fill:red;stroke:red}#s g rect{fill:red;stroke:red}</style>",
+                  group_of(boundary_rect) + boundary_host_green), boundary_green, blue);
+    paints(render("<style>defs rect{fill:red;stroke:red}use rect{fill:red;stroke:red}</style>",
+                  group_of(boundary_rect) + boundary_host_green), boundary_green, blue);
+    paints(render("<style>svg > use > rect{fill:red;stroke:red}</style>",
+                  "<defs><rect id=\"mark\" x=\"12\" y=\"12\" width=\"60\" height=\"40\"/></defs>" + boundary_host_green),
+           boundary_green, blue);
+    paints(render("<style>#s path{fill:red}path{fill:rgb(20,160,60)}</style>",
+                  symbol_of(boundary_path) + boundary_host_red), boundary_green, blue);
+    paints(render("<style>#s defs rect{fill:red}rect{fill:rgb(20,160,60)}</style>",
+                  symbol_of(boundary_rect) + boundary_host_red), boundary_green, blue);
+    paints(render("<style>path + rect{fill:red;stroke:red}</style>",
+                  "<defs><path d=\"M0 0H1V1H0Z\"/><rect id=\"mark\" x=\"12\" y=\"12\" width=\"60\" height=\"40\"/></defs>" + boundary_host_green),
+           boundary_green, blue);
+    paints(render("<style>path{fill:rgb(20,160,60);stroke:orange}</style>",
+                  symbol_of(boundary_path) + boundary_host_red), boundary_green, orange);
+    paints(render("<style>.paint{fill:rgb(20,160,60);stroke:orange}</style>",
+                  symbol_of("<rect class=\"paint\" x=\"12\" y=\"12\" width=\"60\" height=\"40\"/>") + boundary_host_red),
+           boundary_green, orange);
+    paints(render("<style>#shape{fill:rgb(20,160,60);stroke:orange}</style>",
+                  symbol_of("<rect id=\"shape\" x=\"12\" y=\"12\" width=\"60\" height=\"40\"/>") + boundary_host_red),
+           boundary_green, orange);
+    paints(render("<style>#mark path{fill:rgb(20,160,60);stroke:orange}</style>",
+                  symbol_of(boundary_path) + boundary_host_red), boundary_green, orange);
+    paints(render("<style>#mark > rect{fill:rgb(20,160,60);stroke:orange}</style>",
+                  group_of(boundary_rect) + boundary_host_red), boundary_green, orange);
+    paints(render("<style>g rect{fill:rgb(20,160,60);stroke:orange}</style>",
+                  group_of(boundary_rect) + boundary_host_red), boundary_green, orange);
+    paints(render("<style>path + rect{fill:rgb(20,160,60);stroke:orange}</style>",
+                  group_of("<path d=\"M0 0H1V1H0Z\" fill=\"none\"/>" + boundary_rect) + boundary_host_red), boundary_green, orange);
+    const std::string direct_boundary = "<defs><rect id=\"mark\" x=\"12\" y=\"12\" width=\"60\" height=\"40\"/></defs>";
+    paints(render("<style>#mark:first-child{fill:rgb(20,160,60)}</style>", direct_boundary + boundary_host_red), boundary_green, blue);
+    paints(render("<style>#mark:only-child{fill:rgb(20,160,60)}</style>", direct_boundary + boundary_host_red), boundary_green, blue);
+    paints(render("<style>#mark:nth-child(1 of rect){fill:rgb(20,160,60)}</style>", direct_boundary + boundary_host_red), boundary_green, blue);
+    paints(render("<style>#mark:empty{fill:rgb(20,160,60)}</style>", direct_boundary + boundary_host_red), boundary_green, blue);
+    paints(render("<style>#mark:not(:first-child){fill:rgb(20,160,60)}</style>", direct_boundary + boundary_host_red), boundary_red, blue);
+    paints(render("<style>#mark > rect:first-child{fill:rgb(20,160,60)}</style>",
+                  symbol_of(boundary_rect) + boundary_host_red), boundary_green, blue);
+    paints(render("<style>#mark{fill:rgb(20,160,60);stroke:orange}</style>",
+                  group_of(boundary_rect) + boundary_host_red), boundary_green, orange);
+    paints(render("<style>#s use{fill:rgb(20,160,60);stroke:blue}</style>",
+                  group_of(boundary_rect) + "<use href=\"#mark\" " + wide + "/>"), boundary_green, blue);
+    paints(render("<style>use{--paint:rgb(20,160,60);stroke:blue}rect{fill:var(--paint)}</style>",
+                  symbol_of(boundary_rect) + "<use href=\"#mark\" " + wide + "/>"), boundary_green, blue);
+    paints(render("<style>#s defs rect{fill:red}#s use{fill:rgb(20,160,60)}</style>",
+                  "<defs><g fill=\"purple\"><rect id=\"mark\" x=\"12\" y=\"12\" width=\"60\" height=\"40\"/></g></defs>"
+                  "<use href=\"#mark\" stroke=\"blue\" " + wide + "/>"), boundary_green, blue);
+    {
+        const std::string shared = "<defs><g id=\"shared\"><rect x=\"0\" y=\"12\" width=\"20\" height=\"40\"/></g></defs>";
+        const auto image = render("<style>#s defs rect{fill:purple}</style>", shared +
+                                  "<use href=\"#shared\" x=\"12\" fill=\"rgb(220,30,30)\"/>"
+                                  "<use href=\"#shared\" x=\"50\" fill=\"rgb(20,160,60)\"/>");
+        assert(pixel(image, 20, 32) == boundary_red);
+        assert(pixel(image, 60, 32) == boundary_green);
+    }
+    paints(render("<style>#s path{fill:red}#mark{fill:rgb(20,160,60)}</style>",
+                  symbol_of(boundary_path) + "<defs><g id=\"outer\"><use href=\"#mark\"/></g></defs>"
+                  "<use href=\"#outer\" fill=\"red\" stroke=\"blue\" " + wide + "/>"), boundary_green, blue);
+    assert(same(render("<style>#copy tspan{fill:green}</style>",
+                       "<defs><text id=\"copy\" x=\"10\" y=\"60\">A<tspan>B</tspan>C</text></defs>"
+                       "<use href=\"#copy\" fill=\"red\"/>"),
+                render("", "<text x=\"10\" y=\"60\" fill=\"red\">A<tspan fill=\"green\">B</tspan>C</text>")));
+    assert(same(render("", "<defs><text id=\"copy\" x=\"10\" y=\"60\" font-size=\"28\">AB</text></defs>"
+                           "<use href=\"#copy\" fill=\"red\"/>"),
+                render("", "<text x=\"10\" y=\"60\" font-size=\"28\" fill=\"red\">AB</text>")));
+    assert(same(render("<style>#shape{fill:url(#grad);stroke:url(#grad)}</style>", gradient +
+                       "<defs><rect id=\"shape\" x=\"12\" y=\"12\" width=\"60\" height=\"40\"/></defs>"
+                       "<use href=\"#shape\" " + wide + "/>"), reference));
+    {
+        auto doc = HtmlParser::parse("<!doctype html><html><body><svg id=\"s\" width=\"120\" height=\"80\">"
+                                     "<defs><g id=\"source\"><rect id=\"shape\" x=\"12\" y=\"12\" width=\"60\" height=\"40\" "
+                                     "style=\"fill:red;/*\"/></g></defs><use href=\"#shape\" stroke=\"blue\" stroke-width=\"6\"/></svg></body></html>");
+        auto svg = doc->get_element_by_id("s"), source = doc->get_element_by_id("source"), shape = doc->get_element_by_id("shape");
+        assert(svg && source && shape && shape->parent() == source);
+        paints(SvgRenderer::render(svg, 120.0f, 80.0f), red, blue);
+        assert(shape->parent() == source && shape->get_attribute("style") == "fill:red;/*");
+        shape->set_attribute("style", "fill:green;/*");
+        paints(SvgRenderer::render(svg, 120.0f, 80.0f), green, blue);
+        assert(shape->parent() == source && shape->get_attribute("style") == "fill:green;/*");
+    }
 
     // A detached SVG uses its own stylesheet; a standalone XML SVG inherits
     // paint from its root, and a live style edit is reflected on the next paint.

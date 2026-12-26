@@ -27,14 +27,20 @@ was first parsed instead of resolving it against each descendant's color.
   descendant's own color. CSS-wide values and `revert-layer` preserve the
   lower declaration or hint where appropriate.
 - The same computed parent reaches groups, nested SVG, `<tspan>`, `<textPath>`,
-  `<use>` targets and symbol children. Document and embedded stylesheets,
+  `<use>` targets and symbol children. Each referenced target and its subtree
+  are copied beneath a render-only non-element boundary: selectors match inside
+  the copy, but cannot see the original `<defs>` ancestry or cross the `<use>`
+  host; document styles still apply to simple selectors. The original ID index
+  remains the source for hrefs and gradients. Document and embedded stylesheets,
   detached and standalone SVG, variables, and live stylesheet changes use the
   existing SVG stylesheet source machinery.
 - `tests/suites/1431-svg-fill-and-stroke-follow-the-document-cascade.cpp`
   compares rendered pixels for precedence, layers, CSS-wide values, variables,
-  dynamic color, gradients and fallbacks, text and use instances. The font-size
-  suite's combined oracle now uses a red presentation reference instead of
-  asserting that stylesheet fill is ignored.
+  dynamic color, gradients and fallbacks, text and use instances. The use
+  cases cover direct targets, groups and symbols, outer versus internal/simple
+  selectors, structural selectors, host inheritance and href lookup. The
+  font-size suite's combined oracle now uses a red presentation reference
+  instead of asserting that stylesheet fill is ignored.
 
 ## How it was verified
 
@@ -61,7 +67,11 @@ A Chromium 158 trial compared stylesheet, inline, `!important`, inheritance
 and layer controls on `main` and this branch: 14 lines, 0 differing from the
 browser on either, 0 lost. Chromium also confirmed that `currentColor` inside
 an inherited color function or URL fallback follows the descendant's color,
-and that `revert-layer` can restore a presentation hint.
+and that `revert-layer` can restore a presentation hint. A separate rendered
+pixel grid compared 35 `<use>` tiles with Chromium 158: `main` differed on
+23; this branch matched 35/35, with 0 lost. It includes Virel's three
+regressions (red, green, green), direct targets, groups and symbols, outer
+versus internal/simple selectors, structural selectors and host inheritance.
 
 ## Still open
 

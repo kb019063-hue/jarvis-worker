@@ -908,6 +908,15 @@ struct ComputedStyle {
     /// measured run of text. Empty means "inherit whichever family the parent
     /// got", which for the root is the engine's default face.
     std::string font_family;
+
+    /// The element's language, as HTML §3.2.5: the `lang` attribute (or
+    /// `xml:lang` on XML), else the nearest ancestor's, else empty ("no
+    /// language"). Not a CSS property — it selects the run's OpenType
+    /// language system (`LangSys`, Phase 1350): `sr` shapes Cyrillic under
+    /// `SRB ` where `ru` shapes it under the script default. Inherited like
+    /// the font group it steers, so a `<span>` inside a `<p lang="sr">` is
+    /// Serbian too.
+    std::string lang;
     // Line height: a -1 sentinel means "not declared" (normal; layout falls
     // back to 1.25 * font_size). line_height holds a computed px length;
     // line_height_number holds a bare unitless multiplier. Both inherit per

@@ -1,4 +1,5 @@
 #include "litebird/render/SvgRenderer.hpp"
+#include "litebird/css/Calc.hpp"
 #include "litebird/css/CssParser.hpp"
 #include "litebird/css/DocumentStyles.hpp"
 #include "litebird/dom/Document.hpp"
@@ -313,6 +314,10 @@ struct SvgSpacing {
     bool is_zero() const { return px == 0.0f && em == 0.0f; }
 };
 
+struct SvgTextSpacing {
+    SvgSpacing letter, word;
+};
+
 struct SvgStyle {
     Color color{Color::black()};
     PaintServer fill{PaintServer::Kind::Solid, Color::black(), {}, false, Color::black()};
@@ -362,6 +367,136 @@ bool parse_svg_spacing(std::string_view raw, SvgSpacing& out) {
     else return false;
     out = sp;
     return true;
+}
+
+int svg_spacing_property(std::string_view property) {
+    if (property == "letter-spacing") return 0;
+    if (property == "word-spacing") return 1;
+    return -1;
+}
+
+bool svg_spacing_wide(std::string_view value) {
+    return value == "inherit" || value == "initial" || value == "unset" ||
+           value == "revert" || value == "revert-layer";
+}
+
+bool svg_spacing_unit(std::string_view unit) {
+    return unit == "px" || unit == "em" || unit == "rem" || unit == "ex" || unit == "ch" ||
+           unit == "pt" || unit == "pc" || unit == "in" || unit == "cm" || unit == "mm" || unit == "q" ||
+           unit == "%" || unit == "vw" || unit == "vh" || unit == "vmin" || unit == "vmax" ||
+           unit == "dvw" || unit == "dvh" || unit == "dvmin" || unit == "dvmax" ||
+           unit == "svw" || unit == "svh" || unit == "svmin" || unit == "svmax" ||
+           unit == "lvw" || unit == "lvh" || unit == "lvmin" || unit == "lvmax";
+}
+
+bool svg_spacing_number(std::string_view raw, double& number, std::string& unit) {
+    if (raw.empty()) return false;
+    std::size_t at = 0;
+    if (raw[at] == '+' || raw[at] == '-') ++at;
+    std::size_t digits = 0;
+    while (at < raw.size() && std::isdigit(static_cast<unsigned char>(raw[at]))) { ++at; ++digits; }
+    if (at < raw.size() && raw[at] == '.') {
+        const std::size_t dot = at++;
+        while (at < raw.size() && std::isdigit(static_cast<unsigned char>(raw[at]))) { ++at; ++digits; }
+        if (at == dot + 1) return false;
+    }
+    if (digits == 0) return false;
+    if (at < raw.size() && (raw[at] == 'e' || raw[at] == 'E')) {
+        std::size_t exponent = at + 1;
+        if (exponent < raw.size() && (raw[exponent] == '+' || raw[exponent] == '-')) ++exponent;
+        const std::size_t start = exponent;
+        while (exponent < raw.size() && std::isdigit(static_cast<unsigned char>(raw[exponent]))) ++exponent;
+        if (exponent != start) at = exponent;
+    }
+    const std::string numeric(raw.substr(0, at));
+    number = std::strtod(numeric.c_str(), nullptr);
+    if (!std::isfinite(number)) return false;
+    const auto tail = raw.substr(at);
+    if (!tail.empty() && std::isspace(static_cast<unsigned char>(tail.front()))) return false;
+    unit = to_lower_ascii(tail);
+    return true;
+}
+
+bool svg_spacing_calc_units(const CalcNode& node) {
+    if (node.kind == CalcNode::Dimension && !svg_spacing_unit(node.unit)) return false;
+    for (const auto& child : node.children) if (!svg_spacing_calc_units(child)) return false;
+    return true;
+}
+
+void svg_spacing_calc_prepare(CalcNode& node, float font_size, const StyleResolver& resolver) {
+    if (node.kind == CalcNode::Dimension) {
+        const std::string& unit = node.unit;
+        if (unit == "ex" || unit == "ch") {
+            node.number *= font_size * 0.5f;
+            node.unit = "px";
+        } else if (unit.find('v') != std::string::npos && svg_spacing_unit(unit)) {
+            node.number *= resolver.length_value("1" + unit, 0.0f);
+            node.unit = "px";
+        }
+    }
+    for (auto& child : node.children) svg_spacing_calc_prepare(child, font_size, resolver);
+}
+
+bool svg_spacing_syntax(std::string_view raw, bool presentation = false) {
+    const std::string value = to_lower_ascii(trim_wsp(raw));
+    if (value.empty() || value.find_first_of(";{}!") != std::string::npos) return false;
+    if (value == "normal" || svg_spacing_wide(value)) return true;
+    const auto var = css_scan_var_functions(value);
+    if (var == CssVarScan::Broken) return false;
+    if (var == CssVarScan::Present) {
+        const auto open = value.find('(');
+        if (open == std::string_view::npos || value.back() != ')') return false;
+        const auto name = std::string_view(value).substr(0, open);
+        return name == "var" || name == "calc" || name == "min" || name == "max" ||
+               name == "clamp" || name == "abs" || name == "sign";
+    }
+    const auto open = value.find('(');
+    if (open != std::string_view::npos) {
+        const auto name = std::string_view(value).substr(0, open);
+        if (name != "calc" && name != "min" && name != "max" && name != "clamp" &&
+            name != "abs" && name != "sign") return false;
+        if (value.back() != ')' || calc_refused(value)) return false;
+        CalcNode root;
+        if (!calc_parse(value, root) || !svg_spacing_calc_units(root)) return false;
+        const int kind = calc_classify(root);
+        if (kind == 1) return true;
+        double zero = 0.0;
+        return kind == 0 && calc_eval_number(value, CalcContext{}, zero) && zero == 0.0;
+    }
+    double number = 0.0;
+    std::string unit;
+    if (!svg_spacing_number(value, number, unit)) return false;
+    if (unit.empty()) return presentation || number == 0.0;
+    return svg_spacing_unit(unit);
+}
+
+std::optional<float> svg_spacing_length(std::string_view raw, float font_size,
+                                        const StyleResolver& resolver, bool presentation = false) {
+    const std::string value = to_lower_ascii(trim_wsp(raw));
+    if (value == "normal" || value == "initial") return 0.0f;
+    if (!svg_spacing_syntax(value, presentation)) return std::nullopt;
+    double number = 0.0;
+    std::string unit;
+    if (svg_spacing_number(value, number, unit)) {
+        if (unit.empty() || unit == "px") return static_cast<float>(number);
+        if (unit == "%") return static_cast<float>(number * font_size / 100.0);
+        if (unit == "em") return static_cast<float>(number * font_size);
+        if (unit == "ex" || unit == "ch") return static_cast<float>(number * font_size * 0.5);
+        return resolver.length_value(value, 0.0f);
+    }
+    CalcNode root;
+    if (!calc_parse(value, root)) return std::nullopt;
+    svg_spacing_calc_prepare(root, font_size, resolver);
+    CalcContext context;
+    context.em = font_size;
+    context.rem = resolver.length_value("1rem", 16.0f);
+    context.percent_basis = font_size;
+    CalcTriple result;
+    if (calc_eval(root, context, result)) {
+        if (result.dimension) return static_cast<float>(result.px + result.percent * font_size / 100.0);
+        if (result.number == 0.0) return 0.0f;
+    }
+    return std::nullopt;
 }
 
 void apply_style_property(SvgStyle& style, std::string_view prop_raw, std::string_view val_raw, float ref_size) {
@@ -486,12 +621,61 @@ void parse_inline_style_attr(SvgStyle& style, std::string_view css_text, float r
     }
 }
 
-// The SVG painter's own style has paint servers and spacing that the document
-// cascade does not model. Font size does have a document cascade: use that one
-// and copy only its result. The probe resets in an unnameable, first layer so
-// that it cannot hide an author's font-size, including one in a real layer.
+// The SVG painter keeps paint servers of its own. Font size and text spacing
+// are document-cascade properties; probes preserve a winning declaration's
+// spelling and importance, including when a presentation hint is below it.
+// The reset is in an unnameable first layer so it cannot hide an author rule.
 constexpr char kSvgFontProbeLayer[] = "!svg-font-probe";
 constexpr char kSvgFontProbe[] = "--litebird-svg-font-size-probe-1366";
+constexpr char kSvgLetterProbe[] = "--litebird-svg-letter-spacing-probe-1428";
+constexpr char kSvgWordProbe[] = "--litebird-svg-word-spacing-probe-1428";
+
+const char* svg_spacing_probe(int property) { return property == 0 ? kSvgLetterProbe : kSvgWordProbe; }
+
+std::string svg_spacing_layer_probe(int property, const std::string& layer) {
+    std::string out(svg_spacing_probe(property));
+    if (layer.empty()) return out + "-unlayered";
+    out += "-layer-";
+    constexpr char hex[] = "0123456789abcdef";
+    for (unsigned char c : layer) {
+        out.push_back(hex[c >> 4]);
+        out.push_back(hex[c & 15]);
+    }
+    return out;
+}
+
+void svg_erase_spacing_probes(std::unordered_map<std::string, std::string>& properties) {
+    for (auto it = properties.begin(); it != properties.end();) {
+        if (it->first.starts_with(kSvgLetterProbe) || it->first.starts_with(kSvgWordProbe)) it = properties.erase(it);
+        else ++it;
+    }
+}
+
+struct SvgInlineSpacing {
+    std::array<std::optional<std::string>, 2> normal, important;
+};
+
+SvgInlineSpacing svg_inline_spacing(const std::shared_ptr<Element>& el) {
+    SvgInlineSpacing out;
+    std::string raw;
+    if (!get_attr_ci(el, "style", raw)) return out;
+    const std::string lower = to_lower_ascii(raw);
+    if (lower.find("spacing") == std::string::npos && lower.find("all") == std::string::npos &&
+        lower.find('\\') == std::string::npos) return out;
+    const auto sheet = CssParser::parse("*{" + raw + "}");
+    for (const auto& rule : sheet.rules) {
+        for (const auto& declaration : rule.declarations) {
+            const int property = svg_spacing_property(declaration.property);
+            if (property >= 0 && svg_spacing_syntax(declaration.value)) {
+                (declaration.important ? out.important : out.normal)[property] = declaration.value;
+            } else if (declaration.property == "all" && svg_spacing_wide(to_lower_ascii(trim_wsp(declaration.value)))) {
+                for (int i = 0; i < 2; ++i)
+                    (declaration.important ? out.important : out.normal)[i] = declaration.value;
+            }
+        }
+    }
+    return out;
+}
 
 bool svg_css_keyword_at(std::string_view text, std::size_t at, std::string_view keyword) {
     if (at + keyword.size() > text.size()) return false;
@@ -858,7 +1042,7 @@ Declaration svg_font_probe(const std::string& value, bool important) {
     return {kSvgFontProbe, std::string(important ? "i:" : "n:") + value, important};
 }
 
-void svg_filter_font_declarations(std::vector<Declaration>& declarations) {
+void svg_filter_font_declarations(std::vector<Declaration>& declarations, const std::string& layer) {
     std::vector<Declaration> filtered;
     for (auto& declaration : declarations) {
         if (declaration.property == "font-size") {
@@ -875,6 +1059,21 @@ void svg_filter_font_declarations(std::vector<Declaration>& declarations) {
             filtered.push_back({"font-size", *size, declaration.important});
             filtered.push_back(svg_font_probe(*size, declaration.important));
             continue;
+        } else if (const int property = svg_spacing_property(declaration.property); property >= 0) {
+            if (!svg_spacing_syntax(declaration.value)) continue;
+            filtered.push_back(declaration);
+            const std::string probe = std::string(declaration.important ? "i:" : "n:") + declaration.value;
+            filtered.push_back({svg_spacing_probe(property), probe, declaration.important});
+            filtered.push_back({svg_spacing_layer_probe(property, layer), probe, declaration.important});
+            continue;
+        } else if (declaration.property == "all" && svg_spacing_wide(to_lower_ascii(trim_wsp(declaration.value)))) {
+            filtered.push_back(declaration);
+            const std::string probe = std::string(declaration.important ? "i:" : "n:") + declaration.value;
+            for (int i = 0; i < 2; ++i) {
+                filtered.push_back({svg_spacing_probe(i), probe, declaration.important});
+                filtered.push_back({svg_spacing_layer_probe(i, layer), probe, declaration.important});
+            }
+            continue;
         }
         filtered.push_back(std::move(declaration));
     }
@@ -883,7 +1082,7 @@ void svg_filter_font_declarations(std::vector<Declaration>& declarations) {
 
 StyleSheet svg_font_sheet(std::string_view css) {
     StyleSheet sheet = CssParser::parse(css);
-    for (auto& rule : sheet.rules) svg_filter_font_declarations(rule.declarations);
+    for (auto& rule : sheet.rules) svg_filter_font_declarations(rule.declarations, rule.layer_name);
     return sheet;
 }
 
@@ -1142,6 +1341,11 @@ private:
     bool m_added{false};
 };
 
+struct SvgCascadeResult {
+    std::shared_ptr<ComputedStyle> style;
+    SvgTextSpacing spacing;
+};
+
 class SvgFontCascade {
 public:
     SvgFontCascade(const std::shared_ptr<Element>& root, float viewport_w, float viewport_h) {
@@ -1162,16 +1366,25 @@ public:
         universal.finalize_metadata();
         reset.selectors.push_back(std::move(universal));
         reset.declarations.push_back({kSvgFontProbe, "initial", false});
-        probe_sheet.rules.push_back(std::move(reset));
+        reset.declarations.push_back({kSvgLetterProbe, "initial", false});
+        reset.declarations.push_back({kSvgWordProbe, "initial", false});
         std::unordered_set<const Element*> seen;
         auto note = [&](const std::shared_ptr<Element>& el) {
             if (!el || !seen.insert(el.get()).second) return;
             const std::string lower = to_lower_ascii(el->tag_name());
             if (lower != el->tag_name()) m_svg_tags[lower] = el->tag_name();
             std::string raw;
-            if (!get_attr_ci(el, "font-size", raw)) return;
-            auto value = svg_font_size_value(raw, true);
-            if (value) m_hints.emplace(el.get(), std::move(*value));
+            if (get_attr_ci(el, "font-size", raw)) {
+                auto value = svg_font_size_value(raw, true);
+                if (value) m_hints.emplace(el.get(), std::move(*value));
+            }
+            if (el->element_namespace() != ElementNamespace::SVG && lower != "svg") return;
+            std::array<std::optional<std::string>, 2> spacing;
+            for (int i = 0; i < 2; ++i) {
+                if (get_attr_ci(el, i == 0 ? "letter-spacing" : "word-spacing", raw) &&
+                    svg_spacing_syntax(raw, true)) spacing[i] = std::string(trim_wsp(raw));
+            }
+            if (spacing[0] || spacing[1]) m_spacing_hints.emplace(el.get(), std::move(spacing));
         };
         for (auto node = root->parent(); node; node = node->parent()) {
             if (auto el = std::dynamic_pointer_cast<Element>(node)) {
@@ -1188,7 +1401,9 @@ public:
                 if (auto child = std::dynamic_pointer_cast<Element>(*it)) open.push_back(std::move(child));
             }
         }
-        m_resolver.add_stylesheet(probe_sheet);
+        StyleSheet layer_seed;
+        layer_seed.layers.push_back(kSvgFontProbeLayer);
+        m_resolver.add_stylesheet(layer_seed);
         if (doc) {
             for (const auto& sheet : SvgDocumentSheets::get(doc)) add_author_sheet(sheet);
         } else {
@@ -1204,6 +1419,18 @@ public:
             }
         }
 
+        // The layer-specific probes must not inherit from an ancestor: an
+        // element's rollback can see its own earlier layer or hint, not a
+        // declaration matched only on its parent. The seed above gives this
+        // reset the lowest author-layer rank, regardless of sheet order.
+        for (int i = 0; i < 2; ++i) {
+            reset.declarations.push_back({svg_spacing_layer_probe(i, ""), "initial", false});
+            for (const auto& layer : m_spacing_layers)
+                reset.declarations.push_back({svg_spacing_layer_probe(i, layer), "initial", false});
+        }
+        probe_sheet.rules.push_back(std::move(reset));
+        m_resolver.add_stylesheet(probe_sheet);
+
         // The shared cascade seeds rem from an HTML root. A standalone SVG is
         // itself the document root, so seed the same basis without changing the
         // shared CSS files: an inline important value on a temporary HTML node
@@ -1214,7 +1441,9 @@ public:
         }
         if (to_lower_ascii(top->tag_name()) == "svg") {
             m_top = std::move(top);
-            m_top_style = resolve_element(m_top, nullptr);
+            const auto resolved = resolve_element(m_top, nullptr, {});
+            m_top_style = resolved.style;
+            m_top_spacing = resolved.spacing;
             if (m_top_style->font_size != 16.0f) {
                 auto html = std::make_shared<Element>("html");
                 html->set_attribute("style", "font-size:" + std::to_string(m_top_style->font_size) + "px !important");
@@ -1223,26 +1452,27 @@ public:
         }
     }
 
-    std::shared_ptr<ComputedStyle> resolve(const std::shared_ptr<Element>& el,
-                                           const std::shared_ptr<ComputedStyle>& parent) const {
+    SvgCascadeResult resolve(const std::shared_ptr<Element>& el,
+                             const std::shared_ptr<ComputedStyle>& parent, const SvgTextSpacing& parent_spacing) const {
         if (!el) return {};
-        if (parent) return resolve_element(el, parent.get());
-        if (el == m_top && m_top_style) return m_top_style;
+        if (parent) return resolve_element(el, parent.get(), parent_spacing);
+        if (el == m_top && m_top_style) return {m_top_style, m_top_spacing};
         std::vector<std::shared_ptr<Element>> ancestors;
         for (auto node = el->parent(); node; node = node->parent()) {
             if (auto ancestor = std::dynamic_pointer_cast<Element>(node)) ancestors.push_back(std::move(ancestor));
         }
-        std::shared_ptr<ComputedStyle> inherited;
+        SvgCascadeResult inherited;
         for (auto it = ancestors.rbegin(); it != ancestors.rend(); ++it) {
-            if (*it == m_top && m_top_style) inherited = m_top_style;
-            else inherited = resolve_element(*it, inherited.get());
+            if (*it == m_top && m_top_style) inherited = {m_top_style, m_top_spacing};
+            else inherited = resolve_element(*it, inherited.style.get(), inherited.spacing);
         }
-        return resolve_element(el, inherited.get());
+        return resolve_element(el, inherited.style.get(), inherited.spacing);
     }
 
 private:
-    std::shared_ptr<ComputedStyle> resolve_element(const std::shared_ptr<Element>& el,
-                                                   const ComputedStyle* parent) const {
+    SvgCascadeResult resolve_element(const std::shared_ptr<Element>& el, const ComputedStyle* parent,
+                                     const SvgTextSpacing& parent_spacing) const {
+        const SvgInlineSpacing inline_spacing = svg_inline_spacing(el);
         SvgInlineFontGuard guard(el);
         const float old_zoom = el->effective_zoom();
         auto style = std::make_shared<ComputedStyle>(m_resolver.resolve_style(el, parent));
@@ -1281,8 +1511,146 @@ private:
                 style->font_size = hinted.font_size;
             }
         }
+        // A custom property's bare CSS-wide keyword is not literal text for
+        // var(): initial is guaranteed-invalid, and the other keywords fall
+        // back to the inherited property when no earlier author layer says
+        // otherwise. The shared resolver stores those tokens verbatim.
+        for (auto it = style->custom_properties.begin(); it != style->custom_properties.end();) {
+            const std::string keyword = to_lower_ascii(trim_wsp(it->second));
+            if (!svg_spacing_wide(keyword)) { ++it; continue; }
+            if (keyword != "initial" && parent) {
+                const auto inherited = parent->custom_properties.find(it->first);
+                if (inherited != parent->custom_properties.end() && !svg_spacing_wide(to_lower_ascii(trim_wsp(inherited->second)))) {
+                    it->second = inherited->second;
+                    ++it;
+                    continue;
+                }
+            }
+            it = style->custom_properties.erase(it);
+        }
+        SvgTextSpacing spacing;
+        spacing.letter = resolve_spacing(0, el, *style, inline_spacing, parent_spacing.letter);
+        spacing.word = resolve_spacing(1, el, *style, inline_spacing, parent_spacing.word);
         style->custom_properties.erase(kSvgFontProbe);
-        return style;
+        svg_erase_spacing_probes(style->custom_properties);
+        return {std::move(style), spacing};
+    }
+
+    std::optional<std::string> spacing_value(std::string raw, const ComputedStyle& style) const {
+        if (to_lower_ascii(raw).find("var(") == std::string::npos) return raw;
+        // CSS function names ignore ASCII case; custom-property names do not.
+        for (std::size_t i = 0; i + 3 < raw.size(); ++i) {
+            if ((raw[i] | 0x20) == 'v' && (raw[i + 1] | 0x20) == 'a' &&
+                (raw[i + 2] | 0x20) == 'r' && raw[i + 3] == '(') {
+                raw[i] = 'v'; raw[i + 1] = 'a'; raw[i + 2] = 'r';
+            }
+        }
+        auto properties = style.custom_properties;
+        properties.erase(kSvgFontProbe);
+        svg_erase_spacing_probes(properties);
+        bool invalid = false;
+        raw = m_resolver.resolve_var_functions(raw, properties, 0, &invalid);
+        if (invalid || trim_wsp(raw).empty()) return std::nullopt;
+        return raw;
+    }
+
+    std::optional<std::string> spacing_hint(int property, const std::shared_ptr<Element>& el) const {
+        auto hint = m_spacing_hints.find(el.get());
+        return hint != m_spacing_hints.end() ? hint->second[property] : std::nullopt;
+    }
+
+    struct SpacingCandidate { int tier; std::string layer; std::string value; };
+
+    bool spacing_layer_below(const std::string& x, const std::string& y) const {
+        if (x == y) return false;
+        auto path = [&](const std::string& name) {
+            std::vector<int> out;
+            for (std::size_t at = 0; at < name.size();) {
+                const std::size_t dot = name.find('.', at);
+                const std::size_t end = dot == std::string::npos ? name.size() : dot;
+                const std::string part = name.substr(0, end);
+                const auto it = std::find(m_spacing_layers.begin(), m_spacing_layers.end(), part);
+                if (it != m_spacing_layers.end()) out.push_back(static_cast<int>(it - m_spacing_layers.begin()));
+                if (dot == std::string::npos) break;
+                at = dot + 1;
+            }
+            return out;
+        };
+        const auto xp = path(x), yp = path(y);
+        for (std::size_t i = 0; i < std::min(xp.size(), yp.size()); ++i)
+            if (xp[i] != yp[i]) return xp[i] < yp[i];
+        return xp.size() > yp.size(); // a nested layer is below its parent's own declarations
+    }
+
+    std::vector<SpacingCandidate> spacing_candidates(int property, const ComputedStyle& style,
+                                                     const SvgInlineSpacing& inline_spacing) const {
+        std::vector<SpacingCandidate> candidates;
+        auto add_layer = [&](const std::string& name) {
+            const auto probe = style.custom_properties.find(svg_spacing_layer_probe(property, name));
+            if (probe == style.custom_properties.end() || probe->second.size() <= 2 ||
+                (!probe->second.starts_with("n:") && !probe->second.starts_with("i:"))) return;
+            const bool important = probe->second[0] == 'i';
+            const int tier = name.empty() ? (important ? 4 : 2) : (important ? 5 : 1);
+            candidates.push_back({tier, name, probe->second.substr(2)});
+        };
+        add_layer("");
+        for (const auto& layer : m_spacing_layers) add_layer(layer);
+        if (inline_spacing.important[property]) candidates.push_back({6, "", *inline_spacing.important[property]});
+        else if (inline_spacing.normal[property]) candidates.push_back({3, "", *inline_spacing.normal[property]});
+        std::sort(candidates.begin(), candidates.end(), [&](const SpacingCandidate& a, const SpacingCandidate& b) {
+            if (a.tier != b.tier) return a.tier > b.tier;
+            if (a.tier == 5) return spacing_layer_below(a.layer, b.layer);
+            if (a.tier == 1) return spacing_layer_below(b.layer, a.layer);
+            return false;
+        });
+        return candidates;
+    }
+
+    std::optional<std::string> spacing_rollback(int property, const std::shared_ptr<Element>& el,
+                                                const ComputedStyle& style, const SvgInlineSpacing& inline_spacing,
+                                                bool& presentation) const {
+        for (const auto& candidate : spacing_candidates(property, style, inline_spacing)) {
+            auto value = spacing_value(candidate.value, style);
+            if (!value) return std::nullopt; // a winning invalid variable inherits
+            if (to_lower_ascii(trim_wsp(*value)) == "revert-layer") continue;
+            return value;
+        }
+        auto hint = spacing_hint(property, el);
+        presentation = hint.has_value();
+        return hint;
+    }
+
+    SvgSpacing resolve_spacing(int property, const std::shared_ptr<Element>& el, const ComputedStyle& style,
+                               const SvgInlineSpacing& inline_spacing, const SvgSpacing& inherited) const {
+        std::optional<std::string> value;
+        const auto candidates = spacing_candidates(property, style, inline_spacing);
+        if (!candidates.empty()) value = candidates.front().value;
+        bool presentation = false;
+        if (!value) {
+            value = spacing_hint(property, el);
+            presentation = value.has_value();
+        }
+        if (!value) return inherited;
+        const bool variable = to_lower_ascii(*value).find("var(") != std::string::npos;
+        value = spacing_value(*value, style);
+        if (!value) return inherited;
+        if (variable) presentation = false;
+        if (to_lower_ascii(trim_wsp(*value)) == "revert-layer") {
+            presentation = false;
+            value = spacing_rollback(property, el, style, inline_spacing, presentation);
+            if (!value) return inherited;
+            if (to_lower_ascii(*value).find("var(") != std::string::npos) {
+                value = spacing_value(*value, style);
+                if (!value) return inherited;
+                presentation = false;
+            }
+        }
+        const auto lower = to_lower_ascii(trim_wsp(*value));
+        if (lower == "inherit" || lower == "unset" || lower == "revert" || lower == "revert-layer") return inherited;
+        if (lower == "normal" || lower == "initial") return {};
+        auto pixels = svg_spacing_length(*value, style.font_size, m_resolver, presentation);
+        if (!pixels) return inherited; // invalid at computed-value time inherits
+        return SvgSpacing{*pixels, 0.0f}; // inheritance copies the absolute result
     }
 
     std::string svg_selector_case(std::string_view text) const {
@@ -1348,6 +1716,19 @@ private:
     }
 
     void add_author_sheet(const StyleSheet& sheet) {
+        auto note_layer = [&](const std::string& layer) {
+            for (std::size_t at = 0; at < layer.size();) {
+                const std::size_t dot = layer.find('.', at);
+                const std::size_t end = dot == std::string::npos ? layer.size() : dot;
+                const std::string part = layer.substr(0, end);
+                if (std::find(m_spacing_layers.begin(), m_spacing_layers.end(), part) == m_spacing_layers.end())
+                    m_spacing_layers.push_back(part);
+                if (dot == std::string::npos) break;
+                at = dot + 1;
+            }
+        };
+        for (const auto& layer : sheet.layers) note_layer(layer);
+        for (const auto& rule : sheet.rules) note_layer(rule.layer_name);
         // The stylesheet parser folds type selectors; HTML's SVG names are
         // case-adjusted (textPath, clipPath, ...). Keep the matching and index
         // on the DOM spelling without changing the shared selector parser.
@@ -1384,16 +1765,23 @@ private:
 
     StyleResolver m_resolver;
     std::unordered_map<const Element*, std::string> m_hints;
+    std::unordered_map<const Element*, std::array<std::optional<std::string>, 2>> m_spacing_hints;
     std::unordered_map<std::string, std::string> m_svg_tags;
+    std::vector<std::string> m_spacing_layers;
     std::shared_ptr<Element> m_top;
     std::shared_ptr<ComputedStyle> m_top_style;
+    SvgTextSpacing m_top_spacing;
 };
 
 void apply_svg_font_cascade(SvgStyle& style, const std::shared_ptr<Element>& el,
                             const SvgStyle& parent_style, const SvgFontCascade* cascade) {
     if (!cascade) return;
-    style.cascade_style = cascade->resolve(el, parent_style.cascade_style);
+    const auto resolved = cascade->resolve(el, parent_style.cascade_style,
+                                           {parent_style.letter_spacing, parent_style.word_spacing});
+    style.cascade_style = resolved.style;
     if (style.cascade_style) style.font_size = style.cascade_style->font_size;
+    style.letter_spacing = resolved.spacing.letter;
+    style.word_spacing = resolved.spacing.word;
 }
 
 SvgStyle resolve_element_style(
@@ -3550,6 +3938,30 @@ bool svg_owner_within(const Element* owner, const std::shared_ptr<Element>& scop
     return false;
 }
 
+// The style a referenced subtree inherits from its use instance, or the
+// ordinary style chain when the element is in the document itself. The
+// cascade's lifetime is local; resolved custom properties are shared in the
+// returned style, and spacing is already absolute.
+SvgStyle svg_bbox_element_style(const std::shared_ptr<Element>& el, float ref_w, float ref_h,
+                                const SvgStyle* inherited) {
+    std::vector<std::shared_ptr<Element>> chain;
+    for (std::shared_ptr<Node> node = el; node;) {
+        auto ancestor = std::dynamic_pointer_cast<Element>(node);
+        if (!ancestor) break;
+        chain.push_back(ancestor);
+        if (to_lower_ascii(ancestor->tag_name()) == "svg") break;
+        node = ancestor->parent();
+    }
+    if (chain.empty()) return {};
+    std::reverse(chain.begin(), chain.end());
+    SvgFontCascade cascade(chain.front(), ref_w, ref_h);
+    const float ref_size = std::hypot(ref_w, ref_h) / 1.41421356f;
+    SvgStyle style = inherited ? *inherited : SvgStyle{};
+    if (inherited) return resolve_element_style(el, style, ref_size, &cascade);
+    for (const auto& ancestor : chain) style = resolve_element_style(ancestor, style, ref_size, &cascade);
+    return style;
+}
+
 // The box a `<text>` or `<tspan>` draws: the union of its laid-out glyph
 // segments' boxes, exactly where the painter puts them — the font's rounded
 // ascent and descent above and below each baseline, and the segment's
@@ -3557,7 +3969,8 @@ bool svg_owner_within(const Element* owner, const std::shared_ptr<Element>& scop
 // same geometry, so both answers come from the one layout. The layout is
 // always collected from the root `<text>`, because that is where the pen
 // starts: a tspan's own box is its share of that one run.
-BBox svg_text_box(const std::shared_ptr<Element>& el, float ref_w, float ref_h) {
+BBox svg_text_box(const std::shared_ptr<Element>& el, float ref_w, float ref_h,
+                  const SvgStyle* inherited = nullptr) {
     std::shared_ptr<Element> root = el;
     while (root && to_lower_ascii(root->tag_name()) != "text") {
         auto parent = std::dynamic_pointer_cast<Element>(root->parent());
@@ -3579,20 +3992,23 @@ BBox svg_text_box(const std::shared_ptr<Element>& el, float ref_w, float ref_h) 
     }
     std::reverse(chain.begin(), chain.end());
     const float ref_size = std::hypot(ref_w, ref_h) / 1.41421356f;
-    SvgStyle style;
-    for (const auto& ancestor : chain) {
-        style = resolve_element_style(ancestor, style, ref_size);
-    }
-
-    // The document context the collector reads `<textPath>` references from:
-    // the nearest `<svg>`'s tree, indexed the way the painter indexes it.
     SvgDocumentContext doc_ctx;
+    std::optional<SvgFontCascade> cascade;
     if (!chain.empty()) {
         doc_ctx.viewport_w = ref_w;
         doc_ctx.viewport_h = ref_h;
+        cascade.emplace(chain.front(), ref_w, ref_h);
+        doc_ctx.font_cascade = &*cascade;
         doc_ctx.index_tree(chain.front());
     }
+    SvgStyle style = inherited ? *inherited : SvgStyle{};
+    if (inherited) style = resolve_element_style(root, style, ref_size, doc_ctx.font_cascade);
+    else for (const auto& ancestor : chain) {
+        style = resolve_element_style(ancestor, style, ref_size, doc_ctx.font_cascade);
+    }
 
+    // The same document context supplies `<textPath>` references and the
+    // cascade used by the painter, so a box and its ink cannot drift apart.
     TextCollector collector(doc_ctx, ref_w, ref_h);
     const TextLayoutData layout = collector.collect(root, style);
     CanvasRenderingContext2D sink(1, 1);
@@ -3607,9 +4023,12 @@ BBox svg_text_box(const std::shared_ptr<Element>& el, float ref_w, float ref_h) 
             const auto metrics = sink.measure_text(seg.text);
             const float ascent = std::round(metrics.font_bounding_box_ascent);
             const float descent = std::round(metrics.font_bounding_box_descent);
-            if (seg.rotated) {
+            if (seg.rotated && std::abs(seg.rotate) > 1e-5f) {
                 // A turned glyph can reach in any direction; its own advance
-                // and height are the reach, on both axes.
+                // and height are the reach, on both axes. A horizontal path
+                // also marks each glyph rotated, but at zero degrees it has
+                // exactly the ordinary glyph box; counting its spacing on both
+                // sides would widen it a second time.
                 const float reach = ascent + descent + seg.width;
                 box.include(seg.x - reach, seg.y - reach);
                 box.include(seg.x + reach, seg.y + reach);
@@ -3640,9 +4059,13 @@ BBox svg_text_box(const std::shared_ptr<Element>& el, float ref_w, float ref_h) 
 // `transform` applied and `el`'s own excluded.
 BBox svg_bbox_walk(const std::shared_ptr<Element>& el, float ref_w, float ref_h, int depth,
                    std::unordered_set<const Element*>& active, bool referenced_symbol = false,
-                   bool in_symbol_instance = false, bool in_svg_container = false) {
+                   bool in_symbol_instance = false, bool in_svg_container = false,
+                   const SvgStyle* inherited_style = nullptr) {
     if (!el || depth > 64) return BBox();
     const std::string tag = to_lower_ascii(el->tag_name());
+    std::optional<SvgStyle> scoped_style;
+    if (tag == "use" || (inherited_style && tag != "text" && tag != "tspan"))
+        scoped_style = svg_bbox_element_style(el, ref_w, ref_h, inherited_style);
     // `display: none` empties the element and everything below it, except
     // on a `<g>`, whose own display never counts in `getBBox()` (the rule
     // measured above applies to ancestors; this is the element itself and
@@ -3685,7 +4108,7 @@ BBox svg_bbox_walk(const std::shared_ptr<Element>& el, float ref_w, float ref_h,
     }
     BBox box;
     if (tag == "text" || tag == "tspan") {
-        box = svg_text_box(el, ref_w, ref_h);
+        box = svg_text_box(el, ref_w, ref_h, inherited_style);
     } else {
         box = svg_own_geometry(el, ref_w, ref_h);
     }
@@ -3720,7 +4143,8 @@ BBox svg_bbox_walk(const std::shared_ptr<Element>& el, float ref_w, float ref_h,
             if (get_attr_ci(target, "viewBox", value)) vb = parse_viewbox(value);
             const bool maps_viewbox = vb.valid && w > 0 && h > 0;
             if (vb.valid) { inner_w = vb.width; inner_h = vb.height; }
-            target_box = svg_bbox_walk(target, inner_w, inner_h, depth + 1, active, true, true);
+            target_box = svg_bbox_walk(target, inner_w, inner_h, depth + 1, active, true, true, false,
+                                       scoped_style ? &*scoped_style : nullptr);
             const bool zero_source = target_box.valid() && target_box.min_x == 0 && target_box.min_y == 0 &&
                                      target_box.max_x == 0 && target_box.max_y == 0;
             if (maps_viewbox) {
@@ -3740,7 +4164,8 @@ BBox svg_bbox_walk(const std::shared_ptr<Element>& el, float ref_w, float ref_h,
                 target_box.min_y += y; target_box.max_y += y;
             }
         } else {
-            target_box = svg_bbox_walk(target, ref_w, ref_h, depth + 1, active, false, in_symbol_instance);
+            target_box = svg_bbox_walk(target, ref_w, ref_h, depth + 1, active, false, in_symbol_instance, false,
+                                       scoped_style ? &*scoped_style : nullptr);
             if (get_attr_ci(target, "transform", value))
                 target_box = svg_map_bbox(target_box, parse_svg_transform(value));
         }
@@ -3763,7 +4188,8 @@ BBox svg_bbox_walk(const std::shared_ptr<Element>& el, float ref_w, float ref_h,
         auto child_el = std::dynamic_pointer_cast<Element>(child);
         if (!child_el) continue;
         BBox child_box = svg_bbox_walk(child_el, child_w, child_h, depth + 1, active, false,
-                                       in_symbol_instance, in_svg_container || tag == "svg");
+                                       in_symbol_instance, in_svg_container || tag == "svg",
+                                       scoped_style ? &*scoped_style : inherited_style);
         if (!child_box.valid()) continue;
         std::string transform_text;
         // Chromium ignores a nested SVG viewport's transform, while its

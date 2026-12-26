@@ -228,10 +228,11 @@ TEST(svg_font_size_follows_the_document_cascade) {
         assert(b_text->get_attribute("style").empty());
     }
 
-    // Only font-size is routed; the other SVG presentation properties remain
-    // on their existing path, and invalid/important presentation values do not
-    // replace a valid inherited size.
-    assert(same(render("<style>text{font-size:40px;letter-spacing:40px;fill:red}</style>", text), forty));
+    // Font size is routed alongside text spacing (Phase 1428); fill still
+    // stays on its SVG-only path, and invalid/important presentation values
+    // do not replace a valid inherited size.
+    assert(same(render("<style>text{font-size:40px;letter-spacing:40px;fill:red}</style>", text),
+                render("", "<text x=\"10\" y=\"80\" font-size=\"40\" style=\"letter-spacing:40px\">AB</text>")));
     assert(same(render("<style>text{font-size:bogus}</style>", hinted), size(12)));
     assert(same(render("<style>#t{font-size:28px}</style>",
                        "<text id=\"t\" x=\"10\" y=\"80\" font-size=\"12\" style=\"font-size:bogus;fill:black\">AB</text>"), size(28)));

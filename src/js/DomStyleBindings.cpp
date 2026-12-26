@@ -10800,6 +10800,17 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         css_layer_order.push_back(path);
         return static_cast<int>(css_layer_order.size()) - 1;
     };
+    const auto note_layer_path = [&](const std::string& path) {
+        std::vector<int> out;
+        for (std::size_t at = 0; at < path.size();) {
+            const std::size_t dot = path.find('.', at);
+            const std::size_t end = dot == std::string::npos ? path.size() : dot;
+            out.push_back(note_layer(path.substr(0, end)));
+            if (dot == std::string::npos) break;
+            at = dot + 1;
+        }
+        return out;
+    };
     std::function<void(const std::vector<SheetRulePtr>&, int, const std::vector<int>&)> walk =
         [&](const std::vector<SheetRulePtr>& rules, int layer, const std::vector<int>& css_layer) {
             for (const auto& rule : rules) {
@@ -10843,7 +10854,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                                                    : css_layer_order[static_cast<std::size_t>(css_layer.back())];
                     for (const auto& name : rule->layer_names) {
                         if (name.empty()) continue;
-                        note_layer(qualified_layer(parent, name));
+                        note_layer_path(qualified_layer(parent, name));
                     }
                     continue;
                 }
@@ -10857,8 +10868,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                     const std::string name = rule->layer_name.empty()
                                                  ? "\x01anon" + std::to_string(anonymous_layers++)
                                                  : rule->layer_name;
-                    std::vector<int> inside = css_layer;
-                    inside.push_back(note_layer(qualified_layer(parent, name)));
+                    const std::vector<int> inside = note_layer_path(qualified_layer(parent, name));
                     walk(rule->children, layer, inside);
                     continue;
                 }
@@ -10898,6 +10908,36 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
             table_hints.push_back({property, value, false});
         }
         for (const auto& hint : table_hints) matched.push_back({1, -1, &hint});
+    }
+
+    // SVG's text-spacing presentation attributes are a layer below author
+    // declarations, but a `revert-layer` can restore the element's own hint.
+    // Unitless nonzero numbers are SVG user units (pixels here); a bare
+    // number in a stylesheet is not a CSS length. Keep the hint raw for
+    // variables and CSS-wide keywords so the normal computed path answers it.
+    std::vector<RawDeclaration> svg_spacing_hints;
+    if (pseudo_element.empty() && element.element_namespace() == ElementNamespace::SVG) {
+        svg_spacing_hints.reserve(2);
+        for (const char* name : {"letter-spacing", "word-spacing"}) {
+            const std::string* attr = element.attribute(name);
+            if (!attr) continue;
+            const std::string raw = trim(*attr);
+            const std::string lower = ascii_lower(raw);
+            std::string value;
+            if (lower == "normal" || is_global_keyword(lower) || css_holds_var_function(raw)) {
+                value = raw;
+            } else {
+                std::size_t at = 0;
+                double number = 0;
+                if (parse_css_number(lower, at, number)) {
+                    if (!std::isfinite(number) || lower.substr(at) == "fr") continue;
+                    if (at == lower.size()) value = format_number(number) + "px";
+                    else if (!normalize_value(name, raw, value)) continue;
+                } else if (!normalize_value(name, raw, value)) continue;
+            }
+            if (!value.empty()) svg_spacing_hints.push_back({name, value, false});
+        }
+        for (const auto& hint : svg_spacing_hints) matched.push_back({-1, 0, &hint});
     }
 
     // The tree the element is in decides which style elements apply.
@@ -11148,9 +11188,21 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     // is in. An `!important` declaration rolls back among the important ones
     // only, so a normal value is not below it whatever its layer.
     const auto place_is_below = [&](const Placed& held, const Matched& entry) {
-        if (held.important != entry.declaration->important) return false;
+        const bool svg_spacing = element.element_namespace() == ElementNamespace::SVG &&
+                                 (held.name == "letter-spacing" || held.name == "word-spacing");
+        if (svg_spacing && held.origin < 0) return true; // the element's presentation hint
+        if (held.important != entry.declaration->important) {
+            if (!svg_spacing || held.important) return false;
+            // An important SVG spacing rollback can expose a normal value in
+            // another author layer (including inline vs sheet), not a normal
+            // declaration of the very same unlayered group.
+            const bool held_inline = held.origin == 2;
+            const bool entry_inline = entry.from_inline;
+            return held_inline != entry_inline || held.css_layer != entry.css_layer;
+        }
         if (held.origin < entry.layer) return true;   // a lower origin
         if (held.origin != entry.layer) return false; // the same origin's group, nothing lower
+        if (svg_spacing && held.important) return layer_below(entry.css_layer, held.css_layer);
         return layer_below(held.css_layer, entry.css_layer);
     };
     // A stored declaration put back the way the loop below applies one.
@@ -11310,7 +11362,14 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                                                }),
                                 block.entries.end());
             block.set("all", keyword, declaration.important);
-            placed.clear();
+            if (keyword == "revert-layer" && element.element_namespace() == ElementNamespace::SVG) {
+                rolls_back_to_a_layer_below("letter-spacing", keyword, entry);
+                rolls_back_to_a_layer_below("word-spacing", keyword, entry);
+                for (auto it = placed.begin(); it != placed.end();) {
+                    if (it->first != "letter-spacing" && it->first != "word-spacing") it = placed.erase(it);
+                    else ++it;
+                }
+            } else placed.clear();
             if (keyword == "revert-layer" && cell_padding_hint) {
                 for (const char* side : {"padding-top", "padding-right", "padding-bottom", "padding-left"}) {
                     block.set(side, inline_padding_value(side), declaration.important);
@@ -13142,6 +13201,58 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         return joined;
     }
     const std::string lower = ascii_lower(value);
+    if (subject.element_namespace() == ElementNamespace::SVG &&
+        (name == "letter-spacing" || name == "word-spacing")) {
+        const auto known_unit = [&](const std::string& unit, double& px) {
+            if (unit == "ex" || unit == "ch") {
+                px = font_size_px(realm, from, &block) / 2.0;
+                return true;
+            }
+            if (unit.empty() || unit.find('v') == std::string::npos) return false;
+            const auto doc = from.owner_document();
+            const double width = doc ? doc->viewport_width() : 1024.0;
+            const double height = doc ? doc->viewport_height() : 768.0;
+            if (unit == "vw" || unit == "svw" || unit == "lvw" || unit == "dvw") px = width / 100.0;
+            else if (unit == "vh" || unit == "svh" || unit == "lvh" || unit == "dvh") px = height / 100.0;
+            else if (unit == "vmin" || unit == "svmin" || unit == "lvmin" || unit == "dvmin")
+                px = std::min(width, height) / 100.0;
+            else if (unit == "vmax" || unit == "svmax" || unit == "lvmax" || unit == "dvmax")
+                px = std::max(width, height) / 100.0;
+            else return false;
+            return true;
+        };
+        std::size_t at = 0;
+        double number = 0, factor = 0;
+        if (parse_css_number(lower, at, number) && known_unit(lower.substr(at), factor))
+            return px_text(number * factor);
+        if (!litebird::grid_calc_family(lower).empty()) {
+            litebird::CalcNode root;
+            if (litebird::calc_parse(lower, root)) {
+                const auto replace = [&](auto& self, litebird::CalcNode& node) -> bool {
+                    bool changed = false;
+                    if (node.kind == litebird::CalcNode::Dimension && known_unit(node.unit, factor)) {
+                        node.number *= factor;
+                        node.unit = "px";
+                        changed = true;
+                    }
+                    for (auto& child : node.children) if (self(self, child)) changed = true;
+                    return changed;
+                };
+                if (replace(replace, root)) {
+                    litebird::CalcTriple result;
+                    if (litebird::calc_eval(root, ensure_calc_ctx(), result) && result.dimension) {
+                        if (result.percent != 0) {
+                            const std::string percent = format_number(result.percent) + "%";
+                            if (result.px == 0) return percent;
+                            return "calc(" + percent + (result.px < 0 ? " - " : " + ") +
+                                   px_text(std::fabs(result.px)) + ")";
+                        }
+                        if (lower.find('%') == std::string::npos) return px_text(result.px);
+                    }
+                }
+            }
+        }
+    }
     if (name == "mask-image") {
         // A layer of the shorthand that names no image is a hole in the image
         // list; it computes `none`, the property's initial value (`mask:
@@ -14366,6 +14477,12 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
     const std::string* hint = from_block == &block ? images_hint : nullptr;
     std::string computed = subject_color ? resolved(realm, element, element, block, name, value, depth, hint)
                                          : resolved(realm, element, *from, *from_block, name, value, depth, hint);
+    if (element.element_namespace() == ElementNamespace::SVG) {
+        // Chromium serialises SVG's zero letter gap as `normal`, and the
+        // `normal` word gap as `0px`; percentages, even zero, stay percentages.
+        if (name == "letter-spacing" && computed == "0px") computed = "normal";
+        if (name == "word-spacing" && ascii_lower(computed) == "normal") computed = "0px";
+    }
     if (length_refuses_negative(name)) computed = length_clamped_to_zero(computed);
     if (takes_url_value(name)) computed = absolute_url_tokens(realm, element, computed);
     if (name == "float") {

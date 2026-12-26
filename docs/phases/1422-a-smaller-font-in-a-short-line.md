@@ -87,7 +87,9 @@ the unfixed binary reports:
     short: 12 lines; differ from the browser: main 7, with it 0; mended 7, LOST 0
     siblings: 3 lines; differ from the browser: main 3, with it 0; mended 3, LOST 0
 
-`python3 tools/ci/check_suites.py` and `git diff --check` pass.
+`python3 tools/ci/check_suites.py` and `git diff --check` pass. The focused
+ASan build was attempted, but `cc1plus` was killed for memory exhaustion before
+the test ran; no sanitizer pass is claimed.
 
 ## What is still open
 

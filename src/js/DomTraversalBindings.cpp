@@ -10,6 +10,7 @@
 #include "litebird/css/CssParser.hpp"
 #include "litebird/css/DocumentStyles.hpp"
 #include "litebird/render/FontRenderer.hpp"
+#include "litebird/render/GraphemeBounds.hpp"
 #include "litebird/render/TerminalGraphemeTables.hpp"
 #include "litebird/js/StringUnicodeTables.hpp"
 #include "litebird/js/RegExpUnicodeTables.hpp"
@@ -1071,84 +1072,6 @@ inline bool collapsible_space(char16_t c) {
     return c == u' ' || c == u'\t' || c == u'\n' || c == u'\r' || c == u'\f';
 }
 
-// UAX #29 grapheme cluster boundaries over one text node's UTF-16 units,
-// on the terminal renderer's tables (they were generated against ICU via
-// Intl.Segmenter, so they carry Extend, emoji modifiers, ZWJ sequences and
-// regional-indicator pairing).
-inline void grapheme_bounds(const std::u16string& s, std::vector<std::size_t>& out) {
-    out.clear();
-    out.push_back(0);
-    if (s.empty()) return;
-    auto cp_at = [&](std::size_t i) -> uint32_t {
-        const char16_t c = s[i];
-        if (c >= 0xD800 && c <= 0xDBFF && i + 1 < s.size() && s[i + 1] >= 0xDC00 && s[i + 1] <= 0xDFFF) {
-            return 0x10000u + (static_cast<uint32_t>(c - 0xD800) << 10) + (s[i + 1] - 0xDC00);
-        }
-        return c;
-    };
-    std::size_t i = 0;
-    while (i < s.size()) {
-        uint32_t cp = cp_at(i);
-        std::size_t j = i + (cp > 0xFFFF ? 2 : 1);
-        // State the extension rules need for the cluster being built.
-        bool cluster_pict_zwj = false;   // cluster ends ...ExtPict Extend* ZWJ
-        bool cluster_single_ri = false;  // cluster is exactly one regional indicator
-        bool cluster_has_pict = false;   // cluster contains an Extended_Pictographic
-        bool cluster_only_extends_since_pict = true;
-        if (terminal_zwj_follows(cp)) {
-            cluster_has_pict = true;
-            cluster_single_ri = false;
-        } else if (terminal_is_regional_indicator(cp)) {
-            cluster_single_ri = true;
-        }
-        for (;;) {
-            if (j >= s.size()) break;
-            const uint32_t next = cp_at(j);
-            const std::size_t m = next > 0xFFFF ? 2 : 1;
-            bool brk = true;
-            const bool cp_ctrl = terminal_gcb_control(cp) || cp == 0x000D || cp == 0x000A;
-            const bool next_ctrl = terminal_gcb_control(next) || next == 0x000D || next == 0x000A;
-            if (cp == 0x000D && next == 0x000A) {
-                brk = false;                                     // GB3
-            } else if (cp_ctrl || next_ctrl) {
-                brk = true;                                      // GB4/GB5
-            } else if (terminal_gcb_extend(next)) {
-                brk = false;                                     // GB9 (ZWJ included)
-            } else if (terminal_gcb_prepend(cp)) {
-                brk = false;                                     // GB9b
-            } else {
-                const int c1 = terminal_hangul_class(cp);
-                const int c2 = terminal_hangul_class(next);
-                if (c1 == 1 && (c2 == 1 || c2 == 2 || c2 == 3)) brk = false;            // GB6
-                else if ((c1 == 2 || c1 == 3) && (c2 == 2 || c2 == 3)) brk = false;     // GB7
-                else if (c1 == 3 && c2 == 3) brk = false;                               // GB7 (T × T)
-                else if (cluster_pict_zwj && terminal_zwj_follows(next)) brk = false;   // GB11
-                else if (cluster_single_ri && terminal_is_regional_indicator(next)) brk = false; // GB12/GB13
-                else brk = true;                                                        // GB999
-            }
-            if (brk) break;
-            if (terminal_zwj_follows(next)) {
-                cluster_has_pict = true;
-                cluster_only_extends_since_pict = true;
-                cluster_single_ri = false;
-            } else if (terminal_gcb_extend(next)) {
-                cluster_single_ri = false;
-                // Extend keeps the pict-zwj window open.
-            } else {
-                cluster_single_ri = terminal_is_regional_indicator(next) && !cluster_single_ri;
-                cluster_has_pict = false;
-                cluster_only_extends_since_pict = false;
-            }
-            cluster_pict_zwj = cluster_has_pict && cluster_only_extends_since_pict && (next == 0x200D || cp == 0x200D);
-            if (next == 0x200D && cluster_has_pict) cluster_pict_zwj = true;
-            cp = next;
-            j += m;
-        }
-        if (j == i) j = i + (cp > 0xFFFF ? 2 : 1); // never stall
-        out.push_back(j);
-        i = j;
-    }
-}
 
 // Walk `cursor` through the node's units so that `frag` matches at it,
 // skipping collapsible whitespace layout dropped (a trimmed line-edge

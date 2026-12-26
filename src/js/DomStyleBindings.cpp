@@ -11013,15 +11013,16 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                     found->second.applied = sheet_is_applied(realm, *part.style_elements[i]);
                     found->second.version = Node::tree_version();
                 }
-                // The element's own `disabled` takes the sheet out of the
-                // cascade, as it does in the browser; the setter's word for the
-                // sheet (`part.is_disabled`) is the other way to switch it off.
                 // A `type` that is not CSS makes the sheet cease to be, and the
                 // cascade skips it entirely (the layout's walk does the same,
                 // `DocumentStyles.cpp`): the browser answers `auto` for a probe
                 // whose only rule came from such a sheet (suite 1107, Virel's
-                // Chromium 158 trial of 22 December).
-                if (owner->has_attribute("disabled")) continue;
+                // Chromium 158 trial of 22 December). The sheet's own disabled
+                // flag -- the one `sheet.disabled` and `styleEl.disabled`
+                // write, HTML §4.2.6 -- is the only switch that takes it out of
+                // the cascade (`part.is_disabled`, below): a `<style>` element
+                // has no `disabled` content attribute, and `<style disabled>`
+                // or `setAttribute("disabled", "")` leaves the sheet applied.
                 // The `type` attribute is read through the pointer, not
                 // `get_attribute`: a sheet of the common kind has no `type`
                 // at all, and the check is one map lookup then, not a string
@@ -11165,13 +11166,10 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                 if (!owner) return true;
                 std::shared_ptr<ParsedSheet> sheet = sheet_of(realm, *owner);
                 if (!sheet) return true;
-                // The element's own `disabled` takes the sheet out of the
-                // cascade, as it does in the browser; the setter's word for the
-                // sheet (`part.is_disabled`) is the other way to switch it off.
                 // A `type` that is not CSS makes the sheet cease to be, and the
                 // cascade skips it entirely, as it does for the document's
-                // sheets above.
-                if (owner->has_attribute("disabled")) return true;
+                // sheets above. The sheet's own disabled flag is the only
+                // switch that takes it out of the cascade here too.
                 // The `type` attribute is read through the pointer, as the
                 // document's sheets above.
                 if (const std::string* type = owner->attribute("type")) {
@@ -18492,16 +18490,28 @@ void note_style_media_attribute_changed(Realm& realm, Element& element) {
     ++s_style_generation;
 }
 
-void note_style_disabled_attribute_changed(Realm& realm, Element& element) {
-    if (!element.is_connected()) return;
-    StylePart* part = realm.find_part<StylePart>();
-    if (!part) return;
-    auto found = part->sheet_objects.find(&element);
-    if (found == part->sheet_objects.end() || !found->second.sheet) return;
-    bool disabled = element.has_attribute("disabled");
-    if (found->second.sheet->disabled == disabled) return;
-    found->second.sheet->disabled = disabled;
-    touch_sheet(found->second.sheet);
+/// `HTMLStyleElement.prototype.disabled` (HTML §4.2.6): a `<style>` element
+/// has no `disabled` content attribute, and the IDL property delegates to the
+/// associated sheet's disabled flag -- `styleEl.disabled = true` switches the
+/// sheet off without leaving an attribute behind, while `<style disabled>` and
+/// `setAttribute("disabled", "")` leave the sheet on (Chromium 158 applies
+/// both). The read is the value the sheet's own `disabled` accessor was given;
+/// with no sheet there is nothing to delegate to and the answer is false.
+bool style_element_disabled_get(Realm& realm, Element& element) {
+    JsValue object = style_sheet(realm, element);
+    if (!object.is_object()) return false;
+    if (SheetState* state = state_of<SheetState>(object)) return state->disabled;
+    return false;
+}
+
+void style_element_disabled_set(Realm& realm, Element& element, bool value) {
+    JsValue object = style_sheet(realm, element);
+    if (!object.is_object()) return;
+    if (SheetState* state = state_of<SheetState>(object)) {
+        state->disabled = value;
+        state->set_applied(!state->disabled);
+        touch_sheet(state->sheet);
+    }
 }
 
 JsValue style_sheet(Realm& realm, Element& element) {

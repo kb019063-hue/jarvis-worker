@@ -38,6 +38,20 @@ whose `href` can change without either, so it is still read on every call.
 The branches fire on the same conditions as before; the lifetime behaviour
 this task holds is unchanged.
 
+Virel's Chromium 158 trial of 22 December (35 cases, 3 LOST) found the
+`disabled` handling wrong: a `<style>` element has no `disabled` content
+attribute (HTML §4.2.6). `styleEl.disabled` is a pure IDL getter/setter
+delegating to the associated sheet's disabled flag -- `styleEl.disabled =
+true` switches the sheet off without leaving an attribute behind, and
+`<style disabled>` and `setAttribute("disabled", "")` leave the sheet
+applied. A check of `owner->has_attribute("disabled")` in the two cascades
+and an attribute-change hook disabled the sheet for the last two, in the
+document and in a ShadowRoot alike. The mend: `HTMLStyleElement`'s `disabled`
+is no longer a reflected content attribute; it delegates to the sheet's
+flag, and the sheet's own disabled flag is the only switch that takes a
+sheet out of either cascade. `<link>` keeps its attribute -- a link does
+have one.
+
 ## Files
 
 `src/js/DomStyleBindings.cpp` (`sheet_of`, the gCS collect loops),

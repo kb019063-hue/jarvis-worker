@@ -181,8 +181,10 @@ TEST(a_page_reads_every_stylesheet_it_has) {
     // object a script holds keeps the rules written to it -- `cssRules` reads
     // them -- but the cascades read the element's text. The one write the
     // browser does *not* end the record on is held here as well: the element's
-    // own `disabled` (it reflects into the sheet's `disabled`, switching the
-    // sheet off and on while the record and its rules stay).
+    // own `disabled`, which delegates to the sheet's `disabled` flag (HTML
+    // §4.2.6) and switches the sheet off and on while the record and its rules
+    // stay -- and is not a content attribute at all, which the cases below the
+    // lifetimes hold.
     struct LifetimeCase {
         const char* what;
         const char* write;   // JS run after the probe and its sheet exist
@@ -250,4 +252,37 @@ TEST(a_page_reads_every_stylesheet_it_has) {
           assert(w == c.width);
           assert(b == c.box_width); }
     }
+
+    // `disabled` is not a content attribute of `<style>` (HTML §4.2.6): the
+    // IDL property delegates to the associated sheet's disabled flag, so
+    // `styleEl.disabled = true` switches the sheet off without leaving an
+    // attribute behind, while `<style disabled>` and `setAttribute("disabled",
+    // "")` leave the sheet applied -- in the document and in a ShadowRoot
+    // alike. Virel's Chromium 158 trial of 22 December lost all three of these
+    // to a content-attribute check in both cascades; this holds the mend.
+    JsInterpreter& js6 = *shell.js_engine();
+    assert(js6.eval(R"JS(
+        var d = document.createElement('div'); document.body.appendChild(d);
+        var s = document.createElement('style');
+        s.textContent = '#d { color: rgb(10, 20, 30) }';
+        document.head.appendChild(s);
+        var applied = getComputedStyle(d).color;
+        s.setAttribute('disabled', '');
+        var after_attr = getComputedStyle(d).color;
+        s.disabled = true;
+        var after_idl = getComputedStyle(d).color;
+        var has_attr = s.hasAttribute('disabled');
+        s.disabled = false;
+        var after_idl_false = getComputedStyle(d).color;
+        var host = document.createElement('div'); document.body.appendChild(host);
+        var root = host.attachShadow({mode: 'open'});
+        var sp = document.createElement('sp'); root.appendChild(sp);
+        var s2 = document.createElement('style');
+        s2.setAttribute('disabled', '');
+        s2.textContent = '#sp { color: rgb(9, 8, 7) }';
+        root.appendChild(s2);
+        var shadow = getComputedStyle(sp).color;
+        [applied, after_attr, after_idl, has_attr, after_idl_false, shadow].join('|')
+    )JS").to_string() ==
+        "rgb(10, 20, 30)|rgb(10, 20, 30)|rgb(0, 0, 0)|false|rgb(10, 20, 30)|rgb(9, 8, 7)");
 }

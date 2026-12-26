@@ -829,7 +829,11 @@ StyleResolver DocumentStyles::build_resolver(
         const std::string& tag = el.tag_name();
 
         if (tag == "style") {
-            if (el.has_attribute("disabled")) return true;
+            // A `<style>` element has no `disabled` content attribute (HTML
+            // §4.2.6): the sheet's own disabled flag -- the one `sheet.disabled`
+            // and `styleEl.disabled` write -- is what takes it out of the
+            // cascade, and `<style disabled>` / `setAttribute("disabled", "")`
+            // leave the sheet applied (Chromium 158).
             if (!is_css_type_attr(el.get_attribute("type"))) return true;
             std::string css_text = el.text_content();
             const auto* cssom = doc.cssom_sheet(el, css_text);

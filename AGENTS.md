@@ -654,9 +654,11 @@ was when the last watch ended.
 
 | Task | Files | Described in | Note |
 | :--- | :--- | :--- | :--- |
+| **Relative links in docs/ are written from the repo root and break on GitHub** ([task](docs/tasks/1404-relative-links-in-docs-are-written-from-the-root.md)) | | | |
+| | | | |
 | **Pixels are measured since Phase 120** ([task](docs/tasks/pixels-are-measured-since-phase-120.md)) | | | |
 | | | | |
-| **An invalid token in a box shorthand leaves the others applied** ([task](docs/tasks/1344-an-invalid-token-in-a-box-shorthand-leaves-the-others-applied.md)) | | | |
+| ~~**An invalid token in a box shorthand leaves the others applied**~~ **Done in Phase 1382** ([phase](docs/phases/1382-an-invalid-token-in-a-box-shorthand-leaves-the-others-applied.md), [finding](docs/findings/1382-the-split-keeps-the-parts-that-parse.md)) ([task](docs/tasks/1344-an-invalid-token-in-a-box-shorthand-leaves-the-others-applied.md)) | | | |
 | | | | |
 | **A lone `inherit` answers getComputedStyle, not the used style** ([task](docs/tasks/1344-a-lone-inherit-answers-getcomputedstyle-not-the-used-style.md)) | | | |
 | | | | |
@@ -664,7 +666,7 @@ was when the last watch ended.
 | | | | |
 | **An absolutely positioned box among text: an inline one is never painted, a block one breaks its line** ([task](docs/tasks/873-an-absolutely-positioned-box-among-text.md)) | | | |
 | | | | |
-| ~~**An open `dialog` is one pixel taller than the browser**~~ **Done in Phase 1198** ([phase](docs/phases/1198-line-box-normal-is-the-faces-own-metrics.md), [finding](docs/findings/1198-each-part-of-the-metrics-is-rounded-before-they-are-added.md)) ([task](docs/tasks/1070-an-open-dialog-is-one-pixel-taller-than-the-browser.md)) | | | |
+| ~~**A sticky box sticks to its scrollport**~~ **Done in Phase 1367** — `position: sticky` is a `Position`, in flow and a layer, shifted into its scrollport's view rectangle and clamped to its containing block ([phase](docs/phases/1367-a-sticky-box-sticks-to-its-scrollport.md), [finding](docs/findings/1367-sticky-was-a-word-the-cascade-dropped.md)) ([task](docs/tasks/1367-a-sticky-box-sticks-to-its-scrollport.md)) | | | |
 | | | | |
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
 | | | | |
@@ -684,7 +686,7 @@ was when the last watch ended.
 | | | | |
 | ~~**`Selection.modify` measures line-movement caret columns at normal width**~~ **Done in Phase 1346** ([phase](docs/phases/1346-selection-modify-uses-fragment-font-width.md), [finding](docs/findings/1346-selection-modify-used-normal-width-for-caret-columns.md)) ([task](docs/tasks/1325-a-range-rect-is-measured-at-the-normal-width.md)) | | | |
 | | | | |
-| **A non-empty `Range` has no client rectangles or bounding box** ([task](docs/tasks/1346-range-rectangles-return-empty-geometry.md)) | | | |
+| ~~**A non-empty `Range` has no client rectangles or bounding box**~~ **Done in Phase 1372** ([phase](docs/phases/1372-a-range-rect-is-measured-in-the-face-the-page-asked-for.md), [finding](docs/findings/1372-the-range-asked-for-the-normal-face.md)) ([task](docs/tasks/1346-range-rectangles-return-empty-geometry.md)) | | | |
 | | | | |
 | **`ctx.fontVariantCaps` and `font-feature-settings: "smcp" 1` select no face, and `font-variant`'s other components are dropped** ([task](docs/tasks/1349-small-caps-a-font-does-not-have.md)) | | [phase 1349](docs/phases/1349-font-variant-caps-asks-the-font-for-its-caps.md), [phase 1395](docs/phases/1395-small-caps-a-font-does-not-have-are-synthesized.md) (the synthesis half) | found by 1349 |
 | | | | |
@@ -696,7 +698,7 @@ was when the last watch ended.
 | | | | |
 | **A form's state, its validity and its data, by three implementations** ([task](docs/tasks/945-a-forms-state-its-validity-and-its-data.md)) | | | |
 | | | | |
-| **TodoMVC's completion checkbox center hits its sibling label** ([task](docs/tasks/1365-todomvc-checkbox-hit-target.md)) | | | |
+| ~~**TodoMVC's completion checkbox center hits its sibling label**~~ **Done in Phase 1394** ([phase](docs/phases/1394-november-holdout-interactions.md), [finding](docs/findings/1394-holdout-interaction-state-and-targets.md)) ([task](docs/tasks/1365-todomvc-checkbox-hit-target.md)) | | | |
 | | | | |
 | **When a DOM call throws, and with what, by three implementations** ([task](docs/tasks/969-when-a-dom-call-throws.md)) | | | |
 | | | | |
@@ -731,13 +733,13 @@ was when the last watch ended.
 | | | | |
 | **General ES-module semantics and transferable messaging remain open; a transferred `MessagePort` crosses agents and a failed read is `messageerror` since Phase 824** ([task](docs/tasks/general-es-module-semantics-and-transferable-messaging.md)) ([phase](docs/phases/824-transferred-messageports-cross-agents.md), [finding](docs/findings/824-a-port-rides-the-packet.md)) | | | |
 | | | | |
-| **The worker multiply result stays at zero after input changes** ([task](docs/tasks/1365-worker-multiply-result-after-input-change.md)) | | | |
+| ~~**The worker multiply result stays at zero after input changes**~~ **Done in Phase 1394** ([phase](docs/phases/1394-november-holdout-interactions.md), [finding](docs/findings/1394-holdout-interaction-state-and-targets.md)) ([task](docs/tasks/1365-worker-multiply-result-after-input-change.md)) | | | |
 | | | | |
 | **The exception a `DOMException` is made in is the receiver's realm** ([task](docs/tasks/the-exception-a-domexception-is-made-in-is-the-receivers.md)) | | | |
 | | | | |
 | **`TextDecoder` and `TextEncoder` reach script, and the decoder reads in pieces since Phase 163.** ([task](docs/tasks/textdecoder-and-textencoder-reach-script-and-the-decoder.md)) | | | |
 | | | | |
-| **A vendored copy of the tests can be older than the standard without saying so** ([task](docs/tasks/1357-a-vendored-copy-of-the-tests-can-be-older-than-the-standard.md)) | | | |
+| ~~**A vendored copy of the tests can be older than the standard without saying so**~~ **Done in #1390** ([pull request](https://github.com/kb019063-hue/jarvis-worker/pull/1390), no phase: a check in the runner and a document) ([task](docs/tasks/1357-a-vendored-copy-of-the-tests-can-be-older-than-the-standard.md)) | | | |
 | | | | |
 | **A global declaration is a property of the global object, and now has a descriptor, since Phase 199** ([task](docs/tasks/a-global-declaration-is-a-property-of-the-global-object-and.md)) | | | |
 | | | | |
@@ -748,8 +750,6 @@ was when the last watch ended.
 | **An array's places are not counted by the collector's threshold** ([task](docs/tasks/1051-an-array-s-places-are-not-counted-by-the-collector.md)) | | | |
 | | | | |
 | **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
-| | | | |
-| ~~**`$262.detachArrayBuffer` throws on a buffer the test already detached**~~ **Done in PR #1353 (no phase, no finding)** ([task](docs/tasks/1317-a-detach-already-done-throws.md)) | | | |
 | | | | |
 | **A definition names the function it makes, and a spread of a method definition's `name` was `[object Object]`.** ([task](docs/tasks/a-definition-names-the-function-it-makes-and-a-spread-of-a.md)) | | | |
 | | | | |
@@ -814,13 +814,11 @@ was when the last watch ended.
 | | | | |
 | **HTML canvas restore rewrites translucent colours and author-defined shadows** ([task](docs/tasks/1043-html-restore-rewrites-colours-and-own-shadows.md)) | | | |
 | | | | |
-| **A canvas operation that reads the destination stops at the shape: `copy` leaves what the shape misses, and `source-in`, `source-out`, `destination-in`, `destination-atop` do the same** — since Phase 1380 the five are applied over the whole clip region of a draw, with the empty-source result where the shape has no coverage, and the shape's own pixels compose against the pre-draw bitmap; the antialiased edge the old row had wondered about agrees with Chromium 158 already. A draw with a visible shadow keeps the covered-pixels-only behaviour, and a full-bitmap snapshot per draw on a large canvas is not measured ([task](docs/tasks/1380-a-destination-reading-operation-stops-at-its-shape.md), [phase](docs/phases/1380-a-destination-reading-operation-covers-the-clip.md), [finding](docs/findings/1380-the-empty-source-stopped-at-the-shape.md)) | | | |
+| **A canvas operation that reads the destination stops at the shape: `copy` leaves what the shape misses, and `source-in`, `source-out`, `destination-in`, `destination-atop` do the same** ([task](docs/tasks/a-canvas-operation-that-reads-the-destination-stops-at-the.md)) | | | |
 | | | | |
 | **Offscreen restore leaves stale colour, width and composite mirrors** — an invalid drawing-state assignment is ignored since Phase 1246 ([phase](docs/phases/1246-an-invalid-canvas-assignment-is-ignored.md), [finding](docs/findings/1246-an-invalid-assignment-corrupted-the-drawing-state.md)), so the state a `save()` copies is one the browser could have had; the width-conversion, `currentColor` and prototype pieces stay open ([task](docs/tasks/1043-offscreen-colour-mirrors-remain-stale.md)) | | | |
 | | | | |
 | **A float that comes after text on its line stands a line down and the text after it wraps, and since Phase 940 that reaches a floated `span`, link or inline-block too; an absolutely positioned element with no offsets stands at the start of its line** ([task](docs/tasks/957-a-float-after-text-on-its-line-stands-a-line-down.md)) | | | |
-| | | | |
-| ~~**In an `rtl` container a table, a flex container and an absolutely positioned box with no inset stand at the left, and a block with `margin-inline-start` stands where one with `margin-left` does**~~ **Done in Phase 1304** ([phase](docs/phases/1304-rtl-tables-flex-grid-abspos-and-logical-margins.md), [finding](docs/findings/1304-rtl-tables-flex-grid-abspos-and-logical-margins.md)) ([task](docs/tasks/947-in-an-rtl-container-a-table-a-flex-container-and-a-box-with-no-inset-stand-at-the-left.md)) | | | |
 | | | | |
 | **A multi-layer `background` keeps its relative urls, and a `border-image` shorthand is not read back in full** ([task](docs/tasks/963-a-layered-background-and-a-border-image-keep-their-text.md)) | | | |
 | | | | |
@@ -846,13 +844,13 @@ was when the last watch ended.
 | | | | |
 | **The bytecode VM has a differential oracle since Phase 259** ([task](docs/tasks/the-bytecode-vm-has-a-differential-oracle-since-phase-259.md)) | | | |
 | | | | |
+| **A `switch` `break` through a nested `try`/`finally` loses its completion in the tree-walker** ([task](docs/tasks/1369-switch-break-through-finally-loses-completion.md)) | | | |
+| | | | |
 | **`::before` and `::after` generate since Phase 215** ([task](docs/tasks/before-and-after-generate-since-phase-215.md)) | | | |
 | | | | |
 | **The geometry a script reads disagrees with the painted layout.** ([task](docs/tasks/the-geometry-a-script-reads-disagrees-with-the-painted.md)) | | | |
 | | | | |
 | **`<dialog>` gets its UA box and centring since Phase 223** ([task](docs/tasks/dialog-gets-its-ua-box-and-centring-since-phase-223.md)) | | | |
-| | | | |
-| **A declarative popover is visible before Show and after Hide** ([task](docs/tasks/1365-declarative-popover-visibility.md)) | | | |
 | | | | |
 | **A shadow tree's `:host` rules do not reach the host element's own style** ([task](docs/tasks/799-a-shadow-trees-host-rules-do-not-reach-the-host-elements-own-style.md)) | | | |
 | | | | |
@@ -882,6 +880,8 @@ was when the last watch ended.
 | | | | |
 | **An inline box's rectangle is as tall as its line-height, where Chromium 158 gives the font's own height** ([task](docs/tasks/990-an-inline-boxs-rectangle-is-a-line-height-tall.md)) | | | |
 | | | | |
+| **A line box is as tall as its strut's line-height, not as the face's ink that spills out of it** — since Phase 1402 a `line-height` smaller than the face's content area (negative half-leading) no longer grows the line to the baseline inside it, so `font: 16px/8px` is an 8px line where it was 9 and every box after it stands where Chromium puts it; the line's reported baseline keeps the true value. A smaller *font* inside a short line is 9px here against Chromium's 10 and stays open ([task](docs/tasks/1402-a-line-box-is-as-tall-as-its-struts-line-height.md), [phase](docs/phases/1402-a-line-box-is-as-tall-as-its-struts-line-height.md), [finding](docs/findings/1402-the-line-took-its-height-from-the-baseline.md)) | | | |
+| | | | |
 | **An inline box's background colour is painted over its line box, and a gradient on it is not painted** ([task](docs/tasks/1106-an-inline-boxs-background-colour-is-painted-over-its-line-box.md)) | | | |
 | | | | |
 | ~~**A table cell's 1px padding is answered by `getComputedStyle` and not laid out**~~ **Done in Phase 1112** ([phase](docs/phases/1112-table-cell-padding.md), [finding](docs/findings/1112-table-cell-padding.md)) ([task](docs/tasks/990-a-table-cells-1px-padding-is-answered-and-not-laid-out.md)) | | | |
@@ -891,6 +891,8 @@ was when the last watch ended.
 | ~~**Layout and paint find a query container by its id or its `style` attribute only, and `getComputedStyle` reads a container query another way**~~ **Done in Phase 1275** ([phase](docs/phases/1275-a-query-container-is-found-however-its-rule-names-it.md), [finding](docs/findings/1275-a-query-container-is-found-by-its-id-only.md)) ([task](docs/tasks/861-a-query-container-is-found-by-its-id-only.md)) | | | |
 | | | | |
 | **An image takes no margin, and a percentage in its width is dropped** — a percentage height on an inline-level box is the containing block's share even where a block sibling split the line since Phase 1375 ([phase](docs/phases/1375-a-percentage-height-survives-the-block-in-inline-split.md), [finding](docs/findings/1375-the-split-box-swallowed-the-share.md)); `object-fit` and `object-position` paint nothing differently yet ([task](docs/tasks/898-an-image-takes-no-margin-and-no-percentage-width.md)) | | | |
+| | | | |
+| **A picture on `middle` or `text-bottom`, and a text baseline in a 20px/24px line, differ from Chromium** ([task](docs/tasks/1386-an-image-on-its-baseline-takes-no-strut-descent.md)) | | | |
 | | | | |
 | **`matchMedia` and a sheet's `media` attribute honour `not` and `only` since Phase 949, an unknown media type matches nothing (`not bogus` matches) and an unknown or malformed feature cannot match — the landing session's keep-true tables kept, a query that ends inside a parenthesis closed where the text ends, and the window the evaluator asks is the page's own viewport.** ([task](docs/tasks/868-matchmedia-and-a-sheets-media-drop-not.md)) | | | |
 | | | | |
@@ -912,8 +914,6 @@ was when the last watch ended.
 | | | | |
 | **A float, a box with `overflow` other than `visible` and an inline-block grow to their lowest float although they have a height of their own** ([task](docs/tasks/1156-a-box-with-a-height-of-its-own-grows-to-its-lowest-float.md)) | | | |
 | | | | |
-| **A `flow-root` box's auto height does not grow to its floats, where the browser contains them in it** ([task](docs/tasks/1335-a-flow-root-box-does-not-contain-its-floats.md)) | | | |
-| | | | |
 | **A line is only as high as the inline-flex or inline-grid on it** ([task](docs/tasks/1151-a-line-is-only-as-high-as-the-inline-flex-or-grid-on-it.md)) | | | |
 | | | | |
 | **A layered `background`'s computed position is out of order, and a one-layer `background` drops a later longhand's list** ([task](docs/tasks/1155-a-layered-backgrounds-computed-position-is-out-of-order.md)) | | | |
@@ -934,3 +934,7 @@ was when the last watch ended.
 | | | | |
 | | | | |
 | ~~**A box answers the area it would scroll**~~ ([task](docs/tasks/a-box-answers-the-area-it-would-scroll.md)) | | [phase 1355](docs/phases/1355-a-scroll-offset-moves-what-the-box-holds.md) | the offsets move it |
+| | | | |
+| **scrollIntoView: transformed geometry and asynchronous boundaries** ([task](docs/tasks/1373-scroll-into-view-boundaries.md)) | | | |
+| | | | |
+| **A `new RegExp` of the same source compiles again** ([task](docs/tasks/1434-a-new-regexp-of-the-same-source-compiles-again.md)) | | [phase 1434](docs/phases/1434-the-assertion-log-nobody-reads.md) | 5.8 µs for a 24-character pattern, per construction, and no cache by source and flags |

@@ -1306,7 +1306,8 @@ bool quirks_chain_to_body_is_open(const LayoutBox* child) {
         if (ps.column_count >= 1 || ps.column_width > 0.0f) return false;
         if (ps.overflow != Overflow::Visible || ps.is_inline_block() || ps.is_flex() ||
             ps.is_grid() || ps.is_table() || ps.is_table_cell() || ps.is_out_of_flow() ||
-            ps.is_floated() || ps.contains_layout() || ps.contains_paint())
+            ps.is_floated() || ps.display == Display::FlowRoot ||
+            ps.contains_layout() || ps.contains_paint())
             return false;
         box = box->parent.lock();
     }
@@ -1437,8 +1438,8 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
         item_lays_out_at_its_area(*this);
     // A box blocks margin collapse across its own boundary when it establishes
     // an independent formatting context (float, out-of-flow, inline-block,
-    // non-visible overflow, layout/paint containment, flex/grid/table, or
-    // flex/grid item). Note that `<body>` is Litebird's layout root (`!parent`)
+    // flow-root, non-visible overflow, layout/paint containment, flex/grid/table,
+    // or flex/grid item). Note that `<body>` is Litebird's layout root (`!parent`)
     // rather than `<html>`, so `!parent` alone must NOT block body/first-child
     // margin collapse.
     const bool is_html_root = node && node->is_element() && node->as_element()->tag_name() == "html";
@@ -1475,7 +1476,8 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
         (box_type != BoxType::BlockNode && box_type != BoxType::AnonymousBlock) ||
         parent_is_flex_or_grid ||
         s.is_out_of_flow() || s.is_floated() || s.is_inline_block() ||
-        s.overflow != Overflow::Visible || s.contains_layout() || s.contains_paint() ||
+        s.display == Display::FlowRoot || s.overflow != Overflow::Visible ||
+        s.contains_layout() || s.contains_paint() ||
         s.is_flex() || s.is_grid() || s.is_table() || s.is_table_cell();
 
     // CSS Writing Modes 3 §7.1: in a vertical writing mode `margin-top` and
@@ -5031,6 +5033,14 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
         if (fragment.box && replaced_inline_needs_baseline(*fragment.box)) {
             return fragment.rect.height;
         }
+        // Task 1386: a plain inline picture on the baseline is a line's box
+        // too. Its bottom margin edge is on the baseline, so the line reaches
+        // up by its height and the strut keeps its descent under it (a 20px
+        // picture in a 16px/20px line is 25px high in Chromium 158, not 20).
+        if (fragment.box && fragment.box->box_type == BoxType::ImageNode && fragment.box->style &&
+            !image_is_block_level(*fragment.box)) {
+            return fragment.rect.height;
+        }
         // The padded span in the paired case contributes its leading and
         // trailing edge spacers, not text; neither spacer adds its font
         // baseline on top of the replaced child's baseline.
@@ -5082,6 +5092,14 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
             // down).
             float ascent = std::min(strut_baseline, std::max(0.0f, s.effective_line_height()));
             float descent = std::max(0.0f, s.effective_line_height() - strut_baseline);
+            // The same two numbers, but with each box's ascent taken from
+            // inside the box. A line-height smaller than the face's content
+            // area gives negative half-leading, so the box's baseline sits
+            // below its own bottom edge; the box is still as tall as its
+            // line-height, and the ink that overflows is the ink's, not the
+            // line's (Phase 1386). The line's own baseline keeps the unclamped
+            // value, which is where the text really is.
+            float height_ascent = ascent;
             for (const auto& f : line.fragments) {
                 // CSS 2.1, 10.8.1: the line box's height is at least the
                 // largest of the inline boxes on it, strut included.
@@ -5089,11 +5107,13 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
                 max_h = std::max(max_h, f.rect.height);
                 if (const auto baseline = fragment_baseline(f)) {
                     ascent = std::max(ascent, *baseline);
+                    height_ascent = std::max(height_ascent,
+                                             std::clamp(*baseline, 0.0f, f.rect.height));
                     descent = std::max(descent, std::max(0.0f, f.rect.height - *baseline));
                 }
             }
             line.baseline = ascent;
-            line.rect.height = std::max(max_h, ascent + descent);
+            line.rect.height = std::max(max_h, height_ascent + descent);
             finished_height = line.rect.height;
             line_starts.push_back(line_top);
             line_boxes.push_back(std::move(line));

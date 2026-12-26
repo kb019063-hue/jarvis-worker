@@ -1834,6 +1834,209 @@ std::string format_list_items(const ListFormatState& state, const std::vector<st
     return out;
 }
 
+// ---------------------------------------------------------------------------
+// PluralRules
+// ---------------------------------------------------------------------------
+//
+// CLDR's cardinal and ordinal plural rules for the four locales this engine
+// carries: which of a locale's plural categories a number falls in
+// (`one`, `other`, and `two`/`few` for English ordinals, `many` for French
+// cardinals), and which category a *range* of two numbers falls in.
+//
+// The operands are the number as it formats — rounded to
+// `maximumFractionDigits`, padded to `minimumFractionDigits` — so the rule a
+// number falls under is the rule of the text a page would print. That is why
+// `{minimumFractionDigits: 1}` moves `select(1)` from `one` to `other`: the
+// printed `1.0` has a fraction digit, and English's rule asks for none.
+//
+// Every rule below was read out of Node v22.22.3, one number at a time, and
+// every one of the 306 rows of
+// `tests/suites/1391-intl-pluralrules-answers-a-numbers-category.cpp` is its
+// answer. The ranges are ICU's plural-range data, also measured.
+//
+// One divergence is deliberate and named in the phase document: ICU keeps 18
+// significant digits, and past that it answers from an approximation
+// (`Intl.PluralRules("fr-FR").select(1e18)` is `one` there). This engine
+// evaluates the operands the standard defines, so it answers `many`. The suite
+// pins numbers below 10^18, where the two agree.
+
+enum class PluralType : int { Cardinal = 0, Ordinal = 1 };
+
+struct PluralRulesState : JsExotic {
+    /// What `resolvedOptions` answers: the locale's language (`en`, `fr`,
+    /// `de`), or `en-US` for the default locale, which ICU keeps whole.
+    std::string locale{"en-US"};
+    PluralType type{PluralType::Cardinal};
+    int min_integer{1};
+    int min_fraction{0};
+    int max_fraction{3};
+};
+
+PluralRulesState* plural_rules_of(const char* what) {
+    PluralRulesState* state = exotic_of<PluralRulesState>(JsValue::current_this());
+    if (!state) {
+        js_throw_type_error(std::string("Failed to execute '") + what +
+                            "' on 'Intl.PluralRules': Illegal invocation");
+    }
+    return state;
+}
+
+/// The operands a plural rule is evaluated over, read from the decimal text
+/// the number formats to: `i` the integer part, `v` the number of fraction
+/// digits the text carries, `f` those digits as an integer, and `n` the number.
+struct PluralOperands {
+    double n{0};
+    double i{0};
+    double f{0};
+    int v{0};
+};
+
+PluralOperands plural_operands(double value, const PluralRulesState& state) {
+    const std::string text = round_fraction(shortest_decimal(std::fabs(value)), state.max_fraction, state.min_fraction);
+    const std::size_t point = text.find('.');
+    const std::string integer = point == std::string::npos ? text : text.substr(0, point);
+    const std::string fraction = point == std::string::npos ? std::string() : text.substr(point + 1);
+    PluralOperands operands;
+    operands.n = std::strtod(text.c_str(), nullptr);
+    operands.i = std::strtod(integer.c_str(), nullptr);
+    operands.f = fraction.empty() ? 0 : std::strtod(fraction.c_str(), nullptr);
+    operands.v = static_cast<int>(fraction.size());
+    return operands;
+}
+
+std::string plural_language(const PluralRulesState& state) {
+    return state.locale.size() >= 2 ? state.locale.substr(0, 2) : state.locale;
+}
+
+/// The category a number falls in. A `NaN` and an infinity are `other`, as
+/// Chromium answers: they match none of the rules, and none of the four
+/// locales here names a category for them.
+const char* plural_category(const PluralRulesState& state, double value) {
+    if (!std::isfinite(value)) return "other";
+    const PluralOperands operands = plural_operands(value, state);
+    const std::string language = plural_language(state);
+    if (state.type == PluralType::Ordinal) {
+        if (language == "fr") return operands.n == 1 ? "one" : "other";
+        if (language == "de") return "other";
+        // English ordinals: 1st, 2nd, 3rd, 4th, and 11th, 12th, 13th, which are
+        // the exceptions the hundred digit decides.
+        const double tens = std::fmod(operands.n, 10);
+        const double hundreds = std::fmod(operands.n, 100);
+        if (tens == 1 && hundreds != 11) return "one";
+        if (tens == 2 && hundreds != 12) return "two";
+        if (tens == 3 && hundreds != 13) return "few";
+        return "other";
+    }
+    if (language == "fr") {
+        // `0` and `1` are `one` (and so are 0.5 and 1.5, whose integer part is
+        // 0 and 1); a whole million and its multiples are `many`.
+        if (operands.i == 0 || operands.i == 1) return "one";
+        if (operands.i != 0 && std::fmod(operands.i, 1000000) == 0 && operands.v == 0) return "many";
+        return "other";
+    }
+    // English and German: one and no fraction digits.
+    if (operands.i == 1 && operands.v == 0) return "one";
+    return "other";
+}
+
+/// The categories a locale's rules can answer, in CLDR's own order (ICU's
+/// `resolvedOptions` enumeration answers a different order, which is its
+/// hash set's and not the data's; the suite compares the set, and the phase
+/// document names this).
+std::vector<std::string> plural_categories(const PluralRulesState& state) {
+    const std::string language = plural_language(state);
+    if (state.type == PluralType::Ordinal) {
+        if (language == "en") return {"one", "two", "few", "other"};
+        if (language == "fr") return {"one", "other"};
+        return {"other"};
+    }
+    if (language == "fr") return {"one", "many", "other"};
+    return {"one", "other"};
+}
+
+/// Which category a pair of numbers falls in, from ICU's plural-range data:
+/// English answers `other` for every pair; French only `one` and `one`; German
+/// a French `one` on the right and anything on the left is `one`.
+const char* plural_range(const PluralRulesState& state, const std::string& start, const std::string& end) {
+    const std::string language = plural_language(state);
+    if (state.type == PluralType::Ordinal) {
+        return language == "fr" && start == "one" && end == "one" ? "one" : "other";
+    }
+    if (language == "fr") return start == "one" && end == "one" ? "one" : "other";
+    if (language == "de") return start == "other" && end == "one" ? "one" : "other";
+    return "other";
+}
+
+void apply_plural_options(const JsValue& options, PluralRulesState& state) {
+    if (options.is_undefined()) return;
+    const JsValue type = options.get_property("type");
+    if (!type.is_undefined()) {
+        const std::string text = js_to_string(type);
+        if (text == "cardinal") {
+            state.type = PluralType::Cardinal;
+        } else if (text == "ordinal") {
+            state.type = PluralType::Ordinal;
+        } else {
+            js_throw_range_error("Value " + text + " out of range for Intl.PluralRules options property type");
+        }
+    }
+
+    // The six rounding options of the number format this engine has no
+    // machinery for are refused by name rather than read and dropped: a
+    // category computed from a rounding the page asked for and did not get is
+    // a wrong answer, and one that says it cannot answer is not.
+    for (const char* refused : {"roundingIncrement", "roundingMode", "roundingPriority", "trailingZeroDisplay",
+                                "minimumSignificantDigits", "maximumSignificantDigits"}) {
+        if (!options.get_property(refused).is_undefined()) {
+            js_throw_range_error(std::string("Intl.PluralRules option ") + refused +
+                                 " is not implemented in this engine: see docs/tasks/1311-the-rest-of-intl.md");
+        }
+    }
+
+    state.min_integer = read_int_option(options, "minimumIntegerDigits", 1, 1, 21);
+    state.min_fraction = read_int_option(options, "minimumFractionDigits", 0, 0, 100);
+    const bool has_max = !options.get_property("maximumFractionDigits").is_undefined();
+    state.max_fraction = read_int_option(options, "maximumFractionDigits", 3, 0, 100);
+    // A minimum widens the maximum unless the caller set one smaller, which the
+    // standard calls out of range: `{minimumFractionDigits: 5}` reads back
+    // `5, 5`, while `{5, 2}` is a `RangeError`.
+    if (has_max && state.max_fraction < state.min_fraction) {
+        js_throw_range_error("maximumFractionDigits value is out of range.");
+    }
+    if (!has_max && state.max_fraction < state.min_fraction) state.max_fraction = state.min_fraction;
+}
+
+JsValue construct_plural_rules(Args args, JsObject* fallback) {
+    if (JsValue::current_requires_new()) {
+        js_throw_type_error("Constructor Intl.PluralRules requires 'new'");
+    }
+    JsObject* prototype = fallback;
+    if (const JsValue* target = JsValue::current_new_target()) {
+        if (target->is_object_like()) {
+            const JsValue candidate = target->get_property("prototype");
+            if (candidate.is_object_like()) {
+                prototype = candidate.object_val.get();
+            } else if (JsIntrinsics* realm = target->function_realm()) {
+                if (realm->intl_pluralrules_proto) prototype = realm->intl_pluralrules_proto;
+            }
+        }
+    }
+
+    const bool asked = !args.empty() && !args[0].is_undefined();
+    const std::vector<std::string> requested = canonical_locales(asked ? args[0] : JsValue::make_undefined());
+    PluralRulesState state;
+    apply_plural_options(args.size() > 1 ? args[1] : JsValue::make_undefined(), state);
+    const std::string resolved = resolve_locale(requested);
+    // ICU answers the language for a locale a page named (`en` for `en-US`),
+    // and keeps the whole tag for the default locale a page did not.
+    state.locale = asked && !requested.empty() ? resolved.substr(0, resolved.find('-')) : resolved;
+
+    JsObject* cell = Heap::default_heap().allocate_object();
+    cell->prototype = prototype ? prototype : JsIntrinsics::get().object_proto;
+    cell->exotic = std::make_shared<PluralRulesState>(state);
+    return JsValue::make_object(cell);
+}
+
 } // namespace
 
 void install_intl_builtins(JsEnvironment& global) {
@@ -2072,11 +2275,76 @@ void install_intl_builtins(JsEnvironment& global) {
         return string_array(supported);
     });
 
+    // ---- Intl.PluralRules --------------------------------------------------
+    JsObject* plural_proto = Heap::default_heap().allocate_object();
+    plural_proto->prototype = intrinsics.object_proto;
+    intrinsics.intl_pluralrules_proto = plural_proto;
+    JsValue plural_constructor = js_make_native("PluralRules", 0, [plural_proto](Args args) {
+        return construct_plural_rules(args, plural_proto);
+    });
+
+    js_define_method(plural_proto, "select", 1, [](Args args) {
+        const PluralRulesState state = *plural_rules_of("select");
+        const double number = js_to_number(args.empty() ? JsValue::make_undefined() : args[0]);
+        return JsValue::make_string(plural_category(state, number));
+    });
+
+    js_define_method(plural_proto, "selectRange", 2, [](Args args) {
+        const PluralRulesState state = *plural_rules_of("selectRange");
+        // A range needs two numbers, and its ends are read before either is
+        // checked: `selectRange(1)` is a `TypeError` about the end it was not
+        // given, as Chromium says.
+        const JsValue start_value = args.empty() ? JsValue::make_undefined() : args[0];
+        const JsValue end_value = args.size() > 1 ? args[1] : JsValue::make_undefined();
+        if (start_value.is_undefined() || end_value.is_undefined()) {
+            js_throw_type_error(std::string("Invalid ") + (start_value.is_undefined() ? "startRange" : "endRange") +
+                                " : " + (start_value.is_undefined() ? "undefined" : "undefined"));
+        }
+        const double start = js_to_number(start_value);
+        const double end = js_to_number(end_value);
+        if (std::isnan(start)) js_throw_range_error("Invalid startRange : NaN");
+        if (std::isnan(end)) js_throw_range_error("Invalid endRange : NaN");
+        return JsValue::make_string(plural_range(state, plural_category(state, start), plural_category(state, end)));
+    });
+
+    js_define_method(plural_proto, "resolvedOptions", 0, [](Args) {
+        static const char* types[] = {"cardinal", "ordinal"};
+        const PluralRulesState* state = plural_rules_of("resolvedOptions");
+        JsValue out = JsValue::make_object();
+        out.define_property("locale", JsValue::make_string(state->locale), PropertyMap::Default);
+        out.define_property("type", JsValue::make_string(types[static_cast<int>(state->type)]), PropertyMap::Default);
+        out.define_property("minimumIntegerDigits", JsValue::make_number(state->min_integer), PropertyMap::Default);
+        out.define_property("minimumFractionDigits", JsValue::make_number(state->min_fraction), PropertyMap::Default);
+        out.define_property("maximumFractionDigits", JsValue::make_number(state->max_fraction), PropertyMap::Default);
+        JsValue categories = JsValue::make_undefined();
+        categories = string_array(plural_categories(*state));
+        out.define_property("pluralCategories", categories, PropertyMap::Default);
+        out.define_property("roundingIncrement", JsValue::make_number(1), PropertyMap::Default);
+        out.define_property("roundingMode", JsValue::make_string("halfExpand"), PropertyMap::Default);
+        out.define_property("roundingPriority", JsValue::make_string("auto"), PropertyMap::Default);
+        out.define_property("trailingZeroDisplay", JsValue::make_string("auto"), PropertyMap::Default);
+        return out;
+    });
+
+    plural_proto->properties.entry("@@toStringTag").second = JsValue::make_string("Intl.PluralRules");
+    plural_proto->properties.entry("@@toStringTag").flags = PropertyMap::Configurable;
+    js_define_hidden(plural_proto, "constructor", plural_constructor);
+    plural_constructor.define_property("prototype", JsValue::make_object(plural_proto), 0);
+
+    js_define_method(plural_constructor, "supportedLocalesOf", 1, [](Args args) {
+        std::vector<std::string> supported;
+        for (const std::string& tag : canonical_locales(args.empty() ? JsValue::make_undefined() : args[0])) {
+            if (locale_supported(tag)) supported.push_back(tag);
+        }
+        return string_array(supported);
+    });
+
     // ---- Intl --------------------------------------------------------------
     JsValue intl = JsValue::make_object(Heap::default_heap().allocate_object());
     intl.define_property("NumberFormat", constructor, PropertyMap::Default);
     intl.define_property("DateTimeFormat", date_constructor, PropertyMap::Default);
     intl.define_property("ListFormat", list_constructor, PropertyMap::Hidden);
+    intl.define_property("PluralRules", plural_constructor, PropertyMap::Hidden);
     js_define_method(intl, "getCanonicalLocales", 1, [](Args args) {
         return string_array(canonical_locales(args.empty() ? JsValue::make_undefined() : args[0]));
     });

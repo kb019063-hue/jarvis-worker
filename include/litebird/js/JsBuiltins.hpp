@@ -54,6 +54,7 @@ void install_regexp_builtins(JsIntrinsics& realm);      // RegExp
 void install_date_builtins(JsIntrinsics& realm);        // Date
 void install_json_builtins(JsIntrinsics& realm);        // JSON
 void install_promise_builtins(JsIntrinsics& realm);     // Promise
+void install_proxy_builtins(JsIntrinsics& realm);       // Proxy
 
 /// Milliseconds since the Unix epoch on the clock scripts see: wall-clock time
 /// plus whatever the current event loop has skipped (EventLoop::clock_skew).

@@ -89,6 +89,8 @@ enum class Pseudo {
     /// `:open`: an HTML `<details>` or `<dialog>` element carrying its `open`
     /// attribute (HTML §4.14.2 / Selectors 4 §9.4).
     Open,
+    /// `:popover-open`: an HTML popover in its showing state.
+    PopoverOpen,
     /// `:playing`, `:paused`, `:muted`: live playback and mute states of an
     /// HTML `<video>` or `<audio>` element (HTML §4.14.2 / Selectors 4 §10).
     Playing, Paused, Muted,

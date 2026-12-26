@@ -58,3 +58,7 @@ The older `/tmp/bidi-markers` corpus also has `ltr-bdo` and `rtl-iso`
 differences; both use `white-space: pre-wrap`, and their preserved-space line
 breaking remains a separate open issue. This phase does not claim those cases
 or every broader whitespace corpus are fixed.
+
+The focused ASan target was attempted but stopped when sandbox memory pressure
+prevented it from completing; no sanitizer pass is claimed. `make fuzz` could
+not start because its `build-asan/litebird` prerequisite is a CI-only build.

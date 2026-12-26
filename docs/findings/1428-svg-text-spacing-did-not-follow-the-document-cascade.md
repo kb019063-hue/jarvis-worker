@@ -13,8 +13,8 @@ adds separate spacing probes to the existing render-local cascade. It filters
 invalid values, preserves inline/stylesheet importance and layer order, rolls
 back `revert-layer` to the next layer or presentation hint, keeps dotted
 nested layers under their parent and anonymous layers distinct across sheets,
-uses presentation hints only below the author cascade, resolves relative values at
-the element's own font size, and inherits the absolute result. The box and
+uses presentation hints only below the author cascade (including SVG's `calc(0)`
+zero hint), resolves relative values at the element's own font size, and inherits the absolute result. The box and
 painter share that cascade, including through `<use>` instances. The script-facing computed style also sees SVG
 hints and rollback precedence. A horizontal `textPath`'s zero-degree glyphs now
 use the ordinary box, so their final gap is counted just once.

@@ -455,10 +455,15 @@ bool svg_spacing_syntax(std::string_view raw, bool presentation = false) {
         const auto name = std::string_view(value).substr(0, open);
         if (name != "calc" && name != "min" && name != "max" && name != "clamp" &&
             name != "abs" && name != "sign") return false;
-        if (value.back() != ')' || calc_refused(value)) return false;
+        if (value.back() != ')') return false;
         CalcNode root;
         if (!calc_parse(value, root) || !svg_spacing_calc_units(root)) return false;
         const int kind = calc_classify(root);
+        if (presentation && kind == 0 && calc_detail::operator_spacing_ok(value)) {
+            double zero = 0.0;
+            if (calc_eval_number(value, CalcContext{}, zero) && zero == 0.0) return true;
+        }
+        if (calc_refused(value)) return false;
         if (kind == 1) return true;
         double zero = 0.0;
         return kind == 0 && calc_eval_number(value, CalcContext{}, zero) && zero == 0.0;

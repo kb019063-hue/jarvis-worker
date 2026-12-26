@@ -10926,6 +10926,13 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
             std::string value;
             if (lower == "normal" || is_global_keyword(lower) || css_holds_var_function(raw)) {
                 value = raw;
+            } else if (!litebird::grid_calc_family(lower).empty() && litebird::calc_detail::operator_spacing_ok(lower)) {
+                litebird::CalcNode root;
+                double zero = 0;
+                if (litebird::calc_parse(lower, root) && litebird::calc_classify(root) == 0 &&
+                    litebird::calc_eval_number(lower, litebird::CalcContext{}, zero) && zero == 0.0) {
+                    value = "0%"; // SVG's presentation parser accepts a unitless zero calculation
+                } else if (!normalize_value(name, raw, value)) continue;
             } else {
                 std::size_t at = 0;
                 double number = 0;

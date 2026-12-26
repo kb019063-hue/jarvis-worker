@@ -119,6 +119,9 @@ TEST(svg_text_spacing_follows_the_document_cascade) {
                 hint("letter-spacing=\"15\"")));
     assert(same(render(sheet("#t{letter-spacing:calc(0)}"), text("letter-spacing=\"15\"")),
                 hint("letter-spacing=\"15\"")));
+    assert(same(render("", "<g letter-spacing=\"15\" word-spacing=\"20\">" +
+                           text("letter-spacing=\"calc(0)\" word-spacing=\"calc(0)\"", "A B") + "</g>"),
+                render("", text("", "A B"))));
     assert(same(render(sheet("#t{letter-spacing:25px}"), text("style=\"letter-spacing:bogus\"")),
                 inline_value("letter-spacing:25px")));
     assert(same(render(sheet("#t{letter-spacing:25px;letter-spacing:bogus}"), text()),
@@ -294,7 +297,10 @@ TEST(svg_text_spacing_follows_the_document_cascade) {
                   "@layer{#i{letter-spacing:10px}}</style>"
                   "<style>@layer{#i{letter-spacing:revert-layer}}</style></head><body><svg>"
                   "<text id=\"a\">AB</text><text id=\"b\">AB</text><text id=\"i\">AB</text>"
-                  "<g id=\"kparent\"><text id=\"k\" letter-spacing=\"15\">AB</text></g></svg></body>");
+                  "<g id=\"kparent\"><text id=\"k\" letter-spacing=\"15\">AB</text></g>"
+                  "<g letter-spacing=\"15\" word-spacing=\"20\"><text id=\"zero\" letter-spacing=\"calc(0)\" "
+                  "word-spacing=\"calc(0)\">A B</text><text id=\"invalid\" letter-spacing=\"1fr\" word-spacing=\"1fr\">A B</text></g>"
+                  "</svg></body>");
         const auto computed = [&](const char* id) {
             return page.js.eval(std::string("getComputedStyle(document.getElementById('") + id + "')).letterSpacing").to_string();
         };
@@ -302,5 +308,9 @@ TEST(svg_text_spacing_follows_the_document_cascade) {
         assert(computed("b") == "10px");
         assert(computed("i") == "10px");
         assert(computed("k") == "15px");
+        assert(computed("zero") == "0%");
+        assert(page.js.eval("getComputedStyle(document.getElementById('zero')).wordSpacing").to_string() == "0%");
+        assert(computed("invalid") == "15px");
+        assert(page.js.eval("getComputedStyle(document.getElementById('invalid')).wordSpacing").to_string() == "20px");
     }
 }

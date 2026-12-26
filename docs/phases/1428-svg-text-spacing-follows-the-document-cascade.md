@@ -27,7 +27,8 @@ stylesheet value could not fall back to a valid presentation hint.
   gives anonymous layers distinct internal names across separate sheets.
   Invalid values are filtered before they can hide a lower-priority hint or declaration;
   invalid substituted variables inherit instead. Presentation attributes are
-  below the author cascade and keep SVG's unitless user units.
+  below the author cascade and keep SVG's unitless user units; a presentation
+  `calc(0)` is `0%`, while the same unitless calculation in CSS is invalid.
 - The resolved values are absolute at the element's own font size and inherit
   as such through groups, nested SVG, `<tspan>`, `<textPath>` and `<use>`.
   The renderer still owns SVG paint, so `fill`, `stroke` and `opacity` are
@@ -67,6 +68,8 @@ stylesheet value could not fall back to a valid presentation hint.
         nested: 10 lines; differ from the browser: main 10, with it 0; mended 10, LOST 0
     WATCH_STATE="$PWD/build/svg-spacing/watch" TRY_LOT="$PWD/build/litebird" bash tools/watch/try.sh "$PWD/build/svg-spacing/use"
         use: 7 lines; differ from the browser: main 7, with it 0; mended 7, LOST 0
+    WATCH_STATE="$PWD/build/svg-spacing/watch" TRY_LOT="$PWD/build/litebird" bash tools/watch/try.sh "$PWD/build/svg-spacing/invalidhints"
+        invalidhints: 6 lines; differ from the browser: main 6, with it 0; mended 6, LOST 0
 
 The Chromium 158.0.0 trial covers box deltas for stylesheet `40px` (80 for
 `AB`), word spacing `40px` (40 for `A B`), `tspan` inheritance (60 for three

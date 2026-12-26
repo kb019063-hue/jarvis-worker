@@ -1,0 +1,32 @@
+# Accessibility beyond Element's ARIA string reflection
+
+[Phase 1421](../phases/1421-element-reflects-aria-strings.md) implements
+`Element.role` and the 43 string-valued ARIAMixin members as nullable
+reflections of their null-namespace content attributes. This is the
+script-facing part of [ROADMAP row 34](../../ROADMAP.md), not an accessibility
+tree or a claim that assistive technology can read the page.
+
+## Still open
+
+- Element-reference-valued ARIA properties (`ariaActiveDescendantElement`
+  and the `aria*Elements` arrays), including explicit-reference storage,
+  scope/ancestor rules and frozen-array identity.
+- ARIA defaults and reflection through `ElementInternals`.
+- Computed semantic roles, accessible-name/description computation, tree
+  exclusion and platform accessibility-tree construction. A native button's
+  reflected `role` remains null without a content attribute; it is not a
+  computed-role API.
+- Platform notification delivery (`ariaNotify`) and screen-reader smoke tests.
+- General focus-navigation and editing accessibility beyond the existing
+  DOM focus support.
+
+The independent `tests/computed/1421-aria-reflection.{html,js}` page measures
+string reflection only: raw tokens are preserved, not validated or converted
+into semantic states. It includes HTML, SVG, MathML and XML, namespace
+collisions, custom-element reactions and mutation records. Invalid ARIA tokens
+must remain round-trippable even when a future accessibility tree ignores them.
+
+## Files for later work
+
+`src/js/DomElementBindings.cpp`, `src/js/DomHtmlBindings.cpp`,
+`include/litebird/dom/Element.hpp`, and a future platform accessibility layer.

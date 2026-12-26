@@ -376,6 +376,80 @@ std::string name_record_string(const std::vector<uint8_t>& table,
     return out;
 }
 
+/// Chromium 158's synthetic small capitals, measured rather than assumed:
+/// `tools/shaping/caps_synthesis.py` asks the reference engine for a face with
+/// no caps features and reads back 14px of advance at 20px of text, 45 at 21,
+/// 48 at 23 and 69 at 33 — `round(0.7 * size)` whole pixels, the size the
+/// rasterizer is handed. The glyph substituted is the uppercase one, so the
+/// advance is the uppercase glyph's own at that size, which is why `abf` in a
+/// face whose `a`/`b`/`f` are narrower than `A`/`B`/`F` comes out wider than
+/// the lowercase run it replaced.
+constexpr float kSyntheticCapsScale = 0.7f;
+
+int synthetic_caps_px(float font_size) {
+    if (!(font_size > 0.0f)) return 0;
+    const int px = static_cast<int>(std::lround(font_size * kSyntheticCapsScale));
+    return std::clamp(px, 1, 200);
+}
+
+/// The simple uppercase mapping of one codepoint: `a` -> `A`, `ä` -> `Ä`, and
+/// a character with none answers itself. A mapping that expands to several
+/// characters (`ß` -> `SS`) is not a glyph substitution and answers zero, so
+/// the caller leaves that character where it was.
+uint32_t simple_upper_codepoint(uint32_t cp) {
+    if (cp < 0x80u) return (cp >= 'a' && cp <= 'z') ? cp - 32u : cp;
+    char16_t units[2];
+    std::size_t len = 0;
+    if (cp <= 0xFFFFu) {
+        units[len++] = static_cast<char16_t>(cp);
+    } else {
+        const uint32_t value = cp - 0x10000u;
+        units[len++] = static_cast<char16_t>(0xD800u + (value >> 10));
+        units[len++] = static_cast<char16_t>(0xDC00u + (value & 0x3FFu));
+    }
+    const std::u16string upper = unicode::to_upper_utf16(units, len);
+    if (upper.size() == 1u) {
+        if (upper[0] >= 0xD800u && upper[0] <= 0xDFFFu) return 0;
+        return static_cast<uint32_t>(upper[0]);
+    }
+    if (upper.size() == 2u && upper[0] >= 0xD800u && upper[0] <= 0xDBFFu &&
+        upper[1] >= 0xDC00u && upper[1] <= 0xDFFFu) {
+        return 0x10000u + ((static_cast<uint32_t>(upper[0]) - 0xD800u) << 10) +
+               (static_cast<uint32_t>(upper[1]) - 0xDC00u);
+    }
+    return 0;
+}
+
+/// What a face that lacks the caps feature has drawn in its place. `lower`
+/// scales the letters that have an uppercase form (and draws that form),
+/// `other` scales every other character without substituting one, which is
+/// what Chromium does to digits, punctuation and the space under an
+/// `all-` value or under `unicase`.
+struct CapsSynthesis {
+    bool lower{false};
+    bool other{false};
+
+    bool any() const { return lower || other; }
+};
+
+CapsSynthesis caps_synthesis_plan(uint8_t asked, uint8_t present) {
+    using F = TrueTypeFont;
+    CapsSynthesis plan;
+    const bool small_caps = (asked & F::kCapsSmallCaps) != 0u;
+    const bool caps_to_small = (asked & F::kCapsCapsToSmallCaps) != 0u;
+    const bool petite = (asked & F::kCapsPetiteCaps) != 0u;
+    const bool caps_to_petite = (asked & F::kCapsCapsToPetiteCaps) != 0u;
+    const bool unicase = (asked & F::kCapsUnicase) != 0u;
+    // `titling-caps` is never synthesised: Chromium leaves a face without
+    // `titl` exactly as it was, and so does this.
+    if (small_caps && (present & F::kCapsSmallCaps) == 0u) plan.lower = true;
+    if (petite && (present & F::kCapsPetiteCaps) == 0u) plan.lower = true;
+    if (caps_to_small && (present & F::kCapsCapsToSmallCaps) == 0u) plan.other = true;
+    if (caps_to_petite && (present & F::kCapsCapsToPetiteCaps) == 0u) plan.other = true;
+    if (unicase && (present & F::kCapsUnicase) == 0u) plan.other = true;
+    return plan;
+}
+
 } // namespace
 
 bool TrueTypeFont::read_names(const std::string& path, Names& out) {
@@ -3533,6 +3607,28 @@ bool TrueTypeFont::apply_gpos_lookup_at(uint16_t lookup_index,
         }
     }
     return false;
+}
+
+uint8_t TrueTypeFont::caps_feature_mask() const {
+    if (m_caps_feature_cache >= 0) return static_cast<uint8_t>(m_caps_feature_cache);
+    uint8_t bits = kCapsNone;
+    // A feature is here when a lookup carries it: a `smcp` record with an empty
+    // lookup list substitutes nothing, and synthesising is what a browser does
+    // for that face as well.
+    for (const GsubScriptPlan& plan : m_gsub_scripts) {
+        // `lookups` is (lookup index, the features that ask for it).
+        for (const auto& [lookup_index, feature_mask] : plan.lookups) {
+            (void)lookup_index;
+            if ((feature_mask & kGsubFeatSmcp) != 0u) bits |= kCapsSmallCaps;
+            if ((feature_mask & kGsubFeatC2sc) != 0u) bits |= kCapsCapsToSmallCaps;
+            if ((feature_mask & kGsubFeatPcap) != 0u) bits |= kCapsPetiteCaps;
+            if ((feature_mask & kGsubFeatC2pc) != 0u) bits |= kCapsCapsToPetiteCaps;
+            if ((feature_mask & kGsubFeatUnic) != 0u) bits |= kCapsUnicase;
+            if ((feature_mask & kGsubFeatTitl) != 0u) bits |= kCapsTitlingCaps;
+        }
+    }
+    m_caps_feature_cache = static_cast<int>(bits);
+    return bits;
 }
 
 std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
@@ -7929,6 +8025,19 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
             const std::vector<TrueTypeFont::PositionedGlyph> positioned =
                 fr.face->shape_glyphs(fr.cps, kerning, face_visual_rtl, ligature_flags,
                                       fr.scripts, caps_flags);
+            // CSS Fonts 4 §6.2 names the features and says nothing about the
+            // face that has none of them, and a browser does not leave the page
+            // unrendered: Chromium 158 uppercases the letters and draws them at
+            // 7/10 of the size, scaling the rest of the run too under an
+            // `all-` value, and `unicase` scales everything but the lowercase.
+            // `tools/shaping/caps_synthesis.py` is the measurement; the plan is
+            // what that table says, asked only where the face is missing the
+            // feature the page named.
+            const uint8_t caps_present = (caps_flags != TrueTypeFont::kCapsNone)
+                                             ? fr.face->caps_feature_mask()
+                                             : TrueTypeFont::kCapsNone;
+            const CapsSynthesis caps_plan = caps_synthesis_plan(caps_flags, caps_present);
+            const int caps_px = caps_plan.any() ? synthetic_caps_px(font_size) : 0;
             fr.glyphs.reserve(positioned.size());
             for (const TrueTypeFont::PositionedGlyph& pg : positioned) {
                 ShapedGlyph shaped;
@@ -7943,6 +8052,33 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                 shaped.advance = static_cast<float>(pg.x_advance) * scale;
                 shaped.x_offset = static_cast<float>(pg.x_offset) * scale;
                 shaped.y_offset = static_cast<float>(pg.y_offset) * scale;
+                if (caps_px > 0 && !pg.is_mark && pg.cluster < fr.cps.size()) {
+                    const uint32_t codepoint = fr.cps[pg.cluster];
+                    const uint32_t upper = simple_upper_codepoint(codepoint);
+                    const bool is_lower = (upper != 0u && upper != codepoint);
+                    uint16_t glyph = shaped.glyph;
+                    bool synthesise = false;
+                    if (is_lower && caps_plan.lower) {
+                        // The substitution is the point: a face whose `a` is
+                        // narrower than its `A` gets the wider glyph, at the
+                        // smaller size, which is what a reader sees.
+                        const uint16_t upper_glyph = fr.face->glyph_index(upper);
+                        if (upper_glyph != 0u) {
+                            glyph = upper_glyph;
+                            synthesise = true;
+                        }
+                    } else if (!is_lower && caps_plan.other) {
+                        synthesise = true;
+                    }
+                    if (synthesise) {
+                        shaped.glyph = glyph;
+                        shaped.synth_px = static_cast<int16_t>(caps_px);
+                        shaped.advance = fr.face->glyph_advance_by_index(
+                            glyph, static_cast<float>(caps_px));
+                        shaped.x_offset = 0.0f;
+                        shaped.y_offset = 0.0f;
+                    }
+                }
                 if (fr.shear && shaped.y_offset != 0.0f) {
                     shaped.x_offset += oblique_skew * shaped.y_offset;
                 }
@@ -8255,7 +8391,10 @@ void FontRenderer::draw_text(
     // would have put it.
     apply_char_spacing(shaped, utf8_text, letter_spacing, word_spacing, true);
     for (std::size_t i = 0; i < shaped.size(); ++i) {
-        const GlyphBitmap& g = get_glyph_shaped(shaped[i], px_size, font_weight, oblique_skew);
+        // A synthesised small capital is drawn at its own pixel size; every
+        // other glyph at the run's.
+        const int glyph_px = shaped[i].synth_px > 0 ? shaped[i].synth_px : px_size;
+        const GlyphBitmap& g = get_glyph_shaped(shaped[i], glyph_px, font_weight, oblique_skew);
         if (g.width > 0 && g.height > 0) {
             const int gx0 = static_cast<int>(std::lround(pen_x + shaped[i].x_offset)) + g.bearing_x;
             const int gy0 = baseline_y - static_cast<int>(std::lround(shaped[i].y_offset)) - g.bearing_y;

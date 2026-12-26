@@ -71,6 +71,13 @@ public:
     /// True when this face's `GSUB` defines any lookups across any script.
     bool has_gsub() const { return !m_gsub_lookups.empty() || !m_ligature_sets.empty(); }
 
+    /// Which of CSS Fonts 4 §6.2's caps features this face's `GSUB` actually
+    /// applies, as `CapsFlags` bits. A face that names `smcp` in its feature
+    /// list but gives it no lookup draws nothing for it, and a caller that
+    /// asked for small capitals then has to synthesise them: this answers what
+    /// the face can do, not what it says it does.
+    uint8_t caps_feature_mask() const;
+
     /// True when this face's `GSUB` has a common- or required-ligature
     /// substitution for Latin, so a caller can skip the question entirely for
     /// the faces that have none (which is most of them on this host).
@@ -655,6 +662,7 @@ private:
     std::vector<OtfContextSubtable> m_gsub_contexts;
     std::vector<GsubLookup> m_gsub_lookups;
     std::vector<GsubScriptPlan> m_gsub_scripts;
+    mutable int m_caps_feature_cache{-1};  ///< -1 until `caps_feature_mask()` is asked
 
     bool m_has_gpos_kern{false};
     bool m_has_gpos_cursive{false};
@@ -916,6 +924,12 @@ public:
         uint32_t cluster{0};
         bool shear{false};
         bool is_mark{false};
+        /// The pixel size this glyph is rasterized at when it is not the run's
+        /// own: Chromium draws a face's missing small capitals by taking the
+        /// uppercase glyph at 7/10 of the size, and `advance` above is already
+        /// the advance at *this* size. Zero means the run's size, which is
+        /// every glyph of a face that has the feature it was asked for.
+        int16_t synth_px{0};
     };
 
     /// Measures exact horizontal advance of UTF-8 text in pixels.

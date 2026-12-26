@@ -7,14 +7,20 @@ answer is "this face has no such glyph".
 
 ## What is open
 
-- **Synthesis.** Chromium draws `font-variant-caps: small-caps` for a face with
-  no `smcp` by substituting the uppercase glyphs and scaling them down (and
-  `petite-caps` by a smaller factor again); this engine draws the lowercase
-  glyphs at full size, which is the same page with the declaration ignored.
-  Getting it right needs a per-glyph scale and advance in the shaped run --
-  `PositionedGlyph` carries advances and offsets and no size -- and a rasterizer
-  call at that size, so it is a change to the shaper's output contract, not a
-  flag.
+- ~~**Synthesis.** Chromium draws `font-variant-caps: small-caps` for a face with
+  no `smcp` by substituting the uppercase glyphs and scaling them down; this
+  engine draws the lowercase glyphs at full size, which is the same page with
+  the declaration ignored.~~ **Done in Phase 1395**
+  ([phase](../phases/1395-small-caps-a-font-does-not-have-are-synthesized.md),
+  [finding](../findings/1395-the-caps-a-browser-draws-itself.md)): the uppercase
+  glyph at `round(0.7 * size)` whole pixels, everything scaled under an `all-`
+  value, the lowercase left alone under `unicase`, nothing under `titling-caps`,
+  with `ShapedGlyph::synth_px` carrying the size to the rasterizer. Chromium 158
+  reads 37.813 where this engine now reads 37.8.
+  - **Still open from it:** a face with *some* of the six. The plan is per
+    feature, but no fixture has `smcp` without `c2sc`, so what a browser does
+    with the digits under `all-small-caps` on such a face is recorded as a guess
+    and not graded.
 - **Canvas `ctx.fontVariantCaps`** (`AGENTS.md`, the Canvas text-styles row)
   still selects no face: `Canvas2D` shapes without the caps flags, so the DOM
   and the canvas answer differently for the same font and the same value.

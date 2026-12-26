@@ -48,10 +48,13 @@ converts arguments before the entry point's algorithm runs, and DOM reads the
 dictionary's `signal` member in the "prepare an event listener" algorithm.
 `addEventListener(type, null, {get passive() { … }})` must therefore run that
 getter, and `addEventListener(type, null, {signal: null})` must throw: the engine
-returned as soon as it saw a null callback, so both were silently accepted. Four
-WPT rows asked these questions with a `null` callback — including
-`passive-by-default.html`, whose very first subtest is exactly "addEventListener
-doesn't support the passive option".
+returned as soon as it saw a null callback, so both were silently accepted.
+Three subtests asked the question that way — `AddEventListenerOptions-passive.any.js`
+opens with "Supports passive option on addEventListener only", whose name reads
+backwards the way these probes always do, `EventListenerOptions-capture.html`
+asks the same of `capture` on `document`, and `AddEventListenerOptions-signal.any.js`
+wants `{signal: null}` to throw with a listener that is `null` as well — and none
+of the three is about passive behaviour at all.
 
 ## What changed
 
@@ -130,11 +133,15 @@ Two things worth writing down for the next agent in this row:
    is not in this phase because a rule about *detached frames* is a rule the
    family's pages cannot test for anything else, and because this phase's number
    was needed clean. It is the first thing the next `dom/events` phase should do.
-2. **A test that asks for something the standard does not say.**
-   `passive-by-default-non-node.html` asks whether a listener on
-   `performance` is passive by default; the engine has no `Performance` interface
-   at all (`grep -rn '"Performance"' src/js/` finds nothing), and the
-   specification's default-passive list is a list of four objects, so a plain
-   `EventTarget` must not be passive. That row is listed as
-   `no-performance-interface` rather than fixed, because fixing it means binding
-   the interface, not changing the rule.
+2. **A rule that was already right, and an interface that is not there.**
+   `passive-by-default-non-node.html` asks whether a `wheel` listener on a plain
+   `EventTarget` and one on `performance` are passive by default, and wants
+   neither: DOM's default-passive list is a list of four objects, and a plain
+   `EventTarget` is not one of them. The `EventTarget` row passes now, because
+   `default_passive_for` decides on the target rather than on the type — which is
+   the part of the rule the old name-based code could not express. The
+   `Performance` row cannot pass whatever the rule says: the engine has no
+   `Performance` interface at all (`grep -rn '"Performance"' src/js/` finds
+   nothing), so `performance.addEventListener` is not a function and the whole
+   family of seven rows that reach for it — `event-global-event-targets.html`
+   among them — is listed as `no-performance-interface` instead of fixed.

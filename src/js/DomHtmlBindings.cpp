@@ -6233,7 +6233,7 @@ const SimpleInterface kSimple[] = {
     {"HTMLLinkElement", "r:href s:crossOrigin:crossorigin s:rel s:as s:media s:hreflang s:type s:integrity "
                         "s:referrerPolicy:referrerpolicy b:disabled s:charset s:rev s:target"},
     {"HTMLMetaElement", "s:name s:httpEquiv:http-equiv s:content s:scheme s:media"},
-    {"HTMLStyleElement", "s:media s:type b:disabled"},
+    {"HTMLStyleElement", "s:media s:type"},
     {"HTMLBodyElement", "s:text s:link s:vLink:vlink s:aLink:alink s:bgColor:bgcolor s:background"},
     {"HTMLHeadingElement", "s:align"},
     {"HTMLParagraphElement", "s:align"},
@@ -6316,6 +6316,16 @@ void setup_style_element(Iface& I) {
     setup_reflecting(I);
     Html H(I);
     H.getter("sheet", [](Realm& r, Element& el) { return style_sheet(r, el); });
+    // `disabled` is not a content attribute of `<style>` (HTML §4.2.6): the
+    // IDL property delegates to the associated sheet's disabled flag, so
+    // `styleEl.disabled = true` switches the sheet off without leaving an
+    // attribute behind, and `<style disabled>` and `setAttribute("disabled",
+    // "")` leave the sheet applied (Chromium 158).
+    H.accessor("disabled",
+        [](Realm& r, Element& el) { return boolean(style_element_disabled_get(r, el)); },
+        [](Realm& r, Element& el, const JsValue& value) {
+            style_element_disabled_set(r, el, value.is_truthy());
+        });
 }
 
 void setup_link_element(Iface& I) {

@@ -8,21 +8,41 @@ import subprocess
 import sys
 
 # Each input is one directional script run, not a bidi paragraph.
+# The fifth field is the run's BCP-47 language (Phase 1350): "und" shapes
+# under the script's `defaultLangSys`, and a named language selects the
+# font's `LangSys` record for it. The language-tagged cases pin the mapping
+# and the selection: `sr`/`mk` reach DejaVu's `SRB `/`MKD ` `locl` forms of
+# бгдпт where `ru` — no record of its own — keeps the default ones.
 CASES = [
-    ("empty", "", "Latn", "ltr"),
-    ("latin", "Hello world", "Latn", "ltr"),
-    ("kerning", "AVATAR To Wa", "Latn", "ltr"),
-    ("ligatures", "office affinity ffi fl", "Latn", "ltr"),
-    ("combining", "a\u0301 x\u0323\u0301", "Latn", "ltr"),
-    ("greek", "Ελληνικά", "Grek", "ltr"),
-    ("cyrillic", "Привет", "Cyrl", "ltr"),
-    ("hebrew", "שלום", "Hebr", "rtl"),
-    ("hebrew-marks", "שָׁלוֹם", "Hebr", "rtl"),
-    ("arabic", "سلام", "Arab", "rtl"),
-    ("arabic-marks", "السَّلَامُ", "Arab", "rtl"),
-    ("arabic-zwnj", "ب\u200cب", "Arab", "rtl"),
-    ("arabic-zwj", "ب\u200dب", "Arab", "rtl"),
-    ("devanagari", "नमस्ते", "Deva", "ltr"),
+    ("empty", "", "Latn", "ltr", "und"),
+    ("latin", "Hello world", "Latn", "ltr", "und"),
+    ("kerning", "AVATAR To Wa", "Latn", "ltr", "und"),
+    ("ligatures", "office affinity ffi fl", "Latn", "ltr", "und"),
+    ("combining", "a\u0301 x\u0323\u0301", "Latn", "ltr", "und"),
+    ("greek", "Ελληνικά", "Grek", "ltr", "und"),
+    ("cyrillic", "Привет", "Cyrl", "ltr", "und"),
+    ("hebrew", "שלום", "Hebr", "rtl", "und"),
+    ("hebrew-marks", "שָׁלוֹם", "Hebr", "rtl", "und"),
+    ("arabic", "سلام", "Arab", "rtl", "und"),
+    ("arabic-marks", "السَّلَامُ", "Arab", "rtl", "und"),
+    ("arabic-zwnj", "ب\u200cب", "Arab", "rtl", "und"),
+    ("arabic-zwj", "ب\u200dب", "Arab", "rtl", "und"),
+    ("devanagari", "नमस्ते", "Deva", "ltr", "und"),
+    # Language-tagged (Phase 1350).
+    ("locl-und", "бгдпт", "Cyrl", "ltr", "und"),
+    ("locl-sr", "бгдпт", "Cyrl", "ltr", "sr"),
+    ("locl-sr-latn", "бгдпт", "Cyrl", "ltr", "sr-Latn"),
+    ("locl-mk", "бгдпт", "Cyrl", "ltr", "mk"),
+    ("locl-ru-control", "бгдпт", "Cyrl", "ltr", "ru"),
+    ("locl-ro-comma", "șț", "Latn", "ltr", "ro"),
+    ("locl-ro-cedilla", "şţ", "Latn", "ltr", "ro"),
+    ("locl-mo", "șț", "Latn", "ltr", "mo"),
+    ("locl-ca", "l\u00b7l", "Latn", "ltr", "ca"),
+    ("locl-ur", "سلام", "Arab", "rtl", "ur"),
+    ("locl-sd", "سلام", "Arab", "rtl", "sd"),
+    ("locl-ku", "سلام", "Arab", "rtl", "ku"),
+    ("locl-unknown", "бгдпт", "Cyrl", "ltr", "zz"),
+    ("locl-unmapped-script", "你好", "Hani", "ltr", "ja"),
 ]
 
 
@@ -107,14 +127,14 @@ def main():
     hb.ot_font_set_funcs(font)
     font.scale = (face.upem, face.upem)
     results = []
-    for name, text, script, direction in CASES:
+    for name, text, script, direction, case_language in CASES:
         buf = hb.Buffer()
         buf.add_str(text)
-        buf.script, buf.direction, buf.language = script, direction, "und"
+        buf.script, buf.direction, buf.language = script, direction, case_language
         hb.shape(font, buf)
         expected = [[g.codepoint, p.x_advance, p.y_advance, p.x_offset, p.y_offset, g.cluster]
                     for g, p in zip(buf.glyph_infos or [], buf.glyph_positions or [])]
-        proc = subprocess.run([args.probe, str(args.font), direction,
+        proc = subprocess.run([args.probe, str(args.font), direction, "--lang", case_language,
                                *[f"{ord(c):x}" for c in text]],
                               capture_output=True, text=True, timeout=15, check=True)
         actual = json.loads(proc.stdout)
@@ -137,12 +157,15 @@ def main():
             placement["status"] = "unsupported"
         placement["verified_blank_glyphs"] = sorted(blanks)
         results.append(dict(name=name, text=text, script=script, direction=direction,
+                            language=case_language,
                             status=status, harfbuzz=expected, litebird=actual,
                             placement=placement))
         print(f"{name}: {status}; {placement['status']}", file=sys.stderr)
     report = dict(font=str(args.font), sha256=hashlib.sha256(data).hexdigest(),
                   uharfbuzz=hb.__version__, harfbuzz=hb.version_string(),
-                  units_per_em=face.upem, language="und", features="defaults",
+                  units_per_em=face.upem,
+                  language="per case; 'und' unless the case names one (Phase 1350)",
+                  features="defaults",
                   fields=["glyph", "x_advance", "y_advance", "x_offset", "y_offset", "cluster"],
                   results=results)
     rendered = json.dumps(report, ensure_ascii=False, indent=2) + "\n"

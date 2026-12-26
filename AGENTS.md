@@ -688,6 +688,8 @@ was when the last watch ended.
 | | | | |
 | ~~**A non-empty `Range` has no client rectangles or bounding box**~~ **Done in Phase 1372** ([phase](docs/phases/1372-a-range-rect-is-measured-in-the-face-the-page-asked-for.md), [finding](docs/findings/1372-the-range-asked-for-the-normal-face.md)) ([task](docs/tasks/1346-range-rectangles-return-empty-geometry.md)) | | | |
 | | | | |
+| ~~**A range's rectangle takes no unit snap, a `br` the range holds whole has no caret, a gap the line collapses away splits one node's run, and an inline under a covered inline of its own shows a box of its own**~~ **Done in Phase 1387** ([phase](docs/phases/1387-a-range-answers-its-client-rectangles.md), [finding](docs/findings/1387-four-rect-semantics-the-fold-found-and-mended.md)) ([task](docs/tasks/1387-a-range-rect-edges-take-no-unit-snap.md)) | | | |
+| | | | |
 | **A font with no `smcp` gets no small caps: Chromium uppercases and shrinks, and `ctx.fontVariantCaps` and `font-feature-settings: "smcp" 1` select no face either** ([task](docs/tasks/1349-small-caps-a-font-does-not-have.md)) | | [phase 1349](docs/phases/1349-font-variant-caps-asks-the-font-for-its-caps.md) | found by 1349 |
 | | | | |
 | **The objects a tree hands out, by three implementations** ([task](docs/tasks/913-the-objects-a-tree-hands-out.md)) | | | |
@@ -859,6 +861,7 @@ was when the last watch ended.
 | **`getComputedStyle` answers the element's own style for `::first-line` and every other pseudo-element** ([task](docs/tasks/930-getcomputedstyle-answers-the-elements-own-style-for-every-other.md)) | | | |
 | | | | |
 | ~~**The engine reads at most 256 stylesheets: a page with more has no rule, and no generated box, after the 256th**~~ **Done in Phase 1230** ([phase](docs/phases/1230-a-document-reads-all-its-stylesheets.md), [finding](docs/findings/1230-the-256th-sheet-was-the-last-one-read.md)) ([task](docs/tasks/990-the-engine-reads-at-most-256-stylesheets.md)) | | | |
+| **The record of a written sheet ends when the browser's sheet does** ([task](docs/tasks/1107-the-record-of-a-written-sheet-ends-when-the-browsers-does.md)) | | | |
 | | | | |
 | ~~**An inline generated box takes no padding, border or margin: it is laid out as its text alone**~~ **Done in Phase 1172** ([phase](docs/phases/1172-inline-generated-boxes-take-inline-edges.md), [finding](docs/findings/1172-an-inline-pseudo-was-only-a-text-run.md)) ([task](docs/tasks/990-an-inline-generated-box-takes-no-padding-border-or-margin.md)) | | | |
 | | | | |
@@ -934,6 +937,8 @@ was when the last watch ended.
 | | | | |
 | | | | |
 | ~~**A box answers the area it would scroll**~~ ([task](docs/tasks/a-box-answers-the-area-it-would-scroll.md)) | | [phase 1355](docs/phases/1355-a-scroll-offset-moves-what-the-box-holds.md) | the offsets move it |
+| | | | |
+| ~~**A run is shaped under `defaultLangSys` whatever language the page writes it in**~~ **Done in Phase 1350** ([phase](docs/phases/1350-the-language-a-run-is-written-in-selects-its-language-system.md)) ([task](docs/tasks/1350-a-run-is-shaped-under-the-language-it-is-written-in.md)) | | | |
 | | | | |
 | **scrollIntoView: transformed geometry and asynchronous boundaries** ([task](docs/tasks/1373-scroll-into-view-boundaries.md)) | | | |
 | | | | |

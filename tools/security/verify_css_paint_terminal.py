@@ -1,5 +1,15 @@
 #!/usr/bin/env python3
-"""Check human CSS/paint dumps and their shared text filter without displaying attacks."""
+"""Check human CSS/paint dumps and their shared text filter without displaying attacks.
+
+The probe checks at the top pin `terminal_safe` itself, which deliberately
+keeps a tab and a newline. The two human dumps below do not print through it
+any more (Phase 1396): each declaration and each paint command is one
+structured line, so page text there goes through `terminal_safe_line`, and a
+page's own newline or tab shows as the two characters `\\n` or `\\t` instead
+of forging a line. A declaration value demonstrably carried both into
+`--dump-css` before that; painted text is segmented by layout at its line
+and tab breaks, so the paint checks pin the absence rather than a repair.
+"""
 import argparse
 import pathlib
 import random
@@ -80,8 +90,10 @@ def main():
         page.write_bytes(
             b'<html><head><meta charset="utf-8"><style>p {'
             b'--k\x1b]0;abc\x07: val; '
-            b'--probe:"css\xce\xa9\x1b]0;OWNED\x07X\xc2\x9bY"; color:red;'
-            b'}</style></head><body><p>paint\xce\xa9&#27;]52;c;OWNED&#7;X\xc2\x9bY</p></body></html>')
+            b'--probe:"css\xce\xa9\x1b]0;OWNED\x07X\xc2\x9bY"; color:red; '
+            b'--k2: one\ntwo\tend;'
+            b'}</style></head><body><p>paint\xce\xa9&#27;]52;c;OWNED&#7;X\xc2\x9bY</p>'
+            b'<pre>pre1\npre2</pre></body></html>')
         result = subprocess.run([str(binary), '--dump-css', '--dump-paint', '--render-bmp', str(bmp), str(page)],
                                 capture_output=True, timeout=30)
         check('real CLI completes', result.returncode == 0 and result.stderr == b'')
@@ -98,6 +110,15 @@ def main():
               b'paint\xce\xa9' + REPLACEMENT + b']52;c;OWNED' + REPLACEMENT + b'X' + REPLACEMENT + b'Y' in paint)
         check('neither human dump contains raw ESC, BEL or C1',
               all(b not in section for section in (css, paint) for b in (b'\x1b', b'\x07', b'\xc2\x9b')))
+        # Phase 1396: a declaration's value carried a literal newline and tab
+        # into --dump-css, forging a line of its own. On these one-line
+        # structured dumps both show as two characters instead.
+        check('CSS value shows its newline and tab, escaped',
+              b'one\\ntwo\\tend;' in css)
+        check('CSS dump forges no line and keeps no raw tab',
+              b'\t' not in css and b'\ntwo' not in css)
+        check('paint dump keeps no raw tab and keeps the pre text whole',
+              b'\t' not in paint and b'"pre1"' in paint and b'"pre2"' in paint)
         # This is a machine-readable corpus format, not a human dump.
         tree = subprocess.run([str(binary), '--dump-dom-webplatform', str(page)], capture_output=True, timeout=30)
         check('webplatform tree data remains unchanged', tree.returncode == 0 and b'paint\xce\xa9\x1b]52;c;OWNED\x07X\xc2\x9bY' in tree.stdout)

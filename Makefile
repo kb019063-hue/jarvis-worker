@@ -98,6 +98,7 @@ SRCS = src/common/Color.cpp \
        src/js/BuiltinsIntl.cpp \
        src/js/RegExpUnicodeTables.cpp \
        src/js/BuiltinsDate.cpp \
+       src/js/BuiltinsStreams.cpp \
        src/js/BuiltinsWeakRef.cpp \
        src/js/Json.cpp \
        src/js/Promise.cpp \
@@ -159,7 +160,7 @@ XML_FLOOR ?= 1718
 # Subtests of the web-platform-tests in tests/wpt that must pass. Each of the
 # others is listed with its reason in tests/wpt/expected-failures.txt; the
 # runner also fails on one that fails and is not listed.
-WPT_FLOOR ?= 10136
+WPT_FLOOR ?= 11513
 # Days a pinned copy of the tests may go unsaid before `make wpt` says so:
 # the head of tests/wpt/MANIFEST.txt carries the commit and its date, and
 # nothing else here notices a copy that is right and old at once (Phase

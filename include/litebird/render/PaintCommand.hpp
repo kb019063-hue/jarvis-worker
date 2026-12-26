@@ -151,6 +151,13 @@ struct DrawTextCommand {
     /// Inherited OpenType script context propagated from the inline formatting
     /// context (`0` = none, `DFLT`, or a strong OpenType script tag).
     uint32_t script_context{0};
+    /// The run's BCP-47 language, carried for the same reason as the family,
+    /// the slant and the kerning: layout measured the run under the OpenType
+    /// language system this names (`sr` shapes under `SRB ` where `ru` shapes
+    /// under the script default), and a painter that shaped it as another
+    /// language would draw different glyphs into the box layout made for
+    /// these (Phase 1350). Empty is "no language": the script default.
+    std::string language;
 };
 
 struct DrawImageCommand {

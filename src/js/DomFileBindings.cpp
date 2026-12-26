@@ -1,14 +1,14 @@
 // Blob, File and FileReader.
 //
 // A blob here is a run of bytes kept as a string. Its content can be read as
-// text or a data: URL, or copied into an ArrayBuffer; streaming is not
-// implemented yet.
+// text or a data: URL, copied into an ArrayBuffer, or streamed.
 
 #include "litebird/common/Base64.hpp"
 #include "litebird/js/DomBindings.hpp"
 #include "litebird/js/EventLoop.hpp"
 #include "litebird/js/JsBuiltins.hpp"
 #include "litebird/js/Promise.hpp"
+#include "litebird/js/Streams.hpp"
 #include "litebird/js/TypedArray.hpp"
 
 #include <algorithm>
@@ -117,6 +117,8 @@ void setup_blob(Iface& I) {
         const JsValue view = typed_array_from_bytes(this_blob().bytes);
         return Promise::make_resolved(view.get_property("buffer"));
     });
+    I.method("bytes", 0, [](Realm&, Args) { return Promise::make_resolved(typed_array_from_bytes(this_blob().bytes)); });
+    I.method("stream", 0, [](Realm& r, Args) { return make_byte_stream(r, this_blob().bytes); });
 }
 
 void setup_file(Iface& I) {
@@ -303,6 +305,7 @@ void register_file_interfaces() {
     register_interface({"Blob", nullptr, setup_blob, construct_blob, 0, nullptr});
     register_interface({"File", "Blob", setup_file, construct_file, 2, nullptr});
     register_interface({"FileReader", "EventTarget", setup_reader, construct_reader, 0, nullptr});
+    register_stream_interfaces();
 }
 
 } // namespace dom

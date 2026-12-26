@@ -7,32 +7,47 @@ int main(int argc, char** argv) {
     try {
         if (argc < 3 || (std::string(argv[2]) != "ltr" && std::string(argv[2]) != "rtl"))
             throw std::runtime_error(
-                "usage: shaping-probe FONT ltr|rtl [--caps=HEX] [hex codepoints...]");
+                "usage: shaping-probe FONT ltr|rtl [--lang BCP47] [--caps=HEX] [hex codepoints...]");
         litebird::TrueTypeFont font;
         if (!font.load_file(argv[1])) throw std::runtime_error("cannot load font");
         // `--caps=HEX` asks the same face for CSS `font-variant-caps`' features
-        // (Phase 1349); without it the probe answers what it always answered,
-        // which is what the shaping oracle's own cases compare.
+        // (Phase 1349); `--lang BCP47` shapes under the language systems the
+        // subtag names (Phase 1350, `sr` -> `SRB `); without them the probe
+        // answers what it always answered, which is what the shaping oracle's
+        // own cases compare.
         uint8_t caps_flags = litebird::TrueTypeFont::kCapsNone;
-        int first_codepoint = 3;
-        if (argc > 3 && std::string(argv[3]).rfind("--caps=", 0) == 0) {
-            const std::string hex = std::string(argv[3]).substr(7);
-            size_t end;
-            const unsigned long v = std::stoul(hex, &end, 16);
-            if (end != hex.size() || v > 0xFFu) throw std::runtime_error("invalid caps flags");
-            caps_flags = static_cast<uint8_t>(v);
-            first_codepoint = 4;
+        std::string language;
+        int argi = 3;
+        while (argi < argc) {
+            const std::string arg = argv[argi];
+            if (arg == "--lang" && argi + 1 < argc) {
+                language = argv[argi + 1];
+                argi += 2;
+            } else if (arg.rfind("--caps=", 0) == 0) {
+                const std::string hex = arg.substr(7);
+                size_t end;
+                const unsigned long v = std::stoul(hex, &end, 16);
+                if (end != hex.size() || v > 0xFFu) throw std::runtime_error("invalid caps flags");
+                caps_flags = static_cast<uint8_t>(v);
+                argi += 1;
+            } else {
+                break;
+            }
         }
         std::vector<uint32_t> text;
-        for (int i = first_codepoint; i < argc; ++i) {
+        for (; argi < argc; ++argi) {
             size_t end;
-            auto cp = std::stoul(argv[i], &end, 16);
-            if (argv[i][end] || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff))
+            auto cp = std::stoul(argv[argi], &end, 16);
+            if (argv[argi][end] || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff))
                 throw std::runtime_error("invalid Unicode scalar");
             text.push_back(cp);
         }
+        // Phase 1350: `--lang` shapes under the language systems a BCP-47
+        // subtag names (`sr` -> `SRB `); without it the run is `und`, the
+        // script's `defaultLangSys`.
         auto glyphs = font.shape_glyphs(text, true, std::string(argv[2]) == "rtl",
-                                        litebird::TrueTypeFont::kLigNormal, {}, caps_flags);
+                                        litebird::TrueTypeFont::kLigNormal, {}, caps_flags,
+                                        litebird::ot_language_tags(language));
         std::cout << "[";
         bool first = true;
         for (const auto& g : glyphs) {

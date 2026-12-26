@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace litebird {
 namespace dom {
@@ -1213,6 +1214,9 @@ struct Ctx {
     std::shared_ptr<Document> doc;
     std::shared_ptr<LayoutBox> root;
     bool ok{false};
+    // The elements whose layout box is an inline box, so a rect walk can tell
+    // a styled inline from a block without re-resolving styles.
+    std::unordered_set<const Node*> inline_nodes;
 
     struct Piece {           // one text node's slice on one line
         std::size_t text_index{0};
@@ -1273,6 +1277,13 @@ struct Ctx {
             resolver.add_stylesheet(author_sets_white_space ? pre_where_sheet : pre_tag_sheet);
         }
         root = LayoutTree::build(doc, resolver, vw, vh);
+        std::function<void(const LayoutBox&)> note_inline = [&](const LayoutBox& b) {
+            if (b.box_type == BoxType::InlineNode && b.node) inline_nodes.insert(b.node.get());
+            for (const auto& child : b.children) {
+                if (child) note_inline(*child);
+            }
+        };
+        if (root) note_inline(*root);
         if (!root) return;
         build_lines(*root);
         if (lines.empty()) return;
@@ -2085,12 +2096,15 @@ struct Ctx {
             const int fw = style ? style->font_weight : 400;
             const std::string fam = style ? style->font_family : std::string();
             const bool it = style && style->font_style != FontStyle::Normal;
+            const std::string lang = style ? style->lang : std::string();
             const std::size_t upto = std::min(p.offset, chosen->end);
             const std::string slice = frag.is_rtl_visual
                 ? utf8_prefix(ti.units, upto, chosen->end)
                 : utf8_prefix(ti.units, chosen->begin, upto);
             x_out = frag.rect.x + fonts.measure_text(slice, fs, fw, fam, it, false,
-                                                     style ? style->font_width_class() : 5);
+                                                     style ? style->font_width_class() : 5,
+                                                     true, false, TrueTypeFont::kLigNormal,
+                                                     0u, 0.0f, 0.0f, TrueTypeFont::kCapsNone, lang);
             return true;
         }
         float x = ref.line->rect.x;
@@ -2101,16 +2115,21 @@ struct Ctx {
             const int fw = style ? style->font_weight : 400;
             const std::string fam = style ? style->font_family : std::string();
             const bool it = style && style->font_style != FontStyle::Normal;
+            const std::string lang = style ? style->lang : std::string();
             if (piece.text_index == pit->second && p.offset >= piece.begin && p.offset <= piece.end) {
                 const std::size_t upto = std::min(p.offset, piece.end);
                 const std::string prefix = utf8_prefix(ti.units, piece.begin, upto);
                 x += fonts.measure_text(prefix, fs, fw, fam, it, false,
-                                        style ? style->font_width_class() : 5);
+                                        style ? style->font_width_class() : 5,
+                                        true, false, TrueTypeFont::kLigNormal, 0u, 0.0f, 0.0f,
+                                        TrueTypeFont::kCapsNone, lang);
                 x_out = x;
                 return true;
             }
             x += fonts.measure_text(utf8_prefix(ti.units, piece.begin, piece.end), fs, fw, fam, it, false,
-                                    style ? style->font_width_class() : 5);
+                                    style ? style->font_width_class() : 5,
+                                    true, false, TrueTypeFont::kLigNormal, 0u, 0.0f, 0.0f,
+                                    TrueTypeFont::kCapsNone, lang);
         }
         return false;
     }
@@ -2229,8 +2248,11 @@ struct Ctx {
             const int fw = style ? style->font_weight : 400;
             const std::string fam = style ? style->font_family : std::string();
             const bool ital = style && style->font_style != FontStyle::Normal;
+            const std::string lang = style ? style->lang : std::string();
             const float frag_w = fonts.measure_text(utf8_prefix(ti.units, begin, end), fs, fw, fam, ital, false,
-                                                    style ? style->font_width_class() : 5);
+                                                    style ? style->font_width_class() : 5,
+                                                    true, false, TrueTypeFont::kLigNormal, 0u, 0.0f, 0.0f,
+                                                    TrueTypeFont::kCapsNone, lang);
             const bool from_source = fi < ref.line->sources.size();
             const float fx0 = from_source ? frag.rect.x : x;
             const float fx1 = fx0 + frag_w;
@@ -2251,11 +2273,15 @@ struct Ctx {
                     // boundary is the width of the logical tail past it.
                     const std::string tail = utf8_prefix(ti.units, o, end);
                     px = fx0 + fonts.measure_text(tail, fs, fw, fam, ital, false,
-                                                  style ? style->font_width_class() : 5);
+                                                  style ? style->font_width_class() : 5,
+                                                  true, false, TrueTypeFont::kLigNormal, 0u, 0.0f, 0.0f,
+                                                  TrueTypeFont::kCapsNone, lang);
                 } else {
                     const std::string prefix = utf8_prefix(ti.units, begin, o);
                     px = fx0 + fonts.measure_text(prefix, fs, fw, fam, ital, false,
-                                                  style ? style->font_width_class() : 5);
+                                                  style ? style->font_width_class() : 5,
+                                                  true, false, TrueTypeFont::kLigNormal, 0u, 0.0f, 0.0f,
+                                                  TrueTypeFont::kCapsNone, lang);
                 }
                 out.push_back(LinePoint{px, point, fi, fx0, fx1, from_source && frag.is_rtl_visual});
             }
@@ -2436,6 +2462,40 @@ struct Ctx {
         return true;
     }
 
+    // The last rendered text before a node in document order: the nearest
+    // text-bearing sibling behind it, that sibling's own last rendered
+    // descendant when it is an element — `ab<b>cd</b><br>ef`'s br ends the
+    // line the b's `cd` sits on, not the `ab` before the b, and the caret
+    // just before the br is the end of `cd` (Chromium 158 answers
+    // `38.53,0 0x19` for a range around that br, and the same one line's
+    // end after `<i>x</i><b>y</b>`).
+    std::shared_ptr<Node> last_rendered_text_before(const std::shared_ptr<Node>& from) const {
+        for (std::shared_ptr<Node> sib = from->previous_sibling(); sib;
+             sib = sib->previous_sibling()) {
+            if (sib->is_text()) {
+                const auto it = info.find(sib.get());
+                if (it != info.end() && it->second.vis1 > 0) return sib;
+                continue;
+            }
+            if (!sib->is_element()) continue;
+            std::shared_ptr<Node> last;
+            std::function<void(const std::shared_ptr<Node>&)> dive =
+                [&](const std::shared_ptr<Node>& n) {
+                    for (const auto& child : n->children()) {
+                        if (child->is_text()) {
+                            const auto it = info.find(child.get());
+                            if (it != info.end() && it->second.vis1 > 0) last = child;
+                        } else {
+                            dive(child);
+                        }
+                    }
+                };
+            dive(sib);
+            if (last) return last;
+        }
+        return nullptr;
+    }
+
     // `trailing_caret` is the zero-width rect a range's end earns when it
     // covers no text: `getClientRects()` lists it, `getBoundingClientRect()`
     // does not (Chromium 158: the rect list has `0,63,0,24` and the union
@@ -2482,9 +2542,28 @@ struct Ctx {
                     const float right = std::max(xa, xb);
                     // One rect a run, as Chromium answers it: two fragments of
                     // one text node that meet on the line are one piece of the
-                    // same text however the line was broken into them.
+                    // same text however the line was broken into them — and a
+                    // gap the line collapses away joins them just the same,
+                    // because no rendered glyph separates the two sides (the
+                    // second space of `ab  cd` belongs to no piece, and the
+                    // browser answers one 48.17-wide rect where splitting at
+                    // the gap answers 28.9 and 19.27). Whitespace the style
+                    // preserves is rendered and does not join.
+                    const bool collapsed_gap = so > last_end && [&] {
+                        if (!(frag.style && !frag.style->preserves_spaces())) return false;
+                        const auto ti_it = info.find(node.get());
+                        if (ti_it == info.end()) return false;
+                        for (std::size_t k = last_end; k < so && k < ti_it->second.units.size(); ++k) {
+                            const char16_t c = ti_it->second.units[k];
+                            if (c != u' ' && c != u'\t' && c != u'\n' && c != u'\r' && c != u'\f') {
+                                return false;
+                            }
+                        }
+                        return true;
+                    }();
                     if (!out.empty() && last_node && last_node.get() == node.get() &&
-                        last_end == so && std::fabs(last_right - left) <= 0.01f) {
+                        (last_end == so || collapsed_gap) &&
+                        std::fabs(last_right - left) <= 0.01f) {
                         out.back().width += right - left;
                         last_end = eo;
                         last_right = right;
@@ -2512,12 +2591,52 @@ struct Ctx {
                 }
                 if (!node->is_element()) return;
                 const auto& el = static_cast<const Element&>(*node);
-                // An element the range holds whole contributes its box; its
-                // children still contribute theirs in turn.
                 const Boundary first(node, 0);
                 const Boundary last(node, node->children().size());
-                if (compare_points(first, a) > 0 && compare_points(last, b) < 0 && el.has_layout_box() &&
-                    root_of(node) == root_of(a.node)) {
+                const bool holds_whole = compare_points(first, a) > 0 && compare_points(last, b) < 0 &&
+                                         root_of(node) == root_of(a.node);
+                // A `br` the range holds whole answers the zero-width rect a
+                // caret just before it stands in — the end of the line it
+                // ends, as tall as the line (Chromium 158 on `ab<br>cd`, a
+                // range from after `ab` to before `cd`: `19.27,95 0x19`, the
+                // first line's end, with both boundaries sitting on the br's
+                // own edges). A br with no rendered text behind it on the line
+                // has no caret column to ask and adds none here.
+                if (holds_whole && !el.is_foreign() && el.tag_name() == "br") {
+                    if (std::shared_ptr<Node> prev = last_rendered_text_before(node)) {
+                        const auto ti_it = info.find(prev.get());
+                        if (ti_it != info.end() && ti_it->second.vis1 > 0) {
+                            RangeRect caret;
+                            if (caret_rect_at(Boundary(prev, ti_it->second.vis1), caret)) {
+                                out.push_back(caret);
+                            }
+                        }
+                    }
+                    last_node = nullptr;
+                    return;
+                }
+                // An element the range holds whole contributes its box; its
+                // children still contribute theirs in turn — except that only
+                // the outermost covered inline of a chain shows its box: an
+                // inline the browser reaches through a covered inline of its
+                // own adds none (Chromium 158 on `<b><i>xy</i></b>` wholly
+                // covered: the b's box and the text's, no i's box of its own;
+                // a block the range holds whole keeps its box beside its
+                // text's, which is why a whole-paragraph range answers the
+                // paragraph's box as well).
+                bool covered_inline_above = false;
+                for (std::shared_ptr<Node> anc = node->parent();
+                     anc && anc->is_element(); anc = anc->parent()) {
+                    const auto& ae = static_cast<const Element&>(*anc);
+                    const Boundary af(anc, 0);
+                    const Boundary al(anc, anc->children().size());
+                    if (compare_points(af, a) > 0 && compare_points(al, b) < 0 && ae.has_layout_box() &&
+                        inline_nodes.count(anc.get())) {
+                        covered_inline_above = true;
+                        break;
+                    }
+                }
+                if (holds_whole && el.has_layout_box() && !covered_inline_above) {
                     const Rect box = el.bounding_box();
                     float ax = 0.0f, ay = 0.0f;
                     scroll_offsets_of(*node, ax, ay);
@@ -3004,7 +3123,27 @@ std::vector<Ctx::RangeRect> range_viewport_rects(Realm& realm, const RangeState&
     if (!same_boundary_root(state.start, state.end)) return {};
     Ctx ctx(realm, state.start.node);
     if (!ctx.ok) return {};
-    return ctx.range_rects(state.start, state.end, trailing_caret);
+    std::vector<Ctx::RangeRect> rects = ctx.range_rects(state.start, state.end, trailing_caret);
+    // The browser's rect edges are LayoutUnits: a rect's left edge floors to
+    // 1/64 px and its right edge ceils, and a zero-width one floors its x to
+    // the unit as a left edge does (measured against Chromium 158: the `cd`
+    // of `abcd`, a range from offset 1, is 19.28 wide — 28.91 − 9.63 — where
+    // the whole node's rect of the same two letters is 19.27; a caret between
+    // glyphs of `abcd` floors — 9.625 at offset 1, 28.890625 at offset 3 —
+    // where a rounded one would answer a hundredth higher on both).
+    for (Ctx::RangeRect& rect : rects) {
+        if (rect.width == 0.0f) {
+            rect.x = std::floor(rect.x * 64.0f) / 64.0f;
+        } else {
+            const float right = std::ceil((rect.x + rect.width) * 64.0f) / 64.0f;
+            rect.x = std::floor(rect.x * 64.0f) / 64.0f;
+            rect.width = right - rect.x;
+        }
+        const float bottom = std::ceil((rect.y + rect.height) * 64.0f) / 64.0f;
+        rect.y = std::floor(rect.y * 64.0f) / 64.0f;
+        rect.height = bottom - rect.y;
+    }
+    return rects;
 }
 
 JsValue rect_object(Realm& realm, const Ctx::RangeRect& rect) {

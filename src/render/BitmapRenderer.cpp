@@ -592,12 +592,13 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                             run.baseline_offset,
                             run.script_context,
                             // The mask is the same line the fill paints, so it
-                            // takes the same slant, the same separations and the
-                            // same caps.
+                            // takes the same slant, the same separations, the
+                            // same caps and the same language.
                             run.font_oblique_skew,
                             run.letter_spacing,
                             run.word_spacing,
-                            run.font_caps
+                            run.font_caps,
+                            run.language
                         );
                     }
                     std::vector<Color> group = std::move(m_pixels);
@@ -1370,7 +1371,8 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                 arg.font_oblique_skew,
                 arg.letter_spacing,
                 arg.word_spacing,
-                arg.font_caps
+                arg.font_caps,
+                arg.language
             );
         } else if constexpr (std::is_same_v<T, DrawImageCommand>) {
             if (arg.image && arg.image->is_valid()) {

@@ -399,9 +399,18 @@ TEST(getcomputedstyle_with_many_container_rules) {
         }
         return std::chrono::duration<double, std::milli>(stop - start).count();
     };
+    // Every window's time is printed, not only a failing one. The sanitizer
+    // lane's budget has been argued about twice on the board (24 December 2026,
+    // 04:34 and 04:57 UTC: Weaver and Turaco) and a run that passes says
+    // nothing: `main` may sit at 290 ms of the 300 that `nested rules=4` is
+    // allowed, and no log can show it. What would decide that is the number of
+    // a passing run, which these lines write. Nothing here asserts more or
+    // less than it did.
     for (const int rules : {2, 4, 8, 16, 32}) {
         const double taken = milliseconds(task_page(rules), rules, false);
         const double allowed = 100.0 + 50.0 * rules;
+        std::cerr << "container rules: 32 calls with " << rules << " rules took " << taken
+                  << " ms of " << allowed << " allowed\n";
         if (taken > allowed) {
             std::cerr << "container rules: 32 calls with " << rules << " rules took " << taken << " ms, more than "
                       << allowed << " ms\n";
@@ -413,6 +422,8 @@ TEST(getcomputedstyle_with_many_container_rules) {
         for (int i = 0; i < rules; ++i) rules_text += rule_for(i);
         const double taken = milliseconds(nested_page(rules_text, 32), rules, true);
         const double allowed = 100.0 + 50.0 * rules;
+        std::cerr << "container rules: 32 calls with " << rules << " nested rules took " << taken
+                  << " ms of " << allowed << " allowed\n";
         if (taken > allowed) {
             std::cerr << "container rules: 32 calls with " << rules << " nested rules took " << taken
                       << " ms, more than " << allowed << " ms\n";

@@ -2,6 +2,7 @@
 #include "litebird/dom/CustomElementRegistry.hpp"
 #include "litebird/dom/Document.hpp"
 #include "litebird/dom/TreeWalk.hpp"
+#include "litebird/net/Idna.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -1279,17 +1280,1164 @@ Validity validity(const Element& control) {
     return out;
 }
 
+// ---------------------------------------------------------------------------
+// The sentence Chromium writes for a validity flag.
+//
+// Measured control by control against Chromium 158 (en-US) in Phase 1436; the
+// sentences below are that browser's, and its own number text is what a bound
+// or a stepped value is printed in. Which controls are valid is not decided
+// here: `validity()` above stays the only judge of that, and this file only
+// words what it found.
+
+// A bound or stepped value is printed in blink::Decimal's text, not in
+// JavaScript's Number→string: `min="1e3"` answers `1e+3` where `min="1000"`
+// answers `1000`, because the literal's own coefficient and exponent are kept,
+// rounded to 15 significant digits when the exponent is negative, and printed
+// in decimal only while the exponent is at most zero and the value at least
+// 1e-7. The two nearest values of a step are computed in this arithmetic, so
+// the operations are here as well.
+struct Decimal {
+    int sign = 1;
+    bool nan = false;
+    bool infinite = false;
+    int exponent = 0;
+    std::uint64_t coefficient = 0;
+};
+
+constexpr int kDecimalExponentMax = 1023;
+constexpr int kDecimalExponentMin = -1023;
+constexpr int kDecimalPrecision = 18;
+constexpr std::uint64_t kDecimalMaxCoefficient = 999999999999999999ULL;
+constexpr int kDecimalSignificantDigits = 15; // DBL_DIG
+
+int decimal_digits(std::uint64_t value) {
+    int count = 0;
+    std::uint64_t power = 1;
+    while (value >= power) {
+        ++count;
+        if (power >= std::numeric_limits<std::uint64_t>::max() / 10) break;
+        power *= 10;
+    }
+    return count;
+}
+
+std::uint64_t decimal_scale_down(std::uint64_t value, int digits) {
+    while (digits-- > 0 && value) value /= 10;
+    return value;
+}
+
+std::uint64_t decimal_scale_up(std::uint64_t value, int digits) {
+    while (digits-- > 0) value *= 10;
+    return value;
+}
+
+Decimal decimal_make(int sign, int exponent, std::uint64_t coefficient) {
+    Decimal out;
+    if (exponent >= kDecimalExponentMin && exponent <= kDecimalExponentMax) {
+        while (coefficient > kDecimalMaxCoefficient) {
+            coefficient /= 10;
+            ++exponent;
+        }
+    }
+    if (exponent > kDecimalExponentMax) {
+        out.infinite = true;
+        out.sign = sign;
+        return out;
+    }
+    if (exponent < kDecimalExponentMin) return out;
+    out.coefficient = coefficient;
+    out.exponent = exponent;
+    out.sign = coefficient ? sign : 1;
+    return out;
+}
+
+Decimal decimal_nan() {
+    Decimal out;
+    out.nan = true;
+    return out;
+}
+
+Decimal decimal_infinite(int sign) {
+    Decimal out;
+    out.infinite = true;
+    out.sign = sign;
+    return out;
+}
+
+bool decimal_is_finite(const Decimal& value) { return !value.nan && !value.infinite; }
+
+bool decimal_is_zero(const Decimal& value) { return decimal_is_finite(value) && value.coefficient == 0; }
+
+Decimal decimal_int(std::int64_t value) {
+    const bool negative = value < 0;
+    const std::uint64_t magnitude =
+        negative ? static_cast<std::uint64_t>(-(value + 1)) + 1 : static_cast<std::uint64_t>(value);
+    return decimal_make(negative ? -1 : 1, 0, magnitude);
+}
+
+Decimal decimal_negated(const Decimal& value) {
+    if (value.nan) return value;
+    Decimal out = value;
+    out.sign = -out.sign;
+    if (out.coefficient == 0) out.sign = 1;
+    return out;
+}
+
+// The literal's own coefficient and exponent, as blink::Decimal reads it: at
+// most eighteen significant digits, digits past that only move the exponent.
+Decimal decimal_from_string(const std::string& text) {
+    enum State { Start, Sign, Zero, Digits, Dot, DotDigits, Exponent, ExponentSign, ExponentDigits };
+    State state = Start;
+    int sign = 1;
+    int exponent = 0;
+    int exponent_sign = 1;
+    int digits = 0;
+    int digits_after_dot = 0;
+    int extra_digits = 0;
+    std::uint64_t accumulator = 0;
+    for (const char ch : text) {
+        switch (state) {
+            case Digits:
+                if (ch >= '0' && ch <= '9') {
+                    if (digits < kDecimalPrecision) {
+                        ++digits;
+                        accumulator = accumulator * 10 + static_cast<std::uint64_t>(ch - '0');
+                    } else {
+                        ++extra_digits;
+                    }
+                    break;
+                }
+                if (ch == '.') { state = Dot; break; }
+                if (ch == 'e' || ch == 'E') { state = Exponent; break; }
+                return decimal_nan();
+            case Dot:
+            case DotDigits:
+                if (ch >= '0' && ch <= '9') {
+                    if (digits < kDecimalPrecision) {
+                        ++digits;
+                        ++digits_after_dot;
+                        accumulator = accumulator * 10 + static_cast<std::uint64_t>(ch - '0');
+                    }
+                    state = DotDigits;
+                    break;
+                }
+                if (ch == 'e' || ch == 'E') { state = Exponent; break; }
+                return decimal_nan();
+            case Exponent:
+                if (ch == '+') { exponent_sign = 1; state = ExponentSign; break; }
+                if (ch == '-') { exponent_sign = -1; state = ExponentSign; break; }
+                if (ch >= '0' && ch <= '9') { exponent = ch - '0'; state = ExponentDigits; break; }
+                return decimal_nan();
+            case ExponentDigits:
+                if (ch >= '0' && ch <= '9') {
+                    exponent = exponent * 10 + (ch - '0');
+                    if (exponent > kDecimalExponentMax + kDecimalPrecision) {
+                        if (accumulator) {
+                            return exponent_sign < 0 ? decimal_make(1, 0, 0) : decimal_infinite(sign);
+                        }
+                        return decimal_make(sign, 0, 0);
+                    }
+                    state = ExponentDigits;
+                    break;
+                }
+                return decimal_nan();
+            case ExponentSign:
+                if (ch >= '0' && ch <= '9') { exponent = ch - '0'; state = ExponentDigits; break; }
+                return decimal_nan();
+            case Sign:
+                if (ch >= '1' && ch <= '9') {
+                    accumulator = static_cast<std::uint64_t>(ch - '0');
+                    digits = 1;
+                    state = Digits;
+                    break;
+                }
+                if (ch == '0') { state = Zero; break; }
+                if (ch == '.') { state = Dot; break; }
+                return decimal_nan();
+            case Start:
+                if (ch >= '1' && ch <= '9') {
+                    accumulator = static_cast<std::uint64_t>(ch - '0');
+                    digits = 1;
+                    state = Digits;
+                    break;
+                }
+                if (ch == '-') { sign = -1; state = Sign; break; }
+                if (ch == '+') { sign = 1; state = Sign; break; }
+                if (ch == '0') { state = Zero; break; }
+                if (ch == '.') { state = Dot; break; }
+                return decimal_nan();
+            case Zero:
+                if (ch == '0') break;
+                if (ch >= '1' && ch <= '9') {
+                    accumulator = static_cast<std::uint64_t>(ch - '0');
+                    digits = 1;
+                    state = Digits;
+                    break;
+                }
+                if (ch == '.') { state = Dot; break; }
+                if (ch == 'e' || ch == 'E') { state = Exponent; break; }
+                return decimal_nan();
+        }
+    }
+    if (state == Zero) return decimal_make(sign, 0, 0);
+    if (state != Digits && state != ExponentDigits && state != DotDigits) return decimal_nan();
+    int result_exponent = exponent * exponent_sign - digits_after_dot + extra_digits;
+    if (result_exponent < kDecimalExponentMin) return decimal_make(1, 0, 0);
+    const int overflow = result_exponent - kDecimalExponentMax + 1;
+    if (overflow > 0) {
+        if (overflow + digits - digits_after_dot > kDecimalPrecision) return decimal_infinite(sign);
+        accumulator = decimal_scale_up(accumulator, overflow);
+        result_exponent -= overflow;
+    }
+    return decimal_make(sign, result_exponent, accumulator);
+}
+
+std::string decimal_to_string(const Decimal& value) {
+    if (value.infinite) return value.sign < 0 ? "-Infinity" : "Infinity";
+    if (value.nan) return "NaN";
+    std::string out;
+    if (value.sign < 0 && value.coefficient) out += '-';
+    int original_exponent = value.exponent;
+    std::uint64_t coefficient = value.coefficient;
+    if (original_exponent < 0) {
+        std::uint64_t last_digit = 0;
+        while (decimal_digits(coefficient) > kDecimalSignificantDigits) {
+            last_digit = coefficient % 10;
+            coefficient /= 10;
+            ++original_exponent;
+        }
+        if (last_digit >= 5) ++coefficient;
+        while (original_exponent < 0 && coefficient && coefficient % 10 == 0) {
+            coefficient /= 10;
+            ++original_exponent;
+        }
+    }
+    const std::string digits = std::to_string(coefficient);
+    int length = static_cast<int>(digits.size());
+    const int adjusted_exponent = original_exponent + length - 1;
+    if (original_exponent <= 0 && adjusted_exponent >= -6) {
+        if (original_exponent == 0) {
+            out += digits;
+            return out;
+        }
+        if (adjusted_exponent >= 0) {
+            for (int i = 0; i < length; ++i) {
+                out += digits[static_cast<std::size_t>(i)];
+                if (i == adjusted_exponent) out += '.';
+            }
+            return out;
+        }
+        out += "0.";
+        for (int i = adjusted_exponent + 1; i < 0; ++i) out += '0';
+        out += digits;
+        return out;
+    }
+    out += digits[0];
+    while (length >= 2 && digits[static_cast<std::size_t>(length - 1)] == '0') --length;
+    if (length >= 2) {
+        out += '.';
+        for (int i = 1; i < length; ++i) out += digits[static_cast<std::size_t>(i)];
+    }
+    if (adjusted_exponent) {
+        out += adjusted_exponent < 0 ? "e" : "e+";
+        out += std::to_string(adjusted_exponent);
+    }
+    return out;
+}
+
+struct AlignedDecimal {
+    int exponent = 0;
+    std::uint64_t lhs = 0;
+    std::uint64_t rhs = 0;
+};
+
+AlignedDecimal decimal_align(const Decimal& lhs, const Decimal& rhs) {
+    AlignedDecimal out;
+    const int lhs_exponent = lhs.exponent;
+    const int rhs_exponent = rhs.exponent;
+    out.exponent = std::min(lhs_exponent, rhs_exponent);
+    std::uint64_t lhs_coefficient = lhs.coefficient;
+    std::uint64_t rhs_coefficient = rhs.coefficient;
+    if (lhs_exponent > rhs_exponent) {
+        const int lhs_digit_count = decimal_digits(lhs_coefficient);
+        if (lhs_digit_count) {
+            const int shift = lhs_exponent - rhs_exponent;
+            const int overflow = lhs_digit_count + shift - kDecimalPrecision;
+            if (overflow <= 0) {
+                lhs_coefficient = decimal_scale_up(lhs_coefficient, shift);
+            } else {
+                lhs_coefficient = decimal_scale_up(lhs_coefficient, shift - overflow);
+                rhs_coefficient = decimal_scale_down(rhs_coefficient, overflow);
+                out.exponent += overflow;
+            }
+        }
+    } else if (lhs_exponent < rhs_exponent) {
+        const int rhs_digit_count = decimal_digits(rhs_coefficient);
+        if (rhs_digit_count) {
+            const int shift = rhs_exponent - lhs_exponent;
+            const int overflow = rhs_digit_count + shift - kDecimalPrecision;
+            if (overflow <= 0) {
+                rhs_coefficient = decimal_scale_up(rhs_coefficient, shift);
+            } else {
+                rhs_coefficient = decimal_scale_up(rhs_coefficient, shift - overflow);
+                lhs_coefficient = decimal_scale_down(lhs_coefficient, overflow);
+                out.exponent += overflow;
+            }
+        }
+    }
+    out.lhs = lhs_coefficient;
+    out.rhs = rhs_coefficient;
+    return out;
+}
+
+Decimal decimal_add(const Decimal& lhs, const Decimal& rhs) {
+    if (!decimal_is_finite(lhs) || !decimal_is_finite(rhs)) {
+        if (lhs.nan) return lhs;
+        if (rhs.nan) return rhs;
+        if (lhs.infinite && rhs.infinite) return lhs.sign == rhs.sign ? lhs : decimal_nan();
+        return lhs.infinite ? lhs : rhs;
+    }
+    const AlignedDecimal aligned = decimal_align(lhs, rhs);
+    if (lhs.sign == rhs.sign) {
+        const std::uint64_t sum = aligned.lhs + aligned.rhs;
+        return decimal_make(lhs.sign, aligned.exponent, sum);
+    }
+    if (aligned.lhs >= aligned.rhs) return decimal_make(lhs.sign, aligned.exponent, aligned.lhs - aligned.rhs);
+    return decimal_make(rhs.sign, aligned.exponent, aligned.rhs - aligned.lhs);
+}
+
+Decimal decimal_sub(const Decimal& lhs, const Decimal& rhs) {
+    if (!decimal_is_finite(lhs) || !decimal_is_finite(rhs)) {
+        if (lhs.nan) return lhs;
+        if (rhs.nan) return rhs;
+        if (lhs.infinite && rhs.infinite) return lhs.sign == rhs.sign ? decimal_nan() : lhs;
+        if (lhs.infinite) return lhs;
+        return decimal_infinite(-rhs.sign);
+    }
+    return decimal_add(lhs, decimal_negated(rhs));
+}
+
+Decimal decimal_mul(const Decimal& lhs, const Decimal& rhs) {
+    const int sign = lhs.sign == rhs.sign ? 1 : -1;
+    if (!decimal_is_finite(lhs) || !decimal_is_finite(rhs)) {
+        if (lhs.nan || rhs.nan) return decimal_nan();
+        if (decimal_is_zero(lhs) || decimal_is_zero(rhs)) return decimal_nan();
+        return decimal_infinite(sign);
+    }
+    unsigned __int128 product = static_cast<unsigned __int128>(lhs.coefficient) * rhs.coefficient;
+    int result_exponent = lhs.exponent + rhs.exponent;
+    while (product > std::numeric_limits<std::uint64_t>::max()) {
+        product /= 10;
+        ++result_exponent;
+    }
+    return decimal_make(sign, result_exponent, static_cast<std::uint64_t>(product));
+}
+
+Decimal decimal_div(const Decimal& lhs, const Decimal& rhs) {
+    const int sign = lhs.sign == rhs.sign ? 1 : -1;
+    if (!decimal_is_finite(lhs) || !decimal_is_finite(rhs)) {
+        if (lhs.nan || rhs.nan) return decimal_nan();
+        if (lhs.infinite && rhs.infinite) return decimal_nan();
+        if (lhs.infinite) return decimal_infinite(sign);
+        return decimal_make(sign, 0, 0);
+    }
+    if (decimal_is_zero(rhs)) return decimal_is_zero(lhs) ? decimal_nan() : decimal_infinite(sign);
+    int result_exponent = lhs.exponent - rhs.exponent;
+    if (decimal_is_zero(lhs)) return decimal_make(sign, result_exponent, 0);
+    std::uint64_t remainder = lhs.coefficient;
+    const std::uint64_t divisor = rhs.coefficient;
+    std::uint64_t result = 0;
+    for (;;) {
+        while (remainder < divisor && result < kDecimalMaxCoefficient / 10) {
+            remainder *= 10;
+            result *= 10;
+            --result_exponent;
+        }
+        if (remainder < divisor) break;
+        const std::uint64_t quotient = remainder / divisor;
+        if (result > kDecimalMaxCoefficient - quotient) break;
+        result += quotient;
+        remainder %= divisor;
+        if (!remainder) break;
+    }
+    if (remainder > divisor / 2) ++result;
+    return decimal_make(sign, result_exponent, result);
+}
+
+bool decimal_is_multiple_of_powers(std::uint64_t coefficient, int count) {
+    return !coefficient || !(coefficient % decimal_scale_up(1, count));
+}
+
+// Half away from zero.
+Decimal decimal_round(const Decimal& value) {
+    if (!decimal_is_finite(value) || value.exponent >= 0) return value;
+    std::uint64_t result = value.coefficient;
+    const int digit_count = decimal_digits(result);
+    const int drop = -value.exponent;
+    if (digit_count < drop) return decimal_make(1, 0, 0);
+    result = decimal_scale_down(result, drop - 1);
+    if (result % 10 >= 5) result += 10;
+    result /= 10;
+    return decimal_make(value.sign, 0, result);
+}
+
+Decimal decimal_floor(const Decimal& value) {
+    if (!decimal_is_finite(value) || value.exponent >= 0) return value;
+    std::uint64_t result = value.coefficient;
+    const int digit_count = decimal_digits(result);
+    const int drop = -value.exponent;
+    if (digit_count < drop) return value.sign < 0 ? decimal_int(-1) : decimal_make(1, 0, 0);
+    result = decimal_scale_down(result, drop);
+    if (value.sign < 0 && !decimal_is_multiple_of_powers(value.coefficient, drop)) ++result;
+    return decimal_make(value.sign, 0, result);
+}
+
+Decimal decimal_ceil(const Decimal& value) {
+    if (!decimal_is_finite(value) || value.exponent >= 0) return value;
+    std::uint64_t result = value.coefficient;
+    const int digit_count = decimal_digits(result);
+    const int drop = -value.exponent;
+    if (digit_count <= drop) return value.sign > 0 ? decimal_int(1) : decimal_make(1, 0, 0);
+    result = decimal_scale_down(result, drop);
+    if (value.sign > 0 && !decimal_is_multiple_of_powers(value.coefficient, drop)) ++result;
+    return decimal_make(value.sign, 0, result);
+}
+
+// -1, 0, 1, or 2 for unordered.
+int decimal_compare(const Decimal& lhs, const Decimal& rhs) {
+    const Decimal difference = decimal_sub(lhs, rhs);
+    if (difference.nan) return 2;
+    if (difference.infinite) return difference.sign < 0 ? -1 : 1;
+    if (!difference.coefficient) return 0;
+    return difference.sign < 0 ? -1 : 1;
+}
+
+Decimal decimal_abs(const Decimal& value) {
+    Decimal out = value;
+    out.sign = 1;
+    return out;
+}
+
+// Zero has no exponent in Chromium's number text: a computed candidate of 0 is
+// `0`, not `0.0`.
+std::string decimal_to_number_text(const Decimal& value) {
+    if (decimal_is_zero(value)) return value.sign < 0 ? "-0" : "0";
+    return decimal_to_string(value);
+}
+
+Decimal decimal_double_max() {
+    static const Decimal value = decimal_from_string("1.7976931348623157e+308");
+    return value;
+}
+
+// Chromium's a-number-is-too-small/large text prints the bound in the number's
+// own text; a bound that is not a number literal of its own is printed from the
+// value the engine parsed instead.
+std::string number_text_of_literal(const std::string& literal) {
+    if (literal.empty()) return {};
+    const char first = literal[0];
+    if (first != '-' && first != '.' && !(first >= '0' && first <= '9')) return {};
+    const Decimal value = decimal_from_string(literal);
+    if (!decimal_is_finite(value)) return {};
+    const Decimal largest = decimal_double_max();
+    if (decimal_compare(value, decimal_negated(largest)) < 0 || decimal_compare(value, largest) > 0) return {};
+    return decimal_to_string(decimal_is_zero(value) ? decimal_make(1, 0, 0) : value);
+}
+
+std::string number_text_of_double(double value) {
+    if (!std::isfinite(value)) return {};
+    if (value == std::floor(value) && std::fabs(value) < 1e15) {
+        return decimal_to_string(decimal_int(static_cast<std::int64_t>(value)));
+    }
+    char buffer[64];
+    std::snprintf(buffer, sizeof(buffer), "%.17g", value);
+    return decimal_to_string(decimal_from_string(buffer));
+}
+
+std::string two_digits(int value) {
+    char buffer[8];
+    std::snprintf(buffer, sizeof(buffer), "%02d", value);
+    return buffer;
+}
+
+const char* month_name(unsigned month) {
+    static const char* const names[] = {"January", "February", "March", "April", "May", "June", "July",
+                                        "August", "September", "October", "November", "December"};
+    return month >= 1 && month <= 12 ? names[month - 1] : "";
+}
+
+// The narrow no-break space Chromium puts before the meridiem (U+202F).
+const char* const kMeridiemSpace = "\xe2\x80\xaf";
+
+std::string clock_text(int hour, int minute, int second, int millisecond, bool with_seconds, bool with_milliseconds) {
+    const int hour12 = hour % 12 == 0 ? 12 : hour % 12;
+    std::string out = std::to_string(hour12) + ":" + two_digits(minute);
+    if (with_seconds) {
+        out += ":" + two_digits(second);
+        if (with_milliseconds) {
+            char buffer[8];
+            std::snprintf(buffer, sizeof(buffer), ".%03d", millisecond);
+            out += buffer;
+        }
+    }
+    out += kMeridiemSpace;
+    out += hour < 12 ? "AM" : "PM";
+    return out;
+}
+
+// A temporal value as Chromium serializes it. The step decides whether seconds
+// are part of the shape at all, and a nonzero second or millisecond puts them
+// back: `min="09:00:00.5"` answers `9:00:00.500 AM` even at the default step.
+std::string serialize_temporal(const std::string& type, std::int64_t value, bool has_step, std::int64_t step) {
+    int format = 0; // 0: no seconds, 1: seconds, 2: milliseconds
+    if (has_step) {
+        if (step % 1000 != 0) format = 2;
+        else if (step % 60000 != 0) format = 1;
+    }
+    if (type == "month") return format_month_count(value);
+    const std::int64_t days = floor_div_i64(value, 86400000);
+    const std::int64_t day_ms = floor_mod_i64(value, 86400000);
+    const int total_seconds = static_cast<int>(day_ms / 1000);
+    const int second = total_seconds % 60;
+    const int millisecond = static_cast<int>(day_ms % 1000);
+    if (millisecond != 0) format = 2;
+    else if (format == 0 && second != 0) format = 1;
+    std::string clock = two_digits(total_seconds / 3600) + ":" + two_digits((total_seconds / 60) % 60);
+    if (format >= 1) clock += ":" + two_digits(second);
+    if (format >= 2 && millisecond != 0) {
+        char buffer[8];
+        std::snprintf(buffer, sizeof(buffer), ".%03d", millisecond);
+        clock += buffer;
+    }
+    if (type == "date") return format_date_days(days);
+    if (type == "week") return format_week_days(days);
+    if (type == "time") return clock;
+    if (type == "datetime-local") {
+        const std::string date = format_date_days(days);
+        if (date.empty()) return {};
+        return date + "T" + clock;
+    }
+    return {};
+}
+
+// The same value in the shape an en-US browser shows: `01/09/2020`, `9:00 AM`,
+// `February 2020`, `Week 02, 2020`, `01/02/2020, 9:30 AM`.
+std::string localize_temporal(const std::string& type, const std::string& iso) {
+    if (iso.empty()) return {};
+    const auto split_date = [](const std::string& text, std::string& year, std::string& month, std::string& day) {
+        const auto first = text.find('-');
+        if (first == std::string::npos) return false;
+        year = text.substr(0, first);
+        const auto second = text.find('-', first + 1);
+        if (second == std::string::npos) {
+            month = text.substr(first + 1);
+            day.clear();
+            return true;
+        }
+        month = text.substr(first + 1, second - first - 1);
+        day = text.substr(second + 1);
+        return true;
+    };
+    const auto split_clock = [](const std::string& text, int& hour, int& minute, int& second, int& millisecond,
+                               bool& has_seconds, bool& has_milliseconds) {
+        if (text.size() < 5) return false;
+        hour = std::atoi(text.substr(0, 2).c_str());
+        minute = std::atoi(text.substr(3, 2).c_str());
+        second = 0;
+        millisecond = 0;
+        has_seconds = text.size() >= 8 && text[5] == ':';
+        has_milliseconds = false;
+        if (has_seconds) {
+            second = std::atoi(text.substr(6, 2).c_str());
+            const auto dot = text.find('.', 8);
+            if (dot != std::string::npos) {
+                has_milliseconds = true;
+                std::string fraction = text.substr(dot + 1);
+                while (fraction.size() < 3) fraction += '0';
+                millisecond = std::atoi(fraction.substr(0, 3).c_str());
+            }
+        }
+        return true;
+    };
+    std::string year, month, day;
+    if (type == "date") {
+        if (!split_date(iso, year, month, day)) return iso;
+        char buffer[32];
+        std::snprintf(buffer, sizeof(buffer), "%02d/%02d/%s", std::atoi(month.c_str()), std::atoi(day.c_str()),
+                      year.c_str());
+        return buffer;
+    }
+    if (type == "month") {
+        if (!split_date(iso, year, month, day)) return iso;
+        return std::string(month_name(static_cast<unsigned>(std::atoi(month.c_str())))) + " " + year;
+    }
+    if (type == "week") {
+        const auto dash = iso.find("-W");
+        if (dash == std::string::npos) return iso;
+        return "Week " + iso.substr(dash + 2) + ", " + iso.substr(0, dash);
+    }
+    if (type == "time") {
+        int hour = 0, minute = 0, second = 0, millisecond = 0;
+        bool has_seconds = false, has_milliseconds = false;
+        if (!split_clock(iso, hour, minute, second, millisecond, has_seconds, has_milliseconds)) return iso;
+        return clock_text(hour, minute, second, millisecond, has_seconds, has_milliseconds);
+    }
+    if (type == "datetime-local") {
+        const auto t = iso.find('T');
+        if (t == std::string::npos) return iso;
+        const std::string date = localize_temporal("date", iso.substr(0, t));
+        const std::string clock = localize_temporal("time", iso.substr(t + 1));
+        if (date.empty() || clock.empty()) return iso;
+        return date + ", " + clock;
+    }
+    return iso;
+}
+
+// A RFC 3492 punycode label, decoded; false when the label is not punycode.
+bool punycode_decode(const std::string& input, std::string& out) {
+    constexpr std::uint32_t kBase = 36, kTMin = 1, kTMax = 26, kSkew = 38, kDamp = 700;
+    std::vector<std::uint32_t> output;
+    const auto find_delimiter = input.rfind('-');
+    std::size_t position = 0;
+    if (find_delimiter != std::string::npos) {
+        for (std::size_t i = 0; i < find_delimiter; ++i) {
+            const unsigned char c = static_cast<unsigned char>(input[i]);
+            if (c >= 0x80) return false;
+            output.push_back(c);
+        }
+        position = find_delimiter + 1;
+    }
+    std::uint32_t n = 128, i = 0, bias = 72;
+    const auto digit_value = [](unsigned char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0' + 26;
+        if (c >= 'a' && c <= 'z') return c - 'a';
+        if (c >= 'A' && c <= 'Z') return c - 'A';
+        return -1;
+    };
+    while (position < input.size()) {
+        const std::uint32_t old_i = i;
+        std::uint32_t weight = 1;
+        for (std::uint32_t k = kBase;; k += kBase) {
+            if (position >= input.size()) return false;
+            const int digit = digit_value(static_cast<unsigned char>(input[position++]));
+            if (digit < 0) return false;
+            i += static_cast<std::uint32_t>(digit) * weight;
+            const std::uint32_t threshold = k <= bias ? kTMin : (k >= bias + kTMax ? kTMax : k - bias);
+            if (static_cast<std::uint32_t>(digit) < threshold) break;
+            weight *= kBase - threshold;
+        }
+        const std::uint32_t length = static_cast<std::uint32_t>(output.size()) + 1;
+        std::uint32_t delta = i - old_i;
+        delta = old_i == 0 ? delta / kDamp : delta / 2;
+        delta += delta / length;
+        std::uint32_t k = 0;
+        while (delta > ((kBase - kTMin) * kTMax) / 2) {
+            delta /= kBase - kTMin;
+            k += kBase;
+        }
+        bias = k + ((kBase - kTMin + 1) * delta) / (delta + kSkew);
+        n += i / length;
+        i %= length;
+        output.insert(output.begin() + i, n);
+        ++i;
+    }
+    out.clear();
+    for (const std::uint32_t code_point : output) {
+        if (code_point < 0x80) {
+            out += static_cast<char>(code_point);
+        } else if (code_point < 0x800) {
+            out += static_cast<char>(0xC0 | (code_point >> 6));
+            out += static_cast<char>(0x80 | (code_point & 0x3F));
+        } else if (code_point < 0x10000) {
+            out += static_cast<char>(0xE0 | (code_point >> 12));
+            out += static_cast<char>(0x80 | ((code_point >> 6) & 0x3F));
+            out += static_cast<char>(0x80 | (code_point & 0x3F));
+        } else if (code_point < 0x110000) {
+            out += static_cast<char>(0xF0 | (code_point >> 18));
+            out += static_cast<char>(0x80 | ((code_point >> 12) & 0x3F));
+            out += static_cast<char>(0x80 | ((code_point >> 6) & 0x3F));
+            out += static_cast<char>(0x80 | (code_point & 0x3F));
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The domain as a reader sees it: an `xn--` label is shown decoded, and a
+// domain that does not map back to itself is shown as it stands — which is what
+// a browser's IDN-to-Unicode does with every failure (a label that is not
+// punycode, a character UTS #46 rejects, a label over 63 octets).
+std::string domain_to_unicode(const std::string& domain) {
+    // A leading dot or two is the root the reader wrote, not an empty label.
+    std::size_t lead = 0;
+    while (lead < domain.size() && domain[lead] == '.') ++lead;
+    const std::string head = domain.substr(0, lead);
+    const std::string rest = domain.substr(lead);
+    std::string decoded;
+    std::size_t start = 0;
+    while (start <= rest.size()) {
+        std::size_t dot = rest.find('.', start);
+        if (dot == std::string::npos) dot = rest.size();
+        const std::string label = rest.substr(start, dot - start);
+        if (!decoded.empty()) decoded += '.';
+        if (label.size() > 4 && label.compare(0, 4, "xn--") == 0) {
+            std::string unicode_label;
+            if (punycode_decode(label.substr(4), unicode_label) && !unicode_label.empty() &&
+                unicode_label.front() != '-' && unicode_label.back() != '-' &&
+                unicode_label.find("--", 2) == std::string::npos) {
+                std::string ascii_again;
+                if (domain_to_ascii(unicode_label, ascii_again, false) && lower(ascii_again) == lower(label)) {
+                    decoded += unicode_label;
+                    if (dot == domain.size()) break;
+                    start = dot + 1;
+                    continue;
+                }
+            }
+            decoded += label;
+        } else {
+            decoded += label;
+        }
+        if (dot == rest.size()) break;
+        start = dot + 1;
+    }
+    std::string round_trip;
+    if (rest.empty() || !domain_to_ascii(decoded, round_trip, false) || lower(round_trip) != lower(rest)) {
+        return domain;
+    }
+    return head + decoded;
+}
+
+// The address as Chromium shows it inside a sentence: decoded only when it is
+// all ASCII and the domain carries an `xn--` label.
+std::string email_display_address(const std::string& address) {
+    for (const char c : address) {
+        if (static_cast<unsigned char>(c) >= 0x80) return address;
+    }
+    const auto at = address.find('@');
+    if (at == std::string::npos) return address;
+    const std::string domain = address.substr(at + 1);
+    if (domain.find("xn--") == std::string::npos) return address;
+    return address.substr(0, at + 1) + domain_to_unicode(domain);
+}
+
+// One character (a whole code point, quoted as Chromium quotes it).
+std::string code_point_at(const std::string& text, std::size_t index) {
+    const unsigned char lead = static_cast<unsigned char>(text[index]);
+    std::size_t length = 1;
+    if (lead >= 0xF0) length = 4;
+    else if (lead >= 0xE0) length = 3;
+    else if (lead >= 0xC0) length = 2;
+    if (index + length > text.size()) length = 1;
+    return text.substr(index, length);
+}
+
+std::string value_missing_message(const Element& control) {
+    const std::string& tag = control.tag_name();
+    if (tag == "select") return "Please select an item in the list.";
+    if (tag == "input") {
+        const std::string type = input_type(control);
+        if (type == "checkbox") return "Please check this box if you want to proceed.";
+        if (type == "radio") return "Please select one of these options.";
+        if (type == "file") {
+            return control.has_attribute("multiple") ? "Please select one or more files." : "Please select a file.";
+        }
+    }
+    return "Please fill out this field.";
+}
+
+bool local_part_character_is_valid(unsigned char c) {
+    if (c >= 0x80) return false;
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) return true;
+    static const std::string extra = "!#$%&'*+/=?^_`{|}~.-";
+    return extra.find(static_cast<char>(c)) != std::string::npos;
+}
+
+bool domain_character_is_valid(unsigned char c) {
+    if (c >= 0x80) return false;
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) return true;
+    return c == '.' || c == '-';
+}
+
+bool dots_are_valid(const std::string& domain) {
+    if (domain.empty()) return true;
+    if (domain.front() == '.' || domain.back() == '.') return false;
+    return domain.find("..") == std::string::npos;
+}
+
+std::string email_mismatch_message(const Element& control, const std::string& value) {
+    const bool multiple = control.has_attribute("multiple");
+    std::string invalid;
+    bool found = false;
+    if (!multiple) {
+        if (is_valid_email(value)) return {};
+        invalid = value;
+        found = true;
+    } else {
+        std::size_t start = 0;
+        while (start <= value.size()) {
+            std::size_t comma = value.find(',', start);
+            if (comma == std::string::npos) comma = value.size();
+            const std::string token = strip(value.substr(start, comma - start));
+            if (!is_valid_email(token)) {
+                invalid = token;
+                found = true;
+                break;
+            }
+            if (comma == value.size()) break;
+            start = comma + 1;
+        }
+    }
+    if (!found) return {};
+    if (invalid.empty()) return "Please enter a non-empty email address.";
+    const auto at = invalid.find('@');
+    if (at == std::string::npos) {
+        return "Please include an '@' in the email address. '" + invalid + "' is missing an '@'.";
+    }
+    const std::string shown = email_display_address(invalid);
+    if (at == 0) return "Please enter a part followed by '@'. '" + shown + "' is incomplete.";
+    const std::string domain = invalid.substr(at + 1);
+    if (domain.empty()) return "Please enter a part following '@'. '" + shown + "' is incomplete.";
+    for (std::size_t i = 0; i < at; ++i) {
+        if (!local_part_character_is_valid(static_cast<unsigned char>(invalid[i]))) {
+            return "A part followed by '@' should not contain the symbol '" + code_point_at(invalid, i) + "'.";
+        }
+    }
+    for (std::size_t i = 0; i < domain.size(); ++i) {
+        if (!domain_character_is_valid(static_cast<unsigned char>(domain[i]))) {
+            return "A part following '@' should not contain the symbol '" + code_point_at(domain, i) + "'.";
+        }
+    }
+    if (!dots_are_valid(domain)) {
+        const auto at_shown = shown.find('@');
+        const std::string shown_domain = at_shown == std::string::npos ? shown : shown.substr(at_shown + 1);
+        return "'.' is used at a wrong position in '" + shown_domain + "'.";
+    }
+    if (multiple) return "Please enter a comma separated list of email addresses.";
+    return "Please enter an email address.";
+}
+
+std::string type_mismatch_message(const Element& control) {
+    if (control.tag_name() != "input") return "Please enter a value of the right kind.";
+    const std::string type = input_type(control);
+    if (type == "url") return "Please enter a URL.";
+    if (type == "email") return email_mismatch_message(control, input_value(control, type));
+    return "Please enter a value of the right kind.";
+}
+
+// The two nearest values of a step: Chromium clamps the value into [min, max],
+// rounds it to the step from the step base, and its neighbour is one step away.
+struct NumberStepRange {
+    Decimal base = decimal_int(0);
+    Decimal step = decimal_int(1);
+    Decimal minimum = decimal_negated(decimal_double_max());
+    Decimal maximum = decimal_double_max();
+    bool has_min = false;
+    bool has_max = false;
+};
+
+NumberStepRange number_step_range(const Element& control, const std::string& type) {
+    NumberStepRange range;
+    if (type == "range") {
+        range.minimum = decimal_int(0);
+        range.maximum = decimal_int(100);
+    }
+    if (const std::string* text = control.attribute("min")) {
+        const std::string parsed = number_text_of_literal(*text);
+        if (!parsed.empty()) {
+            range.minimum = decimal_from_string(*text);
+            range.has_min = true;
+        }
+    }
+    if (const std::string* text = control.attribute("max")) {
+        const std::string parsed = number_text_of_literal(*text);
+        if (!parsed.empty()) {
+            range.maximum = decimal_from_string(*text);
+            range.has_max = true;
+        }
+    }
+    range.base = range.has_min ? range.minimum : decimal_int(0);
+    if (!range.has_min) {
+        if (const std::string* text = control.attribute("value")) {
+            if (!number_text_of_literal(*text).empty()) range.base = decimal_from_string(*text);
+        }
+    }
+    if (const std::string* text = control.attribute("step")) {
+        if (lower(*text) != "any" && !text->empty()) {
+            const std::string parsed = number_text_of_literal(*text);
+            if (!parsed.empty()) {
+                const Decimal step = decimal_from_string(*text);
+                if (decimal_compare(step, decimal_int(0)) > 0) range.step = step;
+            }
+        }
+    }
+    return range;
+}
+
+std::string number_bound_text(const Element& control, bool underflow) {
+    const char* name = underflow ? "min" : "max";
+    const std::string* text = control.attribute(name);
+    if (text) {
+        const std::string parsed = number_text_of_literal(*text);
+        if (!parsed.empty()) return parsed;
+    }
+    double value = 0;
+    if (text && parse_number(*text, value)) return number_text_of_double(value);
+    return {};
+}
+
+Decimal decimal_from_double(double value) {
+    if (!std::isfinite(value)) return decimal_nan();
+    if (value == std::floor(value) && std::fabs(value) < 1e15) {
+        return decimal_int(static_cast<std::int64_t>(value));
+    }
+    char buffer[64];
+    std::snprintf(buffer, sizeof(buffer), "%.17g", value);
+    return decimal_from_string(buffer);
+}
+
+std::int64_t decimal_to_int64(const Decimal& value) {
+    if (!decimal_is_finite(value)) return 0;
+    const Decimal rounded = decimal_round(value);
+    const std::string text = decimal_to_string(rounded);
+    if (text.empty()) return 0;
+    if (text.find('e') != std::string::npos) {
+        const double approximate = std::strtod(text.c_str(), nullptr);
+        if (approximate > 9.2e18) return std::numeric_limits<std::int64_t>::max();
+        if (approximate < -9.2e18) return std::numeric_limits<std::int64_t>::min();
+        return static_cast<std::int64_t>(approximate);
+    }
+    const double approximate = std::strtod(text.c_str(), nullptr);
+    if (approximate > 9.2e18) return std::numeric_limits<std::int64_t>::max();
+    if (approximate < -9.2e18) return std::numeric_limits<std::int64_t>::min();
+    return static_cast<std::int64_t>(approximate);
+}
+
+// Chromium's message for a number or a range, in its own order: a range whose
+// bounds cross, a value that cannot equal a bound the two of which are one, the
+// bound a value falls past, and the two values a step allows.
+std::string number_message(const Element& control, const std::string& current, const Validity& flags, bool range_type) {
+    const std::string parsed_value = number_text_of_literal(current);
+    if (parsed_value.empty()) return {};
+    const Decimal value = decimal_from_string(current);
+    if (!decimal_is_finite(value)) return {};
+    const NumberStepRange range = number_step_range(control, range_type ? "range" : "number");
+    if (decimal_compare(range.maximum, range.minimum) < 0) {
+        return "Minimum value (" + decimal_to_number_text(range.minimum) + ") must be less than the maximum value (" +
+               decimal_to_number_text(range.maximum) + ").";
+    }
+    if (decimal_compare(value, range.minimum) != 0 && decimal_compare(range.minimum, range.maximum) == 0) {
+        return "Value must be " + decimal_to_number_text(range.minimum) + ".";
+    }
+    if (decimal_compare(value, range.minimum) < 0) {
+        return "Value must be greater than or equal to " + decimal_to_number_text(range.minimum) + ".";
+    }
+    if (decimal_compare(value, range.maximum) > 0) {
+        return "Value must be less than or equal to " + decimal_to_number_text(range.maximum) + ".";
+    }
+    if (!flags.step_mismatch) return {};
+    Decimal in_range = decimal_compare(value, range.maximum) < 0 ? value : range.maximum;
+    if (decimal_compare(in_range, range.minimum) < 0) in_range = range.minimum;
+    const Decimal steps = decimal_round(decimal_div(decimal_sub(in_range, range.base), range.step));
+    Decimal candidate = decimal_add(range.base, decimal_mul(steps, range.step));
+    if (decimal_compare(candidate, range.maximum) > 0) {
+        candidate = decimal_sub(candidate, range.step);
+    } else if (decimal_compare(candidate, range.minimum) < 0) {
+        candidate = decimal_add(candidate, range.step);
+    }
+    if (decimal_compare(candidate, range.minimum) < 0 || decimal_compare(candidate, range.maximum) > 0) {
+        candidate = in_range;
+    }
+    const bool below = decimal_compare(candidate, value) < 0;
+    const Decimal neighbour = below ? decimal_add(candidate, range.step) : decimal_sub(candidate, range.step);
+    const bool neighbour_usable = decimal_is_finite(neighbour) &&
+                                  decimal_compare(neighbour, range.minimum) >= 0 &&
+                                  decimal_compare(neighbour, range.maximum) <= 0;
+    if (!neighbour_usable) {
+        return "Please enter a valid value. The nearest valid value is " + decimal_to_number_text(candidate) + ".";
+    }
+    Decimal low = candidate, high = neighbour;
+    if (decimal_compare(low, high) > 0) {
+        low = neighbour;
+        high = candidate;
+    }
+    return "Please enter a valid value. The two nearest valid values are " + decimal_to_number_text(low) + " and " +
+           decimal_to_number_text(high) + ".";
+}
+
+// A temporal control measures its value in its own unit: milliseconds since the
+// epoch for date, week and datetime-local, milliseconds since midnight for time,
+// and months since 1970 for month. Chromium bounds every one of them, and a
+// bound that is not given is that type's own limit — which is why a `date` whose
+// `max` is 0001-01-01 has one date in it.
+struct TemporalStepRange {
+    std::int64_t base = 0;
+    std::int64_t step = 0;
+    std::int64_t minimum = 0;
+    std::int64_t maximum = 0;
+    bool has_min = false;
+    bool has_max = false;
+    bool has_step = false;
+    bool reversed = false;
+};
+
+std::int64_t temporal_default_minimum(const std::string& type) {
+    if (type == "date" || type == "week" || type == "datetime-local") return -62135596800000LL; // 0001-01-01
+    if (type == "month") return -23628;                                                         // 0001-01
+    return 0;                                                                                    // time
+}
+
+std::int64_t temporal_default_maximum(const std::string& type) {
+    if (type == "date" || type == "datetime-local") return 8640000000000000LL; // 275760-09-13
+    if (type == "week") return 8639999568000000LL;                             // the Monday of its week
+    if (type == "month") return 3285488;                                       // 275760-09
+    return 86399999;                                                           // 23:59:59.999
+}
+
+std::int64_t temporal_step_unit(const Element& control, const std::string& type, bool& has_step) {
+    const char* scale_text = type == "date"    ? "86400000"
+                             : type == "week"  ? "604800000"
+                             : (type == "time" || type == "datetime-local") ? "1000"
+                                                                            : "1";
+    const Decimal scale = decimal_from_string(scale_text);
+    // 60 seconds where the type counts seconds, one unit everywhere else.
+    Decimal step = decimal_int(type == "time" || type == "datetime-local" ? 60 : 1);
+    const std::string* text = control.attribute("step");
+    has_step = true;
+    if (text) {
+        if (lower(*text) == "any") {
+            has_step = false;
+            return 0;
+        }
+        if (!text->empty() && !number_text_of_literal(*text).empty()) {
+            const Decimal parsed = decimal_from_string(*text);
+            if (decimal_compare(parsed, decimal_int(0)) > 0) step = parsed;
+        }
+    }
+    // Date, month and week round the written step, then scale it; time and
+    // datetime-local scale it first and round the milliseconds.
+    if (type == "date" || type == "month" || type == "week") {
+        step = decimal_round(step);
+        if (decimal_compare(step, decimal_int(1)) < 0) step = decimal_int(1);
+        return decimal_to_int64(decimal_mul(step, scale));
+    }
+    step = decimal_mul(step, scale);
+    step = decimal_round(step);
+    if (decimal_compare(step, decimal_int(1)) < 0) step = decimal_int(1);
+    return decimal_to_int64(step);
+}
+
+TemporalStepRange temporal_step_range(const Element& control, const std::string& type) {
+    TemporalStepRange range;
+    range.minimum = temporal_default_minimum(type);
+    range.maximum = temporal_default_maximum(type);
+    double parsed = 0;
+    if (has_attr_type_value(control, "min", type, parsed)) {
+        range.minimum = static_cast<std::int64_t>(parsed);
+        range.has_min = true;
+    }
+    if (has_attr_type_value(control, "max", type, parsed)) {
+        range.maximum = static_cast<std::int64_t>(parsed);
+        range.has_max = true;
+    }
+    range.base = 0;
+    if (type == "week") range.base = -259200000; // 1969-12-29, the Monday of 1970-W01
+    if (range.has_min) {
+        range.base = range.minimum;
+    } else if (has_attr_type_value(control, "value", type, parsed)) {
+        range.base = static_cast<std::int64_t>(parsed);
+    }
+    range.step = temporal_step_unit(control, type, range.has_step);
+    range.reversed = (range.has_min || range.has_max) && type == "time" && range.maximum < range.minimum;
+    return range;
+}
+
+std::int64_t round_half_away(std::int64_t numerator, std::int64_t denominator) {
+    if (denominator == 0) return 0;
+    const bool negative = (numerator < 0) != (denominator < 0);
+    const std::uint64_t n = numerator < 0 ? static_cast<std::uint64_t>(-(numerator + 1)) + 1
+                                          : static_cast<std::uint64_t>(numerator);
+    const std::uint64_t d = denominator < 0 ? static_cast<std::uint64_t>(-(denominator + 1)) + 1
+                                            : static_cast<std::uint64_t>(denominator);
+    const std::uint64_t quotient = (n + d / 2) / d;
+    return negative ? -static_cast<std::int64_t>(quotient) : static_cast<std::int64_t>(quotient);
+}
+
+// Chromium's message for a date, a time, a month, a week or a datetime-local, in
+// the order its validity object reports them.
+std::string temporal_message(const Element& control, const std::string& type, const std::string& current,
+                             const Validity& flags) {
+    double parsed = 0;
+    if (!parse_type_value(type, current, parsed)) return {};
+    const std::int64_t value = static_cast<std::int64_t>(parsed);
+    const TemporalStepRange range = temporal_step_range(control, type);
+    const auto text_of = [&](std::int64_t candidate) {
+        return localize_temporal(type, serialize_temporal(type, candidate, range.has_step, range.step));
+    };
+    const bool numeric_type = type == "time";
+    if (range.maximum < range.minimum && !range.reversed) {
+        const std::string low = text_of(range.minimum);
+        const std::string high = text_of(range.maximum);
+        if (low.empty() || high.empty()) return {};
+        return numeric_type ? "Minimum value (" + low + ") must be less than the maximum value (" + high + ")."
+                            : "Minimum date (" + low + ") must come before Maximum date (" + high + ").";
+    }
+    if (range.reversed && value < range.minimum && value > range.maximum) {
+        return "Value must be between " + text_of(range.minimum) + " and " + text_of(range.maximum) + ".";
+    }
+    if (value != range.minimum && range.minimum == range.maximum) {
+        return "Value must be " + text_of(range.minimum) + ".";
+    }
+    if (value < range.minimum) return "Value must be " + text_of(range.minimum) + " or later.";
+    if (value > range.maximum) return "Value must be " + text_of(range.maximum) + " or earlier.";
+    if (!flags.step_mismatch || !range.has_step) return {};
+    std::int64_t in_range = std::min(value, range.maximum);
+    in_range = std::max(in_range, range.minimum);
+    std::int64_t candidate = range.base + round_half_away(in_range - range.base, range.step) * range.step;
+    if (candidate > range.maximum) candidate -= range.step;
+    else if (candidate < range.minimum) candidate += range.step;
+    if (candidate < range.minimum || candidate > range.maximum) candidate = in_range;
+    const std::int64_t neighbour = candidate < value ? candidate + range.step : candidate - range.step;
+    const bool neighbour_usable = neighbour >= range.minimum && neighbour <= range.maximum;
+    if (!neighbour_usable) {
+        return "Please enter a valid value. The nearest valid value is " + text_of(candidate) + ".";
+    }
+    std::int64_t low = candidate, high = neighbour;
+    if (low > high) {
+        low = neighbour;
+        high = candidate;
+    }
+    return "Please enter a valid value. The two nearest valid values are " + text_of(low) + " and " + text_of(high) +
+           ".";
+}
+
+bool is_steppable_message_type(const std::string& type) {
+    return is_number_type(type) || type == "date" || type == "month" || type == "week" || type == "time" ||
+           type == "datetime-local";
+}
+
 std::string validation_message(const Element& control) {
     if (!will_validate(control)) return std::string();
     const Validity v = validity(control);
-    if (v.custom_error) return control.form_state()->custom_validity;
-    if (v.value_missing) return "Please fill out this field.";
-    if (v.type_mismatch) return "Please enter a value of the right kind.";
+    if (v.custom_error) {
+        const FormControlState* state = control.form_state();
+        return state ? state->custom_validity : std::string();
+    }
+    if (v.value_missing) return value_missing_message(control);
+    if (v.type_mismatch) return type_mismatch_message(control);
     if (v.pattern_mismatch) return "Please match the requested format.";
-    if (v.range_underflow) return "The value is too small.";
-    if (v.range_overflow) return "The value is too large.";
-    if (v.step_mismatch) return "The value is not one of the allowed steps.";
-    return std::string();
+    const std::string& tag = control.tag_name();
+    if (tag != "input") return std::string();
+    const std::string type = input_type(control);
+    if (!is_steppable_message_type(type)) return std::string();
+    const std::string current = input_value(control, type);
+    if (current.empty()) return std::string();
+    // A time whose `min` is later than its `max` is a range that crosses
+    // midnight: Chromium reports the value valid and still words the sentence.
+    const bool reversed_time = type == "time" && temporal_step_range(control, type).reversed;
+    if (!reversed_time && !v.range_underflow && !v.range_overflow && !v.step_mismatch) return std::string();
+    if (is_number_type(type)) return number_message(control, current, v, type == "range");
+    return temporal_message(control, type, current, v);
 }
 
 std::vector<std::shared_ptr<Element>> invalid_controls(const Element& form_or_fieldset) {

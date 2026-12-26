@@ -929,21 +929,19 @@ bool js_ordinary_has_instance(const JsValue& function, const JsValue& value) {
     }
     JsValue proto = function.get_property("prototype");
     // A `prototype` that is there and is not an object is a TypeError, as the
-    // language has it. One that is not there at all is a TypeError too — an
-    // arrow function and a method have none — but a host constructor of this
-    // engine may have none either, and `r instanceof Response` must answer
-    // rather than throw.
+    // language has it — and one that is not there at all is the same
+    // TypeError, for a native as for a script function: `delete Boolean
+    // .prototype` leaves `({} instanceof Boolean)` a throw in Node v22.22.3
+    // (Phase 1379 measured the whole matrix), and the escape hatch that let
+    // a native answer `false` instead existed only because three of the
+    // host's constructors were installed without a `prototype` at all. They
+    // have one now (Worker, IntersectionObserver, ResizeObserver, Phase
+    // 1379; Headers, Response, Request since Phase 173; WebSocket since
+    // Phase 756), so nothing needs the hatch: every function whose
+    // `prototype` is not an object throws here, and the operators' own
+    // earlier return for a primitive left-hand side is what keeps
+    // `1 instanceof Math.max` at `false` on both engines.
     if (!proto.is_object_like()) {
-        // A script function with no `prototype` — an arrow function, a method,
-        // an async or generator function — is a TypeError, as the language has
-        // it. A native function with none is left answering false: three of
-        // the host's constructors (`Worker`, `IntersectionObserver`,
-        // `ResizeObserver`) are installed without one, and `o instanceof
-        // IntersectionObserver` must not start to throw. The others
-        // (`Response`, `Headers`, `Request` since Phase 173, `WebSocket`
-        // since Phase 756) have an interface prototype object, and the walk
-        // below answers for them.
-        if (proto.type == JsType::Undefined && !function.function_data()) return false;
         js_throw_type_error("Function has non-object prototype '" + js_describe_thrown(proto) +
                             "' in instanceof check");
     }
@@ -1053,6 +1051,11 @@ JsValue js_construct(const JsValue& ctor, const std::vector<JsValue>& args, cons
     if (!js_is_constructor(ctor)) {
         js_throw_type_error((!fd || fd->name.empty() ? std::string("function") : fd->name) + " is not a constructor");
     }
+    // A proxy answers for its own construction: the construct trap (or the
+    // target's, when there is none) is the whole of [[Construct]], and none of
+    // the instance bookkeeping below may run ahead of it — a prototype read
+    // through the proxy would be a get trap the language never asks here.
+    if (js_value_is_proxy(ctor)) return js_proxy_construct(ctor, args, new_target);
     if (new_target) {
         // It has to be something `new` could be used on as well.
         if (!js_is_constructor(*new_target)) {
@@ -2704,6 +2707,7 @@ void JsIntrinsics::install() {
     install_date_builtins(*this);
     install_json_builtins(*this);
     install_promise_builtins(*this);
+    install_proxy_builtins(*this);
 
     t_current_realm = previous;
     m_ready.store(true);

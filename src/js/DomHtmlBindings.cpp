@@ -413,7 +413,35 @@ void define_common_element_members(Iface& I, bool (*accepts)(const Node&)) {
 void setup_html_element(Iface& I) {
     Html H(I);
     reflect(I, "s:title s:lang b:hidden s:accessKey:accesskey b:inert s:inputMode:inputmode "
-               "s:enterKeyHint:enterkeyhint s:autocapitalize s:popover s:role");
+               "s:enterKeyHint:enterkeyhint s:autocapitalize s:role");
+    H.accessor("popover",
+        [](Realm&, Element& el) {
+            const std::string mode = el.popover_mode();
+            return mode.empty() ? null() : str(mode);
+        },
+        [](Realm&, Element& el, const JsValue& value) {
+            if (value.is_nullish()) el.remove_attribute("popover");
+            else el.set_attribute("popover", to_str(value));
+        });
+    H.method("showPopover", 0, [](Realm& r, Element& el, Args) {
+        set_popover_visibility(r, el, true);
+        return undefined();
+    });
+    H.method("hidePopover", 0, [](Realm& r, Element& el, Args) {
+        set_popover_visibility(r, el, false);
+        return undefined();
+    });
+    H.method("togglePopover", 0, [](Realm& r, Element& el, Args args) {
+        bool open = !el.popover_open();
+        if (!args.empty() && !args[0].is_undefined()) {
+            if (args[0].is_object_like()) {
+                const JsValue force = args[0].get_property("force");
+                if (!force.is_undefined()) open = to_bool(force);
+            } else open = to_bool(args[0]);
+        }
+        set_popover_visibility(r, el, open);
+        return boolean(el.popover_open());
+    });
     H.keyword("dir", {"ltr", "rtl", "auto"}, "", "");
     H.accessor("draggable",
         [](Realm&, Element& el) {
@@ -2003,14 +2031,33 @@ void setup_svg_text_positioning_element(Iface& I) {
     }
 }
 
+// `textLength` (SVG 2 §10.3.4) is an SVGAnimatedLength on `text` and
+// `tspan`: the declared total advance of the element's glyphs, the value
+// `layout_text_chunks` adjusts them to.
+void setup_svg_text_length_attribute(Iface& I) {
+    I.node_getter(&is_svg_node, "textLength", [](Realm& realm, Node& node) {
+        auto& element = static_cast<Element&>(node);
+        const std::string tag = element.tag_name();
+        if (tag != "text" && tag != "tspan") return JsValue();
+        return cached(wrap(realm, node), "svgLen:textLength", [&]() {
+            auto state = std::make_shared<SvgAnimatedLengthState>();
+            state->element = shared(element);
+            state->attribute_name = "textLength";
+            return realm.make("SVGAnimatedLength", state);
+        });
+    });
+}
+
 void setup_svg_text_element(Iface& I) {
     setup_svg_length_attributes(I);
     setup_svg_text_positioning_element(I);
+    setup_svg_text_length_attribute(I);
 }
 
 void setup_svg_tspan_element(Iface& I) {
     setup_svg_length_attributes(I);
     setup_svg_text_positioning_element(I);
+    setup_svg_text_length_attribute(I);
 }
 
 void setup_svg_text_path_element(Iface& I) {
@@ -3308,22 +3355,6 @@ void sync_canvas_2d_reset_properties(JsValue& object, const CanvasRenderingConte
     object.set_property("lineWidth", JsValue::make_number(c.line_width));
     object.set_property("globalCompositeOperation",
                         JsValue::make_string(c.global_composite_operation));
-}
-
-void install_canvas_reset(Realm& r, JsValue context_object,
-                          const std::shared_ptr<CanvasRenderingContext2D>& context) {
-    auto get_ctx = [context]() -> CanvasRenderingContext2D* { return context.get(); };
-    // Report the self edge to the collector. An opaque shared_ptr capture
-    // would root the context, and hence its newly associated canvas, forever.
-    JsValue reset = make_function(r, "reset", 0,
-        [get_ctx](Realm&, Args) {
-            JsValue self = JsValue::current_captured()[0];
-            get_ctx()->reset();
-            sync_canvas_2d_reset_properties(self, *get_ctx());
-            return undefined();
-        });
-    reset.set_payload_captured({context_object});
-    context_object.set_property("reset", reset);
 }
 
 /// `save()` and `restore()`, wrapped here for the same reason `reset()` is:
@@ -5298,6 +5329,31 @@ void setup_canvas_2d_context(Iface& I) {
         setter.set_payload_captured({type_error_prototype});
         define_accessor_value(I.proto, "lineDashOffset", getter, setter);
     }
+    {
+        // reset() is a shared prototype operation on both interfaces, not the
+        // captured-owner own function the HTML association used to install:
+        // it acts on the actual receiver (brand-checked) and then resyncs the
+        // legacy own state mirrors, exactly as the installed closure did for
+        // HTML contexts. It needs no native Realm and is not stopped by HTML
+        // document loss: Chromium still resets a removed frame's retained
+        // contexts, clearing bitmap, path, stack and state.
+        JsValue operation = js_make_method("reset", 0,
+            [owner_slot, interface_name](Args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            context->reset();
+            JsValue self = receiver;
+            sync_canvas_2d_reset_properties(self, *context);
+            return undefined();
+        });
+        const JsValue type_error_prototype = JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
+        operation.set_payload_captured({type_error_prototype});
+        define_method_value(I.proto, "reset", std::move(operation));
+    }
     I.method("measureText", 1, [owner_slot, interface_name](Realm& r, Args args) {
         return canvas_measure_text(r, args, owner_slot, interface_name);
     });
@@ -5336,7 +5392,7 @@ void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& ca
     // The renderer's standalone JS bridge still supplies its legacy methods;
     // DOM contexts expose only the realm's shared operations, never those
     // captured-owner closures. Do not disturb other legacy context members.
-    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "setLineDash", "lineDashOffset", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse", "roundRect"})
+    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "setLineDash", "lineDashOffset", "reset", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse", "roundRect"})
         context.property_cell()->properties.erase(name);
 }
 
@@ -5388,8 +5444,6 @@ void setup_canvas(Iface& I) {
                 // added here rather than in Canvas2D.cpp.
                 install_image_data_methods(r, object, backing);
                 install_draw_image(r, object, backing);
-                // reset() still synchronizes the legacy own state mirrors.
-                install_canvas_reset(r, object, backing);
                 install_canvas_save_restore(r, object, backing);
                 return object;
             });
@@ -6273,6 +6327,55 @@ void setup_link_element(Iface& I) {
 }
 
 } // namespace
+
+bool set_popover_visibility(Realm& realm, Element& element, bool open) {
+    if (element.popover_mode().empty()) {
+        throw_dom(realm, "NotSupportedError", "The element has no popover attribute.");
+    }
+    if (open && !element.is_connected()) {
+        throw_dom(realm, "InvalidStateError", "A disconnected popover cannot be shown.");
+    }
+    const bool old = element.popover_open();
+    if (old == open) return true;
+    const JsValue target = wrap(realm, element);
+    auto event = [&](const char* type, bool cancelable) {
+        return make_event(realm, "ToggleEvent", type, false, cancelable,
+                          {{"oldState", str(old ? "open" : "closed")},
+                           {"newState", str(open ? "open" : "closed")}}, false);
+    };
+    if (!dispatch(realm, target, event("beforetoggle", open), true)) return false;
+    if (element.popover_open() == open) return true;
+    if (element.popover_mode().empty()) return false;
+    element.set_popover_open(open);
+    if (element.queue_popover_toggle(old)) {
+        Realm* live = &realm;
+        std::weak_ptr<Element> weak = shared(element);
+        EventLoop::default_loop().post_task([live, weak]() {
+            auto el = weak.lock();
+            if (!el || !live->alive) return;
+            bool initial = false;
+            if (!el->take_popover_toggle(initial) || !el->is_connected()) return;
+            const bool current = el->popover_open();
+            JsValue toggle = make_event(*live, "ToggleEvent", "toggle", false, false,
+                                        {{"oldState", str(initial ? "open" : "closed")},
+                                         {"newState", str(current ? "open" : "closed")}}, false);
+            dispatch(*live, wrap(*live, *el), toggle, true);
+        });
+    }
+    return true;
+}
+
+void activate_popover(Realm& realm, Element& invoker) {
+    const std::string* id = invoker.attribute("popovertarget");
+    if (!id || id->empty()) return;
+    auto root = invoker.shared_from_this();
+    for (auto parent = root->parent(); parent; parent = root->parent()) root = std::move(parent);
+    auto target = root->descendant_with_id(*id);
+    if (!target || !target->is_connected() || target->popover_mode().empty()) return;
+    const std::string action = ascii_lower(invoker.get_attribute("popovertargetaction"));
+    const bool open = action == "show" ? true : action == "hide" ? false : !target->popover_open();
+    set_popover_visibility(realm, *target, open);
+}
 
 void close_dialog(Realm& r, Element& el, const JsValue& return_value) {
     if (!el.has_attribute("open")) return;

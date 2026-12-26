@@ -38,17 +38,28 @@ pictures and are listed for whoever looks; the `middle` and `text-bottom` rows a
 open here (they are a half-pixel and a pixel off, from the x-height that `middle` uses).
 
 Phase 1386 fixed the picture on its baseline (a plain `ImageNode` that is not block-level
-now contributes its height, and the strut keeps its descent). Measured against Chromium 158
-(`docs/probe-1386/`), what is left:
+now contributes its height, and the strut keeps its descent).
 
-- `vertical-align: middle` on a picture: the engine's picture is half a pixel higher, so the
-  line is 20 where Chromium's is 20.5. `text-bottom`: the picture is a pixel short when it is
-  taller than its text (line 21 in Chromium, 20 here for a 20px picture; 41 against 40 for a
-  40px one). Probe: `docs/probe-1386/va.html`, `va.js`, with Chromium's output in
-  `va.chrome.out` and this engine's in `va.engine.out` (heights 20 to 41, with the
-  drift of earlier lines in the tops).
-- The text baseline of a `20px/24px` line is 18 in this engine and 19 in Chromium 158.
-  A picture on that line's baseline is one pixel off for the same reason.
+**Done in Phase 1425** ([phase](docs/phases/1425-a-picture-on-middle-or-text-bottom-is-measured.md),
+[finding](docs/findings/1425-the-middle-and-text-bottom-offsets-round-differently.md)). Two causes,
+both fixed:
+
+- A picture with `vertical-align: middle` or `text-bottom` was centred in the line, or put on
+  its bottom. It is now placed at its extent above the baseline: `middle` puts its midpoint
+  half an x-height (the `decoration_lines` x-height, 9px at 16px and 6px at 10px) above the
+  baseline, and `text-bottom` puts its bottom edge the font's rounded descent below it. The
+  line reaches as far as that extent.
+- The text baseline of a line took the raw ascent and descent. Chromium rounds each to a whole
+  pixel first. At 14px/20px that is 15 (was 14), 20px/24px 19 (was 18), 40px/52px 40 (was 39).
+
+Measured against Chromium 158 (suite 1425, 256 cases: `middle` and `text-bottom` at
+every picture height 1 to 44 in 16px/20px and 10px/12px, the baseline sizes, and text beside
+the picture): `diff chrome.out engine.out` is empty. `make test` passes (1238 suites PASSED, with the
+probe's own suite). `make reference-diff` is 36 pages and 321
+boxes, 0 disagree. `make render-conformance` passes. The web-platform-tests reftests have the
+same 134 disagreeing pairs as the ledger records, and no others.
+
+Still open: nothing in this row.
 
 ## Files
 

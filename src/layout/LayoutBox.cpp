@@ -5059,6 +5059,47 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
         return std::nullopt;
     };
 
+    // Task 1425: a plain picture with `vertical-align: middle` or `text-bottom`
+    // is a box of the line, placed by its extent above the baseline `A`, and
+    // the line reaches down by the rest of its height. CSS 2.1 §10.8.1 puts
+    // `middle`'s midpoint half an x-height above the baseline, and
+    // `text-bottom`'s bottom edge on the font's descent below it. The font is
+    // the parent box's (see below). Chromium 158 gives these
+    // lines (suite 1425): an x-height of 9 at 16px and 6 at 10px, and a
+    // descent of 4 and 2; `decoration_lines` measures the x-height on the
+    // same raster the glyphs are drawn from, and `em_ascent_descent` the
+    // descent, which is rounded as Chromium rounds it.
+    auto replaced_image_ascent = [&](const InlineFragment& fragment) -> std::optional<float> {
+        if (!fragment.style || !fragment.box || !fragment.box->style) return std::nullopt;
+        if (fragment.box->box_type != BoxType::ImageNode || image_is_block_level(*fragment.box)) {
+            return std::nullopt;
+        }
+        // The font is the parent box's (CSS 2.1 10.8.1: the x-height and the
+        // descent are the parent's), not the picture's own: a picture with its
+        // own `font-size` in a 16px line is still placed by the 16px font.
+        const auto parent = fragment.box->parent.lock();
+        const ComputedStyle& fs = (parent && parent->style) ? *parent->style : *fragment.style;
+        const VerticalAlign va = fragment.style->vertical_align;
+        const float font_size = fs.font_size > 0.0f ? fs.font_size : 16.0f;
+        const bool italic = fs.font_style != FontStyle::Normal;
+        const float h = fragment.rect.height;
+        if (va == VerticalAlign::Middle) {
+            const float x_height =
+                FontRenderer::instance()
+                    .decoration_lines(font_size, fs.font_weight, fs.font_family, italic, fs.font_width_class())
+                    .first;
+            return h * 0.5f + x_height * 0.5f;
+        }
+        if (va == VerticalAlign::TextBottom) {
+            const float descent = FontRenderer::instance()
+                                      .em_ascent_descent(font_size, fs.font_weight, fs.font_family, italic,
+                                                         fs.font_width_class())
+                                      .second;
+            return h - std::round(descent);
+        }
+        return std::nullopt;
+    };
+
     auto finish_line = [&](LineBox& line, float width) -> float {
         while (!line.fragments.empty() && line.fragments.back().is_space &&
                !line.fragments.back().preserve_space) {
@@ -5110,6 +5151,12 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
                     height_ascent = std::max(height_ascent,
                                              std::clamp(*baseline, 0.0f, f.rect.height));
                     descent = std::max(descent, std::max(0.0f, f.rect.height - *baseline));
+                } else if (const auto above = replaced_image_ascent(f)) {
+                    // Task 1425: the picture's part above the baseline, and
+                    // the part below it, which the line must reach down to.
+                    ascent = std::max(ascent, *above);
+                    height_ascent = std::max(height_ascent, std::clamp(*above, 0.0f, f.rect.height));
+                    descent = std::max(descent, std::max(0.0f, f.rect.height - *above));
                 }
             }
             line.baseline = ascent;
@@ -5735,6 +5782,10 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
                 // its old centered position. Recompute the sink from the final
                 // line metrics, including the inline-block's own top padding.
                 frag.rect.y += line.baseline - *baseline;
+            } else if (const auto above = replaced_image_ascent(frag)) {
+                // Task 1425: the picture's top is its extent above the baseline
+                // up from the line's baseline.
+                frag.rect.y += line.baseline - *above;
             } else if (frag.rect.height < line.rect.height) {
                 const VerticalAlign va = frag.style ? frag.style->vertical_align : VerticalAlign::Baseline;
                 switch (va) {

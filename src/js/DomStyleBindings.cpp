@@ -9976,7 +9976,7 @@ const char* const kElementDefaults = R"CSS(
 address, blockquote, center, dialog, div, figure, figcaption, footer, form, header, hr, legend, listing, main, p,
 plaintext, pre, search, xmp, article, aside, h1, h2, h3, h4, h5, h6, hgroup, nav, section, table, caption, colgroup,
 col, thead, tbody, tfoot, tr, td, th, dir, dd, dl, dt, menu, ol, ul, li, bdi, output { unicode-bidi: isolate }
-bdo { unicode-bidi: bidi-override }
+bdo { unicode-bidi: isolate-override }
 address, cite, dfn, em, i, var { font-style: italic }
 b, strong { font-weight: bolder }
 h1, h2, h3, h4, h5, h6, th { font-weight: bold }

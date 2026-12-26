@@ -112,6 +112,9 @@ struct LineBox {
     // into visual order, empty otherwise: a reader maps a visual piece
     // back onto the node's own units through it.
     std::vector<FragmentSource> sources;
+    /// A `<br>` or preserved newline ends a bidi paragraph here. Soft wraps
+    /// do not: they remain in the same logical paragraph for UAX #9.
+    bool forced_break_after{false};
 };
 
 class LayoutBox : public std::enable_shared_from_this<LayoutBox> {

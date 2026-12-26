@@ -7,9 +7,11 @@
 // order.
 //
 // What this file does not do, and why (see docs/phases/109-bidi-uax9.md):
-//   * L1's "end of line" is the whole paragraph. Line breaking is the caller's
-//     job: it reorders each line with `bidi_reorder`, which is L2 alone, after
-//     its own L1 pass over that line's trailing whitespace.
+//   * L1's "end of line" is each physical line, while level resolution belongs
+//     to the whole bidi paragraph. Line breaking is the caller's job: it
+//     resolves the paragraph across soft wraps, then reorders each line with
+//     `bidi_reorder`, which is L2 alone, after its own L1 pass over that line's
+//     trailing whitespace. A forced paragraph break starts a new context.
 //   * L3 (combining marks) and L4 (mirroring) are the painter's: `bidi_mirror`
 //     answers L4's pair for a character.
 
@@ -110,5 +112,11 @@ std::vector<std::size_t> bidi_reorder(const BidiParagraph& paragraph, std::size_
 /// in `bidi_paragraph`). Callers apply it before `bidi_reorder` per line.
 void bidi_apply_l1_line(const BidiParagraph& paragraph, std::size_t first, std::size_t last,
                         std::vector<uint8_t>& levels_out);
+
+/// Copy one physical line's paragraph data and apply L1 to that line only.
+/// The returned vectors contain just `[first, last)`, so laying out many lines
+/// does not copy the whole paragraph once per line.
+BidiParagraph bidi_paragraph_line(const BidiParagraph& paragraph, std::size_t first,
+                                  std::size_t last);
 
 } // namespace litebird

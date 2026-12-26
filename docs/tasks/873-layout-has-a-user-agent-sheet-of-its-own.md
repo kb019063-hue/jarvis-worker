@@ -46,8 +46,8 @@ Neither sheet has two things the standard's has: `center` does not centre
 (`text-align` is `start` in both), and `q` has no quotation marks
 (`getComputedStyle(q, '::before').content` is `normal`).
 
-**Still open:** the lines and colours of `u`, `ins`, `s`, `del`, `mark`,
-`a[href]`, and `code` (step 4).
+**Still open:** none of this task's five steps. The separate `center` and
+`q` discrepancies above are not part of it.
 One sheet is the end: layout reads what `getComputedStyle` reads. The steps
 that can each land alone:
 
@@ -63,8 +63,9 @@ that can each land alone:
    `list-style-type` says what is in it (`disc`, `circle`, `square`,
    `decimal`, the nesting rules of the sheet), outside the principal box~~ —
    **done in Phase 1238**;
-4. `u`, `ins`, `s`, `del` are drawn with their lines, `mark` with its
-   background, `a[href]` in the standard's colour, `code` without one;
+4. ~~`u`, `ins`, `s`, `del` are drawn with their lines, `mark` with its
+   background, `a[href]` in the standard's colour, `code` without one~~ —
+   **done in Phase 1438**;
 5. ~~`hr` is a box with its border~~ — **done in Phase 1399**.
 
 How to ask both on one page, for any element `T` (the first is what was laid
@@ -97,6 +98,10 @@ them for inline.
   the block-flow check accounts for the 2px `hr` border box.
 - `tests/suites/1399-hr-has-the-user-agent-border.cpp`: used style, geometry
   and paint checks for step 5.
+- `tests/suites/1438-inline-elements-use-the-standard-user-agent-styles.cpp`:
+  used styles and paint for step 4.
+- `docs/phases/1438-the-layout-sheet-draws-the-standard-inline-styles.md` and
+  `docs/findings/1438-the-layout-sheet-left-out-inline-styles.md`: step 4.
 - `README.md`, "Built-in User-Agent Stylesheet": it says lists are styled.
 
 ## Described in
@@ -156,4 +161,12 @@ Still open: steps 4 and 5.
 1399](../phases/1399-the-standard-hr-border-is-painted.md) and [finding
 1399](../findings/1399-the-hr-border-was-absent.md)). The flow suite from
 Phase 1229 now records the border's two pixels below `hr`; a focused suite
-and render reftest cover the style and paint. Step 4 remains open.
+and render reftest cover the style and paint. Step 4 remained open at this
+phase.
+
+**Done in Phase 1438:** step 4: layout now draws the standard underlines for
+`u` and `ins`, the line-throughs for `s` and `del`, `mark`'s yellow background
+and black text, and `a[href]` in the standard `#0000ee` link blue; `code` no
+longer has the engine-only background. The focused suite checks each used
+style and the resulting lines, link color, and mark background. Together with
+step 5 from Phase 1399, all five steps are complete.

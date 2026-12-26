@@ -20,6 +20,14 @@
 // a browser that is already running, and it is never the denominator of the
 // ratio in bench_pages.py.
 //
+// `--frames N` asks a third question, of the page and not of the opening: the
+// page's own work per animation frame, timed from inside every
+// requestAnimationFrame callback (a wrapper installed before the page's
+// scripts run), and the pace of those frames' own timestamps, which is the
+// display's tempo. It is the same N frames the engine's `--frames=N` runs, so
+// bench_pages.py can put the two side by side. A static page schedules no
+// frame; the steady fields then stay null and nothing is invented.
+//
 // Launch is inside the cold timing, as it is for the engine (a process start is
 // part of opening a page). The package's own extraction of the browser binary
 // is not: executablePath() is asked once, before the first run, because that is
@@ -35,17 +43,57 @@ function arg(name, dflt) {
   return at >= 0 && process.argv[at + 1] !== undefined ? process.argv[at + 1] : dflt;
 }
 
-async function onePage(browser, url, width, height, shot) {
+// The steady-state probe, installed before any page script runs: every
+// requestAnimationFrame the page asks for is timed from inside, so
+// `cost` is the page's own work per frame (the callback body, as
+// performance.now sees it) and `pace` is the space between the frames'
+// own timestamps, which is the display's tempo, not the page's work.
+// Static pages schedule no frame; their arrays stay empty and the caller
+// reports no steady numbers rather than inventing them.
+function frameProbe(frames) {
+  const original = window.requestAnimationFrame.bind(window);
+  window.__frameProbe = { requested: frames, cost: [], pace: [], last: null };
+  window.requestAnimationFrame = (cb) => original((t) => {
+    const state = window.__frameProbe;
+    const began = performance.now();
+    try {
+      cb(t);
+    } finally {
+      state.cost.push(performance.now() - began);
+      if (state.last !== null) state.pace.push(t - state.last);
+      state.last = t;
+    }
+  });
+}
+
+async function onePage(browser, url, width, height, shot, frames) {
   const started = process.hrtime.bigint();
   const page = await browser.newPage();
+  let steady = null;
   try {
     await page.setViewport({ width, height, deviceScaleFactor: 1 });
+    if (frames > 0) await page.evaluateOnNewDocument(frameProbe, frames);
     await page.goto(url, { waitUntil: 'load', timeout: 60000 });
     await page.screenshot({ path: shot, type: 'png' });
+    if (frames > 0) {
+      // A page that animates reaches the count in well under a second; a
+      // static page schedules no frame at all. Either way the answer is
+      // what the page did, never a wait invented for it.
+      try {
+        await page.waitForFunction(
+          (n) => window.__frameProbe && window.__frameProbe.cost.length >= n,
+          { timeout: 3000, polling: 250 }, frames);
+      } catch { /* the frames the page did schedule are the answer */ }
+      steady = await page.evaluate(() => {
+        const state = window.__frameProbe;
+        return state && { requested: state.requested, frames: state.cost.length,
+                          cost_ms: state.cost.slice(), pace_ms: state.pace.slice() };
+      });
+    }
   } finally {
     await page.close();
   }
-  return Number(process.hrtime.bigint() - started) / 1e6;
+  return { elapsed_ms: Number(process.hrtime.bigint() - started) / 1e6, steady };
 }
 
 async function main() {
@@ -54,16 +102,19 @@ async function main() {
   const width = Number(arg('width', '800'));
   const height = Number(arg('height', '600'));
   const warm = process.argv.includes('--warm');
+  const frames = Number(arg('frames', '0'));
   const shot = path.resolve(arg('shot', 'build/bench-pages/page.png'));
   const out = path.resolve(arg('out', 'build/bench-pages/page.json'));
   if (!url) throw new Error('--url <url> is required');
   if (!Number.isInteger(runs) || runs < 1) throw new Error('--runs must be a positive integer');
+  if (!Number.isInteger(frames) || frames < 0) throw new Error('--frames must be a non-negative integer');
   await fs.mkdir(path.dirname(shot), { recursive: true });
   await fs.mkdir(path.dirname(out), { recursive: true });
 
   const executablePath = await packaged.executablePath();
   const args = packaged.args.filter((value) => value !== '--single-process');
   const times = [];
+  const steadies = [];
   const versions = new Set();
 
   if (warm) {
@@ -71,7 +122,9 @@ async function main() {
     try {
       versions.add(await browser.version());
       for (let run = 0; run < runs; run++) {
-        times.push(await onePage(browser, url, width, height, shot));
+        const one = await onePage(browser, url, width, height, shot, frames);
+        times.push(one.elapsed_ms);
+        if (one.steady) steadies.push(one.steady);
       }
     } finally {
       await browser.close();
@@ -82,7 +135,8 @@ async function main() {
       const browser = await puppeteer.launch({ executablePath, args, headless: true });
       try {
         versions.add(await browser.version());
-        await onePage(browser, url, width, height, shot);
+        const one = await onePage(browser, url, width, height, shot, frames);
+        if (one.steady) steadies.push(one.steady);
       } finally {
         await browser.close();
       }
@@ -105,6 +159,27 @@ async function main() {
     screenshot_bytes: shotBytes,
     version: [...versions][0] || 'unknown',
   };
+  if (frames > 0) {
+    // The medians of what the page's own frames cost and of the space
+    // between the frames' timestamps. `fps` is the display's tempo, not
+    // the page's work; the cost medians are the work. A static page has
+    // no frame probe answer at all and the field stays absent.
+    const pooledCost = steadies.flatMap((s) => s.cost_ms).sort((a, b) => a - b);
+    const pooledPace = steadies.flatMap((s) => s.pace_ms).sort((a, b) => a - b);
+    const middle = (sorted) => sorted.length === 0 ? null
+      : sorted.length % 2 ? sorted[(sorted.length - 1) / 2]
+      : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2;
+    const costMedian = middle(pooledCost);
+    const paceMedian = middle(pooledPace);
+    result.steady = {
+      frames_requested: frames,
+      frames_seen: steadies.reduce((sum, s) => sum + s.frames, 0),
+      runs: steadies.length,
+      cost_median_ms: costMedian === null ? null : Number(costMedian.toFixed(3)),
+      pace_median_ms: paceMedian === null ? null : Number(paceMedian.toFixed(3)),
+      fps: paceMedian ? Number((1000 / paceMedian).toFixed(1)) : null,
+    };
+  }
   await fs.writeFile(out, JSON.stringify(result, null, 2) + '\n');
   process.stdout.write(JSON.stringify(result) + '\n');
 }

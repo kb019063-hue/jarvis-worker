@@ -647,14 +647,39 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
                lower == "petite-caps" || lower == "all-petite-caps" || lower == "unicase" ||
                lower == "titling-caps";
     }
+    // Two properties whose grammars the keyword table cannot hold are read
+    // after the guards below, so that the CSS-wide keywords and a `var()` are
+    // answered as they are for every other property (Phase 1423: read before
+    // them, `text-underline-position: inherit` and `text-overflow: var(--o)`
+    // were dropped from a rule and from a condition).
+    const bool own_grammar =
+        name == "text-underline-position" || name == "text-overflow";
+    const auto found = s_keyword_values.find(name);
+    if (found == s_keyword_values.end() && !own_grammar) return true;
+
+
+    const std::string lower = ascii_lower(css_trim_view(value));
+    if (lower.empty()) return false;
+
+    if (lower == "inherit" || lower == "initial" || lower == "unset" || lower == "revert" || lower == "revert-layer") {
+        return true;
+    }
+    // CSS Variables 1 §3.1: a value that holds a `var()` function is valid
+    // at parse time whatever the property's grammar says, so `display:
+    // var(--x) nonsense` is kept by Chromium 158 -- the grammar is the one
+    // after substitution, at computed-value time. The whole value still has
+    // to be a `<declaration-value>`: `var(--c); extra` and `var(--c) ]` are
+    // refused by both references.
+    if (css_holds_var_function(value) && css_is_declaration_value(value)) return true;
     // `text-underline-position` (CSS Text Decoration 4 §2.3) is not a keyword
     // of the table because two of its words may stand together in either
-    // order: `auto`, `from-font`, or one of `under`, `left` and `right` —
+    // order: `auto`, `from-font`, or one of `under`, `left` and `right` --
     // `under` beside exactly one of `left`/`right`, whichever is written
-    // first. `left right`, a repeated word and a third word are no value
-    // (Chromium 158, Phase 1423).
+    // first. `left right`, a repeated word and a third word are no value, and
+    // the whitespace between the two words does not count (`under   left` is
+    // the value `under left`) -- Chromium 158, Phase 1423.
     if (name == "text-underline-position") {
-        const std::string lower_pos = ascii_lower(css_trim_view(value));
+        const std::string lower_pos = ascii_lower(collapse_unquoted_space(css_trim_view(value)));
         if (lower_pos == "auto" || lower_pos == "from-font" || lower_pos == "under" ||
             lower_pos == "left" || lower_pos == "right") {
             return true;
@@ -681,25 +706,9 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
             }
             return at + 1 == trimmed.size();
         }
-        const std::string lower_overflow = ascii_lower(trimmed);
+        const std::string lower_overflow = ascii_lower(collapse_unquoted_space(trimmed));
         return lower_overflow == "clip" || lower_overflow == "ellipsis";
     }
-    const auto found = s_keyword_values.find(name);
-    if (found == s_keyword_values.end()) return true;
-
-    const std::string lower = ascii_lower(css_trim_view(value));
-    if (lower.empty()) return false;
-
-    if (lower == "inherit" || lower == "initial" || lower == "unset" || lower == "revert" || lower == "revert-layer") {
-        return true;
-    }
-    // CSS Variables 1 §3.1: a value that holds a `var()` function is valid
-    // at parse time whatever the property's grammar says, so `display:
-    // var(--x) nonsense` is kept by Chromium 158 -- the grammar is the one
-    // after substitution, at computed-value time. The whole value still has
-    // to be a `<declaration-value>`: `var(--c); extra` and `var(--c) ]` are
-    // refused by both references.
-    if (css_holds_var_function(value) && css_is_declaration_value(value)) return true;
     // `cursor` (CSS UI 4 §5.7): every entry but the last is an image, a
     // `url()` and an optional hot spot of two numbers, and the last is a
     // keyword of the table. The image's own text is not checked here.

@@ -89,6 +89,60 @@ TEST(three_text_properties_keep_whatever_value_they_are_handed) {
                 .map(function (p) { return p[0] + ':' + p[1] + '=' + CSS.supports(p[0], p[1]); })
                 .join(' ');
         }
+        // The guards every property gets, which the first cut of this phase
+        // read its two grammars ahead of (Virel's trial of head `dcf59cc`:
+        // `LOST 7 of 72`): a `var()` and the CSS-wide keywords are declarations
+        // whatever the grammar says, and the whitespace between
+        // `text-underline-position`'s two words does not count.
+        function trial() {
+            var st = document.createElement('style');
+            st.textContent =
+                ':root{--u:right under;--o:ellipsis;--s:dashed}' +
+                '#a{text-underline-position:under left;text-overflow:ellipsis;text-decoration-style:wavy}' +
+                '#sp{text-underline-position:under   left;text-overflow:ellipsis}' +
+                '#v{text-underline-position:var(--u);text-overflow:var(--o);text-decoration-style:var(--s)}' +
+                '#i{text-underline-position:inherit;text-overflow:inherit}' +
+                '#in{text-underline-position:initial;text-overflow:initial}' +
+                '#r{text-underline-position:revert;text-overflow:unset}' +
+                '#bad{text-underline-position:0;text-overflow:clip ellipsis;text-decoration-style:red}' +
+                '@supports (text-underline-position: under left) and (text-overflow: ellipsis) ' +
+                '{#sup{text-decoration-style:dotted}}';
+            document.head.appendChild(st);
+            function el(id, parent) {
+                var d = document.createElement('div');
+                d.id = id;
+                d.textContent = 'x';
+                (parent || document.body).appendChild(d);
+                return d;
+            }
+            var host = el('t-host');
+            host.style.textUnderlinePosition = 'under right';
+            host.style.textOverflow = 'ellipsis';
+            ['a', 'sp', 'v', 'i', 'in', 'r', 'bad', 'sup'].forEach(function (id) {
+                el('t-' + id, id === 'i' || id === 'v' ? host : null);
+            });
+            // The rules as the sheet serializes them: the `var()`s and the
+            // keywords survive, the invalid rule is empty, and the two words
+            // are written `under left`.
+            st.textContent = st.textContent.replace(/#a\{/, '#t-a{').replace(/#sp\{/, '#t-sp{')
+                .replace(/#v\{/, '#t-v{').replace(/#i\{/, '#t-i{').replace(/#in\{/, '#t-in{')
+                .replace(/#r\{/, '#t-r{').replace(/#bad\{/, '#t-bad{').replace(/#sup\{/, '#t-sup{');
+            var out = [];
+            for (var k = 0; k < st.sheet.cssRules.length; k++) {
+                var text = st.sheet.cssRules[k].cssText.replace(/\s+/g, ' ');
+                if (text.indexOf('#') >= 0) out.push(text);
+            }
+            ['a', 'sp', 'v', 'i', 'in', 'r', 'bad', 'sup'].forEach(function (id) {
+                var cs = getComputedStyle(document.getElementById('t-' + id));
+                out.push(id + '=' + cs.getPropertyValue('text-underline-position') + '/' +
+                         cs.getPropertyValue('text-overflow') + '/' +
+                         cs.getPropertyValue('text-decoration-style'));
+            });
+            out.push('supports=' + CSS.supports('text-underline-position', 'under left') + ',' +
+                     CSS.supports('text-overflow', 'ellipsis') + ',' +
+                     CSS.supports('text-underline-position', 'under   left'));
+            return out.join('\n');
+        }
     )JS");
 
     // A — the five styles, case-insensitively, and nothing else.
@@ -113,6 +167,32 @@ TEST(three_text_properties_keep_whatever_value_they_are_handed) {
     // In a stylesheet the declaration is dropped: the initials are `solid`,
     // `auto` and `clip`; the valid ones are kept, in the browser's spelling.
     assert(js.eval("sheet()").to_string() == "solid auto clip\nwavy under right \"...\"");
+
+    // The guards: a `var()` and the CSS-wide keywords survive, the whitespace
+    // between the two words of `text-underline-position` does not count, and
+    // the computed values are the browser's — Chromium 158.0.0's answer to
+    // this page, line for line.
+    assert(js.eval("trial()").to_string() ==
+           "#t-a { text-underline-position: under left; text-overflow: ellipsis; "
+           "text-decoration-style: wavy; }\n"
+           "#t-sp { text-underline-position: under left; text-overflow: ellipsis; }\n"
+           "#t-v { text-underline-position: var(--u); text-overflow: var(--o); "
+           "text-decoration-style: var(--s); }\n"
+           "#t-i { text-underline-position: inherit; text-overflow: inherit; }\n"
+           "#t-in { text-underline-position: initial; text-overflow: initial; }\n"
+           "#t-r { text-underline-position: revert; text-overflow: unset; }\n"
+           "#t-bad { }\n"
+           "@supports (text-underline-position: under left) and (text-overflow: ellipsis) { "
+           "#t-sup { text-decoration-style: dotted; } }\n"
+           "a=under left/ellipsis/wavy\n"
+           "sp=under left/ellipsis/solid\n"
+           "v=under right/ellipsis/dashed\n"
+           "i=under right/ellipsis/solid\n"
+           "in=auto/clip/solid\n"
+           "r=auto/clip/solid\n"
+           "bad=auto/clip/solid\n"
+           "sup=auto/clip/dotted\n"
+           "supports=true,true,true");
 
     // And `CSS.supports` answers for the same grammars.
     assert(js.eval("supports()").to_string() ==

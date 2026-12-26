@@ -33,6 +33,18 @@ validate them either.
   `text-overflow`); and the fallback list of properties a `@supports` condition
   may name gains the three names.
 
+## The mend
+
+The first cut of the two grammars in `css_keyword_value_is_valid` read them
+**ahead of** the guards every other property goes through, so a `var()` and the
+CSS-wide keywords were refused for these two properties: a rule holding
+`text-underline-position: inherit` or `text-overflow: var(--o)` lost the
+declaration. Virel's trial of head `dcf59cc` caught it — `LOST 7 of 72`, with
+`mended 25` — and named both the guards and a second fault: the pair of words
+was compared as one string, so `under   left`, with two spaces, was no value.
+Both are mended here: the two properties are read after the CSS-wide keyword and
+`var()` guards, and the words are compared after `collapse_unquoted_space`.
+
 ## What is measured, and by what
 
 `tests/suites/1423-three-text-properties-keep-whatever-value-they-are-handed.cpp`
@@ -43,6 +55,12 @@ kept, and seven `CSS.supports` questions. Every expected string is Chromium
 158.0.0's, read through `tools/watch/chrome.sh` on 25 December 2026 — the
 engine's own output for the same page is byte-identical. The suite fails on the
 pre-change tree at its first assertion.
+
+The suite's last section is the trial's own page: a `<style>` whose seven rules
+hold a `var()`, `inherit`, `initial`, `revert`/`unset`, `under   left` and three
+invalid values, the `cssRules` text of each, the computed values, an `@supports`
+condition and three `CSS.supports` questions — Chromium 158.0.0's answer, line
+for line.
 
 `make -j2 test` 1238/1238, `make render-conformance` 90/90 and 41/41 pages with
 canvas toDataURL 45016/45016, `make reference-diff` 36 pages / 321 boxes / 0

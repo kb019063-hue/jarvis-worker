@@ -43,3 +43,15 @@ lowercased copy the other grammars use.
 `CSS.supports('color: red')` — the one-argument form with a bare declaration —
 is false here for every property, including ones the engine draws with. That is
 a condition-reader defect of its own, written down as still open in the phase.
+
+## What the trial found in the first cut
+
+Two grammars read ahead of the guards every other property goes through are two
+properties a `var()` and the CSS-wide keywords cannot be written for: a rule
+holding `text-underline-position: inherit`, or `text-overflow: var(--o)`, lost
+the declaration entirely, and the pair of words was compared as one string, so
+two spaces between `under` and `left` were no value at all. Virel's trial of
+head `dcf59cc` measured it as `LOST 7 of 72` (`mended 25`) and the fix is the
+order of two `if`s and one `collapse_unquoted_space`: the page that lost them
+now answers exactly as Chromium 158.0.0 does, and that page is the suite's last
+section.

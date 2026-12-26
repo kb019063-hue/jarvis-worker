@@ -2,6 +2,8 @@
 // geometry.
 
 #include "litebird/js/DomBindings.hpp"
+#include "litebird/js/Promise.hpp"
+#include "litebird/css/Calc.hpp"
 #include "litebird/xml/XmlDom.hpp"
 #include "litebird/dom/Selector.hpp"
 #include "litebird/dom/TreeWalk.hpp"
@@ -343,6 +345,196 @@ void ancestor_scroll_offset(const Element& element, float& x, float& y) {
 }
 
 
+// CSSOM View's logical alignment of one interval. `nearest` leaves a target
+// spanning both edges alone; otherwise it brings the appropriate near edge in,
+// including the opposite choice for a target larger than the scrollport.
+double scroll_view_delta(double first, double last, double start, double end,
+                         const std::string& align) {
+    if (align == "start") return first - start;
+    if (align == "end") return last - end;
+    if (align == "center") return (first + last - start - end) / 2.0;
+    if (first < start && last > end) return 0;
+    const double size = last - first, available = end - start;
+    if ((first < start && size <= available) || (last > end && size > available))
+        return first - start;
+    if ((last > end && size <= available) || (first < start && size > available))
+        return last - end;
+    return 0;
+}
+
+// Scroll boxes follow the target's containing ancestry, not a fixed box's
+// DOM ancestors. Cross a shadow root through its host, but stop at a viewport-
+// fixed box: scrolling an outside ancestor cannot bring that box into view.
+std::shared_ptr<Node> scroll_view_parent(const Node& node) {
+    if (node.is_element() && static_cast<const Element&>(node).layout_position() == 3) return nullptr;
+    auto parent = node.parent();
+    if (parent && is_shadow_root(*parent)) return static_cast<ShadowRoot&>(*parent).host();
+    return parent;
+}
+
+void scroll_view_offset(const Element& element, float& x, float& y) {
+    x = y = 0;
+    for (auto at = scroll_view_parent(element); at; at = scroll_view_parent(*at)) {
+        if (!at->is_element()) continue;
+        const auto& ancestor = static_cast<const Element&>(*at);
+        const float zoom = ancestor.effective_zoom();
+        x += ancestor.scroll_left() * zoom;
+        y += ancestor.scroll_top() * zoom;
+    }
+}
+
+struct ScrollViewOptions {
+    std::string behavior{"auto"}, block{"start"}, inline_axis{"nearest"}, container{"all"};
+};
+
+ScrollViewOptions scroll_view_options(Args args) {
+    ScrollViewOptions out;
+    const JsValue arg = js_arg(args, 0);
+    if (arg.is_object_like()) {
+        auto member = [&](const char* name, std::string& into, std::initializer_list<const char*> allowed) {
+            const JsValue value = arg.get_property(name);
+            if (value.is_undefined()) return;
+            into = to_str(value);
+            for (const char* entry : allowed) if (into == entry) return;
+            js_throw_type_error(std::string("Invalid scrollIntoView ") + name + ".");
+        };
+        // WebIDL dictionary conversion: inherited members first, then members
+        // of ScrollIntoViewOptions in lexicographic order, before layout.
+        member("behavior", out.behavior, {"auto", "instant", "smooth"});
+        member("block", out.block, {"start", "center", "end", "nearest"});
+        member("container", out.container, {"all", "nearest"});
+        member("inline", out.inline_axis, {"start", "center", "end", "nearest"});
+    } else if (!arg.is_nullish() && !to_bool(arg)) {
+        out.block = "end";
+    }
+    return out;
+}
+
+// Resolved scroll-margin is a length; scroll-padding may remain a percentage
+// of the port on its axis, or auto (zero). Computed style has already resolved
+// font-relative/absolute lengths; it also retains mixed percentage calc().
+double scroll_view_length(const JsValue& style, const char* name, double basis) {
+    const std::string text = to_str(style.get_property(name));
+    char* end = nullptr;
+    const double value = std::strtod(text.c_str(), &end);
+    if (end == text.c_str()) {
+        CalcContext context;
+        context.percent_basis = basis;
+        CalcTriple resolved;
+        if (calc_eval_text(text, context, resolved) && resolved.dimension) {
+            const double result = resolved.px + resolved.percent * basis / 100.0;
+            if (std::isfinite(result)) return result;
+        }
+        return 0;
+    }
+    if (!std::isfinite(value)) return 0;
+    if (std::string_view(end) == "%") return value * basis / 100.0;
+    if (*end == '\0' || std::string_view(end) == "px") return value;
+    return 0;
+}
+
+JsValue scroll_view_result() {
+    JsValue result = JsValue::make_object();
+    result.set_property("interrupted", boolean(false));
+    return result;
+}
+
+struct StickyShift {
+    float x{0.0f};
+    float y{0.0f};
+};
+
+// CSS Position 3 §3.4: a `position: sticky` box is shifted towards its
+// scrollport's *sticky view rectangle* — the scrollport's padding box, inset by
+// the box's own `top`/`right`/`bottom`/`left` — by the smallest offset that
+// brings it inside, and never so far that it leaves its containing block. The
+// scrollport is the nearest ancestor that clips (CSS Overflow 3: any `overflow`
+// but `visible`); with none, the box does not stick here, which the phase's
+// `Still open` records.
+StickyShift sticky_shift(const Element& element) {
+    const uint8_t mask = element.sticky_insets();
+    if (mask == 0 || !element.has_layout_box()) return StickyShift();
+    const Element* port = nullptr;
+    const Element* block = nullptr;
+    std::shared_ptr<Node> at = element.parent();
+    while (at && at->is_element()) {
+        const auto& ancestor = static_cast<const Element&>(*at);
+        if (ancestor.has_layout_box()) {
+            if (!block) block = &ancestor;
+            if (ancestor.layout_clips()) {
+                port = &ancestor;
+                break;
+            }
+        }
+        at = at->parent();
+    }
+    if (!port) return StickyShift();
+    const Rect view = port->padding_box();
+    Rect cb = (block && block->has_layout_box()) ? block->padding_box() : view;
+    if (block == port) {
+        // When the containing block *is* the scrollport, the box travels the
+        // port's whole scrollable content and not the height its `height` names
+        // — Chromium 158 answers `400` for a `top: 200px` box in a 100px port
+        // whose content is 300px tall, and keeps a nested box where it was at
+        // every offset up to the port's end (22 December 2026).
+        const ScrollArea area = scroll_area(*port);
+        const float zoom = port->effective_zoom();
+        cb = Rect(view.x, view.y, std::max(view.width, area.width * zoom),
+                  std::max(view.height, area.height * zoom));
+    }
+    const Rect box = element.bounding_box();
+    const float sx = port->scroll_left();
+    const float sy = port->scroll_top();
+    StickyShift shift;
+    // The near edge wins when both are named; the far edge is the fallback, as
+    // `shift_position` reads `left` before `right` (CSS Position 3 §3.4.1).
+    if (mask & 1) {
+        const float want = (view.y + element.sticky_top()) - (box.y - sy);
+        const float room = (cb.bottom() - box.height) - box.y;
+        shift.y = std::min(std::max(0.0f, want), std::max(0.0f, room));
+    } else if (mask & 4) {
+        const float want = (box.y + box.height - sy) - (view.bottom() - element.sticky_bottom());
+        const float room = box.y - cb.y;
+        shift.y = -std::min(std::max(0.0f, want), std::max(0.0f, room));
+    }
+    // Sideways, an inline-level sticky box's containing block is the line box it
+    // sits in, whose width is the line's own and not the block's — so the clamp
+    // is left out for one, which is what Chromium 158 answers for a sticky
+    // `inline-block` in a `nowrap` line (x stays `15` at every `scrollLeft`).
+    // The phase's `Still open` names it.
+    const bool wide_line = element.layout_box_from_fragments();
+    if (mask & 8) {
+        const float want = (view.x + element.sticky_left()) - (box.x - sx);
+        const float room = (cb.right() - box.width) - box.x;
+        shift.x = std::max(0.0f, wide_line ? want : std::min(want, room));
+    } else if (mask & 2) {
+        const float want = (box.x + box.width - sx) - (view.right() - element.sticky_right());
+        const float room = box.x - cb.x;
+        shift.x = -(std::max(0.0f, wide_line ? want : std::min(want, room)));
+    }
+    return shift;
+}
+
+// A sticky ancestor takes its descendants with it, exactly as a scrolled one
+// does — the two are added in the same place, and in the same order.
+void ancestor_sticky_offset(const Element& element, float& x, float& y) {
+    x = 0.0f;
+    y = 0.0f;
+    std::shared_ptr<Node> at = element.parent();
+    while (at) {
+        if (at->is_element()) {
+            const auto& ancestor = static_cast<const Element&>(*at);
+            if (ancestor.has_layout_box() && ancestor.sticky_insets() != 0) {
+                const StickyShift shift = sticky_shift(ancestor);
+                x += shift.x;
+                y += shift.y;
+            }
+        }
+        at = at->parent();
+    }
+}
+
+
 void setup_element(Iface& I) {
     El E(I);
     E.getter("namespaceURI", [](Realm&, Element& el) {
@@ -639,7 +831,9 @@ void setup_element(Iface& I) {
             if (auto doc = document_of(r, el)) { sx = doc->scroll_x(); sy = doc->scroll_y(); }
             float ax = 0.0f, ay = 0.0f;
             ancestor_scroll_offset(el, ax, ay);
-            return make_rect(r, drawn.x - sx - ax, drawn.y - sy - ay, drawn.width, drawn.height);
+            float tx = 0.0f, ty = 0.0f;
+            ancestor_sticky_offset(el, tx, ty);
+            return make_rect(r, drawn.x - sx - ax + tx, drawn.y - sy - ay + ty, drawn.width, drawn.height);
         }
         if (!el.has_layout_box()) return make_rect(r, 0, 0, 0, 0);
         const Rect box = el.bounding_box();
@@ -649,7 +843,13 @@ void setup_element(Iface& I) {
         // coordinates — what a browser's scroll offset is (Phase N).
         float ax = 0.0f, ay = 0.0f;
         ancestor_scroll_offset(el, ax, ay);
-        return make_rect(r, box.x - sx - ax, box.y - sy - ay, box.width, box.height);
+        // A `position: sticky` box (or one inside it) is answered where it
+        // sticks, not where the flow put it (Phase 1372).
+        const StickyShift self = sticky_shift(el);
+        float tx = 0.0f, ty = 0.0f;
+        ancestor_sticky_offset(el, tx, ty);
+        return make_rect(r, box.x - sx - ax + tx + self.x, box.y - sy - ay + ty + self.y, box.width,
+                         box.height);
     });
     E.method("getClientRects", 0, [ensure_element_layout](Realm& r, Element& el, Args) {
         if (!ensure_element_layout(r, el)) return JsValue::make_array();
@@ -659,9 +859,13 @@ void setup_element(Iface& I) {
         if (auto doc = document_of(r, el)) { sx = doc->scroll_x(); sy = doc->scroll_y(); }
         float ax = 0.0f, ay = 0.0f;
         ancestor_scroll_offset(el, ax, ay);
+        const StickyShift self = sticky_shift(el);
+        float tx = 0.0f, ty = 0.0f;
+        ancestor_sticky_offset(el, tx, ty);
         std::vector<JsValue> rects;
         if (box.width > 0 || box.height > 0)
-            rects.push_back(make_rect(r, box.x - sx - ax, box.y - sy - ay, box.width, box.height));
+            rects.push_back(make_rect(r, box.x - sx - ax + tx + self.x, box.y - sy - ay + ty + self.y,
+                                      box.width, box.height));
         return JsValue::make_array(rects);
     });
     // Phase 1310: these read the layout's boxes, which are painted pixels,
@@ -842,7 +1046,97 @@ void setup_element(Iface& I) {
             return undefined();
         });
     }
-    for (const char* name : {"scrollIntoView", "setPointerCapture", "releasePointerCapture",
+    // CSSOM View §6/§7: align the target's border box (expanded by its scroll
+    // margin) in each ancestor's scrollport, from the innermost outwards.
+    E.method("scrollIntoView", 0, [ensure_element_layout, target_of, offset_of, store, note_scroll](
+                                          Realm& r, Element& el, Args args) {
+        // Promise-returning WebIDL operations reject conversion errors too.
+        try {
+            const ScrollViewOptions options = scroll_view_options(args);
+            if (!ensure_element_layout(r, el) || !el.has_layout_box())
+                return Promise::make_resolved(scroll_view_result());
+            const JsValue target_style = computed_style(r, el);
+            const double target_zoom = el.effective_zoom();
+            const double ml = scroll_view_length(target_style, "scroll-margin-left", 0) * target_zoom;
+            const double mr = scroll_view_length(target_style, "scroll-margin-right", 0) * target_zoom;
+            const double mt = scroll_view_length(target_style, "scroll-margin-top", 0) * target_zoom;
+            const double mb = scroll_view_length(target_style, "scroll-margin-bottom", 0) * target_zoom;
+            struct Move { std::shared_ptr<Element> element; double left, top; };
+            std::vector<Move> deferred;
+            double pending_x = 0, pending_y = 0;
+            for (auto at = scroll_view_parent(el); at; at = scroll_view_parent(*at)) {
+                if (!at->is_element()) continue;
+                auto& port = static_cast<Element&>(*at);
+                const ScrollTarget target = target_of(r, port);
+                if (!port.has_layout_box() || (!target.viewport && !port.layout_clips())) continue;
+                const double zoom = target.viewport ? 1 : port.effective_zoom();
+                const JsValue style = computed_style(r, port);
+                Rect pad = port.padding_box(), box = el.bounding_box();
+                // Use main's current geometry for sticky boxes and their
+                // descendants, just as getBoundingClientRect does.
+                const StickyShift self = sticky_shift(el), port_self = sticky_shift(port);
+                float tx = 0, ty = 0, qx = 0, qy = 0;
+                ancestor_sticky_offset(el, tx, ty);
+                ancestor_sticky_offset(port, qx, qy);
+                box.x += tx + self.x; box.y += ty + self.y;
+                pad.x += qx + port_self.x; pad.y += qy + port_self.y;
+                float ax = 0, ay = 0, px = 0, py = 0;
+                scroll_view_offset(el, ax, ay);
+                scroll_view_offset(port, px, py);
+                const double width = target.viewport ? target.viewport->viewport_width() : pad.width / zoom;
+                const double height = target.viewport ? target.viewport->viewport_height() : pad.height / zoom;
+                const double origin_x = target.viewport ? target.viewport->scroll_x() : pad.x - px;
+                const double origin_y = target.viewport ? target.viewport->scroll_y() : pad.y - py;
+                const double left = (box.x - ax - pending_x - origin_x - ml) / zoom;
+                const double right = (box.right() - ax - pending_x - origin_x + mr) / zoom;
+                const double top = (box.y - ay - pending_y - origin_y - mt) / zoom;
+                const double bottom = (box.bottom() - ay - pending_y - origin_y + mb) / zoom;
+                const double pl = scroll_view_length(style, "scroll-padding-left", width);
+                const double pr = scroll_view_length(style, "scroll-padding-right", width);
+                const double pt = scroll_view_length(style, "scroll-padding-top", height);
+                const double pb = scroll_view_length(style, "scroll-padding-bottom", height);
+                // Physical axes for the engine's horizontal, rightward scroll
+                // range. Negative RTL/vertical ranges remain the offset layer's
+                // separate limitation, not a new scrolling-area implementation.
+                const double old_left = offset_of(port, target, false);
+                const double old_top = offset_of(port, target, true);
+                const double next_left = std::clamp(old_left + scroll_view_delta(left, right, pl, width - pr,
+                                                    options.inline_axis), 0.0, static_cast<double>(target.limits.width));
+                const double next_top = std::clamp(old_top + scroll_view_delta(top, bottom, pt, height - pb,
+                                                    options.block), 0.0, static_cast<double>(target.limits.height));
+                const bool smooth = options.behavior == "smooth" ||
+                    (options.behavior == "auto" && to_str(style.get_property("scroll-behavior")) == "smooth");
+                if (smooth && (next_left != old_left || next_top != old_top)) {
+                    // No interpolating animation clock yet. Keep smooth work
+                    // asynchronous and its promise pending until the queued
+                    // move completes; do not change offsets during this call.
+                    deferred.push_back({shared(port), next_left, next_top});
+                    pending_x += (next_left - old_left) * zoom;
+                    pending_y += (next_top - old_top) * zoom;
+                } else {
+                    note_scroll(r, port, store(port, target, next_left, next_top));
+                }
+                if (options.container == "nearest") break;
+            }
+            if (deferred.empty()) return Promise::make_resolved(scroll_view_result());
+            auto data = std::make_shared<PromiseData>();
+            JsValue promise = Promise::create_promise_instance(data);
+            Realm* realm = &r;
+            EventLoop::default_loop().post_task([realm, data, deferred = std::move(deferred), target_of, store, note_scroll]() {
+                if (!realm->alive) return;
+                for (const Move& move : deferred) {
+                    if (!move.element->is_connected()) continue;
+                    const ScrollTarget target = target_of(*realm, *move.element);
+                    note_scroll(*realm, *move.element, store(*move.element, target, move.left, move.top));
+                }
+                Promise::resolve(data, scroll_view_result());
+            });
+            return promise;
+        } catch (const JsThrow& error) {
+            return Promise::make_rejected(error.value);
+        }
+    });
+    for (const char* name : {"setPointerCapture", "releasePointerCapture",
                              "requestPointerLock"}) {
         E.method(name, 0, [](Realm&, Element&, Args) { return undefined(); });
     }

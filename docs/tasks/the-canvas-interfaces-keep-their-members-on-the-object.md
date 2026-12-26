@@ -99,6 +99,22 @@ same own-accessor conversion defects, the missing offscreen `reset` and
 other members remain open; native dash storage, save/restore and stroking
 are unchanged.
 
+**Shared reset in Phase 1401**
+([phase](../phases/1401-both-contexts-reset.md),
+[finding](../findings/1401-reset-kept-a-captured-context.md))
+moves `reset` to both context prototypes as one shared receiver-checked
+method, replacing the HTML-only own installed closure and giving offscreen
+contexts the operation Chromium exposes there. The method brand-checks the
+actual receiver (`Illegal invocation` in the operation's realm, including
+cross-interface receivers), then runs the already-exact native reset:
+bitmap, path, clip and transform cleared, state stack discarded, every
+drawing-state field restored. A retained removed-frame context still
+resets, and no native Realm is captured. The 78-reading browser trial mends
+43 with zero LOST and zero wrong, and Phase 1139's long-open
+`off snapshot survives reset` reading now matches Chromium. `globalAlpha`,
+`direction` and `font` keep the same own-accessor conversion defects and
+other members remain open.
+
 **Path boundaries in Phase 1154**
 ([phase](../phases/1154-both-contexts-bound-paths.md),
 [finding](../findings/1154-path-boundaries-kept-a-captured-context.md))

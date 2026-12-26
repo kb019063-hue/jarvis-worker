@@ -350,7 +350,9 @@ TEST(a_frames_window_follows_its_box) {
             "f_bb=>0,0 200x170 180x150|"
             "f_bb_shrink=>0,0 120x170 100x150|"
             "f_grid_stretch=>0,0 100x200 100x200|"
-            "fit=>300x200|"
+            // Task 1386: an iframe on a baseline takes the strut's descent under it, as
+            // Chromium 158 does (fit=>300x204, tests/suites/1386-*.cpp). It was 200.
+            "fit=>300x204|"
             "fixed=>250,225 300x150 300x150");
     }
 }

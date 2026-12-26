@@ -9,6 +9,7 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <map>
 #include <string_view>
 
 namespace litebird {
@@ -168,10 +169,14 @@ struct ResolvedBand {
     bool vertical{false};      // a column boundary, not a row boundary
     std::size_t line{0};       // row boundary index, or column boundary index
     std::size_t segment{0};    // grid column (h) or grid row (v) this covers
-    int origin{-1};            // the winner's origin, for paint order
+    int origin{-1};            // the winner's origin, for joint comparisons
     float width{0.0f};
     Color color{Color::black()};
     BorderStyle style{BorderStyle::None};
+    // The winning source's order within its origin, for the joint tie-break
+    // Chromium's TableBorders box_order makes: cells first in tree order,
+    // then rows, row groups, columns, column groups and the table.
+    std::size_t box_index{0};
 };
 
 struct ResolvedBorders {
@@ -312,6 +317,7 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
             Color winner_color = Color::black();
             BorderStyle winning_style = BorderStyle::None;
             int winning_origin = -1;
+            std::size_t winner_index = 0;
             std::vector<std::pair<std::size_t, int>> members;
             for (std::size_t i = 0; i < n; ++i) {
                 const auto& entry = placed[i];
@@ -345,6 +351,7 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                     winner_color = color;
                     winning_style = style;
                     winning_origin = kOriginCell;
+                    winner_index = i;
                 }
             }
             // A column's own edge on this boundary participates below the
@@ -354,7 +361,8 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
             // column-group ranks under its columns.
             const auto consider_span_edge = [&](const std::vector<ColumnSpan>& spans,
                                                int origin) {
-                for (const auto& span : spans) {
+                for (std::size_t si = 0; si < spans.size(); ++si) {
+                    const auto& span = spans[si];
                     if (!span.box) continue;
                     const ComputedStyle& cs = *span.box->style;
                     if (span.first_col + span.span == b) {
@@ -368,6 +376,7 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                                                : cs.border_color.right;
                             winning_style = st;
                             winning_origin = origin;
+                            winner_index = si;
                         }
                     }
                     if (span.first_col == b) {
@@ -381,6 +390,7 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                                                : cs.border_color.left;
                             winning_style = st;
                             winning_origin = origin;
+                            winner_index = si;
                         }
                     }
                 }
@@ -391,7 +401,8 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
             if (band_draws(winning_style, winner)) {
                 bands.push_back(ResolvedBand{true, b, r, winning_origin,
                                                                                           collapsed_border_width(winner),
-                                             winner_color, winning_style});
+                                             winner_color, winning_style,
+                                             winner_index});
             }
         }
     }
@@ -403,6 +414,7 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
             Color winner_color = Color::black();
             BorderStyle winning_style = BorderStyle::None;
             int winning_origin = -1;
+            std::size_t winner_index = 0;
             std::vector<std::pair<std::size_t, int>> members;
             for (std::size_t i = 0; i < n; ++i) {
                 const auto& entry = placed[i];
@@ -428,10 +440,12 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                     winner_color = color;
                     winning_style = style;
                     winning_origin = kOriginCell;
+                    winner_index = i;
                 }
             }
             const auto consider_box_edge = [&](const std::shared_ptr<LayoutBox>& box,
-                                               int side, int origin) {
+                                               int side, int origin,
+                                               std::size_t index) {
                 if (!box) return;
                 const auto& border = box->style->border_width;
                 const float width = side == 2 ? border.bottom : border.top;
@@ -443,27 +457,34 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                                              : box->style->border_color.top;
                     winning_style = style;
                     winning_origin = origin;
+                    winner_index = index;
                 }
             };
             // A row's bottom/top edge participates below the cell origin. A
             // row-group contributes only at the top or bottom of its span and
             // ranks below both cells and rows. Container edges are suppressed
             // after resolution, so only touching cell edges paint the winner.
-            if (b - 1 < row_boxes.size()) consider_box_edge(row_boxes[b - 1], 2, kOriginRow);
-            if (b < row_boxes.size()) consider_box_edge(row_boxes[b], 0, kOriginRow);
-            for (const auto& group : row_groups) {
+            if (b - 1 < row_boxes.size()) {
+                consider_box_edge(row_boxes[b - 1], 2, kOriginRow, b - 1);
+            }
+            if (b < row_boxes.size()) {
+                consider_box_edge(row_boxes[b], 0, kOriginRow, b);
+            }
+            for (std::size_t gi = 0; gi < row_groups.size(); ++gi) {
+                const auto& group = row_groups[gi];
                 if (group.first_row < group.last_row && group.first_row == b) {
-                    consider_box_edge(group.box, 0, kOriginRowGroup);
+                    consider_box_edge(group.box, 0, kOriginRowGroup, gi);
                 }
                 if (group.first_row < group.last_row && group.last_row == b) {
-                    consider_box_edge(group.box, 2, kOriginRowGroup);
+                    consider_box_edge(group.box, 2, kOriginRowGroup, gi);
                 }
             }
             for (const auto& [i, side] : members) relax(i, side, winner, winner_color, winning_style);
             if (band_draws(winning_style, winner)) {
                 bands.push_back(ResolvedBand{false, b, c, winning_origin,
                                                                                           collapsed_border_width(winner),
-                                             winner_color, winning_style});
+                                             winner_color, winning_style,
+                                             winner_index});
             }
         }
     }
@@ -525,6 +546,7 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
             Color winner_color = edge_color(table_style.border_color, side);
             BorderStyle winning_style = edge_style(table_style.border_style, side);
             int winning_origin = kOriginTable;
+            std::size_t winner_index = 0;
             std::vector<std::pair<std::size_t, int>> members;
             for (std::size_t i = 0; i < n; ++i) {
                 const auto& entry = placed[i];
@@ -539,6 +561,7 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                     winner_color = edge_color(style.border_color, side);
                     winning_style = candidate_style;
                     winning_origin = kOriginCell;
+                    winner_index = i;
                 }
             }
             // Rows on the perimeter: the top line is row 0's top edge, the
@@ -547,7 +570,8 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
             // red top is the whole band; p16: a tr's red left over the
             // table's black).
             const auto consider_box_edge = [&](const std::shared_ptr<LayoutBox>& box,
-                                               int edge_side, int origin) {
+                                               int edge_side, int origin,
+                                               std::size_t index) {
                 if (!box) return;
                 const float width = edge_width(box->style->border_width, edge_side);
                 const BorderStyle style = edge_style(box->style->border_style, edge_side);
@@ -556,41 +580,47 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                     winner_color = edge_color(box->style->border_color, edge_side);
                     winning_style = style;
                     winning_origin = origin;
+                    winner_index = index;
                 }
             };
             if (side == 0) {
                 if (!row_boxes.empty()) {
-                    consider_box_edge(row_boxes[0], 0, kOriginRow);
+                    consider_box_edge(row_boxes[0], 0, kOriginRow, 0);
                 }
-                for (const auto& group : row_groups) {
+                for (std::size_t gi = 0; gi < row_groups.size(); ++gi) {
+                    const auto& group = row_groups[gi];
                     if (group.first_row < group.last_row && group.first_row == 0) {
-                        consider_box_edge(group.box, 0, kOriginRowGroup);
+                        consider_box_edge(group.box, 0, kOriginRowGroup, gi);
                     }
                 }
             } else if (side == 2) {
                 if (row_count > 0 && row_count - 1 < row_boxes.size()) {
-                    consider_box_edge(row_boxes[row_count - 1], 2, kOriginRow);
+                    consider_box_edge(row_boxes[row_count - 1], 2, kOriginRow,
+                                      row_count - 1);
                 }
-                for (const auto& group : row_groups) {
+                for (std::size_t gi = 0; gi < row_groups.size(); ++gi) {
+                    const auto& group = row_groups[gi];
                     if (group.first_row < group.last_row && group.last_row == row_count) {
-                        consider_box_edge(group.box, 2, kOriginRowGroup);
+                        consider_box_edge(group.box, 2, kOriginRowGroup, gi);
                     }
                 }
             } else {
                 const std::size_t r = segment;
                 if (r < row_boxes.size()) {
-                    consider_box_edge(row_boxes[r], side, kOriginRow);
+                    consider_box_edge(row_boxes[r], side, kOriginRow, r);
                 }
-                for (const auto& group : row_groups) {
+                for (std::size_t gi = 0; gi < row_groups.size(); ++gi) {
+                    const auto& group = row_groups[gi];
                     if (group.first_row <= r && r < group.last_row) {
-                        consider_box_edge(group.box, side, kOriginRowGroup);
+                        consider_box_edge(group.box, side, kOriginRowGroup, gi);
                     }
                 }
                 // The column standing on this physical line: its own border is
                 // a full-height band that ranks under rows and row-groups.
                 const auto consider_span = [&](const std::vector<ColumnSpan>& spans,
                                                int origin) {
-                    for (const auto& span : spans) {
+                    for (std::size_t si = 0; si < spans.size(); ++si) {
+                        const auto& span = spans[si];
                         if (!span.box) continue;
                         const bool on_line = (side == 3)
                             ? (rtl ? span.first_col + span.span == column_count
@@ -606,6 +636,7 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                             winner_color = edge_color(cs.border_color, side);
                             winning_style = style;
                             winning_origin = origin;
+                            winner_index = si;
                         }
                     }
                 };
@@ -621,7 +652,8 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                     bands.push_back(ResolvedBand{false, side == 0 ? 0 : row_count,
                                                  segment, winning_origin,
                                                                                                   collapsed_border_width(winner),
-                                                 winner_color, winning_style});
+                                                 winner_color, winning_style,
+                                                 winner_index});
                 } else {
                     // The physical left is source boundary 0 in LTR and
                     // column_count in RTL; the physical right is the other end.
@@ -630,7 +662,8 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
                         : (rtl ? 0 : column_count);
                     bands.push_back(ResolvedBand{true, line, segment, winning_origin,
                                                                                                   collapsed_border_width(winner),
-                                                 winner_color, winning_style});
+                                                 winner_color, winning_style,
+                                                 winner_index});
                 }
             }
         }
@@ -640,18 +673,25 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
         else outer_widths.left = max_width;
     }
 
-    // Equal origins keep the push order as the base: bands captured earlier
-    // in tree order stay ahead of later ones. Two ties refine it with what
-    // Chromium's corners show (p2row, p6, p7): a horizontal band paints
-    // over a vertical one of the same origin — the row's top runs through
-    // the corner the row's left would otherwise keep — and within one
-    // orientation the earlier segment of a line paints over the later one,
-    // so the left/upper neighbour owns the shared crossing.
+    // Paint order is the edge grid's own order, the order Chromium walks in
+    // TablePainter::PaintCollapsedBorders: for each table row line, the
+    // vertical edges in column order interleaved with the horizontal
+    // segments on that line — a vertical edge paints after the segment to
+    // its left and before the segment to its right. Which band keeps a
+    // joint square is settled at the joint when the rectangles are cut
+    // (the layout below): a band that wins its joint reaches over the
+    // square, one that loses stops at its edge, and where both sides of a
+    // tie cover it this order decides — the vertical band at an interior
+    // crossing, the horizontal at the table's leading corner, and at the
+    // trailing corner the vertical again, because there the grid puts it
+    // last. That is the side/direction tie Phase 1407 measures.
     std::stable_sort(bands.begin(), bands.end(),
                      [](const ResolvedBand& a, const ResolvedBand& b) {
-                         if (a.origin != b.origin) return a.origin < b.origin;
-                         if (a.vertical != b.vertical) return a.vertical;
-                         return a.segment > b.segment;
+                         const auto key = [](const ResolvedBand& x) {
+                             if (x.vertical) return std::make_pair(x.segment, 2 * x.line);
+                             return std::make_pair(x.line, 2 * x.segment + 1);
+                         };
+                         return key(a) < key(b);
                      });
 
     return {used, used_colors, used_styles, outer_widths, outer_edges_resolved, bands};
@@ -659,8 +699,8 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
 
 bool LayoutBox::establishes_bfc() const {
     // CSS 2.1 9.4.1: floats, out-of-flow positioned boxes, non-visible
-    // overflow, flex/grid containers, table cells and the root establish a
-    // new block formatting context.
+    // overflow, flow-root, flex/grid containers, table cells and the root
+    // establish a new block formatting context.
     if (!parent.lock()) return true;  // the root
     const ComputedStyle& s = *style;
     if (s.is_floated()) return true;
@@ -670,6 +710,9 @@ bool LayoutBox::establishes_bfc() const {
     // positioned had one before, through its float; the check was missing.
     if (s.is_out_of_flow()) return true;
     if (s.overflow != Overflow::Visible) return true;
+    // `flow-root` establishes an independent formatting context too; auto
+    // height contains the floats inside that context.
+    if (s.display == Display::FlowRoot) return true;
     if (s.is_flex() || s.is_grid()) return true;
     if (s.is_table() || s.is_table_cell() || s.is_inline_block()) return true;
     // An in-flow child of a flex container lays its contents out in an
@@ -2245,65 +2288,148 @@ void LayoutBox::layout_table(float containing_width) {
             }
             return grid_origin_x + (rtl ? grid_width() - offset : offset);
         };
-        // The crossing band local to each segment end: Chromium measures a
-        // band's extension over the perpendicular band standing at that
-        // segment, not over the widest band anywhere on the line (p2row:
-        // the green bottom band starts at the row's 3px side and the red
-        // top band stops before the 6px band further down the line).
-        std::vector<std::vector<float>> h_local(
-            row_count + 1, std::vector<float>(column_count, 0.0f));
-        std::vector<std::vector<float>> v_local(
-            column_count + 1, std::vector<float>(row_count, 0.0f));
-        for (const auto& band : resolved.bands) {
-            auto& cell = band.vertical ? v_local : h_local;
-            if (band.line < cell.size() && band.segment < cell[band.line].size()) {
-                cell[band.line][band.segment] =
-                    std::max(cell[band.line][band.segment], band.width);
-            }
+        // Which band keeps a joint square is Chromium's TableCollapsedEdge
+        // question, asked at each end of each band: the two bands along the
+        // line and the two across it are compared — width first, then
+        // style, then the source's box order (origin, then tree index
+        // within it) — and the band keeps the joint when its own side is
+        // not beaten. A keeper reaches over the square by half the winning
+        // crossing band's width; a loser stops at the square's edge. Where
+        // both sides of a tie reach (equal width, style and box), the grid
+        // order sorted above decides who is seen: the vertical band at an
+        // interior crossing, the horizontal at the leading corner, the
+        // vertical at the trailing corner. The crossing band measured is
+        // the one standing at that end of the segment, not the widest
+        // anywhere on the line (p2row, p5).
+        std::map<std::pair<std::size_t, std::size_t>, std::size_t> h_at, v_at;
+        for (std::size_t bi = 0; bi < resolved.bands.size(); ++bi) {
+            const auto& band = resolved.bands[bi];
+            if (band.vertical) v_at[{band.line, band.segment}] = bi;
+            else h_at[{band.line, band.segment}] = bi;
         }
-        // A horizontal band ending at v-line V on line L meets the vertical
-        // band of row min(L, rows-1); a vertical band ending at h-line L on
-        // v-line V meets the horizontal band of column min(V, cols-1) — the
-        // segment on the band's own side of the crossing (p5: the interior
-        // column's band measures the top line's segment in its own column).
-        auto h_cross = [&](std::size_t v_line, std::size_t line) {
-            const std::size_t row = row_count ? std::min(line, row_count - 1) : 0;
-            return v_line < v_local.size() && row < v_local[v_line].size()
-                       ? v_local[v_line][row]
-                       : 0.0f;
+        auto style_rank = [](BorderStyle style) {
+            switch (style) {
+                case BorderStyle::Double: return 8;
+                case BorderStyle::Solid: return 7;
+                case BorderStyle::Dashed: return 6;
+                case BorderStyle::Dotted: return 5;
+                case BorderStyle::Ridge: return 4;
+                case BorderStyle::Outset: return 3;
+                case BorderStyle::Groove: return 2;
+                case BorderStyle::Inset: return 1;
+                case BorderStyle::Hidden: return 9;
+                case BorderStyle::None: return 0;
+            }
+            return 0;
         };
-        auto v_cross = [&](std::size_t line, std::size_t v_line) {
-            const std::size_t col =
-                column_count ? std::min(v_line, column_count - 1) : 0;
-            return line < h_local.size() && col < h_local[line].size()
-                       ? h_local[line][col]
-                       : 0.0f;
+        auto paints = [](const ResolvedBand* x) {
+            return x && x->style != BorderStyle::None &&
+                   x->style != BorderStyle::Hidden &&
+                   collapsed_border_width(x->width) > 0.0f;
         };
-        // Both ends of a band reach outward over the crossing band's half
-        // width (Chromium p5/p6/p7/p2row: the segments of one line divide
-        // where the crossing band ends, and a wider crossing trims the band
-        // back through the clip pass below).
+        // Chromium's TableCollapsedEdge::CompareForPaint: 1 when `a` takes
+        // the joint, -1 when `b` does, 0 on a tie; a band that does not
+        // paint never takes it.
+        auto compare = [&](const ResolvedBand* a, const ResolvedBand* b) -> int {
+            if (a == b) return 0;
+            const bool pa = paints(a), pb = paints(b);
+            if (!pa && !pb) return 0;
+            if (!pa) return -1;
+            if (!pb) return 1;
+            const float wa = collapsed_border_width(a->width);
+            const float wb = collapsed_border_width(b->width);
+            if (wa != wb) return wa > wb ? 1 : -1;
+            const int sa = style_rank(a->style), sb = style_rank(b->style);
+            if (sa != sb) return sa > sb ? 1 : -1;
+            if (a->origin != b->origin) return a->origin > b->origin ? 1 : -1;
+            if (a->box_index != b->box_index) {
+                return a->box_index < b->box_index ? 1 : -1;
+            }
+            return 0;
+        };
+        auto h_find = [&](std::size_t line, std::size_t seg) -> const ResolvedBand* {
+            const auto it = h_at.find({line, seg});
+            return it == h_at.end() ? nullptr : &resolved.bands[it->second];
+        };
+        auto v_find = [&](std::size_t boundary, std::size_t span) -> const ResolvedBand* {
+            const auto it = v_at.find({boundary, span});
+            return it == v_at.end() ? nullptr : &resolved.bands[it->second];
+        };
+        // One joint of one band: the flanks along the line (i1, i2) and
+        // across it (b1, b2), with this band itself in its own slot. True
+        // when the band keeps the joint; the float is the half-width it
+        // reaches over it.
+        auto joint = [&](const ResolvedBand* i1, const ResolvedBand* i2,
+                         const ResolvedBand* b1, const ResolvedBand* b2,
+                         bool vertical_edge, bool is_start) -> std::pair<bool, float> {
+            const int ic = compare(i1, i2);
+            const int bc = compare(b1, b2);
+            const ResolvedBand* iw = ic == 1 ? i1 : i2;
+            const ResolvedBand* bw = bc == 1 ? b1 : b2;
+            const int ivb = compare(iw, bw);
+            bool win;
+            float reach;
+            if (vertical_edge) {
+                win = is_start ? (ivb != 1 && bc != 1) : (ivb != 1 && bc != -1);
+                reach = paints(iw) ? collapsed_border_width(iw->width) * 0.5f : 0.0f;
+            } else {
+                win = is_start ? (ivb != -1 && ic != 1) : (ivb != -1 && ic != -1);
+                reach = paints(bw) ? collapsed_border_width(bw->width) * 0.5f : 0.0f;
+            }
+            return {win, reach};
+        };
         const float dir = rtl ? -1.0f : 1.0f;
         for (const auto& band : resolved.bands) {
             Rect rect;
             if (!band.vertical) {
-                const float lead = v_line_x(band.segment) -
-                                   dir * h_cross(band.segment, band.line) * 0.5f;
-                const float trail = v_line_x(band.segment + 1) +
-                                    dir * h_cross(band.segment + 1, band.line) * 0.5f;
-                const float x0 = std::min(lead, trail);
-                const float x1 = std::max(lead, trail);
-                const float y = h_line_y(band.line) - band.width * 0.5f;
-                rect = Rect{x0, y, std::max(band.width, x1 - x0), band.width};
+                const ResolvedBand* self = &band;
+                const std::size_t line = band.line;
+                const std::size_t seg = band.segment;
+                const auto start = joint(seg > 0 ? h_find(line, seg - 1) : nullptr,
+                                         self,
+                                         line > 0 ? v_find(seg, line - 1) : nullptr,
+                                         v_find(seg, line), false, true);
+                const auto end = joint(self, h_find(line, seg + 1),
+                                       line > 0 ? v_find(seg + 1, line - 1) : nullptr,
+                                       v_find(seg + 1, line), false, false);
+                const float start_line = v_line_x(seg);
+                const float end_line = v_line_x(seg + 1);
+                const float start_edge = start.first ? start_line - dir * start.second
+                                                     : start_line + dir * start.second;
+                const float end_edge = end.first ? end_line + dir * end.second
+                                                 : end_line - dir * end.second;
+                const float lo = std::min(start_edge, end_edge);
+                const float hi = std::max(start_edge, end_edge);
+                const bool inverted = dir > 0 ? start_edge > end_edge
+                                              : start_edge < end_edge;
+                const float y = h_line_y(line) - band.width * 0.5f;
+                const float length = inverted ? 0.0f
+                                              : std::max(band.width, hi - lo);
+                rect = Rect{lo, y, length, band.width};
             } else {
-                const float lead = h_line_y(band.segment) -
-                                   v_cross(band.segment, band.line) * 0.5f;
-                const float trail = h_line_y(band.segment + 1) +
-                                    v_cross(band.segment + 1, band.line) * 0.5f;
-                const float y0 = std::min(lead, trail);
-                const float y1 = std::max(lead, trail);
-                const float x = v_line_x(band.line) - band.width * 0.5f;
-                rect = Rect{x, y0, band.width, std::max(band.width, y1 - y0)};
+                const ResolvedBand* self = &band;
+                const std::size_t boundary = band.line;
+                const std::size_t span = band.segment;
+                const auto start = joint(boundary > 0 ? h_find(span, boundary - 1) : nullptr,
+                                         h_find(span, boundary),
+                                         span > 0 ? v_find(boundary, span - 1) : nullptr,
+                                         self, true, true);
+                const auto end = joint(boundary > 0 ? h_find(span + 1, boundary - 1) : nullptr,
+                                       h_find(span + 1, boundary),
+                                       self, v_find(boundary, span + 1), true, false);
+                const float start_line = h_line_y(span);
+                const float end_line = h_line_y(span + 1);
+                const float start_edge = start.first ? start_line - start.second
+                                                     : start_line + start.second;
+                const float end_edge = end.first ? end_line + end.second
+                                                 : end_line - end.second;
+                const float lo = std::min(start_edge, end_edge);
+                const float hi = std::max(start_edge, end_edge);
+                const bool inverted = start_edge > end_edge;
+                const float x = v_line_x(boundary) - band.width * 0.5f;
+                const float length = inverted ? 0.0f
+                                              : std::max(band.width, hi - lo);
+                rect = Rect{x, lo, band.width, length};
             }
             collapsed_bands.push_back(LayoutBox::CollapsedBand{
                 rect, band.color, band.style, band.width, band.vertical});
@@ -2312,9 +2438,10 @@ void LayoutBox::layout_table(float containing_width) {
         // through the junction: a strictly narrower band is clipped where a
         // wider perpendicular band crosses it (the 6px table side stays
         // whole through a 2px interior row border at a T-junction — the 24
-        // pixels the landing session sent back). Equal widths keep their
-        // overlap and the origin order decides the corner, which p4, p10 and
-        // p17 hold.
+        // pixels the landing session sent back). The joint logic above
+        // already stops a loser at the square's edge, so this pass finds
+        // nothing on the ties; it stays for the bands whose bodies overlap
+        // without a joint between them, which p4, p10 and p17 hold.
         const auto bands_overlap = [](const Rect& a, const Rect& b) {
             return a.x < b.x + b.width && b.x < a.x + a.width &&
                    a.y < b.y + b.height && b.y < a.y + a.height;

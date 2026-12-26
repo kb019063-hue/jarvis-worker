@@ -144,5 +144,6 @@ TEST(the_vm_enforces_block_and_catch_tdz) {
     refused(big_tpl.c_str());
     refused("try{throw [1]}catch([a]){{let [...a]=[...[3]];a}}");
     refused("var x=1;try{throw [2]}catch([x]){eval(\"x\")}");
-    refused("try{throw {a:1}}catch({a}){function f(){return a}f()}");
+    // Phase 1410: closures inside object catch compile with upvalues.
+    agree("try{throw {a:1}}catch({a}){function f(){return a}f()}", "1");
 }

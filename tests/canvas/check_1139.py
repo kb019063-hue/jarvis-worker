@@ -65,16 +65,17 @@ def main():
         mended, wrong = score(ref, before, after, label)
         if label == 'dash':
             assert ref['dash read the end'] == before['dash read the end'] == after['dash read the end'] == 'reached'
-            assert mended == 2 and wrong == 1
+            assert mended == 1 and wrong == 0
             remaining = {k for k in ref if after[k] != ref[k]}
-            assert remaining == {'off snapshot survives reset'}, remaining
-            assert before['off snapshot survives reset'] == after['off snapshot survives reset']
+            assert remaining == set(), remaining
+            assert before['off snapshot survives reset'] != ref['off snapshot survives reset']
+            assert after['off snapshot survives reset'] == ref['off snapshot survives reset']
             numeric = [k for k in ref if ' numeric ' in k and 'snapshot' not in k]
             assert len(numeric) == 30
             changed_numeric = {k for k in numeric if before[k] != after[k]}
-            assert changed_numeric == {'html numeric 11', 'off numeric 11'}, changed_numeric
-            assert all(after[k] == ref[k] == '3.4028234663852886e+38,2' for k in changed_numeric)
-            print('28 native dash state readings unchanged; numeric 11 clamps to FLT_MAX on both', flush=True)
+            assert changed_numeric == set(), changed_numeric
+            assert all(after[k] == ref[k] for k in numeric)
+            print('all 30 native dash state readings unchanged; offscreen reset mends the snapshot reading', flush=True)
         else:
             assert before == after, label
         if label == 'metrics':

@@ -7539,19 +7539,19 @@ float FontRenderer::normal_line_height(float font_size, int font_weight,
 float FontRenderer::css_baseline_offset(float font_size, int font_weight,
                                         std::string_view css_family, bool italic,
                                         int width_class, float line_height) const {
-    const auto [ascent, descent] =
+    const auto [raw_ascent, raw_descent] =
         em_ascent_descent(font_size, font_weight, css_family, italic, width_class);
     // CSS 2.1 section 10.8.1: the leading is the line box's height less the
     // content area's, half above and half below -- negative when the content
     // area is the taller, which is how a face with a high ascent still fits
     // the line-height its span asked for.
     //
-    // The baseline is a whole pixel below the top: Chromium's face metrics are
-    // whole pixels (its 16px monospace strut is 15px above the baseline and 5px
-    // below it), where this face's are 15.54 and 4.46, so a line holding a
-    // 20px inline-block was 24.46px here and 25px there, and 12.54 against
-    // 13px at 10px/12px (task 990, measured). Layout and the painter both read
-    // this, so the two still agree about where the baseline is.
+    // Chromium rounds the face's ascent and descent to whole pixels before it
+    // applies the leading (Phase 1422). Rounding their sum, or flooring the
+    // unrounded baseline, puts a line one pixel off at sizes such as 20px.
+    // Layout and the painter both read this, so they keep the same baseline.
+    const float ascent = static_cast<float>(std::lround(raw_ascent));
+    const float descent = static_cast<float>(std::lround(raw_descent));
     return std::floor(ascent + (line_height - (ascent + descent)) * 0.5f);
 }
 

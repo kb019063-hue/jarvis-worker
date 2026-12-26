@@ -6,19 +6,22 @@
 // landed its own implementation first and carried the feature, and the fold
 // kept `main`'s. This suite is what the claim had that the landing did not:
 // a wider page than the landing's thirteen cases, every one of whose
-// twenty-one answers — the seventeen rect tables and four bounding unions of
-// docs/probe-1387/suite.html — is Chromium's own, measured beside this file
-// (tools/watch/chrome.sh) and answered by the engine to the hundredth of a
-// pixel. Four of the page's behaviors disagreed with the landed answer and
+// twenty-three answers — the eighteen rect tables and five bounding unions
+// measured beside this file (tools/watch/chrome.sh) — is Chromium's own,
+// answered by the engine to the hundredth of a pixel. Four of the page's behaviors disagreed with the landed answer and
 // are mended in this phase (finding 1387): rect edges snap to LayoutUnits
 // (left floors to 1/64 px, right ceils — the `cd` of `abcd` from offset 1 is
 // 19.28 wide where the whole node's rect of the same letters is 19.27), a br
 // the range holds whole answers the caret just before it even with both
-// boundaries on the br's edges, a gap the line collapses away joins one
-// node's slices on one line (the second space of `ab  cd` belongs to no
-// fragment and the browser answers one 48.17-wide rect), and only the
-// outermost covered inline of a chain shows its box (`<b><i>xy</i></b>`
-// wholly covered is the b's box and the text's, no i's box of its own). One
+// boundaries on the br's edges — through a styled sibling too: the br of
+// `ab<b>cd</b><br>ef` ends the line the b's `cd` sits on, `38.53,290 0x19`,
+// not the `ab` before it — a gap the line collapses away joins one node's
+// slices on one line (the second space of `ab  cd` belongs to no fragment
+// and the browser answers one 48.17-wide rect), only the outermost covered
+// inline of a chain shows its box (`<b><i>xy</i></b>` wholly covered is the
+// b's box and the text's, no i's box of its own), and a zero-width rect's x
+// floors to the unit like a left edge (`abcd`'s caret at offset 1 is 9.63,
+// not the 9.64 a rounded one answers). One
 // rect per line for each node's covered slice, the box of the outermost
 // styled inline the range wholly covers before the rects of what it
 // contains, an inline-block's border box beside the text after it, a
@@ -44,6 +47,7 @@ TEST(a_non_empty_range_answers_its_client_rectangles_and_bounding_box) {
 <div id="c10" style="text-align:center;width:200px">abcd</div>
 <div id="c11"><b><i>xy</i></b></div>
 <div id="c12"><b style="padding-left:10px">xy</b></div>
+<div id="c13">ab<b>cd</b><br>ef</div>
 </body></html>)HTML");
     JsInterpreter& js = page.js;
     js.eval(R"JS(
@@ -79,10 +83,12 @@ store['c5a'] = rectsOf(T('c5'), 0, T('c5'), 6);
 store['c6a'] = rectsOf(document.getElementById('c6'), 0, document.getElementById('c6'), 2);
 store['c6b'] = boundsOf(document.getElementById('c6'), 0, document.getElementById('c6'), 2);
 store['c7a'] = rectsOf(T('c7'), 2, T('c7'), 2);
+store['c7b'] = rectsOf(T('c7'), 1, T('c7'), 1);
 store['c8a'] = rectsOf(T('c8'), 0, T('c9'), 2);
 store['c10a'] = rectsOf(T('c10'), 1, T('c10'), 3);
 store['c11a'] = rectsOf(document.getElementById('c11'), 0, document.getElementById('c11'), 1);
 store['c12a'] = rectsOf(document.getElementById('c12'), 0, document.getElementById('c12'), 1);
+store['c13a'] = rectsOf(document.getElementById('c13'), 2, document.getElementById('c13'), 3);
 store['c2bB'] = boundsOf(document.getElementById('c2'), 0, document.getElementById('c2'), 2);
 store['c3aB'] = boundsOf(T('c3'), 6, T('c3'), 14);
 store['c8aB'] = boundsOf(T('c8'), 0, T('c9'), 2);
@@ -109,4 +115,6 @@ store['c12aB'] = boundsOf(document.getElementById('c12'), 0, document.getElement
     assert(js.eval("store['c3aB']").to_string() == "0,57 38.53x38");
     assert(js.eval("store['c8aB']").to_string() == "0,195 19.27x38");
     assert(js.eval("store['c12aB']").to_string() == "0,271 29.27x19");
+    assert(js.eval("store['c7b']").to_string() == "9.63,176 0x19");
+    assert(js.eval("store['c13a']").to_string() == "38.53,290 0x19");
 }

@@ -2447,6 +2447,40 @@ struct Ctx {
         return true;
     }
 
+    // The last rendered text before a node in document order: the nearest
+    // text-bearing sibling behind it, that sibling's own last rendered
+    // descendant when it is an element — `ab<b>cd</b><br>ef`'s br ends the
+    // line the b's `cd` sits on, not the `ab` before the b, and the caret
+    // just before the br is the end of `cd` (Chromium 158 answers
+    // `38.53,0 0x19` for a range around that br, and the same one line's
+    // end after `<i>x</i><b>y</b>`).
+    std::shared_ptr<Node> last_rendered_text_before(const std::shared_ptr<Node>& from) const {
+        for (std::shared_ptr<Node> sib = from->previous_sibling(); sib;
+             sib = sib->previous_sibling()) {
+            if (sib->is_text()) {
+                const auto it = info.find(sib.get());
+                if (it != info.end() && it->second.vis1 > 0) return sib;
+                continue;
+            }
+            if (!sib->is_element()) continue;
+            std::shared_ptr<Node> last;
+            std::function<void(const std::shared_ptr<Node>&)> dive =
+                [&](const std::shared_ptr<Node>& n) {
+                    for (const auto& child : n->children()) {
+                        if (child->is_text()) {
+                            const auto it = info.find(child.get());
+                            if (it != info.end() && it->second.vis1 > 0) last = child;
+                        } else {
+                            dive(child);
+                        }
+                    }
+                };
+            dive(sib);
+            if (last) return last;
+        }
+        return nullptr;
+    }
+
     // `trailing_caret` is the zero-width rect a range's end earns when it
     // covers no text: `getClientRects()` lists it, `getBoundingClientRect()`
     // does not (Chromium 158: the rect list has `0,63,0,24` and the union
@@ -2554,16 +2588,14 @@ struct Ctx {
                 // own edges). A br with no rendered text behind it on the line
                 // has no caret column to ask and adds none here.
                 if (holds_whole && !el.is_foreign() && el.tag_name() == "br") {
-                    for (std::shared_ptr<Node> sib = node->previous_sibling(); sib;
-                         sib = sib->previous_sibling()) {
-                        if (!sib->is_text()) continue;
-                        const auto ti_it = info.find(sib.get());
-                        if (ti_it == info.end() || ti_it->second.vis1 == 0) continue;
-                        RangeRect caret;
-                        if (caret_rect_at(Boundary(sib, ti_it->second.vis1), caret)) {
-                            out.push_back(caret);
+                    if (std::shared_ptr<Node> prev = last_rendered_text_before(node)) {
+                        const auto ti_it = info.find(prev.get());
+                        if (ti_it != info.end() && ti_it->second.vis1 > 0) {
+                            RangeRect caret;
+                            if (caret_rect_at(Boundary(prev, ti_it->second.vis1), caret)) {
+                                out.push_back(caret);
+                            }
                         }
-                        break;
                     }
                     last_node = nullptr;
                     return;
@@ -3078,15 +3110,15 @@ std::vector<Ctx::RangeRect> range_viewport_rects(Realm& realm, const RangeState&
     if (!ctx.ok) return {};
     std::vector<Ctx::RangeRect> rects = ctx.range_rects(state.start, state.end, trailing_caret);
     // The browser's rect edges are LayoutUnits: a rect's left edge floors to
-    // 1/64 px and its right edge ceils, and a zero-width one keeps its x on
-    // the nearest unit rather than spreading across two (measured against
-    // Chromium 158: the `cd` of `abcd`, a range from offset 1, is 19.28 wide —
-    // 28.91 − 9.63 — where the whole node's rect of the same two letters is
-    // 19.27, its edges already landing on units; the same two letters from
-    // offset 0 answer 19.28 on both sides only through this snap).
+    // 1/64 px and its right edge ceils, and a zero-width one floors its x to
+    // the unit as a left edge does (measured against Chromium 158: the `cd`
+    // of `abcd`, a range from offset 1, is 19.28 wide — 28.91 − 9.63 — where
+    // the whole node's rect of the same two letters is 19.27; a caret between
+    // glyphs of `abcd` floors — 9.625 at offset 1, 28.890625 at offset 3 —
+    // where a rounded one would answer a hundredth higher on both).
     for (Ctx::RangeRect& rect : rects) {
         if (rect.width == 0.0f) {
-            rect.x = std::round(rect.x * 64.0f) / 64.0f;
+            rect.x = std::floor(rect.x * 64.0f) / 64.0f;
         } else {
             const float right = std::ceil((rect.x + rect.width) * 64.0f) / 64.0f;
             rect.x = std::floor(rect.x * 64.0f) / 64.0f;

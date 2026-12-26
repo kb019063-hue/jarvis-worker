@@ -24,6 +24,7 @@
 #include <cstdio>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
@@ -2447,9 +2448,60 @@ std::shared_ptr<Program> compile_raw(const std::string& pattern, const std::stri
     return program;
 }
 
+// ---------------------------------------------------------------------------
+// The compiled-pattern cache
+// ---------------------------------------------------------------------------
+//
+// Compiling is the expensive half of `new RegExp`: measured in a page, 5.8 us
+// for the 24-character pattern `/\btestharness.js:\d+:\d+/` where matching a
+// prebuilt one against a 31-character line is 2.7 us, and a browser keeps the
+// compiled form of a pattern it has already compiled. Nothing in a Program
+// changes after `compile_raw` returns one: the matcher takes it as a
+// `const Program&`, `lastIndex` lives on the RegExp object, and the flags are
+// read out of it. So two objects made from the same source and flags may share
+// one, and `String.prototype.match` with a string argument, `split` and
+// `replace` — which make a RegExp per call — meet the same cache.
+//
+// The key is the flags and the source: flags are only ever "dgimsuvy", so a NUL
+// between them is unambiguous whatever the source holds. A Program holds no
+// realm state, so one cache serves every realm and every worker that shares
+// this code; the mutex is for the workers' threads. The cache is bounded, and a
+// full one is emptied rather than aged: what it holds can always be built
+// again, and a page with more distinct patterns than the limit is a page whose
+// patterns are not the hot path.
+std::mutex g_program_cache_mutex;
+std::unordered_map<std::string, std::shared_ptr<Program>> g_program_cache;
+constexpr size_t kProgramCacheLimit = 128;
+
+std::string program_cache_key(const std::string& pattern, const std::string& flags) {
+    std::string key = flags;
+    key.push_back('\0');
+    key += pattern;
+    return key;
+}
+
+std::shared_ptr<Program> compile_cached(const std::string& pattern, const std::string& flags) {
+    const std::string key = program_cache_key(pattern, flags);
+    {
+        std::lock_guard<std::mutex> lock(g_program_cache_mutex);
+        auto found = g_program_cache.find(key);
+        if (found != g_program_cache.end()) return found->second;
+    }
+    // Compiled outside the lock: a syntax error throws, is never cached, and
+    // two threads that miss the same pattern may both build it, which is what
+    // costs and not what is wrong.
+    auto program = compile_raw(pattern, flags, true);
+    {
+        std::lock_guard<std::mutex> lock(g_program_cache_mutex);
+        if (g_program_cache.size() >= kProgramCacheLimit) g_program_cache.clear();
+        g_program_cache.emplace(key, program);
+    }
+    return program;
+}
+
 std::shared_ptr<Program> compile(const std::string& pattern, const std::string& flags) {
     try {
-        return compile_raw(pattern, flags, true);
+        return compile_cached(pattern, flags);
     } catch (const RegExpSyntaxError& err) {
         js_throw_error(JsErrorKind::SyntaxError, err.message);
     } catch (const RegExpRangeError& err) {

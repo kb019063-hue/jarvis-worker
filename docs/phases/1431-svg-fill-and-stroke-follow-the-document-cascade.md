@@ -53,6 +53,9 @@ was first parsed instead of resolving it against each descendant's color.
         WPT 10135/10390 (255 listed, 0 unlisted); four diff-trees runs: 1500/1500 each
     make diff-xml
         4000 documents, 0 differing; 3000 round trips, 0 differing
+    make fuzz
+        400 parser and 400 pipeline mutations, 600 XML mutations, 2400 media cases,
+        5009 color inputs, 2000 Brotli mutations and 150 network mutations: 0 findings
 
 A Chromium 158 trial compared stylesheet, inline, `!important`, inheritance
 and layer controls on `main` and this branch: 14 lines, 0 differing from the

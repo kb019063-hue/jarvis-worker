@@ -42,10 +42,17 @@ was first parsed instead of resolving it against each descendant's color.
         2 suite(s) passed, each alone
     make -j2 test
         1238 engine test suites passed; 114 cross-origin checks, 0 failures
+    make -j2 asan-suite SUITE=tests/suites/1431-svg-fill-and-stroke-follow-the-document-cascade.cpp
+        1 suite passed, each alone
     python3 tools/ci/check_suites.py
         848 suite(s) are files of their own; 0 failures
     python3 tools/ci/check_docs.py --base origin/main
         0 failures
+    make conformance js-conformance dom-conformance url-conformance xml-conformance wpt diff-trees
+        HTML 1973/1973; JS 1202/1203; DOM 678/678; URL 1188/1188; XML 1718/1718
+        WPT 10135/10390 (255 listed, 0 unlisted); four diff-trees runs: 1500/1500 each
+    make diff-xml
+        4000 documents, 0 differing; 3000 round trips, 0 differing
 
 A Chromium 158 trial compared stylesheet, inline, `!important`, inheritance
 and layer controls on `main` and this branch: 14 lines, 0 differing from the

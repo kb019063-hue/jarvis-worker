@@ -27,6 +27,8 @@ font-size control with:
         2 suite(s) passed, each alone
     make -j2 test
         1238 engine test suites passed; 114 cross-origin checks, 0 failures
+    make -j2 asan-suite SUITE=tests/suites/1431-svg-fill-and-stroke-follow-the-document-cascade.cpp
+        1 suite passed, each alone
 
 Chromium 158's control trial returned 14 matching lines on `main` and this
 branch, with 0 lost. The paint-specific pixel suite distinguishes the two:

@@ -724,4 +724,29 @@ void bidi_apply_l1_line(const BidiParagraph& paragraph, std::size_t first, std::
     }
 }
 
+BidiParagraph bidi_paragraph_line(const BidiParagraph& paragraph, std::size_t first,
+                                  std::size_t last) {
+    first = std::min(first, paragraph.size());
+    last = std::min(std::max(last, first), paragraph.size());
+    BidiParagraph out;
+    out.base_level = paragraph.base_level;
+    out.levels.assign(paragraph.levels.begin() + static_cast<std::ptrdiff_t>(first),
+                      paragraph.levels.begin() + static_cast<std::ptrdiff_t>(last));
+    out.removed.assign(paragraph.removed.begin() + static_cast<std::ptrdiff_t>(first),
+                       paragraph.removed.begin() + static_cast<std::ptrdiff_t>(last));
+    out.classes.assign(paragraph.classes.begin() + static_cast<std::ptrdiff_t>(first),
+                       paragraph.classes.begin() + static_cast<std::ptrdiff_t>(last));
+    for (std::size_t i = last; i-- > first;) {
+        const std::size_t local = i - first;
+        if (out.removed[local]) continue;
+        const BidiClass original = out.classes[local];
+        if (original == BidiClass::WS || is_isolate_formatting(original)) {
+            out.levels[local] = static_cast<uint8_t>(out.base_level);
+            continue;
+        }
+        break;
+    }
+    return out;
+}
+
 } // namespace litebird

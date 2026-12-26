@@ -75,11 +75,11 @@ TEST(direction_and_unicode_bidi_reach_the_cascade_and_the_line) {
         assert(cs("isolate", "unicodeBidi") == "isolate");
         assert(cs("isolate_override", "unicodeBidi") == "isolate-override");
         assert(cs("plaintext", "unicodeBidi") == "plaintext");
-        // The UA sheet: `bdo` turns the algorithm off for its content, and
-        // the elements whose content is an isolated sequence isolate it.
-        assert(cs("plain_bdo", "unicodeBidi") == "bidi-override");
+        // The UA sheet: `bdo` isolates and overrides its content, and the
+        // elements whose content is an isolated sequence isolate it.
+        assert(cs("plain_bdo", "unicodeBidi") == "isolate-override");
         assert(cs("plain_bdo", "direction") == "ltr");
-        assert(cs("rtl_bdo", "unicodeBidi") == "bidi-override");
+        assert(cs("rtl_bdo", "unicodeBidi") == "isolate-override");
         assert(cs("rtl_bdo", "direction") == "rtl");
         assert(cs("list_item", "unicodeBidi") == "isolate");
         assert(cs("bdi_item", "unicodeBidi") == "isolate");

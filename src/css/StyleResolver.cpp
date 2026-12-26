@@ -2045,10 +2045,10 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
         address, blockquote, center, dialog, div, figure, figcaption, footer, form, header, hr, legend, listing, main, p,
         plaintext, pre, search, xmp, article, aside, h1, h2, h3, h4, h5, h6, hgroup, nav, section, table, caption, colgroup,
         col, thead, tbody, tfoot, tr, td, th, dir, dd, dl, dt, menu, ol, ul, li, bdi, output { unicode-bidi: isolate }
-        /* `bdo` turns the algorithm for its content: each character takes
-           the direction the `dir` attribute gives the element, and no
-           surrounding text can reorder it. */
-        bdo { unicode-bidi: bidi-override }
+        /* HTML §Rendering: `bdo` isolates its contents as well as overriding
+           their direction. The isolate keeps surrounding neutrals from
+           resolving against the forced-direction text. */
+        bdo { unicode-bidi: isolate-override }
         /* The top layer's `::backdrop`, CSS Positioned Layout 4 §7.2: the box
            the size of the viewport that every element rendered in the top
            layer has beneath it, for which that element is the originating

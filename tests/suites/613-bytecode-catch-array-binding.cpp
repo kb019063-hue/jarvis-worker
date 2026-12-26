@@ -83,10 +83,11 @@ TEST(the_bytecode_vm_binds_a_catch_array) {
     agree("try{throw [[]]}catch([[a=1]]){String(a)}", "1");
     agree("try{throw {}}catch({a=1}){String(a)}", "1");
     agree("try{throw {a:1}}catch({['a']:a}){String(a)}", "1");
-    // Direct eval and closures inside destructuring catch remain refused.
+    // Phase 1410: closures inside destructuring catch compile with upvalues.
+    agree("try{throw [1]}catch([a]){function f(){return a}f()}", "1");
+    // Direct eval inside destructuring catch remains refused.
     for (const char* source : {
         "var x=1;try{throw [2]}catch([x]){eval(\"x\")}",
-        "try{throw [1]}catch([a]){function f(){return a}f()}",
     }) {
         TestPage page;
         bool refused = false;

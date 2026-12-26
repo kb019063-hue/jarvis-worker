@@ -1825,6 +1825,18 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
         center, hgroup, menu, dir, search, listing, hr {
             display: block;
         }
+        /* HTML's popover rendering: closed by default, fixed and fit-content
+           when shown. The hiding rule is a normal UA declaration: an author
+           display value can override it, as it can for a closed dialog. */
+        [popover] {
+            position: fixed;
+            top: 0; right: 0; bottom: 0; left: 0;
+            width: fit-content; height: fit-content;
+            margin: auto; border: solid; padding: 0.25em; overflow: auto;
+            color: #000000; background-color: #ffffff;
+        }
+        [popover]:not(:popover-open) { display: none; }
+        [popover]:popover-open { display: block; }
         li { display: list-item; }
         ol { list-style-type: decimal; }
         :is(ol, ul, menu, dir) :is(ul, menu, dir) { list-style-type: circle; }
@@ -1861,6 +1873,14 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
             margin: 8px;
             color: #222222;
             font-size: 16px;
+        }
+        /* HTML §Rendering: `hr` is a zero-content block whose inset border is
+           the visible rule. The DOM style sheet already reports this border;
+           layout's separate sheet must carry it too. */
+        hr {
+            border-style: inset;
+            border-width: 1px;
+            color: gray;
         }
         /* HTML §Rendering 15.3.1: the six headings are bold, sized and
            margined in em of the heading's own font (0.67em of 2em's 32px is
@@ -2418,6 +2438,8 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
                 // to "matches", which made `dialog:modal` true for every dialog.
                 auto document = element->owner_document();
                 if (!document || document->modal_dialog().get() != element.get()) return false;
+            } else if (name == "popover-open") {
+                if (!element->popover_open()) return false;
             } else if (name == "open") {
                 if (element->is_foreign() ||
                     (element->tag_name() != "details" && element->tag_name() != "dialog") ||
@@ -3621,6 +3643,88 @@ std::optional<EdgeStyles> border_styles_of(std::string_view val) {
     }
 }
 
+namespace {
+
+/// One token of a one-to-four box shorthand (`margin`, `padding`,
+/// `border-width`, `border-style`, `inset`) judged against the grammar its
+/// longhands read (CSS Values 4 §4.1, CSS Backgrounds 3 §3): a length or
+/// percentage in a unit `parse_length` knows, `auto` where a side may be it,
+/// `thin`/`medium`/`thick` beside a border width, a calc() the shared parser
+/// can fold to a length. A CSS-wide keyword is the whole value and never one
+/// side of it (CSS Cascade 5 §2), so the caller checks that; `var()`/`env()`
+/// tokens are refused here because the cascade resolves them before the split
+/// -- one that survives was unresolved, and Chromium 158 then computes the
+/// declaration to its unset value rather than to the sides that parsed.
+/// Chromium rejects a declaration with any token outside the grammar (CSS
+/// Syntax 3 §4.1.4), so `false` here invalidates the declaration whole.
+bool box_split_token_valid(const std::string& prop, const std::string& token) {
+    std::string lower;
+    lower.reserve(token.size());
+    for (char c : token) lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    if (lower.find("var(") != std::string::npos || lower.find("env(") != std::string::npos) return false;
+    if (lower == "auto") return prop == "margin" || prop == "inset";
+    if (lower == "thin" || lower == "medium" || lower == "thick") return prop == "border-width";
+    if (prop == "border-style") return border_style_of(lower).has_value();
+    // A percentage is a length wherever one is allowed; a border width takes
+    // none (CSS Backgrounds 3 §3).
+    if (!token.empty() && token.back() == '%') {
+        if (prop == "border-width") return false;
+        const std::string number = token.substr(0, token.size() - 1);
+        try {
+            std::size_t consumed = 0;
+            const double parsed = std::stod(number, &consumed);
+            return consumed == number.size() && std::isfinite(parsed);
+        } catch (...) {
+            return false;
+        }
+    }
+    if (lower.starts_with("calc(") || lower.starts_with("min(") || lower.starts_with("max(") ||
+        lower.starts_with("clamp(")) {
+        if (!lower.ends_with(")")) return false;
+        std::string folded;
+        if (!canonicalize_calc_folded(token, folded, true)) return calc_refused(token);
+        return true;
+    }
+    // A number with one of the units parse_length reads, or the unitless
+    // zero (CSS Values 4 §6.1). The unknown-unit path of parse_length reads
+    // the number alone, which is why it is not used as the judge here.
+    std::size_t consumed = 0;
+    double number = 0;
+    try {
+        number = std::stod(token, &consumed);
+    } catch (...) {
+        return false;
+    }
+    if (consumed == token.size()) return number == 0.0;
+    if (!std::isfinite(number)) return false;
+    const std::string unit = lower.substr(consumed);
+    if (prop == "border-width" && number < 0.0) return false;
+    static const std::unordered_set<std::string> kUnits = {
+        "px", "em", "rem", "ex", "ch", "pt", "pc", "in", "cm", "mm", "q",
+        "vw", "vh", "vmin", "vmax",
+        "dvw", "dvh", "dvmin", "dvmax", "svw", "svh", "svmin", "svmax",
+        "lvw", "lvh", "lvmin", "lvmax"};
+    return kUnits.count(unit) == 1;
+}
+
+/// The CSS-wide keywords of CSS Cascade 5 §2: valid as a whole value of any
+/// property, never beside another component of a shorthand.
+bool box_global_keyword(const std::string& lower) {
+    return lower == "inherit" || lower == "initial" || lower == "unset" ||
+           lower == "revert" || lower == "revert-layer";
+}
+
+/// A used border width (CSS Backgrounds 3 §3): `thin`, `medium` and `thick`
+/// are 1px, 3px and 5px, and anything else is the length the caller parsed.
+float line_width_px(const std::string& lower, float parsed) {
+    if (lower == "thin") return 1.0f;
+    if (lower == "medium") return 3.0f;
+    if (lower == "thick") return 5.0f;
+    return parsed;
+}
+
+}  // namespace
+
 bool StyleResolver::expand_shorthand(const std::string& prop, const std::string& val,
                                       std::vector<std::pair<std::string, std::string>>& out) const {
     auto trim = [](std::string_view text) { return css_trim_view(text); };
@@ -3711,6 +3815,30 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
                 Color parsed;
                 if (!Color::try_parse(token, parsed, Color(), false)) return false;
             }
+        } else {
+            // The same one-declaration rule for the rest of the family
+            // (CSS Syntax 3 §4.1.4): a token the longhands' grammar refuses
+            // invalidates the whole shorthand, so the split applies nothing
+            // and earlier declarations stand -- the sides Chromium 158 keeps
+            // when the sheet's own parser drops the declaration. A CSS-wide
+            // keyword is the whole value (CSS Cascade 5 §2), and more than
+            // four values is not one-to-four. `return true` with an empty
+            // `out` is a recognized shorthand that applies nothing; `false`
+            // would fall back to apply_longhand's lenient parse of the raw
+            // value and apply the partial split again.
+            if (tokens.size() > 4) return true;
+            bool saw_global = false;
+            for (const auto& token : tokens) {
+                std::string lower;
+                for (char c : token)
+                    lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+                if (box_global_keyword(lower)) {
+                    saw_global = true;
+                    continue;
+                }
+                if (!box_split_token_valid(prop, token)) return true;
+            }
+            if (saw_global && tokens.size() > 1) return true;
         }
         std::string top, right, bottom, left;
         if (prop == "margin" || prop == "padding") {
@@ -3829,6 +3957,44 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         "border", "border-top", "border-right", "border-bottom", "border-left"};
     if (border_sides.count(prop)) {
         auto tokens = split_tokens(trim(val));
+        // `<'line-width> || <'line-style'> || <color>` at most once each
+        // (CSS Backgrounds 3 §3): a second width, a second style, a second
+        // colour, or a token none of the three grammars reads invalidates the
+        // declaration whole (CSS Syntax 3 §4.1.4) -- Chromium 158 paints no
+        // border where this split used to take the last width and the last
+        // colour, or to read an unclassifiable token as a width. A CSS-wide
+        // keyword is the whole value, never one component beside another
+        // (CSS Cascade 5 §2); on its own it stays valid and splits as it
+        // always has. `return true` with an empty `out` drops the
+        // declaration; the classify loop below then runs only for values
+        // every token of which is one the grammar allows.
+        {
+            int widths = 0, styles = 0, colors = 0;
+            bool saw_global = false;
+            for (const auto& raw_token : tokens) {
+                const std::string token(trim(raw_token));
+                if (token.empty()) continue;
+                std::string lowered;
+                for (char c : token)
+                    lowered.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+                if (box_global_keyword(lowered)) {
+                    saw_global = true;
+                    continue;
+                }
+                if (lowered == "none" || lowered == "hidden" || border_style_of(lowered).has_value()) {
+                    if (++styles > 1) return true;
+                } else if (lowered == "thin" || lowered == "medium" || lowered == "thick") {
+                    if (++widths > 1) return true;
+                } else if (is_color_token(token)) {
+                    if (++colors > 1) return true;
+                } else if (box_split_token_valid("border-width", token)) {
+                    if (++widths > 1) return true;
+                } else {
+                    return true;
+                }
+            }
+            if (saw_global && tokens.size() > 1) return true;
+        }
         bool saw_none_or_hidden = false;
         bool saw_width = false;
         for (const auto& raw_token : tokens) {
@@ -5193,15 +5359,16 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             {"block list-item", "list-item"},
         };
         if (const auto pair = s_pair.find(val_lower); pair != s_pair.end()) val_lower = pair->second;
-        // The forms this engine has no enum for. `flow-root` is a block-level
-        // box that establishes a block formatting context: the box is what
-        // layout needs and the context is not modelled here, so it is a block.
-        // Ruby and an inline `list-item` keep their outside keyword, which is
-        // the half the layout acts on.
+        // `flow-root` keeps its own display value: layout uses it as a block,
+        // while the formatting-context predicate can tell it from a plain
+        // block. Ruby and an inline `list-item` keep their outside keyword,
+        // which is the half the layout acts on.
         if (val_lower == "initial" || val_lower == "unset" || val_lower == "revert" || val_lower == "revert-layer" ||
             val_lower == "inherit") {
             // answered above
-        } else if (val_lower == "flow-root" || val_lower == "block ruby" || val_lower == "block list-item") {
+        } else if (val_lower == "flow-root") {
+            style.display = Display::FlowRoot;
+        } else if (val_lower == "block ruby" || val_lower == "block list-item") {
             style.display = Display::Block;
         } else if (val_lower == "inline ruby" || val_lower == "inline list-item" || val_lower == "ruby") {
             style.display = Display::Inline;
@@ -5943,6 +6110,7 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         else if (val == "relative") style.position = Position::Relative;
         else if (val == "absolute") style.position = Position::Absolute;
         else if (val == "fixed") style.position = Position::Fixed;
+        else if (val == "sticky") style.position = Position::Sticky;
     } else if (prop == "top" || prop == "right" || prop == "bottom" || prop == "left" ||
                prop == "inset-block-start" || prop == "inset-block-end" ||
                prop == "inset-inline-start" || prop == "inset-inline-end") {
@@ -6301,13 +6469,13 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     } else if (prop == "border-width") {
         style.border_width = parse_box_edges(val);
     } else if (prop == "border-top-width") {
-        style.border_width.top = parse_length(val, 0.0f);
+        style.border_width.top = line_width_px(val_lower, parse_length(val, 0.0f));
     } else if (prop == "border-right-width") {
-        style.border_width.right = parse_length(val, 0.0f);
+        style.border_width.right = line_width_px(val_lower, parse_length(val, 0.0f));
     } else if (prop == "border-bottom-width") {
-        style.border_width.bottom = parse_length(val, 0.0f);
+        style.border_width.bottom = line_width_px(val_lower, parse_length(val, 0.0f));
     } else if (prop == "border-left-width") {
-        style.border_width.left = parse_length(val, 0.0f);
+        style.border_width.left = line_width_px(val_lower, parse_length(val, 0.0f));
     } else if (prop == "border-color" || prop == "border-top-color" || prop == "border-right-color" ||
                prop == "border-bottom-color" || prop == "border-left-color") {
         // `currentcolor` is the initial value of `border-color` (CSS

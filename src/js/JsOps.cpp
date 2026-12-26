@@ -949,10 +949,18 @@ bool js_ordinary_has_instance(const JsValue& function, const JsValue& value) {
     // A function with no cell is in nobody's chain.
     const JsObject* target_cell = proto.property_cell();
     if (!target_cell) return false;
+    // OrdinaryHasInstance walks [[GetPrototypeOf]] step by step (§7.3.21's
+    // Repeat): a proxy anywhere in the chain answers from its getPrototypeOf
+    // trap, an error the trap throws is the walk's result, and a revoked one
+    // refuses with the ordinary revoked-proxy wording.
     int guard = 0;
-    for (JsObject* obj = value.prototype_object(); obj && guard < kMaxPrototypeChain;
-         obj = obj->prototype, ++guard) {
+    for (JsValue step = value; guard < kMaxPrototypeChain; ++guard) {
+        // prototype_object is [[GetPrototypeOf]]: a proxy step answers from
+        // its getPrototypeOf trap, and what its error throws propagates.
+        JsObject* obj = step.prototype_object();
+        if (!obj) return false;
         if (obj == target_cell) return true;
+        step = JsValue::make_object(obj);
     }
     return false;
 }
@@ -1072,13 +1080,18 @@ JsValue js_construct(const JsValue& ctor, const std::vector<JsValue>& args, cons
         // construct() rescopes the call, so it is the realms' own records
         // (function_realm) and not the realm of whoever invoked this.
         JsValue instance = JsValue::make_object();
-        JsIntrinsics* proto_realm = new_target ? new_target->function_realm() : nullptr;
-        if (!proto_realm) proto_realm = ctor.function_realm();
-        if (!proto_realm) proto_realm = JsValue::default_proto_realm();
-        instance.object_val->prototype = proto_realm->object_proto;
+        // §10.1.14: `prototype` is asked of new.target (through its traps when
+        // it is a proxy) first; only a `prototype` that is not an object
+        // brings the realm question — GetFunctionRealm of the newTarget, which
+        // a revoked proxy answers with a TypeError after the get has run.
         JsValue proto = (new_target ? *new_target : ctor).get_property("prototype");
-        if (proto.is_object_like()) {
-            if (JsObject* target = proto.as_prototype()) instance.object_val->prototype = target;
+        if (!proto.is_object_like()) {
+            JsIntrinsics* proto_realm = new_target ? new_target->function_realm() : nullptr;
+            if (!proto_realm) proto_realm = ctor.function_realm();
+            if (!proto_realm) proto_realm = JsValue::default_proto_realm();
+            instance.object_val->prototype = proto_realm->object_proto;
+        } else if (JsObject* target = proto.as_prototype()) {
+            instance.object_val->prototype = target;
         }
         JsValue result = ctor.construct(args, &instance, new_target);
         return result.is_object_like() ? result : instance;

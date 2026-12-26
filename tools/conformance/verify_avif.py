@@ -26,7 +26,8 @@ This oracle checks Litebird's AVIF path (`media_check --probe-avif`,
        with a malformed/crash status, the harness exits 1 immediately.
   3. Hostile / malformed / unsupported refusal checks (non-AVIF, empty,
      truncated `meta`, out-of-bounds `iloc`, oversized box, `grid` primary,
-     `avis` sequence without `meta`) and a 200-input deterministic mutation fuzz
+     `avis` sequence without `meta`, an alpha auxiliary item whose `ispe`
+     disagrees with the primary's) and a 200-input deterministic mutation fuzz
      batch through `media_check --fuzz-batch avif`.
   4. Five built-in negative controls (`--self-test`, run by default) proving the
      oracle catches payload byte flips, wrong `ispe` dimensions, 1-pixel colour
@@ -106,7 +107,9 @@ def parse_avif_independently(data: bytes) -> dict:
     # meta is a FullBox (4 bytes version+flags) followed by child boxes
     primary_id: Optional[int] = None
     item_types: Dict[int, str] = {}
+    item_auxc: Dict[int, str] = {}
     iloc_extents: Dict[int, List[Tuple[int, int]]] = {}
+    auxl_refs: Dict[int, List[int]] = {}
     properties: List[Tuple[str, bytes]] = []
     ipma_map: Dict[int, List[int]] = {}
     idat_payload = b""
@@ -117,6 +120,28 @@ def parse_avif_independently(data: bytes) -> dict:
             primary_id = struct.unpack_from(">H", data, s + 4)[0] if ver == 0 else struct.unpack_from(">I", data, s + 4)[0]
         elif btype == "idat":
             idat_payload = data[s:e]
+        elif btype == "iref":
+            # ISO/IEC 14496-12 §8.7.7: a FullBox of typed child boxes, each
+            # naming the item the reference is *from* and the items it points
+            # *to*. Version 0 carries 16-bit ids, version 1 32-bit ones.
+            ver = data[s]
+            pos = s + 4
+            id_size = 2 if ver == 0 else 4
+            for rbtype, rs, re_ in iter_boxes(data, pos, e):
+                if rbtype != "auxl":
+                    continue
+                need = id_size + 2
+                if re_ - rs < need:
+                    raise ValueError("auxl reference runs out of bytes")
+                from_id = int.from_bytes(data[rs : rs + id_size], "big")
+                count = struct.unpack_from(">H", data, rs + id_size)[0]
+                if re_ - rs < need + count * id_size:
+                    raise ValueError("auxl reference runs out of bytes")
+                tos = []
+                for r in range(count):
+                    base = rs + id_size + 2 + r * id_size
+                    tos.append(int.from_bytes(data[base : base + id_size], "big"))
+                auxl_refs.setdefault(from_id, []).extend(tos)
         elif btype == "iinf":
             ver = data[s]
             pos = s + 4
@@ -224,7 +249,63 @@ def parse_avif_independently(data: bytes) -> dict:
         "pixi": None,
         "av1c": None,
         "colr": None,
+        "alpha_id": 0,
+        "alpha": None,
     }
+    # Every item's auxC, not only the primary's: the alpha auxiliary image is
+    # an item of its own, and it is found by its URN plus an `auxl` reference
+    # to the primary.
+    ALPHA_URNS = (
+        "urn:mpeg:mpegB:cicp:systems:auxiliary:alpha",
+        "urn:mpeg:avc:2015:auxid:1",
+        "urn:mpeg:hevc:2015:auxid:1",
+    )
+    for iid, indices in ipma_map.items():
+        for idx in indices:
+            if 1 <= idx <= len(properties):
+                ptype, pbytes = properties[idx - 1]
+                if ptype == "auxC" and len(pbytes) >= 4:
+                    urn = pbytes[4:].split(b"\x00")[0].decode("latin1")
+                    item_auxc[iid] = urn
+    alpha_id = 0
+    for iid, urn in item_auxc.items():
+        if urn in ALPHA_URNS and primary_id in auxl_refs.get(iid, []):
+            alpha_id = iid
+            break
+    info["alpha_id"] = alpha_id
+    if alpha_id:
+        alpha_payload = bytearray()
+        for off, length in iloc_extents.get(alpha_id, []):
+            if off + length > len(data):
+                raise ValueError(f"alpha iloc extent {off}+{length} out of bounds")
+            alpha_payload.extend(data[off : off + length])
+        alpha_info = {
+            "id": alpha_id,
+            "aux_type": item_auxc[alpha_id],
+            "type": item_types.get(alpha_id, ""),
+            "ispe": None,
+            "payload": bytes(alpha_payload),
+            "payload_bytes": len(alpha_payload),
+        }
+        for idx in ipma_map.get(alpha_id, []):
+            if 1 <= idx <= len(properties):
+                ptype, pbytes = properties[idx - 1]
+                if ptype == "ispe" and len(pbytes) >= 12:
+                    w, h = struct.unpack_from(">II", pbytes, 4)
+                    alpha_info["ispe"] = (w, h)
+                elif ptype == "av1C" and len(pbytes) >= 4:
+                    b1, b2, b3 = pbytes[1], pbytes[2], pbytes[3]
+                    alpha_info["av1c"] = {
+                        "profile": (b1 >> 5) & 0x7,
+                        "level": b1 & 0x1F,
+                        "high_bd": (b2 >> 6) & 1,
+                        "twelve_bit": (b2 >> 5) & 1,
+                        "mono": (b2 >> 4) & 1,
+                        "sub_x": (b2 >> 3) & 1,
+                        "sub_y": (b2 >> 2) & 1,
+                        "csp": b2 & 0x3,
+                    }
+        info["alpha"] = alpha_info
     for idx in ipma_map.get(primary_id, []):
         if 1 <= idx <= len(properties):
             ptype, pbytes = properties[idx - 1]
@@ -476,6 +557,37 @@ def check_container_agreement(name: str, binary: str, avif_bytes: bytes, tmpdir:
         if kv.get("colr") != want_colr:
             raise AssertionError(f"{name}: colr mismatch: got '{kv.get('colr')}', expected '{want_colr}'")
 
+    if ref["alpha_id"]:
+        a = ref["alpha"]
+        if kv.get("alpha_id") != str(ref["alpha_id"]):
+            raise AssertionError(
+                f"{name}: alpha_id mismatch: got '{kv.get('alpha_id')}', expected {ref['alpha_id']}"
+            )
+        if kv.get("alpha_aux_type") != a["aux_type"]:
+            raise AssertionError(
+                f"{name}: alpha auxC URN mismatch: got '{kv.get('alpha_aux_type')}'"
+            )
+        want_alpha_ispe = f"1 {a['ispe'][0]} {a['ispe'][1]}"
+        if a["ispe"] is None or kv.get("alpha_ispe") != want_alpha_ispe:
+            raise AssertionError(
+                f"{name}: alpha ispe mismatch: got '{kv.get('alpha_ispe')}', expected '{want_alpha_ispe}'"
+            )
+        if a["ispe"] != ref["ispe"]:
+            raise AssertionError(
+                f"{name}: the alpha item's ispe {a['ispe']} differs from the primary's {ref['ispe']}"
+            )
+        if int(kv.get("alpha_payload_bytes", "-1")) != a["payload_bytes"]:
+            raise AssertionError(
+                f"{name}: alpha payload size mismatch: got '{kv.get('alpha_payload_bytes')}', "
+                f"expected {a['payload_bytes']}"
+            )
+    else:
+        if kv.get("alpha_id") not in ("0", None):
+            raise AssertionError(
+                f"{name}: the container reported an alpha item ({kv.get('alpha_id')}) the "
+                "independent parser does not see"
+            )
+
     if kv.get("av1_status") != "ok":
         raise AssertionError(f"{name}: AV1 still-sequence inspection failed: {kv.get('av1_status')} ({kv})")
     if int(kv.get("av1_obus", "-1")) != len(obus):
@@ -631,6 +743,56 @@ def run_self_test(corpus_path: str) -> int:
 # 6. Hostile / malformed / unsupported refusals + mutation fuzzing
 # ---------------------------------------------------------------------------
 
+def build_two_item_avif(primary_ispe: Tuple[int, int], alpha_ispe: Tuple[int, int]) -> bytes:
+    """A minimal hand-built AVIF with a primary item and an alpha auxiliary
+    item, both `av01`, associated by an `auxl` `iref` and an `auxC` naming the
+    MIAF alpha URN. The payloads are dummy bytes: this builder exists for the
+    refusal checks, which stop at the container, and every box it writes is
+    one the engine and the independent parser both read."""
+
+    def box4(btype: bytes, payload: bytes) -> bytes:
+        return struct.pack(">I", 8 + len(payload)) + btype + payload
+
+    full = b"\x00\x00\x00\x00"
+
+    def fullbox(btype: bytes, body: bytes) -> bytes:
+        return box4(btype, full + body)
+
+    ispe = lambda wh: fullbox(b"ispe", struct.pack(">II", *wh))
+    av1c = box4(b"av1C", bytes([0x81, 0x00, 0x10, 0x00]))
+    auxc = box4(b"auxC", full + b"urn:mpeg:mpegB:cicp:systems:auxiliary:alpha\x00")
+
+    infe = lambda iid: fullbox(b"infe", b"\x02\x00\x00\x00" + struct.pack(">HH", iid, 0) + b"av01" + b"\x00")
+    iinf = fullbox(b"iinf", struct.pack(">H", 2) + infe(1) + infe(2))
+    hdlr = fullbox(b"hdlr", b"\x00\x00\x00\x00" + b"pict" + b"\x00" * 12 + b"\x00")
+    pitm = fullbox(b"pitm", struct.pack(">H", 1))
+    auxl = box4(b"auxl", struct.pack(">HHH", 2, 1, 1))    # from 2, count 1, to 1
+    iref = fullbox(b"iref", auxl)
+    ipco = box4(b"ipco", ispe(primary_ispe) + ispe(alpha_ispe) + av1c + auxc)
+    # ipma: version 0, 7-bit indices; entry: id(2), count(1), indices.
+    ipma_body = struct.pack(">I", 2)
+    ipma_body += struct.pack(">HBBB", 1, 2, 1, 3)
+    ipma_body += struct.pack(">HBBB", 2, 3, 2, 3) + struct.pack(">B", 4)
+    ipma = fullbox(b"ipma", ipma_body)
+    iprp = box4(b"iprp", ipco + ipma)
+
+    def iloc_box(p_off: int, a_off: int) -> bytes:
+        body = bytes([0x44, 0x00])             # offset_size 4, length_size 4, base 0
+        body += struct.pack(">H", 2)
+        for iid, off in ((1, p_off), (2, a_off)):
+            body += struct.pack(">HHH", iid, 0, 1) + struct.pack(">I", off) + struct.pack(">I", 8)
+        return fullbox(b"iloc", body)
+
+    ftyp = struct.pack(">I", 16) + b"ftyp" + b"avif" + b"avif"
+    payload = b"\x00" * 8 + b"\x00" * 8
+
+    meta_with_placeholder = box4(b"meta", full + hdlr + pitm + iinf + iref + iloc_box(0, 0) + iprp)
+    mdat_offset = len(ftyp) + len(meta_with_placeholder) + 8
+    iloc = iloc_box(mdat_offset, mdat_offset + 8)
+    meta = box4(b"meta", full + hdlr + pitm + iinf + iref + iloc + iprp)
+    return ftyp + meta + struct.pack(">I", 8 + len(payload)) + b"mdat" + payload
+
+
 def verify_refusals_and_fuzz(binary: str, seed_avif: bytes, tmpdir: str, fuzz_count: int) -> Tuple[int, int]:
     # Minimal 1x1 PNG
     png_1x1 = base64.b64decode(
@@ -656,6 +818,11 @@ def verify_refusals_and_fuzz(binary: str, seed_avif: bytes, tmpdir: str, fuzz_co
     # [iloc:4][ver+flags:4][sizes:2][item_count:2][item_id:2][dref:2][ext_count:2][offset:4][length:4]
     struct.pack_into(">I", iloc_oob, iloc_idx + 18, 0x00FFFFFF)
 
+    # The alpha auxiliary item whose ispe disagrees with the primary's is
+    # refused rather than upsampled (Phase 1441): a file built for the
+    # purpose, since no real fixture of ours has the two disagreeing.
+    alpha_ispe_mismatch = build_two_item_avif(primary_ispe=(2, 2), alpha_ispe=(2, 3))
+
     refusals = [
         ("not_avif_empty", b"", "NotAvif", "0"),
         ("not_avif_png", png_1x1, "NotAvif", "0"),
@@ -665,6 +832,7 @@ def verify_refusals_and_fuzz(binary: str, seed_avif: bytes, tmpdir: str, fuzz_co
         ("malformed_iloc_oob", bytes(iloc_oob), "Malformed", "1"),
         ("unsupported_grid_primary", grid_avif, "Unsupported", "1"),
         ("unsupported_avis_sequence_no_meta", avis_seq_only, "Unsupported", "1"),
+        ("unsupported_alpha_ispe_mismatch", alpha_ispe_mismatch, "Unsupported", "1"),
     ]
 
     for label, blob, want_status, want_is_avif in refusals:
@@ -770,8 +938,13 @@ def main() -> int:
             obu_count = check_container_agreement(name, args.binary, avif_bytes, tmpdir)
             container_ok += 1
 
+            # ImageMagick is not a reference for the alpha fixtures: its AVIF
+            # delegate answers an opaque alpha plane, so its RGBA disagrees
+            # with the committed libheif ground truth on the alpha channel
+            # alone. Those fixtures carry `alpha: true` and rely on the
+            # committed reference only.
             avif_path = os.path.join(tmpdir, f"{name}.avif")
-            if convert_bin:
+            if convert_bin and not fx.get("alpha"):
                 iw, ih, live_rgba = decode_avif_with_imagemagick(convert_bin, avif_path)
                 if (iw, ih) != (w, h):
                     raise AssertionError(f"{name}: ImageMagick dimensions {(iw, ih)} != corpus {(w, h)}")

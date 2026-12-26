@@ -38,13 +38,14 @@ based `isolate-override` computed value for `<bdo>`.
 
 Against Chromium 158.0.8127.0:
 
-- Controlled differential corpus: **100 pages / 200 boxes, 100 pages
-  agreeing, 0 disagreeing boxes**.
-- Soft-context differential corpus: **22 pages / 44 boxes, 22 pages agreeing,
-  0 disagreeing boxes**.
+- Atomic-marker differential matrix: **182 pages / 546 boxes, all agreeing**.
+  It covers nested isolate, isolate-override, embed, override, and `<bdo>`
+  variants in both directions, with soft wraps and explicit `<br>` boundaries.
+- A second focused soft-wrap/forced-break probe: **9 pages / 27 boxes, all
+  agreeing**.
 - `make reference-diff`: **36 pages / 321 boxes, all agreeing**.
 - Focused suites 468, 1035, 1083, and 1446 pass.
-- `make -j2 test`: **1,238/1,238 engine suites** and **114/114 cross-origin
+- `make -j2 test`: **1,241/1,241 engine suites** and **114/114 cross-origin
   checks**.
 - `make bidi-conformance`: **861,948/861,948** conformance cases.
 

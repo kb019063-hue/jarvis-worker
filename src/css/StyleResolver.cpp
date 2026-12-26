@@ -1847,12 +1847,14 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
         strong, b {
             font-weight: 700;
         }
-        a {
-            color: #0066cc;
+        /* HTML's standard inline presentation belongs in layout's sheet too:
+           these values are otherwise only answers to getComputedStyle. */
+        u, ins { text-decoration-line: underline; }
+        s, del { text-decoration-line: line-through; }
+        mark { background-color: yellow; color: black; }
+        a[href] {
+            color: #0000ee;
             text-decoration: underline;
-        }
-        code {
-            background-color: #f1f5f9;
         }
         /* HTML §Rendering: the elements whose text is italic. `cite`, `dfn`,
            `var` and `address` are in the same row of that table as `em` and

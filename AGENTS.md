@@ -719,7 +719,7 @@ was when the last watch ended.
 | | | | |
 | **`all: revert` drops what the user-agent sheet sets, except `display`** ([task](docs/tasks/861-all-revert-drops-what-the-user-agent-sheet-sets.md)) | | | |
 | | | | |
-| **Layout has a user-agent sheet of its own: a list has no marker and no indent, a `form` is inline, an `hr` is nothing** ([task](docs/tasks/873-layout-has-a-user-agent-sheet-of-its-own.md)) | | | |
+| ~~**Layout has a user-agent sheet of its own: a list has no marker and no indent, a `form` is inline, an `hr` is nothing**~~ **Done in Phase 1438** ([phase](docs/phases/1438-the-layout-sheet-draws-the-standard-inline-styles.md), [finding](docs/findings/1438-the-layout-sheet-left-out-inline-styles.md)) ([task](docs/tasks/873-layout-has-a-user-agent-sheet-of-its-own.md)) | | | |
 | | | | |
 | **A `calc()` in a declaration is echoed as written where the references write its canonical form** ([phase](docs/phases/1142-a-calc-sum-writes-its-products-as-parenthesized-terms.md), [finding](docs/findings/1142-a-product-term-was-not-parenthesized.md)) ([task](docs/tasks/907-a-calc-in-a-declaration-is-echoed-as-written.md)) | | | |
 | | | | |

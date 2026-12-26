@@ -35,8 +35,20 @@ Two of them are not that commit's copy: `encoding/textdecoder-mistakes.any.js`
 and `encoding/textdecoder-fatal-streaming.any.js` are upstream's of
 `f0045110fe` (20 November 2026), taken in Phase 1357 because the standard
 changed under the pinned copy — the section on the encoding script tests
-below says what and why. `MANIFEST.txt`'s first line names the commit, and
-the line of each of the two files names its own.
+below says what and why.
+
+**How old the copy is, and why a run says so.** `MANIFEST.txt`'s head is
+read, not just its listing: `# <repo> at <sha>:` is the commit,
+`# pin: <sha> <date>` is the day that commit is, and a
+`# later: <path> <sha> <date>` line is a file taken at a newer commit (the two
+above are the only two). Every run of `tools/conformance/run_wpt.py` prints
+the age of the copy, and `make wpt` fails when it is older than
+`WPT_PIN_AGE` in the Makefile — 60 days today — because a copy can be exactly
+the one `MANIFEST.txt` describes and still be too old to measure against: a
+week was enough for the Encoding Standard to make a `decode()` that throws
+reset the decoder, and Phase 1337 was holding the engine to the rule before
+that while every run passed (finding 1357). Being unchanged is not being
+current, and the manifest check cannot see the difference.
 
 | | Files | About |
 | :--- | ---: | :--- |
@@ -136,9 +148,10 @@ with `--quiet`.
 The runner fails when a subtest fails that is not listed, and when a listed
 one passes, so the list stays what is true today.
 
-**10,128 of 10,384 subtests pass. 256 are listed:** the 7 below from the DOM
-suites, the 2 of the encoding suite's script tests (a section of its own, under
-this one), and these 247 from the CSS parsing suites.
+**10,136 of 10,390 subtests pass. 254 are listed:** the 7 below from the DOM
+suites and these 247 from the CSS parsing suites. The encoding suite's script
+tests had 2 rows here until Phase 1434 and have none now; the section below
+says what the last of them was.
 
 | Reason | Subtests | What it is |
 | :--- | ---: | :--- |
@@ -158,8 +171,9 @@ conversion order, GBK's lead byte, ISO-2022-JP's mode across a fatal throw, and
 the two `streaming-reprocess` subtests, all four measured through the engine
 before and after (the write-up is
 [`docs/phases/1337-four-decoder-states-the-script-tests-read-wrong.md`](../../docs/phases/1337-four-decoder-states-the-script-tests-read-wrong.md)).
-Of the other two, the page too slow for the runner was a speed boundary; the
-EUC-JP row was not a defect at all.
+Of the other two, the EUC-JP row was not a defect at all, and the page the
+runner called too slow was not the interpreter's speed: it was this runner's
+own page spending most of each assertion on a log it never reads (Phase 1434).
 
 **What happened.** The copy this directory pinned is 14 November 2026. Five
 days later the standard's `decode()` gained a step: when it throws, it sets
@@ -185,11 +199,29 @@ it was fixed, and `WPT_FLOOR` went 10,128 → 10,135 with the total 10,384 →
 and
 [`docs/findings/1357-the-standard-moved-under-the-vendored-tests.md`](../../docs/findings/1357-the-standard-moved-under-the-vendored-tests.md).
 
-One row is what is left:
+**What Phase 1434 did.** The one row left was `too-slow-for-the-runner`:
+`encodeInto-tail-unmodified.any.js` calls `assert_equals` once per byte the
+encoder did not write, 1,721,440 times inside one `test()`, and the page had
+not finished after ten minutes where the runner allows 60 seconds (600 in the
+sanitizer job). The entry said the interpreter took about half a millisecond
+per assertion, and that was not what the time went on. testharness.js keeps
+every assertion it is given — its `settings.output` is true by default and a
+page has a document, so `tests.output` follows — and `assert_wrapper` then
+calls `tests.set_assert` with the arguments, `get_stack()` (a stack read,
+`document.getElementsByTagName("script")`, and a `new RegExp` per assertion,
+which is 6 µs on its own) and `tests.set_assert_status`, keeping all of it in
+`tests.asserts_run`. Measured in the page: 20,000 `assert_true(true)` calls
+took 1,379 ms with the log on and 140 ms with `setup({output: false})`, so 62
+of the 69 µs an assertion cost were the log. Nothing here reads that log — the
+reporter prints a line per subtest and once for the harness — so the reporter
+now turns it off, and the file passes in 14 s. `make wpt` on this two-core
+sandbox went from 1 m 16 s to 18 s, the list from 255 rows to 254, `WPT_FLOOR`
+from 10,135 to 10,136.
 
-| Word | Subtests | What it is |
-| :--- | ---: | :--- |
-| `too-slow-for-the-runner` | 1 | `encodeInto-tail-unmodified.any.js` calls `assert_equals` once per byte the encoder did not write, which is somewhere near two million of them, and this engine's interpreter and harness take about half a millisecond for one: a run with the first 4 of its 70 prefix lengths takes 28 seconds, and the whole page had not finished after 20 minutes, where the runner allows 60 seconds (600 in the sanitizer job). It is a speed boundary and not a behaviour one; the `(harness)` row it reports is the runner's own `TIMEOUT` |
+What is left of the file's cost is the engine's own floor: 1,721,440
+assertions at 8 µs each is 14 s, of which a comparison that passes is about
+2 µs. That is a speed boundary of the interpreter's, and it is not this row's
+any more.
 
 The five defects Phase 1337 did find are written up in
 [`docs/findings/1328-the-encoding-script-tests-find-five-decoder-defects.md`](../../docs/findings/1328-the-encoding-script-tests-find-five-decoder-defects.md)
@@ -240,7 +272,11 @@ from upstream's tree at the new commit, write `MANIFEST.txt` again from that
 tree, and prune the lines from `expected-failures.txt` that the new file no
 longer fails — the runner fails a listed subtest that passes, and a listed
 subtest that flips is removed at the same time. Then raise `WPT_FLOOR` in
-the Makefile by however many subtests flipped. Editing the vendored file
+the Makefile by however many subtests flipped, and write the new commit's date
+on the `# pin:` line: `make wpt` refuses a copy older than `WPT_PIN_AGE`
+(60 days), so a re-vendor is also when that clock starts again. A file taken
+on its own, as the two `# later:` lines were, gets its own line beside the
+others and does not move the pin — the pin is what the rest of the tree is. Editing the vendored file
 before upstream lands, or to match a reading the browsers have not agreed
 on yet, would put this repository's word against its own manifest rule.
 

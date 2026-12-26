@@ -72,13 +72,13 @@ and `de-DE`).
   - `intl402/BigInt`: **8 / 11** (up from 6 / 11)
   - `intl402/{DateTimeFormat,NumberFormat}`: **177 / 497** (`88/246` + `89/251`, up from 170 / 497)
   - `intl402/ListFormat`: **76 / 81** (unchanged)
-- `make -j2 test`: **1,224 / 1,224** engine suites + **114 / 114** cross-origin checks.
+- `make -j2 test`: **1,238 / 1,238** engine suites + **114 / 114** cross-origin checks.
 - `make js-conformance`: **1,202 / 1,203**; `make dom-conformance`: **678 / 678**;
-  `make url-conformance`: **1,188 / 1,188**; `make verify-bytecode`: **1,007 / 1,007**;
-  `make test262-runner-self-test`: **14 / 14**; `make wpt`: **10,135 / 10,390** (255 listed).
+  `make url-conformance`: **1,188 / 1,188**; `make verify-bytecode`: **1,045 / 1,045**;
+  `make test262-runner-self-test`: **14 / 14**; `make wpt`: **10,136 / 10,390** (254 listed).
 - `make -j1 asan-suite SUITE=tests/suites/1400-tolocalestring-routes-through-intl.cpp`
-  and ASan+UBSan runs of `1311`, `1321`, `1354`, `1360`, `1364`, `1384`, `1400`,
-  and `1347`: all passed.
+  and ASan+UBSan runs of `1311`, `1321`, `1354`, `1360`, `1364`, `1384`, `1391`,
+  and `1400`: all passed.
 
 ## What is still open
 

@@ -80,7 +80,8 @@ def main():
         if label == 'new-other-paths':
             assert not wrong
         if label == 'dash':
-            assert set(wrong) == {'off snapshot survives reset'}, wrong
+            assert not wrong, wrong
+            assert after['off snapshot survives reset'] == ref['off snapshot survives reset']
             assert after['html numeric 11'] == ref['html numeric 11'] == '3.4028234663852886e+38,2'
             assert after['off numeric 11'] == ref['off numeric 11'] == '3.4028234663852886e+38,2'
     nav = run(['node', 'tests/canvas/1359-navigation.cjs'], env)

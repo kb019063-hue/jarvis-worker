@@ -17,6 +17,8 @@ request for its own task or in the later run the row allows
 target exists under no name — `docs/tasks/847-…` and `docs/tasks/935-…`
 need the author's word.
 
+**PR 1432** repairs 82 eligible links in three unclaimed task files: the DOM corpus limits (38), function semantics (24), and canvas shadows (20). The other task files and links whose targets are unknown remain open.
+
 ## Files
 
 - `tools/docs_relative_links.py` (measure and rewrite, with `--check` and `--skip`)

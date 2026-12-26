@@ -60,6 +60,9 @@ the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
   both types and the plural ranges, six number-rounding options refused by
   name, and CLDR's operands answered where ICU approximates past 18
   significant digits.)
+  **`Intl.Segmenter`** landed in
+  [phase 1442](../phases/1442-intl-segmenter.md) for `granularity:
+  "grapheme"`; `"word"` and `"sentence"` still throw a RangeError.
 - **`Number.prototype.toLocaleString`, `Date.prototype.toLocaleString` and
   `toLocaleDateString`** still answer their own English-shaped text;
   `DateTimeFormat` now exists for them to route through, and they do not yet.

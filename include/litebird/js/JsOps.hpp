@@ -589,6 +589,10 @@ struct JsIntrinsics {
     JsObject* intl_numberformat_proto{nullptr};
     JsObject* intl_listformat_proto{nullptr};
     JsObject* intl_pluralrules_proto{nullptr};
+    /// Intl objects that native closures reach by raw pointer and nothing in
+    /// the script heap points to (the Segmenter prototypes). Traced with the
+    /// realm, so the collector keeps them for as long as it exists.
+    std::vector<JsValue> intl_roots;
 
     /// `AggregateError.prototype`, made the first time one is needed: the
     /// error types above are made in the constructor of this class, and this

@@ -2644,6 +2644,7 @@ JsIntrinsics::JsIntrinsics() {
     // these: they are roots for as long as the realm exists.
     heap.add_root_provider(this, [this](std::vector<JsValue*>& roots) {
         for (auto& value : m_roots) roots.push_back(&value);
+        for (auto& value : intl_roots) roots.push_back(&value);
         for (auto& entry : globals) roots.push_back(&entry.second);
         roots.push_back(&array_iterator_method);
         roots.push_back(&string_iterator_method);

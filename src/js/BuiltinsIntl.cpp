@@ -45,6 +45,7 @@
 #include "litebird/js/JsBuiltins.hpp"
 #include "litebird/js/JsInterpreter.hpp"
 #include "litebird/js/JsString.hpp"
+#include "litebird/render/GraphemeBounds.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -54,6 +55,7 @@
 #include <cstdio>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace litebird {
@@ -2037,6 +2039,89 @@ JsValue construct_plural_rules(Args args, JsObject* fallback) {
     return JsValue::make_object(cell);
 }
 
+// ---- Intl.Segmenter ----------------------------------------------------
+// Only granularity "grapheme" is implemented. Its boundaries come from the
+// same UAX #29 walk that moves the caret, so segmentation and caret movement
+// cannot disagree.
+
+struct SegmenterState : JsExotic {
+    std::string locale{"en-US"};
+};
+
+// One call to segment(): the UTF-16 text and the boundaries of its grapheme
+// clusters, 0 first and the text length last.
+struct SegmentsState : JsExotic {
+    JsString input;
+    std::u16string text;
+    std::vector<std::size_t> bounds;
+};
+
+std::string read_segmenter_granularity(const JsValue& options) {
+    if (options.is_undefined()) return "grapheme";
+    if (!options.is_object_like()) {
+        js_throw_type_error("Intl.Segmenter options must be an object");
+    }
+    const JsValue granularity = options.get_property("granularity");
+    if (granularity.is_undefined()) return "grapheme";
+    const std::string text = js_to_string(granularity);
+    if (text == "grapheme") return text;
+    if (text == "word" || text == "sentence") {
+        js_throw_range_error("Intl.Segmenter granularity \"" + text +
+                             "\" is not supported yet; only \"grapheme\" is");
+    }
+    js_throw_range_error("Value " + text + " out of range for Intl.Segmenter options property granularity");
+}
+
+JsValue construct_segmenter(Args args, JsObject* fallback) {
+    if (JsValue::current_requires_new()) {
+        js_throw_type_error("Constructor Intl.Segmenter requires 'new'");
+    }
+    JsObject* prototype = fallback;
+    if (const JsValue* derived = JsValue::current_derived_this()) {
+        if (derived->is_object_like() && derived->object_val->prototype) {
+            prototype = derived->object_val->prototype;
+        }
+    }
+
+    JsValue proto_root = JsValue::make_object(prototype);
+    JsValue locales_arg = args.empty() ? JsValue::make_undefined() : args[0];
+    JsValue options_arg = args.size() > 1 ? args[1] : JsValue::make_undefined();
+    ListWalkRoots roots({&proto_root, &locales_arg, &options_arg});
+
+    SegmenterState state;
+    const std::vector<std::string> requested = canonical_locales(locales_arg);
+    read_segmenter_granularity(options_arg);
+    state.locale = resolve_locale(requested);
+
+    JsObject* cell = Heap::default_heap().allocate_object();
+    cell->prototype = proto_root.object_val ? proto_root.object_val.get() : JsIntrinsics::get().object_proto;
+    cell->exotic = std::make_shared<SegmenterState>(state);
+    return JsValue::make_object(cell);
+}
+
+SegmenterState* segmenter_of(const char* what) {
+    SegmenterState* state = exotic_of<SegmenterState>(JsValue::current_this());
+    if (!state) {
+        js_throw_type_error(std::string("Method Intl.Segmenter.prototype.") + what +
+                            " called on incompatible receiver");
+    }
+    return state;
+}
+
+// The segment data object for cluster `k`: { segment, index, input }.
+JsValue make_segment_data(const SegmentsState& st, std::size_t k) {
+    const std::size_t begin = st.bounds[k];
+    const std::size_t end = st.bounds[k + 1];
+    JsValue element = JsValue::make_object();
+    ListWalkRoots roots({&element});
+    element.define_property("segment",
+                            JsValue::make_string(JsString::from_utf16(std::u16string_view(st.text).substr(begin, end - begin))),
+                            PropertyMap::Default);
+    element.define_property("index", JsValue::make_number(static_cast<double>(begin)), PropertyMap::Default);
+    element.define_property("input", JsValue::make_string(st.input), PropertyMap::Default);
+    return element;
+}
+
 } // namespace
 
 void install_intl_builtins(JsEnvironment& global) {
@@ -2339,11 +2424,98 @@ void install_intl_builtins(JsEnvironment& global) {
         return string_array(supported);
     });
 
+    // ---- Intl.Segmenter ----------------------------------------------------
+    JsObject* segmenter_proto = Heap::default_heap().allocate_object();
+    segmenter_proto->prototype = intrinsics.object_proto;
+    JsObject* segments_proto = Heap::default_heap().allocate_object();
+    segments_proto->prototype = intrinsics.object_proto;
+    JsObject* segment_iter_proto = Heap::default_heap().allocate_object();
+    segment_iter_proto->prototype = intrinsics.iterator_proto;
+    js_install_iterator_prototype(segment_iter_proto, "Segmenter String Iterator");
+    intrinsics.intl_roots.push_back(JsValue::make_object(segmenter_proto));
+    intrinsics.intl_roots.push_back(JsValue::make_object(segments_proto));
+    intrinsics.intl_roots.push_back(JsValue::make_object(segment_iter_proto));
+
+    JsValue segmenter_constructor = js_make_native("Segmenter", 0, [segmenter_proto](Args args) {
+        return construct_segmenter(args, segmenter_proto);
+    });
+
+    js_define_method(segmenter_proto, "segment", 1, [segments_proto](Args args) {
+        segmenter_of("segment");
+        auto st = std::make_shared<SegmentsState>();
+        st->input = js_to_js_string(args.empty() ? JsValue::make_undefined() : args[0]);
+        st->text = Utf16View(st->input).copy();
+        grapheme_bounds(st->text, st->bounds);
+        JsObject* cell = Heap::default_heap().allocate_object();
+        cell->prototype = segments_proto;
+        cell->exotic = st;
+        return JsValue::make_object(cell);
+    });
+
+    js_define_method(segmenter_proto, "resolvedOptions", 0, [](Args) {
+        const SegmenterState* state = segmenter_of("resolvedOptions");
+        JsValue out = JsValue::make_object();
+        out.define_property("locale", JsValue::make_string(state->locale), PropertyMap::Default);
+        out.define_property("granularity", JsValue::make_string("grapheme"), PropertyMap::Default);
+        return out;
+    });
+
+    segmenter_proto->properties.entry("@@toStringTag").second = JsValue::make_string("Intl.Segmenter");
+    segmenter_proto->properties.entry("@@toStringTag").flags = PropertyMap::Configurable;
+    js_define_hidden(segmenter_proto, "constructor", segmenter_constructor);
+    segmenter_constructor.define_property("prototype", JsValue::make_object(segmenter_proto), 0);
+
+    js_define_method(segments_proto, "containing", 1, [](Args args) {
+        const SegmentsState* st = exotic_of<SegmentsState>(JsValue::current_this());
+        if (!st) {
+            js_throw_type_error("Method %Segments.prototype%.containing called on incompatible receiver");
+        }
+        const double index = js_to_integer(js_to_number(args.empty() ? JsValue::make_undefined() : args[0]));
+        if (index < 0 || index >= static_cast<double>(st->text.size())) return JsValue::make_undefined();
+        const std::size_t pos = static_cast<std::size_t>(index);
+        // The cluster that contains `pos` starts at the last boundary <= pos.
+        const auto after = std::upper_bound(st->bounds.begin(), st->bounds.end(), pos);
+        return make_segment_data(*st, static_cast<std::size_t>(after - st->bounds.begin()) - 1);
+    });
+
+    JsValue segments_iterator = js_make_native("[Symbol.iterator]", 0, [segment_iter_proto](Args) {
+        const JsValue self = JsValue::current_this();
+        if (!exotic_of<SegmentsState>(self)) {
+            js_throw_type_error("Method %Segments.prototype%[@@iterator] called on incompatible receiver");
+        }
+        // The step keeps the segmentation alive for as long as the iterator.
+        const auto keep = std::static_pointer_cast<const SegmentsState>(self.object_val->exotic);
+        return js_make_iterator(
+            [keep, k = std::size_t{0}](const std::vector<JsValue>&, JsValue& value) mutable {
+                if (k + 1 >= keep->bounds.size()) return false;
+                value = make_segment_data(*keep, k);
+                ++k;
+                return true;
+            },
+            {}, segment_iter_proto);
+    });
+    segments_iterator.mark_not_constructor();
+    js_define_hidden(segments_proto, "@@iterator", segments_iterator);
+
+    js_define_method(segmenter_constructor, "supportedLocalesOf", 1, [](Args args) {
+        JsValue locales_arg = args.empty() ? JsValue::make_undefined() : args[0];
+        JsValue options_arg = args.size() > 1 ? args[1] : JsValue::make_undefined();
+        ListWalkRoots roots({&locales_arg, &options_arg});
+        const std::vector<std::string> requested = canonical_locales(locales_arg);
+        read_list_matcher_option(options_arg, "Intl.Segmenter.supportedLocalesOf", true);
+        std::vector<std::string> supported;
+        for (const std::string& tag : requested) {
+            if (locale_supported(tag)) supported.push_back(tag);
+        }
+        return string_array(supported);
+    });
+
     // ---- Intl --------------------------------------------------------------
     JsValue intl = JsValue::make_object(Heap::default_heap().allocate_object());
     intl.define_property("NumberFormat", constructor, PropertyMap::Default);
     intl.define_property("DateTimeFormat", date_constructor, PropertyMap::Default);
     intl.define_property("ListFormat", list_constructor, PropertyMap::Hidden);
+    intl.define_property("Segmenter", segmenter_constructor, PropertyMap::Hidden);
     intl.define_property("PluralRules", plural_constructor, PropertyMap::Hidden);
     js_define_method(intl, "getCanonicalLocales", 1, [](Args args) {
         return string_array(canonical_locales(args.empty() ? JsValue::make_undefined() : args[0]));

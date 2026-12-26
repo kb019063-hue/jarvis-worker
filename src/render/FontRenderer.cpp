@@ -1815,6 +1815,17 @@ bool TrueTypeFont::parse_context_subtable(std::size_t sub_off, std::size_t table
 
 std::vector<uint32_t> ot_language_tags(std::string_view bcp47) {
     // BCP-47 to OpenType language-system tags, longest subtag prefix first.
+    //
+    // The send-back of 24 December 2026 on #1350 asked for this decision to be
+    // cached, and it can be: what follows is a pure function of the tag, the
+    // table below being a constant. A page carries one or two languages and
+    // shapes a run under each of them over and over, so a repeat is the common
+    // case and a memo turns it into a lookup instead of a lower-case copy of
+    // the tag and a scan of sixty entries. Per thread, so no lock; capped, so
+    // a source naming a new language on every run cannot grow it without bound
+    // (past the cap the answers stay the same, only recomputed).
+    thread_local std::map<std::string, std::vector<uint32_t>, std::less<>> cache;
+    if (const auto hit = cache.find(bcp47); hit != cache.end()) return hit->second;
     // The table is the OpenType/Microsoft registry's common half: the
     // languages whose `LangSys` records real fonts carry (DejaVu's `SRB `/
     // `MKD `/`ROM `/`CAT `/`URD ` family), plus the majors a webfont may
@@ -1945,6 +1956,7 @@ std::vector<uint32_t> ot_language_tags(std::string_view bcp47) {
             cut = (dash == std::string::npos) ? 0 : dash;
         }
     }
+    if (cache.size() < 64) cache.emplace(bcp47, out);
     return out;
 }
 

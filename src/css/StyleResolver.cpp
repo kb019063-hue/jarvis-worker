@@ -1747,8 +1747,10 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
     s.font_weight = key->font_weight;
     if (!key->font_family.empty()) s.font_family = key->font_family;
     // The language inherits even when empty: the child of an element with no
-    // language has none, and `defaultLangSys` shapes both alike.
-    s.lang = key->lang;
+    // language has none, and `defaultLangSys` shapes both alike. Guarded like
+    // `font_family` above — `s` starts with no language, so an empty key
+    // leaves it so without a string assignment on every intern.
+    if (!key->lang.empty()) s.lang = key->lang;
     // And the slant, for the same reason and by the same argument: it inherits,
     // and this is the style a text box is measured and drawn with. An `<em>`
     // whose font-style stopped at the element would be upright in the box that
@@ -8352,7 +8354,10 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.font_feature_lig_enable = parent_style->font_feature_lig_enable;
         style.font_feature_lig_disable = parent_style->font_feature_lig_disable;
         if (!parent_style->font_family.empty()) style.font_family = parent_style->font_family;
-        style.lang = parent_style->lang;
+        // Guarded like `font_family` above: a string assignment on every
+        // resolution for the usual empty language is work nothing reads.
+        // `style` starts with no language, so an empty parent leaves it so.
+        if (!parent_style->lang.empty()) style.lang = parent_style->lang;
         style.text_align = parent_style->text_align;
         // `list-style-type` inherits (CSS Lists 3): an `ol` carries `decimal`
         // from the sheet and its items carry it from the `ol`.
@@ -9080,10 +9085,28 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     // HTML reads `lang` alone and XML reads `xml:lang`. The value is BCP-47
     // as written; the font layer maps it to OpenType language-system tags.
     if (element) {
-        auto owner = element->owner_document();
-        const std::string* own_lang =
-            element->attribute((!owner || owner->is_html_document()) ? "lang" : "xml:lang");
-        if (own_lang) style.lang = *own_lang;
+        // The send-back of 24 December 2026 on #1350 asked what this costs per
+        // resolution. An element that declares no language — nearly every one
+        // — used to take its owner document out of the weak reference and ask
+        // it which kind of document it was before looking at an attribute; now
+        // it pays two map lookups that miss and nothing else. An element that
+        // does declare one still pays what it always paid. The answers are the
+        // same in every case: an HTML document, or none, reads `lang`; an XML
+        // document reads `xml:lang`, which is what a `lang` written in an XML
+        // document is not (Phase 735's measurement: Chrome 158 ignores
+        // `xml:lang` written in an HTML document, so the HTML branch must not
+        // look at it either); and a `lang` present-and-empty still stops
+        // inheritance, because it is a hit on the map.
+        const std::string* own_lang = element->attribute("lang");
+        const std::string* xml_lang = element->attribute("xml:lang");
+        if (own_lang || xml_lang) {
+            auto owner = element->owner_document();
+            if (!owner || owner->is_html_document()) {
+                if (own_lang) style.lang = *own_lang;
+            } else if (xml_lang) {
+                style.lang = *xml_lang;
+            }
+        }
     }
     settle_axis("writing-mode");
     settle_axis("direction");

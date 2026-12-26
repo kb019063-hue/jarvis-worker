@@ -73,3 +73,15 @@ tag. Serbian `б` and Russian `б` were one glyph even in DejaVuSans, whose
   the probe's `--lang` and `--caps=` flags side by side, and the trial,
   main rebuilt at `16932b77f`, again answered **25 lines; main 6, branch 0;
   mended 6, LOST 0**.
+- Sent back once for cost (finding, "What the lookup costs, measured"): the
+  sanitizer lot failed suite 906's timing oracle, which reads the language
+  lookup as work done on every style resolution. Counters say the lookup is
+  not in the timed window at all — `resolve_style` runs 273 times in the
+  process, none inside a window, and the font layer is not reached — for a
+  phase total of 0.16 ms in that suite. The per-resolution work that does
+  exist was still cut: the document's kind is asked only of an element that
+  carries a language attribute, the inherited copy is guarded like the
+  `font_family` beside it, and `ot_language_tags` answers from a per-thread
+  memo. Behaviour is what it was: the `locl` fixtures, the differential
+  (26/0 on DejaVuSans, 7/0 per fixture) and the trial (25 lines, main 6,
+  branch 0, LOST 0) say the same as before the cut.

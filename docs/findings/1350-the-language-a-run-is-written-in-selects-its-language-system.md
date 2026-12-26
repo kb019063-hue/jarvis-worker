@@ -65,3 +65,47 @@ the language algorithm reads `lang` there. Phase 1350's first version had the
 style resolver honor `xml:lang` anyway; the trial (browser answers 66 where
 the branch answered 62) sent it back to Phase 735's rule: HTML reads `lang`
 alone, XML documents read `xml:lang`.
+
+## What the lookup costs, measured
+
+The lot's sanitizer lane sent #1350 back on 24 December 2026 for suite 906's
+timing oracle — "32 calls with 4 nested rules took 351.975 ms, more than
+300 ms" — reading the phase as a lookup that runs on every style resolution.
+It does run on every style resolution, so it was measured: counters in
+`resolve_style` and in the font layer, in an ASan build of the suite binary,
+over the whole suite-906 process (the timed windows included, and the same
+counters in a plain build to check the ASan run was not an artefact).
+
+- `resolve_style` ran **273 times in the process and not once inside a timed
+  window** — the count was already 273 at the first window and never grew.
+  `getComputedStyle` answers from `compute_block`, which cascades declaration
+  blocks to a string and builds no `ComputedStyle` at all.
+- The pages carry no `lang` attribute, so the attribute path hit **0** times.
+- `ot_language_tags`, `shape_text`, `measure_text` and `shape_glyphs`: **0**
+  calls each. No run in suite 906 is measured or painted inside a window, so
+  no language reaches the font layer there.
+- The phase's entire cost in the run is **0.16 ms**: 19.9 µs of the inherited
+  copies (~73 ns a call) and 140.9 µs of the attribute block (~516 ns a
+  call), all of it during load and the `painted()` checks before the timing.
+
+So the 351.975 ms is not this lookup: nothing the phase added executes
+between that clock's start and stop. The same suite, cut as it is now and
+measured with a temporary print of each window's time (not committed), takes
+35.6/42.7/56.1/78.6/105.8 ms for the task page at 2/4/8/16/32 rules and
+37.1/136.8/113.8/129.9 ms for the nested one at 4/8/16/32 — every one inside its budget of `100 + 50 * rules`,
+the failing measurement (rules=4 nested, budget 300) at an eighth of it. The
+lot's machines are slower than this sandbox, but not by nine times: the same
+lane of `main` passed, and the code the window runs is identical with and
+without this phase.
+
+What is paid on every resolution is nonetheless small-change worth making, and
+is made: the attribute block took the owner document out of its weak reference
+and asked its kind before reading a single attribute, for every element
+including the ones with no language at all; `style.lang = parent_style->lang`
+copied a `std::string` that is nearly always empty, where the neighbouring
+`font_family` is guarded; and `ot_language_tags` rebuilt its answer — a
+lower-cased copy of the tag and a scan of sixty entries — once per shaped run,
+though the table is a constant. The guard, the ordered lookup and a per-thread
+memo of the tag remove those; the answers are unchanged in every case (the
+five: HTML with `lang`, HTML without it, XML with `xml:lang`, XML with only
+`lang`, no document), which is what suite 1350 and the trial hold.

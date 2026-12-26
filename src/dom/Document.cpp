@@ -499,7 +499,7 @@ const CssUrlOrigin* Document::css_url_origin(std::size_t index) const {
 
 void Document::dump_open(std::ostream& os, const std::string& indent, bool) const {
     os << indent << "#document";
-    if (!m_title.empty()) os << " (title: \"" << terminal_safe(m_title) << "\")";
+    if (!m_title.empty()) os << " (title: \"" << terminal_safe_line(m_title) << "\")";
     os << "\n";
 }
 

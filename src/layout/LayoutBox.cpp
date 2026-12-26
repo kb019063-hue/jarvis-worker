@@ -6649,9 +6649,11 @@ void LayoutBox::dump(std::ostream& os, int indent) const {
 
     // This is a human-readable dump: page data is filtered only as it is
     // written, never in the DOM or layout tree. Redirected dumps use the
-    // same policy as terminal output.
+    // same policy as terminal output, and a person reads it a line at a time,
+    // so a tab or a newline the page put in an id or a text run is written as
+    // the two characters `\t`/`\n` (Phase 1370's rule, 23 December 2026).
     if (node && node->is_element() && !node->as_element()->id().empty()) {
-        os << " #" << terminal_safe(node->as_element()->id());
+        os << " #" << terminal_safe_line(node->as_element()->id());
     }
 
     os << " [x=" << dimensions.content.x
@@ -6665,9 +6667,9 @@ void LayoutBox::dump(std::ostream& os, int indent) const {
            << " w=" << line_boxes.front().rect.width
            << " intrude=" << line_boxes.front().left_intrusion << ")";
     } else if (!lines.empty()) {
-        os << " lines=" << lines.size() << " text=\"" << terminal_safe(lines[0]) << (lines.size() > 1 ? "...\"" : "\"");
+        os << " lines=" << lines.size() << " text=\"" << terminal_safe_line(lines[0]) << (lines.size() > 1 ? "...\"" : "\"");
     } else if (!text.empty()) {
-        os << " text=\"" << terminal_safe(text) << "\"";
+        os << " text=\"" << terminal_safe_line(text) << "\"";
     }
 
     os << "\n";

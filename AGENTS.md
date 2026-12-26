@@ -778,6 +778,8 @@ was when the last watch ended.
 | | | | |
 | **XML serialization writes `xmlns=""` when it means something, since Phase 360** ([task](docs/tasks/xml-serialization-writes-xmlns-when-it-means-something.md)) | | | |
 | | | | |
+| **Three text properties keep whatever value they are handed: `text-decoration-style`, `text-underline-position` and `text-overflow` had no grammar** — since Phase 1423 `text-decoration-style` is one of five keywords, `text-underline-position` is `auto`, `from-font` or `under` beside one of `left`/`right` (serialized `under left`), `text-overflow` is one of `clip`, `ellipsis` or one string, and `CSS.supports` answers for all three; `CSS.supports`'s one-argument bare-declaration form is still false for every property, and `text-decoration-skip-ink` is still absent altogether ([task](docs/tasks/1423-three-text-properties-keep-what-they-are-given.md), [phase](docs/phases/1423-three-text-properties-keep-what-they-are-given.md), [finding](docs/findings/1423-three-text-properties-took-any-value.md)) | | | |
+| | | | |
 | **All three `text-decoration` lines are painted since Phase 217** ([task](docs/tasks/all-three-text-decoration-lines-are-painted-since-phase-217.md)) | | | |
 | | | | |
 | **Background images paint `url()` bitmaps since Phase 662 (Phase 423 built the full root layout box); radial/conic/repeating gradients, `background-clip`/`origin`/`attachment`, multiple layers and the shorthand's position/size pairs remain open.** ([task](docs/tasks/general-vertical-margin-collapse-is-done-phase-376-full.md)) | | | |

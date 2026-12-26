@@ -757,6 +757,62 @@ bool normalize_text_decoration_line(const std::string& text, std::string& out) {
     return true;
 }
 
+// CSS Text Decoration 4 §2.3. `text-underline-position` had no grammar at
+// all, so `red`, `2px`, `0`, `under under`, `left right` and
+// `from-font under` were all declarations in this engine and none of them is
+// one in Chromium 158. The two words that may stand together are `under` and
+// one of `left`/`right`, whichever order the page writes them in, and both
+// references serialize that as `under left` / `under right` (Phase 1423).
+bool normalize_text_underline_position(const std::string& text, std::string& out) {
+    const std::vector<std::string> components = split_components(ascii_lower(trim(text)));
+    if (components.empty() || components.size() > 2) return false;
+    if (components.size() == 1) {
+        if (!one_of(components.front(), {"auto", "from-font", "under", "left", "right"})) return false;
+        out = components.front();
+        return true;
+    }
+    // Two words: `under` and one of `left`/`right`, each once.
+    const std::string& first = components[0];
+    const std::string& second = components[1];
+    const bool under_first = first == "under" && (second == "left" || second == "right");
+    const bool under_second = second == "under" && (first == "left" || first == "right");
+    if (!under_first && !under_second) return false;
+    out = "under " + (under_first ? second : first);
+    return true;
+}
+
+// CSS Overflow 3 §5.1, as Chromium 158 answers it: one of `clip` and
+// `ellipsis` or one string. This engine kept `red`, `2px`, `clip ellipsis`,
+// `ellipsis ellipsis` and `clip clip clip`, and the browser keeps none of
+// them; a string is serialized with the quotes it was written with, so the
+// value is not lowercased here (Phase 1423).
+bool normalize_text_overflow(const std::string& text, std::string& out) {
+    const std::string trimmed = trim(text);
+    if (trimmed.empty()) return false;
+    if (trimmed.front() == '"' || trimmed.front() == '\'') {
+        const char quote = trimmed.front();
+        std::size_t at = 1;
+        while (at < trimmed.size()) {
+            const char c = trimmed[at];
+            if (c == '\\' && at + 1 < trimmed.size()) {
+                at += 2;
+                continue;
+            }
+            if (c == quote) break;
+            ++at;
+        }
+        if (at + 1 != trimmed.size()) return false;
+        out = trimmed;
+        return true;
+    }
+    const std::string lower = ascii_lower(trimmed);
+    if (lower == "clip" || lower == "ellipsis") {
+        out = lower;
+        return true;
+    }
+    return false;
+}
+
 bool is_border_style(const std::string& lower) {
     return one_of(lower, {"none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset"});
 }
@@ -952,6 +1008,13 @@ enum class ValueKind {
     /// computed value is that angle in degrees on the quarter-degree grid
     /// Chromium 158 keeps (Phase 1329).
     FontStyle,
+    /// CSS Text Decoration 4 §2.3: `auto`, `from-font`, or `under` beside at
+    /// most one of `left` and `right`, in either order — the value is
+    /// serialized `under left` however it was written (Phase 1423).
+    UnderlinePosition,
+    /// CSS Overflow 3 §5.1: `clip`, `ellipsis` or one string, one of them and
+    /// no more, which is what Chromium 158 keeps (Phase 1423).
+    TextOverflow,
     Color, BorderWidth, BorderStyle, DecorationLine, Keyword, Number, Integer, FontSize, LineHeight
 };
 
@@ -1349,6 +1412,15 @@ const std::unordered_map<std::string, PropertyRule>& property_rules() {
             rules[name] = {ValueKind::Color, {}};
         }
         rules["text-decoration-line"] = {ValueKind::DecorationLine, {}};
+        // CSS Text Decoration 3 §2.3 and 4 §2.3, and CSS Overflow 3 §5.1:
+        // three text properties that kept whatever they were handed, so a
+        // `text-decoration-style: red` was a declaration and so were
+        // `text-underline-position: 0` and `text-overflow: clip ellipsis`
+        // (Phase 1423). `text-decoration-style` is a keyword of the shared
+        // table; the other two carry a grammar of their own.
+        rules["text-decoration-style"] = {ValueKind::Keyword, {}};
+        rules["text-underline-position"] = {ValueKind::UnderlinePosition, {}};
+        rules["text-overflow"] = {ValueKind::TextOverflow, {}};
         // A column rule's width takes the same three keywords and the same
         // lengths as the other two (Phase 790): jsdom 31 and Chromium 158 both
         // refuse a negative length and a percentage for it, as they do for an
@@ -3618,6 +3690,10 @@ bool normalize_value(const std::string& property, const std::string& text, std::
             return true;
         case ValueKind::DecorationLine:
             return normalize_text_decoration_line(value, out);
+        case ValueKind::UnderlinePosition:
+            return normalize_text_underline_position(value, out);
+        case ValueKind::TextOverflow:
+            return normalize_text_overflow(value, out);
         case ValueKind::Keyword:
             return false;
         case ValueKind::FontStyle: {

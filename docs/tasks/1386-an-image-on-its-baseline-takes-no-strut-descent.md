@@ -52,7 +52,7 @@ both fixed:
 - The text baseline of a line took the raw ascent and descent. Chromium rounds each to a whole
   pixel first. At 14px/20px that is 15 (was 14), 20px/24px 19 (was 18), 40px/52px 40 (was 39).
 
-Measured against Chromium 158 (`docs/probe-1425/`, 256 cases: `middle` and `text-bottom` at
+Measured against Chromium 158 (suite 1425, 256 cases: `middle` and `text-bottom` at
 every picture height 1 to 44 in 16px/20px and 10px/12px, the baseline sizes, and text beside
 the picture): `diff chrome.out engine.out` is empty. `make test` passes (1238 suites PASSED, with the
 probe's own suite). `make reference-diff` is 36 pages and 321

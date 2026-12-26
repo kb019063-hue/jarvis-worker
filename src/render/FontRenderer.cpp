@@ -7557,7 +7557,7 @@ float FontRenderer::css_baseline_offset(float font_size, int font_weight,
     // ascent plus half the rest. At 14px/20px the raw metrics (13.00 and
     // 3.30) gave 14 where Chromium's 13 and 3 give 15; at 20px/24px they gave
     // 18 where it gives 19, and at 40px/52px 39 where it gives 40
-    // (docs/probe-1425). The other sizes agree either way.
+    // (suite 1425). The other sizes agree either way.
     const float rounded_ascent = std::round(ascent);
     const float rounded_descent = std::round(descent);
     return std::floor(rounded_ascent + (line_height - (rounded_ascent + rounded_descent)) * 0.5f);

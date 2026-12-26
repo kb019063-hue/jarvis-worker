@@ -23,10 +23,19 @@ text, so this was not a picture problem alone; the picture only showed it at the
 is in `css_baseline_offset`, the function layout and the painter both read.
 
 Neither cause was visible in the existing suites, which have no picture on `middle` or
-`text-bottom` at those sizes. The probe (`docs/probe-1425/`) is the check: all 256 lines agree
+`text-bottom` at those sizes. The suite (`tests/suites/1425-…cpp`) is the check: all 256 lines agree
 with Chromium 158, and the reftests, the reference diff and the unit suites show no change beyond
 the new suite.
 
 What is not known: whether Chromium's x-height in another font is the glyph's raster top. This
 engine's x-height is the raster's, and it matched at every size listed for DejaVu Sans Mono (the
 only monospace face in this sandbox). Another face would need its own check.
+
+A later check, against the landing session's trial, found that the font for the x-height and the
+descent is the parent box's, not the picture's (CSS 2.1 §10.8.1). A picture with its own
+`font-size` in a 16px line is placed by the 16px font. `replaced_image_ascent` now reads the
+parent's style and keeps the picture's `vertical-align`. The trial's three cases then give 21 / 0
+(`text-bottom`), 20.5 / 0.5 and 40 / 12 (`middle`), which is the landing browser's reading. The
+reference Chromium in this sandbox reads 20.625 / 0.625 and 12.25 on those pages, but only where the
+default font family is used; with `monospace` the two agree exactly. The default face is not the
+probe's face, so that gap is a font difference and is not modelled.

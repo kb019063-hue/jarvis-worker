@@ -2,8 +2,8 @@
 // `text-bottom` is placed by its extent above the baseline, as Chromium 158
 // places it, and the line reaches down by the rest. The text baseline of a
 // line rounds its ascent and descent first (14px/20px is 15, 20px/24px is 19,
-// 40px/52px is 40). docs/probe-1425/ holds this page and Chromium's output for
-// the 256 cases; the expected lines below are that output, verbatim.
+// 40px/52px is 40). The page below and the expected lines are Chromium 158's
+// output for it, verbatim, one line per picture.
 TEST(a_picture_on_middle_or_text_bottom_is_placed_as_the_browser_places_it) {
     using namespace litebird;
     TestPage page(TestPage::Built(

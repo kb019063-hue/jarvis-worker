@@ -5,8 +5,8 @@ family by family", had six families in it and this instruction: "take a family,
 vendor it, run it, and say what failed". `dom/events` is the family this phase
 took — the DOM Standard's event dispatch, its listener options, the window
 event handlers — and it is now the seventh family in the copy: 205 vendored
-files, 183 the runner takes as tests, 858 subtests, and every failing one of
-them listed with a word.
+files, 183 the runner takes as tests, 873 subtests at the runner's own
+sixty-second wall clock, and every failing one of them listed with a word.
 
 The vendoring is the easy half and is worth the exact shape it took, because the
 next agent will do it again: the tree is fetched once with `gh api
@@ -22,7 +22,8 @@ before it runs anything.
 
 **The measured start was 522 of 858, with 336 subtests failing that no one had
 ever written down.** Three rules of the family turned out to be real defects,
-and they are what this phase shipped: 569 pass now.
+and they are what this phase shipped: 572 of 873 pass now, the other 301 in 299
+lines.
 
 ## What was wrong
 
@@ -86,24 +87,24 @@ twenty answers about which of the four targets is passive for which type, the
 prefixed handlers' attribute names and their event types, and the order the
 arguments are converted in.
 
-## What the family still needs, said in fifteen words
+## What the family still needs, said in fourteen words
 
-The other 289 failures are not bugs in event dispatch. They are the three things
+The other 301 failures are not bugs in event dispatch. They are the three things
 an event family needs that a browser engine has to have for other reasons:
 
-- **85** want a scroll. `dom/events/scrolling/` waits for the `scroll` and
+- **92** want a scroll. `dom/events/scrolling/` waits for the `scroll` and
   `scrollend` events of a scroll it drives through `testdriver`; the engine has
   no `scrollend` firing site and no animated scroll, so the file ends in
   `Test timed out`.
-- **60** want user input. `action_sequence()` is not implemented by the runner —
+- **61** want user input. `action_sequence()` is not implemented by the runner —
   `Error: action_sequence() is not implemented by the implementation` is the
   literal message — and the whole rest of such a file is `NOTRUN`. The 40
   `non-cancelable-when-passive/` files are all of this one.
-- **47** want an animation tick. `grep -rn 'animationend\|transitionend' src/`
+- **49** want an animation tick. `grep -rn 'animationend\|transitionend' src/`
   finds those types in the event-class table and in no place that fires them, so
   the four `webkit-*-event.html` files time out at
   `waitForEventThenAnimationFrame`. The prefixed *attributes* this phase added
-  are what made 3 of their 14 subtests pass; the other 11 need the timeline.
+  are what made 4 of their 14 subtests pass; the other 10 need the timeline.
 
 The remaining seven words are one or a few subtests each: 28 want a form control
 to run its activation behaviour for a dispatched click, 24 want
@@ -116,8 +117,9 @@ row, its file, and what the engine answered, is in
 `tests/wpt/expected-failures.txt`; `tests/wpt/README.md` says what each word
 means.
 
-`WPT_FLOOR` moves from 10,136 to 10,705 — the whole copy is 10,705 of 11,248 in
-391 files, 543 listed, none unexpected.
+`WPT_FLOOR` moves from 10,136 to 10,705 — the whole copy is 10,708 of 11,263 in
+391 files, 553 lines covering 555 subtests, none unexpected, measured with
+`make wpt` as CI runs it.
 
 ## What the run also taught, which is the more useful half
 
@@ -145,3 +147,17 @@ Two things worth writing down for the next agent in this row:
    nothing), so `performance.addEventListener` is not a function and the whole
    family of seven rows that reach for it — `event-global-event-targets.html`
    among them — is listed as `no-performance-interface` instead of fixed.
+3. **A listing belongs to the runner's wall clock, not to a faster machine's.**
+   Every number of this phase was first measured with `--timeout 120`, because
+   the family has pages that spend their whole sixty seconds waiting, and the
+   listing was written from that run. CI then failed the head commit on twelve
+   subtests that run at the default timeout and are not named at a longer one:
+   `Event-dispatch-on-disabled-elements.html` reports only a harness error when
+   its first `promise_test` is still waiting at 120 seconds, and reports four
+   named `NOTRUN` subtests when the harness gives up at 60. The rows were
+   rewritten from a run of `make wpt` as `ci.yml` runs it — `--min-pass` and
+   nothing else — six of them a `glob:` for the files whose names move, where no
+   subtest the pattern could catch ever passes. The count is 301 listed of 873
+   reported, not the 289 of 858 this phase began with, and the floor is 10,708.
+   A family whose listing is measured at another timeout is a family that fails
+   the lot.

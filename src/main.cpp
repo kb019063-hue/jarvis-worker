@@ -65,7 +65,8 @@ void print_banner() {
 constexpr size_t kSettleCallbacks = litebird::kPageSettleCallbackLimit;
 
 void run_page_loop(litebird::EventLoop& loop, std::chrono::milliseconds budget, int wall_limit_seconds,
-                   std::optional<size_t> max_frames = std::nullopt) {
+                   std::optional<size_t> max_frames = std::nullopt,
+                   bool steady_follows = false) {
     const auto wall_limit = std::chrono::seconds(wall_limit_seconds);
     const auto began = std::chrono::steady_clock::now();
     const size_t frames_before = loop.animation_frames_run();
@@ -75,8 +76,9 @@ void run_page_loop(litebird::EventLoop& loop, std::chrono::milliseconds budget, 
     const auto wait = loop.time_until_next();
     if (max_frames && frames_run >= *max_frames) {
         std::cerr << "litebird: the page was painted after " << frames_run
-                  << " animation frame(s); the rest of the animation was not run (an animation "
-                     "that never ends is painted where it got to)\n";
+                  << " animation frame(s); the rest of the animation was not run in the settle"
+                  << (steady_follows ? " (--frames=N runs N more after the picture)" : "")
+                  << " (an animation that never ends is painted where it got to)\n";
         return;
     }
     if (!wait || wait->count() > 0) return;      // what is left is a timer that is not due yet
@@ -103,6 +105,12 @@ void print_help(const char* prog) {
     std::cout << "                         that never ends is painted after one counted frame (every\n";
     std::cout << "                         callback asked for it), or after 1,000,000 callbacks; one\n";
     std::cout << "                         line on standard error says which\n";
+    std::cout << "  --frames=N             Steady state: after the one picture, run N more of the\n";
+    std::cout << "                         page's animation frames, each timed (callbacks, then\n";
+    std::cout << "                         style, layout, display list, raster), and print the\n";
+    std::cout << "                         median on stdout. One line, for the bench\n";
+    std::cout << "  --stages               Print the first paint's stages (load, settle, style,\n";
+    std::cout << "                         layout, display list, raster, PNG) on stdout\n";
     std::cout << "  --dump-css             Dump parsed CSS stylesheets & rules\n";
     std::cout << "  --dump-layout          Dump computed Layout Box tree\n";
     std::cout << "  --dump-paint           Dump display list paint commands\n";
@@ -222,6 +230,13 @@ int main(int argc, char* argv[]) {
     bool gc_stress = false;
     uint64_t gc_stress_seed = 0;
     uint32_t gc_stress_interval = 16;
+    // The measurement tools' switches. Nothing here changes what the page
+    // does; they only say what the page cost. --frames=N runs N animation
+    // frames past the first and reports what one more frame cost;
+    // --stages splits the first paint into its stages. Both print one line
+    // on stdout, which is what tools/bench/bench_pages.py reads.
+    size_t steady_frames = 0;
+    bool report_stages = false;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -240,6 +255,20 @@ int main(int argc, char* argv[]) {
             virtual_time_budget_ms = std::max(0, std::atoi(arg.substr(std::string("--virtual-time-budget=").size()).c_str()));
         } else if (arg.rfind("--wall-limit=", 0) == 0) {
             wall_limit_seconds = std::max(1, std::atoi(arg.substr(std::string("--wall-limit=").size()).c_str()));
+        } else if (arg.rfind("--frames=", 0) == 0) {
+            // N animation frames past the first, run the way the settle was
+            // (one frame a turn) and timed the way the first frame was. The
+            // block at the end of main() runs them; this only counts them.
+            const std::string text = arg.substr(std::string("--frames=").size());
+            if (text.empty() || text.find_first_not_of("0123456789") != std::string::npos) {
+                std::cerr << "Error: --frames needs a count (--frames=N, 0 or more)\n";
+                return 1;
+            }
+            steady_frames = static_cast<size_t>(std::strtoull(text.c_str(), nullptr, 10));
+        } else if (arg == "--stages") {
+            // Time the first paint's stages -- load, settle, style, layout,
+            // display list, raster, PNG -- and print them on stdout.
+            report_stages = true;
         } else if (arg == "--xml-canonical") {
             xml_dump = "canonical";
         } else if (arg == "--xml-events") {
@@ -564,6 +593,13 @@ int main(int argc, char* argv[]) {
         if (const std::string* cs = nav_mime.parameter("charset")) transport_charset = *cs;
     }
 
+    // The stage split (--stages): each stage's milliseconds, first paint.
+    // A stage the run does not take (no PNG, no terminal) says 0.
+    double stage_load_ms = 0.0, stage_settle_ms = 0.0, stage_style_ms = 0.0,
+           stage_layout_ms = 0.0, stage_display_ms = 0.0, stage_raster_ms = 0.0,
+           stage_png_ms = 0.0;
+    const auto load_began = std::chrono::steady_clock::now();
+
     if (is_xml_nav) {
         const std::string essence = (parsed_nav_mime && nav_mime.is_xml())
                                         ? nav_mime.essence()
@@ -579,6 +615,8 @@ int main(int argc, char* argv[]) {
         doc->set_encoding_confidence_certain(encoding_certain);
         js_engine.load_page(decoded_html, scripting, maybe_disassemble, &html_content, transport_charset);
     }
+    stage_load_ms = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - load_began).count();
 
     // --run-script: one more script, run the way a deferred script is: the
     // tree is complete and the page has not been told so yet. Then the page
@@ -603,23 +641,33 @@ int main(int argc, char* argv[]) {
     // callback asked for it, not the first of them. What never yields is
     // stopped by the count of callbacks, and the line on standard error says
     // so (finding 1049).
+    const auto settle_began = std::chrono::steady_clock::now();
     run_page_loop(page_loop, std::chrono::milliseconds(virtual_time_budget_ms), wall_limit_seconds,
-                  size_t{1});
+                  size_t{1}, steady_frames > 0);
+    stage_settle_ms = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - settle_began).count();
 
     // 3. CSS Parsing & Style Resolution: all <style>, <link rel="stylesheet">,
     // and @import sheets in document tree order.
+    const auto style_began = std::chrono::steady_clock::now();
     litebird::StyleResolver resolver = litebird::DocumentStyles::build_resolver(
         *doc, &doc->stylesheet_cache(), viewport_w, viewport_h
     );
+    const auto style_ended = std::chrono::steady_clock::now();
+    stage_style_ms = std::chrono::duration<double, std::milli>(style_ended - style_began).count();
 
     // 4. Layout Box Tree Construction
     auto layout_root = litebird::LayoutTree::build(doc, resolver, viewport_w, viewport_h);
+    const auto layout_ended = std::chrono::steady_clock::now();
+    stage_layout_ms = std::chrono::duration<double, std::milli>(layout_ended - style_ended).count();
 
     // 5. Display List Generation
     const std::shared_ptr<litebird::Element> top_layer = doc->modal_dialog();
     litebird::ComputedStyle backdrop_style;
     if (top_layer) backdrop_style = resolver.resolve_backdrop(top_layer);
     auto display_list = litebird::DisplayList::build(layout_root, top_layer.get(), top_layer ? &backdrop_style : nullptr);
+    const auto display_ended = std::chrono::steady_clock::now();
+    stage_display_ms = std::chrono::duration<double, std::milli>(display_ended - layout_ended).count();
 
     // Outputs requested by flags
     if (dump_dom) {
@@ -686,9 +734,12 @@ int main(int argc, char* argv[]) {
 
     // Render BMP / PNG if specified
     if (!bmp_output.empty() || !png_output.empty()) {
+        const auto raster_began = std::chrono::steady_clock::now();
         litebird::BitmapRenderer bmp(static_cast<int>(viewport_w), static_cast<int>(viewport_h));
         bmp.clear(litebird::Color::white());
         bmp.render(display_list);
+        const auto raster_ended = std::chrono::steady_clock::now();
+        stage_raster_ms = std::chrono::duration<double, std::milli>(raster_ended - raster_began).count();
         if (!bmp_output.empty()) {
             if (bmp.save_bmp(bmp_output)) {
                 std::cout << "\033[1;32mRendered bitmap saved to: " << litebird::terminal_safe(bmp_output) << "\033[0m\n";
@@ -697,6 +748,7 @@ int main(int argc, char* argv[]) {
             }
         }
         if (!png_output.empty()) {
+            const auto png_began = std::chrono::steady_clock::now();
             litebird::ImageData img;
             img.width = static_cast<int>(viewport_w);
             img.height = static_cast<int>(viewport_h);
@@ -711,6 +763,8 @@ int main(int argc, char* argv[]) {
             } else {
                 std::cerr << "Failed to save PNG to: " << litebird::terminal_safe(png_output) << "\n";
             }
+            stage_png_ms = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - png_began).count();
         }
     }
 
@@ -720,6 +774,124 @@ int main(int argc, char* argv[]) {
         litebird::TerminalRenderer term(80, 25);
         term.render(display_list);
         std::cout << "\033[1;36m└──────────────────────────────────────────────────────────────────────┘\033[0m\n";
+    }
+
+    // The stage split (--stages): the first paint, stage by stage, one line
+    // on stdout so a run's answer can be read back. Load is the page's parse
+    // and its load-time scripts; settle is the loop the first frame ran in;
+    // the rest are named. A page rendered to the terminal writes no PNG and
+    // raster_ms says 0 with it, which is why the fields are always printed.
+    if (report_stages) {
+        std::cout << "stages: load_ms=" << stage_load_ms
+                  << " settle_ms=" << stage_settle_ms
+                  << " style_ms=" << stage_style_ms
+                  << " layout_ms=" << stage_layout_ms
+                  << " display_ms=" << stage_display_ms
+                  << " raster_ms=" << stage_raster_ms
+                  << " png_ms=" << stage_png_ms << "\n";
+    }
+
+    // The steady state (--frames=N): the picture above is the page's first
+    // frame; these are the frames after it. Each runs the way the settle ran
+    // -- one counted animation frame a turn -- and is then timed the way the
+    // first frame was timed: the frame's callbacks, then style, layout,
+    // display list and raster. No PNG is written for a steady frame: writing
+    // one is the bench's business, not the frame's. The loop's clock is the
+    // settle's clock, so a frame's 16 ms spacing is skipped, not slept -- the
+    // number is what the frame's work cost, not the wall tempo a display
+    // would set. A page that stops scheduling frames ends the run early, and
+    // the line says how many ran; the wall limit ends a page that never
+    // yields, with a line on standard error. One line goes to stdout, for
+    // tools/bench/bench_pages.py.
+    if (steady_frames > 0) {
+        struct FrameSample {
+            double callbacks_ms, style_ms, layout_ms, display_ms, raster_ms, total_ms;
+        };
+        std::vector<FrameSample> samples;
+        size_t skipped = 0;
+        const auto steady_began = std::chrono::steady_clock::now();
+        const auto steady_wall = std::chrono::seconds(wall_limit_seconds);
+        for (size_t i = 0; i < steady_frames; ++i) {
+            if (std::chrono::steady_clock::now() - steady_began >= steady_wall) {
+                std::cerr << "litebird: the steady run was stopped after " << wall_limit_seconds
+                          << " s of real time, " << samples.size() << " frame(s) measured of "
+                          << steady_frames << " asked for\n";
+                break;
+            }
+            const size_t frames_before = page_loop.animation_frames_run();
+            const auto frame_began = std::chrono::steady_clock::now();
+            page_loop.run_until_idle(std::chrono::milliseconds(virtual_time_budget_ms),
+                                     kSettleCallbacks, steady_wall, size_t{1});
+            const auto callbacks_ended = std::chrono::steady_clock::now();
+            if (page_loop.animation_frames_run() == frames_before) {
+                ++skipped;
+                if (!page_loop.has_pending_tasks()) break;   // the page stopped animating
+                continue;
+            }
+            FrameSample s;
+            s.callbacks_ms = std::chrono::duration<double, std::milli>(callbacks_ended - frame_began).count();
+            const auto s_style_began = std::chrono::steady_clock::now();
+            litebird::StyleResolver frame_resolver = litebird::DocumentStyles::build_resolver(
+                *doc, &doc->stylesheet_cache(), viewport_w, viewport_h);
+            const auto s_style_ended = std::chrono::steady_clock::now();
+            auto frame_layout = litebird::LayoutTree::build(doc, frame_resolver, viewport_w, viewport_h);
+            const auto s_layout_ended = std::chrono::steady_clock::now();
+            auto frame_list = litebird::DisplayList::build(frame_layout, nullptr, nullptr);
+            const auto s_display_ended = std::chrono::steady_clock::now();
+            litebird::BitmapRenderer frame_bmp(static_cast<int>(viewport_w), static_cast<int>(viewport_h));
+            frame_bmp.clear(litebird::Color::white());
+            frame_bmp.render(frame_list);
+            const auto s_raster_ended = std::chrono::steady_clock::now();
+            s.style_ms = std::chrono::duration<double, std::milli>(s_style_ended - s_style_began).count();
+            s.layout_ms = std::chrono::duration<double, std::milli>(s_layout_ended - s_style_ended).count();
+            s.display_ms = std::chrono::duration<double, std::milli>(s_display_ended - s_layout_ended).count();
+            s.raster_ms = std::chrono::duration<double, std::milli>(s_raster_ended - s_display_ended).count();
+            s.total_ms = std::chrono::duration<double, std::milli>(s_raster_ended - frame_began).count();
+            samples.push_back(s);
+        }
+        // The medians and means of what a steady frame cost. There is no
+        // frames-a-second field here on purpose: the number a clock would
+        // pace is the median's reciprocal, and the bench derives it and says
+        // so, where a reader can see what it is derived from.
+        if (!samples.empty()) {
+            struct Column {
+                double median, mean, min, max;
+            };
+            auto column = [&samples](double FrameSample::*field) {
+                std::vector<double> values;
+                values.reserve(samples.size());
+                for (const auto& s : samples) values.push_back(s.*field);
+                std::sort(values.begin(), values.end());
+                const double middle = values.size() % 2
+                    ? values[values.size() / 2]
+                    : (values[values.size() / 2 - 1] + values[values.size() / 2]) / 2.0;
+                double sum = 0.0;
+                for (const double v : values) sum += v;
+                return Column{middle, sum / static_cast<double>(values.size()),
+                              values.front(), values.back()};
+            };
+            const Column total = column(&FrameSample::total_ms);
+            const Column callbacks = column(&FrameSample::callbacks_ms);
+            const Column style = column(&FrameSample::style_ms);
+            const Column layout = column(&FrameSample::layout_ms);
+            const Column display = column(&FrameSample::display_ms);
+            const Column raster = column(&FrameSample::raster_ms);
+            std::cout << "steady: requested=" << steady_frames
+                      << " run=" << samples.size()
+                      << " skipped=" << skipped
+                      << " median_ms=" << total.median
+                      << " mean_ms=" << total.mean
+                      << " min_ms=" << total.min
+                      << " max_ms=" << total.max << "\n";
+            std::cout << "steady-stages: median_ms callbacks=" << callbacks.median
+                      << " style=" << style.median
+                      << " layout=" << layout.median
+                      << " display=" << display.median
+                      << " raster=" << raster.median << "\n";
+        } else {
+            std::cout << "steady: requested=" << steady_frames
+                      << " run=0 skipped=" << skipped << "\n";
+        }
     }
 
     return 0;

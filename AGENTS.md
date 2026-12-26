@@ -852,8 +852,6 @@ was when the last watch ended.
 | | | | |
 | **`<dialog>` gets its UA box and centring since Phase 223** ([task](docs/tasks/dialog-gets-its-ua-box-and-centring-since-phase-223.md)) | | | |
 | | | | |
-| ~~**A declarative popover is visible before Show and after Hide**~~ **Done in Phase 1394** ([phase](docs/phases/1394-november-holdout-interactions.md), [finding](docs/findings/1394-holdout-interaction-state-and-targets.md)) ([task](docs/tasks/1365-declarative-popover-visibility.md)) | | | |
-| | | | |
 | **A shadow tree's `:host` rules do not reach the host element's own style** ([task](docs/tasks/799-a-shadow-trees-host-rules-do-not-reach-the-host-elements-own-style.md)) | | | |
 | | | | |
 | **A generated box's used size is not answered for a flex item that grows, a vertical writing mode or a legacy display keyword** ([task](docs/tasks/930-a-generated-boxs-used-size-is-not-answered-where-the-layout-decides-it.md)) | | | |
@@ -916,8 +914,6 @@ was when the last watch ended.
 | | | | |
 | **A float, a box with `overflow` other than `visible` and an inline-block grow to their lowest float although they have a height of their own** ([task](docs/tasks/1156-a-box-with-a-height-of-its-own-grows-to-its-lowest-float.md)) | | | |
 | | | | |
-| ~~**A `flow-root` box's auto height does not grow to its floats, where the browser contains them in it**~~ **Done in Phase 1397** ([phase](docs/phases/1397-flow-root-float-containment.md), [finding](docs/findings/1397-flow-root-float-containment.md)) ([task](docs/tasks/1335-a-flow-root-box-does-not-contain-its-floats.md)) | | | |
-| | | | |
 | **A line is only as high as the inline-flex or inline-grid on it** ([task](docs/tasks/1151-a-line-is-only-as-high-as-the-inline-flex-or-grid-on-it.md)) | | | |
 | | | | |
 | **A layered `background`'s computed position is out of order, and a one-layer `background` drops a later longhand's list** ([task](docs/tasks/1155-a-layered-backgrounds-computed-position-is-out-of-order.md)) | | | |
@@ -940,3 +936,5 @@ was when the last watch ended.
 | ~~**A box answers the area it would scroll**~~ ([task](docs/tasks/a-box-answers-the-area-it-would-scroll.md)) | | [phase 1355](docs/phases/1355-a-scroll-offset-moves-what-the-box-holds.md) | the offsets move it |
 | | | | |
 | **scrollIntoView: transformed geometry and asynchronous boundaries** ([task](docs/tasks/1373-scroll-into-view-boundaries.md)) | | | |
+| | | | |
+| **A `new RegExp` of the same source compiles again** ([task](docs/tasks/1434-a-new-regexp-of-the-same-source-compiles-again.md)) | | [phase 1434](docs/phases/1434-the-assertion-log-nobody-reads.md) | 5.8 µs for a 24-character pattern, per construction, and no cache by source and flags |

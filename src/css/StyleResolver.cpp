@@ -6075,6 +6075,46 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         // record the keyword (CSS Sizing 3 §5.1) and let layout measure it.
         if (prop == "width" && val == "fit-content") style.width_fit_content = true;
         if (prop == "height" && val == "fit-content") style.height_fit_content = true;
+        // A later declaration of the same property replaces the keyword, as
+        // it replaces a length (CSS Cascading 4 §3): `max-width: 100px;
+        // max-width: min-content` must not leave both in force.
+        if (prop == "width") style.width_keyword = SizeKeyword::None;
+        else if (prop == "height") style.height_keyword = SizeKeyword::None;
+        else if (prop == "min-width") style.min_width_keyword = SizeKeyword::None;
+        else if (prop == "max-width") style.max_width_keyword = SizeKeyword::None;
+        // `min-content` and `max-content` are the same kind of size — the
+        // cascade records the keyword, layout measures it (§5.1). Measured on
+        // the probe page of this phase: a block with `width: min-content` is
+        // as wide as its widest word (48.17 for "one two"), `width:
+        // max-content` one line, `max-width: min-content` caps an 800px block
+        // at the widest word, and `min-width: max-content` raises a 20px box
+        // to its content's one line. The keyword replaces a length that an
+        // earlier declaration of the property wrote, and on `width` and
+        // `height` it answers its used size through the computed style, on
+        // `min-width` and `max-width` the keyword itself.
+        if (val == "min-content" || val == "max-content") {
+            const SizeKeyword keyword = val == "min-content" ? SizeKeyword::MinContent
+                                                             : SizeKeyword::MaxContent;
+            if (prop == "width") {
+                style.width_keyword = keyword;
+                style.width = -1.0f;
+                style.width_percent = kNoPercent;
+                style.width_fit_content = false;
+            } else if (prop == "height") {
+                style.height_keyword = keyword;
+                style.height = -1.0f;
+                style.height_percent = kNoPercent;
+                style.height_fit_content = false;
+            } else if (prop == "min-width") {
+                style.min_width_keyword = keyword;
+                style.min_width = -1.0f;
+                style.min_width_percent = kNoPercent;
+            } else if (prop == "max-width") {
+                style.max_width_keyword = keyword;
+                style.max_width = -1.0f;
+                style.max_width_percent = kNoPercent;
+            }
+        }
     } else if (prop == "box-sizing") {
         if (val == "border-box") style.box_sizing = BoxSizing::BorderBox;
         else if (val == "content-box") style.box_sizing = BoxSizing::ContentBox;

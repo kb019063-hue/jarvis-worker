@@ -84,6 +84,18 @@ public:
     void invalidate_sheet_identity() { if (m_rare) ++m_rare->sheet_connection_epoch; }
     bool sheet_children_suppressed() const { return m_rare && m_rare->suppress_sheet_children; }
     void suppress_sheet_children(bool value) { if (m_rare) m_rare->suppress_sheet_children = value; }
+    /// A `textContent` write on a `<style>` whose text changed makes the
+    /// browser's sheet again from the text, so the sheet the entry holds is
+    /// made again from the text even when a later write brings the text back
+    /// (suite 1143's source round trip). The write is recorded here, under the
+    /// sheet-children suppression of `set_text_content`, and `sheet_of`
+    /// consumes it on its next call.
+    bool take_sheet_text_write() {
+        if (!m_rare || !m_rare->sheet_text_write_pending) return false;
+        m_rare->sheet_text_write_pending = false;
+        return true;
+    }
+    void note_sheet_text_write() { rare().sheet_text_write_pending = true; }
     /// Replaces the name as given. The constructors lower-case an HTML name,
     /// which is what markup means; `createElementNS` keeps the case, and an
     /// HTML element named "DIV" is not a div.
@@ -707,6 +719,7 @@ public:
         bool text_focus_active{false};
         bool text_user_edited{false};
         std::string text_focus_value;
+        bool sheet_text_write_pending{false};
         std::string is_value;
         std::string prefix;
         std::string other_namespace;

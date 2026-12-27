@@ -2329,24 +2329,27 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
         // must be a typed array, so `call(42)`, `call({length:1,0:5})`, an
         // ArrayBuffer and a DataView are TypeErrors where Array's boxes the
         // primitive and joins it.
-        js_define_hidden(proto, "toLocaleString", js_make_method("toLocaleString", 0, [](Args) {
+        js_define_hidden(proto, "toLocaleString", js_make_method("toLocaleString", 0, [](Args args) {
             auto data = require_view(JsValue::current_this(), "TypedArray.prototype.toLocaleString");
             // [[ArrayLength]], the internal slot, never a `length` property a
             // script may have redefined (test262's
             // get-length-uses-internal-arraylength).
+            const JsValue locales = js_arg(args, 0);
+            const JsValue options = js_arg(args, 1);
             const std::size_t len = effective_length(*data);
             std::string out;
             for (std::size_t i = 0; i < len; ++i) {
                 if (i) out += ",";
-                // Invoke boxes the element, so a method that answers
-                // `typeof this` sees "number" and not "object".
-                JsValue boxed = js_to_object(read_live(*data, i));
-                JsValue method = boxed.get_property("toLocaleString");
+                const JsValue element = read_live(*data, i);
+                // If a shrinking RAB made this index out of bounds, ECMA-262
+                // treats the missing element as undefined -> "".
+                if (element.is_nullish()) continue;
+                JsValue method = element.get_property("toLocaleString");
                 if (!method.is_function()) {
                     js_throw_type_error(
                         "TypedArray.prototype.toLocaleString: the element has no toLocaleString");
                 }
-                out += js_to_string(method.call_with_this(boxed, {}));
+                out += js_to_string(method.call_with_this(element, {locales, options}));
             }
             return JsValue::make_string(out);
         }));

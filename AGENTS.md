@@ -658,6 +658,8 @@ was when the last watch ended.
 | | | | |
 | **Pixels are measured since Phase 120** ([task](docs/tasks/pixels-are-measured-since-phase-120.md)) | | | |
 | | | | |
+| ~~**A sticky box sticks to the page's own scrollport**~~ **Done in Phase 1408** — `window.scroll`/`scrollTo`/`scrollBy` move the document, and a sticky box with no clipping ancestor sticks to the viewport ([phase](docs/phases/1408-a-sticky-box-sticks-to-the-pages-own-scrollport.md), [finding](docs/findings/1408-the-page-could-not-scroll-itself.md)) ([task](docs/tasks/1408-a-sticky-box-sticks-to-the-pages-own-scrollport.md)) | | | |
+| | | | |
 | ~~**An invalid token in a box shorthand leaves the others applied**~~ **Done in Phase 1382** ([phase](docs/phases/1382-an-invalid-token-in-a-box-shorthand-leaves-the-others-applied.md), [finding](docs/findings/1382-the-split-keeps-the-parts-that-parse.md)) ([task](docs/tasks/1344-an-invalid-token-in-a-box-shorthand-leaves-the-others-applied.md)) | | | |
 | | | | |
 | **A lone `inherit` answers getComputedStyle, not the used style** ([task](docs/tasks/1344-a-lone-inherit-answers-getcomputedstyle-not-the-used-style.md)) | | | |
@@ -684,9 +686,13 @@ was when the last watch ended.
 | | | | |
 | **A selection, its anchor and its focus, by three implementations** ([task](docs/tasks/894-a-selection-its-anchor-and-its-focus.md)) | | | |
 | | | | |
+| [Accessibility beyond Element’s ARIA string reflection](docs/tasks/1421-accessibility-beyond-aria-strings.md) | `src/js/DomElementBindings.cpp`, `src/js/DomHtmlBindings.cpp`, `include/litebird/dom/Element.hpp` | Phase 1421 | L |
+| | | | |
 | ~~**`Selection.modify` measures line-movement caret columns at normal width**~~ **Done in Phase 1346** ([phase](docs/phases/1346-selection-modify-uses-fragment-font-width.md), [finding](docs/findings/1346-selection-modify-used-normal-width-for-caret-columns.md)) ([task](docs/tasks/1325-a-range-rect-is-measured-at-the-normal-width.md)) | | | |
 | | | | |
 | ~~**A non-empty `Range` has no client rectangles or bounding box**~~ **Done in Phase 1372** ([phase](docs/phases/1372-a-range-rect-is-measured-in-the-face-the-page-asked-for.md), [finding](docs/findings/1372-the-range-asked-for-the-normal-face.md)) ([task](docs/tasks/1346-range-rectangles-return-empty-geometry.md)) | | | |
+| | | | |
+| ~~**A range's rectangle takes no unit snap, a `br` the range holds whole has no caret, a gap the line collapses away splits one node's run, and an inline under a covered inline of its own shows a box of its own**~~ **Done in Phase 1387** ([phase](docs/phases/1387-a-range-answers-its-client-rectangles.md), [finding](docs/findings/1387-four-rect-semantics-the-fold-found-and-mended.md)) ([task](docs/tasks/1387-a-range-rect-edges-take-no-unit-snap.md)) | | | |
 | | | | |
 | **A font with no `smcp` gets no small caps: Chromium uppercases and shrinks, and `ctx.fontVariantCaps` and `font-feature-settings: "smcp" 1` select no face either** ([task](docs/tasks/1349-small-caps-a-font-does-not-have.md)) | | [phase 1349](docs/phases/1349-font-variant-caps-asks-the-font-for-its-caps.md) | found by 1349 |
 | | | | |
@@ -844,15 +850,13 @@ was when the last watch ended.
 | | | | |
 | **The bytecode VM has a differential oracle since Phase 259** ([task](docs/tasks/the-bytecode-vm-has-a-differential-oracle-since-phase-259.md)) | | | |
 | | | | |
-| **A `switch` `break` through a nested `try`/`finally` loses its completion in the tree-walker** ([task](docs/tasks/1369-switch-break-through-finally-loses-completion.md)) | | | |
+| ~~**A `switch` `break` through a nested `try`/`finally` loses its completion in the tree-walker**~~ **Done in Phase 1414** ([phase](docs/phases/1414-a-switch-break-through-a-nested-try-finally-loses-its-completion.md), [finding](docs/findings/1414-an-abrupt-statement-counts-as-nobodys-write.md)) ([task](docs/tasks/1369-switch-break-through-finally-loses-completion.md)) | | | |
 | | | | |
 | **`::before` and `::after` generate since Phase 215** ([task](docs/tasks/before-and-after-generate-since-phase-215.md)) | | | |
 | | | | |
 | **The geometry a script reads disagrees with the painted layout.** ([task](docs/tasks/the-geometry-a-script-reads-disagrees-with-the-painted.md)) | | | |
 | | | | |
 | **`<dialog>` gets its UA box and centring since Phase 223** ([task](docs/tasks/dialog-gets-its-ua-box-and-centring-since-phase-223.md)) | | | |
-| | | | |
-| ~~**A declarative popover is visible before Show and after Hide**~~ **Done in Phase 1394** ([phase](docs/phases/1394-november-holdout-interactions.md), [finding](docs/findings/1394-holdout-interaction-state-and-targets.md)) ([task](docs/tasks/1365-declarative-popover-visibility.md)) | | | |
 | | | | |
 | **A shadow tree's `:host` rules do not reach the host element's own style** ([task](docs/tasks/799-a-shadow-trees-host-rules-do-not-reach-the-host-elements-own-style.md)) | | | |
 | | | | |
@@ -861,6 +865,7 @@ was when the last watch ended.
 | **`getComputedStyle` answers the element's own style for `::first-line` and every other pseudo-element** ([task](docs/tasks/930-getcomputedstyle-answers-the-elements-own-style-for-every-other.md)) | | | |
 | | | | |
 | ~~**The engine reads at most 256 stylesheets: a page with more has no rule, and no generated box, after the 256th**~~ **Done in Phase 1230** ([phase](docs/phases/1230-a-document-reads-all-its-stylesheets.md), [finding](docs/findings/1230-the-256th-sheet-was-the-last-one-read.md)) ([task](docs/tasks/990-the-engine-reads-at-most-256-stylesheets.md)) | | | |
+| **The record of a written sheet ends when the browser's sheet does** ([task](docs/tasks/1107-the-record-of-a-written-sheet-ends-when-the-browsers-does.md)) | | | |
 | | | | |
 | ~~**An inline generated box takes no padding, border or margin: it is laid out as its text alone**~~ **Done in Phase 1172** ([phase](docs/phases/1172-inline-generated-boxes-take-inline-edges.md), [finding](docs/findings/1172-an-inline-pseudo-was-only-a-text-run.md)) ([task](docs/tasks/990-an-inline-generated-box-takes-no-padding-border-or-margin.md)) | | | |
 | | | | |
@@ -882,7 +887,7 @@ was when the last watch ended.
 | | | | |
 | **An inline box's rectangle is as tall as its line-height, where Chromium 158 gives the font's own height** ([task](docs/tasks/990-an-inline-boxs-rectangle-is-a-line-height-tall.md)) | | | |
 | | | | |
-| **A line box is as tall as its strut's line-height, not as the face's ink that spills out of it** — since Phase 1402 a `line-height` smaller than the face's content area (negative half-leading) no longer grows the line to the baseline inside it, so `font: 16px/8px` is an 8px line where it was 9 and every box after it stands where Chromium puts it; the line's reported baseline keeps the true value. A smaller *font* inside a short line is 9px here against Chromium's 10 and stays open ([task](docs/tasks/1402-a-line-box-is-as-tall-as-its-struts-line-height.md), [phase](docs/phases/1402-a-line-box-is-as-tall-as-its-struts-line-height.md), [finding](docs/findings/1402-the-line-took-its-height-from-the-baseline.md)) | | | |
+| **A line box is as tall as its strut's line-height, not as the face's ink that spills out of it** — since Phase 1402 a `line-height` smaller than the face's content area (negative half-leading) no longer grows the line to the baseline inside it, so `font: 16px/8px` is an 8px line where it was 9 and every box after it stands where Chromium puts it; the line's reported baseline keeps the true value. Since Phase 1422 a smaller *font* inside a short line is 10px here and in Chromium; the table-cell and replaced-inline questions remain open ([phase](docs/phases/1422-a-smaller-font-in-a-short-line.md), [finding](docs/findings/1422-the-short-line-lost-the-fragments-extent.md), [task](docs/tasks/1402-a-line-box-is-as-tall-as-its-struts-line-height.md), [phase](docs/phases/1402-a-line-box-is-as-tall-as-its-struts-line-height.md), [finding](docs/findings/1402-the-line-took-its-height-from-the-baseline.md)) | | | |
 | | | | |
 | **An inline box's background colour is painted over its line box, and a gradient on it is not painted** ([task](docs/tasks/1106-an-inline-boxs-background-colour-is-painted-over-its-line-box.md)) | | | |
 | | | | |
@@ -892,7 +897,7 @@ was when the last watch ended.
 | | | | |
 | ~~**Layout and paint find a query container by its id or its `style` attribute only, and `getComputedStyle` reads a container query another way**~~ **Done in Phase 1275** ([phase](docs/phases/1275-a-query-container-is-found-however-its-rule-names-it.md), [finding](docs/findings/1275-a-query-container-is-found-by-its-id-only.md)) ([task](docs/tasks/861-a-query-container-is-found-by-its-id-only.md)) | | | |
 | | | | |
-| **An image takes no margin, and a percentage in its width is dropped** — a percentage height on an inline-level box is the containing block's share even where a block sibling split the line since Phase 1375 ([phase](docs/phases/1375-a-percentage-height-survives-the-block-in-inline-split.md), [finding](docs/findings/1375-the-split-box-swallowed-the-share.md)); `object-fit` and `object-position` paint nothing differently yet ([task](docs/tasks/898-an-image-takes-no-margin-and-no-percentage-width.md)) | | | |
+| ~~**An image takes no margin, and a percentage in its width is dropped**~~ **Done in Phase 1418** ([phase](docs/phases/1418-object-fit-and-object-position-paint.md), [finding](docs/findings/1418-the-cascade-read-the-fit-and-the-painter-ignored-it.md)) ([task](docs/tasks/898-an-image-takes-no-margin-and-no-percentage-width.md)) | | | |
 | | | | |
 | ~~**A picture on `middle` or `text-bottom`, and a text baseline in a 20px/24px line, differ from Chromium**~~ **Done in Phase 1425** ([phase](docs/phases/1425-a-picture-on-middle-or-text-bottom-is-measured.md), [finding](docs/findings/1425-the-middle-and-text-bottom-offsets-round-differently.md)) ([task](docs/tasks/1386-an-image-on-its-baseline-takes-no-strut-descent.md)) | | | |
 | | | | |
@@ -916,8 +921,6 @@ was when the last watch ended.
 | | | | |
 | **A float, a box with `overflow` other than `visible` and an inline-block grow to their lowest float although they have a height of their own** ([task](docs/tasks/1156-a-box-with-a-height-of-its-own-grows-to-its-lowest-float.md)) | | | |
 | | | | |
-| ~~**A `flow-root` box's auto height does not grow to its floats, where the browser contains them in it**~~ **Done in Phase 1397** ([phase](docs/phases/1397-flow-root-float-containment.md), [finding](docs/findings/1397-flow-root-float-containment.md)) ([task](docs/tasks/1335-a-flow-root-box-does-not-contain-its-floats.md)) | | | |
-| | | | |
 | **A line is only as high as the inline-flex or inline-grid on it** ([task](docs/tasks/1151-a-line-is-only-as-high-as-the-inline-flex-or-grid-on-it.md)) | | | |
 | | | | |
 | **A layered `background`'s computed position is out of order, and a one-layer `background` drops a later longhand's list** ([task](docs/tasks/1155-a-layered-backgrounds-computed-position-is-out-of-order.md)) | | | |
@@ -939,4 +942,8 @@ was when the last watch ended.
 | | | | |
 | ~~**A box answers the area it would scroll**~~ ([task](docs/tasks/a-box-answers-the-area-it-would-scroll.md)) | | [phase 1355](docs/phases/1355-a-scroll-offset-moves-what-the-box-holds.md) | the offsets move it |
 | | | | |
+| ~~**A run is shaped under `defaultLangSys` whatever language the page writes it in**~~ **Done in Phase 1350** ([phase](docs/phases/1350-the-language-a-run-is-written-in-selects-its-language-system.md)) ([task](docs/tasks/1350-a-run-is-shaped-under-the-language-it-is-written-in.md)) | | | |
+| | | | |
 | **scrollIntoView: transformed geometry and asynchronous boundaries** ([task](docs/tasks/1373-scroll-into-view-boundaries.md)) | | | |
+| | | | |
+| **A `new RegExp` of the same source compiles again** ([task](docs/tasks/1434-a-new-regexp-of-the-same-source-compiles-again.md)) | | [phase 1434](docs/phases/1434-the-assertion-log-nobody-reads.md) | 5.8 µs for a 24-character pattern, per construction, and no cache by source and flags |

@@ -1755,6 +1755,15 @@ bool on_abort(const JsValue& signal, std::function<void()> algorithm, bool& abor
     return true;
 }
 
+JsValue new_abort_signal(Realm& realm) { return new_signal(realm); }
+
+void abort_signal(Realm& realm, const JsValue& signal, const JsValue& reason) { signal_abort(realm, signal, reason); }
+
+JsValue abort_signal_reason(const JsValue& signal) {
+    const AbortSignalState* state = state_of<AbortSignalState>(signal);
+    return state ? state->reason : JsValue::make_undefined();
+}
+
 void register_event_interfaces() {
     register_interface({"EventTarget", nullptr, setup_event_target, construct_event_target, 0, nullptr});
     register_interface({"Event", nullptr, setup_event, construct_event, 1, nullptr});

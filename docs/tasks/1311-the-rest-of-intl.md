@@ -60,17 +60,25 @@ the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
   both types and the plural ranges, six number-rounding options refused by
   name, and CLDR's operands answered where ICU approximates past 18
   significant digits.)
-- **`Number.prototype.toLocaleString`, `Date.prototype.toLocaleString` and
-  `toLocaleDateString`** still answer their own English-shaped text;
-  `DateTimeFormat` now exists for them to route through, and they do not yet.
+- **`Number.prototype.toLocaleString`, `BigInt.prototype.toLocaleString`,
+  `Date.prototype.toLocale{,Date,Time}String`, and `Array` / `%TypedArray%`
+  `toLocaleString` 2-arg forwarding** — done in
+  [phase 1400](../phases/1400-tolocalestring-routes-through-intl.md) over the
+  four locale patterns (with `Intl.NumberFormat` `ToNumeric` exact `BigInt`
+  formatting and ECMA-402 §11.1.1 `ToDateTimeOptions`); remaining
+  `intl402/Number` (1/7) and `intl402/BigInt` (3/11) failures require
+  **significant digits** (`maximumSignificantDigits`), listed above.
 
 ## Files
 
 `src/js/BuiltinsIntl.cpp`, `include/litebird/js/BuiltinsIntl.hpp`,
+`src/js/BuiltinsNumber.cpp`, `src/js/BuiltinsBigInt.cpp`,
+`src/js/BuiltinsDate.cpp`, `src/js/BuiltinsArray.cpp`, `src/js/TypedArray.cpp`,
 `tests/suites/1311-intl-numberformat.cpp`,
 `tests/suites/1321-intl-datetimeformat.cpp`,
 `tests/suites/1354-intl-datetimeformat-bce-years-and-clip-bounds.cpp`,
-`tests/suites/1364-component-options-answer-their-own-patterns.cpp`
+`tests/suites/1364-component-options-answer-their-own-patterns.cpp`,
+`tests/suites/1400-tolocalestring-routes-through-intl.cpp`
 
 ## Described in
 
@@ -81,8 +89,10 @@ the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
 [phase 1354](../phases/1354-intl-datetimeformat-at-the-ends-of-a-date-s-range.md),
 [finding 1354](../findings/1354-a-year-before-one-had-no-way-to-be-written.md),
 [phase 1384](../phases/1384-intl-listformat.md),
-[finding 1384](../findings/1384-intl-listformat.md);
-ECMA-402 §6.2 (canonicalization), §9 (`LookupMatcher`), §14 (`ListFormat`), §16 (`NumberFormat`);
+[finding 1384](../findings/1384-intl-listformat.md),
+[phase 1400](../phases/1400-tolocalestring-routes-through-intl.md),
+[finding 1400](../findings/1400-tolocalestring-bypassed-intl.md);
+ECMA-402 §6.2 (canonicalization), §9 (`LookupMatcher`), §11.1.1 (`ToDateTimeOptions`), §14 (`ListFormat`), §16 (`NumberFormat`), §19 (`toLocaleString`);
 `ROADMAP.md` Wave 2 row 10 (`Unicode / Intl`).
 
 ## Note

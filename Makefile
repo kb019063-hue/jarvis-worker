@@ -68,6 +68,8 @@ SRCS = src/common/Color.cpp \
        src/render/TerminalRenderer.cpp \
        src/render/TerminalWidthTables.cpp \
        src/render/TerminalGraphemeTables.cpp \
+       src/render/GraphemeBounds.cpp \
+       src/render/IndicConjunctTables.cpp \
        src/render/BitmapRenderer.cpp \
        src/render/ImageFilter.cpp \
        src/js/JsValue.cpp \

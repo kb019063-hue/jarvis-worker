@@ -626,3 +626,19 @@ cba59e4f6cd5499104b03f80dee907d0d99c9cd1  url/resources/percent-encoding.json
 14a48d0ad13fec1b461eb1a1c23c48e4fd6ced9b  url/resources/toascii.json
 01b37526b99e96c020e631c3ea7d33d53967e89e  url/resources/urltestdata-javascript-only.json
 950569a802479c5610c06b138f6ac9ab0510472c  url/resources/urltestdata.json
+# Phase 1457 vendored the url/ lines above at the pin (f2b7b7add0, 2026-11-14).
+# verify_copy() hashes the files on disk against this list and never asks upstream, so
+# it cannot see what upstream did later. Measured on 27 December against
+# web-platform-tests/wpt 4ad746aa5690 (2026-12-27) — the pin PR #1492 moves to — five of
+# these forty-four are not the same bytes there:
+#   url/resources/urltestdata.json                  904 cases here, 987 there
+#   url/resources/urltestdata-javascript-only.json     2 cases here, 3 there
+#   url/resources/percent-encoding.json                7 cases here, 8 there
+#   url/urlsearchparams-foreach.any.js
+#   url/urlsearchparams-stringifier.any.js
+# A rebase that takes #1492's pin and leaves these five ids green passes every check in
+# the tree while asserting something false about the corpus ("as that commit has it").
+# So: re-take those five at the new pin, re-run `make wpt`, re-derive WPT_FLOOR — the
+# denominator moves, urltestdata.json gaining 83 cases — and only then raise the floor.
+# See tests/wpt/README.md, "When to re-vendor". Nothing changes while the pin is
+# f2b7b7add0: as written, each id here is exactly what that commit has.

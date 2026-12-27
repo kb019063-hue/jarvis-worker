@@ -464,6 +464,21 @@ others and does not move the pin — the pin is what the rest of the tree is. Ed
 before upstream lands, or to match a reading the browsers have not agreed
 on yet, would put this repository's word against its own manifest rule.
 
+**The `url/` blobs a pin move would leave behind (Phase 1457, measured 27 December).**
+PR #1492 moves the pin to `4ad746aa5690` (2026-12-27) — `say_pin()` fails `make wpt` on age
+alone, and this copy reaches 61 days on 14 January 2027, so that move is coming whatever else
+lands. Measured against that commit, **five** of `url/`'s 44 lines here are not the same bytes:
+`resources/urltestdata.json` (**904 cases here, 987 there**), `resources/urltestdata-javascript-only.json`
+(2 → 3), `resources/percent-encoding.json` (7 → 8), `urlsearchparams-foreach.any.js` and
+`urlsearchparams-stringifier.any.js`. `verify_copy()` hashes the files on disk against
+`MANIFEST.txt` and never asks upstream, so a merge that takes #1492's pin and leaves these five
+ids passes every check in this repository while asserting something false about the corpus. The
+procedure above handles it, but the order is the whole point: re-take those five from the new
+commit, re-run, and only then raise `WPT_FLOOR` — the denominator moves by the 83 new
+`urltestdata.json` cases before any subtest flips, so a floor carried straight across such a
+merge measures a corpus that is no longer there. The same goes for the `904` earlier in this
+file: it is a property of the pin, not of the standard, and a re-vendor is where it changes.
+
 And the standard's algorithm has faults that are filed and open, which two
 subtests assert:
 

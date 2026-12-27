@@ -32,6 +32,11 @@ each word means). A name that starts with "glob:" is a pattern for many
 subtests of the file (fnmatch, case-sensitive); every subtest it matches has
 to fail, and it has to match one.
 
+The summary also gives pass, total and file counts for each directory below
+the suite root. A directory's counts include its subdirectories, so the rows
+for `dom/nodes`, `domparsing` and `encoding` can be added without overlap.
+`--json` writes the same rows as `directories`.
+
 Usage:
     python3 tools/conformance/run_wpt.py [options]
 

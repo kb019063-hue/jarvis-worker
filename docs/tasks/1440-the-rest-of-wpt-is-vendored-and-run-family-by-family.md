@@ -14,10 +14,15 @@ the whole of what the family still wants is in `tests/wpt/README.md` under
 "dom/events: 294 of 864", in fourteen words.
 
 That is the shape a family takes when it lands: the vendored files under their
-pinned commit, a `MANIFEST.txt` line per blob, every failing subtest a row of
+pinned commit, a `MANIFEST.txt` line per blob, every failing subtest a line of
 `expected-failures.txt` with a word, and the word in the table beside it. A
 family that lands with a score and no rows is not measured, because
-`tools/conformance/run_wpt.py` fails on a subtest that fails and is not listed.
+`tools/conformance/run_wpt.py` fails on a subtest that fails and is not listed,
+on a listed one that passes, and on a line that matched nothing — which is why
+four of this family's lines are a `glob:` for a name the harness writes only when
+it gets that far, and why two files of `dom/events/scrolling/` are in the tree
+and out of the run: a listing cannot hold a subtest that is sometimes reported
+and sometimes not.
 
 **Still open:** the next family, and the one after that. Two rules of the road.
 Take a family no other open pull request has named in its `Files:` line — the
@@ -39,8 +44,8 @@ tests in it fail.
 
 ## Files
 
-- `tools/conformance/run_wpt.py`, `tools/conformance/expected_failures.py` — the
-  runner and the listing it checks against
+- `tools/conformance/run_wpt.py` — the runner, which reads the listing and owns
+  the `Expectations` class that matches a subtest against it
 - `tests/wpt/**`, `tests/wpt/MANIFEST.txt`, `tests/wpt/expected-failures.txt`,
   `tests/wpt/README.md` — the copy, its hashes, its rows, its words
 - `Makefile` (`WPT_FLOOR` 10,706 since Phase 1440), `README.md`'s scoreboard row,

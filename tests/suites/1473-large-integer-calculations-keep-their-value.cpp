@@ -35,6 +35,16 @@ TEST(large_integer_calculations_keep_their_value) {
                           " at('calc(1e6 + 1)')].join('|');") ==
                "calc(1.23457e+06) / 1234567|calc(1.23457e+06) / 1234567|calc(1.23457e+06) / 1234567|"
                "calc(1.23457e+06) / 1234567|calc(1e+06) / 1000001");
+        // A length-percentage quotient is a number too, but its division is
+        // part of the public text (Phase 1475), including after a CSSOM write.
+        assert(ask(at + "return [at('calc(2px / 1px)'), at('calc(3px / 2px)'),"
+                          " at('min(2px / 1px, 3)')].join('|');") ==
+               "calc(2px / 1px) / 2|calc(3px / 2px) / 2|min(2px / 1px, 3) / 2");
+        assert(ask("var e = document.createElement('div'); e.style.zIndex = 'calc(2px / 1px)';"
+                   " var f = e.cloneNode(true); document.body.appendChild(f);"
+                   " return [e.getAttribute('style'), f.getAttribute('style'), f.style.zIndex,"
+                   " getComputedStyle(f).zIndex].join('|');") ==
+               "z-index: calc(2px / 1px);|z-index: calc(2px / 1px);|calc(2px / 1px)|2");
     }
     {
         assert(ask("var e = document.getElementById('raw');"

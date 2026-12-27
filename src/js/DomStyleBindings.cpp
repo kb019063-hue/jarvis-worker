@@ -1575,6 +1575,10 @@ bool integer_property(const std::string& name) {
 std::string integer_declared_text(const std::string& name, const std::string& value) {
     if (!is_function_value(ascii_lower(value), "calc") || !integer_property(name)) return value;
     const std::string lower = ascii_lower(value);
+    // A quotient of two length-percentages is a number, but Chromium keeps
+    // its division in the declaration (Phase 1475), just as integer
+    // normalization does. Only static numbers that fold use six digits.
+    if (litebird::calc_keeps_dimension_quotient(lower)) return value;
     litebird::CalcTriple triple;
     if (!litebird::calc_detail::operator_spacing_ok(lower) ||
         !litebird::calc_eval_text(lower, litebird::CalcContext{}, triple) || triple.dimension) return value;

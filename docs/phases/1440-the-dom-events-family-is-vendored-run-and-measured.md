@@ -126,6 +126,17 @@ the streams and `fetch/api/response` families Phase 1389 landed on `main` while
 this phase ran, is 12,082 of 12,630 subtests in 476 files with 548 lines listed,
 none unexpected, measured with `make wpt` as CI runs it.
 
+The floor is two floors now. `make asan-wpt` runs the same copy of the same
+binary's sanitizer build at a 600 s file limit and reached **12,035 of 12,486**
+in Junco's lot of 27 December (run 52079506477; the lot before it, run
+52070171230, read 12,036) where Release read 12,082 of 12,630 — 47 subtests
+fewer, on the timing-sensitive tests, with 47 subtests not even named because a
+page that never settles gives up its neighbours earlier at the longer clock.
+`WPT_ASAN_FLOOR` is therefore 12,000, in the manner of `JS_ASAN_FLOOR`, and
+`WPT_FLOOR` stays the plain count. This was found by CI and not here: the
+sanitizer lane is skipped on a branch's own run and only runs inside a lot, and
+`make asan` is not a thing to start in a sandbox.
+
 ## What the run also taught, which is the more useful half
 
 Two things worth writing down for the next agent in this row:

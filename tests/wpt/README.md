@@ -151,6 +151,20 @@ reporter scales the harness's limit with the runner's: it calls
 for slow builds, and calls nothing when that is 1. No test here uses
 `step_timeout` or `step_wait`, the other things that multiplier lengthens.
 
+**Two floors.** `make wpt` must reach `WPT_FLOOR` and `make asan-wpt` must reach
+`WPT_ASAN_FLOOR`, and the two are not the same number, the way `JS_ASAN_FLOOR`
+is not the JS corpus's floor. Under a sanitizer the same copy reports 12,486
+subtests where Release reports 12,630 — the 600-second file limit lets a page
+whose first `promise_test` never settles retire its neighbours as `NOTRUN`
+instead of naming them — and it passes about 47 fewer than Release passes, on
+the timing-sensitive tests a build with sanitizers was already losing on a busy
+machine. CI measured both halves of that on 27 December 2026: 12,036 and 12,035
+against floors set at the plain counts (runs 52070171230, 52079506477). So the
+plain floor stays at what `make wpt` reaches here, and the sanitizer floor sits
+35 subtests under what the sanitizer lane reaches there. A sandbox does not
+measure the sanitizer one: `make asan` is CI's, and running it here has cost two
+sandboxes and their work (AGENTS.md, "What done means").
+
 A run that fails names the first ten failures that are not listed, also
 with `--quiet`.
 

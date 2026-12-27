@@ -48,7 +48,7 @@ tests in it fail.
   the `Expectations` class that matches a subtest against it
 - `tests/wpt/**`, `tests/wpt/MANIFEST.txt`, `tests/wpt/expected-failures.txt`,
   `tests/wpt/README.md` — the copy, its hashes, its rows, its words
-- `Makefile` (`WPT_FLOOR` 12,082 since Phase 1440), `README.md`'s scoreboard row,
+- `Makefile` (`WPT_FLOOR` 12,082 and `WPT_ASAN_FLOOR` 12,000 since Phase 1440: the plain run's count and the sanitizer lane's, which is 47 lower and measured by CI), `README.md`'s scoreboard row,
   `docs/metrics.json`'s `wpt` entry
 - `src/**` — whatever a family's first real defect turns out to be
 

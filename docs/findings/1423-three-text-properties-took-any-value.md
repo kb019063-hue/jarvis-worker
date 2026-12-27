@@ -55,3 +55,13 @@ head `dcf59cc` measured it as `LOST 7 of 72` (`mended 25`) and the fix is the
 order of two `if`s and one `collapse_unquoted_space`: the page that lost them
 now answers exactly as Chromium 158.0.0 does, and that page is the suite's last
 section.
+
+## What the second trial found
+
+The pair of words is `[ [ under | from-font ] || [ left | right ] ]`, not
+`under` and one of the two: `from-font left` and `from-font right` are values,
+in either order, and the first cut refused all four spellings. Eight of the
+trial's 147 lines. Measured against Chromium 158.0.0: `from-font left` reads
+`from-font left`, `left from-font` reads the same, and `under from-font`,
+`left right` and `from-font from-font` are refused — the two words must come
+from different groups.

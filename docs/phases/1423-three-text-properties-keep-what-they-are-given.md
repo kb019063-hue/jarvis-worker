@@ -45,6 +45,17 @@ was compared as one string, so `under   left`, with two spaces, was no value.
 Both are mended here: the two properties are read after the CSS-wide keyword and
 `var()` guards, and the words are compared after `collapse_unquoted_space`.
 
+## The second mend
+
+Virel's second trial (27 December) found the other half of the grammar: CSS Text
+Decoration 4 §2.3 writes `auto | [ [ under | from-font ] || [ left | right ] ]`,
+and `from-font` combines with `left`/`right` exactly as `under` does —
+`from-font left` reads back as `from-font left`, and `CSS.supports` holds for both
+orders. The first cut had read the pair as `under` alone, so those eight lines
+were refused. The serializer and the parser's check now take one word of each
+group in either order, and `under from-font`, `left right` and `from-font
+from-font` stay refused, as the browser refuses them.
+
 ## What is measured, and by what
 
 `tests/suites/1423-three-text-properties-keep-whatever-value-they-are-handed.cpp`

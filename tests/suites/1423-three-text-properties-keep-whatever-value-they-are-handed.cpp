@@ -37,9 +37,11 @@ TEST(three_text_properties_keep_whatever_value_they_are_handed) {
                 probe('text-decoration-style', ['solid', 'double', 'dotted', 'dashed', 'wavy', 'WAVY',
                                                 'none', 'red', '2px', 'solid dashed']),
                 probe('text-underline-position', ['auto', 'from-font', 'under', 'left', 'right', 'under left',
-                                                  'left under', 'under right', 'right under', 'under under',
-                                                  'left right', 'right left', 'under left right', 'from-font under',
-                                                  '0', '2px', 'red', 'under 2px']),
+                                                  'left under', 'under right', 'right under', 'from-font left',
+                                                  'left from-font', 'from-font right', 'right from-font',
+                                                  'from-font  left', 'under under', 'left right', 'right left',
+                                                  'from-font under', 'from-font from-font', 'auto left',
+                                                  'under left right', '0', '2px', 'red', 'under 2px']),
                 probe('text-overflow', ['clip', 'ellipsis', 'ELLIPSIS', '"x"', '"..."', 'clip ellipsis',
                                         'ellipsis ellipsis', 'clip clip', '"x" "y"', '"x" clip',
                                         'clip clip clip', '2px', 'red'])
@@ -84,7 +86,8 @@ TEST(three_text_properties_keep_whatever_value_they_are_handed) {
         function supports() {
             return [['text-decoration-style', 'wavy'], ['text-decoration-style', 'red'],
                     ['text-underline-position', 'under right'], ['text-underline-position', 'left'],
-                    ['text-underline-position', 'red'], ['text-overflow', 'ellipsis'],
+                    ['text-underline-position', 'red'], ['text-underline-position', 'from-font left'],
+                    ['text-overflow', 'ellipsis'],
                     ['text-overflow', 'clip ellipsis']]
                 .map(function (p) { return p[0] + ':' + p[1] + '=' + CSS.supports(p[0], p[1]); })
                 .join(' ');
@@ -154,8 +157,12 @@ TEST(three_text_properties_keep_whatever_value_they_are_handed) {
            // a repeated word and a third word are no value.
            "auto=>auto | from-font=>from-font | under=>under | left=>left | right=>right | "
            "under left=>under left | left under=>under left | under right=>under right | "
-           "right under=>under right | under under=> | left right=> | right left=> | "
-           "under left right=> | from-font under=> | 0=> | 2px=> | red=> | under 2px=>\n"
+           "right under=>under right | from-font left=>from-font left | "
+           "left from-font=>from-font left | from-font right=>from-font right | "
+           "right from-font=>from-font right | from-font  left=>from-font left | "
+           "under under=> | left right=> | right left=> | from-font under=> | "
+           "from-font from-font=> | auto left=> | under left right=> | 0=> | 2px=> | red=> | "
+           "under 2px=>\n"
            // C — one of `clip`, `ellipsis` or one string, and no second value.
            "clip=>clip | ellipsis=>ellipsis | ELLIPSIS=>ellipsis | \"x\"=>\"x\" | \"...\"=>\"...\" | "
            "clip ellipsis=> | ellipsis ellipsis=> | clip clip=> | \"x\" \"y\"=> | \"x\" clip=> | "
@@ -198,6 +205,7 @@ TEST(three_text_properties_keep_whatever_value_they_are_handed) {
     assert(js.eval("supports()").to_string() ==
            "text-decoration-style:wavy=true text-decoration-style:red=false "
            "text-underline-position:under right=true text-underline-position:left=true "
-           "text-underline-position:red=false text-overflow:ellipsis=true "
+           "text-underline-position:red=false text-underline-position:from-font left=true "
+           "text-overflow:ellipsis=true "
            "text-overflow:clip ellipsis=false");
 }

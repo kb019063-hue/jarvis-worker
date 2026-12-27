@@ -760,9 +760,13 @@ bool normalize_text_decoration_line(const std::string& text, std::string& out) {
 // CSS Text Decoration 4 §2.3. `text-underline-position` had no grammar at
 // all, so `red`, `2px`, `0`, `under under`, `left right` and
 // `from-font under` were all declarations in this engine and none of them is
-// one in Chromium 158. The two words that may stand together are `under` and
-// one of `left`/`right`, whichever order the page writes them in, and both
-// references serialize that as `under left` / `under right` (Phase 1423).
+// one in Chromium 158. The grammar is
+// `auto | [ [ under | from-font ] || [ left | right ] ]`: the first group's
+// word and the second group's word may stand together, whichever order the
+// page writes them in — `from-font left` as well as `under left`, which the
+// first cut of this phase missed (Virel's trial, 27 December) — and both
+// references serialize the pair `under left` / `under right` /
+// `from-font left` / `from-font right` (Phase 1423).
 bool normalize_text_underline_position(const std::string& text, std::string& out) {
     const std::vector<std::string> components = split_components(ascii_lower(trim(text)));
     if (components.empty() || components.size() > 2) return false;
@@ -771,14 +775,26 @@ bool normalize_text_underline_position(const std::string& text, std::string& out
         out = components.front();
         return true;
     }
-    // Two words: `under` and one of `left`/`right`, each once.
+    // Two words: one of `under`/`from-font` and one of `left`/`right`, each
+    // once, in either order. `under from-font` and `left right` are two words
+    // of the same group and are no value.
     const std::string& first = components[0];
     const std::string& second = components[1];
-    const bool under_first = first == "under" && (second == "left" || second == "right");
-    const bool under_second = second == "under" && (first == "left" || first == "right");
-    if (!under_first && !under_second) return false;
-    out = "under " + (under_first ? second : first);
-    return true;
+    const auto first_group = [](const std::string& word) {
+        return word == "under" || word == "from-font";
+    };
+    const auto second_group = [](const std::string& word) {
+        return word == "left" || word == "right";
+    };
+    if (first_group(first) && second_group(second)) {
+        out = first + " " + second;
+        return true;
+    }
+    if (second_group(first) && first_group(second)) {
+        out = second + " " + first;
+        return true;
+    }
+    return false;
 }
 
 // CSS Overflow 3 §5.1, as Chromium 158 answers it: one of `clip` and

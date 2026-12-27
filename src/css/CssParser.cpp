@@ -684,8 +684,13 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
             lower_pos == "left" || lower_pos == "right") {
             return true;
         }
+        // `[ [ under | from-font ] || [ left | right ] ]`: one word of each
+        // group, in either order. `from-font left` is the pair the first cut
+        // of this phase missed (Virel's trial, 27 December).
         return lower_pos == "under left" || lower_pos == "left under" ||
-               lower_pos == "under right" || lower_pos == "right under";
+               lower_pos == "under right" || lower_pos == "right under" ||
+               lower_pos == "from-font left" || lower_pos == "left from-font" ||
+               lower_pos == "from-font right" || lower_pos == "right from-font";
     }
     // `text-overflow` (CSS Overflow 3 §5.1) is `clip`, `ellipsis` or one
     // string, and this Chromium keeps exactly one of them: `clip ellipsis`

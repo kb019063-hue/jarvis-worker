@@ -123,7 +123,7 @@ const std::unordered_map<std::string, JsTokenType>& keyword_table() {
 
 } // namespace
 
-JsLexer::JsLexer(std::string_view source) : m_source(source) {
+JsLexer::JsLexer(std::string_view source) : m_source(source), m_scopes(1) {
     // A hashbang line is only legal at the very start of the source.
     if (m_source.size() >= 2 && m_source[0] == '#' && m_source[1] == '!') {
         while (m_cursor < m_source.size()) {
@@ -220,22 +220,594 @@ void JsLexer::skip_whitespace_and_comments() {
     }
 }
 
-// Decides whether a '/' starts a regular expression or is a division sign. The
-// grammar is context dependent; the standard approximation is to look at the
-// previous token: after something that ends an expression it is division.
+// Decides whether a '/' starts a regular expression or is a division sign.
+// Maintained by a brace/paren context stack so division after object/function/
+// class expressions (`{a:1} / 2`, `function(){} / 2`, `class{} / 2`) and
+// regex after statement headers/blocks (`if (x) /re/`, `if (x) {} /re/`,
+// `function f() {} /re/`, `class C {} /re/`) are both disambiguated.
 bool JsLexer::regex_allowed() const {
-    if (!m_has_prev) return true;
-    switch (m_prev_type) {
+    return m_regex_allowed;
+}
+
+bool JsLexer::current_in_generator() const {
+    for (auto it = m_scopes.rbegin(); it != m_scopes.rend(); ++it) {
+        if (it->kind == LexerScope::Kind::Brace &&
+            (it->brace_role == BraceRole::FunctionExpr ||
+             (it->brace_role == BraceRole::Block && it->is_fn_body))) {
+            return it->in_generator;
+        }
+    }
+    return false;
+}
+
+void JsLexer::open_brace_scope() {
+    LexerScope& parent = m_scopes.back();
+    LexerScope child;
+    child.kind = LexerScope::Kind::Brace;
+
+    const bool prev_extends = (m_prev_type == JsTokenType::Extends);
+    const bool at_stmt_list =
+        parent.kind == LexerScope::Kind::Root ||
+        (parent.kind == LexerScope::Kind::Brace &&
+         (parent.brace_role == BraceRole::Block || parent.brace_role == BraceRole::FunctionExpr));
+
+    if (parent.fn_wait == LexerScope::FnWait::BodyDecl ||
+        parent.fn_wait == LexerScope::FnWait::BodyExpr ||
+        parent.fn_wait == LexerScope::FnWait::BodyGenDecl ||
+        parent.fn_wait == LexerScope::FnWait::BodyGenExpr) {
+        const bool is_expr = (parent.fn_wait == LexerScope::FnWait::BodyExpr ||
+                              parent.fn_wait == LexerScope::FnWait::BodyGenExpr);
+        const bool is_gen = (parent.fn_wait == LexerScope::FnWait::BodyGenDecl ||
+                             parent.fn_wait == LexerScope::FnWait::BodyGenExpr);
+        child.brace_role = is_expr ? BraceRole::FunctionExpr : BraceRole::Block;
+        child.is_fn_body = true;
+        child.in_generator = is_gen;
+        parent.fn_wait = LexerScope::FnWait::None;
+    } else if (parent.arrow_body_pending) {
+        child.brace_role = BraceRole::Block;
+        child.is_fn_body = true;
+        child.in_generator = false;
+        parent.arrow_body_pending = false;
+    } else if (parent.class_wait != LexerScope::ClassWait::None && !prev_extends) {
+        child.brace_role = (parent.class_wait == LexerScope::ClassWait::ClassExpr)
+                               ? BraceRole::ClassExpr
+                               : BraceRole::ClassDecl;
+        parent.class_wait = LexerScope::ClassWait::None;
+    } else if (parent.kind == LexerScope::Kind::Brace &&
+               parent.brace_role == BraceRole::ObjectExpr && !parent.obj_in_value) {
+        if (parent.member_after_paren) {
+            child.brace_role = BraceRole::Block;
+            child.is_fn_body = true;
+            child.in_generator = parent.member_saw_star;
+            parent.member_after_paren = false;
+            parent.member_saw_star = false;
+        } else {
+            child.brace_role = BraceRole::ObjectExpr;
+        }
+    } else if (parent.kind == LexerScope::Kind::Brace &&
+               (parent.brace_role == BraceRole::ClassExpr ||
+                parent.brace_role == BraceRole::ClassDecl) &&
+               !parent.in_class_initializer) {
+        if (parent.member_saw_static) {
+            child.brace_role = BraceRole::Block;
+            parent.member_saw_static = false;
+        } else if (parent.member_after_paren) {
+            child.brace_role = BraceRole::Block;
+            child.is_fn_body = true;
+            child.in_generator = parent.member_saw_star;
+            parent.member_after_paren = false;
+            parent.member_saw_star = false;
+        } else {
+            child.brace_role = BraceRole::ObjectExpr;
+        }
+    } else if (at_stmt_list) {
+        if (m_stmt_start || !m_regex_allowed ||
+            (m_prev_type == JsTokenType::Return && m_newline_before)) {
+            child.brace_role = BraceRole::Block;
+        } else {
+            child.brace_role = BraceRole::ObjectExpr;
+        }
+    } else {
+        child.brace_role = BraceRole::ObjectExpr;
+    }
+
+    parent.arrow_body_pending = false;
+    parent.stmt_paren_wait = false;
+    parent.saw_export = false;
+    parent.saw_export_default = false;
+    parent.member_saw_static = false;
+    parent.member_after_paren = false;
+    parent.class_after_extends = false;
+    m_prev_was_async = false;
+
+    const BraceRole role = child.brace_role;
+    m_scopes.push_back(child);
+    if (role == BraceRole::Block || role == BraceRole::FunctionExpr) {
+        m_stmt_start = true;
+        m_regex_allowed = true;
+    } else {
+        m_stmt_start = false;
+        m_regex_allowed = false;
+    }
+}
+
+void JsLexer::close_brace_scope() {
+    BraceRole closed_role = BraceRole::Block;
+    if (m_scopes.size() > 1 && m_scopes.back().kind == LexerScope::Kind::Brace) {
+        closed_role = m_scopes.back().brace_role;
+        m_scopes.pop_back();
+    }
+    LexerScope& parent = m_scopes.back();
+    if (parent.kind == LexerScope::Kind::Brace) {
+        if (parent.brace_role == BraceRole::ObjectExpr && !parent.obj_in_value) {
+            parent.member_saw_star = false;
+            parent.member_after_paren = false;
+        } else if ((parent.brace_role == BraceRole::ClassExpr ||
+                    parent.brace_role == BraceRole::ClassDecl) &&
+                   !parent.in_class_initializer) {
+            parent.member_saw_static = false;
+            parent.member_saw_star = false;
+            parent.member_after_paren = false;
+        }
+    }
+    m_prev_was_async = false;
+    if (closed_role == BraceRole::ObjectExpr || closed_role == BraceRole::FunctionExpr ||
+        closed_role == BraceRole::ClassExpr) {
+        m_stmt_start = false;
+        m_regex_allowed = false;
+    } else {
+        m_stmt_start = true;
+        m_regex_allowed = true;
+    }
+}
+
+void JsLexer::update_lexer_context(const JsToken& tok) {
+    // Restricted productions (`return\n`, `break\n`, `continue\n`, `yield\n`)
+    // trigger ASI across a newline before this token.
+    if (m_has_prev && tok.newline_before &&
+        (m_prev_type == JsTokenType::Return || m_prev_type == JsTokenType::Break ||
+         m_prev_type == JsTokenType::Continue || m_prev_type == JsTokenType::Yield)) {
+        m_stmt_start = true;
+        m_regex_allowed = true;
+    }
+
+    LexerScope& top = m_scopes.back();
+
+    // Class field initializer ASI: if a complete initializer ends before a newline
+    // and the next token begins a new class member, leave the initializer.
+    if (top.kind == LexerScope::Kind::Brace &&
+        (top.brace_role == BraceRole::ClassExpr || top.brace_role == BraceRole::ClassDecl) &&
+        top.in_class_initializer && !m_regex_allowed && tok.newline_before &&
+        (tok.type == JsTokenType::Identifier || tok.type == JsTokenType::PrivateName ||
+         tok.type == JsTokenType::String || tok.type == JsTokenType::Number ||
+         (tok.is_keyword && tok.type != JsTokenType::In && tok.type != JsTokenType::InstanceOf))) {
+        top.in_class_initializer = false;
+    }
+
+    const bool prev_dot = m_has_prev &&
+        (m_prev_type == JsTokenType::Dot || m_prev_type == JsTokenType::QuestionDot);
+    if (prev_dot) {
+        m_prev_was_async = false;
+        m_stmt_start = false;
+        m_regex_allowed = false;
+        return;
+    }
+
+    if (tok.type == JsTokenType::TemplateHead || tok.type == JsTokenType::TemplateMiddle) {
+        LexerScope tpl;
+        tpl.kind = LexerScope::Kind::TemplateExpr;
+        m_scopes.push_back(tpl);
+        m_prev_was_async = false;
+        m_stmt_start = false;
+        m_regex_allowed = true;
+        return;
+    }
+
+    const bool in_obj_key = top.kind == LexerScope::Kind::Brace &&
+                            top.brace_role == BraceRole::ObjectExpr && !top.obj_in_value;
+    const bool in_class_key = top.kind == LexerScope::Kind::Brace &&
+                              (top.brace_role == BraceRole::ClassExpr ||
+                               top.brace_role == BraceRole::ClassDecl) &&
+                              !top.in_class_initializer;
+
+    if (tok.type == JsTokenType::OpenParen) {
+        LexerScope paren;
+        paren.kind = LexerScope::Kind::Paren;
+        if (top.fn_wait == LexerScope::FnWait::FnDecl ||
+            top.fn_wait == LexerScope::FnWait::FnExpr ||
+            top.fn_wait == LexerScope::FnWait::FnGenDecl ||
+            top.fn_wait == LexerScope::FnWait::FnGenExpr) {
+            paren.paren_is_fn_params = true;
+            paren.paren_fn_is_expr = (top.fn_wait == LexerScope::FnWait::FnExpr ||
+                                      top.fn_wait == LexerScope::FnWait::FnGenExpr);
+            paren.paren_fn_is_gen = (top.fn_wait == LexerScope::FnWait::FnGenDecl ||
+                                     top.fn_wait == LexerScope::FnWait::FnGenExpr);
+            top.fn_wait = LexerScope::FnWait::None;
+        } else if (top.stmt_paren_wait) {
+            paren.paren_is_stmt = true;
+            top.stmt_paren_wait = false;
+        }
+        top.member_saw_static = false;
+        top.member_after_paren = false;
+        top.arrow_body_pending = false;
+        m_prev_was_async = false;
+        m_scopes.push_back(paren);
+        m_stmt_start = false;
+        m_regex_allowed = true;
+        return;
+    }
+
+    if (tok.type == JsTokenType::CloseParen) {
+        bool was_fn_params = false;
+        bool was_fn_expr = false;
+        bool was_fn_gen = false;
+        bool was_stmt = false;
+        if (m_scopes.size() > 1 && m_scopes.back().kind == LexerScope::Kind::Paren) {
+            was_fn_params = m_scopes.back().paren_is_fn_params;
+            was_fn_expr = m_scopes.back().paren_fn_is_expr;
+            was_fn_gen = m_scopes.back().paren_fn_is_gen;
+            was_stmt = m_scopes.back().paren_is_stmt;
+            m_scopes.pop_back();
+        }
+        LexerScope& parent = m_scopes.back();
+        m_prev_was_async = false;
+        if (was_fn_params) {
+            if (was_fn_gen) {
+                parent.fn_wait = was_fn_expr ? LexerScope::FnWait::BodyGenExpr
+                                             : LexerScope::FnWait::BodyGenDecl;
+            } else {
+                parent.fn_wait =
+                    was_fn_expr ? LexerScope::FnWait::BodyExpr : LexerScope::FnWait::BodyDecl;
+            }
+            m_stmt_start = false;
+            m_regex_allowed = false;
+        } else if (was_stmt) {
+            m_stmt_start = true;
+            m_regex_allowed = true;
+        } else {
+            const bool parent_in_key =
+                parent.kind == LexerScope::Kind::Brace &&
+                ((parent.brace_role == BraceRole::ObjectExpr && !parent.obj_in_value) ||
+                 ((parent.brace_role == BraceRole::ClassExpr ||
+                   parent.brace_role == BraceRole::ClassDecl) &&
+                  !parent.in_class_initializer));
+            if (parent_in_key) parent.member_after_paren = true;
+            m_stmt_start = false;
+            m_regex_allowed = false;
+        }
+        return;
+    }
+
+    if (tok.type == JsTokenType::OpenBracket) {
+        LexerScope bracket;
+        bracket.kind = LexerScope::Kind::Bracket;
+        top.member_saw_static = false;
+        top.member_after_paren = false;
+        top.fn_wait = LexerScope::FnWait::None;
+        top.stmt_paren_wait = false;
+        top.arrow_body_pending = false;
+        m_prev_was_async = false;
+        m_scopes.push_back(bracket);
+        m_stmt_start = false;
+        m_regex_allowed = true;
+        return;
+    }
+
+    if (tok.type == JsTokenType::CloseBracket) {
+        if (m_scopes.size() > 1 && m_scopes.back().kind == LexerScope::Kind::Bracket) {
+            m_scopes.pop_back();
+        }
+        m_prev_was_async = false;
+        m_stmt_start = false;
+        m_regex_allowed = false;
+        return;
+    }
+
+    if (in_obj_key || in_class_key) {
+        m_prev_was_async = false;
+        top.fn_wait = LexerScope::FnWait::None;
+        top.class_wait = LexerScope::ClassWait::None;
+        top.stmt_paren_wait = false;
+        top.arrow_body_pending = false;
+        switch (tok.type) {
+            case JsTokenType::Star:
+                top.member_saw_static = false;
+                top.member_saw_star = true;
+                m_stmt_start = false;
+                m_regex_allowed = false;
+                return;
+            case JsTokenType::Colon:
+                top.member_saw_static = false;
+                top.member_saw_star = false;
+                top.member_after_paren = false;
+                if (in_obj_key) top.obj_in_value = true;
+                m_stmt_start = false;
+                m_regex_allowed = true;
+                return;
+            case JsTokenType::Equal:
+                top.member_saw_static = false;
+                top.member_saw_star = false;
+                top.member_after_paren = false;
+                if (in_obj_key) top.obj_in_value = true;
+                if (in_class_key) top.in_class_initializer = true;
+                m_stmt_start = false;
+                m_regex_allowed = true;
+                return;
+            case JsTokenType::Comma:
+            case JsTokenType::Semicolon:
+                top.member_saw_static = false;
+                top.member_saw_star = false;
+                top.member_after_paren = false;
+                m_stmt_start = false;
+                m_regex_allowed = true;
+                return;
+            case JsTokenType::Ellipsis:
+                top.member_saw_static = false;
+                if (in_obj_key) top.obj_in_value = true;
+                m_stmt_start = false;
+                m_regex_allowed = true;
+                return;
+            case JsTokenType::Identifier:
+                if (in_class_key && tok.text == "static" && !tok.has_escape) {
+                    top.member_saw_static = !top.member_saw_static;
+                } else {
+                    top.member_saw_static = false;
+                }
+                m_stmt_start = false;
+                m_regex_allowed = false;
+                return;
+            default:
+                top.member_saw_static = false;
+                m_stmt_start = false;
+                m_regex_allowed = false;
+                return;
+        }
+    }
+
+    // Comma ends the current property value inside an ObjectLiteral so the next
+    // property returns to key position.
+    if (tok.type == JsTokenType::Comma &&
+        top.kind == LexerScope::Kind::Brace && top.brace_role == BraceRole::ObjectExpr) {
+        top.obj_in_value = false;
+        top.member_saw_star = false;
+        top.member_after_paren = false;
+    }
+    if (tok.type == JsTokenType::Semicolon &&
+        top.kind == LexerScope::Kind::Brace &&
+        (top.brace_role == BraceRole::ClassExpr || top.brace_role == BraceRole::ClassDecl)) {
+        top.in_class_initializer = false;
+        top.member_saw_static = false;
+        top.member_saw_star = false;
+        top.member_after_paren = false;
+    }
+
+    const bool at_stmt_list =
+        top.kind == LexerScope::Kind::Root ||
+        (top.kind == LexerScope::Kind::Brace &&
+         (top.brace_role == BraceRole::Block || top.brace_role == BraceRole::FunctionExpr));
+    const bool prev_async = m_prev_was_async && !tok.newline_before && tok.line == m_async_line;
+    const bool saved_async_stmt_start = m_async_stmt_start;
+    m_prev_was_async = false;
+
+    const bool can_be_decl =
+        (at_stmt_list && (m_stmt_start || !m_regex_allowed)) ||
+        top.saw_export || top.saw_export_default;
+
+    if (tok.type != JsTokenType::Extends) top.class_after_extends = false;
+
+    switch (tok.type) {
+        case JsTokenType::Function: {
+            bool decl = prev_async ? saved_async_stmt_start : can_be_decl;
+            top.fn_wait = decl ? LexerScope::FnWait::FnDecl : LexerScope::FnWait::FnExpr;
+            top.stmt_paren_wait = false;
+            top.arrow_body_pending = false;
+            top.saw_export = false;
+            top.saw_export_default = false;
+            m_stmt_start = false;
+            m_regex_allowed = false;
+            return;
+        }
+        case JsTokenType::Star:
+            if (top.fn_wait == LexerScope::FnWait::FnDecl) {
+                top.fn_wait = LexerScope::FnWait::FnGenDecl;
+                m_stmt_start = false;
+                m_regex_allowed = false;
+            } else if (top.fn_wait == LexerScope::FnWait::FnExpr) {
+                top.fn_wait = LexerScope::FnWait::FnGenExpr;
+                m_stmt_start = false;
+                m_regex_allowed = false;
+            } else {
+                top.stmt_paren_wait = false;
+                top.arrow_body_pending = false;
+                m_stmt_start = false;
+                m_regex_allowed = true;
+            }
+            return;
+        case JsTokenType::Class:
+            top.class_wait = can_be_decl ? LexerScope::ClassWait::ClassDecl
+                                         : LexerScope::ClassWait::ClassExpr;
+            top.fn_wait = LexerScope::FnWait::None;
+            top.stmt_paren_wait = false;
+            top.arrow_body_pending = false;
+            top.saw_export = false;
+            top.saw_export_default = false;
+            m_stmt_start = false;
+            m_regex_allowed = false;
+            return;
+        case JsTokenType::Extends:
+            if (top.class_wait != LexerScope::ClassWait::None) {
+                top.class_after_extends = true;
+            }
+            top.fn_wait = LexerScope::FnWait::None;
+            top.stmt_paren_wait = false;
+            top.arrow_body_pending = false;
+            m_stmt_start = false;
+            m_regex_allowed = true;
+            return;
+        case JsTokenType::Identifier: {
+            bool waiting_fn_name =
+                top.fn_wait == LexerScope::FnWait::FnDecl ||
+                top.fn_wait == LexerScope::FnWait::FnExpr ||
+                top.fn_wait == LexerScope::FnWait::FnGenDecl ||
+                top.fn_wait == LexerScope::FnWait::FnGenExpr;
+            bool waiting_for_await =
+                top.stmt_paren_wait && m_has_prev && m_prev_type == JsTokenType::For &&
+                tok.text == "await" && !tok.has_escape;
+            if (!waiting_fn_name && tok.text == "async" && !tok.has_escape) {
+                m_prev_was_async = true;
+                m_async_line = tok.line;
+                m_async_stmt_start = can_be_decl;
+            }
+            if (!waiting_fn_name) top.fn_wait = LexerScope::FnWait::None;
+            if (!waiting_for_await) top.stmt_paren_wait = false;
+            top.arrow_body_pending = false;
+            if (!m_prev_was_async) {
+                top.saw_export = false;
+                top.saw_export_default = false;
+            }
+            m_stmt_start = false;
+            m_regex_allowed = waiting_for_await;
+            return;
+        }
+        case JsTokenType::If:
+        case JsTokenType::While:
+        case JsTokenType::For:
+        case JsTokenType::With:
+        case JsTokenType::Switch:
+            top.fn_wait = LexerScope::FnWait::None;
+            top.stmt_paren_wait = true;
+            top.arrow_body_pending = false;
+            top.saw_export = false;
+            top.saw_export_default = false;
+            m_stmt_start = false;
+            m_regex_allowed = false;
+            return;
+        case JsTokenType::Catch:
+            // `catch` may be followed by `(e) { ... }` or directly `{ ... }`.
+            top.fn_wait = LexerScope::FnWait::None;
+            top.stmt_paren_wait = true;
+            top.arrow_body_pending = false;
+            top.saw_export = false;
+            top.saw_export_default = false;
+            m_stmt_start = true;
+            m_regex_allowed = true;
+            return;
+        case JsTokenType::Else:
+        case JsTokenType::Do:
+        case JsTokenType::Try:
+        case JsTokenType::Finally:
+            top.fn_wait = LexerScope::FnWait::None;
+            top.stmt_paren_wait = false;
+            top.arrow_body_pending = false;
+            top.saw_export = false;
+            top.saw_export_default = false;
+            m_stmt_start = true;
+            m_regex_allowed = true;
+            return;
+        case JsTokenType::Semicolon:
+            top.fn_wait = LexerScope::FnWait::None;
+            top.class_wait = LexerScope::ClassWait::None;
+            top.stmt_paren_wait = false;
+            top.arrow_body_pending = false;
+            top.saw_export = false;
+            top.saw_export_default = false;
+            top.ternary_depth = 0;
+            m_stmt_start = true;
+            m_regex_allowed = true;
+            return;
+        case JsTokenType::Export:
+            top.fn_wait = LexerScope::FnWait::None;
+            top.stmt_paren_wait = false;
+            top.arrow_body_pending = false;
+            top.saw_export = true;
+            top.saw_export_default = false;
+            m_stmt_start = true;
+            m_regex_allowed = false;
+            return;
+        case JsTokenType::Default:
+            top.fn_wait = LexerScope::FnWait::None;
+            top.stmt_paren_wait = false;
+            top.arrow_body_pending = false;
+            if (top.saw_export) {
+                top.saw_export = false;
+                top.saw_export_default = true;
+                m_stmt_start = false;
+                m_regex_allowed = true;
+            } else {
+                m_stmt_start = false;
+                m_regex_allowed = false;
+            }
+            return;
+        case JsTokenType::Arrow:
+            top.fn_wait = LexerScope::FnWait::None;
+            top.stmt_paren_wait = false;
+            top.arrow_body_pending = true;
+            top.saw_export = false;
+            top.saw_export_default = false;
+            m_stmt_start = true;
+            m_regex_allowed = true;
+            return;
+        case JsTokenType::Question:
+            top.fn_wait = LexerScope::FnWait::None;
+            top.stmt_paren_wait = false;
+            top.arrow_body_pending = false;
+            top.ternary_depth++;
+            m_stmt_start = false;
+            m_regex_allowed = true;
+            return;
+        case JsTokenType::Colon:
+            top.fn_wait = LexerScope::FnWait::None;
+            top.stmt_paren_wait = false;
+            top.arrow_body_pending = false;
+            if (top.ternary_depth > 0) {
+                top.ternary_depth--;
+                m_stmt_start = false;
+                m_regex_allowed = true;
+            } else if (at_stmt_list) {
+                m_stmt_start = true;
+                m_regex_allowed = true;
+            } else {
+                m_stmt_start = false;
+                m_regex_allowed = true;
+            }
+            return;
+        case JsTokenType::Yield: {
+            bool waiting_fn_name =
+                top.fn_wait == LexerScope::FnWait::FnDecl ||
+                top.fn_wait == LexerScope::FnWait::FnExpr ||
+                top.fn_wait == LexerScope::FnWait::FnGenDecl ||
+                top.fn_wait == LexerScope::FnWait::FnGenExpr;
+            if (!waiting_fn_name) top.fn_wait = LexerScope::FnWait::None;
+            top.stmt_paren_wait = false;
+            top.arrow_body_pending = false;
+            top.saw_export = false;
+            top.saw_export_default = false;
+            m_stmt_start = false;
+            m_regex_allowed = !waiting_fn_name && current_in_generator();
+            return;
+        }
+        case JsTokenType::Await: {
+            bool waiting_fn_name =
+                top.fn_wait == LexerScope::FnWait::FnDecl ||
+                top.fn_wait == LexerScope::FnWait::FnExpr ||
+                top.fn_wait == LexerScope::FnWait::FnGenDecl ||
+                top.fn_wait == LexerScope::FnWait::FnGenExpr;
+            if (!waiting_fn_name) top.fn_wait = LexerScope::FnWait::None;
+            top.stmt_paren_wait = false;
+            top.arrow_body_pending = false;
+            top.saw_export = false;
+            top.saw_export_default = false;
+            m_stmt_start = false;
+            m_regex_allowed = !waiting_fn_name;
+            return;
+        }
         case JsTokenType::Number:
         case JsTokenType::String:
-        case JsTokenType::Identifier:
         case JsTokenType::EscapedKeyword:
         case JsTokenType::Regex:
         case JsTokenType::PrivateName:
         case JsTokenType::NoSubstitutionTemplate:
         case JsTokenType::TemplateTail:
-        case JsTokenType::CloseParen:
-        case JsTokenType::CloseBracket:
         case JsTokenType::PlusPlus:
         case JsTokenType::MinusMinus:
         case JsTokenType::This:
@@ -244,9 +816,33 @@ bool JsLexer::regex_allowed() const {
         case JsTokenType::False:
         case JsTokenType::Null:
         case JsTokenType::Undefined:
-            return false;
+        case JsTokenType::Break:
+        case JsTokenType::Continue:
+        case JsTokenType::Debugger:
+        case JsTokenType::Import:
+        case JsTokenType::Let:
+        case JsTokenType::Var:
+        case JsTokenType::Const:
+        case JsTokenType::Enum:
+            top.fn_wait = LexerScope::FnWait::None;
+            top.stmt_paren_wait = false;
+            top.arrow_body_pending = false;
+            top.saw_export = false;
+            top.saw_export_default = false;
+            m_stmt_start = false;
+            m_regex_allowed = false;
+            return;
         default:
-            return true;
+            // Return, Throw, Case, New, Delete, Void, Typeof, In, InstanceOf,
+            // Comma, Equal, operators, QuestionDot, Dot, Ellipsis, etc.
+            top.fn_wait = LexerScope::FnWait::None;
+            top.stmt_paren_wait = false;
+            top.arrow_body_pending = false;
+            top.saw_export = false;
+            top.saw_export_default = false;
+            m_stmt_start = false;
+            m_regex_allowed = true;
+            return;
     }
 }
 
@@ -755,7 +1351,6 @@ JsToken JsLexer::scan_template(bool is_start) {
         }
         if (ch == '$' && peek(1) == '{') {
             advance(); advance();
-            m_template_brace_stack.push_back(m_brace_depth);
             t.type = is_start ? JsTokenType::TemplateHead : JsTokenType::TemplateMiddle;
             break;
         }
@@ -807,6 +1402,13 @@ JsToken JsLexer::scan_token() {
 
     auto finish = [&](JsToken tok) {
         tok.newline_before = m_newline_before;
+        if (tok.type == JsTokenType::OpenBrace) {
+            open_brace_scope();
+        } else if (tok.type == JsTokenType::CloseBrace) {
+            close_brace_scope();
+        } else if (tok.type != JsTokenType::Eof) {
+            update_lexer_context(tok);
+        }
         m_has_prev = true;
         m_prev_type = tok.type;
         m_prev_is_keyword = tok.is_keyword;
@@ -861,14 +1463,12 @@ JsToken JsLexer::scan_token() {
         case '(': return op(JsTokenType::OpenParen, "(");
         case ')': return op(JsTokenType::CloseParen, ")");
         case '{':
-            m_brace_depth++;
             return op(JsTokenType::OpenBrace, "{");
         case '}':
-            if (!m_template_brace_stack.empty() && m_brace_depth == m_template_brace_stack.back()) {
-                m_template_brace_stack.pop_back();
+            if (m_scopes.size() > 1 && m_scopes.back().kind == LexerScope::Kind::TemplateExpr) {
+                m_scopes.pop_back();
                 return finish(scan_template(false));
             }
-            if (m_brace_depth > 0) m_brace_depth--;
             return op(JsTokenType::CloseBrace, "}");
         case '[': return op(JsTokenType::OpenBracket, "[");
         case ']': return op(JsTokenType::CloseBracket, "]");

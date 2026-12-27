@@ -43,11 +43,12 @@ standard now makes, which is 1,967 of the 1,973.
 | Trees for random pages | 6,000 of 6,000 equal to the ones parse5 builds once nine rules of parse5 are corrected to the standard; 5,951 equal to parse5 as published | `make diff-trees` (needs Node.js) |
 | **JavaScript corpus** | **1202 / 1203 (99.9%)<!--metrics:js/frac_pct-->**; of the 2 that fail, one is an iteration case and one a collection iterator (the number and operator cases were BigInt's and passed since Phase 1292; `functions.dat`'s `deep recursion` passed since Phase 744) | `tests/js-conformance`, expected output recorded from Node.js, run by `make js-conformance` |
 | **DOM corpus** (what a script sees) | **678 / 678<!--metrics:dom/frac-->**; 61 of 572 before Phase 27 | `tests/dom-conformance`, expected output recorded from jsdom, run by `make dom-conformance` |
-| **web-platform-tests** (`dom/nodes`, `domparsing`, `encoding`, `css-flexbox`, `css-grid`) | **10136 / 10390<!--metrics:wpt.pass/frac--> subtests** across 208 files; the 254 others listed with a reason (0 `frames` failures since Phase 42). 1,127 before Phase 28, 5421 before Phase 47, 7998 before CSS Grid/Flexbox parsing, 9550 before the CSS Object Model of Phase 72, 9570 before the encoding suite's script tests of Phase 1328, 10123 before the four decoder fixes of Phase 1337, 10128 before the re-vendored encoding tests of Phase 1357, 10135 before the assertion log of Phase 1434 | `tests/wpt`, the tests browsers share, with their own harness, run by `make wpt` |
+| **web-platform-tests** (`dom/nodes`, `dom/events`, `domparsing`, `encoding`, `streams`, `fetch/api/response`, `css-flexbox`, `css-grid`) | **12082 / 12630<!--metrics:wpt.pass/frac--> subtests** across 476 files; the 548 others listed with a reason, four of them a pattern (0 `frames` failures since Phase 42). 1,127 before Phase 28, 5421 before Phase 47, 7998 before CSS Grid/Flexbox parsing, 9550 before the CSS Object Model of Phase 72, 9570 before the encoding suite's script tests of Phase 1328, 10123 before the four decoder fixes of Phase 1337, 10128 before the re-vendored encoding tests of Phase 1357, 10135 before the assertion log of Phase 1434, 10136 before the Streams API of Phase 1389, 11513 before the `dom/events` family of Phase 1440 | `tests/wpt`, the tests browsers share, with their own harness, run by `make wpt` |
 | **XML parser** | **1718 / 1718** of the W3C suite's documents that apply; 2,585 run (1702 until Phase 47 read the last 16 encodings) | downloaded by `make xml-conformance` |
 | **Legacy encodings** | **40 encodings, 228 labels, every byte of every index table** (including the Big5 two-code-point entries and the `gb18030` ranges), generated from `whatwg/encoding` `@ be17ac5c49881336538acfc7b40dba3c8009144b` | `include/litebird/net/TextEncoding.hpp`, `make test`; pages in these encodings run by `make wpt` |
 | XML against Expat and libxml2 | 4,000 generated documents, none read otherwise than both read it; 3,000 serialized trees, all read back the same | `make diff-xml` (needs `pip install lxml`) |
 | **URL parsing and setters** | **1188 / 1188 (100%)<!--metrics:url.pass/frac_pct-->**; 2 before Phase 27 | `tests/url`, the web-platform-tests data, run by `make url-conformance` |
+| **WebAssembly** (2.0 without SIMD) | **27,284 / 27,292** commands of the specification's own scripts, the 8 others a rule the current specification has dropped; **1,218 / 1,236** web-platform-tests of the JavaScript and streaming interfaces, the 18 others listed with a reason (Phase 1368) | `tests/wasm-spec`, `tests/wpt-wasm`, run by `make wasm-conformance` |
 | Character/entity table | 2231 named references (complete) | generated from the WHATWG table |
 | **Bidirectional text (UAX #9)** | **861,948 / 861,948 (100.0%)** of Unicode's own conformance suites: `BidiTest.txt` 770,241 cases of `Bidi_Class` sequences, and `BidiCharacterTest.txt` 91,707 cases of code points, which is where bracket pairs and mirroring are exercised (Phase 109) | `tests/bidi`, vendored as Unicode publishes them, ungzipped and run by `make bidi-conformance` |
 | **Pixels measured** | **48 original reftests, 190 assertions** comparing a rendered page with what it must look like: a 50x50 block red inside and white one pixel outside on all four sides, `margin-left` leaving its margin blank, 4px borders on the padding box, padding not painted, a `display:none` box occupying no pixels, `50%` of an 800px viewport covering x=399 and stopping at x=400, a wide box clipped at the viewport edge, and (Phase 122) flex `justify-content` `space-between`/`center`/`flex-end`, `flex-direction: column`, `flex-wrap`, grid tracks and `gap`, a float, `clear: both`, absolute positioning in a relative parent, `overflow: hidden`, a 1x1 data-URI PNG scaled to 40x40, a `border-radius` corner asserted *not* to be the box's colour because its edge is anti-aliased, and (Phase 151) an `overflow: hidden` rounded clip measured against a background of the same rounded box at the same offsets — `(4,4)` is `#ffc3c3` on both sides, so the clip is anti-aliased to the same curve and not stencilled to a merely round shape, and a `transform: translate` that moves the ink while the next block stays where it was. Exact equality, no tolerance: box edges here are not anti-aliased, so an off-by-one is a bug. 47 of 48 original pages match; one records that `white-space: nowrap` does not suppress wrapping inline images (Phase 193, finding 197). Phase 180 (finding 184) had cleared the final two recorded failures (`justify-content` in column flex and `align-self`) alongside `align-content`, `justify-items`, `justify-self`, and `place-*` in flex and grid; any `known_failure` entry on a page that later **passes** prints `FIXED` and fails the build — which is how Phase 135's paint-order fix announced itself: the float and `transform` pages had carried reasons since Phase 122, and the display list now emits in CSS 2.1 Appendix E order (finding 140), so a float is no longer under the next block's background and a transformed box is no longer under a later sibling's ink. Two pages came with that phase: a later block's background must not cover an earlier block's inline ink, and a clip must not leak past the block that set it. The PNG is decoded by `render_check.py`'s own reader (all five scanline filters, per-chunk CRC), because an engine asked to grade its own writer grades its own bugs. The harness self-tests before it is trusted, and it was made to fail: a one-column bug in `BitmapRenderer::fill_rect` reddened 9 of 10 reftests and failed the build (Phase 120, finding 121; extended in Phase 122, finding 127) | `make render-conformance`, `python3 tools/conformance/render_check.py --self-test` |
@@ -73,7 +74,7 @@ standard now makes, which is 1,967 of the 1,973.
 | **`delete` in strict code** | The operator is ECMAScript `DeletePropertyOrThrow`: a property that is not configurable answers `false` in sloppy code and is a `TypeError` in strict code, with V8's words (`Cannot delete property 'x' of #<Object>`, `of [object Array]`, `of #<Map>`, …). An array's `length` is now refused at all — it is computed, not stored, and used to answer `true` without removing anything. `delete name` is answered rather than always `false`: a `var` is not deletable, a configurable property of the global object goes, a name that resolves to nothing is `true`, and `this` is `true`; in strict code it is the language's early `SyntaxError`. `Reflect.deleteProperty` keeps answering `false` in both modes (Phase 123, finding 128). Still open: an array index defined by a descriptor keeps no attributes of its own, so deleting one does not throw | `make test`, suite `a_strict_delete_refuses_what_it_cannot_remove` |
 | **Collection's answer, invariants checked** | The collector's answer is checked in-process and through the CLI: unreachable cycles of every shape are reclaimed (self, mutual, closure, self-containing array), a global-kept thread of a graph is untouched while the cyclic pile around it is reclaimed, and the live set stays flat across 24 churn rounds within 16 cells | `make test`, suites `gc_oracle_cycles_are_reclaimed`, `gc_oracle_retention_is_exact`, `gc_oracle_repeated_churn_stays_flat`; `make gc-oracle` |
 | **Automatic GC at safe points** | Per-agent allocation threshold (`kDefaultAutoGcMinThreshold = 8192` cells, growing geometrically as `max(min_threshold, surviving_agent_cells)` after each collection) triggers collection automatically at the existing statement and bytecode safe points without calling `gc()` (Phase 145, finding 150). Peak RSS on `for (var i = 0; i < 400000; i++) o = { a: i }` drops **412.4 → 18.1 MiB** (-95.6%) and 3,000,000 iterations finishes in **2.16 s at 18.0 MiB** (previously >3 GB). Still open: native-capture leaks (`o.b = f.bind(o)`, pending timers), event-loop turn safe points, and incremental/generational collection | `make test`, suites `automatic_gc_threshold_and_geometric_growth`, `automatic_gc_reclaims_churn_without_calling_gc`; `make gc-oracle`; `make verify-gc-stress` |
-| Engine unit tests | 1237<!--metrics:unit_suites/int--> suites + 114 cross-origin/channel checks, all passing | `make test` |
+| Engine unit tests | 1296<!--metrics:unit_suites/int--> suites + 114 cross-origin/channel checks, all passing | `make test` |
 | **Shared `ComputedStyle` & enum compaction** | At Phase 71, `LayoutBox` fell from 1,320 to **344 B** (352 B after the canvas metadata of Phase 170) and `InlineFragment` from 1,064 to **88 B**. They hold a 16-byte `SharedComputedStyle` deduplicated per layout build (`ComputedStylePool`), with copy-on-write percentage resolution and `uint8_t` enums/bitmasks (Phase 71, finding 77). Peak RSS on 100k `word <b>bold</b> ` drops **1,382.3 → 352.0 MiB** (-74.5%) with identical paint dumps | `make bench-styles`; `make test` |
 | **Map/Set iterator cursors** | A completed iterator unregisters its remapping cursor immediately; `new_cursor()` prunes abandoned partial iterators only at geometric registry sizes. Node-recorded cases keep two iterators live across compaction, insertion, `clear()`, and `done`; in two equal 8,192-loop batches in one process with no `gc()`, the later Map and Set batch may take no more than 2.25× the earlier one plus 40 ms, and both batches must sum every value | `make verify-collection-iterators`; `make bench-collections` |
 | **Per-glyph font fallback** | A codepoint the primary face does not cover is drawn from the next discovered system face that has it, loaded lazily (Phase 64). The oracle is the measured `cmap` coverage of two faces, not an assumption: `'A'` is in both DejaVuSans and the vendored Ahem, `'Ā'` in DejaVu only, `'一'` (`U+4E00`) in Ahem only | `make test`, suite `per_glyph_font_fallback` |
@@ -131,10 +132,11 @@ make js-conformance  # JavaScript: per-file pass rate
 make test262         # 21 directories of the standard's own suite, downloaded; for comparing two builds, not a score
 make dom-conformance # the DOM a script sees: per-file pass rate
 make url-conformance # URL parsing and setters (web-platform-tests data)
+make wasm-conformance # WebAssembly: the specification's scripts, web-platform-tests
 make xml-conformance # the XML parser: the W3C suite, downloaded the first time
 make wpt             # web-platform-tests for dom/nodes and domparsing, with testharness.js
 make diff-xml        # generated XML read here, by Expat and by libxml2; serialized trees read back
-make test            # 1237<!--metrics:unit_suites/int--> engine suites + 114 cross-origin Window/Location/channel checks
+make test            # 1296<!--metrics:unit_suites/int--> engine suites + 114 cross-origin Window/Location/channel checks
 make gc-oracle       # the collector's invariants through the CLI: cycles reclaimed, the live set flat, reached data intact
 make check-numbers   # the numbers above still divide and still count, and every marked figure and floor agrees (tools/ci/check_numbers.py)
 make check-suites    # every suite that runs script begins through TestPage, so two new ones merge cleanly (tools/ci/check_suites.py)
@@ -747,6 +749,10 @@ twice.
   refuses the write with a `TypeError`, and an array-like object or a boxed
   primitive is a receiver; a plain array still takes the dense path
   (Phase 116, `docs/phases/116-the-methods-that-move-places.md`).
+- **Streams:** `ReadableStream` (byte streams, BYOB reads, `tee`, `from`, `for
+  await`), `WritableStream`, `TransformStream`, `pipeTo`/`pipeThrough`, the two
+  queuing strategies, `TextDecoderStream`/`TextEncoderStream`, `Blob.stream()`
+  and the `body` of a `Request` or `Response`.
 - **Event loop:** tasks, microtasks and timers, with a microtask checkpoint
   whenever the script stack empties. `setTimeout`/`setInterval` (with extra
   arguments), `queueMicrotask`, `requestAnimationFrame`, `performance.now()`.
@@ -832,7 +838,7 @@ twice.
 # Build the main litebird CLI
 make
 
-# Run the 1237<!--metrics:unit_suites/int--> engine test suites
+# Run the 1296<!--metrics:unit_suites/int--> engine test suites
 make test
 
 # Check the collector's invariants through the CLI
@@ -908,14 +914,14 @@ make gc-oracle
 make test
 ```
 
-Output (1237<!--metrics:unit_suites/int--> suites; the first and last lines shown):
+Output (1296<!--metrics:unit_suites/int--> suites; the first and last lines shown):
 ```text
 === Running Litebird Browser Engine Test Suite ===
 
 Running test: a_suite_in_a_file_of_its_own_is_run_without_a_line_in_main... PASSED
 Running test: color_parsing... PASSED
 ...
-All 1237<!--metrics:unit_suites/int--> engine test suites passed successfully!
+All 1296<!--metrics:unit_suites/int--> engine test suites passed successfully!
 ```
 
 ```bash
@@ -1075,7 +1081,7 @@ between halves, `indexOf` between halves, and a `substring` piece read then
 completed) against Node.js under a one-second guard (`14 / 22 / 11 / 17 / 154 /
 17 ms`, versus `58 / 242 / 893 ms` at 5k/10k/20k for read-between-halves
 before), `make bench` runs all 45 cases, `make tsan` passes under TSan and
-ASan+UBSan, `make test` passes 1237/1237<!--metrics:unit_suites/pair--> suites, and `make diff-strings` prints
+ASan+UBSan, `make test` passes 1296/1296<!--metrics:unit_suites/pair--> suites, and `make diff-strings` prints
 `50485 / 50580`. Remaining nuances: in JS, `s += '\uD83D\uDE00'; s =
 s.substring(0, s.length - 1); s += '\uDE00'` still keeps `refs == 2` across
 the variable slot and operand temporary during `+=` (though single-owner C++

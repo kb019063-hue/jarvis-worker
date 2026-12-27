@@ -48,19 +48,36 @@ nature rather than a defect — the bitmap and web renderers both follow the pen
 terminal at the unspaced columns. Whether the terminal should widen a cell, or
 drop the glyphs that no longer fit, is a decision nobody has made.
 
-## Ligature suppression is not measured
+## Ligature suppression
 
-CSS Text 3 §3.1: a non-zero letter spacing disables common ligatures. This
-phase did not read what Chromium 158 does with `fi` at `letter-spacing: 1px`,
-so nothing was changed on that account and the shaper keeps the flags the
-element's `font-variant-ligatures` and `font-feature-settings` set. The width
-of `fi` would not tell the two apart — the ligature's advance is close to the
-two glyphs' — so the oracle here is the ink of a rendered pair, as Phase 1035
-read it for `font-variant-ligatures: none`.
+**Done in Phase 1465**
+([phase](../phases/1465-a-non-zero-letter-spacing-turns-off-the-ligatures.md),
+[finding](../findings/1465-the-ligature-outlived-the-spacing.md)): CSS Text 3
+§3.1 turns the optional ligatures off when the effective spacing between two
+characters is not zero. `ComputedStyle::ligature_flags()` now clears common,
+contextual, discretionary and historical when `letter-spacing_px` is not `0`,
+and leaves required ligatures (`rlig`) alone. Chromium 158.0.0 measured `fi` at
+100px as 63 unspaced and **83** at `letter-spacing: 10px`; the engine answered
+62.99 and **72.99**, the ligature taking one of the two spaces. It answers
+82.99 now, the hundredth being the face's own advance.
+
+The width did tell the two apart after all, because the two characters are
+spaced and the one ligature glyph was not.
+
+~~Canvas 2D's own `letterSpacing` keeps its ligature and counts `n - 1` spaces
+where Chromium counts `n` (`fi` stays at 62.99 whatever `ctx.letterSpacing`
+says; `abc` is `+20` against the browser's `+30`).~~ **Done in Phase 1483**
+([phase](../phases/1483-canvas-letter-spacing-counts-every-character.md),
+[finding](../findings/1483-the-canvas-counted-one-space-too-few.md)): the
+canvas spaces every character, the last one's gap in the advance alone, adds
+the word space to every `U+0020` unless the string opens with one, and shapes
+with `kLigNone` at a non-zero letter spacing, so `fi` is two glyphs 20px wider
+than the ligature — 70 of 70 Chromium readings within 0.02px.
+
+**Still open:** justification is the standard's other door into the same rule.
 
 ## Files
 
-`src/render/TerminalRenderer.cpp`, `include/litebird/render/FontRenderer.hpp`
-(`apply_char_spacing`, which is where the ligature decision would be made),
-`src/render/FontRenderer.cpp` (the two still-open halves: the terminal grid and
-the ligature flags)
+`src/render/TerminalRenderer.cpp` (the terminal grid),
+`include/litebird/css/StyleResolver.hpp` (`ComputedStyle::ligature_flags`, the
+ligature decision since Phase 1465)

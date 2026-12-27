@@ -1,8 +1,10 @@
 #include "litebird/js/VM.hpp"
 #include "litebird/common/TerminalText.hpp"
+#include "litebird/js/BigInt.hpp"
 #include "litebird/js/JsOps.hpp"
 #include "litebird/js/IterationCursor.hpp"
 #include "litebird/dom/Element.hpp"
+#include "litebird/js/CacheStorage.hpp"
 #include "litebird/js/EventLoop.hpp"
 #include "litebird/js/Promise.hpp"
 #include "litebird/js/Json.hpp"
@@ -15,6 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -25,6 +28,80 @@ namespace litebird {
 // stays in JsEval.cpp.
 void copy_data_properties(JsValue& target, const JsValue& source,
                           const std::vector<std::string>* excluded);
+
+namespace {
+
+JsValue vm_to_numeric(const JsValue& value) {
+    JsValue prim = js_to_primitive(value, JsPrimitiveHint::Number);
+    if (prim.is_bigint()) return prim;
+    return JsValue::make_number(js_to_number(prim));
+}
+
+JsValue vm_apply_numeric_binary(OpCode op, const JsValue& ln, const JsValue& rn) {
+    if (ln.is_bigint() || rn.is_bigint()) {
+        if (ln.is_bigint() && rn.is_bigint()) {
+            const BigIntData& l = *ln.big_int_value();
+            const BigIntData& r = *rn.big_int_value();
+            switch (op) {
+                case OpCode::OpSubtract: return bigint_sub(l, r);
+                case OpCode::OpMultiply: return bigint_mul(l, r);
+                case OpCode::OpDivide:   return bigint_divmod(l, r, nullptr);
+                case OpCode::OpModulo: {
+                    BigIntData remainder;
+                    bigint_divmod(l, r, &remainder);
+                    return bigint_make(remainder.negative, std::move(remainder.limbs));
+                }
+                case OpCode::OpPower:      return bigint_pow(l, r);
+                case OpCode::OpBitAnd:     return bigint_bit_and(l, r);
+                case OpCode::OpBitOr:      return bigint_bit_or(l, r);
+                case OpCode::OpBitXor:     return bigint_bit_xor(l, r);
+                case OpCode::OpShiftLeft:  return bigint_shift_left(l, r);
+                case OpCode::OpShiftRight: return bigint_shift_right(l, r);
+                case OpCode::OpShiftRightUnsigned:
+                    js_throw_type_error("BigInts have no unsigned right shift, use >> instead");
+                default: break;
+            }
+        }
+        js_throw_type_error("Cannot mix BigInt and other types, use explicit conversions");
+    }
+
+    const double nl = ln.number_val;
+    const double nr = rn.number_val;
+    switch (op) {
+        case OpCode::OpSubtract: return JsValue::make_number(nl - nr);
+        case OpCode::OpMultiply: return JsValue::make_number(nl * nr);
+        case OpCode::OpDivide:   return JsValue::make_number(nl / nr);
+        case OpCode::OpModulo:   return JsValue::make_number(std::fmod(nl, nr));
+        case OpCode::OpPower:
+            if (std::isnan(nr) || (std::fabs(nl) == 1.0 && std::isinf(nr))) {
+                return JsValue::make_number(std::numeric_limits<double>::quiet_NaN());
+            }
+            return JsValue::make_number(std::pow(nl, nr));
+        case OpCode::OpBitAnd: return JsValue::make_number(js_to_int32(nl) & js_to_int32(nr));
+        case OpCode::OpBitOr:  return JsValue::make_number(js_to_int32(nl) | js_to_int32(nr));
+        case OpCode::OpBitXor: return JsValue::make_number(js_to_int32(nl) ^ js_to_int32(nr));
+        case OpCode::OpShiftLeft: {
+            uint32_t value = js_to_uint32(nl);
+            uint32_t count = js_to_uint32(nr) & 31u;
+            return JsValue::make_number(static_cast<int32_t>(value << count));
+        }
+        case OpCode::OpShiftRight: {
+            int32_t value = js_to_int32(nl);
+            uint32_t count = js_to_uint32(nr) & 31u;
+            int32_t shifted = value < 0 ? ~(~value >> count) : value >> count;
+            return JsValue::make_number(shifted);
+        }
+        case OpCode::OpShiftRightUnsigned: {
+            uint32_t value = js_to_uint32(nl);
+            uint32_t count = js_to_uint32(nr) & 31u;
+            return JsValue::make_number(value >> count);
+        }
+        default:
+            return JsValue::make_undefined();
+    }
+}
+
+}  // namespace
 
 
 VM::VM(std::shared_ptr<Document> doc) : m_document(std::move(doc)) {
@@ -391,6 +468,18 @@ void VM::init_builtins() {
             return FetchAPI::fetch(args, request_context());
         }));
 
+    // The Cache Storage API (Phase 1491), as in the interpreter's realm.
+    {
+        auto cache_globals = make_cache_storage_globals(
+            cache_origin_key(request_context().document_url), request_context);
+        set_global("CacheStorage", cache_globals.storage_ctor);
+        set_global("Cache", cache_globals.cache_ctor);
+        set_global("caches", cache_globals.caches);
+        win_obj.set_property("CacheStorage", cache_globals.storage_ctor);
+        win_obj.set_property("Cache", cache_globals.cache_ctor);
+        win_obj.set_property("caches", cache_globals.caches);
+    }
+
     // URL & URLSearchParams built-ins
     set_global("URLSearchParams", dom::current_realm().ctor("URLSearchParams"));
     set_global("URL", dom::current_realm().ctor("URL"));
@@ -744,6 +833,15 @@ JsValue VM::run(size_t stop_depth) {
                 double number = js_to_number(value);
                 pop();
                 push(JsValue::make_number(number));
+                frame = &m_frames.back();
+                break;
+            }
+            case OpCode::OpToNumeric: {
+                JsValue value = peek(0);
+                JsValue numeric = vm_to_numeric(value);
+                pop();
+                push(std::move(numeric));
+                frame = &m_frames.back();
                 break;
             }
 
@@ -909,6 +1007,30 @@ JsValue VM::run(size_t stop_depth) {
                 push(JsValue::make_array(elems));
                 break;
             }
+            case OpCode::OpArrayPush: {
+                JsValue value = pop();
+                m_stack.back().array_elements().push_back(std::move(value));
+                break;
+            }
+            case OpCode::OpArrayHole: {
+                JsValue& target = m_stack.back();
+                target.set_array_hole(target.array_elements().size());
+                break;
+            }
+            case OpCode::OpArraySpread: {
+                // Keep both the target array and the iterable on the stack so
+                // GC roots them during iterator calls, and re-index by slot
+                // because a compiled iterator's `next()` may reallocate m_stack/m_frames.
+                const size_t target_idx = m_stack.size() - 2;
+                JsValue iterable = m_stack.back();
+                js_iterate(iterable, [&](const JsValue& item) {
+                    m_stack[target_idx].array_elements().push_back(item);
+                    return true;
+                });
+                pop();
+                frame = &m_frames.back();
+                break;
+            }
             case OpCode::OpNewObject: {
                 uint8_t count = read_byte();
                 JsValue obj = JsValue::make_object();
@@ -1060,58 +1182,71 @@ JsValue VM::run(size_t stop_depth) {
             case OpCode::OpIsUndefined:
                 push(JsValue::make_boolean(peek(0).is_undefined()));
                 break;
+            case OpCode::OpIsNullish:
+                push(JsValue::make_boolean(peek(0).is_nullish()));
+                break;
 
             case OpCode::OpAdd: {
-                JsValue b = pop();
-                JsValue a = pop();
-                if (a.type == JsType::String || b.type == JsType::String) {
-                    push(JsValue::make_string(a.to_string() + b.to_string()));
+                // Keep both operands rooted on m_stack while ToPrimitive runs.
+                JsValue a = peek(1);
+                JsValue b = peek(0);
+                JsValue result = js_add(a, b);
+                pop();
+                pop();
+                push(std::move(result));
+                frame = &m_frames.back();
+                break;
+            }
+            case OpCode::OpSubtract:
+            case OpCode::OpMultiply:
+            case OpCode::OpDivide:
+            case OpCode::OpModulo:
+            case OpCode::OpPower:
+            case OpCode::OpBitAnd:
+            case OpCode::OpBitOr:
+            case OpCode::OpBitXor:
+            case OpCode::OpShiftLeft:
+            case OpCode::OpShiftRight:
+            case OpCode::OpShiftRightUnsigned: {
+                // Convert the left operand to numeric completely before touching
+                // the right operand (ECMA-262 §13.5.5–§13.5.14), keeping all
+                // operands rooted on m_stack across hooks and allocations.
+                JsValue lhs_raw = m_stack[m_stack.size() - 2];
+                JsValue ln = vm_to_numeric(lhs_raw);
+                m_stack[m_stack.size() - 2] = ln;
+                JsValue rhs_raw = m_stack.back();
+                JsValue rn = vm_to_numeric(rhs_raw);
+                m_stack.back() = rn;
+                JsValue result = vm_apply_numeric_binary(op, ln, rn);
+                pop();
+                pop();
+                push(std::move(result));
+                frame = &m_frames.back();
+                break;
+            }
+            case OpCode::OpIncrement:
+            case OpCode::OpDecrement: {
+                JsValue val = pop();
+                if (val.is_bigint()) {
+                    JsValue one = bigint_make(false, {1});
+                    push(op == OpCode::OpIncrement
+                             ? bigint_add(*val.big_int_value(), *one.big_int_value())
+                             : bigint_sub(*val.big_int_value(), *one.big_int_value()));
                 } else {
-                    push(JsValue::make_number(a.to_number() + b.to_number()));
+                    push(JsValue::make_number(
+                        val.number_val + (op == OpCode::OpIncrement ? 1.0 : -1.0)));
                 }
                 break;
             }
-            case OpCode::OpSubtract: {
-                JsValue b = pop();
-                JsValue a = pop();
-                push(JsValue::make_number(a.to_number() - b.to_number()));
-                break;
-            }
-            case OpCode::OpMultiply: {
-                JsValue b = pop();
-                JsValue a = pop();
-                push(JsValue::make_number(a.to_number() * b.to_number()));
-                break;
-            }
-            case OpCode::OpDivide: {
-                JsValue b = pop();
-                JsValue a = pop();
-                push(JsValue::make_number(a.to_number() / b.to_number()));
-                break;
-            }
-            case OpCode::OpModulo: {
-                JsValue b = pop();
-                JsValue a = pop();
-                push(JsValue::make_number(std::fmod(a.to_number(), b.to_number())));
-                break;
-            }
-            case OpCode::OpEqual: {
-                JsValue b = pop();
-                JsValue a = pop();
-                if (a.type == b.type) {
-                    if (a.type == JsType::Number) push(JsValue::make_boolean(a.number_val == b.number_val));
-                    else if (a.type == JsType::String) push(JsValue::make_boolean(a.string_val == b.string_val));
-                    else if (a.type == JsType::Boolean) push(JsValue::make_boolean(a.bool_val == b.bool_val));
-                    else push(JsValue::make_boolean(a.to_string() == b.to_string()));
-                } else {
-                    push(JsValue::make_boolean(a.to_string() == b.to_string()));
-                }
-                break;
-            }
+            case OpCode::OpEqual:
             case OpCode::OpNotEqual: {
-                JsValue b = pop();
-                JsValue a = pop();
-                push(JsValue::make_boolean(a.to_string() != b.to_string()));
+                JsValue a = peek(1);
+                JsValue b = peek(0);
+                bool equal = js_loose_equals(a, b);
+                pop();
+                pop();
+                push(JsValue::make_boolean(op == OpCode::OpEqual ? equal : !equal));
+                frame = &m_frames.back();
                 break;
             }
             case OpCode::OpStrictEqual: {
@@ -1126,28 +1261,20 @@ JsValue VM::run(size_t stop_depth) {
                 push(JsValue::make_boolean(!strict_equals(a, b)));
                 break;
             }
-            case OpCode::OpGreater: {
-                JsValue b = pop();
-                JsValue a = pop();
-                push(JsValue::make_boolean(a.to_number() > b.to_number()));
-                break;
-            }
-            case OpCode::OpGreaterEqual: {
-                JsValue b = pop();
-                JsValue a = pop();
-                push(JsValue::make_boolean(a.to_number() >= b.to_number()));
-                break;
-            }
-            case OpCode::OpLess: {
-                JsValue b = pop();
-                JsValue a = pop();
-                push(JsValue::make_boolean(a.to_number() < b.to_number()));
-                break;
-            }
+            case OpCode::OpGreater:
+            case OpCode::OpGreaterEqual:
+            case OpCode::OpLess:
             case OpCode::OpLessEqual: {
-                JsValue b = pop();
-                JsValue a = pop();
-                push(JsValue::make_boolean(a.to_number() <= b.to_number()));
+                JsValue a = peek(1);
+                JsValue b = peek(0);
+                int cmp = (op == OpCode::OpLess || op == OpCode::OpGreaterEqual)
+                              ? js_less_than(a, b)
+                              : js_less_than(b, a);
+                bool result = (op == OpCode::OpLess || op == OpCode::OpGreater) ? (cmp == 1) : (cmp == 0);
+                pop();
+                pop();
+                push(JsValue::make_boolean(result));
+                frame = &m_frames.back();
                 break;
             }
             case OpCode::OpNot: {
@@ -1155,9 +1282,26 @@ JsValue VM::run(size_t stop_depth) {
                 push(JsValue::make_boolean(!val.is_truthy()));
                 break;
             }
+            case OpCode::OpBitNot: {
+                JsValue value = peek(0);
+                JsValue prim = js_to_primitive(value, JsPrimitiveHint::Number);
+                JsValue result = prim.is_bigint()
+                                     ? bigint_bit_not(*prim.big_int_value())
+                                     : JsValue::make_number(~js_to_int32(js_to_number(prim)));
+                pop();
+                push(std::move(result));
+                frame = &m_frames.back();
+                break;
+            }
             case OpCode::OpNegate: {
-                JsValue val = pop();
-                push(JsValue::make_number(-val.to_number()));
+                JsValue value = peek(0);
+                JsValue prim = js_to_primitive(value, JsPrimitiveHint::Number);
+                JsValue result = prim.is_bigint()
+                                     ? bigint_negate(*prim.big_int_value())
+                                     : JsValue::make_number(-js_to_number(prim));
+                pop();
+                push(std::move(result));
+                frame = &m_frames.back();
                 break;
             }
             case OpCode::OpTypeOf: {

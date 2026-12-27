@@ -5,6 +5,8 @@
 #include "litebird/css/CssParser.hpp"
 #include "litebird/css/DocumentStyles.hpp"
 #include "litebird/js/DomBindings.hpp"
+
+#include <cmath>
 #include "litebird/js/ImageBitmap.hpp"
 #include "litebird/render/AnimatedImage.hpp"
 #include "litebird/render/Canvas2D.hpp"
@@ -1325,6 +1327,9 @@ bool header_exposed_by_cors(
 // and `allow_local_files = false` (so XMLHttpRequest never reads local files).
 void perform(Realm& r, const RequestState& state, RequestResponse& out) {
     out = RequestResponse{};
+    if (r.document && !r.document->csp().allows_url("connect-src", state.url.href(true), r.document->url())) {
+        return;
+    }
     if (state.url.protocol() == "data:") {
         MimeType type;
         std::string body;
@@ -2048,9 +2053,50 @@ void setup_window(Iface& I) {
         return selection_object(r);
     });
     // Dialogs nobody is there to answer, and windows nobody is there to see.
-    for (const char* name : {"alert", "print", "focus", "blur", "close", "stop", "scroll", "scrollTo", "scrollBy",
-                             "moveTo", "moveBy", "resizeTo", "resizeBy", "captureEvents", "releaseEvents"}) {
+    for (const char* name : {"alert", "print", "focus", "blur", "close", "stop", "moveTo", "moveBy", "resizeTo",
+                             "resizeBy", "captureEvents", "releaseEvents"}) {
         I.method(name, 0, [](Realm&, Args) { return undefined(); });
+    }
+    // `window.scroll(x, y)`, `scrollTo` and `scrollBy` scroll the document, which
+    // is the scrollport a page's own sticky boxes stick to (Phase 1409). The
+    // offsets are the document's, the clamp is the same one `scrollingElement`
+    // uses, and a member the caller leaves out does not move the page — the
+    // rules `Element.scrollTop` follows (Phase 1355).
+    for (const std::string name : {"scroll", "scrollTo", "scrollBy"}) {
+        const bool relative = name == "scrollBy";
+        I.method(name.c_str(), 2, [relative](Realm& r, Args args) {
+            Realm& wr = resolve_window_realm(r);
+            std::shared_ptr<Document> doc = wr.document;
+            if (!doc || !doc->has_layout_updater()) return undefined();
+            doc->ensure_layout();
+            double left = doc->scroll_x();
+            double top = doc->scroll_y();
+            if (args.size() >= 2 && !args[0].is_object()) {
+                left = to_double(args[0]);
+                top = to_double(args[1]);
+            } else if (!args.empty() && args[0].is_object()) {
+                const JsValue want_left = member(args[0], "left");
+                const JsValue want_top = member(args[0], "top");
+                if (!want_left.is_undefined()) left = to_double(want_left);
+                if (!want_top.is_undefined()) top = to_double(want_top);
+            }
+            if (relative) {
+                left += doc->scroll_x();
+                top += doc->scroll_y();
+            }
+            auto root = doc->document_element();
+            ScrollArea area{static_cast<float>(doc->viewport_width()),
+                            static_cast<float>(doc->viewport_height())};
+            if (root) area = dom::scroll_area(*root);
+            // The page's own side of zero: the body's direction decides it, so
+            // an RTL page scrolls leftward into negative offsets and clamps a
+            // positive one to 0 (Phase 1457).
+            const bool leftward = dom::viewport_scrolls_leftward(wr, *doc);
+            doc->set_scroll_offset(
+                static_cast<float>(dom::clamp_scroll_offset(left, area.width - doc->viewport_width(), leftward)),
+                static_cast<float>(dom::clamp_scroll_offset(top, area.height - doc->viewport_height(), false)));
+            return undefined();
+        });
     }
     I.method("confirm", 0, [](Realm&, Args) { return boolean(false); });
     I.method("prompt", 0, [](Realm&, Args) { return null(); });
@@ -3030,6 +3076,13 @@ void run_inserted_script(Realm& realm, Element& script) {
         const std::string attr_charset = script.get_attribute("charset");
         EventLoop::default_loop().post_task([r, object, script_ref, raw_src, context, attr_charset]() {
             if (!r->alive || !r->document) return;
+            const std::string resolved_src = ResourceLoader::resolve_url(context.base_url, raw_src);
+            if (!resolved_src.empty() &&
+                !r->document->csp().allows_url("script-src-elem", resolved_src, r->document->url(),
+                                               script_ref->get_attribute("nonce"))) {
+                fire(*r, object, "error");
+                return;
+            }
             ResourceResponse resp = ResourceLoader::load_for_page(raw_src, context);
             if (!resp.success) {
                 if (r->alive) fire(*r, object, "error");
@@ -3870,6 +3923,7 @@ ImageSourceInfo compute_image_source_info(Realm& realm, const Document& doc, con
 std::shared_ptr<ImageData> decode_image_url_for_element(Document& doc, const Element& element, const std::string& raw) {
     if (doc.is_windowless() || raw.empty()) return nullptr;
     if (starts_with_data_scheme_ci(raw)) {
+        if (!doc.csp().allows_url("img-src", raw, doc.url())) return nullptr;
         MimeType mime;
         std::string body;
         if (!process_data_url(raw, mime, body)) return nullptr;
@@ -3888,6 +3942,7 @@ std::shared_ptr<ImageData> decode_image_url_for_element(Document& doc, const Ele
     ctx.referrer_policy = Document::element_referrer_policy(element, doc);
     const std::string resolved = ResourceLoader::resolve_url(ctx.base_url, raw);
     if (resolved.empty()) return nullptr;
+    if (!doc.csp().allows_url("img-src", resolved, doc.url())) return nullptr;
     bool in_cache = false;
     auto cached = doc.find_cached_image(resolved, in_cache);
     if (in_cache) return cached;

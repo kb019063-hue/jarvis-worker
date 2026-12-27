@@ -41,8 +41,11 @@ TEST(a_later_normal_declaration_does_not_replace_an_important_one_in_a_block) {
     // A shorthand and a longhand of the same side: the important one stays.
     assert(css_text("s1") == "margin: 1px !important;");
     assert(ev("document.getElementById('s1').style.getPropertyValue('margin-top')") == "1px");
+    // Chromium 158 puts the normal longhands of a block before its important
+    // one (Phase 1445, CSSOM §6.2); jsdom 31 keeps the written order, which is
+    // the answer this suite pinned until then.
     assert(css_text("s2") ==
-           "margin-top: 1px !important; margin-right: 2px; margin-bottom: 2px; margin-left: 2px;");
+           "margin-right: 2px; margin-bottom: 2px; margin-left: 2px; margin-top: 1px !important;");
     assert(computed("s2", "margin-top") == "1px");
 
     // A normal `var()` that comes later does not replace an important colour.

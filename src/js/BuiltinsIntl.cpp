@@ -40,11 +40,14 @@
 
 #include "litebird/js/BuiltinsIntl.hpp"
 
+#include "litebird/js/BigInt.hpp"
 #include "litebird/js/Heap.hpp"
 #include "litebird/js/JsOps.hpp"
 #include "litebird/js/JsBuiltins.hpp"
 #include "litebird/js/JsInterpreter.hpp"
 #include "litebird/js/JsString.hpp"
+#include "litebird/render/GraphemeBounds.hpp"
+#include "litebird/js/StringUnicodeTables.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -54,6 +57,7 @@
 #include <cstdio>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace litebird {
@@ -61,6 +65,27 @@ namespace litebird {
 namespace {
 
 using Args = const std::vector<JsValue>&;
+
+struct ListWalkRoots {
+    std::vector<const JsValue*> values;
+    std::vector<std::vector<JsValue>*> lists;
+    ListWalkRoots(std::initializer_list<const JsValue*> v,
+                  std::initializer_list<std::vector<JsValue>*> l = {})
+        : values(v), lists(l) {
+        Heap::default_heap().add_root_provider(this, [this](std::vector<JsValue*>& roots) {
+            for (const JsValue* value : values) {
+                if (value) roots.push_back(const_cast<JsValue*>(value));
+            }
+            for (std::vector<JsValue>* list : lists) {
+                if (!list) continue;
+                for (JsValue& item : *list) roots.push_back(&item);
+            }
+        });
+    }
+    ~ListWalkRoots() { Heap::default_heap().remove_root_provider(this); }
+    ListWalkRoots(const ListWalkRoots&) = delete;
+    ListWalkRoots& operator=(const ListWalkRoots&) = delete;
+};
 
 // ---------------------------------------------------------------------------
 // The four locale patterns
@@ -219,14 +244,33 @@ std::string canonicalize_locale(const std::string& tag) {
 /// The locales a script passed: a string, an array-like of strings, or nothing.
 std::vector<std::string> locale_list(const JsValue& locales) {
     std::vector<std::string> out;
-    if (locales.is_undefined() || locales.is_nullish()) return out;
-    if (!locales.is_object_like() || locales.is_function()) {
-        out.push_back(js_to_string(locales));
+    if (locales.is_undefined()) return out;
+    if (locales.type == JsType::Null) {
+        js_throw_type_error("Cannot convert undefined or null to object");
+    }
+    if (locales.type == JsType::String) {
+        out.push_back(locales.to_string());
         return out;
     }
-    const std::size_t length = static_cast<std::size_t>(std::max(0.0, js_to_number(locales.get_property("length"))));
+    if (!locales.is_object_like()) {
+        // Number / Boolean / Symbol / BigInt box to wrappers with no own length.
+        return out;
+    }
+    JsValue loc_root = locales;
+    ListWalkRoots roots({&loc_root});
+    const double raw_len = js_to_number(loc_root.get_property("length"));
+    const std::size_t length = (std::isnan(raw_len) || raw_len <= 0.0)
+                                   ? 0
+                                   : static_cast<std::size_t>(std::min(raw_len, 9007199254740991.0));
     for (std::size_t i = 0; i < length; ++i) {
-        out.push_back(js_to_string(locales.get_property(std::to_string(i))));
+        const std::string key = std::to_string(i);
+        if (!loc_root.has_property(key)) continue;
+        JsValue elem = loc_root.get_property(key);
+        if (elem.type != JsType::String && !elem.is_object_like()) {
+            js_throw_type_error("Language ID should be string or object.");
+        }
+        ListWalkRoots elem_root({&elem});
+        out.push_back(js_to_string(elem));
     }
     return out;
 }
@@ -414,9 +458,53 @@ std::string group_integer(const std::string& integer, const char* separator) {
     return out;
 }
 
+std::string apply_number_affixes(const NumberFormatState& state, const LocaleData& locale,
+                                 const std::string& number, bool negative, bool zero, bool nan) {
+    // NaN has no sign category even if its floating-point sign bit is set.
+    // `always` still supplies a plus; `exceptZero` does not.
+    std::string out;
+    switch (state.sign_display) {
+    case SignDisplay::Auto: if (negative) out = "-"; break;
+    case SignDisplay::Always: out = negative ? "-" : "+"; break;
+    case SignDisplay::Never: break;
+    case SignDisplay::ExceptZero: if (!zero && !nan) out = negative ? "-" : "+"; break;
+    case SignDisplay::Negative: if (negative && !zero) out = "-"; break;
+    }
+    std::string suffix;
+    if (state.style == NumberStyle::Currency) {
+        const std::string text = currency_text(state.locale, state.currency, state.currency_as_code);
+        const char* gap = state.currency_as_code ? locale.currency_gap : "";
+        if (locale.currency_before) {
+            out += text + std::string(gap);
+        } else {
+            suffix = std::string(locale.currency_gap) + text;
+        }
+    }
+    out += number + suffix;
+    if (state.style == NumberStyle::Percent) out += std::string(locale.percent_gap) + "%";
+    return out;
+}
+
 std::string format_number(const NumberFormatState& state, const JsValue& argument) {
     const LocaleData& locale = locale_data(state.locale);
-    double value = js_to_number(argument);
+    JsValue prim = argument.is_object_like() ? js_to_primitive(argument, JsPrimitiveHint::Number) : argument;
+    if (prim.type == JsType::BigInt) {
+        const BigIntData& data = *prim.big_int_value();
+        const bool negative = data.negative;
+        const bool zero = data.is_zero();
+        std::string integer = bigint_to_string(data);
+        if (negative) integer.erase(0, 1);
+        if (state.style == NumberStyle::Percent && !zero) integer += "00";
+        while (static_cast<int>(integer.size()) < state.min_integer) integer.insert(integer.begin(), '0');
+        if (state.grouping) integer = group_integer(integer, locale.group);
+        std::string number = integer;
+        if (state.min_fraction > 0) {
+            number += std::string(locale.decimal) + std::string(static_cast<std::size_t>(state.min_fraction), '0');
+        }
+        return apply_number_affixes(state, locale, number, negative, zero, false);
+    }
+
+    double value = js_to_number(prim);
     const bool nan = std::isnan(value);
     const bool negative = !nan && std::signbit(value);
     const bool infinity = std::isinf(value);
@@ -443,30 +531,7 @@ std::string format_number(const NumberFormatState& state, const JsValue& argumen
         number = integer;
         if (!fraction.empty()) number += std::string(locale.decimal) + fraction;
     }
-
-    // NaN has no sign category even if its floating-point sign bit is set.
-    // `always` still supplies a plus; `exceptZero` does not.
-    std::string out;
-    switch (state.sign_display) {
-    case SignDisplay::Auto: if (negative) out = "-"; break;
-    case SignDisplay::Always: out = negative ? "-" : "+"; break;
-    case SignDisplay::Never: break;
-    case SignDisplay::ExceptZero: if (!zero && !nan) out = negative ? "-" : "+"; break;
-    case SignDisplay::Negative: if (negative && !zero) out = "-"; break;
-    }
-    std::string suffix;
-    if (state.style == NumberStyle::Currency) {
-        const std::string text = currency_text(state.locale, state.currency, state.currency_as_code);
-        const char* gap = state.currency_as_code ? locale.currency_gap : "";
-        if (locale.currency_before) {
-            out += text + std::string(gap);
-        } else {
-            suffix = std::string(locale.currency_gap) + text;
-        }
-    }
-    out += number + suffix;
-    if (state.style == NumberStyle::Percent) out += std::string(locale.percent_gap) + "%";
-    return out;
+    return apply_number_affixes(state, locale, number, negative, zero, nan);
 }
 
 // ---------------------------------------------------------------------------
@@ -481,8 +546,21 @@ JsValue make_number_format(const NumberFormatState& state, JsObject* prototype) 
 }
 
 /// Reads the options object into `state`, throwing where the standard throws.
-void apply_options(const JsValue& options, NumberFormatState& state) {
-    if (!options.is_object_like()) return;
+void apply_options(const JsValue& options_in, NumberFormatState& state) {
+    if (options_in.is_undefined()) return;
+    if (options_in.type == JsType::Null) {
+        js_throw_type_error("Cannot convert undefined or null to object");
+    }
+    JsValue options = options_in.is_object_like() ? options_in : js_to_object(options_in);
+    ListWalkRoots roots({&options});
+
+    const JsValue matcher = options.get_property("localeMatcher");
+    if (!matcher.is_undefined()) {
+        const std::string text = js_to_string(matcher);
+        if (text != "lookup" && text != "best fit") {
+            js_throw_range_error("Value " + text + " out of range for Intl.NumberFormat options property localeMatcher");
+        }
+    }
 
     const JsValue style = options.get_property("style");
     if (!style.is_undefined()) {
@@ -1242,8 +1320,27 @@ std::string read_zone_name(const JsValue& options) {
     return {};
 }
 
-void apply_date_options(const JsValue& options, DateFormatState& state) {
+void apply_date_options(const JsValue& options_in, DateFormatState& state) {
+    if (!options_in.is_undefined() && options_in.type == JsType::Null) {
+        js_throw_type_error("Cannot convert undefined or null to object");
+    }
+    const bool has_options = !options_in.is_undefined();
+    JsValue options = has_options ? (options_in.is_object_like() ? options_in : js_to_object(options_in))
+                                  : options_in;
+    ListWalkRoots roots({&options});
     const bool object = options.is_object_like();
+
+    if (object) {
+        const JsValue matcher = options.get_property("localeMatcher");
+        if (!matcher.is_undefined()) {
+            const std::string text = js_to_string(matcher);
+            if (text != "lookup" && text != "best fit") {
+                js_throw_range_error(
+                    "Value " + text + " out of range for Intl.DateTimeFormat options property localeMatcher");
+            }
+        }
+    }
+
     const JsValue zone = object ? options.get_property("timeZone") : JsValue::make_undefined();
     if (!zone.is_undefined()) {
         const std::string text = js_to_string(zone);
@@ -1288,6 +1385,15 @@ void apply_date_options(const JsValue& options, DateFormatState& state) {
     const std::string minute = read_component(options, "minute", {"numeric", "2-digit"});
     const std::string second = read_component(options, "second", {"numeric", "2-digit"});
     const std::string zone_name = read_zone_name(options);
+
+    const JsValue format_matcher = options.get_property("formatMatcher");
+    if (!format_matcher.is_undefined()) {
+        const std::string text = js_to_string(format_matcher);
+        if (text != "basic" && text != "best fit") {
+            js_throw_range_error(
+                "Value " + text + " out of range for Intl.DateTimeFormat options property formatMatcher");
+        }
+    }
 
     const bool any_date = !weekday.empty() || !era.empty() || !year.empty() || !month.empty() || !day.empty();
     const bool any_time = !hour.empty() || !minute.empty() || !second.empty() || !zone_name.empty();
@@ -1374,10 +1480,11 @@ void apply_date_options(const JsValue& options, DateFormatState& state) {
                 js_throw_range_error("Intl.DateTimeFormat has no pattern for the time fields " + key + " in " +
                                      state.locale + ": see docs/tasks/1311-the-rest-of-intl.md");
             }
-            // A 24-hour clock pads its hour (`03:04`), with one exception:
-            // beside a date and with seconds in the pattern ICU answers
-            // `2 January 2026 at 3:04:05`, and `03:04` without the seconds.
-            const bool unpadded = any_date && !second.empty();
+            // A 24-hour clock pads its hour (`03:04`), with one exception in
+            // the non-US locales: when seconds AND a timeZoneName are present
+            // (`2 January 2026 at 3:04:05 UTC`), ICU drops the leading zero;
+            // without a timeZoneName (`02/01/2026, 03:04:05`), it stays `03`.
+            const bool unpadded = !second.empty() && !zone_name.empty() && !state.clock12 && state.locale != "en-US";
             const int hour_run = state.clock12 || unpadded ? run_for(hour, 1, 2, 0, 0, 0) : 2;
             state.time_pattern = widen_pattern(base, 0, 0, 0, 0, 0, hour_run,
                                                run_for(minute, 1, 2, 0, 0, 0),
@@ -1555,27 +1662,6 @@ struct ListFormatState : JsExotic {
 struct ListPart {
     const char* type;
     std::string value;
-};
-
-struct ListWalkRoots {
-    std::vector<const JsValue*> values;
-    std::vector<std::vector<JsValue>*> lists;
-    ListWalkRoots(std::initializer_list<const JsValue*> v,
-                  std::initializer_list<std::vector<JsValue>*> l = {})
-        : values(v), lists(l) {
-        Heap::default_heap().add_root_provider(this, [this](std::vector<JsValue*>& roots) {
-            for (const JsValue* value : values) {
-                if (value) roots.push_back(const_cast<JsValue*>(value));
-            }
-            for (std::vector<JsValue>* list : lists) {
-                if (!list) continue;
-                for (JsValue& item : *list) roots.push_back(&item);
-            }
-        });
-    }
-    ~ListWalkRoots() { Heap::default_heap().remove_root_provider(this); }
-    ListWalkRoots(const ListWalkRoots&) = delete;
-    ListWalkRoots& operator=(const ListWalkRoots&) = delete;
 };
 
 std::string canonicalize_list_locale(const std::string& tag) {
@@ -1834,6 +1920,70 @@ std::string format_list_items(const ListFormatState& state, const std::vector<st
     return out;
 }
 
+/// ECMA-402 §11.1.1 ToDateTimeOptions(options, required, defaults).
+JsValue to_date_time_options(const JsValue& options, DateLocaleMode mode) {
+    if (options.is_undefined()) {
+        JsObject* out = Heap::default_heap().allocate_object();
+        JsValue out_val = JsValue::make_object(out);
+        if (mode == DateLocaleMode::AnyAll || mode == DateLocaleMode::DateOnly) {
+            out_val.define_property("year", JsValue::make_string("numeric"), PropertyMap::Default);
+            out_val.define_property("month", JsValue::make_string("numeric"), PropertyMap::Default);
+            out_val.define_property("day", JsValue::make_string("numeric"), PropertyMap::Default);
+        }
+        if (mode == DateLocaleMode::AnyAll || mode == DateLocaleMode::TimeOnly) {
+            out_val.define_property("hour", JsValue::make_string("numeric"), PropertyMap::Default);
+            out_val.define_property("minute", JsValue::make_string("numeric"), PropertyMap::Default);
+            out_val.define_property("second", JsValue::make_string("numeric"), PropertyMap::Default);
+        }
+        return out_val;
+    }
+    if (options.type == JsType::Null) {
+        js_throw_type_error("Cannot convert undefined or null to object");
+    }
+    JsValue src = options.is_object_like() ? options : js_to_object(options);
+    JsObject* out = Heap::default_heap().allocate_object();
+    out->prototype = src.as_prototype();
+    JsValue out_val = JsValue::make_object(out);
+    ListWalkRoots roots({&src, &out_val});
+
+    bool need_defaults = true;
+    auto probe = [&](const char* name) {
+        const JsValue v = src.get_property(name);
+        out_val.define_property(name, v, PropertyMap::Default);
+        if (!v.is_undefined()) need_defaults = false;
+    };
+    if (mode == DateLocaleMode::AnyAll || mode == DateLocaleMode::DateOnly) {
+        for (const char* prop : {"weekday", "year", "month", "day"}) probe(prop);
+    }
+    if (mode == DateLocaleMode::AnyAll || mode == DateLocaleMode::TimeOnly) {
+        for (const char* prop : {"dayPeriod", "hour", "minute", "second", "fractionalSecondDigits"}) probe(prop);
+    }
+    const JsValue date_style = src.get_property("dateStyle");
+    out_val.define_property("dateStyle", date_style, PropertyMap::Default);
+    const JsValue time_style = src.get_property("timeStyle");
+    out_val.define_property("timeStyle", time_style, PropertyMap::Default);
+    if (!date_style.is_undefined() || !time_style.is_undefined()) need_defaults = false;
+    if (mode == DateLocaleMode::DateOnly && !time_style.is_undefined()) {
+        js_throw_type_error("Invalid option : timeStyle");
+    }
+    if (mode == DateLocaleMode::TimeOnly && !date_style.is_undefined()) {
+        js_throw_type_error("Invalid option : dateStyle");
+    }
+    if (need_defaults) {
+        if (mode == DateLocaleMode::AnyAll || mode == DateLocaleMode::DateOnly) {
+            for (const char* prop : {"year", "month", "day"}) {
+                out_val.define_property(prop, JsValue::make_string("numeric"), PropertyMap::Default);
+            }
+        }
+        if (mode == DateLocaleMode::AnyAll || mode == DateLocaleMode::TimeOnly) {
+            for (const char* prop : {"hour", "minute", "second"}) {
+                out_val.define_property(prop, JsValue::make_string("numeric"), PropertyMap::Default);
+            }
+        }
+    }
+    return out_val;
+}
+
 // ---------------------------------------------------------------------------
 // PluralRules
 // ---------------------------------------------------------------------------
@@ -2037,7 +2187,319 @@ JsValue construct_plural_rules(Args args, JsObject* fallback) {
     return JsValue::make_object(cell);
 }
 
+// ---------------------------------------------------------------------------
+// Collator
+// ---------------------------------------------------------------------------
+//
+// ECMA-402 §10 over the UCA 17.0 root collation Phase 60 gave
+// `String.prototype.localeCompare`: `usage`, `sensitivity`, `caseFirst`,
+// `numeric` and `ignorePunctuation`, with a requested tag's `-u-kf-`, `-u-kn-`
+// and `-u-ks-` keywords read into the same five, `compare` as the getter that
+// answers a function, `resolvedOptions` and `supportedLocalesOf`. The
+// fourteen locales' answers below were read out of Node v22.22.3; a `-u-co-`
+// keyword that is not `default` is refused by name, because the engine carries
+// the root collation and no tailoring, and Node would answer a `collation` it
+// never applies.
+
+struct CollatorState : JsExotic {
+    std::string locale{"en-US"};
+    bool search{false};
+    unicode::CollationSensitivity sensitivity{unicode::CollationSensitivity::Variant};
+    bool ignore_punctuation{false};
+    bool numeric{false};
+    uint8_t case_first{0};  // 0 = false, 1 = upper, 2 = lower
+};
+
+/// The `-u-` keywords this engine reads, as `key`/`value` pairs in written order.
+std::vector<std::pair<std::string, std::string>> collator_keywords(const std::string& tag) {
+    std::vector<std::pair<std::string, std::string>> out;
+    const std::size_t ext = tag.find("-u-");
+    if (ext == std::string::npos) return out;
+    const std::vector<std::string> parts = split_tag(tag.substr(ext + 3));
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        if (parts[i].size() != 2) continue;  // a key is exactly two subtags long
+        std::string value;
+        if (i + 1 < parts.size() && parts[i + 1].size() != 2) value = parts[++i];
+        out.emplace_back(parts[i - (value.empty() ? 0 : 1)], value);
+    }
+    return out;
+}
+
+/// What the resolved locale keeps of a requested tag's `-u-` extension: `kf`,
+/// `kn` and `co`, and not `ks`, which the options already answer (Node v22.22.3
+/// keeps `en-u-kf-upper` and `en-u-kn`, and drops `-u-ks-level1`).
+std::string collator_kept_extension(const std::string& tag) {
+    std::string out;
+    for (const auto& keyword : collator_keywords(tag)) {
+        if (keyword.first != "kf" && keyword.first != "kn" && keyword.first != "co") continue;
+        if (!out.empty()) out.push_back('-');
+        out += keyword.first;
+        if (!keyword.second.empty()) {
+            out.push_back('-');
+            out += keyword.second;
+        }
+    }
+    return out;
+}
+
+/// The keywords of the first tag the engine has a pattern for, read into the
+/// state; an option the caller writes afterwards wins, as the standard's
+/// `CoerceOptionsToObject` order says it does.
+void apply_collator_keywords(const std::vector<std::string>& requested, CollatorState& state) {
+    for (const std::string& tag : requested) {
+        const std::string language = strip_locale_extensions(tag).substr(0, tag.find('-'));
+        if (language != "en" && language != "fr" && language != "de") continue;
+        for (const auto& keyword : collator_keywords(tag)) {
+            if (keyword.first == "kf") {
+                if (keyword.second == "upper") state.case_first = 1;
+                else if (keyword.second == "lower") state.case_first = 2;
+                else if (keyword.second == "false") state.case_first = 0;
+            } else if (keyword.first == "kn") {
+                state.numeric = keyword.second != "false";
+            } else if (keyword.first == "co") {
+                if (keyword.second != "default") {
+                    js_throw_range_error("Unicode collation " + keyword.second +
+                                         " is not supported: this engine carries the root collation");
+                }
+            }
+        }
+        return;
+    }
+}
+
+std::string collator_locale_for(const std::vector<std::string>& requested) {
+    for (const std::string& tag : requested) {
+        const std::string base = strip_locale_extensions(tag);
+        const std::string language = base.substr(0, base.find('-'));
+        if (language != "en" && language != "fr" && language != "de") continue;
+        // Node v22.22.3 answers `en-US` for that tag and the bare language for
+        // the other three, and drops a region it does not carry.
+        std::string resolved = base == "en-US" ? "en-US" : language;
+        const std::string kept = collator_kept_extension(tag);
+        if (!kept.empty()) resolved += "-u-" + kept;
+        return resolved;
+    }
+    return "en-US";
+}
+
+void apply_collator_options(const JsValue& options_arg, CollatorState& state) {
+    if (options_arg.is_undefined()) return;
+    // `null` is the one argument Node v22.22.3 refuses outright; every other
+    // primitive is wrapped, and an object made of a number has no options on it.
+    if (options_arg.type == JsType::Null) js_throw_type_error("Intl.Collator called on null or undefined");
+    const JsValue options = options_arg.is_object_like() ? options_arg : js_to_object(options_arg);
+    read_list_matcher_option(options, "Intl.Collator", false);
+
+    const JsValue usage_val = options.get_property("usage");
+    if (!usage_val.is_undefined()) {
+        const std::string text = js_to_string(usage_val);
+        if (text == "sort") {
+            state.search = false;
+        } else if (text == "search") {
+            state.search = true;
+        } else {
+            js_throw_range_error("Value " + text + " out of range for Intl.Collator options property usage");
+        }
+    }
+
+    const JsValue collation_val = options.get_property("collation");
+    if (!collation_val.is_undefined()) {
+        const std::string text = js_to_string(collation_val);
+        if (text != "default") {
+            js_throw_range_error("Value " + text + " out of range for Intl.Collator options property collation");
+        }
+    }
+
+    const JsValue numeric_val = options.get_property("numeric");
+    if (!numeric_val.is_undefined()) state.numeric = numeric_val.is_truthy();
+
+    const JsValue case_first_val = options.get_property("caseFirst");
+    if (!case_first_val.is_undefined()) {
+        const std::string text = js_to_string(case_first_val);
+        if (text == "upper") state.case_first = 1;
+        else if (text == "lower") state.case_first = 2;
+        else if (text == "false") state.case_first = 0;
+        else js_throw_range_error("Value " + text + " out of range for Intl.Collator options property caseFirst");
+    }
+
+    const JsValue sensitivity_val = options.get_property("sensitivity");
+    if (!sensitivity_val.is_undefined()) {
+        const std::string text = js_to_string(sensitivity_val);
+        if (text == "base") state.sensitivity = unicode::CollationSensitivity::Base;
+        else if (text == "accent") state.sensitivity = unicode::CollationSensitivity::Accent;
+        else if (text == "case") state.sensitivity = unicode::CollationSensitivity::Case;
+        else if (text == "variant") state.sensitivity = unicode::CollationSensitivity::Variant;
+        else js_throw_range_error("Value " + text + " out of range for Intl.Collator options property sensitivity");
+    }
+
+    const JsValue ignore_val = options.get_property("ignorePunctuation");
+    if (!ignore_val.is_undefined()) state.ignore_punctuation = ignore_val.is_truthy();
+}
+
+/// `Intl.Collator` may be called without `new`, and answers a collator then.
+JsValue construct_collator(Args args, JsObject* fallback) {
+    JsObject* prototype = fallback;
+    if (const JsValue* derived = JsValue::current_derived_this()) {
+        if (derived->is_object_like() && derived->object_val->prototype) {
+            prototype = derived->object_val->prototype;
+        }
+    } else if (const JsValue* target = JsValue::current_new_target()) {
+        if (JsIntrinsics* realm = target->function_realm()) {
+            if (realm->intl_collator_proto) prototype = realm->intl_collator_proto;
+        }
+    }
+
+    const JsValue locales_arg = args.empty() ? JsValue::make_undefined() : args[0];
+    const JsValue options_arg = args.size() > 1 ? args[1] : JsValue::make_undefined();
+    const std::vector<std::string> requested = canonical_locales(locales_arg);
+
+    CollatorState state;
+    apply_collator_keywords(requested, state);
+    apply_collator_options(options_arg, state);
+    state.locale = collator_locale_for(requested);
+
+    JsObject* cell = Heap::default_heap().allocate_object();
+    cell->prototype = prototype ? prototype : JsIntrinsics::get().object_proto;
+    cell->exotic = std::make_shared<CollatorState>(state);
+    return JsValue::make_object(cell);
+}
+
+CollatorState* collator_of(const char* what) {
+    CollatorState* state = exotic_of<CollatorState>(JsValue::current_this());
+    if (!state) {
+        js_throw_type_error(std::string("Method Intl.Collator.prototype.") + what +
+                            " called on incompatible receiver");
+    }
+    return state;
+}
+
+int compare_or_throw(const CollatorState& state, const JsValue& left, const JsValue& right) {
+    // Both ends are read before either is compared: a `Symbol` at the second
+    // argument is a `TypeError` even where the first already decides.
+    const JsString a = js_to_js_string(left);
+    const JsString b = js_to_js_string(right);
+    if (a == b) return 0;
+    unicode::CollationOptions opts;
+    opts.sensitivity = state.sensitivity;
+    opts.numeric = state.numeric;
+    opts.case_first = state.case_first;
+    opts.ignore_punctuation = state.ignore_punctuation;
+    std::u16string ua = Utf16View(a).copy();
+    std::u16string ub = Utf16View(b).copy();
+    return unicode::locale_compare_utf16(ua.data(), ua.size(), ub.data(), ub.size(), opts);
+}
+
+
+// ---- Intl.Segmenter ----------------------------------------------------
+// Only granularity "grapheme" is implemented. Its boundaries come from the
+// same UAX #29 walk that moves the caret, so segmentation and caret movement
+// cannot disagree.
+
+struct SegmenterState : JsExotic {
+    std::string locale{"en-US"};
+};
+
+// One call to segment(): the UTF-16 text and the boundaries of its grapheme
+// clusters, 0 first and the text length last.
+struct SegmentsState : JsExotic {
+    JsString input;
+    std::u16string text;
+    std::vector<std::size_t> bounds;
+};
+
+std::string read_segmenter_granularity(const JsValue& options) {
+    if (options.is_undefined()) return "grapheme";
+    if (!options.is_object_like()) {
+        js_throw_type_error("Intl.Segmenter options must be an object");
+    }
+    const JsValue granularity = options.get_property("granularity");
+    if (granularity.is_undefined()) return "grapheme";
+    const std::string text = js_to_string(granularity);
+    if (text == "grapheme") return text;
+    if (text == "word" || text == "sentence") {
+        js_throw_range_error("Intl.Segmenter granularity \"" + text +
+                             "\" is not supported yet; only \"grapheme\" is");
+    }
+    js_throw_range_error("Value " + text + " out of range for Intl.Segmenter options property granularity");
+}
+
+JsValue construct_segmenter(Args args, JsObject* fallback) {
+    if (JsValue::current_requires_new()) {
+        js_throw_type_error("Constructor Intl.Segmenter requires 'new'");
+    }
+    JsObject* prototype = fallback;
+    if (const JsValue* derived = JsValue::current_derived_this()) {
+        if (derived->is_object_like() && derived->object_val->prototype) {
+            prototype = derived->object_val->prototype;
+        }
+    }
+
+    JsValue proto_root = JsValue::make_object(prototype);
+    JsValue locales_arg = args.empty() ? JsValue::make_undefined() : args[0];
+    JsValue options_arg = args.size() > 1 ? args[1] : JsValue::make_undefined();
+    ListWalkRoots roots({&proto_root, &locales_arg, &options_arg});
+
+    SegmenterState state;
+    const std::vector<std::string> requested = canonical_locales(locales_arg);
+    read_segmenter_granularity(options_arg);
+    state.locale = resolve_locale(requested);
+
+    JsObject* cell = Heap::default_heap().allocate_object();
+    cell->prototype = proto_root.object_val ? proto_root.object_val.get() : JsIntrinsics::get().object_proto;
+    cell->exotic = std::make_shared<SegmenterState>(state);
+    return JsValue::make_object(cell);
+}
+
+SegmenterState* segmenter_of(const char* what) {
+    SegmenterState* state = exotic_of<SegmenterState>(JsValue::current_this());
+    if (!state) {
+        js_throw_type_error(std::string("Method Intl.Segmenter.prototype.") + what +
+                            " called on incompatible receiver");
+    }
+    return state;
+}
+
+// The segment data object for cluster `k`: { segment, index, input }.
+JsValue make_segment_data(const SegmentsState& st, std::size_t k) {
+    const std::size_t begin = st.bounds[k];
+    const std::size_t end = st.bounds[k + 1];
+    JsValue element = JsValue::make_object();
+    ListWalkRoots roots({&element});
+    element.define_property("segment",
+                            JsValue::make_string(JsString::from_utf16(std::u16string_view(st.text).substr(begin, end - begin))),
+                            PropertyMap::Default);
+    element.define_property("index", JsValue::make_number(static_cast<double>(begin)), PropertyMap::Default);
+    element.define_property("input", JsValue::make_string(st.input), PropertyMap::Default);
+    return element;
+}
+
 } // namespace
+
+JsValue intl_to_locale_string_number(const JsValue& value, const JsValue& locales, const JsValue& options) {
+    JsValue val_root = value;
+    JsValue loc_root = locales;
+    JsValue opt_root = options;
+    ListWalkRoots roots({&val_root, &loc_root, &opt_root});
+    NumberFormatState state;
+    const std::vector<std::string> requested = canonical_locales(loc_root);
+    apply_options(opt_root, state);
+    state.locale = resolve_locale(requested);
+    return JsValue::make_string(format_number(state, val_root));
+}
+
+JsValue intl_to_locale_string_date(double time_ms, const JsValue& locales, const JsValue& options,
+                                   DateLocaleMode mode) {
+    JsValue loc_root = locales;
+    JsValue opt_root = options;
+    JsValue resolved_opts = JsValue::make_undefined();
+    ListWalkRoots roots({&loc_root, &opt_root, &resolved_opts});
+    DateFormatState state;
+    const std::vector<std::string> requested = canonical_locales(loc_root);
+    state.locale = resolve_locale(requested);
+    resolved_opts = to_date_time_options(opt_root, mode);
+    apply_date_options(resolved_opts, state);
+    return JsValue::make_string(format_date(state, JsValue::make_number(time_ms), nullptr));
+}
 
 void install_intl_builtins(JsEnvironment& global) {
     JsIntrinsics& intrinsics = JsIntrinsics::get();
@@ -2339,12 +2801,156 @@ void install_intl_builtins(JsEnvironment& global) {
         return string_array(supported);
     });
 
+    // ---- Intl.Collator ------------------------------------------------------
+    JsObject* collator_proto = Heap::default_heap().allocate_object();
+    collator_proto->prototype = intrinsics.object_proto;
+    intrinsics.intl_collator_proto = collator_proto;
+    JsValue collator_constructor = js_make_native("Collator", 0, [collator_proto](Args args) {
+        return construct_collator(args, collator_proto);
+    });
+
+    js_define_hidden(collator_proto, "constructor", collator_constructor);
+    collator_constructor.define_property("prototype", JsValue::make_object(collator_proto), 0);
+
+    js_define_method(collator_proto, "resolvedOptions", 0, [](Args) {
+        const CollatorState* state = collator_of("resolvedOptions");
+        static const char* sensitivities[] = {"base", "accent", "case", "variant"};
+        static const char* case_firsts[] = {"false", "upper", "lower"};
+        JsValue out = JsValue::make_object();
+        out.define_property("locale", JsValue::make_string(state->locale), PropertyMap::Default);
+        out.define_property("usage", JsValue::make_string(state->search ? "search" : "sort"),
+                            PropertyMap::Default);
+        out.define_property("sensitivity",
+                            JsValue::make_string(sensitivities[static_cast<int>(state->sensitivity)]),
+                            PropertyMap::Default);
+        out.define_property("ignorePunctuation", JsValue::make_boolean(state->ignore_punctuation),
+                            PropertyMap::Default);
+        out.define_property("collation", JsValue::make_string("default"), PropertyMap::Default);
+        out.define_property("numeric", JsValue::make_boolean(state->numeric), PropertyMap::Default);
+        out.define_property("caseFirst", JsValue::make_string(case_firsts[state->case_first]),
+                            PropertyMap::Default);
+        return out;
+    });
+
+    collator_proto->properties.entry("@@toStringTag").second = JsValue::make_string("Intl.Collator");
+    collator_proto->properties.entry("@@toStringTag").flags = PropertyMap::Configurable;
+    // `compare` is a getter, and answers a function of two arguments: Node
+    // v22.22.3 gives `length` 2, the empty `name`, and `compare` last among the
+    // prototype's own properties.
+    js_define_getter(collator_proto, "compare", [](Args) {
+        const CollatorState state = *collator_of("compare");
+        return js_make_native("", 2, [state](Args args) {
+            const JsValue left = args.empty() ? JsValue::make_undefined() : args[0];
+            const JsValue right = args.size() > 1 ? args[1] : JsValue::make_undefined();
+            return JsValue::make_number(compare_or_throw(state, left, right));
+        });
+    });
+
+
+    js_define_method(collator_constructor, "supportedLocalesOf", 1, [](Args args) {
+        read_list_matcher_option(args.size() > 1 ? args[1] : JsValue::make_undefined(),
+                                 "Intl.Collator.supportedLocalesOf", true);
+        std::vector<std::string> supported;
+        for (const std::string& tag : canonical_locales(args.empty() ? JsValue::make_undefined() : args[0])) {
+            if (list_locale_supported(tag)) supported.push_back(tag);
+        }
+        return string_array(supported);
+    });
+
+    // ---- Intl.Segmenter ----------------------------------------------------
+    JsObject* segmenter_proto = Heap::default_heap().allocate_object();
+    segmenter_proto->prototype = intrinsics.object_proto;
+    JsObject* segments_proto = Heap::default_heap().allocate_object();
+    segments_proto->prototype = intrinsics.object_proto;
+    JsObject* segment_iter_proto = Heap::default_heap().allocate_object();
+    segment_iter_proto->prototype = intrinsics.iterator_proto;
+    js_install_iterator_prototype(segment_iter_proto, "Segmenter String Iterator");
+    intrinsics.intl_roots.push_back(JsValue::make_object(segmenter_proto));
+    intrinsics.intl_roots.push_back(JsValue::make_object(segments_proto));
+    intrinsics.intl_roots.push_back(JsValue::make_object(segment_iter_proto));
+
+    JsValue segmenter_constructor = js_make_native("Segmenter", 0, [segmenter_proto](Args args) {
+        return construct_segmenter(args, segmenter_proto);
+    });
+
+    js_define_method(segmenter_proto, "segment", 1, [segments_proto](Args args) {
+        segmenter_of("segment");
+        auto st = std::make_shared<SegmentsState>();
+        st->input = js_to_js_string(args.empty() ? JsValue::make_undefined() : args[0]);
+        st->text = Utf16View(st->input).copy();
+        grapheme_bounds(st->text, st->bounds);
+        JsObject* cell = Heap::default_heap().allocate_object();
+        cell->prototype = segments_proto;
+        cell->exotic = st;
+        return JsValue::make_object(cell);
+    });
+
+    js_define_method(segmenter_proto, "resolvedOptions", 0, [](Args) {
+        const SegmenterState* state = segmenter_of("resolvedOptions");
+        JsValue out = JsValue::make_object();
+        out.define_property("locale", JsValue::make_string(state->locale), PropertyMap::Default);
+        out.define_property("granularity", JsValue::make_string("grapheme"), PropertyMap::Default);
+        return out;
+    });
+
+    segmenter_proto->properties.entry("@@toStringTag").second = JsValue::make_string("Intl.Segmenter");
+    segmenter_proto->properties.entry("@@toStringTag").flags = PropertyMap::Configurable;
+    js_define_hidden(segmenter_proto, "constructor", segmenter_constructor);
+    segmenter_constructor.define_property("prototype", JsValue::make_object(segmenter_proto), 0);
+
+    js_define_method(segments_proto, "containing", 1, [](Args args) {
+        const SegmentsState* st = exotic_of<SegmentsState>(JsValue::current_this());
+        if (!st) {
+            js_throw_type_error("Method %Segments.prototype%.containing called on incompatible receiver");
+        }
+        const double index = js_to_integer(js_to_number(args.empty() ? JsValue::make_undefined() : args[0]));
+        if (index < 0 || index >= static_cast<double>(st->text.size())) return JsValue::make_undefined();
+        const std::size_t pos = static_cast<std::size_t>(index);
+        // The cluster that contains `pos` starts at the last boundary <= pos.
+        const auto after = std::upper_bound(st->bounds.begin(), st->bounds.end(), pos);
+        return make_segment_data(*st, static_cast<std::size_t>(after - st->bounds.begin()) - 1);
+    });
+
+    JsValue segments_iterator = js_make_native("[Symbol.iterator]", 0, [segment_iter_proto](Args) {
+        const JsValue self = JsValue::current_this();
+        if (!exotic_of<SegmentsState>(self)) {
+            js_throw_type_error("Method %Segments.prototype%[@@iterator] called on incompatible receiver");
+        }
+        // The step keeps the segmentation alive for as long as the iterator.
+        const auto keep = std::static_pointer_cast<const SegmentsState>(self.object_val->exotic);
+        return js_make_iterator(
+            [keep, k = std::size_t{0}](const std::vector<JsValue>&, JsValue& value) mutable {
+                if (k + 1 >= keep->bounds.size()) return false;
+                value = make_segment_data(*keep, k);
+                ++k;
+                return true;
+            },
+            {}, segment_iter_proto);
+    });
+    segments_iterator.mark_not_constructor();
+    js_define_hidden(segments_proto, "@@iterator", segments_iterator);
+
+    js_define_method(segmenter_constructor, "supportedLocalesOf", 1, [](Args args) {
+        JsValue locales_arg = args.empty() ? JsValue::make_undefined() : args[0];
+        JsValue options_arg = args.size() > 1 ? args[1] : JsValue::make_undefined();
+        ListWalkRoots roots({&locales_arg, &options_arg});
+        const std::vector<std::string> requested = canonical_locales(locales_arg);
+        read_list_matcher_option(options_arg, "Intl.Segmenter.supportedLocalesOf", true);
+        std::vector<std::string> supported;
+        for (const std::string& tag : requested) {
+            if (locale_supported(tag)) supported.push_back(tag);
+        }
+        return string_array(supported);
+    });
+
     // ---- Intl --------------------------------------------------------------
     JsValue intl = JsValue::make_object(Heap::default_heap().allocate_object());
     intl.define_property("NumberFormat", constructor, PropertyMap::Default);
     intl.define_property("DateTimeFormat", date_constructor, PropertyMap::Default);
     intl.define_property("ListFormat", list_constructor, PropertyMap::Hidden);
+    intl.define_property("Segmenter", segmenter_constructor, PropertyMap::Hidden);
     intl.define_property("PluralRules", plural_constructor, PropertyMap::Hidden);
+    intl.define_property("Collator", collator_constructor, PropertyMap::Hidden);
     js_define_method(intl, "getCanonicalLocales", 1, [](Args args) {
         return string_array(canonical_locales(args.empty() ? JsValue::make_undefined() : args[0]));
     });

@@ -12,6 +12,11 @@
 
 namespace litebird {
 
+/// The matrix a box is painted with: its transform about its `transform-origin`
+/// (CSS Transforms 1 s6), the reference box being its border box, and the
+/// default origin the centre. A box with no transform answers the identity.
+TransformMatrix2D box_transform_matrix(const LayoutBox& box);
+
 /// Paint the current document's solid canvas across the target viewport.
 /// Unlike a box, the canvas does not move with the document scroll transform.
 /// Embedded documents render to their own target, so their canvas cannot spill
@@ -151,6 +156,13 @@ struct DrawTextCommand {
     /// Inherited OpenType script context propagated from the inline formatting
     /// context (`0` = none, `DFLT`, or a strong OpenType script tag).
     uint32_t script_context{0};
+    /// The run's BCP-47 language, carried for the same reason as the family,
+    /// the slant and the kerning: layout measured the run under the OpenType
+    /// language system this names (`sr` shapes under `SRB ` where `ru` shapes
+    /// under the script default), and a painter that shaped it as another
+    /// language would draw different glyphs into the box layout made for
+    /// these (Phase 1350). Empty is "no language": the script default.
+    std::string language;
 };
 
 struct DrawImageCommand {

@@ -1,7 +1,9 @@
 #include "litebird/js/JsInterpreter.hpp"
 #include "litebird/common/TerminalText.hpp"
 #include "litebird/js/BuiltinsIntl.hpp"
+#include "litebird/js/CacheStorage.hpp"
 #include "litebird/js/TypedArray.hpp"
+#include "litebird/wasm/Wasm.hpp"
 #include "litebird/dom/Element.hpp"
 #include "litebird/dom/Event.hpp"
 #include "litebird/dom/Document.hpp"
@@ -15,6 +17,7 @@
 #include "litebird/js/EventLoop.hpp"
 #include "litebird/js/Json.hpp"
 #include "litebird/js/Promise.hpp"
+#include "litebird/js/Streams.hpp"
 #include "litebird/js/Storage.hpp"
 #include "litebird/net/DataUrl.hpp"
 #include "litebird/net/ResourceLoader.hpp"
@@ -308,6 +311,12 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
             ctx.mode = RequestMode::NoCors;
         }
 
+        const std::string resolved_src = ResourceLoader::resolve_url(ctx.base_url, raw_src);
+        if (!resolved_src.empty() &&
+            !document->csp().allows_url("script-src-elem", resolved_src, document->url(),
+                                        script->get_attribute("nonce"))) {
+            return false;
+        }
         ResourceResponse resp = ResourceLoader::load_for_page(raw_src, ctx);
         if (!resp.success) return false;
         if (classic_script_refused(resp)) return false;
@@ -370,6 +379,13 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
             ResourceRequestContext mod_ctx = dom::make_module_request_context(realm, *document, *script);
             if (script->has_attribute("src")) {
                 const std::string raw_src = dom::strip_ascii_space(script->get_attribute("src"));
+                const std::string resolved_mod = ResourceLoader::resolve_url(mod_ctx.base_url, raw_src);
+                if (!resolved_mod.empty() &&
+                    !document->csp().allows_url("script-src-elem", resolved_mod, document->url(),
+                                                script->get_attribute("nonce"))) {
+                    fire_script_event_if_observed(script, "error");
+                    return;
+                }
                 if (script->has_attribute("async")) {
                     dom::schedule_async_module_script(realm, script, /*is_external=*/true, raw_src, std::move(mod_ctx));
                     return;
@@ -380,6 +396,9 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
             }
             const std::string source = script->text_content();
             if (source.empty()) return;
+            if (!document->csp().allows_inline("script-src-elem", script->get_attribute("nonce"))) {
+                return;
+            }
             if (script->has_attribute("async")) {
                 dom::schedule_async_module_script(realm, script, /*is_external=*/false, source, std::move(mod_ctx));
                 return;
@@ -426,6 +445,9 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
 
         const std::string source = script->text_content();
         if (source.empty()) return;
+        if (!document->csp().allows_inline("script-src-elem", script->get_attribute("nonce"))) {
+            return;
+        }
         ScriptOrModuleRecord inline_record = make_inline_script_record(*script);
         if (before) before(source);
         {
@@ -649,6 +671,12 @@ bool JsInterpreter::load_xml_page(std::string_view xml_bytes, const std::string&
             ctx.mode = RequestMode::NoCors;
         }
 
+        const std::string resolved_src = ResourceLoader::resolve_url(ctx.base_url, raw_src);
+        if (!resolved_src.empty() &&
+            !document->csp().allows_url("script-src-elem", resolved_src, document->url(),
+                                        script->get_attribute("nonce"))) {
+            return false;
+        }
         ResourceResponse resp = ResourceLoader::load_for_page(raw_src, ctx);
         if (!resp.success) return false;
         if (classic_script_refused(resp)) return false;
@@ -710,6 +738,13 @@ bool JsInterpreter::load_xml_page(std::string_view xml_bytes, const std::string&
             ResourceRequestContext mod_ctx = dom::make_module_request_context(realm, *document, *script);
             if (script->has_attribute("src")) {
                 const std::string raw_src = dom::strip_ascii_space(script->get_attribute("src"));
+                const std::string resolved_mod = ResourceLoader::resolve_url(mod_ctx.base_url, raw_src);
+                if (!resolved_mod.empty() &&
+                    !document->csp().allows_url("script-src-elem", resolved_mod, document->url(),
+                                                script->get_attribute("nonce"))) {
+                    fire_script_event_if_observed(script, "error");
+                    continue;
+                }
                 if (script->has_attribute("async")) {
                     dom::schedule_async_module_script(realm, script, /*is_external=*/true, raw_src, std::move(mod_ctx));
                     continue;
@@ -720,6 +755,9 @@ bool JsInterpreter::load_xml_page(std::string_view xml_bytes, const std::string&
             }
             const std::string source = script->text_content();
             if (source.empty()) continue;
+            if (!document->csp().allows_inline("script-src-elem", script->get_attribute("nonce"))) {
+                continue;
+            }
             if (script->has_attribute("async")) {
                 dom::schedule_async_module_script(realm, script, /*is_external=*/false, source, std::move(mod_ctx));
                 continue;
@@ -763,6 +801,9 @@ bool JsInterpreter::load_xml_page(std::string_view xml_bytes, const std::string&
 
         const std::string source = script->text_content();
         if (source.empty()) continue;
+        if (!document->csp().allows_inline("script-src-elem", script->get_attribute("nonce"))) {
+            continue;
+        }
         ScriptOrModuleRecord inline_record = make_inline_script_record(*script);
         if (before) before(source);
         {
@@ -1124,16 +1165,23 @@ void JsInterpreter::init_builtins() {
         if (!timer_doc) return true;
         return dom::browsing_realm_of(*timer_doc) == timer_realm->dom_realm;
     };
-    JsValue raf = js_make_native("requestAnimationFrame", 1, [elapsed_ms, window_document_active](const std::vector<JsValue>& args) {
+    JsValue raf = js_make_native("requestAnimationFrame", 1, [elapsed_ms, window_document_active, time_origin](const std::vector<JsValue>& args) {
         const JsValue callback = js_arg(args, 0);
         if (!callback.is_function()) js_throw_type_error("requestAnimationFrame: the callback is not a function");
         if (!window_document_active()) return JsValue::make_number(0);
         // A frame is a timer of its own kind: a host that paints a page may
         // give the page a number of frames and stop, which it cannot do by
-        // counting timeouts (findings 1030 and 1049).
-        uint32_t id = EventLoop::default_loop().set_animation_frame([callback, elapsed_ms, window_document_active]() {
+        // counting timeouts (findings 1030 and 1049). Every callback in one
+        // frame is handed that frame's one time, as in a browser -- not the
+        // moment it happens to run at, which a slow earlier callback in the
+        // same frame would push later for the ones behind it.
+        uint32_t id = EventLoop::default_loop().set_animation_frame([callback, elapsed_ms, window_document_active, time_origin]() {
             if (!window_document_active()) return;
-            callback.call({JsValue::make_number(elapsed_ms())});
+            const auto frame_time = EventLoop::default_loop().animation_frame_time();
+            const double stamp = frame_time
+                ? std::chrono::duration<double, std::milli>(*frame_time - time_origin).count()
+                : elapsed_ms();
+            callback.call({JsValue::make_number(stamp)});
         }, 16, {js_roots({callback})});
         return JsValue::make_number(id);
     });
@@ -1237,12 +1285,16 @@ void JsInterpreter::init_builtins() {
             // the meta of the parse. A request with no referrerPolicy of its
             // own uses it (Phase 896).
             context.document_referrer_policy = document->effective_referrer_policy();
+            if (!document->csp().empty()) {
+                context.csp = std::make_shared<ContentSecurityPolicy>(document->csp());
+            }
         }
         return context;
     };
     // ArrayBuffer and the typed arrays (Wave 2 #8): the bytes a fetch() body,
     // a binary WebSocket frame and an ImageData are made of.
     install_typed_array_builtins(*m_global_env);
+    install_webassembly_builtins(*m_global_env, m_alive);
     // TextDecoder and TextEncoder need the typed arrays: `encode()` answers a
     // Uint8Array and `decode()` takes an ArrayBufferView.
     install_text_codec_builtins(*m_global_env);
@@ -1257,6 +1309,19 @@ void JsInterpreter::init_builtins() {
         [request_context](const std::vector<JsValue>& args) {
             return FetchAPI::fetch(args, request_context());
         }));
+    // The Cache Storage API (Phase 1491): caches, CacheStorage and Cache
+    // for this document's origin; a worker's are installed over these with
+    // the worker's own origin (Worker.cpp).
+    {
+        auto cache_globals = make_cache_storage_globals(
+            cache_origin_key(request_context().document_url), request_context);
+        m_global_env->define("CacheStorage", cache_globals.storage_ctor);
+        m_global_env->define("Cache", cache_globals.cache_ctor);
+        m_global_env->define("caches", cache_globals.caches);
+        win_obj.set_property("CacheStorage", cache_globals.storage_ctor);
+        win_obj.set_property("Cache", cache_globals.cache_ctor);
+        win_obj.set_property("caches", cache_globals.caches);
+    }
 
     // URL, URLSearchParams, Blob, and File. A window finds every interface by
     // its name (see dom::attach_window); a worker, or a script run on its own,
@@ -1294,6 +1359,7 @@ void JsInterpreter::init_builtins() {
         m_global_env->define("ErrorEvent", dom_realm.ctor("ErrorEvent"));
         m_global_env->define("CloseEvent", dom_realm.ctor("CloseEvent"));
         m_global_env->define("PromiseRejectionEvent", dom_realm.ctor("PromiseRejectionEvent"));
+        dom::install_stream_globals(*m_global_env, dom_realm);
     }
 
     // Worker built-in

@@ -22,6 +22,20 @@ paints it; a no-break character still glues under `break-all` and does not
 under `anywhere`, and `nowrap` still has no opportunity. An independent
 216-case page loses nothing and mends 35 lines (finding 1216).
 
+**Phase 1462** ([phase](../phases/1462-the-sizing-keywords.md),
+[finding](../findings/1462-a-keyword-measures-the-content-not-the-width.md))
+answers the sizing-keyword half of this row: `width`, `height`, `min-width`
+and `max-content`'s kin now parse `min-content` and `max-content`, and a
+keyword is the size itself where `fit-content` clamps against the available
+width (CSS Sizing 3 §5.1) — the widest word for `min-content`, one line for
+`max-content`, a constraint beside a length `width` and in content-box terms
+whatever `box-sizing` says, a flex item's base size, a grid item kept from
+the stretch, and one line for a `nowrap`/`pre` run. A keyword `height` lays a
+plain block out as `auto` does, as Chromium 158's own answers say. The fixed-
+layout table's keyword keeps the automatic algorithm: the row comment's own
+probe (`width: min-content` + fixed) reads 6.0px in Chromium, a mid-word
+overflow answer the row family has no breaker for yet.
+
 What that leaves here: `overflow-wrap: break-word` still does not break
 (it is the same emergency as `anywhere` once the value is kept),
 because the computed style keeps neither `normal` nor `break-word`; a hyphen

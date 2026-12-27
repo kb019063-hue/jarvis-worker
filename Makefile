@@ -49,6 +49,8 @@ SRCS = src/common/Color.cpp \
        src/render/AnimatedImage.cpp \
        src/render/ImageDecoder.cpp \
        src/render/AvifContainer.cpp \
+       src/render/Mp4Container.cpp \
+       src/render/OggContainer.cpp \
        src/render/Av1CdfTables.cpp \
        src/render/Av1EntropyDecoder.cpp \
        src/render/Av1TileEntropyDecoder.cpp \
@@ -68,6 +70,8 @@ SRCS = src/common/Color.cpp \
        src/render/TerminalRenderer.cpp \
        src/render/TerminalWidthTables.cpp \
        src/render/TerminalGraphemeTables.cpp \
+       src/render/GraphemeBounds.cpp \
+       src/render/IndicConjunctTables.cpp \
        src/render/BitmapRenderer.cpp \
        src/render/ImageFilter.cpp \
        src/js/JsValue.cpp \
@@ -82,6 +86,9 @@ SRCS = src/common/Color.cpp \
        src/js/JsInterpreter.cpp \
        src/js/TypedArray.cpp \
        src/js/TextCodec.cpp \
+       src/js/BuiltinsWebAssembly.cpp \
+       src/wasm/WasmModule.cpp \
+       src/wasm/WasmInstance.cpp \
        src/js/JsEval.cpp \
        src/js/JsOps.cpp \
        src/js/BuiltinsObject.cpp \
@@ -98,11 +105,13 @@ SRCS = src/common/Color.cpp \
        src/js/BuiltinsIntl.cpp \
        src/js/RegExpUnicodeTables.cpp \
        src/js/BuiltinsDate.cpp \
+       src/js/BuiltinsStreams.cpp \
        src/js/BuiltinsWeakRef.cpp \
        src/js/Json.cpp \
        src/js/Promise.cpp \
        src/js/Storage.cpp \
        src/js/EventLoop.cpp \
+       src/js/CacheStorage.cpp \
        src/js/Worker.cpp \
        src/js/DomBindings.cpp \
        src/js/DomEventBindings.cpp \
@@ -134,6 +143,7 @@ SRCS = src/common/Color.cpp \
        src/net/Fetch.cpp \
        src/net/WebSocket.cpp \
        src/net/AbortController.cpp \
+       src/net/ContentSecurityPolicy.cpp \
        src/shell/BrowserShell.cpp \
        src/shell/WebBrowserServer.cpp \
        src/text/Bidi.cpp \
@@ -159,7 +169,18 @@ XML_FLOOR ?= 1718
 # Subtests of the web-platform-tests in tests/wpt that must pass. Each of the
 # others is listed with its reason in tests/wpt/expected-failures.txt; the
 # runner also fails on one that fails and is not listed.
-WPT_FLOOR ?= 10136
+WPT_FLOOR ?= 12082
+# The same corpus in the sanitizer build is a second measurement, the way
+# JS_ASAN_FLOOR is a second floor beside the JS one: under ASan the runner
+# reports 12,486 subtests rather than 12,630 — a page whose first `promise_test`
+# never settles names fewer of its neighbours at the sanitizer lane's 600 s wall
+# clock — and it passes 12,035 of them where Release passes 12,082, the
+# difference being the timing-sensitive tests a slower build was already
+# losing. Both figures are CI's, from the lots of 27 December 2026 (runs
+# 52070171230 and 52079506477, which read 12,036 and 12,035 against a floor of
+# 12,083 and 12,082); a sandbox is not run for `make asan-wpt`, as `make asan`
+# is not (AGENTS.md, "What done means"). Leave 35 subtests of runner headroom.
+WPT_ASAN_FLOOR ?= 12000
 # Days a pinned copy of the tests may go unsaid before `make wpt` says so:
 # the head of tests/wpt/MANIFEST.txt carries the commit and its date, and
 # nothing else here notices a copy that is right and old at once (Phase
@@ -610,6 +631,22 @@ verify-caps-features: $(BUILD_DIR)/shaping-probe
 
 verify-caps-features-self-test:
 	python3 tools/shaping/verify_caps_features.py --self-test
+
+## The synthesis a face without `smcp` gets: CSS Fonts 4 §6.2 names the
+## features and says nothing about the face that has none, so a browser builds
+## the small capitals itself. Phase 1395 draws them the way Chromium 158 does
+## (the uppercase glyph at `round(0.7 * size)` whole pixels, everything scaled
+## under an `all-` value, nothing under `titling-caps`), and this is where that
+## rule is read back from the reference engine on the fixture the suite uses.
+## --self-test holds the model against the numbers Chromium gave, with controls
+## that a wrong scale or a kept lowercase glyph is caught; it needs no browser.
+## See tools/shaping/caps_synthesis.py.
+.PHONY: verify-caps-synthesis verify-caps-synthesis-self-test
+verify-caps-synthesis:
+	python3 tools/shaping/caps_synthesis.py
+
+verify-caps-synthesis-self-test:
+	python3 tools/shaping/caps_synthesis.py --self-test
 
 ## GC oracle: the collector's answer through the CLI, the way a page meets it.
 ## Cycles must be reclaimed, repeating churn must not grow the live set, what
@@ -1077,6 +1114,14 @@ bidi-conformance: $(BIDI_CHECK_TARGET)
 wpt: $(TARGET)
 	@$(WPT) --min-pass $(WPT_FLOOR) --max-pin-age $(WPT_PIN_AGE)
 
+## WebAssembly: the specification's own test scripts (tests/wasm-spec) and the
+## web-platform-tests of its JavaScript and Web interfaces (tests/wpt-wasm).
+## Fails on any failure that is not listed, and on a listed one that passes.
+.PHONY: wasm-conformance
+wasm-conformance: $(TARGET)
+	@python3 tools/conformance/run_wasm_spec.py --engine $(TARGET)
+	@$(WPT) --suite tests/wpt-wasm --binary $(TARGET)
+
 ## Documents nobody wrote, half of them damaged, read by Litebird, by Expat
 ## and by libxml2: no document the two read alike may be read otherwise.
 ## Then trees with colliding prefixes and declarations, written by
@@ -1332,7 +1377,7 @@ asan-xml:
 
 ## The web-platform-tests.
 asan-wpt:
-	ASAN_OPTIONS=detect_leaks=0 $(WPT) --binary build-asan/litebird --quiet --timeout 600 --min-pass $(WPT_FLOOR) --max-pin-age $(WPT_PIN_AGE)
+	ASAN_OPTIONS=detect_leaks=0 $(WPT) --binary build-asan/litebird --quiet --timeout 600 --min-pass $(WPT_ASAN_FLOOR) --absent-listing-ok --max-pin-age $(WPT_PIN_AGE)
 
 ## Generated XML against Expat, and the serializer's round trip.
 asan-xml-generated:

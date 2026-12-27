@@ -61,10 +61,22 @@ on `main`, 6 differ with the phase (a length divided by a length, `1e400`,
 and one number's formatting). `zoom` scales the box, its readers and its
 borders now (Phase 1310).
 
+**The quotient done in Phase 1475**
+([phase](../phases/1475-a-length-divided-by-a-length-is-a-number.md),
+[finding](../findings/1475-the-calculator-had-no-quotient.md), suite
+`tests/suites/1475-a-length-divided-by-a-length-is-a-number.cpp`): a length
+divided by a length is a number now, and the type behind it is a **count** of
+dimensioned factors rather than a count of factors — `z-index: calc(2px / 1px)`
+reads back as written and computes `2`, `zoom: calc(2px / 1em)` computes
+`0.125` at a 16px font, a percentage divides with a length
+(`calc(50% / 1px)` is `50`), `calc(2px * 1px / 1em)` is the length `0.125px`,
+and a length's slot refuses the ratio (`width: calc(4px / 2px)` keeps `auto`,
+where `main` laid the box out 2px wide). 75 writes over five pages were read
+whole in Chromium 158.0.0; five still differ, each named in the finding (a
+number factor not folded into the dimension, the browser's parentheses around a
+product inside a sum, and the two shapes a divisor of zero makes).
+
 **Still open:**
-- A length divided by a length (`zoom: calc(2px / 1em)`) is a number in both
-  references and is refused here, as `line-height` refuses it: the calculator
-  has no quotient of two lengths.
 - The other properties on this engine's initial-value list with no grammar
   entry (`counter-increment`, `quotes`, `will-change`, `contain`,
   `overflow-anchor`, `text-underline-position`, the `font-variant-*` family)

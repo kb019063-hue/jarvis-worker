@@ -26,7 +26,7 @@ python3 tools/conformance/run_wpt.py --self-test           # what a .any.js test
 
 Copied from `web-platform-tests/wpt` at commit
 `f2b7b7add021b5f40e30c65dd348135058996249` (14 November 2026), unchanged:
-268 files, `MANIFEST.txt` has the Git blob id of each as that commit has it,
+366 files, `MANIFEST.txt` has the Git blob id of each as that commit has it,
 and the runner checks the files against it before every run. Do not edit a
 test. To take a newer copy, replace the files and write the manifest again
 from upstream's tree.
@@ -58,8 +58,11 @@ current, and the manifest check cannot see the difference.
 | `css/css-grid/parsing/` | 60 test files, 1 metadata file (`WEB_FEATURES.yml`) | the grid track properties, named lines and `grid-template-areas`, the `repeat()` notation including auto-fill/auto-fit, the shorthands and their serialization |
 | `css/support/`, `css/css-grid/support/` | 7 support files | what the parsing tests include (`parsing-testcommon.js`, `computed-testcommon.js`, `shorthand-testcommon.js`, `grid-child-utils.js`, three stylesheets) |
 | `encoding/` | 34 test files (18 of them `.any.js`), 5 scripts and `.headers` sidecars, 16 resources | `bom-handling`, `remove-only-one-bom`, `utf-32` and `utf-32-from-win1252`, and the `legacy-mb-{japanese,korean,tchinese}` error pages: each test iframes a document in a legacy encoding and reads the text it decoded to, which is the byte-level check on the tables of the Encoding Standard. Since Phase 1328 the script tests too — `TextDecoder`'s arguments, byte-order marks, end of queue, `fatal`, `ignoreBOM`, labels, streaming and the surrogate and mistake vectors, `TextEncoder`'s legacy labels and surrogates, `encodeInto`'s tail, the replacement encodings, the unsupported ones, and `iso-2022-jp` — the half of the suite that calls the browser's own decoder |
+| `streams/` | 68 test files, 4 resources | since Phase 1389: `ReadableStream`, its byte streams and BYOB reads, `tee`, `from` and async iteration, `WritableStream`, `TransformStream`, the pipes and what they propagate, the two queuing strategies, garbage collection under way |
+| `encoding/streams/` | 10 test files, 2 resources | `TextDecoderStream` and `TextEncoderStream`: characters cut between chunks, back pressure, chunks of the wrong type |
+| `fetch/api/response/` | 11 test files, 2 support files | a `Response` made from a stream, and when its body is disturbed, locked or unusable |
 | `resources/testharness.js`, `common/subset-tests.js` | 2 | the harness, and the subset runner `big5-decode-extra.html` counts its 2,472 subtests with |
-| `dom/common.js`, `dom/constants.js`, `common/` | 5 | what the tests include, and three documents (`blank.html`, `dummy.xml`, `dummy.xhtml`) some load into a frame |
+| `dom/common.js`, `dom/constants.js`, `common/` | 6 | what the tests include, and three documents (`blank.html`, `dummy.xml`, `dummy.xhtml`) some load into a frame |
 | `fonts/` | 3 | Ahem and its stylesheet, used by two grid tests |
 | `LICENSE.md` | 1 | the licence of the tests |
 
@@ -78,7 +81,7 @@ since Phases 127 and 163 (with `{stream: true}` decoding and `encodeInto()`),
 so 18 of them were taken in Phase 1328 — the runner makes the page a `.any.js`
 file does not have ("How a test is run", below). The rest of that half is not
 vendored yet, and each file left is a thing the runner cannot do rather than a
-page it cannot read: `streams/` wants Web Streams, `idlharness.any.js` wants
+page it cannot read: `idlharness.any.js` wants
 WebIDL and `/resources/idlharness.js`, the five files that include
 `/common/sab.js` or `/common/subset-tests.js` (`encodeInto`, `textdecoder-copy`,
 `textdecoder-streaming`, `api-invalid-label`, `textdecoder-fatal-single-byte`)
@@ -89,6 +92,15 @@ tables, and `iso-2022-jp-encoder.html` and `big5-encoder.html` submit a form to
 a legacy encoder. The `.window.js` files are the same shape as the `.any.js`
 ones (`single-byte-decoder-iframe.window.js`, `unsupported-labels.window.js`)
 and want the runner to read their `// META:` too.
+
+Left out of `streams/`: `transferable/` (a stream cannot be posted to another
+agent here), `idlharness.any.js`, the `.window.js` files, the crash tests that
+are pages without a harness, and the `.tentative` ones. Two files wait for
+WebAssembly, which another pull request adds: `non-transferable-buffers.any.js`
+needs a `WebAssembly.Memory`, and `encoding/streams/decode-utf8.any.js` makes
+its `SharedArrayBuffer` through one (its `ArrayBuffer` half passed when it was
+run by hand). Of `fetch/api/response/` only the files about streams are here;
+`response-cancel-stream.any.js` needs a server that answers slowly.
 
 Left out of `domparsing/`: streaming and Trusted Types tests, and `.sub.html`
 server-substitution tests. Left out of `css/`: the layout suites, `animation/`,
@@ -139,6 +151,23 @@ reporter scales the harness's limit with the runner's: it calls
 for slow builds, and calls nothing when that is 1. No test here uses
 `step_timeout` or `step_wait`, the other things that multiplier lengthens.
 
+**Two floors.** `make wpt` must reach `WPT_FLOOR` and `make asan-wpt` must reach
+`WPT_ASAN_FLOOR`, and the two are not the same number, the way `JS_ASAN_FLOOR`
+is not the JS corpus's floor. Under a sanitizer the same copy reports 12,486
+subtests where Release reports 12,630 — the 600-second file limit lets a page
+whose first `promise_test` never settles retire its neighbours as `NOTRUN`
+instead of naming them — and it passes about 47 fewer than Release passes, on
+the timing-sensitive tests a build with sanitizers was already losing on a busy
+machine. CI measured both halves of that on 27 December 2026: 12,036 and 12,035
+against floors set at the plain counts (runs 52070171230, 52079506477). So the
+plain floor stays at what `make wpt` reaches here, and the sanitizer floor sits
+35 subtests under what the sanitizer lane reaches there. That lane also runs with
+`--absent-listing-ok`, because the longer clock leaves 59 of `dom/events`' lines
+unnameable — the paragraph below, "The sanitizer lane is a second clock", says
+which and shows how to see it without a sanitizer build. A sandbox does not
+measure the sanitizer score itself: `make asan` is CI's, and running it here has
+cost two sandboxes and their work (AGENTS.md, "What done means").
+
 A run that fails names the first ten failures that are not listed, also
 with `--quiet`.
 
@@ -148,10 +177,12 @@ with `--quiet`.
 The runner fails when a subtest fails that is not listed, and when a listed
 one passes, so the list stays what is true today.
 
-**10,136 of 10,390 subtests pass. 254 are listed:** the 7 below from the DOM
-suites and these 247 from the CSS parsing suites. The encoding suite's script
-tests had 2 rows here until Phase 1434 and have none now; the section below
-says what the last of them was.
+**12,082 of 12,630 subtests pass. 548 are listed:** the 7 below from the DOM
+suites, 3 of `fetch/api/response` (`no-body-form-data`: `formData()` of a
+body does not exist, since the engine writes `multipart/form-data` and does not
+read it), these 247 from the CSS parsing suites, and the 291 in the section on
+`dom/events` further down. The encoding suite's script tests had 1 row here
+until Phase 1434 and have none now; the section below says what it was.
 
 | Reason | Subtests | What it is |
 | :--- | ---: | :--- |
@@ -162,6 +193,82 @@ says what the last of them was.
 | :--- | ---: | :--- |
 | `test-checks-parent-global` | 1 | `domparsing/innerhtml-05.xhtml` calls `assert_throws_dom('SyntaxError', …)` without `window[0].DOMException` when setting `innerHTML` on an element from `window[0]`. The engine throws `window[0]`'s exception, as browsers do: a node's realm is its document's, so the binding's current realm is `window[0]`'s. The same rule is what `dom/nodes/Document-createElement.html` asks of 240 subtests that name the frame's constructor, and no implementation passes both. See [`docs/findings/68-the-realm-of-a-domexception.md`](../../docs/findings/68-the-realm-of-a-domexception.md) |
 | the three below | 6 | Where the test and the standard, or the test and XML, disagree: `serializer-standard-moved` ×2 (the vendored test predates the 2026-09-01 standard change), `serializer-not-well-formed` ×3 (one, the issue-44 attribute case; two, `xml-serialization.xhtml` doctype subtests expecting unquoted `"""` inside a `PUBLIC` literal), `serializer-another-tree` ×1 (issue 45). The section below says which of these is the engine's doing |
+
+### `dom/events`: 291 of 860, and what the other 569 are
+
+Phase 1440 vendored the family — 205 files under `dom/events/` at the pin, of
+which the copy keeps 201 (four were taken out again, named below), plus the six
+support files some of them load — and the runner takes 179 of them as test files, of which 860
+subtests are reported at the default sixty-second wall clock. 569 pass. The 291
+that do not are 285 lines below, four of them a `glob:` for a name the harness
+only writes when it gets that far, and every one of them names something the
+engine does not have rather than a rule it gets wrong, which is why they can be
+said in fourteen words.
+
+**Four files were vendored and then taken out of the tree.**
+`scrolling/scrollend-event-handler-content-attributes.html` and
+`scrolling/scrollend-event-not-fired-after-removing-scroller.tentative.html`
+came first: which subtests either one reports changes with how fast the page
+runs, because a `promise_test` that never settles leaves its neighbours
+`NOTRUN`, and one of the two asks a question that then never gets asked — so a
+line for it is sometimes a stale line and sometimes an unlisted failure, the
+listing cannot hold it either way, and the copy refuses the file rather than the
+listing. `scrolling/save-iframe-scroll-offset-when-display-none.html` and the
+`.sub.html` it loads left the same way in the same phase, for the second half of
+the same reason: the outer page fails on this head, while a lot that carries a
+pull request with iframe scroll offsets reads the very same three lines as
+unexpected passes. A listed failure that passes in someone else's lot is a line
+nobody owns, so #1440 gives the question up until `scrollend` and scroll
+animation land together.
+
+**The listing is measured at the runner's own wall clock, and the longer the
+clock the fewer names it has.** `make wpt` runs a file for sixty seconds and
+gives the harness a timeout multiplier from that number; a page whose first
+`promise_test` never settles spends whatever it is given inside that one test, so
+at sixty seconds it reaches the point of naming its neighbours and at six hundred
+it does not. Twelve of this family's subtests are named only at the default sixty
+seconds, which CI found on the head commit: a listing written from a run with
+`--timeout 120` is not the listing `make wpt` needs. Four of the family's lines
+are therefore a `glob:` — for the files whose names move,
+`Event-dispatch-on-disabled-elements.html`,
+`scrollend-event-fired-for-scrollIntoView.html`, where every subtest the pattern
+could catch is a failing one and no passing subtest of the file matches it, and a
+`glob:` a clock never matches is said as a stale line all the same.
+
+**The sanitizer lane is a second clock, and says what it cannot see.**
+`make asan-wpt` runs the same listing at `--timeout 600`, where the same pages
+report 12,486 subtests rather than 12,630 and never name **59** of this family's
+lines: 36 of the four `webkit-*-event.html` files, 17 in `dom/events/scrolling/`,
+and `handler-count.html` (2), `Event-dispatch-on-disabled-elements.html` (its
+three globs) and `focus-event-document-move.html`. CI found all of them on the
+head commit (run 52079506477); they are reproducible here without a sanitizer
+build, with `python3 tools/conformance/run_wpt.py --timeout 600 --absent-listing-ok`,
+which loses 64 of the lines on this machine. So the lane runs with
+`--absent-listing-ok`: an absent line is printed and counted, and does not fail
+the run. It is not a looser listing — a listed subtest that *passes* there is
+still an error, and a failure that is not listed still one. Staleness of the
+listing as such is caught by `make wpt`, which is the run the file is written
+from; the sanitizer lane's job is memory, not the list.
+
+Three rules of the family did ship with the phase, and are the reason the count
+is 569 and not 522:
+
+| Reason | Subtests | What it is |
+| :--- | ---: | :--- |
+| `no-scroll-animation` | 78 | Nothing scrolls. `dom/events/scrolling/` drives a scroll through `testdriver` and waits for the `scroll` and `scrollend` that follow; the engine has neither a scroll anchor that fires `scrollend` nor an animated scroll to wait for, so a file ends in `Test timed out` or in `No scroll event received for target [object Window]` |
+| `no-user-input-channel` | 61 | The subtest asks for real input. `testdriver.js`'s `action_sequence()` — a `pointerMove`/`pointerDown`/`pointerUp`, a click the page sends itself — has no channel in the headless runner, which answers `Error: action_sequence() is not implemented by the implementation`; the rest of the file then does not run |
+| `no-animation-timeline` | 49 | The engine never fires a real `animationend` or `transitionend`. `grep animationend\|transitionend src/` finds the name in the event-class table and in no dispatch site, so the four `webkit-*-event.html` files and `EventListener-invoke-legacy.html` wait at `waitForEventThenAnimationFrame` for a tick that does not exist |
+| `form-activation-on-dispatched-click` | 28 | A dispatched `click` does not run a control's activation behaviour: `Event-dispatch-click.html` wants the checkbox it dispatches on to end up checked, `Event-dispatch-single-activation-behavior.html` counts the activation steps of one click over a shadow tree, and both read a list of lengths that differ |
+| `body-handler-own-attribute` | 24 | `Body-FrameSet-Event-Handlers.html` writes `body.onblur = {}` and asks what `getAttribute("onblur")` and the window's own `onblur` hold. The engine's event handler attribute is one slot per name rather than the content attribute plus the reflect to the window, so the pair answers `"object"` where the test wanted `"function"` |
+| `not-fully-active-listeners` | 17 | DOM skips the listeners of a target whose relevant global object is not fully active. The engine has one realm per document and dispatches to a detached frame's listeners anyway, so `event-listener-not-fully-active-target.html` counts `2` where it expected `1` — and the same for a document an iframe has navigated away from and a node adopted into such a document |
+| `no-performance-interface` | 7 | Two faces of one absence: `Performance` is not bound as an `EventTarget` (`performance.addEventListener is not a function`, in `event-global-event-targets.html` and `passive-by-default-non-node.html`), and an `Event` constructed from its init reads `performance.now()`, which needs the same interface on the right global |
+| `window-event-semantics` | 6 | `window.event` is the Window's own property that follows the dispatch, not a property of each event interface: `event-global.html` wants it `undefined` inside a shadow tree and inside `window.onerror`, and writable from a script |
+| `cross-realm-handle-event` | 5 | An object from another realm whose `handleEvent` is looked up by the ordinary rule is not recognized as a listener here: the internal slots do not cross realms, so the test reads `undefined` where it wanted `"object"` |
+| `incumbent-global-across-frames` | 4 | `EventListener-incumbent-global-1/2.sub.html` ask which global a listener is called with across a `postMessage`, and the answer needs the incumbent global of the call — which frame's settings object is on the stack — held across the boundary |
+| `error-event-across-globals` | 2 | An exception thrown in a listener is reported as an `error` event on the *listener's* global. `Event-dispatch-throwing-multiple-globals.html` puts the listener in an iframe's srcdoc and reads that iframe's `errorEvent`, which the engine leaves `undefined` |
+| `shadow-retarget-related-target` | 2 | The `relatedTarget` and `offsetX` of a mouse event are not adjusted as the event crosses a shadow boundary, which the two files read out of a closed tree's `composedPath()` |
+| `is-trusted-not-an-own-accessor` | 1 | `isTrusted` should be an own accessor of the instance the UA created; `Object.getOwnPropertyDescriptor(new Event(''), 'isTrusted')` is `undefined` here because the engine puts it on the prototype |
+| `unclamped-event-timestamp` | 1 | `Event-timestamp-safe-resolution.html` reads `timeStamp` twice around a busy loop and wants the 100 µs clamping of the specification; the engine gives the clock's own resolution |
 
 ### The encoding script tests: what the standard changed under them
 

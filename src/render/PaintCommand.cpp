@@ -1,4 +1,6 @@
 #include <cctype>
+#include <sstream>
+#include <sstream>
 #include "litebird/render/PaintCommand.hpp"
 #include "litebird/common/StackLimit.hpp"
 #include "litebird/render/FontRenderer.hpp"
@@ -437,6 +439,55 @@ bool box_clips(const LayoutBox& box) {
     return s.overflow != Overflow::Visible || s.contains_paint();
 }
 
+/// `transform-origin` as an offset from the border box's top-left corner
+/// (CSS Transforms 1 s6). Keywords are `left`/`center`/`right` and
+/// `top`/`center`/`bottom`, a percentage is of the box's width or height, and
+/// a length is taken as pixels. A missing value is the centre.
+static Point transform_origin_offset(const std::string& text, float width, float height) {
+    std::vector<std::string> tokens;
+    std::istringstream in(text);
+    for (std::string t; in >> t;) tokens.push_back(t);
+    auto keyword = [](const std::string& t) -> int {
+        if (t == "left" || t == "top") return 0;
+        if (t == "center") return 1;
+        if (t == "right" || t == "bottom") return 2;
+        return -1;
+    };
+    // Each token as a fraction-or-length: `frac` set for keywords and percentages.
+    struct Part { bool is_frac; float value; bool vertical_keyword; bool horizontal_keyword; };
+    auto part = [&](const std::string& t) -> Part {
+        const int k = keyword(t);
+        if (k >= 0) {
+            const float frac = k == 0 ? 0.0f : (k == 1 ? 0.5f : 1.0f);
+            return {true, frac, t == "top" || t == "bottom", t == "left" || t == "right"};
+        }
+        if (!t.empty() && t.back() == '%') {
+            float v = 0.0f;
+            try { v = std::stof(t.substr(0, t.size() - 1)); } catch (...) {}
+            return {true, v / 100.0f, false, false};
+        }
+        float v = 0.0f;
+        try { v = std::stof(t); } catch (...) {}
+        return {false, v, false, false};
+    };
+    Part x{true, 0.5f, false, false}, y{true, 0.5f, false, false};
+    if (tokens.size() == 1) {
+        Part p = part(tokens[0]);
+        if (p.vertical_keyword) y = p; else x = p;
+    } else if (tokens.size() >= 2) {
+        Part a = part(tokens[0]), b = part(tokens[1]);
+        // `top left` is written `left top`: a vertical keyword first, or a
+        // horizontal keyword second, swaps the two.
+        if (a.vertical_keyword || b.horizontal_keyword) std::swap(a, b);
+        x = a;
+        y = b;
+    }
+    const float ox = x.is_frac ? x.value * width : x.value;
+    const float oy = y.is_frac ? y.value * height : y.value;
+    return Point(ox, oy);
+}
+
+
 /// A non-identity transform creates a stacking context (CSS Transforms 1 s3).
 bool box_has_transform(const LayoutBox& box) {
     const ComputedStyle& s = *box.style;
@@ -572,6 +623,22 @@ void stroke_decoration_line(TextDecorationStyle style, float x, float width, flo
 
 }  // namespace
 
+}  // namespace
+
+TransformMatrix2D box_transform_matrix(const LayoutBox& box) {
+    const ComputedStyle& s = *box.style;
+    if (!s.has_transform) return TransformMatrix2D::identity();
+    const Rect border = box.dimensions.border_box();
+    const Point origin = transform_origin_offset(s.transform_origin, border.width, border.height);
+    const float px = border.x + origin.x;
+    const float py = border.y + origin.y;
+    return TransformMatrix2D::translation(px, py)
+        .multiply(s.transform_matrix)
+        .multiply(TransformMatrix2D::translation(-px, -py));
+}
+
+namespace {
+
 void emit_text_decoration(const ComputedStyle& s, const Rect& rect, DisplayList& list) {
     if (!s.has_text_decoration() || rect.width <= 0.0f) return;
 
@@ -636,6 +703,7 @@ DrawTextCommand fragment_text_command(const InlineFragment& frag) {
     text_cmd.font_size = fs.font_size;
     text_cmd.font_weight = fs.font_weight;
     text_cmd.font_family = fs.font_family;
+    text_cmd.language = fs.lang;
     text_cmd.font_italic = fs.font_style != FontStyle::Normal;
     text_cmd.font_oblique_skew = fs.oblique_skew();
     text_cmd.font_kerning = fs.kerning_enabled();
@@ -698,6 +766,7 @@ void collect_text_clip_runs(const std::shared_ptr<LayoutBox>& box, std::vector<D
                 cmd.font_size = fs.font_size;
                 cmd.font_weight = fs.font_weight;
                 cmd.font_family = fs.font_family;
+                cmd.language = fs.lang;
                 cmd.font_italic = fs.font_style != FontStyle::Normal;
                 cmd.font_oblique_skew = fs.oblique_skew();
                 cmd.font_kerning = fs.kerning_enabled();
@@ -732,6 +801,7 @@ void collect_text_clip_runs(const std::shared_ptr<LayoutBox>& box, std::vector<D
                 cmd.font_size = s.font_size;
                 cmd.font_weight = s.font_weight;
                 cmd.font_family = s.font_family;
+                cmd.language = s.lang;
                 cmd.font_italic = s.font_style != FontStyle::Normal;
                 cmd.font_oblique_skew = s.oblique_skew();
                 cmd.font_kerning = s.kerning_enabled();
@@ -753,6 +823,7 @@ void collect_text_clip_runs(const std::shared_ptr<LayoutBox>& box, std::vector<D
             cmd.font_size = s.font_size;
             cmd.font_weight = s.font_weight;
             cmd.font_family = s.font_family;
+            cmd.language = s.lang;
             cmd.font_italic = s.font_style != FontStyle::Normal;
             cmd.font_oblique_skew = s.oblique_skew();
             cmd.font_kerning = s.kerning_enabled();
@@ -1093,7 +1164,14 @@ if (!skip_cell_chrome && !box->background_propagated && s.has_background_image) 
 
 // 2. Borders
 const auto& bw = box->dimensions.border;
-if (!skip_cell_chrome && (bw.top > 0 || bw.right > 0 || bw.bottom > 0 || bw.left > 0)) {
+const auto& bs = s.border_style;
+// A width paints only when its edge's style draws (`none` and `hidden` paint
+// nothing — CSS 2.1 §8.5.3), so a width with no drawing style is no ring.
+const bool border_paints = (bw.top > 0 && border_style_draws(bs.top)) ||
+                           (bw.right > 0 && border_style_draws(bs.right)) ||
+                           (bw.bottom > 0 && border_style_draws(bs.bottom)) ||
+                           (bw.left > 0 && border_style_draws(bs.left));
+if (!skip_cell_chrome && (border_paints || box->collapsed_border_owned)) {
     DrawBorderCommand cmd;
     cmd.rect = box->dimensions.border_box();
     cmd.width = native_button_chrome ? EdgeSizes(1.0f) : bw;
@@ -1360,6 +1438,7 @@ if (!box->line_boxes.empty()) {
         cmd.font_size = ms.font_size;
         cmd.font_weight = ms.font_weight;
         cmd.font_family = ms.font_family;
+        cmd.language = ms.lang;
         cmd.font_italic = ms.font_style != FontStyle::Normal;
         cmd.font_oblique_skew = ms.oblique_skew();
         cmd.font_kerning = ms.kerning_enabled();
@@ -1846,7 +1925,12 @@ if (!box->line_boxes.empty()) {
 
             // Fragment border
             const auto& fbw = fs.border_width;
-            if (fbw.top > 0 || fbw.right > 0 || fbw.bottom > 0 || fbw.left > 0) {
+            const auto& fbs = fs.border_style;
+            const bool frag_border_paints = (fbw.top > 0 && border_style_draws(fbs.top)) ||
+                                            (fbw.right > 0 && border_style_draws(fbs.right)) ||
+                                            (fbw.bottom > 0 && border_style_draws(fbs.bottom)) ||
+                                            (fbw.left > 0 && border_style_draws(fbs.left));
+            if (frag_border_paints) {
                 DrawBorderCommand b_cmd;
                 b_cmd.rect = frag.rect;
                 b_cmd.width = fbw;
@@ -1934,6 +2018,7 @@ if (box->box_type == BoxType::TextNode) {
             cmd.font_size = s.font_size;
             cmd.font_weight = s.font_weight;
             cmd.font_family = s.font_family;
+            cmd.language = s.lang;
             cmd.font_italic = s.font_style != FontStyle::Normal;
             cmd.font_oblique_skew = s.oblique_skew();
             cmd.font_kerning = s.kerning_enabled();
@@ -1958,6 +2043,7 @@ if (box->box_type == BoxType::TextNode) {
         cmd.font_size = s.font_size;
         cmd.font_weight = s.font_weight;
         cmd.font_family = s.font_family;
+        cmd.language = s.lang;
         cmd.font_italic = s.font_style != FontStyle::Normal;
         cmd.font_oblique_skew = s.oblique_skew();
         cmd.font_kerning = s.kerning_enabled();
@@ -2190,7 +2276,7 @@ void paint_atom(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLay
     const bool has_opacity = s.opacity < 1.0f;
     if (has_opacity) list.add(PushOpacityCommand{s.opacity});
     const bool has_t = box_has_transform(*box);
-    if (has_t) list.add(PushTransformCommand{s.transform_matrix});
+    if (has_t) list.add(PushTransformCommand{box_transform_matrix(*box)});
 
     // The box's own border and background are not inside its overflow clip:
     // CSS 2.1 11.1.1 clips a box's *contents*, not its chrome. This used to

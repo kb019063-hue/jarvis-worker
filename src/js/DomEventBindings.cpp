@@ -1004,10 +1004,37 @@ JsValue event_target_receiver(Realm& realm) {
     return self;
 }
 
+// DOM §"default passive value", which the HTML spec's note on passive event
+// listeners is written for: four event types are passive by default, but only
+// on the objects whose scroll the page would cancel — the Window, an HTML
+// Document, and that document's root element and body element. On a `div`, on a
+// plain `EventTarget`, or for any other event type the ordinary default of
+// `false` stands, and so the rule needs both the type and the target.
+bool default_passive_for(Realm& realm, const JsValue& target, const std::string& type) {
+    if (type != "wheel" && type != "mousewheel" && type != "touchstart" && type != "touchmove") {
+        return false;
+    }
+    if (realm.window.is_object() && target.object_val == realm.window.object_val) return true;
+    Node* node = node_ptr(target);
+    if (!node) return false;
+    if (node->is_document()) return true;
+    if (!node->is_element()) return false;
+    auto document = node->owner_document();
+    if (!document) return false;
+    Node* root = document->document_element().get();
+    Node* body = document->body().get();
+    return node == root || node == body;
+}
+
 struct ListenerOptions {
     bool capture{false};
     bool once{false};
     bool passive{false};
+    /// Whether the page wrote `passive` at all. An absent member, an
+    /// `undefined` one and a `null` one are not a decision: the WebIDL member
+    /// is `boolean? passive = null`, and DOM then asks the target for its
+    /// default. Only a value that converts answers for the listener.
+    bool passive_explicit{false};
     JsValue signal;
 };
 
@@ -1017,7 +1044,9 @@ ListenerOptions read_options(const JsValue& value, bool for_removal) {
         options.capture = to_bool(value.get_property("capture"));
         if (!for_removal) {
             options.once = to_bool(value.get_property("once"));
-            options.passive = to_bool(value.get_property("passive"));
+            const JsValue passive = value.get_property("passive");
+            options.passive_explicit = !passive.is_nullish();
+            options.passive = options.passive_explicit && to_bool(passive);
             options.signal = value.get_property("signal");
         }
     } else {
@@ -1046,11 +1075,18 @@ void setup_event_target(Iface& I) {
         require_args(args, 2, "EventTarget.addEventListener");
         const std::string type = to_str(args[0]);
         const JsValue& callback = args[1];
-        if (callback.is_nullish()) return undefined();
-        if (!callback.is_object_like()) {
+        // The callback is Argument 1, so it is converted first: a listener that
+        // is neither callable nor null throws before the dictionary is read at
+        // all, which is what Chromium and `main` both do. The dictionary is
+        // converted next, and still before the algorithm looks at the callback —
+        // so a page's `passive`, `once` and `signal` getters run, and a `signal`
+        // that is not an AbortSignal throws, for
+        // `addEventListener(type, null, options)` too.
+        if (!callback.is_nullish() && !callback.is_object_like()) {
             js_throw_type_error("Failed to execute 'addEventListener' on 'EventTarget': parameter 2 is not of type 'Object'.");
         }
         ListenerOptions options = read_options(js_arg(args, 2), false);
+        if (!options.passive_explicit) options.passive = default_passive_for(r, target, type);
         if (!options.signal.is_undefined()) {
             bool aborted = false;
             if (!on_abort(options.signal, nullptr, aborted)) {
@@ -1058,6 +1094,7 @@ void setup_event_target(Iface& I) {
             }
             if (aborted) return undefined();
         }
+        if (callback.is_nullish()) return undefined();
         ListenerStore& store = *listeners_of(r, target, true);
         for (const auto& existing : store.items) {
             if (!existing->is_handler && existing->type == type && existing->capture == options.capture &&
@@ -1092,8 +1129,15 @@ void setup_event_target(Iface& I) {
         require_args(args, 2, "EventTarget.removeEventListener");
         const std::string type = to_str(args[0]);
         const JsValue& callback = args[1];
+        // The same order: the callback's type first, then the dictionary, so the
+        // `capture` getter runs for a callback that is `null` and not for one
+        // that is a number. `passive` and `once` are not members of
+        // EventListenerOptions, so removing reads neither.
+        if (!callback.is_nullish() && !callback.is_object_like()) {
+            js_throw_type_error("Failed to execute 'removeEventListener' on 'EventTarget': parameter 2 is not of type 'Object'.");
+        }
+        ListenerOptions options = read_options(js_arg(args, 2), true);
         if (callback.is_nullish()) return undefined();
-        const ListenerOptions options = read_options(js_arg(args, 2), true);
         ListenerStore* store = listeners_of(r, target, false);
         if (!store) return undefined();
         for (const auto& existing : store->items) {
@@ -1144,6 +1188,34 @@ const char* const kWindowHandlers[] = {
     "offline", "online", "pagehide", "pageshow", "popstate", "rejectionhandled", "storage", "unhandledrejection",
     "unload",
 };
+
+// HTML's legacy prefixed animation event handlers. The attribute is written all
+// lowercase — `onwebkitanimationend` — while the event type it names keeps its
+// capitals, `webkitAnimationEnd` (HTML §"event handlers on elements, Document
+// objects, and Window objects", the table of legacy-prefixed names). They are
+// not aliases of the unprefixed handler: DOM's listener filtering answers a
+// prefixed name to an unprefixed event only when the event is trusted, and an
+// event the page dispatches itself never is.
+struct PrefixedHandler {
+    const char* attribute;
+    const char* event_type;
+};
+
+const PrefixedHandler kLegacyPrefixedHandlers[] = {
+    {"onwebkitanimationstart", "webkitAnimationStart"},
+    {"onwebkitanimationiteration", "webkitAnimationIteration"},
+    {"onwebkitanimationend", "webkitAnimationEnd"},
+    {"onwebkittransitionend", "webkitTransitionEnd"},
+};
+
+// The attribute a handler of this event type is written in. Every other name is
+// the type with `on` in front of it, capitals and all.
+std::string handler_attribute_name(const std::string& type) {
+    for (const auto& legacy : kLegacyPrefixedHandlers) {
+        if (type == legacy.event_type) return legacy.attribute;
+    }
+    return "on" + type;
+}
 
 // Handlers that, written on <body>, belong to the window.
 bool is_window_reflecting(const std::string& type) {
@@ -1197,7 +1269,7 @@ JsValue compile_handler(Realm& realm, const std::string& type, const std::string
     if (!realm.window.is_object()) return null();
     JsValue eval_function = realm.window.get_property("eval");
     if (!eval_function.is_function()) return null();
-    const std::string program = "(function on" + type + "(event) {\n" + source + "\n})";
+    const std::string program = "(function " + handler_attribute_name(type) + "(event) {\n" + source + "\n})";
     JsValue compiled = null();
     JsValue thrown;
     const bool ok = js_capture_throw([&] {
@@ -1225,7 +1297,7 @@ JsValue frozen_ports(std::vector<JsValue> ports) {
 JsValue get_event_handler(Realm& realm, const JsValue& target, const std::string& type) {
     ListenerStore* store = listeners_of(realm, target, false);
     Element* source = handler_attribute_source(realm, target, type);
-    const std::string* text = source ? source->attribute("on" + type) : nullptr;
+    const std::string* text = source ? source->attribute(handler_attribute_name(type)) : nullptr;
     if (store) {
         auto found = store->handlers.find(type);
         if (found != store->handlers.end()) {
@@ -1278,9 +1350,10 @@ JsValue handler_target(Realm& realm, const std::string& type) {
     return self;
 }
 
-void define_handler(Iface& I, const char* type) {
-    const std::string name = std::string("on") + type;
-    const std::string event_type = type;
+// The accessor for one event handler attribute, named as HTML names it and
+// keyed by the event type it listens for. The two differ only for the four
+// legacy prefixed animation handlers.
+void define_handler_as(Iface& I, const std::string& name, const std::string& event_type) {
     Realm& realm = I.realm;
     define_accessor_value(I.proto, name.c_str(),
         make_function(realm, name.c_str(), 0, [event_type](Realm& r, Args) -> JsValue {
@@ -1295,9 +1368,14 @@ void define_handler(Iface& I, const char* type) {
 } // namespace
 
 void define_event_handlers(Iface& I, bool window_reflecting) {
-    for (const char* type : kGlobalHandlers) define_handler(I, type);
+    for (const char* type : kGlobalHandlers) {
+        define_handler_as(I, std::string("on") + type, type);
+    }
+    for (const auto& legacy : kLegacyPrefixedHandlers) {
+        define_handler_as(I, legacy.attribute, legacy.event_type);
+    }
     if (window_reflecting) {
-        for (const char* type : kWindowHandlers) define_handler(I, type);
+        for (const char* type : kWindowHandlers) define_handler_as(I, std::string("on") + type, type);
     }
 }
 
@@ -1386,7 +1464,7 @@ void invoke_listeners(Realm& realm, EventState& state, const JsValue& event, con
 
     // A handler written as an attribute is a listener from the start.
     if (Element* source = handler_attribute_source(realm, entry.object, state.type)) {
-        if (source->has_attribute("on" + state.type)) {
+        if (source->has_attribute(handler_attribute_name(state.type))) {
             ensure_handler_listener(*listeners_of(realm, entry.object, true), state.type, true);
         }
     }
@@ -1753,6 +1831,15 @@ bool on_abort(const JsValue& signal, std::function<void()> algorithm, bool& abor
     aborted = state->aborted;
     if (!aborted && algorithm) state->algorithms.push_back(std::move(algorithm));
     return true;
+}
+
+JsValue new_abort_signal(Realm& realm) { return new_signal(realm); }
+
+void abort_signal(Realm& realm, const JsValue& signal, const JsValue& reason) { signal_abort(realm, signal, reason); }
+
+JsValue abort_signal_reason(const JsValue& signal) {
+    const AbortSignalState* state = state_of<AbortSignalState>(signal);
+    return state ? state->reason : JsValue::make_undefined();
 }
 
 void register_event_interfaces() {

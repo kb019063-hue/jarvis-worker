@@ -3572,6 +3572,17 @@ bool normalize_value(const std::string& property, const std::string& text, std::
             return true;
         }
     }
+    // A calculation that divides one length-percentage by another is kept as
+    // written where a number is wanted, and its computed value is the ratio:
+    // Chromium 158 reads `zoom: calc(2px / 1em)` back as written, computes
+    // `0.125`, and folds no such division into `calc(<n>)` (Phase 1463).
+    // `wanted` is `kNumber` for a number's slot, or the mask a `tab-size` takes.
+    const auto keeps_quotient = [&](const std::string& text, unsigned wanted) {
+        litebird::CalcNode tree;
+        return litebird::calc_parse(text, tree) &&
+               (litebird::calc_detail::type_mask(tree) & wanted) != 0u &&
+               litebird::has_dimension_quotient(tree);
+    };
     // These longhands accept a length-percentage. Other grammars (including
     // length-only and number-valued properties) need their own type checks.
     if (at_declaration_eof && eof_length_math_property(property)) {
@@ -3680,6 +3691,14 @@ bool normalize_value(const std::string& property, const std::string& text, std::
             // normalize_length below. A time or an angle is not a line-height
             // and is refused there, as a text that does not parse is.
             if (!litebird::grid_calc_family(lower).empty()) {
+                // A division of one length-percentage by another is kept as
+                // written, as the references keep it: `line-height: calc(10px /
+                // 2em)` reads back as written and computes `5px` (Phase 1463,
+                // and Phase 3691's `length_over_length` before it).
+                if (keeps_quotient(lower, litebird::calc_detail::kNumber)) {
+                    out = value;
+                    return true;
+                }
                 litebird::CalcTriple triple;
                 if (litebird::calc_eval_text(value, litebird::CalcContext{}, triple)) {
                     if (!triple.dimension) {
@@ -3755,6 +3774,10 @@ bool normalize_value(const std::string& property, const std::string& text, std::
             // A calc() is a number: a static one folds into "calc(<n>)", the
             // rest is kept written the way a calculation serializes.
             if (!litebird::grid_calc_family(lower).empty()) {
+                if (keeps_quotient(lower, litebird::calc_detail::kNumber)) {
+                    out = value;
+                    return true;
+                }
                 litebird::CalcTriple triple;
                 if (litebird::calc_eval_text(lower, litebird::CalcContext{}, triple) && !triple.dimension) {
                     out = "calc(" + litebird::calc_num_text(triple.number) + ")";
@@ -3782,9 +3805,14 @@ bool normalize_value(const std::string& property, const std::string& text, std::
             }
             if (!litebird::grid_calc_family(lower).empty()) {
                 const std::string math = ascii_lower(value);
+                if (!litebird::calc_detail::operator_spacing_ok(math)) return false;
+                if (keeps_quotient(math, litebird::calc_detail::kNumber | litebird::calc_detail::kLength |
+                                             litebird::calc_detail::kPercent)) {
+                    out = value;
+                    return true;
+                }
                 litebird::CalcTriple triple;
                 if (litebird::calc_eval_text(math, litebird::CalcContext{}, triple)) {
-                    if (!litebird::calc_detail::operator_spacing_ok(math)) return false;
                     if (!triple.dimension) {
                         out = "calc(" + litebird::calc_num_text(triple.number) + ")";
                         return true;
@@ -3850,6 +3878,10 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                 // (CSS Values 4 §10.1): `calc( 1+2 )` is refused.
                 if (!litebird::calc_detail::operator_spacing_ok(math)) return false;
                 const unsigned mask = litebird::calc_detail::type_mask(root);
+                if (mask == litebird::calc_detail::kNumber && litebird::has_dimension_quotient(root)) {
+                    out = value;
+                    return true;
+                }
                 if (mask == litebird::calc_detail::kNumber) {
                     litebird::CalcTriple triple;
                     if (!litebird::calc_eval_text(math, litebird::CalcContext{}, triple)) return false;
@@ -3912,6 +3944,10 @@ bool normalize_value(const std::string& property, const std::string& text, std::
             // its initial value.
             if (!litebird::grid_calc_family(lower).empty()) {
                 const std::string math = ascii_lower(value);
+                if (keeps_quotient(math, litebird::calc_detail::kNumber)) {
+                    out = value;
+                    return true;
+                }
                 litebird::CalcTriple triple;
                 if (litebird::calc_eval_text(math, litebird::CalcContext{}, triple)) {
                     // A `+` or a `-` with no space on each side is no operator
@@ -14824,7 +14860,8 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
     // `calc(-0.5)` to 0, reads `z-index: calc(2147483648)` as 2147483647, and
     // gives `column-count` at least one column). The declared text still
     // carries the `calc()`, which is what `element.style` answers.
-    if (computed.find("calc(") != std::string::npos) {
+    if (computed.find("calc(") != std::string::npos ||
+        !litebird::grid_calc_family(ascii_lower(computed)).empty()) {
         const auto rule = property_rules().find(name);
         if (rule != property_rules().end() && rule->second.kind == ValueKind::Integer) {
             // An `env()` this engine has no answer for leaves the calculation

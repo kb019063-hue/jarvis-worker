@@ -7809,7 +7809,18 @@ std::string StyleResolver::resolve_calc_functions(const std::string& value, floa
         std::string_view expr_slice = (fn_len == 5 && (value[fn_pos] | 0x20) == 'c')
                                           ? std::string_view(value).substr(content_start, content_end - content_start)
                                           : std::string_view(value).substr(fn_pos, (closed ? i : value.size()) - fn_pos);
-        const float val = evaluate_calc_expression(expr_slice, reference_size, &valid);
+        // A calculation that divides one length-percentage by another makes a
+        // **number**, not a length (CSS Values 4 §10.9): what this substitution
+        // writes is a length in px, so a number is no length here and the
+        // declaration is invalid -- `width: calc(4px / 2px)` keeps its initial
+        // `auto` and `width: calc(1em / 1px)` is no declaration at all, as
+        // Chromium 158 answers (Phase 1463).
+        const std::string_view whole(value);
+        if (!valid || litebird::calc_keeps_dimension_quotient(
+                           std::string(whole.substr(fn_pos, (closed ? i : value.size()) - fn_pos)))) {
+            valid = false;
+        }
+        const float val = valid ? evaluate_calc_expression(expr_slice, reference_size, &valid) : 0.0f;
         result += valid ? std::to_string(val) + "px" : std::string("invalid");
         at = closed ? i : value.size();
     }

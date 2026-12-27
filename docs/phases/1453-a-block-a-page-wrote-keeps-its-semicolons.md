@@ -91,12 +91,21 @@ of the five lists — where this tree finds none. The debt ledger therefore hold
 0 lines before and 0 after; what fell is the count of answers that owed a
 report.
 
-`make test` runs 1,246 suites, all passing, and the cross-origin harness its
+`make test` runs 1,268 suites, all passing, and the cross-origin harness its
 114 checks, with the layout door shut in `CssParser` — a parser every sheet in
 the engine goes through, which is why the suite and the three other lanes are
 run beside it: `make diff-values` 5,626 graded answers and 0 disagreements,
 unchanged; `make diff-style-api` 4,340 graded and 73 excluded and 0
-disagreements; `make diff-selectors` ok on its own shape checks.
+disagreements; `make diff-selectors` ok on its own shape checks. The count of
+suites is main's, not this row's: the branch was merged with `origin/main`,
+which brought Phases 1423, 1428, 1445 and 1446, after these lanes first ran.
+One of those touched the same lines — Phase 1423 decided a block's order when its
+parse ends, and gave `apply_declarations` a `partition_always` argument and a
+plain `parse_declarations(text)` call where this branch had put
+`parse_inline_declaration_list`. The merge keeps both: main's ordering and
+argument, this branch's boundary scan. Everything above was then re-run on the
+merged tree and reported here, including the layout lane against Chromium, whose
+36 pages and 321 graded boxes still disagree with it on none.
 The rule door was measured the same way, four bodies against both references
 before and after, and the suite holds all four with the `a:hover` control
 beside them.

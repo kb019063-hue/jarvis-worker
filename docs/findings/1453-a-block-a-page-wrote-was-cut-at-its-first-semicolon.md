@@ -78,8 +78,8 @@ and `{` together, and no caller asked it.
 and breaks on `;` or `}` at zero of all three. Inside a rule an unmatched `{`
 swallows the rule's closer, which is what tokenization does and what the
 object model's shield already did, and no sheet depends on the old cut: the
-1,246 suites, the four differentials, and the layout lane against Chromium all
-stand. It is not a general repair of `CssParser`, and it
+1,246 suites this branch ran before it took in `origin/main` — 1,268 after — the
+four differentials, and the layout lane against Chromium all stand. It is not a general repair of `CssParser`, and it
 claims nothing about the brace with nothing open: in the wrapper that brace
 closes a rule, and it still ends the value there. Measured, the answers agree
 with the written door anyway — `--x: a} b; color: red` computes

@@ -5903,17 +5903,15 @@ void setup_offscreen_canvas(Iface& I) {
             !RasterBudget::allows(static_cast<std::int64_t>(st.width), static_cast<std::int64_t>(st.height))) {
             return reject_with("IndexSizeError", "OffscreenCanvas.convertToBlob: canvas has invalid or over-budget dimensions.");
         }
-        std::shared_ptr<ImageData> bitmap;
-        if (st.context) {
-            bitmap = st.context->image_data();
-            if (!bitmap || bitmap->width != st.width || bitmap->height != st.height) {
-                return reject_with("IndexSizeError", "OffscreenCanvas.convertToBlob: backing store size mismatch.");
-            }
-        } else {
-            bitmap = std::make_shared<ImageData>();
-            bitmap->width = st.width;
-            bitmap->height = st.height;
-            bitmap->pixels.assign(static_cast<std::size_t>(st.width) * static_cast<std::size_t>(st.height), 0);
+        // HTML requires a rendering context before encoding. Dimension
+        // validation comes first: a zero-sized fresh canvas rejects with
+        // IndexSizeError, not InvalidStateError.
+        if (!st.context) {
+            return reject_with("InvalidStateError", "OffscreenCanvas.convertToBlob: canvas has no rendering context.");
+        }
+        std::shared_ptr<ImageData> bitmap = st.context->image_data();
+        if (!bitmap || bitmap->width != st.width || bitmap->height != st.height) {
+            return reject_with("IndexSizeError", "OffscreenCanvas.convertToBlob: backing store size mismatch.");
         }
         std::vector<uint8_t> png;
         if (!ImageDecoder::encode_png(*bitmap, png)) {

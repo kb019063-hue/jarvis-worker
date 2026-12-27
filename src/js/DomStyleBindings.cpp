@@ -14833,6 +14833,23 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         if (from != &element) value = computed_value(realm, *from, *from_block, name, depth + 1);
         return resolved(realm, element, element, block, name, value, depth);
     }
+    // CSS Sizing 3 §4.1: `auto` is the initial value of both min sizes and it
+    // computes to `0px` for every box but a flex or grid item, where it is the
+    // content-based minimum only the layout can find. Measured in Chromium
+    // 158.0.8127.0 over a block, an inline, an inline-block, a float, an
+    // absolutely positioned box, a table and its row, cell and column, a
+    // replaced box, a form control, an SVG element, `display: contents`, `br`
+    // and `option` -- `0px` on every one -- and over an item of a flex or grid
+    // container, `inline-flex` and `inline-grid` ones and a vertical writing
+    // mode's, which keep `auto`; a flex or grid *container* is no item and
+    // reads `0px`. A generated box is an item of the box its originating
+    // element made, so `::before` of a flex item is `0px` where the item
+    // itself is `auto` (task 930's first bullet, row 930).
+    if (one_of(name, {"min-width", "min-height"}) && ascii_lower(trim(value)) == "auto") {
+        const bool item = block.generated ? generated_box_is_item(realm, element, depth)
+                                          : element_is_flex_or_grid_item(realm, element, depth);
+        if (!item) return "0px";
+    }
     // The inherited legacy text and tap colours retain currentcolor, including
     // inside color-mix() and relative colors; it resolves on the recipient.
     const bool subject_color = (name == "-webkit-text-fill-color" || name == "-webkit-tap-highlight-color") &&

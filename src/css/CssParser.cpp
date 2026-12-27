@@ -1463,7 +1463,7 @@ bool CssParser::supports_declaration(std::string_view decl) const {
         "gap", "row-gap", "column-gap", "grid-gap", "grid-row-gap", "grid-column-gap",
         "grid-template-columns", "grid-template-rows", "grid-template-areas", "grid-area",
         "grid-column", "grid-row", "grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end",
-        "transform", "transform-origin", "filter", "backdrop-filter", "-webkit-backdrop-filter",
+        "transform", "transform-origin", "translate", "rotate", "scale", "filter", "backdrop-filter", "-webkit-backdrop-filter",
         "-webkit-appearance",
         // Registered properties both references answer a condition on:
         // `size` is a `@page` property and `-webkit-box-flex` a
@@ -2701,8 +2701,6 @@ void CssParser::parse_rule_body(Rule& rule) {
                 }
                 continue;
             }
-            flush_run();
-            seen_nested = true;
             const std::string resolved = resolve_nested_selectors(prelude);
             Rule nested;
             if (!resolved.empty()) {
@@ -2710,6 +2708,20 @@ void CssParser::parse_rule_body(Rule& rule) {
                 CssParser sub(probe);
                 nested = sub.parse_rule();
             }
+            if (nested.selectors.empty()) {
+                // The prelude is no selector, so this was never a nested rule:
+                // it is a bad declaration, its block goes with it, and the
+                // declarations before and after it are still the rule's own --
+                // which is how both references read
+                // `#r { top: {a; b}; color: red }` (finding 1453). Marking the
+                // item nested instead moved `color: red` into a rule of its
+                // own; it painted the same, and no sheet said so.
+                const std::size_t close = matching_close_brace(m_css, open);
+                m_cursor = close == std::string_view::npos ? m_css.size() : close + 1;
+                continue;
+            }
+            flush_run();
+            seen_nested = true;
             // The nested block's own rules see this rule as their parent. Its
             // slot is taken before its body is read, so it comes before them.
             const size_t slot = m_nested_rules.size();
@@ -3302,6 +3314,16 @@ Declaration CssParser::parse_declaration() {
 
     int paren_depth = 0;
     int bracket_depth = 0;
+    // CSS Syntax 3 5.4.2 ends a declaration at a semicolon "at node top-level",
+    // and 5.3.7 counts `(`, `[` and `{` as one open nest together, wherever a
+    // declaration list is consumed. The value scan counted the first two, so
+    // `--x: { a: b; c: d }` was cut at the `;` inside the block and `width: 30px`
+    // was read out of `--x: {color: red; width: 30px}` -- the cascade applied a
+    // declaration the page never wrote, and lost the one it wrote after a block
+    // (`--x: {a; b}; width: 25px`). jsdom 31.0.0 and Chromium 158.0.0 keep the
+    // block whole, as this file's own `declaration_end` and the CSSOM's
+    // `parse_declarations` already did (row 8, finding 1453).
+    int block_depth = 0;
     int url_depth = 0;
     char quote = '\0';
     // Whether the text so far ends in the function name `url`, an ident of its
@@ -3360,7 +3382,9 @@ Declaration CssParser::parse_declaration() {
         }
         if (c == '[') { ++bracket_depth; decl.value += advance(); continue; }
         if (c == ']' && bracket_depth > 0) { --bracket_depth; decl.value += advance(); continue; }
-        if (paren_depth == 0 && bracket_depth == 0 && (c == ';' || c == '}')) break;
+        if (c == '{') { ++block_depth; decl.value += advance(); continue; }
+        if (c == '}' && block_depth > 0) { --block_depth; decl.value += advance(); continue; }
+        if (paren_depth == 0 && bracket_depth == 0 && block_depth == 0 && (c == ';' || c == '}')) break;
         decl.value += advance();
     }
 

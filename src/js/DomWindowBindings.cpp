@@ -1327,6 +1327,9 @@ bool header_exposed_by_cors(
 // and `allow_local_files = false` (so XMLHttpRequest never reads local files).
 void perform(Realm& r, const RequestState& state, RequestResponse& out) {
     out = RequestResponse{};
+    if (r.document && !r.document->csp().allows_url("connect-src", state.url.href(true), r.document->url())) {
+        return;
+    }
     if (state.url.protocol() == "data:") {
         MimeType type;
         std::string body;
@@ -3073,6 +3076,13 @@ void run_inserted_script(Realm& realm, Element& script) {
         const std::string attr_charset = script.get_attribute("charset");
         EventLoop::default_loop().post_task([r, object, script_ref, raw_src, context, attr_charset]() {
             if (!r->alive || !r->document) return;
+            const std::string resolved_src = ResourceLoader::resolve_url(context.base_url, raw_src);
+            if (!resolved_src.empty() &&
+                !r->document->csp().allows_url("script-src-elem", resolved_src, r->document->url(),
+                                               script_ref->get_attribute("nonce"))) {
+                fire(*r, object, "error");
+                return;
+            }
             ResourceResponse resp = ResourceLoader::load_for_page(raw_src, context);
             if (!resp.success) {
                 if (r->alive) fire(*r, object, "error");
@@ -3913,6 +3923,7 @@ ImageSourceInfo compute_image_source_info(Realm& realm, const Document& doc, con
 std::shared_ptr<ImageData> decode_image_url_for_element(Document& doc, const Element& element, const std::string& raw) {
     if (doc.is_windowless() || raw.empty()) return nullptr;
     if (starts_with_data_scheme_ci(raw)) {
+        if (!doc.csp().allows_url("img-src", raw, doc.url())) return nullptr;
         MimeType mime;
         std::string body;
         if (!process_data_url(raw, mime, body)) return nullptr;
@@ -3931,6 +3942,7 @@ std::shared_ptr<ImageData> decode_image_url_for_element(Document& doc, const Ele
     ctx.referrer_policy = Document::element_referrer_policy(element, doc);
     const std::string resolved = ResourceLoader::resolve_url(ctx.base_url, raw);
     if (resolved.empty()) return nullptr;
+    if (!doc.csp().allows_url("img-src", resolved, doc.url())) return nullptr;
     bool in_cache = false;
     auto cached = doc.find_cached_image(resolved, in_cache);
     if (in_cache) return cached;

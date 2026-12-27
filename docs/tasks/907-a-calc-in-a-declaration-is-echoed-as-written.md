@@ -186,11 +186,20 @@ used `width` and a grid's gap are the zero too (a padded box 10 tall with its
 child at 0,0, a box 0 wide, two 10px rows 20 tall). 100 of the 170 readings
 differed on `main` and none differ now.
 
-The **math-function half is still open**: the layout's own calculator
-(`StyleResolver::parse_calc_primary`) knows `calc()`, `min()`, `max()` and
-`clamp()` and neither `abs()` nor `sign()`, so `width: abs(-4em)` is laid out as
-`auto` and `width: calc(abs(4em))` computes `0px` where Chromium answers `64px`
-for both. That is where to start, and it is a lane of its own.
+The **math-function half is mended in Phase 1480**
+([phase](../phases/1480-abs-and-sign-in-the-layout-calculator.md),
+[finding](../findings/1480-the-layout-calculator-knew-four-math-functions.md)):
+the layout's own calculator (`StyleResolver::parse_calc_primary`) knows
+`abs()` and `sign()` now, so `width: abs(-4em)` is laid out `64px` and
+`width: calc(abs(4em))` computes `64px`, as Chromium answers both; a percentage
+inside `abs()` waits for the containing block (`width: abs(50% - 10px)` is
+`390px` in an 800px box, not the page's answer), and a function that makes no
+length (`sign(-4em)`, `calc(0)`, `abs(0)`, `abs(-4em) + 4px`) is no
+declaration. 27 declarations are in
+`tests/suites/1480-abs-and-sign-in-the-layout-calculator.cpp`. What it leaves
+is above: a length with text beside it (`width: 4em + 4px` computes `4px` here
+and `auto` in Chromium), the number-slot echo of a kept call, and the
+percentage cases in this section.
 
 **Measure first**: which properties resolve a percentage against the containing
 block's width and which against its height (`margin-top: 10%` is of the

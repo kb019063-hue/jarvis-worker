@@ -1169,6 +1169,11 @@ bool will_validate(const Element& control) {
     return true;
 }
 
+// Defined with the Decimal arithmetic further down, beside the range it
+// judges by — the same code the sentence words its bounds from.
+bool number_validity_in_decimal(const Element& control, const std::string& type,
+                                const std::string& current, Validity& out);
+
 Validity validity(const Element& control) {
     Validity out;
     if (!is_submittable(control)) return out;
@@ -1256,6 +1261,19 @@ Validity validity(const Element& control) {
     }
 
     if (is_steppable_type(type)) {
+        // `number` and `range` are judged in Decimal, as Chromium's
+        // StepRange judges them (Phase 1478): the double path below lost the
+        // digit at the edges Phase 1436 measured — `1e-324` against a
+        // `1e-323` step is a quotient of 0.1 in Decimal and 0 in double, and
+        // a bound written `39.e0` never reached the comparison at all. The
+        // range is the one the sentence below this function already words
+        // from (`number_step_range`), so the flags and the message agree.
+        // The date/time family keeps the double path: its values are counts
+        // of days and milliseconds a double holds exactly.
+        if ((type == "number" || type == "range") &&
+            number_validity_in_decimal(control, type, current, out)) {
+            return out;
+        }
         double number = 0;
         if (parse_type_value(type, current, number)) {
             double min = 0, max = 0;
@@ -2174,6 +2192,31 @@ NumberStepRange number_step_range(const Element& control, const std::string& typ
     return range;
 }
 
+// The range and step flags of a `number` or `range` control, judged in
+// Decimal from the same `number_step_range` the sentence below words from:
+// underflow and overflow against the literal bounds, and step mismatch by
+// whether (value − base) / step is a whole number of steps, the quotient
+// computed in Decimal and rounded half away from zero as `decimal_round`
+// does. Returns false when the value is no finite Decimal, leaving the
+// double path in `validity` to answer.
+bool number_validity_in_decimal(const Element& control, const std::string& type,
+                                const std::string& current, Validity& out) {
+    const NumberStepRange range = number_step_range(control, type);
+    const Decimal number_value = decimal_from_string(current);
+    if (!decimal_is_finite(number_value)) return false;
+    if (range.has_min && decimal_compare(number_value, range.minimum) < 0) out.range_underflow = true;
+    if (range.has_max && decimal_compare(number_value, range.maximum) > 0) out.range_overflow = true;
+    const std::string* step_text = control.attribute("step");
+    const bool step_any = step_text && lower(*step_text) == "any";
+    if (!step_any) {
+        const Decimal quotient = decimal_div(decimal_sub(number_value, range.base), range.step);
+        if (decimal_is_finite(quotient) && decimal_compare(quotient, decimal_round(quotient)) != 0) {
+            out.step_mismatch = true;
+        }
+    }
+    return true;
+}
+
 std::string number_bound_text(const Element& control, bool underflow) {
     const char* name = underflow ? "min" : "max";
     const std::string* text = control.attribute(name);
@@ -2452,7 +2495,10 @@ std::vector<std::shared_ptr<Element>> invalid_controls(const Element& form_or_fi
 // --- Numbers & Date/Time ----------------------------------------------------------
 
 bool parse_number(const std::string& text, double& out) {
-    // -?digits(.digits)?([eE][+-]?digits)? or -?.digits...
+    // -?digits(.digits?)?([eE][+-]?digits)? or -?.digits...
+    // Chromium accepts a point with no fraction digits after it where digits
+    // came before (`39.e0`, `1.e-5`, `4.E+198` — measured in Phase 1436):
+    // a '.' demands a digit on one side of it, not specifically after it.
     std::size_t i = 0;
     const std::size_t n = text.size();
     if (i < n && text[i] == '-') ++i;
@@ -2462,7 +2508,6 @@ bool parse_number(const std::string& text, double& out) {
         ++i;
         std::size_t fraction = 0;
         while (i < n && text[i] >= '0' && text[i] <= '9') { ++i; ++fraction; }
-        if (fraction == 0) return false;
         digits += fraction;
     }
     if (digits == 0) return false;

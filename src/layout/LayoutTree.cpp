@@ -1,4 +1,5 @@
 #include "litebird/layout/LayoutTree.hpp"
+#include "litebird/render/PaintCommand.hpp"
 #include "litebird/css/DocumentStyles.hpp"
 #include "litebird/dom/Document.hpp"
 #include "litebird/dom/FormState.hpp"
@@ -1243,6 +1244,7 @@ std::shared_ptr<ImageData> load_image_and_animation_for_element(const Element& e
     if (src.empty()) return nullptr;
 
     if (starts_with_data_scheme(src)) {
+        if (doc && !doc->csp().allows_url("img-src", src, doc->url())) return nullptr;
         MimeType mime;
         std::string body;
         if (!process_data_url(src, mime, body)) return nullptr;
@@ -1289,6 +1291,7 @@ std::shared_ptr<ImageData> load_image_and_animation_for_element(const Element& e
 
     const std::string resolved = ResourceLoader::resolve_url(ctx.base_url, src);
     if (resolved.empty()) return nullptr;
+    if (doc && !doc->csp().allows_url("img-src", resolved, doc->url())) return nullptr;
 
     if (doc) {
         bool in_cache = false;
@@ -2187,8 +2190,9 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
             // is this box when it is positioned or transformed (Phase 1074).
             const bool transformed = box->style && box->style->has_transform;
             const bool is_layer = box->style && (box->style->is_positioned() || transformed);
-            el->set_layout_layer(is_layer, transformed ? box->style->transform_matrix.e : 0.0f,
-                                 transformed ? box->style->transform_matrix.f : 0.0f);
+            const TransformMatrix2D layer_matrix = transformed ? box_transform_matrix(*box) : TransformMatrix2D();
+            el->set_layout_layer(is_layer, transformed ? layer_matrix.e : 0.0f,
+                                 transformed ? layer_matrix.f : 0.0f);
         }
 
         // Synchronize inline elements (`<span>`, `<a>`, `<b>`, ...) and inline images from IFC fragments.

@@ -1392,20 +1392,32 @@ void CanvasRenderingContext2D::set_line_dash(const std::vector<float>& segments)
 // ---------------------------------------------------------------------------
 
 // §4.12.5.1's spacing rules, in the one place both the measurer and the painter
-// go through. The rule, as the standard puts it, is that a letter space follows
-// every typographic character unit and a word space additionally follows each
-// word-separator character — with the exception that neither applies to the first
-// character of the string, so `letterSpacing: 8px` on "ab" adds 8 and not 16.
+// go through. A letter space follows **every** character, the last one included:
+// Chromium 158 measures "a" 10px wider at `letterSpacing: 10px` and "abc" 30px
+// wider, and its `actualBoundingBoxRight` does not move, which is what says the
+// gap belongs in the advance rather than in the ink. A word space additionally
+// follows every U+0020 — a trailing one and a space between spaces too — unless
+// the string opens with a space, where Chromium measures no word spacing at all
+// (" b" at `wordSpacing: 20px` is the same 95.264 as at zero, and " b c" the
+// same 182.031).
 //
-// A `run` may hold several glyphs for one character (a base and its marks, or a
-// ligature). The space goes after the **last** of them, which is where the pen
-// really leaves the character: putting it after every glyph would space a base
-// away from its own accent, a visible break in Arabic and Devanagari.
-void CanvasRenderingContext2D::apply_text_spacing(std::vector<FontRenderer::ShapedGlyph>& run,
-                                                  const std::string& text,
-                                                  float letter_px, float word_px) {
-    if (run.empty()) return;
-    if (letter_px == 0.0f && word_px == 0.0f) return;
+// A `run` may hold several glyphs for one character (a base and its marks). The
+// space goes after the **last** of them, which is where the pen really leaves the
+// character: putting it after every glyph would space a base away from its own
+// accent, a visible break in Arabic and Devanagari.
+//
+// What is returned is the gap after the last character. No glyph follows it, so
+// it moves no ink and is not applied to one: the caller adds it to the advance,
+// which is Chromium's `measureText` width and nothing else.
+float CanvasRenderingContext2D::apply_text_spacing(std::vector<FontRenderer::ShapedGlyph>& run,
+                                                   const std::string& text,
+                                                   float letter_px, float word_px) {
+    if (run.empty()) return 0.0f;
+    if (letter_px == 0.0f && word_px == 0.0f) return 0.0f;
+    // Chromium 158 measures no word spacing in a string whose first character is
+    // a space: " b" and " b " are the widths they are at zero word spacing, while
+    // "b " and "a  " take it. The letter spacing is unaffected.
+    const bool word_spacing_applies = !text.empty() && text.front() != ' ';
 
     // The characters of `text`, so a space can be recognised. Only the number of
     // entries matters here, plus which are U+0020.
@@ -1448,6 +1460,7 @@ void CanvasRenderingContext2D::apply_text_spacing(std::vector<FontRenderer::Shap
     // of letters paints with no gap at all.
     std::size_t previous_end = std::string::npos;
     float previous_add = 0.0f;
+    float pending_after_last = 0.0f;
     for (std::size_t i = 0; i < run.size(); ++i) {
         // Is this glyph the end of its character? Yes unless the next glyph is a
         // mark that belongs to it.
@@ -1470,13 +1483,14 @@ void CanvasRenderingContext2D::apply_text_spacing(std::vector<FontRenderer::Shap
         const bool is_space = counts_agree ? (cps[i] == 0x20)
                                            : (char_index < cps.size() && cps[char_index] == 0x20);
         ++char_index;
-        // A space in the first position is not a word separator for this
-        // purpose: it takes the letter spacing and no word spacing. The last
-        // character of the run has no gap after it at all.
+        // Every character ends with a letter space; a U+0020 ends with the word
+        // space too unless the string opened with one.
         previous_end = i;
         previous_add = letter_px;
-        if (is_space && char_index > 1) previous_add += word_px;
+        if (is_space && word_spacing_applies) previous_add += word_px;
+        pending_after_last = previous_add;
     }
+    return pending_after_last;
 }
 
 namespace {
@@ -1595,6 +1609,12 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
     const bool kern = font_kerning == "none" ? false
         : font_kerning == "normal" ? true
         : text_rendering != "optimizeSpeed";
+    // CSS Text 3 §3.1, which Canvas 2D's spacing follows: a non-zero
+    // `letterSpacing` means the characters are not a ligature's to join, so
+    // the optional groups are not asked for. Chromium 158 does the same:
+    // `fi` at 100px is 82.988 with `letterSpacing: 10px`, two glyphs and two
+    // spaces, where the engine kept the ligature and answered 62.988.
+    const uint8_t lig = letter_spacing_px != 0.0f ? 0u : TrueTypeFont::kLigNormal;
     // Canvas plain text breaks shaping runs on Blink's
     // `TreatAsZeroWidthSpaceInComplexScript` set (`00AD`, `180E`, `200B`, `200E`,
     // `200F`, `202A..202E`, `FEFF`) and on UAX #9 bidi run boundaries when
@@ -1640,7 +1660,7 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
         if (!has_non_ascii && !has_sep) {
             return FontRenderer::instance().shape_text(
                 text, size_px, parsed.weight, parsed.family, italic, kern, true, false, width_class,
-                TrueTypeFont::kLigNormal, 0u, kSyntheticObliqueSkew, caps);
+                lig, 0u, kSyntheticObliqueSkew, caps);
         }
 
         const int base_level = text_direction_is_rtl() ? 1 : 0;
@@ -1725,7 +1745,7 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
                 const std::string_view slice(text.data() + b0, b1 - b0);
                 return FontRenderer::instance().shape_text(
                     slice, size_px, parsed.weight, parsed.family, italic, kern, false, false,
-                    width_class, TrueTypeFont::kLigNormal, script_ctx, kSyntheticObliqueSkew, caps);
+                    width_class, lig, script_ctx, kSyntheticObliqueSkew, caps);
             }
             // Bidi odd-level runs pass codepoints in visual (reversed) order with
             // `pre_reversed=true` so FontRenderer restores logical order for RTL
@@ -1738,7 +1758,7 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
             }
             return FontRenderer::instance().shape_text(
                 rev, size_px, parsed.weight, parsed.family, italic, kern, true, true, width_class,
-                TrueTypeFont::kLigNormal, script_ctx, kSyntheticObliqueSkew, caps);
+                lig, script_ctx, kSyntheticObliqueSkew, caps);
         };
 
         auto run_script_context = [&](std::size_t cp0, std::size_t cp1) -> uint32_t {
@@ -1784,7 +1804,7 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
     std::vector<FontRenderer::ShapedGlyph> shaped = shape_canvas_runs();
     // And the spacing, after shaping and before anything is measured: one call
     // for both, which is what keeps `measureText` and the painter in step.
-    apply_text_spacing(shaped, text, letter_spacing_px, word_spacing_px);
+    const float trailing = apply_text_spacing(shaped, text, letter_spacing_px, word_spacing_px);
     float advance = 0.0f;
     float min_x = 0.0f;
     float max_x = 0.0f;
@@ -1802,7 +1822,9 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
         if (-sg.y_offset > max_y_down) max_y_down = -sg.y_offset;
     }
     max_x = std::max(max_x, advance);
-    layout.advance = advance;
+    // The last character's gap: in the advance, which is what `measureText`
+    // answers and what `textAlign` centres on, and out of `max_x`, which is ink.
+    layout.advance = advance + trailing;
     const float condensable = (max_width > 0.0f && layout.advance > max_width && layout.advance > 0.0f)
                                   ? std::clamp(max_width / layout.advance, 0.02f, 1.0f)
                                   : 1.0f;

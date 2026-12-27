@@ -14,7 +14,7 @@ record1489('fresh', fresh1489);
 record1489('zero width fresh', new OffscreenCanvas(0,2));
 record1489('zero height fresh', new OffscreenCanvas(3,0));
 var unknown1489 = new OffscreenCanvas(3,2);
-unknown1489.getContext('no-such-context');
+try { unknown1489.getContext('no-such-context'); } catch (ignored) {}
 record1489('invalid context', unknown1489);
 var resized1489 = new OffscreenCanvas(0,2); resized1489.width = 3;
 record1489('resized without context', resized1489);

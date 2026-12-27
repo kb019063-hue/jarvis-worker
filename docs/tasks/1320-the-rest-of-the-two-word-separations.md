@@ -64,11 +64,17 @@ and leaves required ligatures (`rlig`) alone. Chromium 158.0.0 measured `fi` at
 The width did tell the two apart after all, because the two characters are
 spaced and the one ligature glyph was not.
 
-**Still open, and rows of their own:** Canvas 2D's own `letterSpacing` keeps
-its ligature and counts `n - 1` spaces where Chromium counts `n` (`fi` stays
-at 62.99 whatever `ctx.letterSpacing` says; `abc` is `+20` against the
-browser's `+30`), and justification is the standard's other door into the same
-rule.
+~~Canvas 2D's own `letterSpacing` keeps its ligature and counts `n - 1` spaces
+where Chromium counts `n` (`fi` stays at 62.99 whatever `ctx.letterSpacing`
+says; `abc` is `+20` against the browser's `+30`).~~ **Done in Phase 1483**
+([phase](../phases/1483-canvas-letter-spacing-counts-every-character.md),
+[finding](../findings/1483-the-canvas-counted-one-space-too-few.md)): the
+canvas spaces every character, the last one's gap in the advance alone, adds
+the word space to every `U+0020` unless the string opens with one, and shapes
+with `kLigNone` at a non-zero letter spacing, so `fi` is two glyphs 20px wider
+than the ligature — 70 of 70 Chromium readings within 0.02px.
+
+**Still open:** justification is the standard's other door into the same rule.
 
 ## Files
 

@@ -104,7 +104,9 @@ size_t Chunk::disassemble_instruction(std::ostream& os, size_t offset) const {
             os << " -> " << (offset + 3 - jump) << "\n";
             return offset + 3;
         }
-        case OpCode::OpCall: {
+        case OpCode::OpCall:
+        case OpCode::OpCallMethod:
+        case OpCode::OpConstruct: {
             uint8_t arg_count = code[offset + 1];
             os << " args=" << (int)arg_count << "\n";
             return offset + 2;

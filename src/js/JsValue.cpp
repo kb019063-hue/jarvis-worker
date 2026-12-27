@@ -1,4 +1,5 @@
 #include "litebird/js/JsValue.hpp"
+#include "litebird/js/Bytecode.hpp"
 #include "litebird/js/BigInt.hpp"
 #include "litebird/js/Heap.hpp"
 #include "litebird/js/JsOps.hpp"
@@ -387,7 +388,7 @@ bool function_implicit_property(const JsValue& fn, JsObject* cell, const std::st
     // nothing. What is still implicit is the one thing that must be — a
     // constructor's `prototype`, made on first read because most functions are
     // never constructors.
-    if (cell && name == "prototype" && fd->node && fd->is_constructor) {
+    if (cell && name == "prototype" && (fd->node || fd->bytecode_fn) && fd->is_constructor) {
         // Created on first use: most functions are never constructors.
         JsValue proto = JsValue::make_object();
         proto.define_property("constructor", fn, PropertyMap::Hidden);
@@ -405,7 +406,7 @@ bool function_has_implicit_property(const JsValue& fn, const std::string& name) 
     if (fn.type != JsType::Function) return false;
     const JsValue::FunctionData* fd = fn.function_data();
     if (!fd) return false;
-    return name == "prototype" && fd->node && fd->is_constructor;
+    return name == "prototype" && (fd->node || fd->bytecode_fn) && fd->is_constructor;
 }
 
 // True when `name` is the index of a character of the string that a String
@@ -644,7 +645,7 @@ JsObject* JsValue::property_cell(bool create) const {
     // Only a script function gets a cell for the asking. A native function
     // keeps its properties in a table until function_cell() is called on it.
     const FunctionData* fd = function_data();
-    if (type != JsType::Function || !fd || !fd->node) return nullptr;
+    if (type != JsType::Function || !fd || (!fd->node && !fd->bytecode_fn)) return nullptr;
     m_extra->cell = Heap::default_heap().allocate_object();
     // Which %Function.prototype% this one hangs under (§20.2.3.2,
     // §27.3.3.2): an async function and a generator function each have one of
@@ -777,7 +778,7 @@ JsValue JsValue::call_with_this(const JsValue& this_val, const std::vector<JsVal
     }
     // Functions compiled by the bytecode compiler carry no native entry point.
     if (type == JsType::Function && s_function_caller) {
-        return s_function_caller(*this, args, &this_val);
+        return s_function_caller(*this, args, &this_val, nullptr);
     }
     return JsValue::make_undefined();
 }
@@ -793,7 +794,7 @@ JsValue JsValue::construct(const std::vector<JsValue>& args, const JsValue* this
         return fn(args);
     }
     if (type == JsType::Function && s_function_caller) {
-        return s_function_caller(*this, args, this_val);
+        return s_function_caller(*this, args, this_val, new_target ? new_target : this);
     }
     return JsValue::make_undefined();
 }
@@ -1192,7 +1193,16 @@ std::string JsValue::to_string() const {
             if (const FunctionData* fd = function_data()) {
                 // A script function prints as its own source text. Code that
                 // tests for built-ins with /native code/ depends on that.
-                std::string text = js_function_source_text(fd->class_node ? fd->class_node.get() : fd->node.get());
+                std::string text;
+                if (fd->node || fd->class_node) {
+                    text = js_function_source_text(fd->class_node ? fd->class_node.get() : fd->node.get());
+                } else if (fd->bytecode_fn && fd->bytecode_fn->source &&
+                           fd->bytecode_fn->source_start < fd->bytecode_fn->source_end &&
+                           fd->bytecode_fn->source_end <= fd->bytecode_fn->source->size()) {
+                    text = fd->bytecode_fn->source->substr(
+                        fd->bytecode_fn->source_start,
+                        fd->bytecode_fn->source_end - fd->bytecode_fn->source_start);
+                }
                 if (!text.empty()) return text;
                 name = fd->name;
             }
@@ -2001,7 +2011,7 @@ JsValue JsValue::get_property(const std::string& name) const {
     JsObject* obj = property_cell();
     if (!obj && type == JsType::Function && name == "prototype") {
         const FunctionData* fd = function_data();
-        if (fd && fd->node && fd->is_constructor) obj = property_cell(true);
+        if (fd && (fd->node || fd->bytecode_fn) && fd->is_constructor) obj = property_cell(true);
     }
     if (obj) {
         // `__proto__` is an accessor on `Object.prototype` (Annex B.2.2.1,
@@ -2318,9 +2328,16 @@ std::string set_refusal_object_name(const JsValue& value) {
         // as `function name() { [native code] }`, which is what to_string
         // already answers for one.
         const JsValue::FunctionData* fd = value.function_data();
-        const std::string source =
-            fd && fd->node ? js_function_source_text(fd->class_node ? fd->class_node.get() : fd->node.get())
-                           : std::string();
+        std::string source;
+        if (fd && (fd->node || fd->class_node)) {
+            source = js_function_source_text(fd->class_node ? fd->class_node.get() : fd->node.get());
+        } else if (fd && fd->bytecode_fn && fd->bytecode_fn->source &&
+                   fd->bytecode_fn->source_start < fd->bytecode_fn->source_end &&
+                   fd->bytecode_fn->source_end <= fd->bytecode_fn->source->size()) {
+            source = fd->bytecode_fn->source->substr(
+                fd->bytecode_fn->source_start,
+                fd->bytecode_fn->source_end - fd->bytecode_fn->source_start);
+        }
         if (source.empty()) return value.to_string();
         if (source.size() > 128) return source.substr(0, 111) + "...<omitted>..." + source.substr(source.size() - 2);
         return source;

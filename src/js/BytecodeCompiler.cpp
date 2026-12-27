@@ -543,6 +543,17 @@ void BytecodeCompiler::emit_function_value(const FunctionNode& node, const std::
     const std::vector<std::string> params = node.simple_param_names();
     auto sub_fn = std::make_shared<BytecodeFunction>(
         node.name.empty() ? "__anon__" : node.name, static_cast<int>(params.size()));
+    sub_fn->length = node.length;
+    sub_fn->is_arrow = node.is_arrow;
+    sub_fn->is_strict = node.is_strict;
+    sub_fn->is_constructor = !node.is_arrow && !node.is_method && !node.is_async && !node.is_generator;
+    sub_fn->is_method = node.is_method;
+    sub_fn->is_async = node.is_async;
+    sub_fn->is_generator = node.is_generator;
+    sub_fn->source = node.source;
+    sub_fn->source_start = node.source_start;
+    sub_fn->source_end = node.source_end;
+
     BytecodeCompiler sub_compiler(sub_fn);
     sub_compiler.m_is_function = true;
     sub_compiler.m_is_strict = node.is_strict;
@@ -554,6 +565,10 @@ void BytecodeCompiler::emit_function_value(const FunctionNode& node, const std::
     for (const auto& p : params) {
         sub_compiler.add_local(p);
     }
+    if (!node.is_arrow) {
+        sub_compiler.add_local("this");
+        sub_compiler.add_local("%new.target");
+    }
     // The parser collects function-scoped vars, including pattern names.
     // Reserve them on entry, not conditionally as declarations execute.
     for (const auto& name : node.var_names) {
@@ -564,37 +579,34 @@ void BytecodeCompiler::emit_function_value(const FunctionNode& node, const std::
 
     sub_compiler.compile(node.body.get());
 
+    // Keep the chunk constant pure (FunctionData only, no heap cell or own
+    // properties) so OpClosure produces a fresh function object with its own
+    // cell, `length`, `name`, and `prototype` on every evaluation.
     JsValue fn_obj;
     fn_obj.type = JsType::Function;
-    // §10.2.4 [[Realm]] of the code being compiled, as the tree-walking
-    // path records in JsInterpreter::make_function.
-    fn_obj.ensure_function_data().realm = &JsIntrinsics::get();
-    fn_obj.set_function_params(params);
-    fn_obj.set_function_body(node.body);
-    fn_obj.set_function_bytecode(sub_fn);
+    auto& fd = fn_obj.ensure_function_data();
+    fd.realm = nullptr;
+    fd.params = params;
+    fd.body = node.body;
+    fd.bytecode_fn = sub_fn;
+    fd.name = node.name.empty() ? (name_hint ? *name_hint : std::string()) : node.name;
+    fd.length = node.length;
+    fd.is_arrow = node.is_arrow;
+    fd.is_class_constructor = node.is_class_constructor;
+    fd.is_constructor = sub_fn->is_constructor;
+    fd.is_strict = node.is_strict;
     m_function->sub_functions.push_back(sub_fn);
-    fn_obj.set_property("__fn_ptr__", JsValue::make_number(reinterpret_cast<uintptr_t>(sub_fn.get())));
-    fn_obj.set_property("__fn_name__", JsValue::make_string(node.name));
-    if (name_hint && node.name.empty()) {
-        fn_obj.ensure_function_data().name = *name_hint;
-        fn_obj.define_property("name", JsValue::make_string(*name_hint), PropertyMap::Configurable);
-    }
 
     size_t const_idx = m_function->chunk.add_constant(fn_obj);
     if (const_idx > 255) {
         throw std::runtime_error("Too many constants in one chunk (>255)");
     }
-    if (sub_compiler.m_upvalues.empty()) {
-        emit_opcode(OpCode::OpConstant);
-        emit_byte(static_cast<uint8_t>(const_idx));
-    } else {
-        emit_opcode(OpCode::OpClosure);
-        emit_byte(static_cast<uint8_t>(const_idx));
-        emit_byte(static_cast<uint8_t>(sub_compiler.m_upvalues.size()));
-        for (const auto& uv : sub_compiler.m_upvalues) {
-            emit_byte(uv.is_local ? 1 : 0);
-            emit_byte(uv.index);
-        }
+    emit_opcode(OpCode::OpClosure);
+    emit_byte(static_cast<uint8_t>(const_idx));
+    emit_byte(static_cast<uint8_t>(sub_compiler.m_upvalues.size()));
+    for (const auto& uv : sub_compiler.m_upvalues) {
+        emit_byte(uv.is_local ? 1 : 0);
+        emit_byte(uv.index);
     }
 }
 
@@ -627,6 +639,17 @@ std::shared_ptr<BytecodeFunction> BytecodeCompiler::compile(const BlockStmt* pro
                     m_function->global_vars.end()) {
                     m_function->global_vars.push_back(name);
                 }
+            }
+            for (const FunctionDeclStmt* fn_decl : script->functions) {
+                if (!fn_decl || !fn_decl->fn || fn_decl->fn->name.empty()) continue;
+                const std::string& name = fn_decl->fn->name;
+                if (std::find(m_function->global_vars.begin(), m_function->global_vars.end(), name) ==
+                    m_function->global_vars.end()) {
+                    m_function->global_vars.push_back(name);
+                }
+            }
+            for (const auto& decl : script->lexical_decls) {
+                m_function->global_lexicals.emplace_back(decl.name, decl.is_const);
             }
         }
     }
@@ -662,7 +685,7 @@ std::shared_ptr<BytecodeFunction> BytecodeCompiler::compile(const BlockStmt* pro
         for (size_t i = 0; i < program->statements.size(); ++i) {
             const auto& stmt = program->statements[i];
             bool is_last = (i + 1 == program->statements.size());
-            if (is_last) {
+            if (is_last && !m_is_function) {
                 if (auto expr_stmt = dynamic_cast<const ExprStmt*>(stmt.get())) {
                     compile_expr(expr_stmt->expression.get());
                     m_hoisted_functions.resize(saved_hoisted);
@@ -726,7 +749,11 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
                 continue;
             }
             if (declarator.init) {
-                compile_expr(declarator.init.get());
+                const std::string* decl_hint =
+                    declarator.target->kind == Pattern::Kind::Identifier
+                        ? &declarator.target->name
+                        : nullptr;
+                compile_expr(declarator.init.get(), decl_hint);
             } else {
                 emit_opcode(OpCode::OpUndefined);
             }
@@ -1503,13 +1530,13 @@ void BytecodeCompiler::emit_loop_jump(size_t target, bool is_break) {
     }
 }
 
-// The VM has no closures, default values, `this` or `arguments`; refuse anything
-// that would need them rather than compile it wrongly.
+// Refuse function forms the VM does not yet support (generators, async,
+// non-simple parameters, `arguments`).
 void BytecodeCompiler::require_simple_function(const FunctionNode& node) {
     if (node.is_generator || node.is_async) {
         throw std::runtime_error("Generators and async functions are not supported by the bytecode compiler");
     }
-    if (!node.simple_params || node.uses_arguments || node.uses_new_target) {
+    if (!node.simple_params || node.uses_arguments) {
         throw std::runtime_error("This function form is not supported by the bytecode compiler");
     }
     // `uses_super` is no longer a blanket refusal: `delete super.x` is now
@@ -1932,11 +1959,14 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
         }
     } else if (auto member = dynamic_cast<const MemberExpr*>(expr)) {
         if (member->optional) throw std::runtime_error("Optional chaining is not supported by the bytecode compiler");
+        if (member->private_name) throw std::runtime_error("Private member access is not supported by the bytecode compiler");
         compile_expr(member->object.get());
         size_t prop_idx = m_function->chunk.add_constant(JsValue::make_string(member->property));
+        if (prop_idx > 255) throw std::runtime_error("Too many constants in one chunk (>255)");
         emit_opcode(OpCode::OpGetProperty);
         emit_byte(static_cast<uint8_t>(prop_idx));
     } else if (auto idx_expr = dynamic_cast<const IndexExpr*>(expr)) {
+        if (idx_expr->optional) throw std::runtime_error("Optional chaining is not supported by the bytecode compiler");
         compile_expr(idx_expr->object.get());
         compile_expr(idx_expr->index.get());
         emit_opcode(OpCode::OpGetIndex);
@@ -1998,7 +2028,8 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
                 size_t key_idx = m_function->chunk.add_constant(JsValue::make_string(prop.key));
                 emit_opcode(OpCode::OpConstant);
                 emit_byte(static_cast<uint8_t>(key_idx));
-                compile_expr(prop.value.get());
+                const std::string* prop_hint = (prop.key == "__proto__" && !prop.shorthand) ? nullptr : &prop.key;
+                compile_expr(prop.value.get(), prop_hint);
                 emit_opcode(OpCode::OpObjectDefine);
             }
         } else {
@@ -2012,7 +2043,8 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
                 size_t key_idx = m_function->chunk.add_constant(JsValue::make_string(prop.key));
                 emit_opcode(OpCode::OpConstant);
                 emit_byte(static_cast<uint8_t>(key_idx));
-                compile_expr(prop.value.get());
+                const std::string* prop_hint = (prop.key == "__proto__" && !prop.shorthand) ? nullptr : &prop.key;
+                compile_expr(prop.value.get(), prop_hint);
             }
             emit_opcode(OpCode::OpNewObject);
             emit_byte(static_cast<uint8_t>(obj_lit->properties.size()));
@@ -2025,24 +2057,53 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
         const auto* callee_name = dynamic_cast<const IdentifierExpr*>(call->callee.get());
         if (m_array_catch_depth && callee_name && callee_name->name == "eval")
             throw std::runtime_error("Direct eval in an array catch is not supported by the bytecode compiler");
-        compile_expr(call->callee.get());
-        for (const auto& arg : call->args) {
-            if (arg->kind == NodeKind::Spread) {
-                throw std::runtime_error("Spread arguments are not supported by the bytecode compiler");
+        auto compile_args = [&]() {
+            for (const auto& arg : call->args) {
+                if (arg->kind == NodeKind::Spread) {
+                    throw std::runtime_error("Spread arguments are not supported by the bytecode compiler");
+                }
+                compile_expr(arg.get());
             }
-            compile_expr(arg.get());
+        };
+        if (auto member = dynamic_cast<const MemberExpr*>(call->callee.get())) {
+            if (member->optional) throw std::runtime_error("Optional chaining is not supported by the bytecode compiler");
+            if (member->private_name) throw std::runtime_error("Private member access is not supported by the bytecode compiler");
+            compile_expr(member->object.get());
+            emit_opcode(OpCode::OpDup);
+            size_t prop_idx = m_function->chunk.add_constant(JsValue::make_string(member->property));
+            if (prop_idx > 255) throw std::runtime_error("Too many constants in one chunk (>255)");
+            emit_opcode(OpCode::OpGetProperty);
+            emit_byte(static_cast<uint8_t>(prop_idx));
+            compile_args();
+            emit_opcode(OpCode::OpCallMethod);
+            emit_byte(static_cast<uint8_t>(call->args.size()));
+        } else if (auto idx_expr = dynamic_cast<const IndexExpr*>(call->callee.get())) {
+            if (idx_expr->optional) throw std::runtime_error("Optional chaining is not supported by the bytecode compiler");
+            compile_expr(idx_expr->object.get());
+            emit_opcode(OpCode::OpDup);
+            compile_expr(idx_expr->index.get());
+            emit_opcode(OpCode::OpGetIndex);
+            compile_args();
+            emit_opcode(OpCode::OpCallMethod);
+            emit_byte(static_cast<uint8_t>(call->args.size()));
+        } else {
+            compile_expr(call->callee.get());
+            compile_args();
+            emit_opcode(OpCode::OpCall);
+            emit_byte(static_cast<uint8_t>(call->args.size()));
         }
-        emit_opcode(OpCode::OpCall);
-        emit_byte(static_cast<uint8_t>(call->args.size()));
     } else if (auto new_expr = dynamic_cast<const NewExpr*>(expr)) {
         if (new_expr->args.size() > 255) {
             throw std::runtime_error("Too many constructor arguments (>255) are not supported by the bytecode compiler");
         }
         compile_expr(new_expr->callee.get());
         for (const auto& arg : new_expr->args) {
+            if (arg->kind == NodeKind::Spread) {
+                throw std::runtime_error("Spread arguments are not supported by the bytecode compiler");
+            }
             compile_expr(arg.get());
         }
-        emit_opcode(OpCode::OpCall);
+        emit_opcode(OpCode::OpConstruct);
         emit_byte(static_cast<uint8_t>(new_expr->args.size()));
     } else if (dynamic_cast<const YieldExpr*>(expr)) {
         throw std::runtime_error("Yield compiled via AST interpreter");
@@ -2068,9 +2129,29 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
         // eval_tagged_template does. (Neither path freezes the arrays today;
         // that predates this phase and stays as it is.)
         //
-        // Stack: the tag, then the strings array with `raw` hidden, then the
-        // substitution values — the shape OpCall reads backwards.
-        compile_expr(tte->tag.get());
+        // Stack: [receiver,] tag, then the strings array with `raw` hidden,
+        // then the substitution values.
+        bool is_method_call = false;
+        if (auto member = dynamic_cast<const MemberExpr*>(tte->tag.get())) {
+            if (member->optional) throw std::runtime_error("Optional chaining is not supported by the bytecode compiler");
+            if (member->private_name) throw std::runtime_error("Private member access is not supported by the bytecode compiler");
+            is_method_call = true;
+            compile_expr(member->object.get());
+            emit_opcode(OpCode::OpDup);
+            size_t prop_idx = m_function->chunk.add_constant(JsValue::make_string(member->property));
+            if (prop_idx > 255) throw std::runtime_error("Too many constants in one chunk (>255)");
+            emit_opcode(OpCode::OpGetProperty);
+            emit_byte(static_cast<uint8_t>(prop_idx));
+        } else if (auto idx_expr = dynamic_cast<const IndexExpr*>(tte->tag.get())) {
+            if (idx_expr->optional) throw std::runtime_error("Optional chaining is not supported by the bytecode compiler");
+            is_method_call = true;
+            compile_expr(idx_expr->object.get());
+            emit_opcode(OpCode::OpDup);
+            compile_expr(idx_expr->index.get());
+            emit_opcode(OpCode::OpGetIndex);
+        } else {
+            compile_expr(tte->tag.get());
+        }
         for (size_t i = 0; i < tte->cooked.size(); ++i) {
             if (i < tte->cooked_invalid.size() && tte->cooked_invalid[i]) {
                 emit_opcode(OpCode::OpUndefined);
@@ -2089,8 +2170,30 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
         for (const auto& e : tte->expressions) {
             compile_expr(e.get());
         }
-        emit_opcode(OpCode::OpCall);
+        emit_opcode(is_method_call ? OpCode::OpCallMethod : OpCode::OpCall);
         emit_byte(static_cast<uint8_t>(tte->expressions.size() + 1));
+    } else if (dynamic_cast<const NewTargetExpr*>(expr)) {
+        int slot = resolve_local("%new.target");
+        if (slot != -1) {
+            emit_opcode(OpCode::OpGetLocal);
+            emit_byte(static_cast<uint8_t>(slot));
+        } else if (int upval = resolve_upvalue("%new.target"); upval != -1) {
+            emit_opcode(OpCode::OpGetUpvalue);
+            emit_byte(static_cast<uint8_t>(upval));
+        } else {
+            emit_opcode(OpCode::OpUndefined);
+        }
+    } else if (auto seq = dynamic_cast<const SequenceExpr*>(expr)) {
+        if (seq->expressions.empty()) {
+            emit_opcode(OpCode::OpUndefined);
+        } else {
+            for (size_t i = 0; i < seq->expressions.size(); ++i) {
+                compile_expr(seq->expressions[i].get());
+                if (i + 1 < seq->expressions.size()) {
+                    emit_opcode(OpCode::OpPop);
+                }
+            }
+        }
     } else {
         throw std::runtime_error("Unsupported expression in bytecode compiler");
     }

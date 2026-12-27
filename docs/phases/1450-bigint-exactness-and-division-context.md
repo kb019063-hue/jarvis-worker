@@ -66,7 +66,11 @@ ROADMAP.md Wave 2 row 8;
   - `language/expressions/object/literal-property-name-bigint.js`: pass
     (default 21 directories: **15,610 / 15,686**, up from 15,609 / 15,686;
     `annexB`: **1,024 / 1,086**, unchanged)
-- `make js-conformance`: **1,202 / 1,203** (`bigint.dat` **45 / 45**, everyday **90 / 90**).
+- `make test`: **1,246 / 1,246** engine suites + **114 / 114** cross-origin checks.
+- `make js-conformance`: **1,202 / 1,203** (`bigint.dat` **45 / 45**, everyday **90 / 90**);
+  `make dom-conformance`: **678 / 678**; `make url-conformance`: **1,188 / 1,188**;
+  `render_check.py`: **94 / 94**; `make test262-runner-self-test`: **14 / 14**.
 - `make verify-bytecode`: **1,048 / 1,048** agree (**0 failures**).
 - `verify_with_statement.py`: **19 / 19** match Node; `verify_eval_context.py`: **13 / 13** match Node.
-- `python3 tools/ci/one_suite.py build/test_suite tests/suites/1450-bigint-exactness-and-division-context.cpp`: pass.
+- `make -j2 asan-suite SUITE=tests/suites/1450-bigint-exactness-and-division-context.cpp`
+  (and `1292-bigint-exists.cpp`): pass under AddressSanitizer + UndefinedBehaviorSanitizer.

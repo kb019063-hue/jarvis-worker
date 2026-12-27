@@ -65,6 +65,9 @@ the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
   requested tag's `-u-kf-` and `-u-kn-` keywords, `compare` as the accessor
   ECMA-402 makes it, and a `-u-co-` keyword refused by name because the engine
   carries no tailoring.)
+  **`Intl.Segmenter`** landed in
+  [phase 1442](../phases/1442-intl-segmenter.md) for `granularity:
+  "grapheme"`; `"word"` and `"sentence"` still throw a RangeError.
 - **`Number.prototype.toLocaleString`, `BigInt.prototype.toLocaleString`,
   `Date.prototype.toLocale{,Date,Time}String`, and `Array` / `%TypedArray%`
   `toLocaleString` 2-arg forwarding** — done in

@@ -1244,6 +1244,7 @@ std::shared_ptr<ImageData> load_image_and_animation_for_element(const Element& e
     if (src.empty()) return nullptr;
 
     if (starts_with_data_scheme(src)) {
+        if (doc && !doc->csp().allows_url("img-src", src, doc->url())) return nullptr;
         MimeType mime;
         std::string body;
         if (!process_data_url(src, mime, body)) return nullptr;
@@ -1290,6 +1291,7 @@ std::shared_ptr<ImageData> load_image_and_animation_for_element(const Element& e
 
     const std::string resolved = ResourceLoader::resolve_url(ctx.base_url, src);
     if (resolved.empty()) return nullptr;
+    if (doc && !doc->csp().allows_url("img-src", resolved, doc->url())) return nullptr;
 
     if (doc) {
         bool in_cache = false;

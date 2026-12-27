@@ -49,6 +49,8 @@ SRCS = src/common/Color.cpp \
        src/render/AnimatedImage.cpp \
        src/render/ImageDecoder.cpp \
        src/render/AvifContainer.cpp \
+       src/render/Mp4Container.cpp \
+       src/render/OggContainer.cpp \
        src/render/Av1CdfTables.cpp \
        src/render/Av1EntropyDecoder.cpp \
        src/render/Av1TileEntropyDecoder.cpp \
@@ -68,6 +70,8 @@ SRCS = src/common/Color.cpp \
        src/render/TerminalRenderer.cpp \
        src/render/TerminalWidthTables.cpp \
        src/render/TerminalGraphemeTables.cpp \
+       src/render/GraphemeBounds.cpp \
+       src/render/IndicConjunctTables.cpp \
        src/render/BitmapRenderer.cpp \
        src/render/ImageFilter.cpp \
        src/js/JsValue.cpp \
@@ -107,6 +111,7 @@ SRCS = src/common/Color.cpp \
        src/js/Promise.cpp \
        src/js/Storage.cpp \
        src/js/EventLoop.cpp \
+       src/js/CacheStorage.cpp \
        src/js/Worker.cpp \
        src/js/DomBindings.cpp \
        src/js/DomEventBindings.cpp \
@@ -138,6 +143,7 @@ SRCS = src/common/Color.cpp \
        src/net/Fetch.cpp \
        src/net/WebSocket.cpp \
        src/net/AbortController.cpp \
+       src/net/ContentSecurityPolicy.cpp \
        src/shell/BrowserShell.cpp \
        src/shell/WebBrowserServer.cpp \
        src/text/Bidi.cpp \

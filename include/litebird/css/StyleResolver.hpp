@@ -948,8 +948,17 @@ struct ComputedStyle {
     /// very children that hold the text in full size.
     FontVariantCaps font_variant_caps{FontVariantCaps::Normal};
 
-    /// The features that value names, for the shaper (CSS Fonts 4 §6.2).
-    uint8_t caps_flags() const {
+    /// The caps features `font-feature-settings` names, enabled and disabled,
+    /// as the same bits: §6.5's low-level declaration reaches the same six
+    /// tags as the property, and a page may write `"smcp" 1` where the property
+    /// has no value for it -- or `"c2sc" 1` without `small-caps`. Inherited
+    /// with the rest of the font group.
+    uint8_t font_feature_caps_enable{0u};
+    uint8_t font_feature_caps_disable{0u};
+
+    /// The features `font-variant-caps`' own value names (CSS Fonts 4 §6.2),
+    /// before the low-level declaration is composed over it.
+    uint8_t caps_features_of_property() const {
         switch (font_variant_caps) {
         case FontVariantCaps::SmallCaps:
             return CapsFeature::SmallCaps;
@@ -967,6 +976,18 @@ struct ComputedStyle {
             break;
         }
         return CapsFeature::None;
+    }
+
+    /// What the shaper is asked for: the property's features, with
+    /// `font-feature-settings`' caps tags enabled and disabled over them.
+    /// CSS Fonts 4 §6.5 has the low-level declaration applied after the
+    /// high-level properties, so `font-variant-caps: small-caps` with
+    /// `"smcp" 0` asks for nothing and `"c2sc" 1` alone asks for capitals to
+    /// become small ones. The composition is the ligature lane's, in the same
+    /// order, for the same reason.
+    uint8_t caps_flags() const {
+        return static_cast<uint8_t>((caps_features_of_property() | font_feature_caps_enable) &
+                                    ~font_feature_caps_disable);
     }
 
     /// The keyword for `getComputedStyle` and for the two shorthands that carry

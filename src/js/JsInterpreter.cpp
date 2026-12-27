@@ -1,6 +1,7 @@
 #include "litebird/js/JsInterpreter.hpp"
 #include "litebird/common/TerminalText.hpp"
 #include "litebird/js/BuiltinsIntl.hpp"
+#include "litebird/js/CacheStorage.hpp"
 #include "litebird/js/TypedArray.hpp"
 #include "litebird/wasm/Wasm.hpp"
 #include "litebird/dom/Element.hpp"
@@ -1308,6 +1309,19 @@ void JsInterpreter::init_builtins() {
         [request_context](const std::vector<JsValue>& args) {
             return FetchAPI::fetch(args, request_context());
         }));
+    // The Cache Storage API (Phase 1491): caches, CacheStorage and Cache
+    // for this document's origin; a worker's are installed over these with
+    // the worker's own origin (Worker.cpp).
+    {
+        auto cache_globals = make_cache_storage_globals(
+            cache_origin_key(request_context().document_url), request_context);
+        m_global_env->define("CacheStorage", cache_globals.storage_ctor);
+        m_global_env->define("Cache", cache_globals.cache_ctor);
+        m_global_env->define("caches", cache_globals.caches);
+        win_obj.set_property("CacheStorage", cache_globals.storage_ctor);
+        win_obj.set_property("Cache", cache_globals.cache_ctor);
+        win_obj.set_property("caches", cache_globals.caches);
+    }
 
     // URL, URLSearchParams, Blob, and File. A window finds every interface by
     // its name (see dom::attach_window); a worker, or a script run on its own,

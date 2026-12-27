@@ -200,7 +200,8 @@ cases and each variant asks for a different slice of it.
 
 | Reason | Subtests | What it is |
 | :--- | ---: | :--- |
-| `body-json-escape-lossy` | 742 | **Not a URL defect.** `Response.json()` replaces every `\uXXXX` escape above U+007F with U+003F (`?`), while `JSON.parse` and `Response.text()` on the same bytes are correct. A `?` opens a query, so `http://GOO\u200b\u2060\ufeffgoo.com` reaches the parser as `http://GOO???goo.com` and the host is `goo`; `fa\u00df.de` reaches it as `fa?.de` and the host is `fa`. Measured on the file itself: the same 2,675 assertions score **1,980 pass / 695 fail** through `res.json()` and **2,582 / 93** through `res.text()` + `JSON.parse`. So most of `IdnaTestV2` is this defect, and about 93 of them are real UTS#46 work that it hides. The same substitution makes `IdnaTestV2-removed` report a duplicate test name. Reported on the board (#1378) rather than fixed here: `src/js/DomWindowBindings.cpp`, where the `Body` mixin lives, is claimed by PR #1455 and #1460 |
+| `body-json-escape-lossy` | 742 | **Not a URL defect.** `Response.json()` replaces every escape `\uXXXX` above U+007F with U+003F (`?`), while `JSON.parse` and `Response.text()` on the same bytes are correct. A `?` opens a query, so `http://GOO\u200b\u2060\ufeffgoo.com` reaches the parser as `http://GOO???goo.com` with host `goo`, and `fa\u00df.de` arrives as `fa?.de` with host `fa`. Measured with `--shim-body-json` below: **645 of these 742 pass** once the decode is right, and 97 do not — 93 of `IdnaTestV2.any.js` and 4 of the `a-element` pages, which are real work listed under the words after this one. They stay under this word because a row's name is made of the very characters the defect corrupts: two distinct inputs already arrive as one name, which is also the duplicate-test-name row of `IdnaTestV2-removed.any.js`. `make wpt` grades the unshimmed run, so that is what this list records. Reported on the board (#1378), not fixed here: the `Body` mixin lives in `src/js/DomWindowBindings.cpp`, claimed by #1455 and #1460 |
+| `idna-uts46-not-implemented` | 97 | *Not rows of their own, and this is why.* With a correct decode `IdnaTestV2.any.js` still fails **93** of its 2,675 assertions and the two `a-element` pages 4 more: real UTS#46 work — the mappings, the STD3 and bidi rules — plus whatever anchor reflection those 4 are. They ride under `body-json-escape-lossy` above, since the runner cannot name them separately while it sees their names through `?`, and they move to this word when `Response.json()` is fixed
 | `send-beacon-no-url-check` | 190 | `navigator.sendBeacon(<invalid>)` does not throw the `SyntaxError` the URL parser's failure calls for |
 | `no-window-open` | 190 | `window.open(<invalid>)` returns `null` instead of throwing, so the test's `.close()` on it throws a `TypeError` that is not the `SyntaxError` asked for. `failure.html`'s inputs are `// META`-inlined JavaScript literals, which is why these are engine gaps and not the decode above |
 | `no-body-form-data` | 70 | `request.formData()` / `response.formData()` are not there — the same word `fetch/api/response` already uses |
@@ -210,6 +211,32 @@ cases and each variant asks for a different slice of it.
 | `no-idlharness` | 1 | `idlharness.any.js` needs `/resources/WebIDLParser.js` and `/resources/idlharness.js`, which this directory does not vendor |
 | `no-browsing-context` | 1 | `historical.any.js` reads `isWindow` off a window the shell does not give it |
 | `urlsearchparams-branding` | 1 | `new URLSearchParams(DOMException.prototype)` should throw on the branding check and does not |
+
+### Measuring a defect that is not the engine's
+
+`--shim-body-json` (Phase 1457) answers `Body.json()` as `text().then(JSON.parse)`
+and changes nothing else about a page. It is a diagnostic and never a score:
+`make wpt` does not pass it, and no figure it produces belongs in
+`docs/metrics.json` or `WPT_FLOOR`, because the graded run has to grade the engine
+that exists.
+
+Same binary, same pinned copy, two runs:
+
+| | `url/` | the whole suite |
+| :--- | ---: | ---: |
+| as recorded | 6,272 / 7,509 | 17,785 / 19,279 |
+| with `--shim-body-json` | **6,919 / 7,507** | **18,432 / 19,277** |
+
+649 of `url/`'s 1,237 rows flip (647 of them counted as passes, the other two
+being rows whose names collapse into one another), leaving **588** as the family's
+real gap. Nothing outside `url/` moves at all.
+
+The defect is worth **647 subtests in `url/` and 647 in the whole suite**. Every
+vendored family was run both ways and diffed file by file — `dom/`,
+`domparsing/`, `encoding/`, `streams/`, `fetch/`, `css-flexbox`, `css-grid` change
+by zero rows. Their data files are either ASCII or read another way. That was worth
+measuring rather than assuming, because the first guess on the board, that every
+family's table was inflated by this defect, was wrong.
 
 ### The encoding script tests: what the standard changed under them
 

@@ -45,30 +45,63 @@ rather than a second meaning of the first.
 
 `top: {a; b}; color: red` is the same question from the other side. A brace
 opening a non-custom property's value is a parse error whatever the nest
-level, so the declaration is dropped and `color: red` stands — three answers
-of `color: red;` and a length of one at both written doors, measured to agree
-before and after. Inside a sheet rule it does not: the scanner reads
-`#r { top: {a; b}; color: red }` as a nested rule whose prelude `top:` ends in
-a colon, which is finding 1203's "the declaration written into a selector",
-and that remains open.
+level, so the declaration is dropped and `color: red` stands — `color: red;`
+and a length of one at every door a page writes through, measured to agree
+before and after. Inside a *sheet* rule the object model still differs: its rule door
+reads `#r { top: {a; b}; color: red }` as a nested rule whose prelude `top:` ends
+in a colon and serialises the rule as empty, where both references answer
+`color: red;`. The cascade behind layout, which is the same text read by
+`CssParser`, gets it right — the paragraph computes `rgb(255, 0, 0)`. That is
+finding 1203's "the declaration written into a selector", and it stays open.
+
+## Two cascades read the same attribute
+
+The cut was not in one place. The engine has two cascades, and each has its
+own parser of a declaration list: the object model's, which reads the attribute
+through `parse_declarations` above, and the one behind layout, which wraps the
+attribute as `* { … }` at `src/css/StyleResolver.cpp:8788` and hands it to
+`CssParser::parse`. Fixing the first left the second answering the same
+questions wrongly, and its answers are the ones a page sees:
+
+| Written | jsdom 31 | Chromium 158 | Litebird, first patch |
+|---|---|---|---|
+| `style="--x: {a; b}; width: 25px"` | `25px` | `25px` | `784px` |
+| `style="--x: {color: red; width: 30px}"` | `auto` | `784px` | `30px` |
+| `#r { --x: {a; b}; width: 25px }` | `25px` | `25px` | `784px` |
+
+A declaration was lost after a block and a declaration was applied from inside
+one — the second parser's value loop tracked `paren_depth` and `bracket_depth`
+and broke on a `{`, so the remainder of the block came back as new declarations.
+This is the shape finding 1203 named ("the sheet's own parser and the cascade's
+are two parsers, and the second is more permissive"), and the same file had
+already been given the right helper for it: `declaration_end` counts `(`, `[`
+and `{` together, and no caller asked it.
+
+`CssParser::parse_declaration` now counts a `block_depth` beside the other two
+and breaks on `;` or `}` at zero of all three. Inside a rule an unmatched `{`
+swallows the rule's closer, which is what tokenization does and what the
+object model's shield already did, and no sheet depends on the old cut: the
+1,246 suites, the four differentials, and the layout lane against Chromium all
+stand. It is not a general repair of `CssParser`, and it
+claims nothing about the brace with nothing open: in the wrapper that brace
+closes a rule, and it still ends the value there. Measured, the answers agree
+with the written door anyway — `--x: a} b; color: red` computes
+`rgb(255, 0, 0)`, `--x` empty, and `--x: a} b; margin-top: var(--x)` computes
+`0px`, as both references answer all three.
 
 ## What this does not close
 
-Three doors still answer differently, all measured on jsdom 31.0.0 and
+Two doors still answer differently, both measured on jsdom 31.0.0 and
 Chromium 158.0.0 while this was written.
 
-*The parser behind layout.* `src/css/StyleResolver.cpp:8788` wraps the
-attribute as `* { … }` and hands it to `CssParser::parse`, whose value scan
-tracks `paren_depth` and `bracket_depth` but treats a `{` as the end of the
-value. So `style="--x: {color: red; width: 30px}"` applies `width: 30px` —
-`getComputedStyle(e).width` answers `30px` and the box is 30 px wide — where
-Chromium answers the paragraph's own `784px` and jsdom `auto`; and
-`style="--x: {a; b}; width: 25px"` loses the `width: 25px` the two references
-apply. This is not a regression from this phase: both answers measured
-identically on the parent `625bc86c4`, and the CSSOM doors this phase fixed
-are the doors the lane grades. The two references agree on the answers, so the
-lane will be able to grade them as soon as that parser reads the list at the
-same nest level.
+*The object model's rule door.* `#r { top: {a; b}; color: red }` is a
+declaration whose value opens with a brace, and the scanner that splits a
+rule's block reads `top:` as a selector and the block as a nested rule: the
+rule's `cssText` comes back empty here, where jsdom 31 and Chromium 158 both
+answer `color: red;`. The layout read of that same rule agrees with both — the
+paragraph computes `rgb(255, 0, 0)` — so the divergence is in what the object
+model says the rule holds, and it is finding 1203's "the declaration written
+into a selector".
 
 *The value a `setProperty` is given.* `--x: a} b; color: red`,
 `--x: {a}; color: red`, `--x: [a; b] }` and `--x: red /*c*/ !important` are all

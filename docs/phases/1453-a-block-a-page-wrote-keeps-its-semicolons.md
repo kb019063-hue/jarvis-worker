@@ -3,7 +3,8 @@
 **Phase 1453** closes the custom-property block boundary of row 8: the doors a
 page writes a declaration list through now read it at the nest level CSS Syntax
 3 §5.4.2 defines, so `--x: { a: b; c: d }` is one declaration whose value is
-the block, at every door and in the cascade, as both references read it.
+the block, at every door, in the object model's cascade and in the one behind
+layout, as both references read it.
 
 The change is in `src/js/DomStyleBindings.cpp`, where the list is parsed.
 `parse_declarations` takes a fifth argument, `inline_list`, and the delimiter
@@ -26,6 +27,22 @@ the list, so the declaration is dropped and the scan resumes after the brace:
 `--x: a} b; color: red` answers `color: red;` in both references and now here.
 The branch is `inline_list && open.empty()`, and it clears the half-read
 declaration, the url depth and both stray flags before going on.
+
+The same cut ran a second time behind layout, and the first patch left it
+there. `src/css/StyleResolver.cpp:8788` hands the attribute to
+`CssParser::parse` wrapped as `* { … }`, and `CssParser::parse_declaration`
+tracked `paren_depth` and `bracket_depth` and broke its value on a `{`. So
+`style="--x: {a; b}; width: 25px"` computed no width where both references
+compute `25px`, and `style="--x: {color: red; width: 30px}"` computed `30px`,
+which neither does; the same pair read through a `<style>` rule answered the
+same. That parser now counts a `block_depth` beside the other two and ends the
+value at a `;` or a `}` only where all three are zero — the rule that the
+declaration-list doors above already read, and the shape `declaration_end` in
+that file has always had without being called. It is not a general repair of
+`CssParser`: a `}` with nothing open still ends a value there, since in the
+wrapper that brace closes a rule — and measured, the answers for such a list are
+the references' anyway (`--x: a} b; color: red` computes `rgb(255, 0, 0)` with
+`--x` empty, and `--x: a} b; margin-top: var(--x)` computes `0px`).
 
 The five lists the corpus had been holding back for this reason —
 `--x: { a: b; c: d }`, `--x: {a; top: 7px}`, `--x: [a; b]`, `--x: {{a; b}}` and
@@ -57,26 +74,36 @@ of the five lists — where this tree finds none. The debt ledger therefore hold
 report.
 
 `make test` runs 1,246 suites, all passing, and the cross-origin harness its
-114 checks. `tests/suites/1453-a-block-a-page-wrote-keeps-its-semicolons.cpp`
+114 checks, with the layout door shut in `CssParser` — a parser every sheet in
+the engine goes through, which is why the suite and the three other lanes are
+run beside it: `make diff-values` 5,626 graded answers and 0 disagreements,
+unchanged; `make diff-style-api` 4,340 graded and 73 excluded and 0
+disagreements; `make diff-selectors` ok on its own shape checks.
+`tests/suites/1453-a-block-a-page-wrote-keeps-its-semicolons.cpp`
 holds the row: the written list (a block, a bracket block, a block inside a
 block, a block holding a declaration, an empty block, a paren and a function as
 controls, `!important` inside a block, three neighbours kept in order, and an
 empty value); a non-custom property's block dropped with its neighbour intact;
 the attribute and the cascade's read of it, including `color: red` written
 after a block computing to `rgb(255, 0, 0)`; the unmatched `}` at both doors
-with the answers that differ; and the same list read through the attribute, a
-`cssText` write and `setProperty`. Every expectation was measured on jsdom 31
-and Chromium 158 and the two agree on all of them.
+with the answers that differ; the same list read through the attribute, a
+`cssText` write and `setProperty`; and the layout cascade, read both from a
+`style` attribute and from a `<style>` rule. Every expectation was measured on
+jsdom 31 and Chromium 158 and the two agree on all of them.
 
-What is deliberately not here is the parser behind layout,
-`src/css/StyleResolver.cpp:8788`, which wraps the attribute as `* { … }` and
-hands it to `CssParser::parse`, whose value scan ends a value at a `{`. That
-door applies `width: 30px` from `style="--x: {color: red; width: 30px}"`, which
-neither reference does, and loses the `width: 25px` written after
-`style="--x: {a; b}"`. Both answers measured the same on the parent commit: this
-phase neither mends nor breaks them, and they are the next return's door. Also
-open, and named in the finding: the `setProperty` value parser, and a comment
-inside a custom value (`docs/tasks/1315-comment-token-boundaries.md`).
+The layout half was measured the same way, against the tree one commit back.
+`style="--x: {a; b}; width: 25px"` computed `784px` there where jsdom 31 and
+Chromium 158 both compute `25px` — the width was lost to the cut — and the same
+list read from a `<style>` rule answered the same. `style="--x: {color: red;
+width: 30px}"` computed `30px`, a width written inside a block: Chromium answers
+the paragraph's own `784px` and jsdom `auto`, so that pair is not an expectation
+the lane could grade; the suite holds it as the equality of two paragraphs, one
+styled only by such a block and one not styled at all. What the row does not
+close, and what the finding names: the `setProperty` value parser, a semicolon
+inside a `var()` fallback, a comment inside a custom value
+(`docs/tasks/1315-comment-token-boundaries.md`), the object model's rule
+door serialising `#r { top: {a; b}; color: red }` as empty where both references
+say `color: red;`, and the same list read through the cascade agreeing.
 
 Finding: `docs/findings/1453-a-block-a-page-wrote-was-cut-at-its-first-semicolon.md`.
 Task: `docs/tasks/847-a-declaration-list-parsed-and-serialised.md`.

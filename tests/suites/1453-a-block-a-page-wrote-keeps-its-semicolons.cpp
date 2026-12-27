@@ -9,8 +9,11 @@
 // refuses to mistake a `--` prelude for a rule — while the three doors a page
 // writes through left it off. So `style="--x: { a: b; c: d }"` read back
 // `--x: { a: b;` in cssText, answered `{ a: b` for the property, and lost
-// `c: d }` to the declaration after it; the cascade did the same, so a
-// `color: var(--x)` built on such a property resolved a fragment.
+// `c: d }` to the declaration after it. Two cascades read that attribute and
+// both cut it: the one behind the object model's `getComputedStyle`, and the one
+// behind layout, whose parser of its own (`CssParser::parse_declaration`)
+// counted `(` and `[` as an open nest but not `{` — which applied a width
+// written inside a block and lost a width written after one.
 //
 // One answer is not the same at every door, and the references do not hold it
 // to be: inside a rule `--x: a} b; color: red`, the `}` is the rule's own
@@ -142,5 +145,48 @@ TEST(a_block_a_page_wrote_keeps_its_semicolons) {
         assert(page.js.eval("document.getElementById('e').style.length").to_string() == "2");
         assert(page.js.eval("getComputedStyle(document.getElementById('e')).getPropertyValue('--x')")
                    .to_string() == "{ a: b; c: d }");
+    }
+
+    // The cascade behind layout reads a declaration list as well, through a
+    // second parser of its own — `CssParser::parse_declaration`, which counted
+    // `(` and `[` as an open nest but not `{`. It answered both halves of the
+    // row's question wrongly where the two references agree: the declaration
+    // written after a block was lost (`--x: {a; b}; width: 25px` computed no
+    // width at all, where jsdom 31 and Chromium 158 both answer `25px`), and a
+    // declaration written inside one was applied (`--x: {color: red; width:
+    // 30px}` computed `30px`, which neither reference does). Where a box's
+    // width is the viewport's business, the equality of two unstyleable
+    // siblings is what is held rather than a number, since jsdom answers
+    // `auto` for a width it never lays out.
+    {
+        TestPage page;
+        page.load("<!doctype html><html><head>"
+                  "<style>#s1 { --x: {a; b}; width: 25px }"
+                  "#s2 { --x: {color: red; width: 30px} }"
+                  "#s3 { color: red; --x: {a; b}; width: 25px }</style></head><body>"
+                  "<p id='a' style='--x: {a; b}; width: 25px'>t</p>"
+                  "<p id='b' style='--x: {color: red; width: 30px}'>t</p>"
+                  "<p id='plain'>t</p>"
+                  "<p id='s1'>t</p><p id='s2'>t</p><p id='s3'>t</p>"
+                  "</body></html>");
+        auto read = [&](const char* prop, const char* id) {
+            return page.js.eval("getComputedStyle(document.getElementById('" + std::string(id) +
+                                "'))." + prop)
+                .to_string();
+        };
+        // Both references answer 25px for these three, and rgb(255, 0, 0) for
+        // the `color` written beside the block.
+        assert(read("width", "a") == "25px");
+        assert(read("width", "s1") == "25px");
+        assert(read("width", "s3") == "25px");
+        assert(read("color", "s3") == "rgb(255, 0, 0)");
+        // And nothing a block holds reaches the box: the two paragraphs whose
+        // only declaration is a block are as wide and as black as the one with
+        // no style attribute at all.
+        assert(read("width", "b") == read("width", "plain"));
+        assert(read("width", "s2") == read("width", "plain"));
+        assert(read("color", "b") == "rgb(0, 0, 0)");
+        assert(read("color", "s2") == "rgb(0, 0, 0)");
+        assert(read("display", "b") == "block");
     }
 }

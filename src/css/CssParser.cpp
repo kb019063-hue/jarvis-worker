@@ -3234,6 +3234,16 @@ Declaration CssParser::parse_declaration() {
 
     int paren_depth = 0;
     int bracket_depth = 0;
+    // CSS Syntax 3 5.4.2 ends a declaration at a semicolon "at node top-level",
+    // and 5.3.7 counts `(`, `[` and `{` as one open nest together, wherever a
+    // declaration list is consumed. The value scan counted the first two, so
+    // `--x: { a: b; c: d }` was cut at the `;` inside the block and `width: 30px`
+    // was read out of `--x: {color: red; width: 30px}` -- the cascade applied a
+    // declaration the page never wrote, and lost the one it wrote after a block
+    // (`--x: {a; b}; width: 25px`). jsdom 31.0.0 and Chromium 158.0.0 keep the
+    // block whole, as this file's own `declaration_end` and the CSSOM's
+    // `parse_declarations` already did (row 8, finding 1453).
+    int block_depth = 0;
     int url_depth = 0;
     char quote = '\0';
     // Whether the text so far ends in the function name `url`, an ident of its
@@ -3292,7 +3302,9 @@ Declaration CssParser::parse_declaration() {
         }
         if (c == '[') { ++bracket_depth; decl.value += advance(); continue; }
         if (c == ']' && bracket_depth > 0) { --bracket_depth; decl.value += advance(); continue; }
-        if (paren_depth == 0 && bracket_depth == 0 && (c == ';' || c == '}')) break;
+        if (c == '{') { ++block_depth; decl.value += advance(); continue; }
+        if (c == '}' && block_depth > 0) { --block_depth; decl.value += advance(); continue; }
+        if (paren_depth == 0 && bracket_depth == 0 && block_depth == 0 && (c == ';' || c == '}')) break;
         decl.value += advance();
     }
 

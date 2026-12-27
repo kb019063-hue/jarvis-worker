@@ -2,6 +2,28 @@
 
 This is a dated checkpoint for the work in [PR #158](https://github.com/kb019063-hue/jarvis-worker/pull/158), not the project-wide backlog or a live compatibility score. For the current work queue and file claims, read [AGENTS.md](AGENTS.md). For project-wide conformance numbers, see [the metrics ledger](docs/metrics.json).
 
+## Which Chromium is the oracle here (named 26 December 2026)
+
+This repository runs **two different reference builds** and has said `Chromium`
+for both. Every number in this file belongs to the second row.
+
+| Lane | Reference build | Where it is pinned | What it grades |
+| :--- | :--- | :--- | :--- |
+| Parity | Chromium 158 (`CHROMIUM_VERSION = "158.0.0"` in the tool; its recorded runs report `158.0.8127.0`) | `CHROMIUM_VERSION` in `tools/reference/diff_reference.py`; `tools/selectors/diff_selectors.py` reuses that install and `tools/watch/chrome.sh` runs the same browser for a landing trial | `make reference-diff`, the computed-style oracle, the selector lane, the landing trials — the 1,482 places that write `Chromium 158` in `README.md`, `AGENTS.md`, `ROADMAP.md` and `docs/` |
+| Browsing | HeadlessChrome 131.0.6778.0 (`@sparticuz/chromium@131.0.1`) | the install line of `tools/real_pages/README.md`, and since PR #1443 in `tools/real_pages/reference.cjs` itself, which says so on stderr and in `reference.json` when a run used another build | everything below: the 20-task development set, `rerun-01`–`rerun-08`, `dialog-01`–`04`, holdout-01/02 and the 23 December rerun — the 33 that write `Chromium 131` |
+
+So **"Chromium completed all 20" and "Chromium passed 4/4" mean Chromium 131**,
+not the 158 the scoreboards quote. The two sets of figures are not a stale
+number and a current one; they are two browsers, chosen deliberately — the
+browsing lane is pinned to 131 so a rerun still compares with the frames already
+committed. The cost is that a page the browser changed between 131 and 158 is a
+question this file cannot answer: re-pinning the browsing lane to the parity
+build is a new experiment whose numbers must not be pooled with these.
+
+Each run records its own build in the `browser` field of its `reference.json`
+(all fifteen committed files say `HeadlessChrome/131.0.6778.0`). Read that field
+before quoting a rerun, and write the version into any new claim.
+
 ## Where we started
 
 The first recorded Litebird engine commit, [`5b945b6` (4 November 2026)](https://github.com/kb019063-hue/jarvis-worker/commit/5b945b6a9043ec6968c5e1095005fb69c7549715), already had a C++20 DOM, layout, JavaScript VM and rasterizer. The question for this effort was different: could a person use an actual saved page to finish a specific task?

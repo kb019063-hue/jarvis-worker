@@ -15,13 +15,17 @@ Measured 23 December 2026 through `tools/watch/chrome.sh`. `lh` 0, 1, 4, 8, 10,
 12, 16, 19, 20, 24 answered `5 6 7 9 10 12 16 19 20 24` before and answer the
 line-height after; a two-line 40px block is 16 where it was 18.
 
+**Phase 1422** ([phase](../phases/1422-a-smaller-font-in-a-short-line.md),
+[finding](../findings/1422-the-short-line-lost-the-fragments-extent.md)) finishes
+the smaller-font clause. The line now takes the union of the baseline-aligned
+line-height boxes instead of independent clamped ascent/descent values, and the
+face metrics are rounded before half-leading. The inline content rectangle uses
+its own used line-height when a different font makes the line taller. The
+reported 10px span in a 16px/8px line is now 10px, and the saved browser probe
+agrees on all 150 grid lines and all 12 short-line cases.
+
 **Still open:**
 
-- **A smaller font inside a short line.** At `line-height: 8px` in a 16px line,
-  `<span style="font-size: 10px">x</span>` is 9px here and 10px in Chromium
-  158. It is 9px on the pre-change tree too, so it is a rule of its own: the
-  line's height is not simply the largest `line-height` on it, the browser
-  floors it at the *fragment's* own content height where that is larger.
 - **The table cell layout has its own `finish_line`** (`src/layout/FloatTableLayout.cpp`),
   and it was not measured or changed here.
 - The same arithmetic decides what a *replaced* inline does to a short line;
@@ -30,7 +34,11 @@ line-height after; a two-line 40px block is 16 where it was 18.
 ## Files
 
 `src/layout/LayoutBox.cpp` (`finish_line`, the `height_ascent` of each fragment),
-`tests/suites/1402-a-line-box-is-as-tall-as-its-struts-line-height.cpp`
+`src/layout/LayoutTree.cpp` (the inline content area's half-leading),
+`src/render/FontRenderer.cpp` (`css_baseline_offset`),
+`tests/suites/1402-a-line-box-is-as-tall-as-its-struts-line-height.cpp`,
+`tests/suites/1422-a-smaller-font-in-a-short-line.cpp`,
+`docs/probe-1422/`
 
 ## Described in
 

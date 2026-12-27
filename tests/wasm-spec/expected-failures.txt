@@ -1,0 +1,13 @@
+# script:line, then why. A line that passes fails the run too.
+# 2.0 wants the memory index of memory.size and memory.grow to be the single
+# byte 00. In the current specification it is a LEB128 number, so a longer way
+# to write 0 is valid: these tests are gone from its suite, and Node accepts all
+# eight modules.
+binary.wast:831  a memory index written as a longer LEB128 zero
+binary.wast:851  a memory index written as a longer LEB128 zero
+binary.wast:870  a memory index written as a longer LEB128 zero
+binary.wast:889  a memory index written as a longer LEB128 zero
+binary.wast:928  a memory index written as a longer LEB128 zero
+binary.wast:947  a memory index written as a longer LEB128 zero
+binary.wast:965  a memory index written as a longer LEB128 zero
+binary.wast:983  a memory index written as a longer LEB128 zero

@@ -1,7 +1,7 @@
-# Finding 1471: callbacks asked apart were frames apart
+# Finding 1476: callbacks asked apart were frames apart
 
-- **Phase:** [1471](../phases/1471-every-waiting-animation-callback-runs-in-one-frame.md)
-- **Suite:** `tests/suites/1471-every-waiting-animation-callback-runs-in-one-frame.cpp`
+- **Phase:** [1476](../phases/1476-every-waiting-animation-callback-runs-in-one-frame.md)
+- **Suite:** `tests/suites/1476-every-waiting-animation-callback-runs-in-one-frame.cpp`
 - **Date:** 2026-12-27
 
 ## What a page saw
@@ -28,5 +28,5 @@ requestAnimationFrame(b);
    time when it ran, so one frame's callbacks disagreed about what time
    the frame was, by however long the earlier ones took.
 
-Fixed by Phase 1471: the frame is taken whole when it begins, counted
+Fixed by Phase 1476: the frame is taken whole when it begins, counted
 once, stamped once, and what the budget cannot take keeps waiting.

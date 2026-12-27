@@ -1,13 +1,13 @@
 # Every waiting animation callback runs in one frame
 
-**Every waiting animation callback runs in one frame** since Phase 1471
-([phase](../phases/1471-every-waiting-animation-callback-runs-in-one-frame.md),
-[finding](../findings/1471-callbacks-asked-apart-were-frames-apart.md)):
+**Every waiting animation callback runs in one frame** since Phase 1476
+([phase](../phases/1476-every-waiting-animation-callback-runs-in-one-frame.md),
+[finding](../findings/1476-callbacks-asked-apart-were-frames-apart.md)):
 `begin_animation_frame` takes every callback asked for before the frame as
 that frame, counts it once and stamps it once; a callback asked for during
 the frame belongs to the next, and one past a settle's frame budget keeps
 waiting. The suite is
-`tests/suites/1471-every-waiting-animation-callback-runs-in-one-frame.cpp`.
+`tests/suites/1476-every-waiting-animation-callback-runs-in-one-frame.cpp`.
 
 **Still open**, each a piece of work that can land alone:
 

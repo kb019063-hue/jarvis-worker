@@ -1,7 +1,7 @@
-# Phase 1471: every waiting animation callback runs in one frame
+# Phase 1476: every waiting animation callback runs in one frame
 
-[Finding 1471](../findings/1471-callbacks-asked-apart-were-frames-apart.md).
-What is left is [its task](../tasks/1471-every-waiting-animation-callback-runs-in-one-frame.md).
+[Finding 1476](../findings/1476-callbacks-asked-apart-were-frames-apart.md).
+What is left is [its task](../tasks/1476-every-waiting-animation-callback-runs-in-one-frame.md).
 
 ## What was wrong
 
@@ -41,7 +41,7 @@ settle there is no budget and every due frame is taken, as before.
 
 ## Measured
 
-The new suite, `tests/suites/1471-every-waiting-animation-callback-runs-in-one-frame.cpp`:
+The new suite, `tests/suites/1476-every-waiting-animation-callback-runs-in-one-frame.cpp`:
 callbacks asked four milliseconds apart both run under a one-frame budget,
 counted as one frame (the count `animation_frames_run()` moves by) and
 handed the same time; a callback asked for during a frame is still waiting

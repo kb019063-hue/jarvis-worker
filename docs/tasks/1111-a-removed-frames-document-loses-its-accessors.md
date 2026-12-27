@@ -60,6 +60,8 @@ is bounded at 32 detached realms per page. Three browser teardown families
 divergence are written down in finding 1182 for the landing session to
 classify.
 
+**The listener suppression is done since Phase 1498** ([phase](../phases/1498-a-removed-frame-runs-no-listener.md), [finding](../findings/1498-the-detached-frame-ran-its-listeners.md)): Chromium 158 runs no listener of a detached window — a dispatch on the retained element, document or window fires nothing — and Phase 1182's retention, by keeping the realm alive, had the engine firing them all (measured 2,2,2 after removal where the browser holds 1,1,1). `dispatch()` now judges the target by `document_is_detached_frame` (a realm that stands but is detached; a windowless DOMParser document is not one) and skips the invocation, the path and `event.target` still reading as on any dispatch. Still open of the 1182 list: the canvas context-loss, the interface-object hiding (`fw.Event` `undefined` on a detached window), and the 32-realm cap; unmeasured: a plain `EventTarget` of the detached realm and click activation on the retained tree.
+
 ## Files
 
 `src/js/DomBindings.cpp`, `src/js/DomWindowBindings.cpp`, realm lifetime and

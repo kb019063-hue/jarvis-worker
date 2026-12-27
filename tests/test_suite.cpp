@@ -15,6 +15,7 @@
 #include "litebird/html/HtmlTokenizer.hpp"
 #include "litebird/html/HtmlTreeBuilder.hpp"
 #include "litebird/html/TreeDump.hpp"
+#include "litebird/css/Calc.hpp"
 #include "litebird/css/CssParser.hpp"
 #include "litebird/css/CssText.hpp"
 #include "litebird/css/DocumentStyles.hpp"
@@ -7022,12 +7023,12 @@ TEST(canvas_to_data_url_is_the_png_it_painted) {
     assert(interp.eval("c.toDataURL('IMAGE/PNG') === png").is_truthy());
     assert(interp.eval("c.toDataURL(' image/png ') === png").is_truthy());
 
-    // The types this engine cannot encode say so, as the standard asks.
+    // Types without an encoder fall back to PNG.
     for (const char* type : {"image/jpeg", "image/webp", "image/gif", "image", "not a mime type", ""}) {
         const JsValue answer = interp.eval(std::string("c.toDataURL('") + type + "')");
-        assert(answer.to_string() == "data:,");
+        assert(answer.to_string() == url);
     }
-    assert(interp.eval("c.toDataURL(null)").to_string() == "data:,");
+    assert(interp.eval("c.toDataURL(null)").to_string() == url);
 
     // A canvas that never had a context still has the bitmap the standard
     // gives it: its size, transparent, with no context created by asking.
@@ -7049,7 +7050,7 @@ TEST(canvas_to_data_url_is_the_png_it_painted) {
     assert(doc->get_element_by_id("c")->canvas_context()->image_data()->get_pixel(0, 0) == 0xFFFF0000u);
 
     std::printf("      [canvas] toDataURL: 3x2 PNG, %zu bytes, six pixels exact; "
-                "jpeg/webp/gif/malformed answer data:,\n", bytes.size());
+                "unsupported types fall back to PNG\n", bytes.size());
 }
 
 TEST(crypto_get_random_values_and_random_uuid) {
@@ -7906,15 +7907,15 @@ TEST(offscreen_canvas_draws_and_converts_to_blob) {
     interp.eval("oc.width = 6; oc.height = 5;");
     assert(interp.eval("oc.width === 6 && oc.height === 5").is_truthy());
 
-    // Unsupported type or zero-size rejects the Promise.
+    // Unsupported type falls back to PNG; zero-size rejects the Promise.
     interp.eval(R"(
         var rejType = null;
-        oc.convertToBlob({ type: 'image/jpeg' }).catch(function(e) { rejType = e.name; });
+        oc.convertToBlob({ type: 'image/jpeg' }).then(function(b) { rejType = b.type; });
         var zero = new OffscreenCanvas(0, 2);
         var rejZero = null;
         zero.convertToBlob().catch(function(e) { rejZero = e.name; });
     )");
-    assert(interp.eval("rejType === 'EncodingError'").is_truthy());
+    assert(interp.eval("rejType === 'image/png'").is_truthy());
     assert(interp.eval("rejZero === 'IndexSizeError'").is_truthy());
 }
 

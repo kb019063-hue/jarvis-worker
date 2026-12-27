@@ -4985,6 +4985,79 @@ std::vector<RoundRectCornerInput> round_rect_corners(const JsValue& radii, JsObj
     js_throw_type_error(message, error_prototype);
 }
 
+// Reads a data property along the prototype chain without running getters
+// (an accessor met first reads as absent).
+bool describe_raw_lookup(const JsValue& value, const std::string& name, JsValue& out) {
+    int guard = 0;
+    for (JsObject* obj = value.object_val; obj && guard < 1000; obj = obj->prototype, ++guard) {
+        auto it = obj->properties.find(name);
+        if (it != obj->properties.end()) {
+            if (it->flags & PropertyMap::Accessor) return false;
+            out = it->second;
+            return true;
+        }
+    }
+    return false;
+}
+
+// V8's object description in its @@toPrimitive errors, as Chromium gives
+// it: a function by its source; otherwise "#<Name>" when the chain's
+// toString is this realm's Object.prototype.toString, else "[object Name]".
+// The name is the constructor's, taken from the prototype's own constructor
+// data property, or "Object" when there is none. No getter runs.
+std::string describe_to_primitive_object(const JsValue& value) {
+    JsIntrinsics& intrinsics = JsIntrinsics::get();
+    if (value.is_function()) {
+        if (intrinsics.function_proto) {
+            auto it = intrinsics.function_proto->properties.find("toString");
+            if (it != intrinsics.function_proto->properties.end() &&
+                !(it->flags & PropertyMap::Accessor) && it->second.is_function()) {
+                JsValue fn_to_string = it->second;
+                ScopedJsRoots fn_roots{&fn_to_string};
+                JsValue source = fn_to_string.call_with_this(value, {});
+                ScopedJsRoots source_roots{&source};
+                if (source.type == JsType::String) return source.string_val.str();
+            }
+        }
+        return js_to_string(value);
+    }
+    std::string ctor_name = "Object";
+    if (JsObject* proto = value.prototype_object()) {
+        auto it = proto->properties.find("constructor");
+        if (it != proto->properties.end() && !(it->flags & PropertyMap::Accessor) && it->second.is_function()) {
+            JsValue ctor = it->second;
+            ScopedJsRoots ctor_roots{&ctor};
+            JsValue nm = ctor.get_property("name");
+            ScopedJsRoots nm_roots{&nm};
+            if (nm.type == JsType::String && !nm.string_val.str().empty())
+                ctor_name = nm.string_val.str();
+        }
+    }
+    JsValue intrinsic_ts;
+    bool have_intrinsic = false;
+    if (intrinsics.object_proto) {
+        auto it = intrinsics.object_proto->properties.find("toString");
+        if (it != intrinsics.object_proto->properties.end() && !(it->flags & PropertyMap::Accessor) &&
+            it->second.is_function()) {
+            intrinsic_ts = it->second;
+            have_intrinsic = true;
+        }
+    }
+    ScopedJsRoots intrinsic_roots{&intrinsic_ts};
+    JsValue ts;
+    const bool plain = have_intrinsic && describe_raw_lookup(value, "toString", ts) && ts.is_function() &&
+        ts.identity() == intrinsic_ts.identity();
+    if (plain) return "#<" + ctor_name + ">";
+    if (have_intrinsic) {
+        try {
+            JsValue tagged = intrinsic_ts.call_with_this(value, {});
+            ScopedJsRoots tagged_roots{&tagged};
+            if (tagged.type == JsType::String) return tagged.string_val.str();
+        } catch (const JsThrow&) {}
+    }
+    return "[object " + ctor_name + "]";
+}
+
 double dash_value_to_number(const JsValue& value, JsObject* error_prototype, const std::string& prefix) {
     if (value.type == JsType::Number) return value.to_number();
     JsValue prim = value;
@@ -4995,9 +5068,9 @@ double dash_value_to_number(const JsValue& value, JsObject* error_prototype, con
         ScopedJsRoots exotic_roots{&exotic};
         if (!exotic.is_nullish()) {
             if (!exotic.is_function()) {
-                std::string object_description = js_describe_thrown(value);
-                if (object_description == "[object Object]") object_description = "#<Object>";
-                throw_dash_type_error(error_prototype, prefix + "'" + js_describe_thrown(exotic) +
+                std::string object_description = describe_to_primitive_object(value);
+                throw_dash_type_error(error_prototype, prefix + "'" +
+                    (exotic.is_object_like() ? describe_to_primitive_object(exotic) : js_describe_thrown(exotic)) +
                     "' returned for property 'Symbol(Symbol.toPrimitive)' of object '" +
                     object_description + "' is not a function");
             }
@@ -5040,9 +5113,9 @@ std::string direction_value_to_string(const JsValue& value, JsObject* error_prot
         ScopedJsRoots exotic_roots{&exotic};
         if (!exotic.is_nullish()) {
             if (!exotic.is_function()) {
-                std::string object_description = js_describe_thrown(value);
-                if (object_description == "[object Object]") object_description = "#<Object>";
-                throw_dash_type_error(error_prototype, prefix + "'" + js_describe_thrown(exotic) +
+                std::string object_description = describe_to_primitive_object(value);
+                throw_dash_type_error(error_prototype, prefix + "'" +
+                    (exotic.is_object_like() ? describe_to_primitive_object(exotic) : js_describe_thrown(exotic)) +
                     "' returned for property 'Symbol(Symbol.toPrimitive)' of object '" +
                     object_description + "' is not a function");
             }

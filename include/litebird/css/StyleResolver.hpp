@@ -45,6 +45,16 @@ enum class ContainerType : uint8_t {
     Size
 };
 
+/// A sizing keyword a declaration may leave on a `width`, `height`,
+/// `min-width` or `max-width` (CSS Sizing 3 §5.1): a size the cascade cannot
+/// compute, recorded here for layout to measure — `fit-content` is its own
+/// boolean below, from the dialog UA rule that needed it first.
+enum class SizeKeyword : uint8_t {
+    None,
+    MinContent,
+    MaxContent
+};
+
 enum class Display : uint8_t {
     Inline,
     Block,
@@ -151,6 +161,23 @@ struct EdgeStyles {
 /// Whether a style draws anything at all (`none` and `hidden` do not).
 constexpr bool border_style_draws(BorderStyle style) {
     return style != BorderStyle::None && style != BorderStyle::Hidden;
+}
+
+/// The used border: an edge takes room and paints only when its style draws —
+/// `none` (and `hidden`) collapse the width to zero (CSS 2.1 §8.5.3: "the
+/// border-style scales the border-width to zero"), so the initial `medium`
+/// width (3px here) stays dormant under a styleless edge and a declared
+/// width under `none` lays out no ring. A used width above zero but under a
+/// pixel rounds up to the hairline the painter keeps.
+inline EdgeSizes used_border(const EdgeSizes& width, const EdgeStyles& styles) {
+    auto used = [](float v, BorderStyle st) {
+        if (!border_style_draws(st)) return 0.0f;
+        if (v <= 0.0f) return v;
+        const float floored = std::floor(v);
+        return floored >= 1.0f ? floored : 1.0f;
+    };
+    return EdgeSizes(used(width.top, styles.top), used(width.right, styles.right),
+                     used(width.bottom, styles.bottom), used(width.left, styles.left));
 }
 
 /// CSS `caption-side` (CSS 2.1 17.4.1, `top` and `bottom` only).
@@ -648,6 +675,12 @@ struct ComputedStyle {
     /// they are atomic inline boxes in a line (CSS Display 3 §2), and
     /// `is_inline_block()` answers true for them.
     bool inline_outside{false};
+    /// The display's outside level was inline before blockification. Only an
+    /// out-of-flow box can differ from `is_block_level()` here, and only its
+    /// static position reads it: a box that was inline-level takes the pen of
+    /// the line it would have been in (CSS 2.1 §10.3.7, §10.6.4), while a
+    /// block-level one takes the block-start edge.
+    bool out_of_flow_was_inline_level{false};
     /// CSS Generated Content 3 `content`. Only a string value is represented:
     /// empty means `normal`/`none` (no box is generated), which is what the
     /// property computes to when the page says nothing. Phase 215 makes
@@ -730,6 +763,15 @@ struct ComputedStyle {
     /// stretch between `top` and `bottom`. The two together are how the HTML
     /// rendering standard centres a modal dialog.
     bool height_fit_content{false};
+    /// The keyword a `width`, `height`, `min-width` or `max-width` was written
+    /// with (`min-content`, `max-content`): `width` itself stays auto and
+    /// layout measures the keyword's size, the measured-width path's own
+    /// bounds. Chromium 158 answers the used size for a keyword `width` and
+    /// `height`, and echoes the keyword for `min-width`/`max-width`.
+    SizeKeyword width_keyword{SizeKeyword::None};
+    SizeKeyword height_keyword{SizeKeyword::None};
+    SizeKeyword min_width_keyword{SizeKeyword::None};
+    SizeKeyword max_width_keyword{SizeKeyword::None};
     EdgeSizes margin{0.0f};
     EdgeSizes padding{0.0f};
     /// Which cascade origin the winning `margin-top` (or the top of a winning
@@ -756,6 +798,11 @@ struct ComputedStyle {
     float max_height_percent{kNoPercent};
     EdgeSizes margin_percent{kNoPercent};
     EdgeSizes padding_percent{kNoPercent};
+    // The width the box **uses**: 0 until a declaration or a keyword answer
+    // sets it (`border-width: initial` stores `medium`, 3px here). CSS 2.1
+    // §8.5.4's initial `medium` stays dormant on an undeclared edge, where
+    // Chromium also lays out and paints no ring, and `used_border` below
+    // collapses a none-drawn edge at every layout and paint consumer.
     EdgeSizes border_width{0.0f};
     /// `border-style`, one per edge, parallel to `border_width`.
     EdgeStyles border_style{};
@@ -878,8 +925,21 @@ struct ComputedStyle {
     uint8_t font_feature_lig_disable{0u};
 
     uint8_t ligature_flags() const {
-        return static_cast<uint8_t>((font_variant_ligatures | font_feature_lig_enable) &
-                                    ~font_feature_lig_disable);
+        const uint8_t asked = static_cast<uint8_t>(
+            (font_variant_ligatures | font_feature_lig_enable) & ~font_feature_lig_disable);
+        // CSS Text 3 §3.1: "when the effective spacing between two characters
+        // is not zero ... user agents should not apply optional ligatures". A
+        // ligature glyph stands for two or more characters and takes one
+        // letter space where the browser puts one after each of them, so a
+        // non-zero `letter-spacing` drops the optional groups — common,
+        // contextual, discretionary and historical, which is what Chromium 158
+        // does. Required ligatures (`rlig`) are not in this mask and stay.
+        if (letter_spacing_px != 0.0f) {
+            return static_cast<uint8_t>(
+                asked & ~(TrueTypeFont::kLigCommon | TrueTypeFont::kLigContextual |
+                          TrueTypeFont::kLigDiscretionary | TrueTypeFont::kLigHistorical));
+        }
+        return asked;
     }
 
     /// CSS `font-variant-caps`. Inherited, like the rest of the font group: a
@@ -888,8 +948,17 @@ struct ComputedStyle {
     /// very children that hold the text in full size.
     FontVariantCaps font_variant_caps{FontVariantCaps::Normal};
 
-    /// The features that value names, for the shaper (CSS Fonts 4 §6.2).
-    uint8_t caps_flags() const {
+    /// The caps features `font-feature-settings` names, enabled and disabled,
+    /// as the same bits: §6.5's low-level declaration reaches the same six
+    /// tags as the property, and a page may write `"smcp" 1` where the property
+    /// has no value for it -- or `"c2sc" 1` without `small-caps`. Inherited
+    /// with the rest of the font group.
+    uint8_t font_feature_caps_enable{0u};
+    uint8_t font_feature_caps_disable{0u};
+
+    /// The features `font-variant-caps`' own value names (CSS Fonts 4 §6.2),
+    /// before the low-level declaration is composed over it.
+    uint8_t caps_features_of_property() const {
         switch (font_variant_caps) {
         case FontVariantCaps::SmallCaps:
             return CapsFeature::SmallCaps;
@@ -907,6 +976,18 @@ struct ComputedStyle {
             break;
         }
         return CapsFeature::None;
+    }
+
+    /// What the shaper is asked for: the property's features, with
+    /// `font-feature-settings`' caps tags enabled and disabled over them.
+    /// CSS Fonts 4 §6.5 has the low-level declaration applied after the
+    /// high-level properties, so `font-variant-caps: small-caps` with
+    /// `"smcp" 0` asks for nothing and `"c2sc" 1` alone asks for capitals to
+    /// become small ones. The composition is the ligature lane's, in the same
+    /// order, for the same reason.
+    uint8_t caps_flags() const {
+        return static_cast<uint8_t>((caps_features_of_property() | font_feature_caps_enable) &
+                                    ~font_feature_caps_disable);
     }
 
     /// The keyword for `getComputedStyle` and for the two shorthands that carry
@@ -1287,6 +1368,11 @@ struct ComputedStyle {
     TransformMatrix2D transform_matrix{TransformMatrix2D::identity()};
     std::string transform_str;
     std::string transform_origin; // empty means default "50% 50%"
+    // Individual transform properties (CSS Transforms 2 §3): the declared value,
+    // empty for `none`. They compose before `transform`, in that order.
+    std::string translate_str;
+    std::string rotate_str;
+    std::string scale_str;
 
     // CSS Custom Properties (Variables)
     std::unordered_map<std::string, std::string> custom_properties;

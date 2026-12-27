@@ -1,0 +1,3 @@
+exact => h:24.000 span0=top:0.000,h:24.000 span1=top:4.000,h:19.000
+small-first => h:19.000 span0=top:6.000,h:11.000 span1=top:0.000,h:19.000
+short-parent => h:19.000 span0=top:-4.000,h:24.000 span1=top:6.000,h:11.000

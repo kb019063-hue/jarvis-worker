@@ -629,7 +629,7 @@ std::shared_ptr<ImageData> ImageDecoder::decode_bytes(
     }
     // AVIF: the container is read (Phase 167) and the primary item's AV1
     // payload is decoded by the spec-exact intra-frame decoder
-    // (Av1IntraDecoder, Phase 565/745). Still pictures only: alpha, grids,
+    // (Av1IntraDecoder, Phase 565/745). Still pictures only: grids,
     // animations and derived images are refused below rather than guessed at.
     if (AvifContainer::is_avif(data, size)) {
         const auto file = AvifContainer::parse(data, size);
@@ -642,13 +642,46 @@ std::shared_ptr<ImageData> ImageDecoder::decode_bytes(
                                            av1_error)) {
             return nullptr;
         }
+        // The alpha auxiliary item (Phase 1441) is an AV1 still of its own,
+        // usually monochrome, whose luma is the alpha: it goes through the
+        // same decoder, and its luma lands in the pixels' alpha channel. The
+        // container has already refused an alpha whose ispe is not the
+        // primary's, so the sizes agreeing is the container's promise; a
+        // decode that comes back another size is a file that lied, and no
+        // pixels are made from it.
+        std::vector<uint8_t> alpha;               // empty: every pixel opaque
+        if (file.alpha_id != 0) {
+            const AvifContainer::Item* alpha_item = nullptr;
+            for (const auto& it : file.items) {
+                if (it.id == file.alpha_id) { alpha_item = &it; break; }
+            }
+            Av1IntraDecoder::Image alpha_picture;
+            std::string alpha_error;
+            if (!alpha_item ||
+                !Av1IntraDecoder::decode_still(alpha_item->payload.data(),
+                                               alpha_item->payload.size(),
+                                               alpha_picture, alpha_error)) {
+                return nullptr;
+            }
+            if (alpha_picture.width != picture.width ||
+                alpha_picture.height != picture.height) {
+                return nullptr;
+            }
+            alpha.resize(static_cast<size_t>(picture.width) * picture.height);
+            for (size_t i = 0; i < alpha.size(); ++i) {
+                // A monochrome picture's luma is in every channel the
+                // conversion fills; the first is the one alpha is.
+                alpha[i] = alpha_picture.rgba[i * 4];
+            }
+        }
         auto img = std::make_shared<ImageData>();
         img->width = picture.width;
         img->height = picture.height;
         img->pixels.resize(static_cast<size_t>(picture.width) * picture.height);
         for (size_t i = 0; i < img->pixels.size(); ++i) {
             const uint8_t* p = picture.rgba.data() + i * 4;
-            img->pixels[i] = (0xFFu << 24) | (uint32_t(p[0]) << 16) |
+            const uint32_t a = alpha.empty() ? 0xFFu : uint32_t(alpha[i]);
+            img->pixels[i] = (a << 24) | (uint32_t(p[0]) << 16) |
                              (uint32_t(p[1]) << 8) | uint32_t(p[2]);
         }
         return img;

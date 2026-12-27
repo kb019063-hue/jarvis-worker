@@ -15,6 +15,7 @@
 #include "litebird/html/HtmlTokenizer.hpp"
 #include "litebird/html/HtmlTreeBuilder.hpp"
 #include "litebird/html/TreeDump.hpp"
+#include "litebird/css/Calc.hpp"
 #include "litebird/css/CssParser.hpp"
 #include "litebird/css/CssText.hpp"
 #include "litebird/css/DocumentStyles.hpp"
@@ -35,6 +36,9 @@ static inline std::shared_ptr<litebird::LayoutBox> unwrap_root_for_test(const st
 #include "litebird/render/GifDecoder.hpp"
 #include "litebird/render/WebPDecoder.hpp"
 #include "litebird/render/AvifContainer.hpp"
+#include "litebird/render/Mp4Container.hpp"
+#include "litebird/render/OggContainer.hpp"
+#include "litebird/render/MediaAudioCodecs.hpp"
 #include "litebird/render/Av1Decoder.hpp"
 #include "litebird/render/Av1EntropyDecoder.hpp"
 #include "litebird/render/Av1CdfTables.hpp"
@@ -6009,13 +6013,18 @@ TEST(box_sizing_and_constraints) {
 
     assert(c_box != nullptr && b_box != nullptr && min_box != nullptr && max_box != nullptr && center_box != nullptr);
 
-    // Content box: content.width = 200px, border_box.width = 200 + 30 (padding) + 10 (border) = 240px
+    // Content box: content.width = 200px, border_box.width = 200 + 30
+    // (padding) = 230px. The cases declare `border-width: 5px` and no
+    // `border-style`, and the initial style `none` collapses the used width
+    // to zero (CSS 2.1 §8.5.3) — Chromium 158 lays the same page out at 230
+    // and paints no ring, where a reservation without a drawing style was
+    // this engine's old answer.
     assert(c_box->dimensions.content.width == 200.0f);
-    assert(c_box->dimensions.border_box().width == 240.0f);
+    assert(c_box->dimensions.border_box().width == 230.0f);
 
-    // Border box: border_box.width = 200px, content.width = 200 - 30 (padding) - 10 (border) = 160px
+    // Border box: border_box.width = 200px, content.width = 200 - 30 (padding) = 170px
     assert(b_box->dimensions.border_box().width == 200.0f);
-    assert(b_box->dimensions.content.width == 160.0f);
+    assert(b_box->dimensions.content.width == 170.0f);
 
     // Clamped min: min-width: 120px clamped width to 120px, min-height clamped to 80px
     assert(min_box->dimensions.content.width == 120.0f);
@@ -7017,12 +7026,12 @@ TEST(canvas_to_data_url_is_the_png_it_painted) {
     assert(interp.eval("c.toDataURL('IMAGE/PNG') === png").is_truthy());
     assert(interp.eval("c.toDataURL(' image/png ') === png").is_truthy());
 
-    // The types this engine cannot encode say so, as the standard asks.
+    // Types without an encoder fall back to PNG.
     for (const char* type : {"image/jpeg", "image/webp", "image/gif", "image", "not a mime type", ""}) {
         const JsValue answer = interp.eval(std::string("c.toDataURL('") + type + "')");
-        assert(answer.to_string() == "data:,");
+        assert(answer.to_string() == url);
     }
-    assert(interp.eval("c.toDataURL(null)").to_string() == "data:,");
+    assert(interp.eval("c.toDataURL(null)").to_string() == url);
 
     // A canvas that never had a context still has the bitmap the standard
     // gives it: its size, transparent, with no context created by asking.
@@ -7044,7 +7053,7 @@ TEST(canvas_to_data_url_is_the_png_it_painted) {
     assert(doc->get_element_by_id("c")->canvas_context()->image_data()->get_pixel(0, 0) == 0xFFFF0000u);
 
     std::printf("      [canvas] toDataURL: 3x2 PNG, %zu bytes, six pixels exact; "
-                "jpeg/webp/gif/malformed answer data:,\n", bytes.size());
+                "unsupported types fall back to PNG\n", bytes.size());
 }
 
 TEST(crypto_get_random_values_and_random_uuid) {
@@ -7901,15 +7910,15 @@ TEST(offscreen_canvas_draws_and_converts_to_blob) {
     interp.eval("oc.width = 6; oc.height = 5;");
     assert(interp.eval("oc.width === 6 && oc.height === 5").is_truthy());
 
-    // Unsupported type or zero-size rejects the Promise.
+    // Unsupported type falls back to PNG; zero-size rejects the Promise.
     interp.eval(R"(
         var rejType = null;
-        oc.convertToBlob({ type: 'image/jpeg' }).catch(function(e) { rejType = e.name; });
+        oc.convertToBlob({ type: 'image/jpeg' }).then(function(b) { rejType = b.type; });
         var zero = new OffscreenCanvas(0, 2);
         var rejZero = null;
         zero.convertToBlob().catch(function(e) { rejZero = e.name; });
     )");
-    assert(interp.eval("rejType === 'EncodingError'").is_truthy());
+    assert(interp.eval("rejType === 'image/png'").is_truthy());
     assert(interp.eval("rejZero === 'IndexSizeError'").is_truthy());
 }
 

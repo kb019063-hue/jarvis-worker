@@ -2412,21 +2412,54 @@ void install_error_stack_accessor(JsIntrinsics& realm) {
         if (!cell || (cell->klass != ObjectClass::Error && cell->klass != ObjectClass::DOMException)) return JsValue::make_undefined();
         return JsValue::make_string(js_error_stack_text(receiver));
     });
-    JsValue setter = js_make_method("set stack", 1, [](const std::vector<JsValue>& args) {
+    // The home object is this realm's %Error.prototype%, captured here: the
+    // SameValue check below is against the prototype this accessor was
+    // installed on, not the current realm's. Asking JsIntrinsics::get()
+    // instead made realm A's setter, called on realm B's Error.prototype,
+    // miss the check, find realm B's own accessor, and call realm B's setter
+    // on itself without end -- a RangeError where a TypeError belongs.
+    JsObject* home = realm.error_protos[static_cast<int>(JsErrorKind::Error)];
+    JsObject* type_error_proto = realm.error_protos[static_cast<int>(JsErrorKind::TypeError)];
+    JsValue setter = js_make_method("set stack", 1, [home, type_error_proto](const std::vector<JsValue>& args) {
+        // Every refusal here is this setter's realm's TypeError: the error is
+        // made to carry this realm's %TypeError.prototype% whatever realm the
+        // caller sits in (js_throw_type_error alone would take the current
+        // realm's, and a cross-realm call would throw the wrong realm's error).
+        auto fail = [type_error_proto](const std::string& message) {
+            js_throw_type_error(message, type_error_proto);
+        };
         JsValue receiver = JsValue::current_this();
         if (!receiver.is_object_like()) {
-            js_throw_type_error("set Error.prototype.stack called on non-object");
+            fail("set Error.prototype.stack called on non-object");
         }
         const JsValue& value = js_arg(args, 0);
         if (value.type != JsType::String) {
-            js_throw_type_error("Error.prototype.stack must be assigned a string");
+            fail("Error.prototype.stack must be assigned a string");
         }
         // Step 3 of SetterThatIgnoresPrototypeProperties: the root object's
         // `stack` is this accessor, and replacing it would take the accessor
         // away from every error there is. An assignment to it throws, always.
-        if (receiver.object_val &&
-            receiver.object_val == JsIntrinsics::get().error_protos[static_cast<int>(JsErrorKind::Error)]) {
-            js_throw_type_error("Cannot assign to Error.prototype.stack");
+        if (receiver.object_val && receiver.object_val == home) {
+            fail("Cannot assign to Error.prototype.stack");
+        }
+        // A proxy receiver goes the spec's whole way round (steps 3-5 of
+        // SetterThatIgnoresPrototypeProperties): [[GetOwnProperty]] answers
+        // whether an own `stack` is there, and the write is then either
+        // CreateDataPropertyOrThrow ([[DefineOwnProperty]], throwing when the
+        // trap refuses) or [[Set]] with Throw=true. The fast path below
+        // writes the receiver cell's own map directly, which no trap sees.
+        if (js_value_is_proxy(receiver)) {
+            if (js_proxy_get_own_property_descriptor(receiver, "stack").is_undefined()) {
+                JsValue descriptor = JsValue::make_object();
+                descriptor.set_property("value", value);
+                descriptor.set_property("writable", JsValue::make_boolean(true));
+                descriptor.set_property("enumerable", JsValue::make_boolean(true));
+                descriptor.set_property("configurable", JsValue::make_boolean(true));
+                js_proxy_define_descriptor(receiver, "stack", descriptor, /*should_throw=*/true);
+            } else if (!js_set_with_receiver(receiver.property_cell(false), "stack", value, receiver)) {
+                fail("Cannot set property stack");
+            }
+            return JsValue::make_undefined();
         }
         // The rest is `? receiver.[[Set]]("stack", v, receiver)`, written out:
         // set_property() creates the property on the receiver when the lookup
@@ -2439,26 +2472,26 @@ void install_error_stack_accessor(JsIntrinsics& realm) {
             auto it = map->find("stack");
             if (it == map->end()) {
                 if (!cell->extensible || cell->frozen) {
-                    js_throw_type_error("Cannot add property stack, object is not extensible");
+                    fail("Cannot add property stack, object is not extensible");
                 }
                 (*map)["stack"] = value;
                 return JsValue::make_undefined();
             }
             if (it->flags & PropertyMap::Accessor) {
                 if (!it->setter || !it->setter->is_function()) {
-                    js_throw_type_error("Cannot set property stack which has only a getter");
+                    fail("Cannot set property stack which has only a getter");
                 }
                 it->setter->call_with_this(receiver, {value});
                 return JsValue::make_undefined();
             }
             if (cell->frozen || !(it->flags & PropertyMap::Writable)) {
-                js_throw_type_error("Cannot assign to read only property 'stack'");
+                fail("Cannot assign to read only property 'stack'");
             }
             it->second = value;
             return JsValue::make_undefined();
         }
         if (!receiver.set_property("stack", value)) {
-            js_throw_type_error("Cannot set property stack");
+            fail("Cannot set property stack");
         }
         return JsValue::make_undefined();
     });
@@ -2657,6 +2690,7 @@ JsIntrinsics::JsIntrinsics() {
     // these: they are roots for as long as the realm exists.
     heap.add_root_provider(this, [this](std::vector<JsValue*>& roots) {
         for (auto& value : m_roots) roots.push_back(&value);
+        for (auto& value : intl_roots) roots.push_back(&value);
         for (auto& entry : globals) roots.push_back(&entry.second);
         roots.push_back(&array_iterator_method);
         roots.push_back(&string_iterator_method);

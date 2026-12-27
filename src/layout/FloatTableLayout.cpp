@@ -106,13 +106,23 @@ bool definite_width(const ComputedStyle& style) {
     return style.width >= 0.0f && style.width_percent == kNoPercent;
 }
 
+/// `white-space: nowrap` and `pre` give a text run no opportunity at its
+/// spaces (CSS Text 3 §3, the `white-space` table): its min-content width is
+/// the line's, where a wrapping value's is the widest word. `pre-wrap`,
+/// `pre-line` and `break-spaces` wrap, so they keep the word.
+bool wraps_at_spaces(const ComputedStyle& style) {
+    return style.white_space != WhiteSpace::Nowrap && style.white_space != WhiteSpace::Pre;
+}
+
 /// Reads the *style* rather than the laid-out dimensions: the table algorithm
 /// needs cell spacing before the cells have been laid out, and in a collapsed
 /// table each cell only owns half of a shared border.
 float horizontal_spacing(const LayoutBox& box) {
     const float scale = box.border_scale;
     const ComputedStyle& bs = *box.style;
-    const EdgeSizes& edges = box.border_override ? *box.border_override : bs.border_width;
+    const EdgeSizes edges = box.border_override
+                                ? *box.border_override
+                                : used_border(bs.border_width, bs.border_style);
     return scaled_border(edges.left, scale) +
            scaled_border(edges.right, scale) +
            bs.padding.left + bs.padding.right;
@@ -121,7 +131,9 @@ float horizontal_spacing(const LayoutBox& box) {
 float vertical_spacing(const LayoutBox& box) {
     const float scale = box.border_scale;
     const ComputedStyle& bs = *box.style;
-    const EdgeSizes& edges = box.border_override ? *box.border_override : bs.border_width;
+    const EdgeSizes edges = box.border_override
+                                ? *box.border_override
+                                : used_border(bs.border_width, bs.border_style);
     return scaled_border(edges.top, scale) +
            scaled_border(edges.bottom, scale) +
            bs.padding.top + bs.padding.bottom;
@@ -277,7 +289,7 @@ ResolvedBorders resolve_collapsed_borders(const ComputedStyle& table_style,
     used_colors.reserve(n);
     used_styles.reserve(n);
     for (const auto& entry : placed) {
-        const auto& border = entry.box->style->border_width;
+        const EdgeSizes border = used_border(entry.box->style->border_width, entry.box->style->border_style);
         used.emplace_back(collapsed_border_width(border.top), collapsed_border_width(border.right),
                           collapsed_border_width(border.bottom), collapsed_border_width(border.left));
         used_colors.push_back(entry.box->style->border_color);
@@ -754,6 +766,11 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback, bool ig
     if (stack_is_exhausted()) return fallback;
     const ComputedStyle& bs = *box.style;
     if (box.box_type == BoxType::TextNode) {
+        // A run with no opportunity at its spaces is one word as long as its
+        // line: Chromium 158 gives `width: min-content; white-space: pre` and
+        // the same with `nowrap` 125.23px for "one two three" in 16px
+        // monospace, the whole line, where a wrapping value answers 48.17.
+        if (!wraps_at_spaces(bs)) return max_content_width(box, fallback);
         return longest_word_width(box.text, bs);
     }
 
@@ -872,6 +889,15 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback, bool ig
         if (!child || child->is_marker || child->style->is_out_of_flow()) continue;
         if (child->box_type == BoxType::TextNode) {
             has_inline_text = true;
+            if (!wraps_at_spaces(*child->style)) {
+                // One line, however long (see the text node above): the edges
+                // of an empty inline before it join the line, as they join a
+                // word.
+                widest = std::max(widest, pending_inline_edges + max_content_width(*child, 0.0f));
+                pending_inline_edges = 0.0f;
+                last_word_width = 0.0f;
+                continue;
+            }
             const WordWidthSummary words = summarize_words(child->text, *child->style);
             if (words.first > 0.0f) {
                 if (words.starts_with_space) {
@@ -962,7 +988,8 @@ float LayoutBox::min_content_width(const LayoutBox& box, float fallback, bool ig
     return constrained_outer_width(widest + edges);
 }
 
-float LayoutBox::max_content_width(const LayoutBox& box, float fallback, float containing) {
+float LayoutBox::max_content_width(const LayoutBox& box, float fallback, float containing,
+                                   bool ignore_width) {
     (void)containing;
     if (stack_is_exhausted()) return fallback;
     const ComputedStyle& bs = *box.style;
@@ -1169,7 +1196,10 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback, float c
         return constrained_outer_width(content + edges);
     }
 
-    if (definite_width(bs)) {
+    // `ignore_width` measures the content where the box's own definite width
+    // would be read back as the size — the keyword constraints of the sizing
+    // phase ask what the content needs, not what `width` says.
+    if (definite_width(bs) && !ignore_width) {
         return constrained_outer_width(bs.width + adjustment);
     }
 
@@ -1394,6 +1424,20 @@ void LayoutBox::layout_float(float containing_width, float containing_height) {
         0.0f, min_content_width(*this, 0.0f) - h_pb);
     const float max_content = std::max(
         min_content, max_content_width(*this, 0.0f) - h_pb);
+    // A keyword width is the size itself, not a shrink-to-fit against the
+    // available width (CSS Sizing 3 §5.1): a floated `max-content` box is one
+    // line wide however narrow its containing block — measured: `float:left;
+    // width:max-content` holding "one two three four five six seven" in a
+    // 100px parent is 319.89 wide in Chromium 158, overflowing it, where the
+    // shrink formula would clamp it to 100 — and `min-content` is the widest
+    // word.
+    if (s.width_keyword != SizeKeyword::None) {
+        layout_block((s.width_keyword == SizeKeyword::MinContent
+                          ? min_content
+                          : max_content) +
+                     horizontal);
+        return;
+    }
     const float available_content = std::max(0.0f, available - h_pb);
     const float content_width =
         std::min(max_content, std::max(min_content, available_content));
@@ -1430,7 +1474,7 @@ void LayoutBox::layout_table(float containing_width) {
     const EdgeSizes previous_table_border = dimensions.border;
     border_override.reset();
     border_scale = 1.0f;
-    dimensions.border = s.border_width;
+    dimensions.border = used_border(s.border_width, s.border_style);
     shift_position(dimensions.border.left - previous_table_border.left,
                    dimensions.border.top - previous_table_border.top);
     float h_pb = horizontal_spacing(*this);
@@ -1570,7 +1614,7 @@ void LayoutBox::layout_table(float containing_width) {
             auto& gb = group.box;
             gb->dimensions.margin = gb->style->margin;
             gb->dimensions.padding = gb->style->padding;
-            gb->dimensions.border = gb->style->border_width;
+            gb->dimensions.border = used_border(gb->style->border_width, gb->style->border_style);
             gb->dimensions.content = Rect(dimensions.content.x, dimensions.content.y + top_cap_h,
                                           empty_w, 0.0f);
         }
@@ -2520,14 +2564,14 @@ void LayoutBox::layout_table(float containing_width) {
         row->dimensions.content.height = row_heights[r];
         row->dimensions.margin = row->style->margin;
         row->dimensions.padding = row->style->padding;
-        row->dimensions.border = row->style->border_width;
+        row->dimensions.border = used_border(row->style->border_width, row->style->border_style);
     }
 
     for (const auto& group : row_groups) {
         auto& gb = group.box;
         gb->dimensions.margin = gb->style->margin;
         gb->dimensions.padding = gb->style->padding;
-        gb->dimensions.border = gb->style->border_width;
+        gb->dimensions.border = used_border(gb->style->border_width, gb->style->border_style);
         gb->dimensions.content.x = row_grid_x;
         gb->dimensions.content.width = row_grid_width;
         if (group.last_row > group.first_row) {

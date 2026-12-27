@@ -29,7 +29,7 @@ explicit `<br>` is placed on the other side.
 
 ## Verification
 
-- `make -j2 test`: **1,267/1,267 engine suites** and **114/114 cross-origin
+- `make -j2 test`: **1,268/1,268 engine suites** and **114/114 cross-origin
   checks** passed.
 - `python3 tools/ci/one_suite.py build/test_suite tests/suites/1461-atomic-inline-soft-wrap.cpp tests/suites/1446-wrapped-bidi-paragraph-context.cpp`:
   both suites passed.

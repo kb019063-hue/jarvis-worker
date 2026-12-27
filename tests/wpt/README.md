@@ -26,7 +26,7 @@ python3 tools/conformance/run_wpt.py --self-test           # what a .any.js test
 
 Copied from `web-platform-tests/wpt` at commit
 `f2b7b7add021b5f40e30c65dd348135058996249` (14 November 2026), unchanged:
-268 files, `MANIFEST.txt` has the Git blob id of each as that commit has it,
+366 files, `MANIFEST.txt` has the Git blob id of each as that commit has it,
 and the runner checks the files against it before every run. Do not edit a
 test. To take a newer copy, replace the files and write the manifest again
 from upstream's tree.
@@ -58,8 +58,11 @@ current, and the manifest check cannot see the difference.
 | `css/css-grid/parsing/` | 60 test files, 1 metadata file (`WEB_FEATURES.yml`) | the grid track properties, named lines and `grid-template-areas`, the `repeat()` notation including auto-fill/auto-fit, the shorthands and their serialization |
 | `css/support/`, `css/css-grid/support/` | 7 support files | what the parsing tests include (`parsing-testcommon.js`, `computed-testcommon.js`, `shorthand-testcommon.js`, `grid-child-utils.js`, three stylesheets) |
 | `encoding/` | 34 test files (18 of them `.any.js`), 5 scripts and `.headers` sidecars, 16 resources | `bom-handling`, `remove-only-one-bom`, `utf-32` and `utf-32-from-win1252`, and the `legacy-mb-{japanese,korean,tchinese}` error pages: each test iframes a document in a legacy encoding and reads the text it decoded to, which is the byte-level check on the tables of the Encoding Standard. Since Phase 1328 the script tests too — `TextDecoder`'s arguments, byte-order marks, end of queue, `fatal`, `ignoreBOM`, labels, streaming and the surrogate and mistake vectors, `TextEncoder`'s legacy labels and surrogates, `encodeInto`'s tail, the replacement encodings, the unsupported ones, and `iso-2022-jp` — the half of the suite that calls the browser's own decoder |
+| `streams/` | 68 test files, 4 resources | since Phase 1389: `ReadableStream`, its byte streams and BYOB reads, `tee`, `from` and async iteration, `WritableStream`, `TransformStream`, the pipes and what they propagate, the two queuing strategies, garbage collection under way |
+| `encoding/streams/` | 10 test files, 2 resources | `TextDecoderStream` and `TextEncoderStream`: characters cut between chunks, back pressure, chunks of the wrong type |
+| `fetch/api/response/` | 11 test files, 2 support files | a `Response` made from a stream, and when its body is disturbed, locked or unusable |
 | `resources/testharness.js`, `common/subset-tests.js` | 2 | the harness, and the subset runner `big5-decode-extra.html` counts its 2,472 subtests with |
-| `dom/common.js`, `dom/constants.js`, `common/` | 5 | what the tests include, and three documents (`blank.html`, `dummy.xml`, `dummy.xhtml`) some load into a frame |
+| `dom/common.js`, `dom/constants.js`, `common/` | 6 | what the tests include, and three documents (`blank.html`, `dummy.xml`, `dummy.xhtml`) some load into a frame |
 | `fonts/` | 3 | Ahem and its stylesheet, used by two grid tests |
 | `LICENSE.md` | 1 | the licence of the tests |
 
@@ -78,7 +81,7 @@ since Phases 127 and 163 (with `{stream: true}` decoding and `encodeInto()`),
 so 18 of them were taken in Phase 1328 — the runner makes the page a `.any.js`
 file does not have ("How a test is run", below). The rest of that half is not
 vendored yet, and each file left is a thing the runner cannot do rather than a
-page it cannot read: `streams/` wants Web Streams, `idlharness.any.js` wants
+page it cannot read: `idlharness.any.js` wants
 WebIDL and `/resources/idlharness.js`, the five files that include
 `/common/sab.js` or `/common/subset-tests.js` (`encodeInto`, `textdecoder-copy`,
 `textdecoder-streaming`, `api-invalid-label`, `textdecoder-fatal-single-byte`)
@@ -89,6 +92,15 @@ tables, and `iso-2022-jp-encoder.html` and `big5-encoder.html` submit a form to
 a legacy encoder. The `.window.js` files are the same shape as the `.any.js`
 ones (`single-byte-decoder-iframe.window.js`, `unsupported-labels.window.js`)
 and want the runner to read their `// META:` too.
+
+Left out of `streams/`: `transferable/` (a stream cannot be posted to another
+agent here), `idlharness.any.js`, the `.window.js` files, the crash tests that
+are pages without a harness, and the `.tentative` ones. Two files wait for
+WebAssembly, which another pull request adds: `non-transferable-buffers.any.js`
+needs a `WebAssembly.Memory`, and `encoding/streams/decode-utf8.any.js` makes
+its `SharedArrayBuffer` through one (its `ArrayBuffer` half passed when it was
+run by hand). Of `fetch/api/response/` only the files about streams are here;
+`response-cancel-stream.any.js` needs a server that answers slowly.
 
 Left out of `domparsing/`: streaming and Trusted Types tests, and `.sub.html`
 server-substitution tests. Left out of `css/`: the layout suites, `animation/`,
@@ -148,10 +160,12 @@ with `--quiet`.
 The runner fails when a subtest fails that is not listed, and when a listed
 one passes, so the list stays what is true today.
 
-**10,136 of 10,390 subtests pass. 254 are listed:** the 7 below from the DOM
-suites and these 247 from the CSS parsing suites. The encoding suite's script
-tests had 2 rows here until Phase 1434 and have none now; the section below
-says what the last of them was.
+**11,513 of 11,770 subtests pass. 257 are listed:** the 7 below from the DOM
+suites, 3 of `fetch/api/response` (`no-body-form-data`: `formData()` of a
+body does not exist, since the engine writes `multipart/form-data` and does not
+read it), and these 247 from the CSS parsing suites. The encoding suite's
+script tests had 1 row here until Phase 1434 and have none now; the section
+below says what it was.
 
 | Reason | Subtests | What it is |
 | :--- | ---: | :--- |

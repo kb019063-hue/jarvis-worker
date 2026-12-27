@@ -862,10 +862,7 @@ was when the last watch ended.
 | | | | |
 | **`getComputedStyle` answers the element's own style for `::first-line` and every other pseudo-element** ([task](docs/tasks/930-getcomputedstyle-answers-the-elements-own-style-for-every-other.md)) | | | |
 | | | | |
-| ~~**The engine reads at most 256 stylesheets: a page with more has no rule, and no generated box, after the 256th**~~ **Done in Phase 1230** ([phase](docs/phases/1230-a-document-reads-all-its-stylesheets.md), [finding](docs/findings/1230-the-256th-sheet-was-the-last-one-read.md)) ([task](docs/tasks/990-the-engine-reads-at-most-256-stylesheets.md)) | | | |
 | **The record of a written sheet ends when the browser's sheet does** ([task](docs/tasks/1107-the-record-of-a-written-sheet-ends-when-the-browsers-does.md)) | | | |
-| | | | |
-| ~~**An inline generated box takes no padding, border or margin: it is laid out as its text alone**~~ **Done in Phase 1172** ([phase](docs/phases/1172-inline-generated-boxes-take-inline-edges.md), [finding](docs/findings/1172-an-inline-pseudo-was-only-a-text-run.md)) ([task](docs/tasks/990-an-inline-generated-box-takes-no-padding-border-or-margin.md)) | | | |
 | | | | |
 | **An `inline-flex` or `inline-grid` box is laid out as a block-level box: it is as wide as its containing block** ([task](docs/tasks/990-an-inline-flex-or-inline-grid-box-is-laid-out-as-a-block-level-box.md)) | | | |
 | | | | |
@@ -937,10 +934,6 @@ was when the last watch ended.
 | | | | |
 | ~~**The layout never reads `aspect-ratio`: a box with a definite width takes no height from its ratio**~~ **Done in Phase 1279** ([task](docs/tasks/1267-the-layout-never-reads-aspect-ratio.md)) | | | |
 | | | | |
-| | | | |
-| ~~**A box answers the area it would scroll**~~ ([task](docs/tasks/a-box-answers-the-area-it-would-scroll.md)) | | [phase 1355](docs/phases/1355-a-scroll-offset-moves-what-the-box-holds.md) | the offsets move it |
-| | | | |
-| ~~**A run is shaped under `defaultLangSys` whatever language the page writes it in**~~ **Done in Phase 1350** ([phase](docs/phases/1350-the-language-a-run-is-written-in-selects-its-language-system.md)) ([task](docs/tasks/1350-a-run-is-shaped-under-the-language-it-is-written-in.md)) | | | |
 | | | | |
 | **scrollIntoView: transformed geometry and asynchronous boundaries** ([task](docs/tasks/1373-scroll-into-view-boundaries.md)) | | | |
 | | | | |

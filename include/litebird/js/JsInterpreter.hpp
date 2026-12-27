@@ -1150,7 +1150,8 @@ private:
     std::string private_key_for(const std::string& display, const EnvPtr& env) const;
     /// `base.#name`, with the brand check.
     JsValue read_private_member(const JsValue& base, const std::string& display, const EnvPtr& env);
-    JsValue call_legacy_function(const JsValue& fn, const std::vector<JsValue>& args, const JsValue* this_val);
+    JsValue call_legacy_function(const JsValue& fn, const std::vector<JsValue>& args, const JsValue* this_val,
+                                 const JsValue* new_target = nullptr);
 
     // --- Statements ---------------------------------------------------------
     /// Serves a collection the heap's stress mode has asked for, if one is

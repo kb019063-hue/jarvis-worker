@@ -7,7 +7,6 @@ answer is "this face has no such glyph".
 
 ## What is open
 
-D
 - ~~**Synthesis.** Chromium draws `font-variant-caps: small-caps` for a face with
   no `smcp` by substituting the uppercase glyphs and scaling them down; this
   engine draws the lowercase glyphs at full size, which is the same page with
@@ -25,10 +24,16 @@ D
 - **Canvas `ctx.fontVariantCaps`** reaches the font's caps features for
   measurement and painting since [Phase 1392](../phases/1392-canvas-caps-reach-the-shaper.md).
   Synthesis for missing features remains open on Canvas as well as CSS text.
-- **`font-feature-settings`' raw tags.** `"smcp" 1` is a legal way to ask for
-  the same feature and `parse_font_feature_ligatures` still reads only
-  `liga`/`clig`; §6.2's six tags reach the shaper through the property and not
-  through the low-level declaration.
+- ~~**`font-feature-settings`' raw tags.** `"smcp" 1` is a legal way to ask for
+  the same feature and `parse_font_feature_ligatures` read only
+  `liga`/`clig`.~~ **Done in Phase 1487**
+  ([phase](../phases/1487-font-feature-settings-asks-the-font-for-its-caps.md),
+  [finding](../findings/1487-the-low-level-door-asked-for-nothing.md)): the six
+  tags have their own pair of bytes beside the ligature pair,
+  `caps_flags()` composes them over the property the way §6.5 orders it (the
+  low-level declaration last), and `abf` at 20px is 36px under `"smcp" 1`
+  where it was 60. The tags this engine has no feature for (`kern`, `lnum`,
+  `onum`, `zero`, `hist`, …) still parse and change nothing.
 - **`font-variant`'s other components** — `historical-forms`, `lining-nums`,
   `oldstyle-nums`, `slashed-zero`, the east-asian and alternates groups — are
   accepted by the shorthand and dropped. They are the same kind of bit

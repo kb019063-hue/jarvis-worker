@@ -2,6 +2,7 @@
 #include "litebird/common/TerminalText.hpp"
 #include "litebird/js/BuiltinsIntl.hpp"
 #include "litebird/js/CacheStorage.hpp"
+#include "litebird/js/ServiceWorker.hpp"
 #include "litebird/js/TypedArray.hpp"
 #include "litebird/wasm/Wasm.hpp"
 #include "litebird/dom/Element.hpp"
@@ -1321,6 +1322,15 @@ void JsInterpreter::init_builtins() {
         win_obj.set_property("CacheStorage", cache_globals.storage_ctor);
         win_obj.set_property("Cache", cache_globals.cache_ctor);
         win_obj.set_property("caches", cache_globals.caches);
+    }
+    // ServiceWorkerRegistration and ServiceWorker (Phase 1492): illegal
+    // constructors whose prototypes the container's objects are made with.
+    {
+        auto sw_globals = install_service_worker_builtins();
+        m_global_env->define("ServiceWorkerRegistration", sw_globals.registration_ctor);
+        m_global_env->define("ServiceWorker", sw_globals.worker_ctor);
+        win_obj.set_property("ServiceWorkerRegistration", sw_globals.registration_ctor);
+        win_obj.set_property("ServiceWorker", sw_globals.worker_ctor);
     }
 
     // URL, URLSearchParams, Blob, and File. A window finds every interface by

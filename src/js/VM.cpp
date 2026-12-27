@@ -5,6 +5,7 @@
 #include "litebird/js/IterationCursor.hpp"
 #include "litebird/dom/Element.hpp"
 #include "litebird/js/CacheStorage.hpp"
+#include "litebird/js/ServiceWorker.hpp"
 #include "litebird/js/EventLoop.hpp"
 #include "litebird/js/Promise.hpp"
 #include "litebird/js/Json.hpp"
@@ -478,6 +479,13 @@ void VM::init_builtins() {
         win_obj.set_property("CacheStorage", cache_globals.storage_ctor);
         win_obj.set_property("Cache", cache_globals.cache_ctor);
         win_obj.set_property("caches", cache_globals.caches);
+    }
+    {
+        auto sw_globals = install_service_worker_builtins();
+        set_global("ServiceWorkerRegistration", sw_globals.registration_ctor);
+        set_global("ServiceWorker", sw_globals.worker_ctor);
+        win_obj.set_property("ServiceWorkerRegistration", sw_globals.registration_ctor);
+        win_obj.set_property("ServiceWorker", sw_globals.worker_ctor);
     }
 
     // URL & URLSearchParams built-ins

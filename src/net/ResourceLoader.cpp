@@ -1076,19 +1076,6 @@ double now_epoch_ms() {
     ).count();
 }
 
-bool is_potentially_trustworthy_url(const Url& u) {
-    if (u.scheme == "https" || u.scheme == "data" || u.scheme == "file") return true;
-    if (u.scheme != "http") return false;
-    const std::string h = ascii_lower(u.host);
-    if (h == "localhost" || h == "[::1]") return true;
-    if (h.size() > 10 && h.substr(h.size() - 10) == ".localhost") return true;
-    in_addr v4{};
-    if (::inet_pton(AF_INET, h.c_str(), &v4) == 1) {
-        return (ntohl(v4.s_addr) >> 24) == 127u;
-    }
-    return false;
-}
-
 std::vector<std::string> split_http_comma_tokens(std::string_view text, bool lowercase) {
     std::vector<std::string> out;
     std::size_t i = 0;
@@ -3929,7 +3916,7 @@ ResourceResponse ResourceLoader::load_for_page(
         bool auth_prompt_attempted = false;
 
         for (int hop = 0; hop <= MaxRedirects; ++hop) {
-            if (https_document && !is_potentially_trustworthy_url(cur_url)) {
+            if (https_document && !url_is_potentially_trustworthy(cur_url)) {
                 denied.error_message =
                     "Blocked by mixed-content policy: insecure HTTP request from HTTPS document";
                 return denied;

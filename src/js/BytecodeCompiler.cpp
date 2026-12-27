@@ -532,9 +532,6 @@ void BytecodeCompiler::emit_self_write_noop_or_throw() {
 
 void BytecodeCompiler::emit_function_value(const FunctionNode& node, const std::string* name_hint,
                                            bool is_function_expr) {
-    if (m_catch_depth || m_finalizer_depth) {
-        throw std::runtime_error("A function in catch or finally is not supported by the bytecode compiler");
-    }
     require_simple_function(node);
     const std::vector<std::string> params = node.simple_param_names();
     auto sub_fn = std::make_shared<BytecodeFunction>(
@@ -1166,7 +1163,7 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
             // time; catch handlers are discarded, finalizers run inside out.
             // Inner throws still reach the remaining enclosing handlers.
             const auto targets = m_return_handlers;
-            const auto saved_locals = m_locals;
+            auto saved_locals = m_locals;
             auto saved_loops = m_loops;
             const int saved_scope = m_scope_depth;
             const int saved_protected = m_protected_depth;
@@ -1217,6 +1214,11 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
                     for (size_t loop = 0; loop < m_loops.size(); ++loop) {
                         saved_loops[loop].breaks = m_loops[loop].breaks;
                         saved_loops[loop].continues = m_loops[loop].continues;
+                    }
+                    // Preserve `is_captured` set while compiling inlined finalizers
+                    // so enclosing scopes still emit OpCloseUpvalues.
+                    for (size_t k = 0; k < m_locals.size() && k < saved_locals.size(); ++k) {
+                        if (m_locals[k].is_captured) saved_locals[k].is_captured = true;
                     }
                     m_locals.resize(target.locals);
                 }
@@ -1383,7 +1385,7 @@ void BytecodeCompiler::emit_loop_jump(size_t target, bool is_break) {
     const bool target_continue_forward = m_loops[target].continue_is_forward;
     if (m_return_handlers.size() > target_handler_depth) {
         const auto targets = m_return_handlers;
-        const auto saved_locals = m_locals;
+        auto saved_locals = m_locals;
         auto saved_loops = m_loops;
         const int saved_scope = m_scope_depth;
         const int saved_protected = m_protected_depth;
@@ -1435,6 +1437,11 @@ void BytecodeCompiler::emit_loop_jump(size_t target, bool is_break) {
                     emit_opcode(OpCode::OpPop);
                 } else {
                     compile_stmt(handler.body);
+                }
+                // Preserve `is_captured` set while compiling inlined finalizers
+                // so enclosing scopes still emit OpCloseUpvalues.
+                for (size_t k = 0; k < m_locals.size() && k < saved_locals.size(); ++k) {
+                    if (m_locals[k].is_captured) saved_locals[k].is_captured = true;
                 }
                 m_locals.resize(handler.locals);
             }

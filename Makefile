@@ -101,6 +101,7 @@ SRCS = src/common/Color.cpp \
        src/js/BuiltinsIntl.cpp \
        src/js/RegExpUnicodeTables.cpp \
        src/js/BuiltinsDate.cpp \
+       src/js/BuiltinsStreams.cpp \
        src/js/BuiltinsWeakRef.cpp \
        src/js/Json.cpp \
        src/js/Promise.cpp \
@@ -162,7 +163,12 @@ XML_FLOOR ?= 1718
 # Subtests of the web-platform-tests in tests/wpt that must pass. Each of the
 # others is listed with its reason in tests/wpt/expected-failures.txt; the
 # runner also fails on one that fails and is not listed.
-WPT_FLOOR ?= 10135
+WPT_FLOOR ?= 11513
+# Days a pinned copy of the tests may go unsaid before `make wpt` says so:
+# the head of tests/wpt/MANIFEST.txt carries the commit and its date, and
+# nothing else here notices a copy that is right and old at once (Phase
+# 1357 found one a week older than the standard it was measured against).
+WPT_PIN_AGE ?= 60
 # Generated documents for `make diff-xml`, and trees for its round trip; the
 # sanitizer build runs fewer of each.
 XML_DIFF_COUNT ?= 4000
@@ -1073,7 +1079,7 @@ bidi-conformance: $(BIDI_CHECK_TARGET)
 ## does not list, when a listed one passes, and when a file differs from
 ## tests/wpt/MANIFEST.txt.
 wpt: $(TARGET)
-	@$(WPT) --min-pass $(WPT_FLOOR)
+	@$(WPT) --min-pass $(WPT_FLOOR) --max-pin-age $(WPT_PIN_AGE)
 
 ## WebAssembly: the specification's own test scripts (tests/wasm-spec) and the
 ## web-platform-tests of its JavaScript and Web interfaces (tests/wpt-wasm).
@@ -1338,7 +1344,7 @@ asan-xml:
 
 ## The web-platform-tests.
 asan-wpt:
-	ASAN_OPTIONS=detect_leaks=0 $(WPT) --binary build-asan/litebird --quiet --timeout 600 --min-pass $(WPT_FLOOR)
+	ASAN_OPTIONS=detect_leaks=0 $(WPT) --binary build-asan/litebird --quiet --timeout 600 --min-pass $(WPT_FLOOR) --max-pin-age $(WPT_PIN_AGE)
 
 ## Generated XML against Expat, and the serializer's round trip.
 asan-xml-generated:

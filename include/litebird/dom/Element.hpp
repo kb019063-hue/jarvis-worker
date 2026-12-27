@@ -84,6 +84,18 @@ public:
     void invalidate_sheet_identity() { if (m_rare) ++m_rare->sheet_connection_epoch; }
     bool sheet_children_suppressed() const { return m_rare && m_rare->suppress_sheet_children; }
     void suppress_sheet_children(bool value) { if (m_rare) m_rare->suppress_sheet_children = value; }
+    /// A `textContent` write on a `<style>` whose text changed makes the
+    /// browser's sheet again from the text, so the sheet the entry holds is
+    /// made again from the text even when a later write brings the text back
+    /// (suite 1143's source round trip). The write is recorded here, under the
+    /// sheet-children suppression of `set_text_content`, and `sheet_of`
+    /// consumes it on its next call.
+    bool take_sheet_text_write() {
+        if (!m_rare || !m_rare->sheet_text_write_pending) return false;
+        m_rare->sheet_text_write_pending = false;
+        return true;
+    }
+    void note_sheet_text_write() { rare().sheet_text_write_pending = true; }
     /// Replaces the name as given. The constructors lower-case an HTML name,
     /// which is what markup means; `createElementNS` keeps the case, and an
     /// HTML element named "DIV" is not a div.
@@ -499,6 +511,62 @@ public:
     bool is_active() const { return m_is_active; }
     void set_active(bool a) { m_is_active = a; }
 
+    /// Text controls commit `change` only when user editing changed their value
+    /// since focus (or the last Enter commit). Programmatic writes are not edits.
+    void begin_text_focus(const std::string& value) {
+        Rare& r = rare();
+        r.text_focus_active = true;
+        r.text_focus_value = value;
+        r.text_user_edited = false;
+    }
+    void note_text_edit() {
+        if (m_rare && m_rare->text_focus_active) m_rare->text_user_edited = true;
+    }
+    bool text_edit_changed(const std::string& value) const {
+        return m_rare && m_rare->text_focus_active && m_rare->text_user_edited &&
+               m_rare->text_focus_value != value;
+    }
+    void acknowledge_text_edit(const std::string& value, bool end_focus = false) {
+        if (!m_rare || !m_rare->text_focus_active) return;
+        m_rare->text_focus_value = value;
+        m_rare->text_user_edited = false;
+        if (end_focus) m_rare->text_focus_active = false;
+    }
+
+    /// HTML popover state: the attribute makes it a popover; its open state is
+    /// separate and starts hidden, even when the attribute is empty or invalid.
+    std::string popover_mode() const {
+        if (is_foreign()) return {};
+        const auto* attr = find_attribute_ns("", "popover");
+        return attr ? normalize_popover_mode(attr->value) : std::string();
+    }
+    bool popover_open() const {
+        return m_rare && m_rare->popover_open && !is_foreign() && has_attribute("popover");
+    }
+    void set_popover_open(bool open) {
+        if (open && popover_mode().empty()) return;
+        if (!m_rare && !open) return;
+        if (m_rare && m_rare->popover_open == open) return;
+        rare().popover_open = open;
+        mark_needs_layout();
+        bump_tree_version();
+    }
+    /// Coalesce toggle events queued in the same task, retaining the first
+    /// old state. The binding posts one event and takes this record there.
+    bool queue_popover_toggle(bool old_open) {
+        if (m_rare && m_rare->popover_toggle_pending) return false;
+        Rare& r = rare();
+        r.popover_toggle_pending = true;
+        r.popover_toggle_old_open = old_open;
+        return true;
+    }
+    bool take_popover_toggle(bool& old_open) {
+        if (!m_rare || !m_rare->popover_toggle_pending) return false;
+        m_rare->popover_toggle_pending = false;
+        old_open = m_rare->popover_toggle_old_open;
+        return true;
+    }
+
     /// A dialog `showModal()` opened. The flag is what `close()` reads to
     /// decide whether the focus goes back: an ordinary `show()` takes no
     /// "previously focused element", so there is nothing for it to give back.
@@ -607,6 +675,11 @@ protected:
     void dump_close(std::ostream& os, const std::string& indent) const override;
 
 private:
+    static std::string normalize_popover_mode(std::string value) {
+        if (value.empty()) return "auto";
+        for (char& c : value) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        return value == "auto" || value == "manual" || value == "hint" ? value : std::string("manual");
+    }
     /// What every change to an attribute does after the list is updated:
     /// layout, the tree version, a form control's state, and the hook that
     /// tells a script (the `Attr` objects and MutationObserver).
@@ -640,6 +713,13 @@ public:
         uint64_t sheet_connection_epoch{0};
         uint64_t image_load_generation{0};
         bool suppress_sheet_children{false};
+        bool popover_open{false};
+        bool popover_toggle_pending{false};
+        bool popover_toggle_old_open{false};
+        bool text_focus_active{false};
+        bool text_user_edited{false};
+        std::string text_focus_value;
+        bool sheet_text_write_pending{false};
         std::string is_value;
         std::string prefix;
         std::string other_namespace;

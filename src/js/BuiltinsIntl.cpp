@@ -40,6 +40,7 @@
 
 #include "litebird/js/BuiltinsIntl.hpp"
 
+#include "litebird/js/BigInt.hpp"
 #include "litebird/js/Heap.hpp"
 #include "litebird/js/JsOps.hpp"
 #include "litebird/js/JsBuiltins.hpp"
@@ -61,6 +62,27 @@ namespace litebird {
 namespace {
 
 using Args = const std::vector<JsValue>&;
+
+struct ListWalkRoots {
+    std::vector<const JsValue*> values;
+    std::vector<std::vector<JsValue>*> lists;
+    ListWalkRoots(std::initializer_list<const JsValue*> v,
+                  std::initializer_list<std::vector<JsValue>*> l = {})
+        : values(v), lists(l) {
+        Heap::default_heap().add_root_provider(this, [this](std::vector<JsValue*>& roots) {
+            for (const JsValue* value : values) {
+                if (value) roots.push_back(const_cast<JsValue*>(value));
+            }
+            for (std::vector<JsValue>* list : lists) {
+                if (!list) continue;
+                for (JsValue& item : *list) roots.push_back(&item);
+            }
+        });
+    }
+    ~ListWalkRoots() { Heap::default_heap().remove_root_provider(this); }
+    ListWalkRoots(const ListWalkRoots&) = delete;
+    ListWalkRoots& operator=(const ListWalkRoots&) = delete;
+};
 
 // ---------------------------------------------------------------------------
 // The four locale patterns
@@ -219,14 +241,33 @@ std::string canonicalize_locale(const std::string& tag) {
 /// The locales a script passed: a string, an array-like of strings, or nothing.
 std::vector<std::string> locale_list(const JsValue& locales) {
     std::vector<std::string> out;
-    if (locales.is_undefined() || locales.is_nullish()) return out;
-    if (!locales.is_object_like() || locales.is_function()) {
-        out.push_back(js_to_string(locales));
+    if (locales.is_undefined()) return out;
+    if (locales.type == JsType::Null) {
+        js_throw_type_error("Cannot convert undefined or null to object");
+    }
+    if (locales.type == JsType::String) {
+        out.push_back(locales.to_string());
         return out;
     }
-    const std::size_t length = static_cast<std::size_t>(std::max(0.0, js_to_number(locales.get_property("length"))));
+    if (!locales.is_object_like()) {
+        // Number / Boolean / Symbol / BigInt box to wrappers with no own length.
+        return out;
+    }
+    JsValue loc_root = locales;
+    ListWalkRoots roots({&loc_root});
+    const double raw_len = js_to_number(loc_root.get_property("length"));
+    const std::size_t length = (std::isnan(raw_len) || raw_len <= 0.0)
+                                   ? 0
+                                   : static_cast<std::size_t>(std::min(raw_len, 9007199254740991.0));
     for (std::size_t i = 0; i < length; ++i) {
-        out.push_back(js_to_string(locales.get_property(std::to_string(i))));
+        const std::string key = std::to_string(i);
+        if (!loc_root.has_property(key)) continue;
+        JsValue elem = loc_root.get_property(key);
+        if (elem.type != JsType::String && !elem.is_object_like()) {
+            js_throw_type_error("Language ID should be string or object.");
+        }
+        ListWalkRoots elem_root({&elem});
+        out.push_back(js_to_string(elem));
     }
     return out;
 }
@@ -414,9 +455,53 @@ std::string group_integer(const std::string& integer, const char* separator) {
     return out;
 }
 
+std::string apply_number_affixes(const NumberFormatState& state, const LocaleData& locale,
+                                 const std::string& number, bool negative, bool zero, bool nan) {
+    // NaN has no sign category even if its floating-point sign bit is set.
+    // `always` still supplies a plus; `exceptZero` does not.
+    std::string out;
+    switch (state.sign_display) {
+    case SignDisplay::Auto: if (negative) out = "-"; break;
+    case SignDisplay::Always: out = negative ? "-" : "+"; break;
+    case SignDisplay::Never: break;
+    case SignDisplay::ExceptZero: if (!zero && !nan) out = negative ? "-" : "+"; break;
+    case SignDisplay::Negative: if (negative && !zero) out = "-"; break;
+    }
+    std::string suffix;
+    if (state.style == NumberStyle::Currency) {
+        const std::string text = currency_text(state.locale, state.currency, state.currency_as_code);
+        const char* gap = state.currency_as_code ? locale.currency_gap : "";
+        if (locale.currency_before) {
+            out += text + std::string(gap);
+        } else {
+            suffix = std::string(locale.currency_gap) + text;
+        }
+    }
+    out += number + suffix;
+    if (state.style == NumberStyle::Percent) out += std::string(locale.percent_gap) + "%";
+    return out;
+}
+
 std::string format_number(const NumberFormatState& state, const JsValue& argument) {
     const LocaleData& locale = locale_data(state.locale);
-    double value = js_to_number(argument);
+    JsValue prim = argument.is_object_like() ? js_to_primitive(argument, JsPrimitiveHint::Number) : argument;
+    if (prim.type == JsType::BigInt) {
+        const BigIntData& data = *prim.big_int_value();
+        const bool negative = data.negative;
+        const bool zero = data.is_zero();
+        std::string integer = bigint_to_string(data);
+        if (negative) integer.erase(0, 1);
+        if (state.style == NumberStyle::Percent && !zero) integer += "00";
+        while (static_cast<int>(integer.size()) < state.min_integer) integer.insert(integer.begin(), '0');
+        if (state.grouping) integer = group_integer(integer, locale.group);
+        std::string number = integer;
+        if (state.min_fraction > 0) {
+            number += std::string(locale.decimal) + std::string(static_cast<std::size_t>(state.min_fraction), '0');
+        }
+        return apply_number_affixes(state, locale, number, negative, zero, false);
+    }
+
+    double value = js_to_number(prim);
     const bool nan = std::isnan(value);
     const bool negative = !nan && std::signbit(value);
     const bool infinity = std::isinf(value);
@@ -443,30 +528,7 @@ std::string format_number(const NumberFormatState& state, const JsValue& argumen
         number = integer;
         if (!fraction.empty()) number += std::string(locale.decimal) + fraction;
     }
-
-    // NaN has no sign category even if its floating-point sign bit is set.
-    // `always` still supplies a plus; `exceptZero` does not.
-    std::string out;
-    switch (state.sign_display) {
-    case SignDisplay::Auto: if (negative) out = "-"; break;
-    case SignDisplay::Always: out = negative ? "-" : "+"; break;
-    case SignDisplay::Never: break;
-    case SignDisplay::ExceptZero: if (!zero && !nan) out = negative ? "-" : "+"; break;
-    case SignDisplay::Negative: if (negative && !zero) out = "-"; break;
-    }
-    std::string suffix;
-    if (state.style == NumberStyle::Currency) {
-        const std::string text = currency_text(state.locale, state.currency, state.currency_as_code);
-        const char* gap = state.currency_as_code ? locale.currency_gap : "";
-        if (locale.currency_before) {
-            out += text + std::string(gap);
-        } else {
-            suffix = std::string(locale.currency_gap) + text;
-        }
-    }
-    out += number + suffix;
-    if (state.style == NumberStyle::Percent) out += std::string(locale.percent_gap) + "%";
-    return out;
+    return apply_number_affixes(state, locale, number, negative, zero, nan);
 }
 
 // ---------------------------------------------------------------------------
@@ -481,8 +543,21 @@ JsValue make_number_format(const NumberFormatState& state, JsObject* prototype) 
 }
 
 /// Reads the options object into `state`, throwing where the standard throws.
-void apply_options(const JsValue& options, NumberFormatState& state) {
-    if (!options.is_object_like()) return;
+void apply_options(const JsValue& options_in, NumberFormatState& state) {
+    if (options_in.is_undefined()) return;
+    if (options_in.type == JsType::Null) {
+        js_throw_type_error("Cannot convert undefined or null to object");
+    }
+    JsValue options = options_in.is_object_like() ? options_in : js_to_object(options_in);
+    ListWalkRoots roots({&options});
+
+    const JsValue matcher = options.get_property("localeMatcher");
+    if (!matcher.is_undefined()) {
+        const std::string text = js_to_string(matcher);
+        if (text != "lookup" && text != "best fit") {
+            js_throw_range_error("Value " + text + " out of range for Intl.NumberFormat options property localeMatcher");
+        }
+    }
 
     const JsValue style = options.get_property("style");
     if (!style.is_undefined()) {
@@ -1242,8 +1317,27 @@ std::string read_zone_name(const JsValue& options) {
     return {};
 }
 
-void apply_date_options(const JsValue& options, DateFormatState& state) {
+void apply_date_options(const JsValue& options_in, DateFormatState& state) {
+    if (!options_in.is_undefined() && options_in.type == JsType::Null) {
+        js_throw_type_error("Cannot convert undefined or null to object");
+    }
+    const bool has_options = !options_in.is_undefined();
+    JsValue options = has_options ? (options_in.is_object_like() ? options_in : js_to_object(options_in))
+                                  : options_in;
+    ListWalkRoots roots({&options});
     const bool object = options.is_object_like();
+
+    if (object) {
+        const JsValue matcher = options.get_property("localeMatcher");
+        if (!matcher.is_undefined()) {
+            const std::string text = js_to_string(matcher);
+            if (text != "lookup" && text != "best fit") {
+                js_throw_range_error(
+                    "Value " + text + " out of range for Intl.DateTimeFormat options property localeMatcher");
+            }
+        }
+    }
+
     const JsValue zone = object ? options.get_property("timeZone") : JsValue::make_undefined();
     if (!zone.is_undefined()) {
         const std::string text = js_to_string(zone);
@@ -1288,6 +1382,15 @@ void apply_date_options(const JsValue& options, DateFormatState& state) {
     const std::string minute = read_component(options, "minute", {"numeric", "2-digit"});
     const std::string second = read_component(options, "second", {"numeric", "2-digit"});
     const std::string zone_name = read_zone_name(options);
+
+    const JsValue format_matcher = options.get_property("formatMatcher");
+    if (!format_matcher.is_undefined()) {
+        const std::string text = js_to_string(format_matcher);
+        if (text != "basic" && text != "best fit") {
+            js_throw_range_error(
+                "Value " + text + " out of range for Intl.DateTimeFormat options property formatMatcher");
+        }
+    }
 
     const bool any_date = !weekday.empty() || !era.empty() || !year.empty() || !month.empty() || !day.empty();
     const bool any_time = !hour.empty() || !minute.empty() || !second.empty() || !zone_name.empty();
@@ -1374,10 +1477,11 @@ void apply_date_options(const JsValue& options, DateFormatState& state) {
                 js_throw_range_error("Intl.DateTimeFormat has no pattern for the time fields " + key + " in " +
                                      state.locale + ": see docs/tasks/1311-the-rest-of-intl.md");
             }
-            // A 24-hour clock pads its hour (`03:04`), with one exception:
-            // beside a date and with seconds in the pattern ICU answers
-            // `2 January 2026 at 3:04:05`, and `03:04` without the seconds.
-            const bool unpadded = any_date && !second.empty();
+            // A 24-hour clock pads its hour (`03:04`), with one exception in
+            // the non-US locales: when seconds AND a timeZoneName are present
+            // (`2 January 2026 at 3:04:05 UTC`), ICU drops the leading zero;
+            // without a timeZoneName (`02/01/2026, 03:04:05`), it stays `03`.
+            const bool unpadded = !second.empty() && !zone_name.empty() && !state.clock12 && state.locale != "en-US";
             const int hour_run = state.clock12 || unpadded ? run_for(hour, 1, 2, 0, 0, 0) : 2;
             state.time_pattern = widen_pattern(base, 0, 0, 0, 0, 0, hour_run,
                                                run_for(minute, 1, 2, 0, 0, 0),
@@ -1555,27 +1659,6 @@ struct ListFormatState : JsExotic {
 struct ListPart {
     const char* type;
     std::string value;
-};
-
-struct ListWalkRoots {
-    std::vector<const JsValue*> values;
-    std::vector<std::vector<JsValue>*> lists;
-    ListWalkRoots(std::initializer_list<const JsValue*> v,
-                  std::initializer_list<std::vector<JsValue>*> l = {})
-        : values(v), lists(l) {
-        Heap::default_heap().add_root_provider(this, [this](std::vector<JsValue*>& roots) {
-            for (const JsValue* value : values) {
-                if (value) roots.push_back(const_cast<JsValue*>(value));
-            }
-            for (std::vector<JsValue>* list : lists) {
-                if (!list) continue;
-                for (JsValue& item : *list) roots.push_back(&item);
-            }
-        });
-    }
-    ~ListWalkRoots() { Heap::default_heap().remove_root_provider(this); }
-    ListWalkRoots(const ListWalkRoots&) = delete;
-    ListWalkRoots& operator=(const ListWalkRoots&) = delete;
 };
 
 std::string canonicalize_list_locale(const std::string& tag) {
@@ -1834,7 +1917,300 @@ std::string format_list_items(const ListFormatState& state, const std::vector<st
     return out;
 }
 
+/// ECMA-402 §11.1.1 ToDateTimeOptions(options, required, defaults).
+JsValue to_date_time_options(const JsValue& options, DateLocaleMode mode) {
+    if (options.is_undefined()) {
+        JsObject* out = Heap::default_heap().allocate_object();
+        JsValue out_val = JsValue::make_object(out);
+        if (mode == DateLocaleMode::AnyAll || mode == DateLocaleMode::DateOnly) {
+            out_val.define_property("year", JsValue::make_string("numeric"), PropertyMap::Default);
+            out_val.define_property("month", JsValue::make_string("numeric"), PropertyMap::Default);
+            out_val.define_property("day", JsValue::make_string("numeric"), PropertyMap::Default);
+        }
+        if (mode == DateLocaleMode::AnyAll || mode == DateLocaleMode::TimeOnly) {
+            out_val.define_property("hour", JsValue::make_string("numeric"), PropertyMap::Default);
+            out_val.define_property("minute", JsValue::make_string("numeric"), PropertyMap::Default);
+            out_val.define_property("second", JsValue::make_string("numeric"), PropertyMap::Default);
+        }
+        return out_val;
+    }
+    if (options.type == JsType::Null) {
+        js_throw_type_error("Cannot convert undefined or null to object");
+    }
+    JsValue src = options.is_object_like() ? options : js_to_object(options);
+    JsObject* out = Heap::default_heap().allocate_object();
+    out->prototype = src.as_prototype();
+    JsValue out_val = JsValue::make_object(out);
+    ListWalkRoots roots({&src, &out_val});
+
+    bool need_defaults = true;
+    auto probe = [&](const char* name) {
+        const JsValue v = src.get_property(name);
+        out_val.define_property(name, v, PropertyMap::Default);
+        if (!v.is_undefined()) need_defaults = false;
+    };
+    if (mode == DateLocaleMode::AnyAll || mode == DateLocaleMode::DateOnly) {
+        for (const char* prop : {"weekday", "year", "month", "day"}) probe(prop);
+    }
+    if (mode == DateLocaleMode::AnyAll || mode == DateLocaleMode::TimeOnly) {
+        for (const char* prop : {"dayPeriod", "hour", "minute", "second", "fractionalSecondDigits"}) probe(prop);
+    }
+    const JsValue date_style = src.get_property("dateStyle");
+    out_val.define_property("dateStyle", date_style, PropertyMap::Default);
+    const JsValue time_style = src.get_property("timeStyle");
+    out_val.define_property("timeStyle", time_style, PropertyMap::Default);
+    if (!date_style.is_undefined() || !time_style.is_undefined()) need_defaults = false;
+    if (mode == DateLocaleMode::DateOnly && !time_style.is_undefined()) {
+        js_throw_type_error("Invalid option : timeStyle");
+    }
+    if (mode == DateLocaleMode::TimeOnly && !date_style.is_undefined()) {
+        js_throw_type_error("Invalid option : dateStyle");
+    }
+    if (need_defaults) {
+        if (mode == DateLocaleMode::AnyAll || mode == DateLocaleMode::DateOnly) {
+            for (const char* prop : {"year", "month", "day"}) {
+                out_val.define_property(prop, JsValue::make_string("numeric"), PropertyMap::Default);
+            }
+        }
+        if (mode == DateLocaleMode::AnyAll || mode == DateLocaleMode::TimeOnly) {
+            for (const char* prop : {"hour", "minute", "second"}) {
+                out_val.define_property(prop, JsValue::make_string("numeric"), PropertyMap::Default);
+            }
+        }
+    }
+    return out_val;
+}
+
+// ---------------------------------------------------------------------------
+// PluralRules
+// ---------------------------------------------------------------------------
+//
+// CLDR's cardinal and ordinal plural rules for the four locales this engine
+// carries: which of a locale's plural categories a number falls in
+// (`one`, `other`, and `two`/`few` for English ordinals, `many` for French
+// cardinals), and which category a *range* of two numbers falls in.
+//
+// The operands are the number as it formats — rounded to
+// `maximumFractionDigits`, padded to `minimumFractionDigits` — so the rule a
+// number falls under is the rule of the text a page would print. That is why
+// `{minimumFractionDigits: 1}` moves `select(1)` from `one` to `other`: the
+// printed `1.0` has a fraction digit, and English's rule asks for none.
+//
+// Every rule below was read out of Node v22.22.3, one number at a time, and
+// every one of the 306 rows of
+// `tests/suites/1391-intl-pluralrules-answers-a-numbers-category.cpp` is its
+// answer. The ranges are ICU's plural-range data, also measured.
+//
+// One divergence is deliberate and named in the phase document: ICU keeps 18
+// significant digits, and past that it answers from an approximation
+// (`Intl.PluralRules("fr-FR").select(1e18)` is `one` there). This engine
+// evaluates the operands the standard defines, so it answers `many`. The suite
+// pins numbers below 10^18, where the two agree.
+
+enum class PluralType : int { Cardinal = 0, Ordinal = 1 };
+
+struct PluralRulesState : JsExotic {
+    /// What `resolvedOptions` answers: the locale's language (`en`, `fr`,
+    /// `de`), or `en-US` for the default locale, which ICU keeps whole.
+    std::string locale{"en-US"};
+    PluralType type{PluralType::Cardinal};
+    int min_integer{1};
+    int min_fraction{0};
+    int max_fraction{3};
+};
+
+PluralRulesState* plural_rules_of(const char* what) {
+    PluralRulesState* state = exotic_of<PluralRulesState>(JsValue::current_this());
+    if (!state) {
+        js_throw_type_error(std::string("Failed to execute '") + what +
+                            "' on 'Intl.PluralRules': Illegal invocation");
+    }
+    return state;
+}
+
+/// The operands a plural rule is evaluated over, read from the decimal text
+/// the number formats to: `i` the integer part, `v` the number of fraction
+/// digits the text carries, `f` those digits as an integer, and `n` the number.
+struct PluralOperands {
+    double n{0};
+    double i{0};
+    double f{0};
+    int v{0};
+};
+
+PluralOperands plural_operands(double value, const PluralRulesState& state) {
+    const std::string text = round_fraction(shortest_decimal(std::fabs(value)), state.max_fraction, state.min_fraction);
+    const std::size_t point = text.find('.');
+    const std::string integer = point == std::string::npos ? text : text.substr(0, point);
+    const std::string fraction = point == std::string::npos ? std::string() : text.substr(point + 1);
+    PluralOperands operands;
+    operands.n = std::strtod(text.c_str(), nullptr);
+    operands.i = std::strtod(integer.c_str(), nullptr);
+    operands.f = fraction.empty() ? 0 : std::strtod(fraction.c_str(), nullptr);
+    operands.v = static_cast<int>(fraction.size());
+    return operands;
+}
+
+std::string plural_language(const PluralRulesState& state) {
+    return state.locale.size() >= 2 ? state.locale.substr(0, 2) : state.locale;
+}
+
+/// The category a number falls in. A `NaN` and an infinity are `other`, as
+/// Chromium answers: they match none of the rules, and none of the four
+/// locales here names a category for them.
+const char* plural_category(const PluralRulesState& state, double value) {
+    if (!std::isfinite(value)) return "other";
+    const PluralOperands operands = plural_operands(value, state);
+    const std::string language = plural_language(state);
+    if (state.type == PluralType::Ordinal) {
+        if (language == "fr") return operands.n == 1 ? "one" : "other";
+        if (language == "de") return "other";
+        // English ordinals: 1st, 2nd, 3rd, 4th, and 11th, 12th, 13th, which are
+        // the exceptions the hundred digit decides.
+        const double tens = std::fmod(operands.n, 10);
+        const double hundreds = std::fmod(operands.n, 100);
+        if (tens == 1 && hundreds != 11) return "one";
+        if (tens == 2 && hundreds != 12) return "two";
+        if (tens == 3 && hundreds != 13) return "few";
+        return "other";
+    }
+    if (language == "fr") {
+        // `0` and `1` are `one` (and so are 0.5 and 1.5, whose integer part is
+        // 0 and 1); a whole million and its multiples are `many`.
+        if (operands.i == 0 || operands.i == 1) return "one";
+        if (operands.i != 0 && std::fmod(operands.i, 1000000) == 0 && operands.v == 0) return "many";
+        return "other";
+    }
+    // English and German: one and no fraction digits.
+    if (operands.i == 1 && operands.v == 0) return "one";
+    return "other";
+}
+
+/// The categories a locale's rules can answer, in CLDR's own order (ICU's
+/// `resolvedOptions` enumeration answers a different order, which is its
+/// hash set's and not the data's; the suite compares the set, and the phase
+/// document names this).
+std::vector<std::string> plural_categories(const PluralRulesState& state) {
+    const std::string language = plural_language(state);
+    if (state.type == PluralType::Ordinal) {
+        if (language == "en") return {"one", "two", "few", "other"};
+        if (language == "fr") return {"one", "other"};
+        return {"other"};
+    }
+    if (language == "fr") return {"one", "many", "other"};
+    return {"one", "other"};
+}
+
+/// Which category a pair of numbers falls in, from ICU's plural-range data:
+/// English answers `other` for every pair; French only `one` and `one`; German
+/// a French `one` on the right and anything on the left is `one`.
+const char* plural_range(const PluralRulesState& state, const std::string& start, const std::string& end) {
+    const std::string language = plural_language(state);
+    if (state.type == PluralType::Ordinal) {
+        return language == "fr" && start == "one" && end == "one" ? "one" : "other";
+    }
+    if (language == "fr") return start == "one" && end == "one" ? "one" : "other";
+    if (language == "de") return start == "other" && end == "one" ? "one" : "other";
+    return "other";
+}
+
+void apply_plural_options(const JsValue& options, PluralRulesState& state) {
+    if (options.is_undefined()) return;
+    const JsValue type = options.get_property("type");
+    if (!type.is_undefined()) {
+        const std::string text = js_to_string(type);
+        if (text == "cardinal") {
+            state.type = PluralType::Cardinal;
+        } else if (text == "ordinal") {
+            state.type = PluralType::Ordinal;
+        } else {
+            js_throw_range_error("Value " + text + " out of range for Intl.PluralRules options property type");
+        }
+    }
+
+    // The six rounding options of the number format this engine has no
+    // machinery for are refused by name rather than read and dropped: a
+    // category computed from a rounding the page asked for and did not get is
+    // a wrong answer, and one that says it cannot answer is not.
+    for (const char* refused : {"roundingIncrement", "roundingMode", "roundingPriority", "trailingZeroDisplay",
+                                "minimumSignificantDigits", "maximumSignificantDigits"}) {
+        if (!options.get_property(refused).is_undefined()) {
+            js_throw_range_error(std::string("Intl.PluralRules option ") + refused +
+                                 " is not implemented in this engine: see docs/tasks/1311-the-rest-of-intl.md");
+        }
+    }
+
+    state.min_integer = read_int_option(options, "minimumIntegerDigits", 1, 1, 21);
+    state.min_fraction = read_int_option(options, "minimumFractionDigits", 0, 0, 100);
+    const bool has_max = !options.get_property("maximumFractionDigits").is_undefined();
+    state.max_fraction = read_int_option(options, "maximumFractionDigits", 3, 0, 100);
+    // A minimum widens the maximum unless the caller set one smaller, which the
+    // standard calls out of range: `{minimumFractionDigits: 5}` reads back
+    // `5, 5`, while `{5, 2}` is a `RangeError`.
+    if (has_max && state.max_fraction < state.min_fraction) {
+        js_throw_range_error("maximumFractionDigits value is out of range.");
+    }
+    if (!has_max && state.max_fraction < state.min_fraction) state.max_fraction = state.min_fraction;
+}
+
+JsValue construct_plural_rules(Args args, JsObject* fallback) {
+    if (JsValue::current_requires_new()) {
+        js_throw_type_error("Constructor Intl.PluralRules requires 'new'");
+    }
+    JsObject* prototype = fallback;
+    if (const JsValue* target = JsValue::current_new_target()) {
+        if (target->is_object_like()) {
+            const JsValue candidate = target->get_property("prototype");
+            if (candidate.is_object_like()) {
+                prototype = candidate.object_val.get();
+            } else if (JsIntrinsics* realm = target->function_realm()) {
+                if (realm->intl_pluralrules_proto) prototype = realm->intl_pluralrules_proto;
+            }
+        }
+    }
+
+    const bool asked = !args.empty() && !args[0].is_undefined();
+    const std::vector<std::string> requested = canonical_locales(asked ? args[0] : JsValue::make_undefined());
+    PluralRulesState state;
+    apply_plural_options(args.size() > 1 ? args[1] : JsValue::make_undefined(), state);
+    const std::string resolved = resolve_locale(requested);
+    // ICU answers the language for a locale a page named (`en` for `en-US`),
+    // and keeps the whole tag for the default locale a page did not.
+    state.locale = asked && !requested.empty() ? resolved.substr(0, resolved.find('-')) : resolved;
+
+    JsObject* cell = Heap::default_heap().allocate_object();
+    cell->prototype = prototype ? prototype : JsIntrinsics::get().object_proto;
+    cell->exotic = std::make_shared<PluralRulesState>(state);
+    return JsValue::make_object(cell);
+}
+
 } // namespace
+
+JsValue intl_to_locale_string_number(const JsValue& value, const JsValue& locales, const JsValue& options) {
+    JsValue val_root = value;
+    JsValue loc_root = locales;
+    JsValue opt_root = options;
+    ListWalkRoots roots({&val_root, &loc_root, &opt_root});
+    NumberFormatState state;
+    const std::vector<std::string> requested = canonical_locales(loc_root);
+    apply_options(opt_root, state);
+    state.locale = resolve_locale(requested);
+    return JsValue::make_string(format_number(state, val_root));
+}
+
+JsValue intl_to_locale_string_date(double time_ms, const JsValue& locales, const JsValue& options,
+                                   DateLocaleMode mode) {
+    JsValue loc_root = locales;
+    JsValue opt_root = options;
+    JsValue resolved_opts = JsValue::make_undefined();
+    ListWalkRoots roots({&loc_root, &opt_root, &resolved_opts});
+    DateFormatState state;
+    const std::vector<std::string> requested = canonical_locales(loc_root);
+    state.locale = resolve_locale(requested);
+    resolved_opts = to_date_time_options(opt_root, mode);
+    apply_date_options(resolved_opts, state);
+    return JsValue::make_string(format_date(state, JsValue::make_number(time_ms), nullptr));
+}
 
 void install_intl_builtins(JsEnvironment& global) {
     JsIntrinsics& intrinsics = JsIntrinsics::get();
@@ -2072,11 +2448,76 @@ void install_intl_builtins(JsEnvironment& global) {
         return string_array(supported);
     });
 
+    // ---- Intl.PluralRules --------------------------------------------------
+    JsObject* plural_proto = Heap::default_heap().allocate_object();
+    plural_proto->prototype = intrinsics.object_proto;
+    intrinsics.intl_pluralrules_proto = plural_proto;
+    JsValue plural_constructor = js_make_native("PluralRules", 0, [plural_proto](Args args) {
+        return construct_plural_rules(args, plural_proto);
+    });
+
+    js_define_method(plural_proto, "select", 1, [](Args args) {
+        const PluralRulesState state = *plural_rules_of("select");
+        const double number = js_to_number(args.empty() ? JsValue::make_undefined() : args[0]);
+        return JsValue::make_string(plural_category(state, number));
+    });
+
+    js_define_method(plural_proto, "selectRange", 2, [](Args args) {
+        const PluralRulesState state = *plural_rules_of("selectRange");
+        // A range needs two numbers, and its ends are read before either is
+        // checked: `selectRange(1)` is a `TypeError` about the end it was not
+        // given, as Chromium says.
+        const JsValue start_value = args.empty() ? JsValue::make_undefined() : args[0];
+        const JsValue end_value = args.size() > 1 ? args[1] : JsValue::make_undefined();
+        if (start_value.is_undefined() || end_value.is_undefined()) {
+            js_throw_type_error(std::string("Invalid ") + (start_value.is_undefined() ? "startRange" : "endRange") +
+                                " : " + (start_value.is_undefined() ? "undefined" : "undefined"));
+        }
+        const double start = js_to_number(start_value);
+        const double end = js_to_number(end_value);
+        if (std::isnan(start)) js_throw_range_error("Invalid startRange : NaN");
+        if (std::isnan(end)) js_throw_range_error("Invalid endRange : NaN");
+        return JsValue::make_string(plural_range(state, plural_category(state, start), plural_category(state, end)));
+    });
+
+    js_define_method(plural_proto, "resolvedOptions", 0, [](Args) {
+        static const char* types[] = {"cardinal", "ordinal"};
+        const PluralRulesState* state = plural_rules_of("resolvedOptions");
+        JsValue out = JsValue::make_object();
+        out.define_property("locale", JsValue::make_string(state->locale), PropertyMap::Default);
+        out.define_property("type", JsValue::make_string(types[static_cast<int>(state->type)]), PropertyMap::Default);
+        out.define_property("minimumIntegerDigits", JsValue::make_number(state->min_integer), PropertyMap::Default);
+        out.define_property("minimumFractionDigits", JsValue::make_number(state->min_fraction), PropertyMap::Default);
+        out.define_property("maximumFractionDigits", JsValue::make_number(state->max_fraction), PropertyMap::Default);
+        JsValue categories = JsValue::make_undefined();
+        categories = string_array(plural_categories(*state));
+        out.define_property("pluralCategories", categories, PropertyMap::Default);
+        out.define_property("roundingIncrement", JsValue::make_number(1), PropertyMap::Default);
+        out.define_property("roundingMode", JsValue::make_string("halfExpand"), PropertyMap::Default);
+        out.define_property("roundingPriority", JsValue::make_string("auto"), PropertyMap::Default);
+        out.define_property("trailingZeroDisplay", JsValue::make_string("auto"), PropertyMap::Default);
+        return out;
+    });
+
+    plural_proto->properties.entry("@@toStringTag").second = JsValue::make_string("Intl.PluralRules");
+    plural_proto->properties.entry("@@toStringTag").flags = PropertyMap::Configurable;
+    js_define_hidden(plural_proto, "constructor", plural_constructor);
+    plural_constructor.define_property("prototype", JsValue::make_object(plural_proto), 0);
+
+    js_define_method(plural_constructor, "supportedLocalesOf", 1, [](Args args) {
+        std::vector<std::string> supported;
+        for (const std::string& tag : canonical_locales(args.empty() ? JsValue::make_undefined() : args[0])) {
+            if (locale_supported(tag)) supported.push_back(tag);
+        }
+        return string_array(supported);
+    });
+
     // ---- Intl --------------------------------------------------------------
     JsValue intl = JsValue::make_object(Heap::default_heap().allocate_object());
     intl.define_property("NumberFormat", constructor, PropertyMap::Default);
     intl.define_property("DateTimeFormat", date_constructor, PropertyMap::Default);
     intl.define_property("ListFormat", list_constructor, PropertyMap::Hidden);
+    intl.define_property("PluralRules", plural_constructor, PropertyMap::Hidden);
     js_define_method(intl, "getCanonicalLocales", 1, [](Args args) {
         return string_array(canonical_locales(args.empty() ? JsValue::make_undefined() : args[0]));
     });

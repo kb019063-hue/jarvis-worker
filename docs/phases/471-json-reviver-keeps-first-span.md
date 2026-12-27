@@ -1,6 +1,6 @@
 # Phase 471 — JSON reviver keeps the first span on duplicate keys
 
-> **Corrected in Phase 541** ([finding 541](docs/findings/541-the-suite-cited-node-against-node.md)):
+> **Corrected in Phase 541** ([finding 541](../findings/541-the-suite-cited-node-against-node.md)):
 > this phase's rule — first span wins — is the opposite of what Node v22.22.3
 > answers, which is the last writer's span (`{"a":1,"a":22}` gives the reviver
 > value 22 with source "22" in every shape probed). The suite this phase

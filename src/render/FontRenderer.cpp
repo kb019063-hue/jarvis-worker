@@ -1813,6 +1813,153 @@ bool TrueTypeFont::parse_context_subtable(std::size_t sub_off, std::size_t table
     return false;
 }
 
+std::vector<uint32_t> ot_language_tags(std::string_view bcp47) {
+    // BCP-47 to OpenType language-system tags, longest subtag prefix first.
+    //
+    // The send-back of 24 December 2026 on #1350 asked for this decision to be
+    // cached, and it can be: what follows is a pure function of the tag, the
+    // table below being a constant. A page carries one or two languages and
+    // shapes a run under each of them over and over, so a repeat is the common
+    // case and a memo turns it into a lookup instead of a lower-case copy of
+    // the tag and a scan of sixty entries. Per thread, so no lock; capped, so
+    // a source naming a new language on every run cannot grow it without bound
+    // (past the cap the answers stay the same, only recomputed).
+    thread_local std::map<std::string, std::vector<uint32_t>, std::less<>> cache;
+    if (const auto hit = cache.find(bcp47); hit != cache.end()) return hit->second;
+    // The table is the OpenType/Microsoft registry's common half: the
+    // languages whose `LangSys` records real fonts carry (DejaVu's `SRB `/
+    // `MKD `/`ROM `/`CAT `/`URD ` family), plus the majors a webfont may
+    // name. A language with no entry answers the empty list and the run is
+    // shaped under the script's `defaultLangSys`, which is the standard's
+    // fallback and what an entryless record means. HarfBuzz's table is an
+    // order of magnitude larger (every region and legacy alias); the
+    // divergences this table accepts are written down in finding 1350.
+    struct Entry { const char* subtag; const uint32_t tags[2]; };
+    static constexpr Entry kEntries[] = {
+        // Region/script-tagged forms first (longest prefix).
+        {"zh-hans", {ot_tag('Z', 'H', 'S', ' '), 0}},
+        {"zh-hant", {ot_tag('Z', 'H', 'T', ' '), 0}},
+        {"zh-cn", {ot_tag('Z', 'H', 'S', ' '), 0}},
+        {"zh-sg", {ot_tag('Z', 'H', 'S', ' '), 0}},
+        {"zh-tw", {ot_tag('Z', 'H', 'T', ' '), 0}},
+        {"zh-hk", {ot_tag('Z', 'H', 'T', ' '), 0}},
+        {"zh-mo", {ot_tag('Z', 'H', 'T', ' '), 0}},
+        {"pt-br", {ot_tag('P', 'T', 'B', ' '), 0}},
+        {"fr-ca", {ot_tag('F', 'R', 'C', ' '), ot_tag('F', 'R', 'A', ' ')}},
+        {"ro-md", {ot_tag('M', 'O', 'L', ' '), ot_tag('R', 'O', 'M', ' ')}},
+        {"es-419", {ot_tag('E', 'C', 'P', ' '), ot_tag('E', 'S', 'P', ' ')}},
+        // Primary subtags.
+        {"am", {ot_tag('E', 'T', 'H', ' '), 0}},
+        {"ar", {ot_tag('A', 'R', 'A', ' '), 0}},
+        {"as", {ot_tag('A', 'S', 'M', ' '), 0}},
+        {"az", {ot_tag('A', 'Z', 'E', ' '), 0}},
+        {"be", {ot_tag('B', 'E', 'L', ' '), 0}},
+        {"bg", {ot_tag('B', 'G', 'R', ' '), 0}},
+        {"bn", {ot_tag('B', 'E', 'N', ' '), 0}},
+        {"bo", {ot_tag('T', 'I', 'B', ' '), 0}},
+        {"ca", {ot_tag('C', 'A', 'T', ' '), 0}},
+        {"chr", {ot_tag('C', 'H', 'R', ' '), 0}},
+        {"cs", {ot_tag('C', 'S', 'Y', ' '), 0}},
+        {"cy", {ot_tag('W', 'E', 'L', ' '), 0}},
+        {"da", {ot_tag('D', 'K', 'D', ' '), 0}},
+        {"de", {ot_tag('D', 'E', 'U', ' '), 0}},
+        {"el", {ot_tag('E', 'L', 'L', ' '), 0}},
+        {"en", {ot_tag('E', 'N', 'G', ' '), 0}},
+        {"es", {ot_tag('E', 'S', 'P', ' '), 0}},
+        {"et", {ot_tag('E', 'T', 'I', ' '), 0}},
+        {"eu", {ot_tag('E', 'U', 'Q', ' '), 0}},
+        {"fa", {ot_tag('F', 'A', 'R', ' '), 0}},
+        {"fi", {ot_tag('F', 'I', 'N', ' '), 0}},
+        {"fr", {ot_tag('F', 'R', 'A', ' '), 0}},
+        {"ga", {ot_tag('I', 'R', 'I', ' '), 0}},
+        {"gl", {ot_tag('G', 'A', 'L', ' '), 0}},
+        {"gu", {ot_tag('G', 'U', 'J', ' '), 0}},
+        {"he", {ot_tag('I', 'W', 'R', ' '), 0}},
+        {"hi", {ot_tag('H', 'I', 'N', ' '), 0}},
+        {"hr", {ot_tag('H', 'R', 'V', ' '), 0}},
+        {"hu", {ot_tag('H', 'U', 'N', ' '), 0}},
+        {"hy", {ot_tag('H', 'Y', 'E', ' '), 0}},
+        {"id", {ot_tag('I', 'N', 'D', ' '), 0}},
+        {"is", {ot_tag('I', 'S', 'L', ' '), 0}},
+        {"it", {ot_tag('I', 'T', 'A', ' '), 0}},
+        {"ja", {ot_tag('J', 'A', 'N', ' '), 0}},
+        {"ka", {ot_tag('K', 'A', 'T', ' '), 0}},
+        {"kk", {ot_tag('K', 'A', 'Z', ' '), 0}},
+        {"km", {ot_tag('K', 'H', 'M', ' '), 0}},
+        {"kn", {ot_tag('K', 'A', 'N', ' '), 0}},
+        {"ko", {ot_tag('K', 'O', 'R', ' '), 0}},
+        {"ku", {ot_tag('K', 'U', 'R', ' '), 0}},
+        {"lo", {ot_tag('L', 'A', 'O', ' '), 0}},
+        {"lt", {ot_tag('L', 'T', 'H', ' '), 0}},
+        {"lv", {ot_tag('L', 'V', 'I', ' '), 0}},
+        {"mk", {ot_tag('M', 'K', 'D', ' '), 0}},
+        {"ml", {ot_tag('M', 'M', 'L', ' '), 0}},
+        {"mn", {ot_tag('M', 'N', 'G', ' '), 0}},
+        {"mo", {ot_tag('M', 'O', 'L', ' '), ot_tag('R', 'O', 'M', ' ')}},
+        {"mr", {ot_tag('M', 'A', 'R', ' '), 0}},
+        {"ms", {ot_tag('M', 'L', 'Y', ' '), 0}},
+        {"my", {ot_tag('B', 'R', 'M', ' '), 0}},
+        {"nb", {ot_tag('N', 'O', 'R', ' '), 0}},
+        {"ne", {ot_tag('N', 'E', 'P', ' '), 0}},
+        {"nl", {ot_tag('N', 'L', 'D', ' '), 0}},
+        {"nn", {ot_tag('N', 'O', 'R', ' '), 0}},
+        {"no", {ot_tag('N', 'O', 'R', ' '), 0}},
+        {"or", {ot_tag('O', 'R', 'I', ' '), 0}},
+        {"pa", {ot_tag('P', 'A', 'N', ' '), 0}},
+        {"pl", {ot_tag('P', 'L', 'K', ' '), 0}},
+        {"pt", {ot_tag('P', 'T', 'G', ' '), 0}},
+        {"ro", {ot_tag('R', 'O', 'M', ' '), 0}},
+        {"ru", {ot_tag('R', 'U', 'S', ' '), 0}},
+        {"sa", {ot_tag('S', 'A', 'N', ' '), 0}},
+        {"sd", {ot_tag('S', 'N', 'D', ' '), 0}},
+        {"si", {ot_tag('S', 'N', 'H', ' '), 0}},
+        {"sk", {ot_tag('S', 'K', 'Y', ' '), ot_tag('S', 'K', 'S', ' ')}},
+        {"sl", {ot_tag('S', 'L', 'V', ' '), 0}},
+        {"sq", {ot_tag('S', 'Q', 'I', ' '), 0}},
+        {"sr", {ot_tag('S', 'R', 'B', ' '), 0}},
+        {"sv", {ot_tag('S', 'V', 'D', ' '), 0}},
+        {"sw", {ot_tag('S', 'W', 'K', ' '), 0}},
+        {"ta", {ot_tag('T', 'A', 'M', ' '), 0}},
+        {"te", {ot_tag('T', 'E', 'L', ' '), 0}},
+        {"th", {ot_tag('T', 'H', 'A', ' '), 0}},
+        {"tl", {ot_tag('T', 'G', 'L', ' '), 0}},
+        {"tr", {ot_tag('T', 'R', 'K', ' '), 0}},
+        {"ug", {ot_tag('U', 'I', 'G', ' '), 0}},
+        {"uk", {ot_tag('U', 'K', 'R', ' '), 0}},
+        {"ur", {ot_tag('U', 'R', 'D', ' '), 0}},
+        {"vi", {ot_tag('V', 'I', 'T', ' '), 0}},
+        {"zh", {ot_tag('Z', 'H', 'S', ' '), 0}},
+    };
+
+    std::string lowered;
+    lowered.reserve(bcp47.size());
+    for (char c : bcp47) {
+        if (c == '_') c = '-';  // the HTML attribute may be written either way
+        lowered.push_back((c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c);
+    }
+    std::vector<uint32_t> out;
+    // Longest-prefix: try the whole subtag chain (`zh-hans`, `zh-hant-u-nu-…`
+    // still answers on `zh-hans`), then the primary subtag alone.
+    for (std::size_t cut = lowered.size(); cut > 0 && out.empty();) {
+        const std::string_view prefix(lowered.data(), cut);
+        for (const Entry& e : kEntries) {
+            if (prefix == e.subtag) {
+                for (uint32_t tag : e.tags) {
+                    if (tag != 0) out.push_back(tag);
+                }
+                break;
+            }
+        }
+        // Step back over the last `-`-delimited subtag.
+        if (out.empty()) {
+            const std::size_t dash = lowered.rfind('-', cut - 1);
+            cut = (dash == std::string::npos) ? 0 : dash;
+        }
+    }
+    if (cache.size() < 64) cache.emplace(bcp47, out);
+    return out;
+}
+
 bool TrueTypeFont::load_ligatures(uint32_t gsub_offset, uint32_t gsub_length) {
     m_ligature_sets.clear();
     m_has_contextual_gsub = false;
@@ -1999,15 +2146,19 @@ bool TrueTypeFont::load_ligatures(uint32_t gsub_offset, uint32_t gsub_length) {
         const uint32_t stag = read_u32_be(m_data, rec);
         const std::size_t spos = script_list + read_u16_be(m_data, rec + 4);
         if (!within(spos, 4)) continue;
-        uint16_t ls_off = read_u16_be(m_data, spos);
-        if (ls_off == 0) {
-            const uint16_t ls_cnt = read_u16_be(m_data, spos + 2);
-            if (ls_cnt > 0 && within(spos + 4u, 6)) ls_off = read_u16_be(m_data, spos + 8);
-        }
-        if (ls_off == 0 || !within(spos + ls_off, 6)) continue;
+        // Phase 1350: an absent `defaultLangSys` is NO feature set. It is
+        // not the first named record — the old fallback promoted one
+        // language's lookups to every language's. Named records below still
+        // give their own language its lookups; a language with no record
+        // shapes with none, which is what HarfBuzz answers.
+        const uint16_t ls_off = read_u16_be(m_data, spos);
+        if (ls_off != 0 && !within(spos + ls_off, 6)) continue;
         const std::size_t lang_sys = spos + ls_off;
-
+        // `defaultLangSys`'s map is the plan's `lookups`; each named record
+        // becomes a `langs` entry a run's language selects. The legacy
+        // `m_ligature_sets` feed stays on the default pass.
         std::map<uint16_t, uint32_t> active;
+        bool default_langsys_pass = true;
         const auto add_feat = [&](uint16_t fi, bool is_required) {
             if (fi >= total_features) return;
             const std::size_t frec = feature_list + 2u + 6u * fi;
@@ -2069,25 +2220,49 @@ bool TrueTypeFont::load_ligatures(uint32_t gsub_offset, uint32_t gsub_length) {
                 const uint16_t li = read_u16_be(m_data, fpos + 4u + 2u * k);
                 if (li >= lookup_count) continue;
                 active[li] |= fmask;
-                if (ftag == ot_tag('l', 'i', 'g', 'a') || ftag == ot_tag('r', 'l', 'i', 'g')) {
+                if (default_langsys_pass &&
+                    (ftag == ot_tag('l', 'i', 'g', 'a') || ftag == ot_tag('r', 'l', 'i', 'g'))) {
                     if (stag == kTagLatn) latn_liga_lookups.push_back(li);
                     else if (stag == kTagDflt) dflt_liga_lookups.push_back(li);
                 }
             }
         };
 
-        const uint16_t req = read_u16_be(m_data, lang_sys + 2);
-        if (req != 0xFFFFu) add_feat(req, true);
-        const uint16_t fc = read_u16_be(m_data, lang_sys + 4);
-        for (uint16_t i = 0; i < fc; ++i) {
-            if (!within(lang_sys + 6u + 2u * i, 2)) break;
-            add_feat(read_u16_be(m_data, lang_sys + 6u + 2u * i), false);
+        const auto collect = [&](std::size_t ls_pos) {
+            active.clear();
+            const uint16_t req = read_u16_be(m_data, ls_pos + 2);
+            if (req != 0xFFFFu) add_feat(req, true);
+            const uint16_t fc = read_u16_be(m_data, ls_pos + 4);
+            for (uint16_t i = 0; i < fc; ++i) {
+                if (!within(ls_pos + 6u + 2u * i, 2)) break;
+                add_feat(read_u16_be(m_data, ls_pos + 6u + 2u * i), false);
+            }
+        };
+        if (ls_off != 0) collect(lang_sys);
+
+        GsubScriptPlan plan;
+        plan.script_tag = stag;
+        plan.lookups.assign(active.begin(), active.end());
+
+        // Every named `LangSys` record gets its own resolved map.
+        default_langsys_pass = false;
+        const uint16_t ls_rec_count = read_u16_be(m_data, spos + 2);
+        for (uint16_t l = 0; l < ls_rec_count; ++l) {
+            const std::size_t lrec = spos + 4u + 6u * l;
+            if (!within(lrec, 6)) break;
+            const uint32_t ltag = read_u32_be(m_data, lrec);
+            const uint16_t loff = read_u16_be(m_data, lrec + 4);
+            if (loff == 0 || !within(spos + loff, 6)) continue;
+            collect(spos + loff);
+            if (!active.empty()) {
+                GsubScriptPlan::LangLookups lang;
+                lang.lang_tag = ltag;
+                lang.lookups.assign(active.begin(), active.end());
+                plan.langs.push_back(std::move(lang));
+            }
         }
 
-        if (!active.empty()) {
-            GsubScriptPlan plan;
-            plan.script_tag = stag;
-            plan.lookups.assign(active.begin(), active.end());
+        if (!plan.lookups.empty() || !plan.langs.empty()) {
             m_gsub_scripts.push_back(std::move(plan));
         }
     }
@@ -2782,15 +2957,16 @@ bool TrueTypeFont::load_gpos(uint32_t gpos_offset, uint32_t gpos_length) {
         const uint32_t stag = read_u32_be(m_data, rec);
         const std::size_t spos = script_list + read_u16_be(m_data, rec + 4);
         if (!within(spos, 4)) continue;
-        uint16_t ls_off = read_u16_be(m_data, spos);
-        if (ls_off == 0) {
-            const uint16_t ls_cnt = read_u16_be(m_data, spos + 2);
-            if (ls_cnt > 0 && within(spos + 4u, 6)) ls_off = read_u16_be(m_data, spos + 8);
-        }
-        if (ls_off == 0 || !within(spos + ls_off, 6)) continue;
+        // Phase 1350: an absent `defaultLangSys` is NO feature set here too
+        // (see the GSUB builder): named records below carry their language's
+        // lookups; everything else shapes with none.
+        const uint16_t ls_off = read_u16_be(m_data, spos);
+        if (ls_off != 0 && !within(spos + ls_off, 6)) continue;
         const std::size_t lang_sys = spos + ls_off;
-
+        // One resolved entry map per `LangSys` record; the legacy-`kern`
+        // capability flags stay on the default pass.
         std::map<uint16_t, std::pair<GposLookup::Feature, uint32_t>> active;
+        bool default_langsys_pass = true;
         const auto add_feat = [&](uint16_t fi, bool is_required) {
             if (fi >= total_features) return;
             const std::size_t frec = feature_list + 2u + 6u * fi;
@@ -2842,8 +3018,10 @@ bool TrueTypeFont::load_gpos(uint32_t gpos_offset, uint32_t gpos_length) {
                     it->second.second |= fmask;
                 }
                 if (feat == GposLookup::Feature::Kern) {
-                    if (stag == kTagLatn) latn_has_kern = true;
-                    else if (stag == kTagDflt) dflt_has_kern = true;
+                    if (default_langsys_pass) {
+                        if (stag == kTagLatn) latn_has_kern = true;
+                        else if (stag == kTagDflt) dflt_has_kern = true;
+                    }
                     if (m_gpos_lookups[li].feature == GposLookup::Feature::Other) {
                         m_gpos_lookups[li].feature = feat;
                     }
@@ -2853,21 +3031,47 @@ bool TrueTypeFont::load_gpos(uint32_t gpos_offset, uint32_t gpos_length) {
             }
         };
 
-        const uint16_t req = read_u16_be(m_data, lang_sys + 2);
-        if (req != 0xFFFFu) add_feat(req, true);
-        const uint16_t fc = read_u16_be(m_data, lang_sys + 4);
-        for (uint16_t i = 0; i < fc; ++i) {
-            if (!within(lang_sys + 6u + 2u * i, 2)) break;
-            add_feat(read_u16_be(m_data, lang_sys + 6u + 2u * i), false);
+        const auto collect = [&](std::size_t ls_pos) {
+            active.clear();
+            const uint16_t req = read_u16_be(m_data, ls_pos + 2);
+            if (req != 0xFFFFu) add_feat(req, true);
+            const uint16_t fc = read_u16_be(m_data, ls_pos + 4);
+            for (uint16_t i = 0; i < fc; ++i) {
+                if (!within(ls_pos + 6u + 2u * i, 2)) break;
+                add_feat(read_u16_be(m_data, ls_pos + 6u + 2u * i), false);
+            }
+        };
+        if (ls_off != 0) collect(lang_sys);
+
+        GposScriptPlan plan;
+        plan.script_tag = stag;
+        plan.lookups.reserve(active.size());
+        for (const auto& [li, info] : active) {
+            plan.lookups.push_back({li, info.first, info.second});
         }
 
-        if (!active.empty()) {
-            GposScriptPlan plan;
-            plan.script_tag = stag;
-            plan.lookups.reserve(active.size());
-            for (const auto& [li, info] : active) {
-                plan.lookups.push_back({li, info.first, info.second});
+        // Every named `LangSys` record gets its own resolved map.
+        default_langsys_pass = false;
+        const uint16_t ls_rec_count = read_u16_be(m_data, spos + 2);
+        for (uint16_t l = 0; l < ls_rec_count; ++l) {
+            const std::size_t lrec = spos + 4u + 6u * l;
+            if (!within(lrec, 6)) break;
+            const uint32_t ltag = read_u32_be(m_data, lrec);
+            const uint16_t loff = read_u16_be(m_data, lrec + 4);
+            if (loff == 0 || !within(spos + loff, 6)) continue;
+            collect(spos + loff);
+            if (!active.empty()) {
+                GposScriptPlan::LangLookups lang;
+                lang.lang_tag = ltag;
+                lang.lookups.reserve(active.size());
+                for (const auto& [li, info] : active) {
+                    lang.lookups.push_back({li, info.first, info.second});
+                }
+                plan.langs.push_back(std::move(lang));
             }
+        }
+
+        if (!plan.lookups.empty() || !plan.langs.empty()) {
             m_gpos_scripts.push_back(std::move(plan));
         }
     }
@@ -2908,6 +3112,30 @@ const TrueTypeFont::GposScriptPlan* TrueTypeFont::find_gpos_script(uint32_t scri
     if (script_tag == kTagHebr) return nullptr;
     if (deva) return deva;
     return dflt;
+}
+
+const std::vector<std::pair<uint16_t, uint32_t>>*
+TrueTypeFont::GsubScriptPlan::lookups_for(std::span<const uint32_t> language_tags) const {
+    // First candidate tag with a `LangSys` record in this script wins — the
+    // order of `language_tags` is the mapping's priority order (a regional
+    // form asks for its own tag before the plain one). No record, no
+    // language: the script's `defaultLangSys`.
+    for (uint32_t tag : language_tags) {
+        for (const LangLookups& lang : langs) {
+            if (lang.lang_tag == tag) return &lang.lookups;
+        }
+    }
+    return &lookups;
+}
+
+const std::vector<TrueTypeFont::GposScriptPlan::Entry>*
+TrueTypeFont::GposScriptPlan::lookups_for(std::span<const uint32_t> language_tags) const {
+    for (uint32_t tag : language_tags) {
+        for (const LangLookups& lang : langs) {
+            if (lang.lang_tag == tag) return &lang.lookups;
+        }
+    }
+    return &lookups;
 }
 
 int32_t TrueTypeFont::next_unignored(const std::vector<ShapingGlyph>& run, std::size_t idx,
@@ -3241,12 +3469,12 @@ bool TrueTypeFont::apply_gsub_lookup_at(uint16_t lookup_index,
     return false;
 }
 
-void TrueTypeFont::apply_gsub_plan(const GsubScriptPlan* plan,
+void TrueTypeFont::apply_gsub_plan(const std::vector<std::pair<uint16_t, uint32_t>>* lookups,
                                    std::vector<ShapingGlyph>& run,
                                    uint16_t& next_lig_id) const {
-    if (!plan || run.empty()) return;
+    if (!lookups || run.empty()) return;
     const std::size_t max_glyphs = std::max<std::size_t>(run.size() * 8u + 64u, 4096u);
-    for (const auto& [lookup_idx, feat_mask] : plan->lookups) {
+    for (const auto& [lookup_idx, feat_mask] : *lookups) {
         std::size_t pos = 0;
         while (pos < run.size()) {
             std::size_t next_pos = pos + 1u;
@@ -3538,7 +3766,7 @@ bool TrueTypeFont::apply_gpos_lookup_at(uint16_t lookup_index,
 std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
     const std::vector<uint32_t>& original, bool kerning, bool visual_rtl,
     uint8_t ligature_flags, std::span<const uint32_t> pre_itemized_scripts,
-    uint8_t caps_flags) const {
+    uint8_t caps_flags, std::span<const uint32_t> language_tags) const {
     std::vector<PositionedGlyph> result;
     if (!m_loaded || original.empty()) return result;
 
@@ -4593,7 +4821,7 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
 
         const GsubScriptPlan* gsub_plan = find_gsub_script(script_tag);
         if (gsub_plan) {
-            apply_gsub_plan(gsub_plan, run, next_lig_id);
+            apply_gsub_plan(gsub_plan->lookups_for(language_tags), run, next_lig_id);
         }
 
         const std::size_t n = run.size();
@@ -4630,7 +4858,9 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
             // Execute the active LookupList sequence, not batches grouped by type.
             // A later mark-to-base lookup can replace an earlier mark-to-mark
             // attachment; reversing them changes the resulting glyph origins.
-            for (const auto& entry : gpos_plan->lookups) {
+            // Phase 1350: the entries are the run's language system's when the
+            // script has one for it, else `defaultLangSys`'s.
+            for (const auto& entry : *gpos_plan->lookups_for(language_tags)) {
                 const uint16_t li = entry.lookup;
                 const GposLookup::Feature feat = entry.feature;
                 if (li >= m_gpos_lookups.size()) continue;
@@ -7659,9 +7889,14 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                                                                 uint8_t ligature_flags,
                                                                 uint32_t script_context,
                                                                 float oblique_skew,
-                                                                uint8_t caps_flags) const {
+                                                                uint8_t caps_flags,
+                                                                std::string_view language) const {
     std::vector<ShapedGlyph> out;
     if (utf8_text.empty()) return out;
+    // Phase 1350: the run's language, as OpenType language-system candidates,
+    // once per text: `sr` gives `SRB `, and a language the table does not
+    // know gives the empty list — the script's `defaultLangSys` answers then.
+    const std::vector<uint32_t> lang_tags = ot_language_tags(language);
 
     std::vector<uint32_t> cps;
     std::vector<uint32_t> cp_byte_offsets;
@@ -7928,7 +8163,7 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
             const float scale = (upem > 0.0f) ? (font_size / upem) : 0.0f;
             const std::vector<TrueTypeFont::PositionedGlyph> positioned =
                 fr.face->shape_glyphs(fr.cps, kerning, face_visual_rtl, ligature_flags,
-                                      fr.scripts, caps_flags);
+                                      fr.scripts, caps_flags, lang_tags);
             fr.glyphs.reserve(positioned.size());
             for (const TrueTypeFont::PositionedGlyph& pg : positioned) {
                 ShapedGlyph shaped;
@@ -8016,11 +8251,12 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                                                                uint8_t ligature_flags,
                                                                uint32_t script_context,
                                                                float oblique_skew,
-                                                               uint8_t caps_flags) const {
+                                                               uint8_t caps_flags,
+                                                               std::string_view language) const {
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     return shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
                       visual_rtl, pre_reversed, width_class, ligature_flags, script_context,
-                      oblique_skew, caps_flags);
+                      oblique_skew, caps_flags, language);
 }
 
 float FontRenderer::kerning_px_shaped(const ShapedGlyph& left, const ShapedGlyph& right,
@@ -8122,7 +8358,8 @@ float FontRenderer::measure_text(std::string_view utf8_text, float font_size, in
                                  std::string_view css_family, bool italic, bool kerning,
                                  int width_class, bool visual_rtl, bool pre_reversed,
                                  uint8_t ligature_flags, uint32_t script_context,
-                                 float letter_spacing, float word_spacing, uint8_t caps_flags) {
+                                 float letter_spacing, float word_spacing, uint8_t caps_flags,
+                                 std::string_view language) {
     if (utf8_text.empty() || font_size <= 0.0f) return 0.0f;
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     // Most intrinsic-size calls ask for the same short words repeatedly, even
@@ -8132,7 +8369,8 @@ float FontRenderer::measure_text(std::string_view utf8_text, float font_size, in
     if (cacheable) {
         key = MeasureKey{std::string(utf8_text), font_size, family_id, font_weight,
                          width_class, script_context, ligature_flags, caps_flags, italic,
-                         kerning, visual_rtl, pre_reversed, letter_spacing, word_spacing};
+                         kerning, visual_rtl, pre_reversed, letter_spacing, word_spacing,
+                         std::string(language)};
         const auto found = m_measure_cache.find(key);
         if (found != m_measure_cache.end()) return found->second;
     }
@@ -8141,7 +8379,7 @@ float FontRenderer::measure_text(std::string_view utf8_text, float font_size, in
     std::vector<ShapedGlyph> shaped =
         shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
                    visual_rtl, pre_reversed, width_class, ligature_flags, script_context,
-                   kSyntheticObliqueSkew, caps_flags);
+                   kSyntheticObliqueSkew, caps_flags, language);
     // CSS adds the spacing of the last character as well; see
     // `apply_char_spacing`. Measured here, drawn by `draw_text` with the same
     // call, so the box is sized for the ink that lands in it.
@@ -8207,7 +8445,8 @@ void FontRenderer::draw_text(
     float oblique_skew,
     float letter_spacing,
     float word_spacing,
-    uint8_t caps_flags
+    uint8_t caps_flags,
+    std::string_view language
 ) {
     if (utf8_text.empty() || font_size <= 0.0f) return;
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
@@ -8249,7 +8488,7 @@ void FontRenderer::draw_text(
     std::vector<ShapedGlyph> shaped =
         shape_text(utf8_text, font_size, font_weight, family_id, italic, kerning,
                    visual_rtl, pre_reversed, width_class, ligature_flags, script_context,
-                   oblique_skew, caps_flags);
+                   oblique_skew, caps_flags, language);
     // The same words `measure_text` widened, widened the same way: the pen
     // lands where layout said the next glyph goes, not where the face alone
     // would have put it.

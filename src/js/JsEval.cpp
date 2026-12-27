@@ -4451,18 +4451,53 @@ JsInterpreter::Flow JsInterpreter::exec_for_each(const ForEachStmt* stmt, const 
     }
 
     if (stmt->is_await && subject.is_object_like() && subject.get_property(kAsyncIteratorKey).is_function()) {
-        // for await over an async iterable: next() returns a promise.
+        // for await over an async iterable: next() returns a promise. The
+        // iterator and its `next` sit in a scope of the loop's own, under
+        // names no script can write, because a scope is what a collection
+        // sees of a frame, running or parked at an await.
+        auto held = std::make_shared<JsEnvironment>(env);
+        EnvScope held_scope(held);
         JsValue iterator = subject.get_property(kAsyncIteratorKey).call_with_this(subject, {});
+        held->define("%iterator%", iterator);
+        if (!iterator.is_object_like()) js_throw_type_error("Result of the Symbol.asyncIterator method is not an object");
         JsValue next = iterator.get_property("next");
+        held->define("%next%", next);
+        const auto await_value = [this](const JsValue& value) { return eval_await(value); };
         while (true) {
             JsValue step = eval_await(js_call(next, iterator, {}));
             if (!step.is_object_like()) js_throw_type_error("Iterator result is not an object");
             if (step.get_property("done").is_truthy()) break;
-            if (!run_body(step.get_property("value"))) {
-                JsValue ret = iterator.get_property("return");
-                if (ret.is_function()) eval_await(ret.call_with_this(iterator, {}));
-                break;
+            const JsValue value = step.get_property("value");
+            bool keep_going = false;
+            // Set when the body left by an exception. The iterator is closed
+            // outside the handler: closing it waits, and a frame must not be
+            // parked in the middle of a `catch`.
+            std::exception_ptr leaving;
+            try {
+                keep_going = run_body(value);
+            } catch (const GeneratorAbortException& abort) {
+                if (!abort.run_finalizers) throw;       // the frame is being discarded: no script
+                leaving = std::current_exception();
+            } catch (...) {
+                leaving = std::current_exception();
             }
+            if (keep_going) continue;
+            // AsyncIteratorClose (ECMA-262 §7.4.13). A throw wins over what
+            // `return` does; a `return()` of the generator the loop is in does
+            // not, and neither do `break` and `return`.
+            bool is_throw = false;
+            if (leaving) {
+                is_throw = true;
+                try {
+                    std::rethrow_exception(leaving);
+                } catch (const GeneratorReturnException&) {
+                    is_throw = false;
+                } catch (...) {
+                }
+            }
+            close_async_iterator(iterator, JsValue::make_undefined(), is_throw, await_value);
+            if (leaving) std::rethrow_exception(leaving);
+            break;
         }
         return result;
     }
@@ -4680,14 +4715,18 @@ JsInterpreter::Flow JsInterpreter::exec_switch(const SwitchStmt* stmt, const Env
             if (flow != Flow::Normal) {
                 if (flow == Flow::Break && !frame.label) {   // the switch consumes a plain break
                     // What the clause left is the switch's answer, an empty
-                    // clause's `undefined` included.
-                    if (frame.track_completion && written) {
-                        if (frame.completion_empty) {
-                            frame.completion = JsValue::make_undefined();
-                            frame.completion_empty = false;
-                        }
-                    } else if (frame.track_completion) {
+                    // clause's `undefined` included. What it left is read from
+                    // the slot and not from the count of statements that
+                    // ended normally: a statement that left abruptly wrote
+                    // too — `try { 10; break } finally { … }` leaves the 10
+                    // in the slot for §14.12.11's UpdateEmpty to carry out,
+                    // and counting only the Normal ones answered `undefined`
+                    // for it (row 95, finding 1414). An empty slot is the
+                    // UpdateEmpty of the case block itself, and it writes
+                    // `undefined` as a value, not as another emptiness.
+                    if (frame.track_completion && frame.completion_empty) {
                         frame.completion = JsValue::make_undefined();
+                        frame.completion_empty = false;
                     }
                     return Flow::Normal;
                 }

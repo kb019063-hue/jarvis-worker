@@ -665,7 +665,7 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
                 style.font_style != FontStyle::Normal, style.kerning_enabled(),
                 style.font_width_class(), true, piece.is_rtl_visual, style.ligature_flags(),
                 piece.script_context, style.letter_spacing_px, style.word_spacing_px,
-                style.caps_flags());
+                style.caps_flags(), style.lang);
         }
         if (keep_fragment_width) {
             sources.push_back(FragmentSource{source.text, static_cast<uint32_t>(run.fragment),
@@ -718,7 +718,7 @@ static float measure_text_word_for_bidi(const std::string& word,
                                                      es.font_family, italic, kerning,
                                                      es.font_width_class(), true, false, ligs,
                                                      script_context, es.letter_spacing_px,
-                                                     es.word_spacing_px, caps);
+                                                     es.word_spacing_px, caps, es.lang);
     bool has_non_ascii = false;
     for (unsigned char c : word) {
         if (c >= 0x80) {

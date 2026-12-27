@@ -16,12 +16,13 @@
 // three-byte character split across two chunks comes out exactly as Node
 // prints it. Phase 276 settled that with a harness rather than an argument.
 //
+// `TextDecoderStream` and `TextEncoderStream` (Phase 1389) are the same two
+// codecs over a native TransformStream: the decoder stream shares
+// `decode_bytes` with `decode()`, so the two cannot disagree about a chunk.
+//
 // Two things are deliberately not here, and are rows of AGENTS.md:
 //   - the `<meta charset>` prescan is one pass over the first 1,024 bytes, with
 //     no streaming across documents;
-//   - `TextDecoderStream`/`TextEncoderStream` are absent: they are built on
-//     `ReadableStream`/`WritableStream`/`TransformStream`, and this engine has
-//     no Streams at all. Half-building them would be worse than their absence;
 //   - `x-user-defined` and `replacement` are decodable but `replacement` cannot
 //     be encoded, and the standard says a `TextDecoder` may not have either as
 //     its encoding unless it was reached through a label that maps to it.
@@ -31,6 +32,7 @@
 #include "litebird/js/Heap.hpp"
 #include "litebird/js/JsOps.hpp"
 #include "litebird/js/JsString.hpp"
+#include "litebird/js/Streams.hpp"
 #include "litebird/js/TypedArray.hpp"
 
 #include <functional>
@@ -140,12 +142,19 @@ DecoderState* decoder_of(const char* what) {
 
 JsValue make_decoder(const DecoderState& state, const JsValue* derived);
 
+DecoderState decoder_state_from(Args args);
+
 JsValue construct_decoder(Args args) {
     // Both codecs are [[Construct]]-only: `TextDecoder()` in sloppy code is a
     // TypeError, not a codec with a default encoding.
     if (!JsValue::current_is_construct()) {
         js_throw_type_error("Class constructor TextDecoder cannot be invoked without 'new'");
     }
+    return make_decoder(decoder_state_from(args), nullptr);
+}
+
+/// What both decoder constructors do with `(label, options)`.
+DecoderState decoder_state_from(Args args) {
     DecoderState state;
     state.encoding = decoder_encoding_from(args.empty() ? JsValue::make_undefined() : args[0]);
     const DecoderOptions options = read_decoder_options(args.size() > 1 ? args[1] : JsValue::make_undefined());
@@ -157,7 +166,7 @@ JsValue construct_decoder(Args args) {
     for (char& c : state.name) {
         if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
     }
-    return make_decoder(state, nullptr);
+    return state;
 }
 
 void setup_decoder(JsObject* proto, JsValue& constructor);
@@ -453,6 +462,43 @@ WalkResult walk_units(const JsString& units, const std::function<bool(const std:
     return result;
 }
 
+/// §7.2's decode, of bytes: what `decode()` and `TextDecoderStream` share.
+/// `where` starts the message of the TypeError a fatal decoder throws.
+std::string decode_bytes(DecoderState& state, std::string bytes, bool stream, const char* where) {
+    // Step 1: a decode that does not continue a stream is a new decoder,
+    // whatever the last one was in the middle of.
+    if (!state.do_not_flush) restart_decoder(state);
+    state.do_not_flush = stream;
+
+    // §11.1.1: the bytes a previous chunk ended inside of are this chunk's
+    // beginning. A BOM split across two chunks needs no rule of its own:
+    // an incomplete character is held back by `pending_tail` below.
+    if (!state.stream_bytes.empty()) {
+        bytes = state.stream_bytes + bytes;
+        state.stream_bytes.clear();
+    }
+
+    // The part the encoding is not inside of, and what is left over.
+    std::string head = bytes;
+    if (stream) {
+        const std::size_t tail = pending_tail(state.encoding, bytes, state.iso_mode);
+        head.assign(bytes, 0, bytes.size() - tail);
+        state.stream_bytes.assign(bytes, bytes.size() - tail, tail);
+    }
+
+    std::string out;
+    if (!decode_stream_chunk(head, state.encoding, out, state.fatal, state.iso_mode, &state.iso_mode)) {
+        // Step 5: "do not flush" is cleared before the throw, so the next
+        // call starts a new decoder rather than continuing a stream that has
+        // already failed.
+        state.do_not_flush = false;
+        restart_decoder(state);
+        js_throw_type_error(std::string(where) + ": The encoded data was not valid.");
+    }
+    strip_byte_order_mark(state, out);
+    return out;
+}
+
 void setup_decoder(JsObject* proto, JsValue& constructor) {
     js_define_getter(proto, "encoding", [](Args) {
         return JsValue::make_string(decoder_of("get encoding")->name);
@@ -489,40 +535,8 @@ void setup_decoder(JsObject* proto, JsValue& constructor) {
         std::string bytes;
         if (!source.is_undefined()) typed_array_bytes(source, bytes);
 
-        // §7.2 step 1: a decode that does not continue a stream is a new
-        // decoder, whatever the last one was in the middle of.
-        if (!state->do_not_flush) restart_decoder(*state);
-        state->do_not_flush = stream;
-
-        // §11.1.1: the bytes a previous chunk ended inside of are this chunk's
-        // beginning. A BOM split across two chunks needs no rule of its own:
-        // an incomplete character is held back by `pending_tail` below.
-        if (!state->stream_bytes.empty()) {
-            bytes = state->stream_bytes + bytes;
-            state->stream_bytes.clear();
-        }
-
-        // The part the encoding is not inside of, and what is left over.
-        std::string head = bytes;
-        if (stream) {
-            const std::size_t tail = pending_tail(state->encoding, bytes, state->iso_mode);
-            head.assign(bytes, 0, bytes.size() - tail);
-            state->stream_bytes.assign(bytes, bytes.size() - tail, tail);
-        }
-
-        std::string out;
-        const bool ok = decode_stream_chunk(head, state->encoding, out, state->fatal, state->iso_mode,
-                                            &state->iso_mode);
-        if (!ok) {
-            // §7.2 step 5: "do not flush" is cleared before the throw, so the
-            // next call starts a new decoder rather than continuing a stream
-            // that has already failed.
-            state->do_not_flush = false;
-            restart_decoder(*state);
-            js_throw_type_error("Failed to execute 'decode' on 'TextDecoder': The encoded data was not valid.");
-        }
-        strip_byte_order_mark(*state, out);
-        return JsValue::make_string(out);
+        return JsValue::make_string(
+            decode_bytes(*state, std::move(bytes), stream, "Failed to execute 'decode' on 'TextDecoder'"));
     });
 
     // `@@toStringTag`, so `Object.prototype.toString.call(d)` says what it is.
@@ -666,4 +680,115 @@ void install_text_codec_builtins(JsEnvironment& global) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// TextDecoderStream and TextEncoderStream
+// ---------------------------------------------------------------------------
+
+namespace dom {
+
+namespace {
+
+struct DecoderTransform final : NativeTransform {
+    static constexpr const char* kWhere = "Failed to decode a chunk of a 'TextDecoderStream'";
+    DecoderState state;
+    void transform(const JsValue& chunk, const Emit& emit) override {
+        std::string bytes;
+        if (!is_buffer_source(chunk) || !typed_array_bytes(chunk, bytes))
+            js_throw_type_error(std::string(kWhere) + ": The chunk is not of type '(ArrayBuffer or ArrayBufferView)'.");
+        const std::string text = decode_bytes(state, std::move(bytes), true, kWhere);
+        if (!text.empty()) emit(JsValue::make_string(text));
+    }
+    void flush(const Emit& emit) override {
+        const std::string text = decode_bytes(state, std::string(), false, kWhere);
+        if (!text.empty()) emit(JsValue::make_string(text));
+    }
+};
+
+/// "Convert code unit to scalar value", with a high surrogate that ends a
+/// chunk held for the low one that may begin the next.
+struct EncoderTransform final : NativeTransform {
+    char16_t pending{0};
+    static void send(const JsString& units, const Emit& emit) {
+        std::string bytes;
+        (void)walk_units(units, [&bytes](const std::string& piece) {
+            bytes += piece;
+            return true;
+        });
+        if (!bytes.empty()) emit(typed_array_from_bytes(bytes));
+    }
+    void transform(const JsValue& chunk, const Emit& emit) override {
+        std::u16string units;
+        if (pending) units += pending;
+        pending = 0;
+        const JsString text = chunk.type == JsType::String ? chunk.string_val : JsString(js_to_string(chunk));
+        units.reserve(units.size() + text.length());
+        for (std::size_t i = 0; i < text.length(); ++i) units += static_cast<char16_t>(text.unit_at(i));
+        if (!units.empty() && units.back() >= 0xD800 && units.back() <= 0xDBFF) {
+            pending = units.back();
+            units.pop_back();
+        }
+        send(JsString::from_utf16(units), emit);
+    }
+    void flush(const Emit& emit) override {
+        if (pending) send(JsString::from_utf16(std::u16string(1, pending)), emit);
+    }
+};
+
+/// Either stream: the transform behind it, and what a decoder says of itself.
+template <typename T> struct CodecStreamState final : JsExotic {
+    JsValue transform;
+    std::shared_ptr<T> native;
+    void trace(Heap& heap) override { heap.mark_value(transform); }
+};
+using DecoderStreamState = CodecStreamState<DecoderTransform>;
+using EncoderStreamState = CodecStreamState<EncoderTransform>;
+
+template <typename T> JsValue make_codec_stream(Realm& realm, const char* name, std::shared_ptr<T> native,
+                                                const JsValue* derived) {
+    auto state = std::make_shared<CodecStreamState<T>>();
+    state->transform = make_native_transform(realm, native);
+    state->native = std::move(native);
+    return realm.make(name, state, derived);
+}
+
+JsValue construct_decoder_stream(Realm& realm, const InterfaceDef& def, Args args, const JsValue* derived) {
+    auto native = std::make_shared<DecoderTransform>();
+    native->state = decoder_state_from(args);
+    return make_codec_stream(realm, def.name, std::move(native), derived);
+}
+
+JsValue construct_encoder_stream(Realm& realm, const InterfaceDef& def, Args, const JsValue* derived) {
+    return make_codec_stream(realm, def.name, std::make_shared<EncoderTransform>(), derived);
+}
+
+template <typename State> void setup_codec_sides(Iface& I) {
+    static const char* iface = I.def.name;
+    I.getter("readable", [](Realm&) { return transform_stream_readable(this_state<State>(iface).transform); });
+    I.getter("writable", [](Realm&) { return transform_stream_writable(this_state<State>(iface).transform); });
+}
+
+void setup_decoder_stream(Iface& I) {
+    static const char* iface = "TextDecoderStream";
+    I.getter("encoding", [](Realm&) { return str(this_state<DecoderStreamState>(iface).native->state.name); });
+    I.getter("fatal", [](Realm&) { return boolean(this_state<DecoderStreamState>(iface).native->state.fatal); });
+    I.getter("ignoreBOM", [](Realm&) { return boolean(this_state<DecoderStreamState>(iface).native->state.ignore_bom); });
+    setup_codec_sides<DecoderStreamState>(I);
+}
+
+void setup_encoder_stream(Iface& I) {
+    I.getter("encoding", [](Realm&) {
+        this_state<EncoderStreamState>("TextEncoderStream");
+        return str("utf-8");
+    });
+    setup_codec_sides<EncoderStreamState>(I);
+}
+
+} // namespace
+
+void register_codec_stream_interfaces() {
+    register_interface({"TextDecoderStream", nullptr, setup_decoder_stream, construct_decoder_stream, 0, nullptr});
+    register_interface({"TextEncoderStream", nullptr, setup_encoder_stream, construct_encoder_stream, 0, nullptr});
+}
+
+} // namespace dom
 } // namespace litebird

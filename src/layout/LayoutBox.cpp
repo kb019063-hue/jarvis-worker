@@ -4542,12 +4542,15 @@ static void collect_items(
         const bool has_bg = bs.is_visible() && (!bs.background_color.is_transparent() || bs.has_background_image);
         const bool has_rad = bs.border_radius > 0.0f;
         const bool has_dec = bs.is_visible() && bs.has_text_decoration();
-        const bool has_bdr = bs.is_visible() && (bs.border_width.left > 0.0f || bs.border_width.top > 0.0f ||
-                             bs.border_width.right > 0.0f || bs.border_width.bottom > 0.0f);
+        // The used border, as on a block (`used_border`): a width under a style that draws nothing
+        // takes no room, so the initial `medium` (3px) under a styleless edge is zero here.
+        const EdgeSizes bdr = used_border(bs.border_width, bs.border_style);
+        const bool has_bdr = bs.is_visible() && (bdr.left > 0.0f || bdr.top > 0.0f ||
+                             bdr.right > 0.0f || bdr.bottom > 0.0f);
 
         const float margin_left = bs.margin.left;
-        const float pad_bdr_left = bs.padding.left + bs.border_width.left;
-        const float pad_bdr_right = bs.padding.right + bs.border_width.right;
+        const float pad_bdr_left = bs.padding.left + bdr.left;
+        const float pad_bdr_right = bs.padding.right + bdr.right;
         const float margin_right = bs.margin.right;
 
         auto push_spacer = [&](float w, bool paint_box) {

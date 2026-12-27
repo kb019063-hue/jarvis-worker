@@ -113,10 +113,18 @@ All in `src/js/BuiltinsArray.cpp`:
   cases; the intermediate double-read build lost the three get-count cases
   and this build does not).
 - The suite `1449-the-array-species-steps-and-the-find-boundaries.cpp`
-  carries each case in engine terms, including the toString probe (which
-  pins what the engine answers today for the proxy case, `[object Object]`,
-  against the standard's `[object Array]` — recorded as the open remainder,
-  not as a definition of the answer).
+  carries each case in engine terms, including the toString probe's scalar
+  non-callable-join cases. The proxy-of-array tag case is not pinned there:
+  the landing lot of 06:39 UTC on 27 December (run 52070171230) failed this
+  suite deterministically at that pin, because a lot-mate's `object_tag`
+  work changes the answer to the standard's `[object Array]`; the same lot
+  exposed that the suite's cross-realm block had asked for
+  `$262.createRealm()`, which the unit harness does not provide, so it had
+  thrown a ReferenceError the eval swallowed and tested nothing. The mend
+  (merge of `main` `565df8e`, suite rewritten against it) takes the other
+  realm from an iframe, as the test262 runner's own `$262.createRealm`
+  makes it, lands a throw in the failures list, and leaves the proxy tag
+  to the `object_tag` work recorded below.
 - `make test`: 1,246 engine suites + 114 cross-origin checks, all passing.
 
 ## Still open

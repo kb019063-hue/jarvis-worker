@@ -1,18 +1,25 @@
 // Phase 1449: the failures left in built-ins/Array after Phase 1416 — the
 // cross-realm species step of ArraySpeciesCreate, CreateDataPropertyOrThrow
 // through a proxy's defineProperty trap, and find's walk past the 16-million
-// bound — with two claims measured and found to hold, recorded so they are
-// not re-chased: Array.prototype.toString's non-callable join answers the
-// captured Object.prototype.toString (probe below), and splice's
+// bound — with two claims measured, recorded so they are not re-chased:
+// Array.prototype.toString's non-callable join on a plain receiver answers
+// the captured Object.prototype.toString (probe below), and splice's
 // species-length-exceeding-integer-limit case is a hang on the before-binary
 // (measured: 20 s, no output) whose slowness is the spec-shaped loop the
 // test itself counts, not a wrong answer.
 //
 // test262, built-ins/Array: 3072/3083 before, 3082/3083 after, 10 gained,
-// 0 lost (the remaining failure is the toString case above, which passes on
-// the before-binary too — it was counted among the eleven before, and still
-// fails in the full directory run for a harness-order reason the probes here
-// isolate: see the phase doc).
+// 0 lost. The one failure left is the toString case's proxy assertion —
+// object_tag for a proxy receiver, in BuiltinsObject.cpp, measured and left
+// open in the phase doc and deliberately not pinned here (the landing lot's
+// object_tag work changes that answer, as the lot run of 06:39 UTC showed
+// against the pin this suite first carried). The first version of this
+// suite also asked for `$262.createRealm()`, which the unit harness does
+// not provide: that block threw a ReferenceError the eval swallowed and
+// tested nothing, which the lot run's deterministic failure exposed. Both
+// blocks are mended below: the realm comes from an iframe, as the test262
+// runner's own `$262.createRealm` makes it, and a throw lands in the
+// failures list where the assert can see it.
 TEST(array_species_steps_and_find_boundaries) {
     using namespace litebird;
     TestPage page;
@@ -26,21 +33,31 @@ TEST(array_species_steps_and_find_boundaries) {
     {
         js.eval(R"JS(
             var failures = [];
-            function makeCase(methodBody) {
-                var callCount = 0;
-                var OArray = $262.createRealm().global.Array;
-                var speciesDesc = {
-                    get: function() { callCount += 1; }
-                };
-                var array = [];
-                array.constructor = OArray;
-                Object.defineProperty(Array, Symbol.species, speciesDesc);
-                Object.defineProperty(OArray, Symbol.species, speciesDesc);
-                var result = methodBody(array);
-                if (Object.getPrototypeOf(result) !== Array.prototype) failures.push(methodBody.name + ': proto');
-                if (callCount !== 0) failures.push(methodBody.name + ': species read ' + callCount + ' times');
+            try {
+                var root = document.documentElement;
+                var frame = root.appendChild(document.createElement('iframe'));
+                var OArray = frame.contentWindow.Array;
+                function makeCase(label, body) {
+                    var callCount = 0;
+                    var speciesDesc = {
+                        get: function() { callCount += 1; }
+                    };
+                    var array = [];
+                    array.constructor = OArray;
+                    Object.defineProperty(Array, Symbol.species, speciesDesc);
+                    Object.defineProperty(OArray, Symbol.species, speciesDesc);
+                    var result = body(array);
+                    if (Object.getPrototypeOf(result) !== Array.prototype) failures.push(label + ': proto');
+                    if (callCount !== 0) failures.push(label + ': species read ' + callCount + ' times');
+                }
+                makeCase('map', function(a) { return a.map(function() {}); });
+                makeCase('filter', function(a) { return a.filter(function() { return true; }); });
+                makeCase('slice', function(a) { return a.slice(); });
+                makeCase('splice', function(a) { return a.splice(0); });
+                makeCase('concat', function(a) { return a.concat(); });
+            } catch (e) {
+                failures.push('threw: ' + (e && e.message));
             }
-            makeCase(function map() { return [].map.call(this, function() {}); }.bind([]));
             failures.length === 0 ? "ok" : failures.join("; ");
         )JS");
         const std::string failed = js.eval("failures.join('\\n')").to_string();
@@ -122,9 +139,11 @@ TEST(array_species_steps_and_find_boundaries) {
 
     // ---- Array.prototype.toString's non-callable join ----------------------
     // The captured Object.prototype.toString answers, so a deleted
-    // Object.prototype.toString does not change the answer, and a proxy of an
-    // array whose join is undefined still names "[object Array]" while one
-    // revoked on the get throws.
+    // Object.prototype.toString does not change the answer for a plain
+    // receiver. The proxy-of-array tag is not pinned here: it is the open
+    // remainder in the phase doc (object_tag in BuiltinsObject.cpp), and
+    // the landing lot's fix for it changes the answer this block first
+    // recorded in the lot run of 06:39 UTC on 27 December.
     {
         js.eval(R"JS(
             var failures = [];
@@ -140,13 +159,6 @@ TEST(array_species_steps_and_find_boundaries) {
                 check('join 0', () => Array.prototype.toString.call({join: 0}) === "[object Object]");
                 check('join string', () => Array.prototype.toString.call({join: "join"}) === "[object Object]");
                 check('join object', () => Array.prototype.toString.call({join: {}}) === "[object Object]");
-                var proxyTarget = [];
-                var revocable = Proxy.revocable(proxyTarget, {
-                    get: (target, key, receiver) => Reflect.get(target, key, receiver),
-                });
-                proxyTarget.join = undefined;
-                check('proxy of array, join undefined', () =>
-                    Array.prototype.toString.call(revocable.proxy) === "[object Object]");
                 check('arguments object', () =>
                     Array.prototype.toString.call((function() { return arguments; })()) === "[object Arguments]");
                 check('error', () => Array.prototype.toString.call(new Error) === "[object Error]");

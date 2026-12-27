@@ -960,6 +960,33 @@ void setup_event_class(Iface& I) {
 // Listeners
 // ---------------------------------------------------------------------------
 
+// The realm whose interface prototype `prototype` is: a realm hands out its own
+// prototypes, so an object that is no node — a bare `EventTarget`, an
+// `AbortSignal`, a `MessagePort` — says which global it belongs to by the
+// prototype it wears. Null for an object made by no realm the engine still holds,
+// and for an ordinary `{}`, which has no global of its own to be inactive.
+Realm* realm_of_prototype(JsObject* prototype) {
+    if (!prototype) return nullptr;
+    for (Realm* realm : live_realms()) {
+        if (!realm->alive) continue;
+        for (const auto& entry : realm->protos) {
+            if (entry.second.object_val && entry.second.object_val.get() == prototype) return realm;
+        }
+    }
+    return nullptr;
+}
+
+/// The document of the realm that made `object`, for an object that is no node.
+/// A cross-document navigation keeps the frame's realm and its prototypes and
+/// only changes which document the realm shows, so this answers for the new one:
+/// it is right while the object is being made and wrong afterwards, which is why
+/// `ListenerStore` keeps the answer it was given (Phase 1515).
+std::shared_ptr<const Document> document_of_realm_object(const JsValue& object) {
+    if (!object.is_object() || !object.object_val) return nullptr;
+    Realm* own = realm_of_prototype(object.object_val->prototype);
+    return own ? own->document : nullptr;
+}
+
 struct Listener {
     std::string type;
     /// A function, or an object with a handleEvent method. Unused for the
@@ -979,6 +1006,15 @@ struct ListenerStore : JsExotic {
     /// Handlers compiled from an `on…` attribute, with the source they were
     /// compiled from.
     std::unordered_map<std::string, std::string> compiled_from;
+    /// For an object that is no node: the document whose full activity decides
+    /// whether its listeners run, taken once, when the store was made. Asking the
+    /// object's realm later answers for whatever document that realm shows *now*,
+    /// and a navigation leaves the realm standing (see
+    /// `document_of_realm_object`). `gate_named` says one was named, so a store
+    /// whose document has since been freed is a store of a document that is
+    /// nothing anywhere: not fully active. Phase 1515.
+    std::weak_ptr<const Document> gate_document;
+    bool gate_named{false};
 
     void trace(Heap& heap) override {
         for (const auto& listener : items) heap.mark_value(listener->callback);
@@ -994,6 +1030,13 @@ ListenerStore* listeners_of(Realm& realm, const JsValue& target, bool create) {
     cell->prototype = realm.intrinsics->object_proto;
     cell->exotic = store;
     set_slot(target, "listeners", JsValue::make_object(cell));
+    // A node's document is its own and moves with it, so nothing is fixed here
+    // for one; an object that is no node keeps the document of the realm that
+    // made it, for as long as that store lives.
+    if (!node_ptr(target)) {
+        store->gate_document = document_of_realm_object(target);
+        store->gate_named = static_cast<bool>(store->gate_document.lock());
+    }
     return store.get();
 }
 
@@ -1007,6 +1050,7 @@ JsValue event_target_receiver(Realm& realm) {
 // DOM §"default passive value", which the HTML spec's note on passive event
 // listeners is written for: four event types are passive by default, but only
 // on the objects whose scroll the page would cancel — the Window, an HTML
+
 // Document, and that document's root element and body element. On a `div`, on a
 // plain `EventTarget`, or for any other event type the ordinary default of
 // `false` stands, and so the rule needs both the type and the target.
@@ -1439,9 +1483,37 @@ void call_listener(Realm& realm, EventState& state, const JsValue& event, const 
 // Runs the listeners of one object on the path. `capture_pass` says which of
 // the two walks this is; an object the event is targeted at hears both kinds
 // of listener, each in its walk.
+/// Whether a listener of `object` may be invoked at all: DOM's "inner invoke"
+/// returns before it runs one when the event target's relevant global object is a
+/// Window whose associated Document is not fully active
+/// (dom.spec.whatwg.org/#concept-event-listener-inner-invoke). A node is asked
+/// now, every time, because adopting one changes its node document and that is the
+/// document that decides; an object that is no node is asked through the store its
+/// listeners live in, which remembers the document it was made for.
+bool listeners_may_run(Realm& realm, const JsValue& object) {
+    if (Node* node = node_ptr(object)) {
+        const std::shared_ptr<Document> owner = node->is_document() ? nullptr : node->owner_document();
+        const Document* document = node->is_document() ? static_cast<const Document*>(node) : owner.get();
+        return !document || document_is_fully_active(*document);
+    }
+    if (ListenerStore* store = listeners_of(realm, object, false)) {
+        if (auto document = store->gate_document.lock()) return document_is_fully_active(*document);
+        if (store->gate_named) return false;
+    }
+    const std::shared_ptr<const Document> document = document_of_realm_object(object);
+    return !document || document_is_fully_active(*document);
+}
+
 void invoke_listeners(Realm& realm, EventState& state, const JsValue& event, const PathEntry& entry,
                       bool capture_pass, std::shared_ptr<Event>& native) {
     if (state.stop_propagation) return;
+    // DOM asks this of every object on the path and of every listener it is
+    // about to run, not once per dispatch (#concept-event-listener-inner-invoke):
+    // a listener is skipped while its target's relevant global is a Window whose
+    // Document is not fully active. So the dispatch below still builds its path
+    // and still ends with the event's target, currentTarget and phase as an
+    // unrun dispatch leaves them; nothing of the object is invoked.
+    if (!listeners_may_run(realm, entry.object)) return;
     state.current_target = entry.object;
     state.target = entry.target;
     state.phase = entry.at_target ? 2 : (capture_pass ? 1 : 3);
@@ -1478,6 +1550,8 @@ void invoke_listeners(Realm& realm, EventState& state, const JsValue& event, con
             // The store may have been replaced by nothing, never by another.
             if (ListenerStore* current = listeners_of(realm, entry.object, false)) remove_listener(*current, listener);
         }
+        // Again, because a listener may be the thing that removes the frame.
+        if (!listeners_may_run(realm, entry.object)) break;
         call_listener(realm, state, event, entry.object, listener);
         if (state.stop_immediate) break;
     }
@@ -1553,28 +1627,14 @@ bool dispatch(Realm& realm, const JsValue& target, const JsValue& event, bool tr
     }
 
     // A removed frame's realm is kept detached (Phase 1182), and Chromium 158
-    // runs no listener of its retained tree: a dispatch on its element,
-    // document or window fires nothing, though the objects answer as they
-    // did (finding 1182's lost lines). The path above is still built, so the
-    // event's target reads as it does on any dispatch; only the invocation
-    // is skipped. Whether a click's activation is skipped with it is
-    // unmeasured (finding 1498). A windowless document
-    // (DOMParser's, an XML tree) is no detached frame and keeps its
-    // listeners: `document_is_detached_frame` asks for the realm itself.
-    bool detached_target = false;
-    if (Node* at = node_ptr(target)) {
-        std::shared_ptr<Document> owner = at->is_document() ? nullptr : at->owner_document();
-        const Document* doc = at->is_document() ? static_cast<const Document*>(at) : owner.get();
-        detached_target = doc && document_is_detached_frame(*doc);
-    } else if (target.is_object() && target.object_val) {
-        for (Realm* owner : live_realms()) {
-            if (owner->window.is_object() && owner->window.object_val.get() == target.object_val.get()
-                && owner->document && document_is_detached_frame(*owner->document)) {
-                detached_target = true;
-                break;
-            }
-        }
-    }
+    // runs no listener of its retained tree, though the objects answer as they
+    // did (finding 1182's lost lines) and a click's activation still happens
+    // (unmeasured whether it should be, finding 1498). Nothing decides that here
+    // any more: `invoke_listeners` asks the same question of every object on the
+    // path and of every listener, which is what DOM's "inner invoke" says and what
+    // covers the dispatch whose frame is removed by a listener partway through.
+    // A windowless document (DOMParser's, an XML tree) is no detached frame and
+    // keeps its listeners: `document_is_fully_active` says so for it.
 
     // What a click does: a checkbox changes before its listeners run.
     Activation activation;
@@ -1587,14 +1647,12 @@ bool dispatch(Realm& realm, const JsValue& target, const JsValue& event, bool tr
     }
 
     std::shared_ptr<Event> native;
-    if (!detached_target) {
-        for (std::size_t i = path.size(); i-- > 0;) {
-            invoke_listeners(realm, state, event, path[i], true, native);
-        }
-        for (std::size_t i = 0; i < path.size(); ++i) {
-            if (!path[i].at_target && !state.bubbles) continue;
-            invoke_listeners(realm, state, event, path[i], false, native);
-        }
+    for (std::size_t i = path.size(); i-- > 0;) {
+        invoke_listeners(realm, state, event, path[i], true, native);
+    }
+    for (std::size_t i = 0; i < path.size(); ++i) {
+        if (!path[i].at_target && !state.bubbles) continue;
+        invoke_listeners(realm, state, event, path[i], false, native);
     }
 
     state.phase = 0;

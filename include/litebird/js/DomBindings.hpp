@@ -1085,6 +1085,10 @@ Realm* browsing_realm_of(const Document& document);
 /// `browsing_realm_of` answers null for it. A document with no realm at all
 /// (DOMParser's, an XML tree) is not one. Phase 1498.
 bool document_is_detached_frame(const Document& document);
+/// True while a live realm still shows `document` and its frame still stands:
+/// DOM's "fully active", minus the windowless document, which has no browsing
+/// context to lose and keeps its listeners anyway. Phase 1515.
+bool document_is_fully_active(const Document& document);
 bool same_effective_origin(const Realm& a, const Realm& b);
 void register_interpreter_for_realm(uint64_t realm_id, void* interp);
 void* find_interpreter_for_realm(uint64_t realm_id);

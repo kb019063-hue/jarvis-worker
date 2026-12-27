@@ -249,6 +249,32 @@ Realm& realm_for_node(const Node& node) {
     return current_realm();
 }
 
+// DOM's "fully active" as this engine can answer it (dom.spec.whatwg.org
+// /#fully-active): a live realm still shows this document as the one its window
+// carries, and that realm's frame is still in the tree. A navigation away fails
+// the first half and removing the frame the second, and either one stops the
+// document's listeners from being invoked (Phase 1515). A document made by script
+// — DOMParser's tree, an XML tree, `createHTMLDocument` — has no browsing context
+// to lose, and finding 1182 and Phase 1498 gave it listeners that run; this
+// answers true for it rather than pretending it is fully active, which is what
+// `has_window()` tells the two apart.
+bool document_is_fully_active(const Document& document) {
+    Realm* realm = find_realm(document.browsing_realm_id());
+    if (realm && realm->alive && realm->window.is_object()) {
+        // The realm stands and still shows this document: only a frame removed
+        // from the tree has made it not fully active.
+        if (realm->document.get() == &document) return !document_is_detached_frame(document);
+        // A live realm shows another document, so this one was navigated out of
+        // it while the realm was kept.
+        return false;
+    }
+    // No realm answers. A document a window once showed (and whose realm has
+    // since been let go, as a navigation does: JsInterpreter clears the id) is
+    // not fully active; a document made by script has never had a browsing
+    // context, which is the case finding 1182 keeps its listeners for.
+    return !document.has_window();
+}
+
 bool document_is_detached_frame(const Document& document) {
     Realm* realm = find_realm(document.browsing_realm_id());
     if (!realm || !realm->alive || realm->document.get() != &document || !realm->window.is_object()) return false;

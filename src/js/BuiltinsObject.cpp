@@ -1501,14 +1501,6 @@ std::string object_tag(const JsValue& value) {
         }
         if (cell->is_array) return "Array";
     }
-    // §20.1.3.6's builtin tag is IsArray's answer, and the question is the
-    // unwrapping one (§7.2.2): a proxy of an array is an Array here — Node
-    // v22.22.3 answers "[object Array]" for a proxy of an array whose own
-    // "join" is not callable, which is what Array.prototype.toString hands
-    // over once the tag lookup has answered. A revoked proxy has already
-    // thrown from the tag lookup above, so the question sees live proxies
-    // only.
-    if (js_is_array_argument(value)) return "Array";
     // A typed array's name is its @@toStringTag, the accessor on
     // %TypedArray%.prototype (§23.2.3.38), and nothing else. §20.1.3.6's
     // builtinTag for a view is "Object": a view is not on the list of

@@ -12,6 +12,11 @@
 
 namespace litebird {
 
+/// The matrix a box is painted with: its transform about its `transform-origin`
+/// (CSS Transforms 1 s6), the reference box being its border box, and the
+/// default origin the centre. A box with no transform answers the identity.
+TransformMatrix2D box_transform_matrix(const LayoutBox& box);
+
 /// Paint the current document's solid canvas across the target viewport.
 /// Unlike a box, the canvas does not move with the document scroll transform.
 /// Embedded documents render to their own target, so their canvas cannot spill

@@ -1293,6 +1293,11 @@ struct ComputedStyle {
     TransformMatrix2D transform_matrix{TransformMatrix2D::identity()};
     std::string transform_str;
     std::string transform_origin; // empty means default "50% 50%"
+    // Individual transform properties (CSS Transforms 2 §3): the declared value,
+    // empty for `none`. They compose before `transform`, in that order.
+    std::string translate_str;
+    std::string rotate_str;
+    std::string scale_str;
 
     // CSS Custom Properties (Variables)
     std::unordered_map<std::string, std::string> custom_properties;

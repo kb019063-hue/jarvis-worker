@@ -23,8 +23,12 @@ tests were worth doing for what they ask.
 
 ## What moved upstream, and how it was proved
 
-Of the 366 vendored files, **ten** differ between the two commits; none disappeared.
-The list came from `git/trees/<commit>:<dir>` for each of the 34 directories the
+Of the files vendored at each step, **fourteen** differ between the two commits; none
+disappeared. The work was derived twice, because `main` moved underneath it: on the
+copy of 366 files the first pass found ten, and after Phase 1440's `dom/events` family
+and `resources/testdriver.js` joined the manifest — 574 files — a second pass over all
+40 directories found four more, three of them in `dom/events/` and one the testdriver
+itself, which Phase 1440 had taken at the old pin. The list came from `git/trees/<commit>:<dir>` for each of the 34 directories the
 manifest names, comparing the blob id upstream has at each commit with the id
 `MANIFEST.txt` records — no file was rewritten on the strength of a diff. Each of
 the ten was then fetched at `4ad746aa5690` and its bytes hashed to the id the tree
@@ -45,8 +49,7 @@ listing had said, the way `tools/reftests/pin.py` defines an unmodified file:
 `Node-normalize.html` gained `<script src="mutationobservers.js">`. The runner
 inlines a test's external scripts, and that file was not vendored, so all three of
 the new subtests failed with `checkRecords is not defined` before any behaviour was
-measured. It is vendored as the 367th file, at the same commit, with its blob id
-verified the same way; two of the three then passed. A failure caused by a
+measured. It is vendored too, at the same commit, with its blob id verified the same way; two of the three then passed. A failure caused by a
 prerequisite that was not taken is not a defect of the engine, and listing it as
 one would have hidden the defect that remains.
 
@@ -54,14 +57,14 @@ one would have hidden the defect that remains.
 
 | | before (the copy of 14 November) | after (the copy of 27 December) |
 | :--- | :--- | :--- |
-| subtests passing | 11,513 | **11,633** |
-| subtests in the run | 11,770 | **11,899** |
-| files | 297 | 297 |
-| listed failures | 257 | **266** |
+| subtests passing | 12,082 | **12,211** |
+| subtests in the run | 12,630 | **12,768** |
+| files | 476 | 476 |
+| listed failures | 548 | **557** |
 | failures not listed | 0 | 0 |
 | the copy's age | 43 days | **0 days** |
 
-`WPT_FLOOR` goes 11,513 → 11,633, which is 120 more passing subtests on 129 more
+`WPT_FLOOR` goes 12,082 → 12,211, which is 129 more passing subtests on 138 more
 subtests asked: the newer files add tests, most of which pass. `expected-failures.txt`
 lost six rows and gained fifteen; the six are the grid rows whose subtest *names*
 carry the expected value, which the 7 December change reworded, and the fifteen are

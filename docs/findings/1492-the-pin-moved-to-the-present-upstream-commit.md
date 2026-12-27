@@ -3,7 +3,8 @@
 Fifteen subtests fail on the newer files that had no row before, and six rows named
 subtests the newer file no longer contains. Each is listed in
 `tests/wpt/expected-failures.txt` with the word below, measured on this sandbox:
-`main` at `35280b9` built with `make -j2` on two cores, `make wpt` in 18.5 seconds.
+`main` at `f6cf06b48` merged with this branch, built with `make -j2` on two cores; the
+re-vendored run is 12,211 / 12,768 subtests in 476 files, 557 listed and 0 not listed.
 
 ## The eight `flex-invalid.html` cases: two defects, not one
 
@@ -55,8 +56,8 @@ where the test asks for the resolved size.
 | `gridAutoMaxContentUnsorted` | `40px 50px` | `auto max-content` |
 | `gridAutoMaxContentUnsortedConstrained` | `40px 50px` | `auto max-content` |
 
-That is the same 177-row bucket (`grid-resolved-tracks` is its largest word) and no
-new kind of failure: `getComputedStyle` answers with the specified track list because
+That is the same bucket the 177 rows already named, 183 rows with these six added
+(`grid-resolved-tracks` is the suite's largest word) and no new kind of failure: `getComputedStyle` answers with the specified track list because
 the resolved sizes are not kept, which is what the 177 rows already said.
 
 ## The one `normalize()` case that survived its support file

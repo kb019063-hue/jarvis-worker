@@ -183,19 +183,70 @@ private:
                      bool* out_legacy_octal = nullptr,
                      bool* out_invalid_template_escape = nullptr);
     void append_code_point(std::string& out, unsigned long cp);
+    bool current_in_generator() const;
+    void open_brace_scope();
+    void close_brace_scope();
+    void update_lexer_context(const JsToken& tok);
 
     [[noreturn]] void fail(const std::string& message) const;
+
+    enum class BraceRole : uint8_t {
+        Block,
+        ObjectExpr,
+        FunctionExpr,
+        ClassExpr,
+        ClassDecl,
+    };
+
+    struct LexerScope {
+        enum class Kind : uint8_t { Root, Paren, Bracket, Brace, TemplateExpr } kind{Kind::Root};
+        enum class FnWait : uint8_t {
+            None,
+            FnDecl,
+            FnExpr,
+            FnGenDecl,
+            FnGenExpr,
+            BodyDecl,
+            BodyExpr,
+            BodyGenDecl,
+            BodyGenExpr,
+        } fn_wait{FnWait::None};
+        enum class ClassWait : uint8_t { None, ClassDecl, ClassExpr } class_wait{ClassWait::None};
+
+        BraceRole brace_role{BraceRole::Block};
+        bool paren_is_stmt{false};
+        bool paren_is_fn_params{false};
+        bool paren_fn_is_expr{false};
+        bool paren_fn_is_gen{false};
+        bool is_fn_body{false};
+        bool in_generator{false};
+        bool stmt_paren_wait{false};
+        bool class_after_extends{false};
+        bool arrow_body_pending{false};
+        bool obj_in_value{false};
+        bool in_class_initializer{false};
+        bool member_after_paren{false};
+        bool member_saw_static{false};
+        bool member_saw_star{false};
+        bool saw_export{false};
+        bool saw_export_default{false};
+        int ternary_depth{0};
+    };
 
     std::string_view m_source;
     size_t m_cursor{0};
     int m_line{1};
-    int m_brace_depth{0};
     bool m_newline_before{false};
     bool m_has_prev{false};
     JsTokenType m_prev_type{JsTokenType::Eof};
     bool m_prev_is_keyword{false};
+    bool m_stmt_start{true};
+    bool m_regex_allowed{true};
+    bool m_prev_was_async{false};
+    bool m_async_stmt_start{false};
+    int m_async_line{0};
     size_t m_token_start{0};
-    std::vector<int> m_template_brace_stack;
+    std::vector<LexerScope> m_scopes;
 };
 
 } // namespace litebird

@@ -49,8 +49,6 @@ SRCS = src/common/Color.cpp \
        src/render/AnimatedImage.cpp \
        src/render/ImageDecoder.cpp \
        src/render/AvifContainer.cpp \
-       src/render/Mp4Container.cpp \
-       src/render/OggContainer.cpp \
        src/render/Av1CdfTables.cpp \
        src/render/Av1EntropyDecoder.cpp \
        src/render/Av1TileEntropyDecoder.cpp \
@@ -70,8 +68,6 @@ SRCS = src/common/Color.cpp \
        src/render/TerminalRenderer.cpp \
        src/render/TerminalWidthTables.cpp \
        src/render/TerminalGraphemeTables.cpp \
-       src/render/GraphemeBounds.cpp \
-       src/render/IndicConjunctTables.cpp \
        src/render/BitmapRenderer.cpp \
        src/render/ImageFilter.cpp \
        src/js/JsValue.cpp \
@@ -111,7 +107,6 @@ SRCS = src/common/Color.cpp \
        src/js/Promise.cpp \
        src/js/Storage.cpp \
        src/js/EventLoop.cpp \
-       src/js/CacheStorage.cpp \
        src/js/Worker.cpp \
        src/js/DomBindings.cpp \
        src/js/DomEventBindings.cpp \
@@ -143,7 +138,6 @@ SRCS = src/common/Color.cpp \
        src/net/Fetch.cpp \
        src/net/WebSocket.cpp \
        src/net/AbortController.cpp \
-       src/net/ContentSecurityPolicy.cpp \
        src/shell/BrowserShell.cpp \
        src/shell/WebBrowserServer.cpp \
        src/text/Bidi.cpp \
@@ -169,7 +163,7 @@ XML_FLOOR ?= 1718
 # Subtests of the web-platform-tests in tests/wpt that must pass. Each of the
 # others is listed with its reason in tests/wpt/expected-failures.txt; the
 # runner also fails on one that fails and is not listed.
-WPT_FLOOR ?= 18354
+WPT_FLOOR ?= 19001
 # The same corpus in the sanitizer build is a second measurement, the way
 # JS_ASAN_FLOOR is a second floor beside the JS one: under ASan the runner
 # reports 12,486 subtests rather than 12,630 — a page whose first `promise_test`
@@ -177,8 +171,9 @@ WPT_FLOOR ?= 18354
 # clock — and it passes 12,035 of them where Release passes 12,082, the
 # difference being the timing-sensitive tests a slower build was already
 # losing. Both figures are CI's, from the lots of 27 December 2026 — both of which
-# predate `url/` joining the corpus (Phase 1457 took the Release run to 18,354 of
-# 20,139), so this is a lower bound the sanitizer lane will report above; raising it
+# predate `url/` joining the corpus and #1488's parser fix (Phase 1457 measures
+# 19,001 of 20,137 with both in the tree), so this is a lower bound the sanitizer lane
+# will report above; raising it
 # is the landing session's, from its own run, as that figure is CI's. Both numbers
 # quoted above are CI's, from the lots of 27 December 2026 (runs
 # 52070171230 and 52079506477, which read 12,036 and 12,035 against a floor of

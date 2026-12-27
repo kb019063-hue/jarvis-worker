@@ -2085,13 +2085,13 @@ void setup_window(Iface& I) {
             ScrollArea area{static_cast<float>(doc->viewport_width()),
                             static_cast<float>(doc->viewport_height())};
             if (root) area = dom::scroll_area(*root);
-            auto clamp = [](double want, double hi) {
-                if (!std::isfinite(want) || want <= 0.0) return 0.0;
-                return std::min(want, std::max(0.0, hi));
-            };
+            // The page's own side of zero: the body's direction decides it, so
+            // an RTL page scrolls leftward into negative offsets and clamps a
+            // positive one to 0 (Phase 1457).
+            const bool leftward = dom::viewport_scrolls_leftward(wr, *doc);
             doc->set_scroll_offset(
-                static_cast<float>(clamp(left, area.width - doc->viewport_width())),
-                static_cast<float>(clamp(top, area.height - doc->viewport_height())));
+                static_cast<float>(dom::clamp_scroll_offset(left, area.width - doc->viewport_width(), leftward)),
+                static_cast<float>(dom::clamp_scroll_offset(top, area.height - doc->viewport_height(), false)));
             return undefined();
         });
     }

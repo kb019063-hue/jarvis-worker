@@ -5062,7 +5062,164 @@ const std::vector<std::string>& StyleResolver::all_longhands() {
     return names;
 }
 
+
+static std::string logical_physical_side(const std::string& logical, const std::string& writing_mode, bool rtl);
+bool StyleResolver::apply_global_keyword(ComputedStyle& style, const std::string& prop, bool is_inherit) const {
+    const auto do_margin = [&](const std::string& side) {
+        float px = 0; float pct = 0; bool auto_flag = false;
+        if (is_inherit && m_inherit_parent) {
+            if (side == "top") { px = m_inherit_parent->margin.top; pct = m_inherit_parent->margin_percent.top; auto_flag = m_inherit_parent->margin_top_auto; }
+            else if (side == "right") { px = m_inherit_parent->margin.right; pct = m_inherit_parent->margin_percent.right; auto_flag = m_inherit_parent->margin_right_auto; }
+            else if (side == "bottom") { px = m_inherit_parent->margin.bottom; pct = m_inherit_parent->margin_percent.bottom; auto_flag = m_inherit_parent->margin_bottom_auto; }
+            else if (side == "left") { px = m_inherit_parent->margin.left; pct = m_inherit_parent->margin_percent.left; auto_flag = m_inherit_parent->margin_left_auto; }
+        }
+        if (side == "top") { style.margin.top = px; style.margin_percent.top = pct; style.margin_top_auto = auto_flag; }
+        else if (side == "right") { style.margin.right = px; style.margin_percent.right = pct; style.margin_right_auto = auto_flag; }
+        else if (side == "bottom") { style.margin.bottom = px; style.margin_percent.bottom = pct; style.margin_bottom_auto = auto_flag; }
+        else if (side == "left") { style.margin.left = px; style.margin_percent.left = pct; style.margin_left_auto = auto_flag; }
+    };
+    const auto do_padding = [&](const std::string& side) {
+        float px = 0; float pct = 0;
+        if (is_inherit && m_inherit_parent) {
+            if (side == "top") { px = m_inherit_parent->padding.top; pct = m_inherit_parent->padding_percent.top; }
+            else if (side == "right") { px = m_inherit_parent->padding.right; pct = m_inherit_parent->padding_percent.right; }
+            else if (side == "bottom") { px = m_inherit_parent->padding.bottom; pct = m_inherit_parent->padding_percent.bottom; }
+            else if (side == "left") { px = m_inherit_parent->padding.left; pct = m_inherit_parent->padding_percent.left; }
+        }
+        if (side == "top") { style.padding.top = px; style.padding_percent.top = pct; }
+        else if (side == "right") { style.padding.right = px; style.padding_percent.right = pct; }
+        else if (side == "bottom") { style.padding.bottom = px; style.padding_percent.bottom = pct; }
+        else if (side == "left") { style.padding.left = px; style.padding_percent.left = pct; }
+    };
+    const auto do_inset = [&](const std::string& side) {
+        float px = 0; float pct = 0; bool has = false;
+        if (is_inherit && m_inherit_parent) {
+            if (side == "top") { px = m_inherit_parent->top; pct = m_inherit_parent->inset_percent.top; has = m_inherit_parent->has_top; }
+            else if (side == "right") { px = m_inherit_parent->right; pct = m_inherit_parent->inset_percent.right; has = m_inherit_parent->has_right; }
+            else if (side == "bottom") { px = m_inherit_parent->bottom; pct = m_inherit_parent->inset_percent.bottom; has = m_inherit_parent->has_bottom; }
+            else if (side == "left") { px = m_inherit_parent->left; pct = m_inherit_parent->inset_percent.left; has = m_inherit_parent->has_left; }
+        }
+        if (side == "top") { style.top = px; style.inset_percent.top = pct; style.has_top = has; }
+        else if (side == "right") { style.right = px; style.inset_percent.right = pct; style.has_right = has; }
+        else if (side == "bottom") { style.bottom = px; style.inset_percent.bottom = pct; style.has_bottom = has; }
+        else if (side == "left") { style.left = px; style.inset_percent.left = pct; style.has_left = has; }
+    };
+    const auto do_border_width = [&](const std::string& side) {
+        float px = 3.0f; // initial is medium
+        if (is_inherit && m_inherit_parent) {
+            if (side == "top") px = m_inherit_parent->border_width.top;
+            else if (side == "right") px = m_inherit_parent->border_width.right;
+            else if (side == "bottom") px = m_inherit_parent->border_width.bottom;
+            else if (side == "left") px = m_inherit_parent->border_width.left;
+        }
+        if (side == "top") style.border_width.top = px;
+        else if (side == "right") style.border_width.right = px;
+        else if (side == "bottom") style.border_width.bottom = px;
+        else if (side == "left") style.border_width.left = px;
+    };
+    const auto do_border_style = [&](const std::string& side) {
+        BorderStyle bs = BorderStyle::None;
+        if (is_inherit && m_inherit_parent) {
+            if (side == "top") bs = m_inherit_parent->border_style.top;
+            else if (side == "right") bs = m_inherit_parent->border_style.right;
+            else if (side == "bottom") bs = m_inherit_parent->border_style.bottom;
+            else if (side == "left") bs = m_inherit_parent->border_style.left;
+        }
+        if (side == "top") style.border_style.top = bs;
+        else if (side == "right") style.border_style.right = bs;
+        else if (side == "bottom") style.border_style.bottom = bs;
+        else if (side == "left") style.border_style.left = bs;
+    };
+    const auto do_border_color = [&](const std::string& side) {
+        Color c = style.color; bool current = true; // initial is currentcolor
+        if (is_inherit && m_inherit_parent) {
+            if (side == "top") { c = m_inherit_parent->border_color.top; current = (m_inherit_parent->border_color_currentcolor & 1); }
+            else if (side == "right") { c = m_inherit_parent->border_color.right; current = (m_inherit_parent->border_color_currentcolor & 2); }
+            else if (side == "bottom") { c = m_inherit_parent->border_color.bottom; current = (m_inherit_parent->border_color_currentcolor & 4); }
+            else if (side == "left") { c = m_inherit_parent->border_color.left; current = (m_inherit_parent->border_color_currentcolor & 8); }
+        }
+        if (side == "top") { style.border_color.top = c; if (current) style.border_color_currentcolor |= 1; else style.border_color_currentcolor &= ~1; }
+        else if (side == "right") { style.border_color.right = c; if (current) style.border_color_currentcolor |= 2; else style.border_color_currentcolor &= ~2; }
+        else if (side == "bottom") { style.border_color.bottom = c; if (current) style.border_color_currentcolor |= 4; else style.border_color_currentcolor &= ~4; }
+        else if (side == "left") { style.border_color.left = c; if (current) style.border_color_currentcolor |= 8; else style.border_color_currentcolor &= ~8; }
+    };
+
+    if (prop == "margin" || prop == "margin-block" || prop == "margin-inline") {
+        do_margin("top"); do_margin("right"); do_margin("bottom"); do_margin("left"); return true;
+    }
+    if (prop.starts_with("margin-")) {
+        std::string s = prop.substr(7);
+        if (s == "block-start" || s == "block-end" || s == "inline-start" || s == "inline-end") s = logical_physical_side(prop, style.writing_mode, style.direction == Direction::Rtl);
+        if (s == "top" || s == "right" || s == "bottom" || s == "left") { do_margin(s); return true; }
+    }
+
+    if (prop == "padding" || prop == "padding-block" || prop == "padding-inline") {
+        do_padding("top"); do_padding("right"); do_padding("bottom"); do_padding("left"); return true;
+    }
+    if (prop.starts_with("padding-")) {
+        std::string s = prop.substr(8);
+        if (s == "block-start" || s == "block-end" || s == "inline-start" || s == "inline-end") s = logical_physical_side(prop, style.writing_mode, style.direction == Direction::Rtl);
+        if (s == "top" || s == "right" || s == "bottom" || s == "left") { do_padding(s); return true; }
+    }
+
+    if (prop == "inset" || prop == "inset-block" || prop == "inset-inline") {
+        do_inset("top"); do_inset("right"); do_inset("bottom"); do_inset("left"); return true;
+    }
+    if (prop == "top" || prop == "right" || prop == "bottom" || prop == "left") {
+        do_inset(prop); return true;
+    }
+    if (prop.starts_with("inset-")) {
+        std::string s = prop.substr(6);
+        if (s == "block-start" || s == "block-end" || s == "inline-start" || s == "inline-end") s = logical_physical_side(prop, style.writing_mode, style.direction == Direction::Rtl);
+        if (s == "top" || s == "right" || s == "bottom" || s == "left") { do_inset(s); return true; }
+    }
+
+    if (prop == "border-width") { do_border_width("top"); do_border_width("right"); do_border_width("bottom"); do_border_width("left"); return true; }
+    if (prop == "border-style") { do_border_style("top"); do_border_style("right"); do_border_style("bottom"); do_border_style("left"); return true; }
+    if (prop == "border-color") { do_border_color("top"); do_border_color("right"); do_border_color("bottom"); do_border_color("left"); return true; }
+
+    if (prop.starts_with("border-") && prop.size() > 7) {
+        std::string sub = prop.substr(7);
+        std::string side, part;
+        if (sub.starts_with("top-")) { side = "top"; part = sub.substr(4); }
+        else if (sub.starts_with("right-")) { side = "right"; part = sub.substr(6); }
+        else if (sub.starts_with("bottom-")) { side = "bottom"; part = sub.substr(7); }
+        else if (sub.starts_with("left-")) { side = "left"; part = sub.substr(5); }
+        
+        if (!side.empty()) {
+            if (part == "width") { do_border_width(side); return true; }
+            if (part == "style") { do_border_style(side); return true; }
+            if (part == "color") { do_border_color(side); return true; }
+        }
+    }
+
+    return false;
+}
+
 void StyleResolver::apply_declaration(ComputedStyle& style, const std::string& prop, const std::string& raw_val) const {
+    std::string keyword;
+    for (char c : raw_val) {
+        if (!std::isspace(static_cast<unsigned char>(c))) keyword.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    }
+    if (keyword == "inherit" || keyword == "initial" || keyword == "unset") {
+        bool is_inherit = (keyword == "inherit");
+        if (keyword == "unset") {
+            static const std::unordered_set<std::string> s_inherited = {
+                "color", "font-size", "font-family", "font-weight", "font-style",
+                "font-kerning", "font-variant", "font-variant-ligatures",
+                "font-variant-caps", "font-feature-settings", "font-stretch", "line-height",
+                "letter-spacing", "word-spacing", "text-align", "text-transform", "text-indent",
+                "white-space", "visibility", "cursor", "direction", "quotes",
+                "list-style-type", "list-style-position", "list-style-image",
+                "color-scheme", "text-rendering", "text-wrap", "word-break",
+                "overflow-wrap", "hyphens", "caption-side", "empty-cells",
+                "border-collapse", "border-spacing",
+            };
+            is_inherit = s_inherited.count(prop) != 0;
+        }
+        if (apply_global_keyword(style, prop, is_inherit)) return;
+    }
+
     if (prop.starts_with("--")) {
         style.custom_properties[prop] = raw_val;
         return;

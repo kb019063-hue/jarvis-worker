@@ -1563,6 +1563,7 @@ private:
     bool matches_simple_selector(const std::shared_ptr<Element>& element, const SimpleSelector& sel) const;
 
     void apply_declaration(ComputedStyle& style, const std::string& prop, const std::string& val) const;
+    bool apply_global_keyword(ComputedStyle& style, const std::string& prop, bool is_inherit) const;
     /// CSS Cascade 5 §2 `all`: the longhands one `all` declaration covers.
     /// `direction` and `unicode-bidi` are the two it does not (CSS Writing
     /// Modes gives `all` no say over them, since changing them mid-cascade

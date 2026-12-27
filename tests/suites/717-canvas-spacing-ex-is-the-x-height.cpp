@@ -12,8 +12,11 @@ TEST(canvas_spacing_ex_is_the_x_height_not_half_an_em) {
 
     js.eval("var c = document.createElement('canvas'); c.width = 400; c.height = 160;"
             "var ctx = c.getContext('2d');"
+            // One character, because since Phase 1483 the canvas spaces every
+            // character the last one included, so `a` at `1ex` is one gap and
+            // `ab` would be two.
             "var w = function (spacing) { ctx.letterSpacing = spacing;"
-            "return ctx.measureText('ab').width; };"
+            "return ctx.measureText('a').width; };"
             "ctx.font = '48px sans-serif';"
             "var base48 = w('0px'); var ex48 = w('1ex') - base48;"
             "var halfem48 = w('0.5em') - base48;"

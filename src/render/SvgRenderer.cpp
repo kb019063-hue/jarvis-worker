@@ -3635,34 +3635,31 @@ void set_svg_canvas_font(CanvasRenderingContext2D& ctx, const SvgStyle& style) {
     ctx.font = style.font_style + " " + std::to_string(style.font_weight) + " " +
                std::to_string(style.font_size) + "px " + style.font_family;
     // The context shapes and paints, so it is the one that applies the spacing
-    // to the ink. Its rule is the Canvas 2D one — between characters — and
-    // `svg_text_advance` corrects the advance to the CSS one.
+    // to the ink. Since Phase 1483 its letter spacing is the CSS count too —
+    // after every character, the last one included — so `svg_text_advance` has
+    // only the word spacing's leading-space exception left to correct.
     ctx.letter_spacing_px = svg_letter_spacing(style);
     ctx.word_spacing_px = svg_word_spacing(style);
 }
 
 // The width a run of text leaves the pen at, as CSS Text 3 counts it: the
-// spacing comes after every typographic character, the last one included. A
-// Canvas 2D context applies it from the second character on, and never to a
-// first-character space, so the difference is exactly the last character's
-// spacing (letter spacing, and word spacing when that character is a space) and
-// a word spacing the context skipped on a leading space. The ink is unaffected:
-// spacing widens the distance after a character, not the character.
+// spacing comes after every typographic character, the last one included — and
+// the context counts it that way too since Phase 1483, so the letter spacing
+// needs no correction at all. The one difference left is the word spacing: the
+// context applies none throughout a string that opens with a space, which is
+// Chromium's answer for a canvas and not CSS's rule for a line, so those spaces
+// are counted back here. The ink is unaffected either way: spacing widens the
+// distance after a character, not the character.
 float svg_text_advance(CanvasRenderingContext2D& ctx, const SvgStyle& style, std::string_view text) {
     float width = ctx.measure_text(std::string(text)).width;
     if (!std::isfinite(width)) width = 0.0f;
     if (text.empty()) return width;
-    const std::vector<std::string> units = split_utf8_codepoints(text);
-    if (units.empty()) return width;
-    const float letter = svg_letter_spacing(style);
     const float word = svg_word_spacing(style);
-    if (letter != 0.0f) width += letter;
-    if (word != 0.0f) {
-        if (units.back() == " ") width += word;
-        // The context applies no word spacing after the first character; CSS
-        // has no such exception. When the text is one space it is the trailing
-        // term above that counts it, once.
-        if (units.size() > 1 && units.front() == " ") width += word;
+    if (word == 0.0f) return width;
+    const std::vector<std::string> units = split_utf8_codepoints(text);
+    if (units.empty() || units.front() != " ") return width;
+    for (const std::string& unit : units) {
+        if (unit == " ") width += word;
     }
     return width;
 }

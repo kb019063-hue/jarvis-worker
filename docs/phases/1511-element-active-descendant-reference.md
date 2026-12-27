@@ -53,9 +53,23 @@ Verification below is still in progress; no pending result is a pass.
 
 ## Verification
 
-- Reference: `bash tools/watch/chrome.sh tests/computed/1511-active-descendant.html tests/computed/1511-active-descendant.js` — 95 snapshots.
-- Baseline/fixed native suite, browser trial, regression checks, sanitizer,
-  fuzz and cost comparison: pending.
+- Reference: `bash tools/watch/chrome.sh tests/computed/1511-active-descendant.html tests/computed/1511-active-descendant.js` — 95 snapshots. The WAI-ARIA source is commit `7c5538393f1653df2170e16c5912f1e4ba4bc71b`; the inspected upstream WPT files are at `4ad746aa56904f76f7ae069c404c66de1e30564d`.
+- Baseline `7ecdc911` and implementation `a4e555a`, `WATCH_STATE=build/bramble1511-state TRY_LOT=build/litebird bash tools/watch/try.sh tests/computed/1511-active-descendant`: 95 questions, main differs on 95, fixed differs on 0; 95 mended, LOST 0. No standard exclusions or ledger changes.
+- The original 87-snapshot native negative control failed its expected-answer assertion (signal 6, make exit 2) on the pre-implementation engine. With the implementation, `make -j1 suite SUITE=tests/suites/1511-element-active-descendant-reference.cpp` passes the expanded 95-snapshot suite and native weak-target/self-cycle checks.
+- jsdom 31.0.0 has no accessor either: the baseline and jsdom print the same 95 lines on this page. It is not a reference for the new feature. The independent Chromium answers are the contract here. `python3 tools/conformance/compare_with_jsdom.py tests/computed/1421-aria-reflection.html tests/computed/1421-aria-reflection.js` still reports 238 lines, 238 the same on the implementation.
+- Full regression checks, own sanitizer suite and exclusive fuzz: pending.
+
+## Cost
+
+`build/litebird --run-script tests/computed/1511-active-descendant-cost.js tests/computed/1511-active-descendant.html` runs three batches of 2,000 operations, collecting between batches. Two baseline runs on `7ecdc911` and one fixed run on `a4e555a` were made with no other check running. Medians in milliseconds, copied from the three raw batches:
+
+| workload | main run 1 | main run 2 | fixed |
+| --- | ---: | ---: | ---: |
+| explicit reference write/read | 0.994663 | 0.985528 | 2.349018 |
+| ID-reference read | 0.415784 | 0.466075 | 1.324543 |
+| unchanged ARIA string write/read | 2.175478 | 1.956277 | 2.071131 |
+
+The old API is an expando, not equivalent work: it neither mutates an attribute nor checks scope nor looks up IDs. These are added-work costs, not a speedup. At these short durations the baseline's ID/string timings vary roughly 10–12%; the unchanged string control stays within that range. ID lookup is a first-match iterative ordinary-tree walk, linear in the visited tree size; explicit scope checking is linear in the two ancestor-chain lengths. No cache retains targets or stale answers.
 
 ## Still open
 

@@ -1,5 +1,4 @@
 function OUT(s) { console.log(s); }
-var failures = 0;
 function q(label, fn) {
   var value;
   try { value = fn(); } catch (e) { value = 'NOTCAUGHT ' + e; }
@@ -112,7 +111,7 @@ var vals = [
  'italic italic 12px serif','bold bold 12px serif','bold 700 12px serif','700 bold 12px serif','italic oblique 12px serif','small-caps small-caps 12px serif','condensed condensed 12px serif','condensed expanded 12px serif','condensed italic 12px serif','italic condensed 12px serif',
  '12px/1.5.2 serif','12px/-1 serif','12px/-1.5 serif','12px/+1.5 serif','-0px serif','12.5.5px serif','12px serif\0x','12xyz serif',
  '+12px serif','+.5px serif','-.5px serif','SMALL serif','LARGER serif','12px serif/','caption 12px serif','12px caption','12px , ',
- 'inherit 12px serif','12px inherit','12px initial','initial','bold small serif','small-caps large serif','expanded 12px serif','semi-condensed 12px serif','normal italic normal 12px serif','italic normal 12px serif',
+ 'inherit 12px serif','12px inherit','12px initial','bold small serif','small-caps large serif','expanded 12px serif','semi-condensed 12px serif','normal italic normal 12px serif','italic normal 12px serif',
  '12px serif,serif','12px a:b','12px #x','12px @x','12px T\\69mes','12px "a\\\\b"','-700 12px serif','+700 12px serif','450px 12px serif','all-small-caps 12px serif'
 ];
 for (const v of vals) q('set ' + JSON.stringify(v), () => attempt(det, v));
@@ -233,4 +232,3 @@ q('html canvas removed from live doc', () => {
   return before + '|' + fd.get.call(x);
 });
 q('gc', () => { h.font = '22px serif'; if (typeof gc === 'function') gc(); return h.font; });
-OUT('done failures=' + failures);

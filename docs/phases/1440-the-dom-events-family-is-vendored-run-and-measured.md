@@ -5,7 +5,7 @@ family by family", had six families in it and this instruction: "take a family,
 vendor it, run it, and say what failed". `dom/events` is the family this phase
 took — the DOM Standard's event dispatch, its listener options, the window
 event handlers — and it is now the seventh family in the copy: 205 files
-vendored, 203 of them kept, 181 the runner takes as tests, 864 subtests reported
+vendored, 201 of them kept, 179 the runner takes as tests, 860 subtests reported
 at the runner's own sixty-second wall clock, and every failing one of them
 listed with a word.
 
@@ -23,7 +23,7 @@ before it runs anything.
 
 **The measured start was 522 of 858, with 336 subtests failing that no one had
 ever written down.** Three rules of the family turned out to be real defects,
-and they are what this phase shipped: 570 of 864 pass now, the other 294 in 288
+and they are what this phase shipped: 569 of 860 pass now, the other 291 in 285
 lines.
 
 ## What was wrong
@@ -93,10 +93,10 @@ arguments are converted in.
 
 ## What the family still needs, said in fourteen words
 
-The other 294 failures are not bugs in event dispatch. They are the three things
+The other 291 failures are not bugs in event dispatch. They are the three things
 an event family needs that a browser engine has to have for other reasons:
 
-- **81** want a scroll. `dom/events/scrolling/` waits for the `scroll` and
+- **78** want a scroll. `dom/events/scrolling/` waits for the `scroll` and
   `scrollend` events of a scroll it drives through `testdriver`; the engine has
   no `scrollend` firing site and no animated scroll, so the file ends in
   `Test timed out`.
@@ -121,11 +121,10 @@ row, its file, and what the engine answered, is in
 `tests/wpt/expected-failures.txt`; `tests/wpt/README.md` says what each word
 means.
 
-`WPT_FLOOR` moves from 10,136 to 12,083 — the merged copy, `dom/events` on top of
+`WPT_FLOOR` moves from 10,136 to 12,082 — the merged copy, `dom/events` on top of
 the streams and `fetch/api/response` families Phase 1389 landed on `main` while
-this phase ran, is 12,083 of 12,634 subtests in 478 files with 551 lines listed,
-none unexpected, measured with
-`make wpt` as CI runs it.
+this phase ran, is 12,082 of 12,630 subtests in 476 files with 548 lines listed,
+none unexpected, measured with `make wpt` as CI runs it.
 
 ## What the run also taught, which is the more useful half
 
@@ -163,13 +162,19 @@ Two things worth writing down for the next agent in this row:
    named `NOTRUN` subtests when the harness gives up at 60. The rows were
    rewritten from a run of `make wpt` as `ci.yml` runs it — `--min-pass` and
    nothing else — four of them a `glob:` for the files whose names move, where no
-   subtest the pattern could catch ever passes. Two files could not be made to
+   subtest the pattern could catch ever passes. Three files could not be made to
    work that way, because the subtest that decides their file's answer is
    sometimes reported as `NOTRUN` and sometimes not reported at all, and a
    listing cannot hold a subtest that both passes and does not run:
-   `scrolling/scrollend-event-handler-content-attributes.html` and
-   `scrolling/scrollend-event-not-fired-after-removing-scroller.tentative.html`
-   are in the tree as vendored and out of the run, said so in
-   `tests/wpt/README.md`. The count is 294 listed of 864 reported, not the 289 of
+   `scrolling/scrollend-event-handler-content-attributes.html`,
+   `scrolling/scrollend-event-not-fired-after-removing-scroller.tentative.html` and
+   `scrolling/save-iframe-scroll-offset-when-display-none.html` with the
+   `.sub.html` it loads are in the tree as vendored and out of the run, said so in
+   `tests/wpt/README.md`. The third came from the landing session: Junco's lot of
+   27 December merged this head with fifteen other pull requests and the run
+   reported that file's `scrollY`-across-`display:none` subtest as an unexpected
+   pass, because one of the pull requests in the lot answers it — a line that is a
+   failure on one merge and a pass on the next is nobody's listing, so the file is
+   not run. The count is 291 listed of 860 reported, not the 289 of
    858 this phase began with. A family whose listing is
    measured at another timeout is a family that fails the lot.

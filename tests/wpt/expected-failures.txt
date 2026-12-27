@@ -425,9 +425,6 @@ dom/events/scrolling/iframe-chains.html	Wheel scroll in iframe chains to contain
 dom/events/scrolling/input-text-scroll-event-when-using-arrow-keys.html	(harness)	no-scroll-animation
 dom/events/scrolling/input-text-scroll-event-when-using-arrow-keys.html	Scroll event fired for <input> element.	no-scroll-animation
 dom/events/scrolling/input-text-scroll-event-when-using-arrow-keys.html	Scroll event fired for <textarea> element.	no-scroll-animation
-dom/events/scrolling/save-iframe-scroll-offset-when-display-none.html	(harness)	no-scroll-animation
-dom/events/scrolling/save-iframe-scroll-offset-when-display-none.html	Ensure that the scroll position is not lost when the local iframe is set to display:none and shown again.	no-scroll-animation
-dom/events/scrolling/save-iframe-scroll-offset-when-display-none.html	Ensure that the scroll position is not lost when the remote iframe is set to display:none and shown again.	no-scroll-animation
 dom/events/scrolling/scroll-cross-origin-iframes.html	(harness)	no-scroll-animation
 dom/events/scrolling/scroll-cross-origin-iframes.html	Verify sibling cross-origin iframes can wheel-scroll.	no-scroll-animation
 dom/events/scrolling/scroll-event-fired-to-iframe.html	scrollX and scrollY should fire scroll event.	no-scroll-animation

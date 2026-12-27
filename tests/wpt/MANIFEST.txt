@@ -269,8 +269,6 @@ b9cd130a07f77ee1a54f4bf54df54dc126fec1ee  dom/events/resources/empty-document.ht
 34c514745f0a1572c38a592a474c016b3d50e7c7  dom/events/scrolling/WEB_FEATURES.yml
 c117210537f7c0afa57afc7e3cd620d06442adb0  dom/events/scrolling/iframe-chains.html
 f84e4465275b7a3401c8cde88677465d3cc5a18c  dom/events/scrolling/input-text-scroll-event-when-using-arrow-keys.html
-3947e47795e3b240744c41f5e12d0e040fbfdf93  dom/events/scrolling/save-iframe-scroll-offset-when-display-none.html
-f9c22d998362f75127fd57a51a37737b00b1c646  dom/events/scrolling/save-iframe-scroll-offset-when-display-none.sub.html
 7184e44e340c44c464160a4b80a972bb3c8c93f8  dom/events/scrolling/scroll-cross-origin-iframes.html
 e6d12794e3fd29e976249d8932dde3a9be4dc083  dom/events/scrolling/scroll-cross-origin-iframes.sub.html
 3484a2ec92b2bd8faa1d5147568f13a83b8c59d9  dom/events/scrolling/scroll-event-fired-to-element.html

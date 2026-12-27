@@ -251,6 +251,34 @@ inline bool is_html_element(const Node& node, const char* tag) {
 #define LITEBIRD_DOM_TAG(name, tag) \
     inline bool name(const Node& node) { return ::litebird::dom::is_html_element(node, tag); }
 
+/// `scrollWidth`/`scrollHeight` of an element, in its own CSS pixels: the
+/// scrollable overflow, rounded to nearest and divided by the zoom the box was
+/// laid out at (Phases 1295 and 1355). One definition, so a scroll offset — an
+/// element's or the document's — clamps against exactly what the getters answer.
+struct ScrollArea {
+    float width;
+    float height;
+};
+ScrollArea scroll_area(const Element& element);
+
+/// A horizontal scroll offset, clamped to what a box can scroll — on the side
+/// its writing direction runs to. A left-to-right scroller moves rightward from
+/// zero, `[0, limit]`; a right-to-left one moves **leftward** from zero, into
+/// `[-limit, 0]`, so `100` stays `0` and `-100` is `-100` (CSSOM View §7;
+/// Chromium 158, 27 December 2026). A value that is not a number is `0`.
+double clamp_scroll_offset(double want, double limit, bool leftward);
+
+/// Whether this box's own computed `direction` is `rtl` — the box that decides
+/// a scroller's leftward origin (`Element.scrollLeft`, `scrollTo`, `scrollBy`).
+bool scrolls_leftward(Realm& realm, Element& element);
+
+/// Whether the **page** scrolls leftward — and the answer is the *body*'s
+/// direction, not the root element's: `<html dir="ltr"><body dir="rtl">` puts
+/// the page's offsets on the negative side in Chromium 158, and `<html
+/// dir="rtl"><body dir="ltr">` keeps them positive. The root element answers
+/// when the document has no body with a box.
+bool viewport_scrolls_leftward(Realm& realm, Document& document);
+
 inline std::shared_ptr<Element> shared(Element& element) {
     return std::static_pointer_cast<Element>(element.shared_from_this());
 }

@@ -306,6 +306,16 @@ int main(int argc, char** argv) {
                       << " " << p.colour.matrix
                       << " " << (p.colour.full_range ? 1 : 0) << "\n";
             std::cout << "payload_bytes=" << p.payload.size() << "\n";
+            std::cout << "alpha_id=" << file.alpha_id << "\n";
+            if (file.alpha_id != 0) {
+                for (const auto& it : file.items) {
+                    if (it.id != file.alpha_id) continue;
+                    std::cout << "alpha_aux_type=" << it.aux_type << "\n";
+                    std::cout << "alpha_ispe=" << (it.has_ispe ? 1 : 0) << " "
+                              << it.width << " " << it.height << "\n";
+                    std::cout << "alpha_payload_bytes=" << it.payload.size() << "\n";
+                }
+            }
             litebird::Av1Decoder::Stream av1;
             std::string av1_error;
             const auto av1_status = litebird::Av1Decoder::inspect(p, av1, av1_error);

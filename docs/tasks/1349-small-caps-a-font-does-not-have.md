@@ -7,6 +7,7 @@ answer is "this face has no such glyph".
 
 ## What is open
 
+D
 - ~~**Synthesis.** Chromium draws `font-variant-caps: small-caps` for a face with
   no `smcp` by substituting the uppercase glyphs and scaling them down; this
   engine draws the lowercase glyphs at full size, which is the same page with
@@ -21,9 +22,9 @@ answer is "this face has no such glyph".
     feature, but no fixture has `smcp` without `c2sc`, so what a browser does
     with the digits under `all-small-caps` on such a face is recorded as a guess
     and not graded.
-- **Canvas `ctx.fontVariantCaps`** (`AGENTS.md`, the Canvas text-styles row)
-  still selects no face: `Canvas2D` shapes without the caps flags, so the DOM
-  and the canvas answer differently for the same font and the same value.
+- **Canvas `ctx.fontVariantCaps`** reaches the font's caps features for
+  measurement and painting since [Phase 1392](../phases/1392-canvas-caps-reach-the-shaper.md).
+  Synthesis for missing features remains open on Canvas as well as CSS text.
 - **`font-feature-settings`' raw tags.** `"smcp" 1` is a legal way to ask for
   the same feature and `parse_font_feature_ligatures` still reads only
   `liga`/`clig`; §6.2's six tags reach the shaper through the property and not

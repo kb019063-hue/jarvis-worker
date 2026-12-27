@@ -1552,6 +1552,30 @@ bool dispatch(Realm& realm, const JsValue& target, const JsValue& event, bool tr
         state.layer_fixed = false;
     }
 
+    // A removed frame's realm is kept detached (Phase 1182), and Chromium 158
+    // runs no listener of its retained tree: a dispatch on its element,
+    // document or window fires nothing, though the objects answer as they
+    // did (finding 1182's lost lines). The path above is still built, so the
+    // event's target reads as it does on any dispatch; only the invocation
+    // is skipped. Whether a click's activation is skipped with it is
+    // unmeasured (finding 1498). A windowless document
+    // (DOMParser's, an XML tree) is no detached frame and keeps its
+    // listeners: `document_is_detached_frame` asks for the realm itself.
+    bool detached_target = false;
+    if (Node* at = node_ptr(target)) {
+        std::shared_ptr<Document> owner = at->is_document() ? nullptr : at->owner_document();
+        const Document* doc = at->is_document() ? static_cast<const Document*>(at) : owner.get();
+        detached_target = doc && document_is_detached_frame(*doc);
+    } else if (target.is_object() && target.object_val) {
+        for (Realm* owner : live_realms()) {
+            if (owner->window.is_object() && owner->window.object_val.get() == target.object_val.get()
+                && owner->document && document_is_detached_frame(*owner->document)) {
+                detached_target = true;
+                break;
+            }
+        }
+    }
+
     // What a click does: a checkbox changes before its listeners run.
     Activation activation;
     const bool is_click = state.type == "click" && state.field("button") != nullptr;
@@ -1563,12 +1587,14 @@ bool dispatch(Realm& realm, const JsValue& target, const JsValue& event, bool tr
     }
 
     std::shared_ptr<Event> native;
-    for (std::size_t i = path.size(); i-- > 0;) {
-        invoke_listeners(realm, state, event, path[i], true, native);
-    }
-    for (std::size_t i = 0; i < path.size(); ++i) {
-        if (!path[i].at_target && !state.bubbles) continue;
-        invoke_listeners(realm, state, event, path[i], false, native);
+    if (!detached_target) {
+        for (std::size_t i = path.size(); i-- > 0;) {
+            invoke_listeners(realm, state, event, path[i], true, native);
+        }
+        for (std::size_t i = 0; i < path.size(); ++i) {
+            if (!path[i].at_target && !state.bubbles) continue;
+            invoke_listeners(realm, state, event, path[i], false, native);
+        }
     }
 
     state.phase = 0;

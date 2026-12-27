@@ -64,7 +64,7 @@ fact that `make wpt` has not measured three directories since Phase 1389.
 **Done in #1479**, no phase and no finding: `run_wpt.py` now prints pass, total
 and file counts for every test directory, including its subdirectories, and
 writes the same rows as `directories` with `--json`. A full `make wpt` run on
-#1479's merged tree measured `dom/nodes` 5,053 / 5,053 in 60 files,
+#1479's merge commit `813460576` measured `dom/nodes` 5,053 / 5,053 in 60 files,
 `domparsing` 406 / 413 in 27, and `encoding` 3,211 / 3,211 in 44 (including
 `encoding/streams`): **8,670 / 8,677 across 131 files**, with seven listed
 failures and none unlisted. `docs/metrics.json` records this as

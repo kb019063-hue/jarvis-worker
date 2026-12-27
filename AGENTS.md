@@ -662,8 +662,6 @@ was when the last watch ended.
 | | | | |
 | ~~**A JSON escape above U+007F is the character it names**~~ **Done in Phase 1488** — the private parser behind `fetch().json()`, a JSON module and an import map read `\uXXXX` as `?` above U+007F and `??` for a pair; a code point now, with the pair joined ([phase](docs/phases/1488-a-json-escape-above-u007f-is-the-character-it-names.md), [finding](docs/findings/1488-the-parser-wrote-a-question-mark.md)) ([task](docs/tasks/1488-a-json-escape-above-u007f-is-the-character-it-names.md)) | | | |
 | | | | |
-| ~~**An RTL scroller scrolls leftward from zero**~~ **Done in Phase 1455** — a box whose own computed `direction` is `rtl` keeps its horizontal offsets on the negative side, and the page's side is its body's direction ([phase](docs/phases/1455-an-rtl-scroller-scrolls-leftward-from-zero.md), [finding](docs/findings/1455-the-offsets-had-only-one-side-of-zero.md)) ([task](docs/tasks/1455-an-rtl-scroller-scrolls-leftward-from-zero.md)) | | | |
-| | | | |
 | ~~**An invalid token in a box shorthand leaves the others applied**~~ **Done in Phase 1382** ([phase](docs/phases/1382-an-invalid-token-in-a-box-shorthand-leaves-the-others-applied.md), [finding](docs/findings/1382-the-split-keeps-the-parts-that-parse.md)) ([task](docs/tasks/1344-an-invalid-token-in-a-box-shorthand-leaves-the-others-applied.md)) | | | |
 | | | | |
 | ~~**A lone `inherit` answers getComputedStyle, not the used style**~~ **Done in Phase 1388** ([phase](docs/phases/1388-a-lone-css-wide-keyword-answers-the-cascade.md), [finding](docs/findings/1388-a-lone-css-wide-keyword-never-reached-the-cascade.md)) ([task](docs/tasks/1344-a-lone-inherit-answers-getcomputedstyle-not-the-used-style.md)) | | | |

@@ -599,18 +599,28 @@ def verify_demux(binary: Path, corpus: dict, quiet: bool = False) -> tuple[int, 
             if exp.get("pcm") == 1 and "pcm_frames" in exp:
                 import hashlib
                 import array
-                tmp_pcm = str(ROOT / "build" / ".demux_pcm.tmp")
-                rc2, kv2 = probe_media(binary, str(root_path), pcm_out=tmp_pcm)
-                frames = exp["pcm_frames"]
-                raw = open(tmp_pcm, "rb").read()
-                vals = array.array("f")
-                vals.frombytes(raw[: frames * 4 * max(1, exp.get("channels", 1))])
-                as_int = b"".join(
-                    struct.pack("<h", max(-32768, min(32767, int(round(v * 32768.0)))))
-                    for v in vals
-                )
-                check(f"{fx['name']} pcm frames", kv2.get("pcm_frames") == str(frames),
-                      f"probe said {kv2.get('pcm_frames')}, manifest says {frames}")
+                # A temporary directory of our own, wherever the tree's
+                # build/ exists or not: the sanitizer jobs build elsewhere.
+                import tempfile
+                with tempfile.TemporaryDirectory(prefix="litebird-demux-pcm-") as pcm_dir:
+                    tmp_pcm = str(Path(pcm_dir) / "demux_pcm.f32")
+                    rc2, kv2 = probe_media(binary, str(root_path), pcm_out=tmp_pcm)
+                    wrote = kv2.get("pcm_written") == "1"
+                    check(f"{fx['name']} pcm written", wrote,
+                          f"probe said pcm_written={kv2.get('pcm_written')}, "
+                          f"reason {kv2.get('pcm_refused', '')!r}")
+                    if not wrote:
+                        continue
+                    frames = exp["pcm_frames"]
+                    raw = open(tmp_pcm, "rb").read()
+                    vals = array.array("f")
+                    vals.frombytes(raw[: frames * 4 * max(1, exp.get("channels", 1))])
+                    as_int = b"".join(
+                        struct.pack("<h", max(-32768, min(32767, int(round(v * 32768.0)))))
+                        for v in vals
+                    )
+                    check(f"{fx['name']} pcm frames", kv2.get("pcm_frames") == str(frames),
+                          f"probe said {kv2.get('pcm_frames')}, manifest says {frames}")
                 md5 = hashlib.md5(as_int).hexdigest()
                 if exp.get("pcm_md5"):
                     check(f"{fx['name']} pcm md5 vs ffmpeg's decode", md5 == exp["pcm_md5"],
@@ -655,24 +665,25 @@ def verify_demux(binary: Path, corpus: dict, quiet: bool = False) -> tuple[int, 
     rng = random.Random(1464)
     ok_fixtures = [f for f in demux["fixtures"] if f["expect"]["status"] == "Ok"]
     if ok_fixtures:
-        fuzz_dir = ROOT / "build" / ".demux_fuzz"
-        fuzz_dir.mkdir(parents=True, exist_ok=True)
+        import tempfile
         crashes = 0
         flips = 200
-        for i in range(flips):
-            fx = ok_fixtures[i % len(ok_fixtures)]
-            data = bytearray((ROOT / fx["path"]).read_bytes())
-            for _ in range(1 + i % 3):
-                data[rng.randrange(len(data))] ^= 1 << rng.randrange(8)
-            p = fuzz_dir / f"m{i}.bin"
-            p.write_bytes(bytes(data))
-            kind = fx["kind"]
-            res = subprocess.run(
-                [str(binary.parent / "media_check"), "--fuzz-batch", kind, str(p)],
-                capture_output=True, timeout=30,
-            )
-            if res.returncode not in (0, 1):
-                crashes += 1
+        with tempfile.TemporaryDirectory(prefix="litebird-demux-fuzz-") as fuzz_dir:
+            fuzz_dir = Path(fuzz_dir)
+            for i in range(flips):
+                fx = ok_fixtures[i % len(ok_fixtures)]
+                data = bytearray((ROOT / fx["path"]).read_bytes())
+                for _ in range(1 + i % 3):
+                    data[rng.randrange(len(data))] ^= 1 << rng.randrange(8)
+                p = fuzz_dir / f"m{i}.bin"
+                p.write_bytes(bytes(data))
+                kind = fx["kind"]
+                res = subprocess.run(
+                    [str(binary.parent / "media_check"), "--fuzz-batch", kind, str(p)],
+                    capture_output=True, timeout=30,
+                )
+                if res.returncode not in (0, 1):
+                    crashes += 1
         check("fuzz crash-free", crashes == 0, f"{crashes} of {flips} mutations crashed")
     return passed, failed
 

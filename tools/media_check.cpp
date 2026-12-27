@@ -392,8 +392,9 @@ int main(int argc, char** argv) {
         // major, the WavAudio layout).
         const char* status_name = "Unknown";
         auto status_line = [&status_name](const char* s) { status_name = s; };
+        const bool want_pcm_out = argc >= 4;
         std::ofstream pcm_out;
-        if (argc >= 4) pcm_out.open(argv[3], std::ios::binary);
+        if (want_pcm_out) pcm_out.open(argv[3], std::ios::binary);
         if (litebird::Mp4Container::looks_like_mp4(bytes.data(), bytes.size())) {
             const auto file = litebird::Mp4Container::parse(bytes.data(), bytes.size());
             switch (file.status) {
@@ -424,7 +425,7 @@ int main(int argc, char** argv) {
                 std::cout << "track" << i << "_pcm=" << (t.is_pcm() ? 1 : 0) << "\n";
             }
             const auto* audio = file.audio_track();
-            if (audio != nullptr && pcm_out.is_open()) {
+            if (audio != nullptr) {
                 litebird::WavAudio wav;
                 std::string err;
                 if (litebird::Mp4Container::decode_pcm_track(*audio, bytes.data(), bytes.size(), wav, err)) {
@@ -432,14 +433,21 @@ int main(int argc, char** argv) {
                     std::cout << "pcm_channels=" << wav.num_channels << "\n";
                     std::cout << "pcm_rate=" << wav.sample_rate << "\n";
                     std::cout << "pcm_duration=" << wav.duration_seconds << "\n";
-                    for (const auto& ch : wav.channels) {
-                        for (const float v : ch) {
-                            const float le = v;
-                            const char* p = reinterpret_cast<const char*>(&le);
-                            pcm_out.write(p, 4);
+                    if (want_pcm_out && pcm_out.is_open()) {
+                        for (const auto& ch : wav.channels) {
+                            for (const float v : ch) {
+                                const float le = v;
+                                const char* p = reinterpret_cast<const char*>(&le);
+                                pcm_out.write(p, 4);
+                            }
                         }
+                        std::cout << "pcm_written=" << 1 << "\n";
+                    } else {
+                        std::cout << "pcm_written=" << 0 << "\n";
+                        std::cout << "pcm_refused="
+                                  << (want_pcm_out ? "cannot open the output path" : "no output path was given")
+                                  << "\n";
                     }
-                    std::cout << "pcm_written=" << 1 << "\n";
                 } else {
                     std::cout << "pcm_written=" << 0 << "\n";
                     std::cout << "pcm_refused=" << err << "\n";

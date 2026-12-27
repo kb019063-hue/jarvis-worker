@@ -46,4 +46,14 @@ of this watch).
 a `transform` other than `none`, as `main` paints none (seven cells of
 `gen3`, as far from the browser as on `main`).
 
-**Still open:** each rule of the table, for every box.
+**Phase 1469** ([phase](../phases/1469-individual-transform-properties-paint.md),
+[finding](../findings/1469-the-individual-transforms-were-dropped-and-the-origin-ignored.md)):
+`translate`, `rotate` and `scale` are parsed and composed before `transform`,
+and `transform-origin` is honoured on every transform. Measured against Chromium
+158 they match the browser's pixels for each rule of this table that is one of
+those three, and for `scale: 0`. `clip-path`, `clip`, `filter: opacity(0)`,
+`mask-image` and a paused animation are unchanged.
+
+**Still open:** the rest of the table: `clip-path`, `clip`, `filter`,
+`mask-image` and a paused animation, for every box; percentages in
+`translate`; and the rasterising of a rotated rectangle (phase 1469).

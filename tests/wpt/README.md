@@ -161,12 +161,14 @@ the timing-sensitive tests a build with sanitizers was already losing on a busy
 machine. CI measured both halves of that on 27 December 2026: 12,036 and 12,035
 against floors set at the plain counts (runs 52070171230, 52079506477). So the
 plain floor stays at what `make wpt` reaches here, and the sanitizer floor sits
-35 subtests under what the sanitizer lane reaches there. That lane also runs with
-`--absent-listing-ok`, because the longer clock leaves 59 of `dom/events`' lines
-unnameable — the paragraph below, "The sanitizer lane is a second clock", says
-which and shows how to see it without a sanitizer build. A sandbox does not
-measure the sanitizer score itself: `make asan` is CI's, and running it here has
-cost two sandboxes and their work (AGENTS.md, "What done means").
+35 subtests under what the sanitizer lane reaches there. Since Phase 1493 that
+lane also bounds what its clock cannot name — `WPT_ASAN_ABSENT`, passed as the
+runner's `--max-absent-listing` — and the paragraph below, "The sanitizer lane is
+a second clock", says what the bound is and how to re-measure it. What cannot be
+measured here is the sanitizer itself: `make asan` is CI's, and running it here
+has cost two sandboxes and their work (AGENTS.md, "What done means"). The score,
+it turns out, is not the sanitizer's at all but the 600-second clock's, and a
+Release binary reaches the same 12,035 of 12,486 here.
 
 A run that fails names the first ten failures that are not listed, also
 with `--quiet`.
@@ -235,20 +237,30 @@ are therefore a `glob:` — for the files whose names move,
 could catch is a failing one and no passing subtest of the file matches it, and a
 `glob:` a clock never matches is said as a stale line all the same.
 
-**The sanitizer lane is a second clock, and says what it cannot see.**
+**The sanitizer lane is a second clock, and has a bound on what it cannot see.**
 `make asan-wpt` runs the same listing at `--timeout 600`, where the same pages
-report 12,486 subtests rather than 12,630 and never name **59** of this family's
-lines: 36 of the four `webkit-*-event.html` files, 17 in `dom/events/scrolling/`,
-and `handler-count.html` (2), `Event-dispatch-on-disabled-elements.html` (its
-three globs) and `focus-event-document-move.html`. CI found all of them on the
-head commit (run 52079506477); they are reproducible here without a sanitizer
-build, with `python3 tools/conformance/run_wpt.py --timeout 600 --absent-listing-ok`,
-which loses 64 of the lines on this machine. So the lane runs with
-`--absent-listing-ok`: an absent line is printed and counted, and does not fail
-the run. It is not a looser listing — a listed subtest that *passes* there is
-still an error, and a failure that is not listed still one. Staleness of the
-listing as such is caught by `make wpt`, which is the run the file is written
-from; the sanitizer lane's job is memory, not the list.
+name 12,486 subtests rather than 12,630 and leave lines of this family unreported:
+**59** in the CI lot of 27 December (run 52094253278 — 36 across the four
+`webkit-*-event.html` files, 17 across seven files of `dom/events/scrolling/`,
+`handler-count.html` (2), `Event-dispatch-on-disabled-elements.html`'s three
+`glob:`, `focus-event-document-move.html`), and **91** on this checkout nine hours
+later, across 23 files, with the totals of that run matched to the subtest (12,035
+of 12,486, 451 listed). The second figure is the one to learn from:
+`python3 tools/conformance/run_wpt.py --timeout 600 --max-absent-listing 0` on an
+ordinary Release binary prints those 91 by name in nine minutes, so what moves the
+set is the *clock* and not the sanitizer — which means a sandbox can measure the
+number even though it cannot build `build-asan/litebird`. So the lane runs with
+`--max-absent-listing $(WPT_ASAN_ABSENT)`, 120, above both figures with room for a
+runner slower than either, and the count is printed whatever it comes to. It is not
+a looser listing: a listed subtest that *passes* there is still an error, a failure
+that is not listed still one, and a line over the bound fails the job with its
+files named by count — which is the thing that would otherwise be said only by
+`make wpt`, months later, as a run that fails for a line nobody touched.
+[Task 1493](../tasks/1493-the-wpt-listing-is-measured-at-one-wall-clock-and-read-at-two.md)
+keeps open the fix that needs no number: a listing line that says which clock it
+belongs to. Staleness as such stays `make wpt`'s business, at the clock the file is
+written from; the sanitizer lane's job is memory, and the bound only stops it
+nodding through a listing that has rotted.
 
 Three rules of the family did ship with the phase, and are the reason the count
 is 569 and not 522:

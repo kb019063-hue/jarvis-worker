@@ -15,6 +15,7 @@
 #include "litebird/js/EventLoop.hpp"
 #include "litebird/js/Json.hpp"
 #include "litebird/js/Promise.hpp"
+#include "litebird/js/Streams.hpp"
 #include "litebird/js/Storage.hpp"
 #include "litebird/net/DataUrl.hpp"
 #include "litebird/net/ResourceLoader.hpp"
@@ -1294,6 +1295,7 @@ void JsInterpreter::init_builtins() {
         m_global_env->define("ErrorEvent", dom_realm.ctor("ErrorEvent"));
         m_global_env->define("CloseEvent", dom_realm.ctor("CloseEvent"));
         m_global_env->define("PromiseRejectionEvent", dom_realm.ctor("PromiseRejectionEvent"));
+        dom::install_stream_globals(*m_global_env, dom_realm);
     }
 
     // Worker built-in

@@ -2294,6 +2294,72 @@ void emit_collapsed_bands(const std::shared_ptr<LayoutBox>& box,
     }
 }
 
+// A clip length, in px or as a percentage of `ref` (CSS Masking 1 section 6).
+// Another unit is not measured here, and the clip it belongs to is not drawn.
+bool clip_length(const std::string& text, float ref, float& out) {
+    if (text.empty()) return false;
+    try {
+        std::size_t used = 0;
+        const float v = std::stof(text, &used);
+        const std::string unit = text.substr(used);
+        if (unit.empty() || unit == "px") { out = v; return true; }
+        if (unit == "%") { out = v * ref / 100.0f; return true; }
+    } catch (...) {
+    }
+    return false;
+}
+
+// The arguments of `name(...)`, split on spaces and commas; false for another function.
+bool clip_arguments(const std::string& value, const std::string& name, std::vector<std::string>& out) {
+    const std::string open = name + "(";
+    if (value.size() < open.size() + 1 || value.compare(0, open.size(), open) != 0 || value.back() != ')') return false;
+    std::string inside = value.substr(open.size(), value.size() - open.size() - 1);
+    for (char& c : inside) if (c == ',') c = ' ';
+    std::istringstream in(inside);
+    for (std::string t; in >> t;) out.push_back(t);
+    return true;
+}
+
+// `clip-path: inset(...)` as the rectangle it leaves, on the border box `b`
+// (CSS Shapes 1 section 3.1). A rounded inset and every other shape are not
+// drawn, and answer no rectangle.
+std::optional<Rect> clip_path_rect(const ComputedStyle& s, const Rect& b) {
+    if (s.clip_path_str.empty()) return std::nullopt;
+    std::vector<std::string> args;
+    if (!clip_arguments(s.clip_path_str, "inset", args)) return std::nullopt;
+    if (args.empty() || args.size() > 4) return std::nullopt;
+    for (const std::string& a : args) if (a == "round") return std::nullopt;
+    // The one to four insets are the CSS box shorthand: top, right, bottom, left.
+    const std::string& t0 = args[0];
+    const std::string& t1 = args.size() > 1 ? args[1] : t0;
+    const std::string& t2 = args.size() > 2 ? args[2] : t0;
+    const std::string& t3 = args.size() > 3 ? args[3] : (args.size() > 1 ? args[1] : t0);
+    float top = 0.0f, right = 0.0f, bottom = 0.0f, left = 0.0f;
+    if (!clip_length(t0, b.height, top) || !clip_length(t1, b.width, right) ||
+        !clip_length(t2, b.height, bottom) || !clip_length(t3, b.width, left)) {
+        return std::nullopt;
+    }
+    return Rect(b.x + left, b.y + top, std::max(0.0f, b.width - left - right),
+                std::max(0.0f, b.height - top - bottom));
+}
+
+// `clip: rect(top, right, bottom, left)` on an out-of-flow box, as the
+// rectangle it leaves on the border box `b` (CSS 2.1 11.1.2). `auto` is the
+// edge of the box. A clip on any other box is not applied.
+std::optional<Rect> clip_property_rect(const ComputedStyle& s, const Rect& b) {
+    if (s.clip_str.empty() || !s.is_out_of_flow()) return std::nullopt;
+    std::vector<std::string> args;
+    if (!clip_arguments(s.clip_str, "rect", args) || args.size() != 4) return std::nullopt;
+    float top = 0.0f, right = b.width, bottom = b.height, left = 0.0f;
+    if (!(args[0] == "auto" || clip_length(args[0], b.height, top)) ||
+        !(args[1] == "auto" || clip_length(args[1], b.width, right)) ||
+        !(args[2] == "auto" || clip_length(args[2], b.height, bottom)) ||
+        !(args[3] == "auto" || clip_length(args[3], b.width, left))) {
+        return std::nullopt;
+    }
+    return Rect(b.x + left, b.y + top, std::max(0.0f, right - left), std::max(0.0f, bottom - top));
+}
+
 // One box painted as a unit: its own chrome and ink, then its children in
 // Appendix E order, all of it inside the box's transform and clip.
 void paint_atom(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLayer& top) {
@@ -2310,6 +2376,13 @@ void paint_atom(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLay
     if (has_opacity) list.add(PushOpacityCommand{s.opacity});
     const bool has_t = box_has_transform(*box);
     if (has_t) list.add(PushTransformCommand{box_transform_matrix(*box)});
+    // A clip-path or a `clip` rectangle clips the whole box, its chrome too,
+    // in the box's own transformed space (CSS Masking 1 section 6, CSS 2.1 11.1.2).
+    const Rect border = box->dimensions.border_box();
+    const std::optional<Rect> path_clip = clip_path_rect(s, border);
+    const std::optional<Rect> prop_clip = clip_property_rect(s, border);
+    if (path_clip) list.add(PushClipCommand{*path_clip, 0.0f});
+    if (prop_clip) list.add(PushClipCommand{*prop_clip, 0.0f});
 
     // The box's own border and background are not inside its overflow clip:
     // CSS 2.1 11.1.1 clips a box's *contents*, not its chrome. This used to
@@ -2340,6 +2413,8 @@ void paint_atom(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLay
     }
 
     if (clips) list.add(PopClipCommand{});
+    if (prop_clip) list.add(PopClipCommand{});
+    if (path_clip) list.add(PopClipCommand{});
     if (has_t) list.add(PopTransformCommand{});
     if (has_opacity) list.add(PopOpacityCommand{});
 }

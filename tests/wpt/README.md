@@ -281,7 +281,14 @@ ran a fraction of what they iterate; after it, the family went from 4,502 to
 6,272 passing. A family's `META: script=` references have to be vendored with
 it, or the tests silently shrink to less than they ask.
 
-**31 of its 35 files report rows and 6,272 of their subtests pass** (17,785 − 11,513,
+The 1,237 failures of this family are **956 rows** in `expected-failures.txt`: 281
+subtests come back with a name another subtest already has, because the defect that
+replaces their characters also collapses their names — the same collapse that makes
+`IdnaTestV2-removed.any.js` report a duplicate test name. The runner matches a row by
+name, so listing a name once covers every subtest that arrives under it; `make wpt`
+still counts all 1,237 of them.
+
+**31 of its 35 files report rows and 6,272 of their subtests pass** (18,354 − 12,082,
 the whole-suite difference). 29 of the 31 run subtests; the other two report a
 refusal row, and four files report nothing at all. None of that is the engine:
 `javascript-urls`, `percent-encoding`, `toascii` and `url-setters-a-area` are

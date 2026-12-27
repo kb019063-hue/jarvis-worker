@@ -45,7 +45,8 @@ WordWidthSummary summarize_words(const std::string& text, const ComputedStyle& s
             word, style.font_size, style.font_weight, style.font_family,
             style.font_style != FontStyle::Normal, style.kerning_enabled(),
             style.font_width_class(), true, false, style.ligature_flags(), ctx,
-            style.letter_spacing_px, style.word_spacing_px, style.caps_flags());
+            style.letter_spacing_px, style.word_spacing_px, style.caps_flags(),
+            style.lang);
         if (word_count == 0) summary.first = width;
         summary.last = width;
         summary.widest = std::max(summary.widest, width);
@@ -1094,7 +1095,7 @@ float LayoutBox::max_content_width(const LayoutBox& box, float fallback, float c
                                             style.font_width_class(), true, false,
                                             style.ligature_flags(), ctx,
                                             style.letter_spacing_px, style.word_spacing_px,
-                                            style.caps_flags());
+                                            style.caps_flags(), style.lang);
             if (last_s != 0u) active_strong_script = last_s;
             line_has_content = true;
             word.clear();

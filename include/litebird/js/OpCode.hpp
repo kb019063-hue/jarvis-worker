@@ -64,6 +64,7 @@ enum class OpCode : uint8_t {
     OpIteratorDrain,    // drain the rest into a new array and push it
     OpIteratorClose,    // the normal way out: report a broken `return`, pop it
     OpIsUndefined,      // push whether the top of stack is undefined
+    OpIsNullish,        // push whether the top of stack is null or undefined
 
     // Object destructuring: source and excluded property keys stay off the
     // operand stack so local slot allocation remains aligned with m_locals.
@@ -73,12 +74,21 @@ enum class OpCode : uint8_t {
     OpObjectRest,            // copy remaining own enumerable properties of source into fresh object, push it
     OpObjectPatternClose,    // pop current object-destructuring state
 
-    // Arithmetic
+    // Arithmetic & Bitwise
     OpAdd,
     OpSubtract,
     OpMultiply,
     OpDivide,
     OpModulo,
+    OpPower,
+    OpBitAnd,
+    OpBitOr,
+    OpBitXor,
+    OpShiftLeft,
+    OpShiftRight,
+    OpShiftRightUnsigned,
+    OpIncrement,
+    OpDecrement,
 
     // Logic & Comparison
     OpEqual,
@@ -90,6 +100,7 @@ enum class OpCode : uint8_t {
     OpLess,
     OpLessEqual,
     OpNot,
+    OpBitNot,
     OpNegate,
     OpTypeOf,
 
@@ -110,8 +121,9 @@ enum class OpCode : uint8_t {
     OpSwap,
     // [base, old, new] -> [old, new, base] for a postfix property store.
     OpRotate3,
-    // ToNumber the top value, retaining it as a GC root during coercion.
+    // ToNumber / ToNumeric the top value, retaining it as a GC root during coercion.
     OpToNumber,
+    OpToNumeric,
     // Duplicate the top pair: [base, key] -> [base, key, base, key].
     OpDup2,
     // [base, key, old, new] -> [old, new, base, key].
@@ -169,6 +181,7 @@ inline std::string_view opcode_name(OpCode op) {
     case OpCode::OpIteratorDrain:    return "OP_ITERATOR_DRAIN";
     case OpCode::OpIteratorClose:    return "OP_ITERATOR_CLOSE";
     case OpCode::OpIsUndefined:      return "OP_IS_UNDEFINED";
+    case OpCode::OpIsNullish:        return "OP_IS_NULLISH";
     case OpCode::OpObjectPatternInit:     return "OP_OBJECT_PATTERN_INIT";
     case OpCode::OpObjectPatternInitRest: return "OP_OBJECT_PATTERN_INIT_REST";
     case OpCode::OpObjectPropGet:         return "OP_OBJECT_PROP_GET";
@@ -179,6 +192,15 @@ inline std::string_view opcode_name(OpCode op) {
         case OpCode::OpMultiply:     return "OP_MULTIPLY";
         case OpCode::OpDivide:       return "OP_DIVIDE";
         case OpCode::OpModulo:       return "OP_MODULO";
+        case OpCode::OpPower:        return "OP_POWER";
+        case OpCode::OpBitAnd:       return "OP_BIT_AND";
+        case OpCode::OpBitOr:        return "OP_BIT_OR";
+        case OpCode::OpBitXor:       return "OP_BIT_XOR";
+        case OpCode::OpShiftLeft:    return "OP_SHIFT_LEFT";
+        case OpCode::OpShiftRight:   return "OP_SHIFT_RIGHT";
+        case OpCode::OpShiftRightUnsigned: return "OP_SHIFT_RIGHT_UNSIGNED";
+        case OpCode::OpIncrement:    return "OP_INCREMENT";
+        case OpCode::OpDecrement:    return "OP_DECREMENT";
         case OpCode::OpEqual:        return "OP_EQUAL";
         case OpCode::OpNotEqual:     return "OP_NOT_EQUAL";
         case OpCode::OpStrictEqual:  return "OP_STRICT_EQUAL";
@@ -188,6 +210,7 @@ inline std::string_view opcode_name(OpCode op) {
         case OpCode::OpLess:         return "OP_LESS";
         case OpCode::OpLessEqual:    return "OP_LESS_EQUAL";
         case OpCode::OpNot:          return "OP_NOT";
+        case OpCode::OpBitNot:       return "OP_BIT_NOT";
         case OpCode::OpNegate:       return "OP_NEGATE";
         case OpCode::OpTypeOf:       return "OP_TYPE_OF";
         case OpCode::OpJump:         return "OP_JUMP";
@@ -201,6 +224,7 @@ inline std::string_view opcode_name(OpCode op) {
         case OpCode::OpSwap:         return "OP_SWAP";
         case OpCode::OpRotate3:      return "OP_ROTATE3";
         case OpCode::OpToNumber:     return "OP_TO_NUMBER";
+        case OpCode::OpToNumeric:    return "OP_TO_NUMERIC";
         case OpCode::OpDup2:         return "OP_DUP2";
         case OpCode::OpRotate4:      return "OP_ROTATE4";
         case OpCode::OpDeleteSuper:  return "OP_DELETE_SUPER";

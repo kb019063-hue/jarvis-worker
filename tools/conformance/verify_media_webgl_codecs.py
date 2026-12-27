@@ -211,6 +211,472 @@ def run_self_tests() -> bool:
     return checks_passed == total
 
 
+
+# ---------------------------------------------------------------------------
+# The container-demux half (Phase 1464): MP4 sample tables and Ogg pages,
+# graded three ways — against the manifest's recorded expectations, against
+# independent spec parsers written here, and, when the PyAV wheel is
+# installed, against ffmpeg's own demux.
+# ---------------------------------------------------------------------------
+
+def _u32be(b: bytes, p: int) -> int:
+    return struct.unpack_from(">I", b, p)[0]
+
+
+def parse_isobmff_independently(data: bytes) -> dict:
+    """A readable ISO base media walk written from ISO/IEC 14496-12 §8: the
+    top-level boxes, the moov's movie header, and per trak the mdhd/hdlr/
+    stsd fourcc and the sample table (stts/stsc/stsz/stco/co64), each field
+    bounds-checked. This is the oracle's own answer, not the engine's."""
+    if len(data) < 8 or data[4:8] not in (b"ftyp", b"moov", b"mdat", b"free", b"skip"):
+        return {"status": "NotMp4"}
+    out: dict = {"status": "Malformed", "tracks": []}
+    pos, end = 0, len(data)
+    have_moov = False
+    while pos + 8 <= end:
+        size = _u32be(data, pos)
+        btype = data[pos + 4 : pos + 8]
+        header = 8
+        if size == 1:
+            if pos + 16 > end:
+                return {"status": "Malformed", "error": "64-bit size past file"}
+            size = struct.unpack_from(">Q", data, pos + 8)[0]
+            header = 16
+        elif size == 0:
+            size = end - pos
+        if size < header or pos + size > end:
+            return {"status": "Malformed", "error": "box past file"}
+        payload, pend = pos + header, pos + size
+        if btype == b"ftyp":
+            out["brand"] = data[payload : payload + 4].decode("latin1")
+        elif btype == b"moof" or btype == b"mfra":
+            return {"status": "Unsupported", "error": "movie fragments"}
+        elif btype == b"moov":
+            have_moov = True
+            # mvhd
+            p = payload
+            while p + 8 <= pend:
+                msize = _u32be(data, p)
+                mtype = data[p + 4 : p + 8]
+                if msize < 8 or p + msize > pend:
+                    return {"status": "Malformed", "error": "moov child past moov"}
+                mp = p + 8
+                if mtype == b"mvhd":
+                    v = data[mp]
+                    if v == 1:
+                        out["timescale"] = _u32be(data, mp + 20)
+                        out["duration"] = struct.unpack_from(">Q", data, mp + 24)[0]
+                    else:
+                        out["timescale"] = _u32be(data, mp + 12)
+                        out["duration"] = _u32be(data, mp + 16)
+                elif mtype == b"trak":
+                    trk = _walk_trak_independently(data, p + 8, p + msize)
+                    if "error" in trk:
+                        return {"status": "Malformed", "error": trk["error"]}
+                    if trk:
+                        out["tracks"].append(trk)
+                p += msize
+        pos = pend
+    if not have_moov:
+        return {"status": "NotMp4", "error": "no moov"}
+    if not out["tracks"]:
+        return {"status": "Malformed", "error": "no readable track"}
+    out["status"] = "Ok"
+    return out
+
+
+def _walk_trak_independently(data: bytes, start: int, end: int) -> dict:
+    """One trak: mdhd, hdlr, and the stbl's sample table, per the spec."""
+    trk: dict = {}
+    p = start
+    while p + 8 <= end:
+        size = _u32be(data, p)
+        btype = data[p + 4 : p + 8]
+        if size < 8 or p + size > end:
+            return {"error": "trak child past trak"}
+        payload, pend = p + 8, p + size
+        if btype == b"tkhd":
+            v = data[payload]
+            trk["id"] = _u32be(data, payload + (20 if v == 1 else 12))
+        elif btype == b"mdia":
+            q = payload
+            while q + 8 <= pend:
+                msize = _u32be(data, q)
+                mtype = data[q + 4 : q + 8]
+                if msize < 8 or q + msize > pend:
+                    return {"error": "mdia child past mdia"}
+                mp = q + 8
+                if mtype == b"mdhd":
+                    v = data[mp]
+                    if v == 1:
+                        trk["timescale"] = _u32be(data, mp + 20)
+                        trk["duration"] = struct.unpack_from(">Q", data, mp + 24)[0]
+                    else:
+                        trk["timescale"] = _u32be(data, mp + 12)
+                        trk["duration"] = _u32be(data, mp + 16)
+                elif mtype == b"hdlr":
+                    trk["handler"] = data[mp + 8 : mp + 12].decode("latin1")
+                elif mtype == b"minf":
+                    st = _walk_stbl_independently(data, mp, q + msize)
+                    if "error" in st:
+                        return st
+                    trk.update(st)
+                q += msize
+        p += size
+    return trk
+
+
+def _walk_stbl_independently(data: bytes, start: int, end: int) -> dict:
+    """stsd's first entry fourcc, stts runs, stsc runs, stsz, stco/co64 —
+    and the sample table they assemble: offset, size and duration per
+    sample, exactly as ISO/IEC 14496-12 §8 puts them together."""
+    st: dict = {}
+    runs_t: list = []      # stts (count, delta)
+    runs_c: list = []      # stsc (first_chunk, per_chunk)
+    sizes: list = []
+    uniform = 0
+    offsets: list = []
+    p = start
+    while p + 8 <= end:
+        size = _u32be(data, p)
+        btype = data[p + 4 : p + 8]
+        if size < 8 or p + size > end:
+            return {"error": "stbl child past stbl"}
+        payload, pend = p + 8, p + size
+        if btype == b"stsd":
+            n = _u32be(data, payload + 4)
+            if n < 1:
+                return {"error": "stsd holds no entries"}
+            esize = _u32be(data, payload + 8)
+            st["codec"] = data[payload + 12 : payload + 16].decode("latin1")
+            if payload + 8 + esize > pend:
+                return {"error": "stsd entry past stsd"}
+            if st["codec"] in ("mp4a", "sowt", "twos", "raw ", "ipcm", "fpcm", "lpcm", "opus", "flac", "alac"):
+                q = payload + 8 + 8 + 6 + 2      # head + reserved + dref index
+                # QuickTime v0 / ISO fields: version..rate are the same bytes.
+                st["channels"] = struct.unpack_from(">H", data, q + 8)[0]
+                st["bits"] = struct.unpack_from(">H", data, q + 10)[0]
+                st["rate"] = struct.unpack_from(">I", data, q + 16)[0] >> 16
+        elif btype == b"stts":
+            n = _u32be(data, payload + 4)
+            q = payload + 8
+            for _ in range(n):
+                runs_t.append((_u32be(data, q), _u32be(data, q + 4)))
+                q += 8
+        elif btype == b"stsc":
+            n = _u32be(data, payload + 4)
+            q = payload + 8
+            for _ in range(n):
+                runs_c.append((_u32be(data, q), _u32be(data, q + 4)))
+                q += 12
+        elif btype == b"stbl":
+            sub = _walk_stbl_independently(data, payload, pend)
+            if "error" in sub:
+                return sub
+            st.update(sub)
+        elif btype == b"stsz":
+            uniform = _u32be(data, payload + 4)
+            n = _u32be(data, payload + 8)
+            if uniform == 0:
+                q = payload + 12
+                for _ in range(n):
+                    sizes.append(_u32be(data, q))
+                    q += 4
+        elif btype in (b"stco", b"co64"):
+            n = _u32be(data, payload + 4)
+            q = payload + 8
+            for _ in range(n):
+                if btype == b"co64":
+                    offsets.append(struct.unpack_from(">Q", data, q)[0])
+                    q += 8
+                else:
+                    offsets.append(_u32be(data, q))
+                    q += 4
+        p += size
+    if not offsets:
+        # This walk saw no sample-table boxes of its own (it was called on a
+        # parent span and a nested stbl did the work): keep what came up.
+        return st
+    # Assemble the sample table.
+    samples: list = []
+    t_run, t_left, t_delta = 0, 0, 0
+    for c, off in enumerate(offsets):
+        per = 0
+        for first, per_run in reversed(runs_c):
+            if first <= c + 1:
+                per = per_run
+                break
+        for _ in range(per):
+            sz = uniform if uniform else (sizes[len(samples)] if len(samples) < len(sizes) else 0)
+            if t_left == 0:
+                if t_run < len(runs_t):
+                    t_left, t_delta = runs_t[t_run]
+                    t_run += 1
+            if t_left > 0:
+                t_left -= 1
+            samples.append({"offset": off, "size": sz, "duration": t_delta})
+            off += sz
+    st["samples"] = samples
+    return st
+
+
+def parse_ogg_independently(data: bytes) -> dict:
+    """An RFC 3533 page walk written from the RFC: capture pattern, version,
+    flags, granule, serial, sequence, the CRC the RFC's polynomial gives with
+    the field zeroed, the segment table, and the first packet's codec magic."""
+    if len(data) < 4 or data[:4] != b"OggS":
+        return {"status": "NotOgg"}
+    out: dict = {"status": "Ok", "pages": 0, "streams": []}
+    pos, end = 0, len(data)
+    serials: dict = {}
+    table = []
+    for i in range(256):
+        r = i << 24
+        for _ in range(8):
+            r = ((r << 1) ^ 0x04C11DB7) & 0xFFFFFFFF if r & 0x80000000 else (r << 1) & 0xFFFFFFFF
+        table.append(r)
+
+    def crc32_ogg(buf: bytes) -> int:
+        crc = 0
+        for byte in buf:
+            crc = (crc << 8) & 0xFFFFFFFF ^ table[(crc >> 24) ^ byte]
+            crc &= 0xFFFFFFFF
+        return crc
+
+    while pos + 27 <= end:
+        if data[pos : pos + 4] != b"OggS":
+            return {"status": "Malformed", "error": "capture pattern"}
+        if data[pos + 4] != 0:
+            return {"status": "Malformed", "error": "version"}
+        seg_count = data[pos + 26]
+        if pos + 27 + seg_count > end:
+            return {"status": "Malformed", "error": "segment table past file"}
+        segs = data[pos + 27 : pos + 27 + seg_count]
+        payload_size = sum(segs)
+        if pos + 27 + seg_count + payload_size > end:
+            return {"status": "Malformed", "error": "payload past file"}
+        page_len = 27 + seg_count + payload_size
+        zeroed = bytearray(data[pos : pos + page_len])
+        zeroed[22:26] = b"\x00\x00\x00\x00"
+        if crc32_ogg(bytes(zeroed)) != struct.unpack_from("<I", data, pos + 22)[0]:
+            return {"status": "Malformed", "error": "CRC"}
+        serial = struct.unpack_from("<I", data, pos + 14)[0]
+        flags = data[pos + 5]
+        granule = struct.unpack_from("<q", data, pos + 6)[0]
+        if serial not in serials:
+            serials[serial] = {"serial": serial, "pages": 0, "codec": "",
+                               "last_granule": 0, "first_packet": b"",
+                               "packet_open": False}
+        st = serials[serial]
+        st["pages"] += 1
+        if granule != -1:
+            st["last_granule"] = granule
+        p = pos + 27 + seg_count
+        for s in segs:
+            if len(st["first_packet"]) < 512:
+                st["first_packet"] += data[p : p + min(s, 512 - len(st["first_packet"]))]
+            p += s
+            if s < 255:
+                if not st["codec"]:
+                    fp = st["first_packet"]
+                    if fp[:7] == b"\x01vorbis":
+                        st["codec"] = "vorbis"
+                    elif fp[:8] == b"OpusHead":
+                        st["codec"] = "opus"
+                    elif fp[:5] == b"\x7fFLAC":
+                        st["codec"] = "flac"
+                    elif fp[:7] == b"\x80theora":
+                        st["codec"] = "theora"
+                    elif fp[:8] == b"Speex   ":
+                        st["codec"] = "speex"
+                st["packet_open"] = False
+            else:
+                st["packet_open"] = True
+        out["pages"] += 1
+        pos += page_len
+    out["streams"] = list(serials.values())
+    if not out["streams"]:
+        return {"status": "Malformed", "error": "no stream"}
+    return out
+
+
+def probe_media(binary: Path, media_path: str, pcm_out: "str | None" = None):
+    cmd = [str(binary.parent / "media_check"), "--probe-media", media_path]
+    if pcm_out is not None:
+        cmd.append(pcm_out)
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    kv: dict = {}
+    for line in res.stdout.splitlines():
+        if "=" in line:
+            k, v = line.split("=", 1)
+            kv[k.strip()] = v.strip()
+    return res.returncode, kv
+
+
+def pyav_demux(media_path: str) -> "dict | None":
+    """ffmpeg's own answer through the PyAV wheel, when it is installed."""
+    try:
+        import av  # noqa
+    except Exception:
+        return None
+    import av as _av
+    c = _av.open(media_path)
+    streams = []
+    for s in c.streams:
+        if s.type == "audio":
+            streams.append({"codec": s.codec_context.name, "rate": int(s.codec_context.sample_rate),
+                            "duration": int(s.duration) if s.duration is not None else 0})
+    packets = sum(1 for _ in c.demux(audio=0)) if streams else 0
+    c.close()
+    return {"packets": packets, "streams": streams, "duration": c.duration or 0}
+
+
+def verify_demux(binary: Path, corpus: dict, quiet: bool = False) -> tuple[int, int]:
+    """Grades the demux fixtures; returns (passed, failed)."""
+    demux = corpus.get("demux_fixtures")
+    if not demux:
+        return 0, 0
+    passed = failed = 0
+    pyav = None
+    try:
+        import av  # noqa: F401
+        pyav = True
+    except Exception:
+        pyav = None
+
+    def check(label: str, ok: bool, detail: str = "") -> None:
+        nonlocal passed, failed
+        if ok:
+            passed += 1
+            if not quiet:
+                print(f"PASS  [demux] {label}")
+        else:
+            failed += 1
+            print(f"FAIL  [demux] {label}: {detail}")
+
+    for fx in demux["fixtures"]:
+        root_path = ROOT / fx["path"]
+        data = root_path.read_bytes()
+        exp = fx["expect"]
+        rc, kv = probe_media(binary, str(root_path))
+        # The engine's probe against the manifest's recorded expectations.
+        check(f"{fx['name']} status", kv.get("status") == exp["status"],
+              f"probe said {kv.get('status')}, manifest says {exp['status']}")
+        if exp["status"] != "Ok":
+            reason = kv.get("reason", "")
+            check(f"{fx['name']} reason", exp.get("reason_contains", "") in reason,
+                  f"probe said {reason!r}, manifest wants {exp.get('reason_contains')!r}")
+            continue
+        if exp["container"] == "mp4":
+            ind = parse_isobmff_independently(data)
+            # The k=v probe channel strips trailing spaces, and a brand's
+            # padding carries no information through it.
+            check(f"{fx['name']} brand", (kv.get("brand") or "").rstrip() == (exp.get("brand") or "").rstrip(),
+                  f"probe {kv.get('brand')!r} vs manifest {exp.get('brand')!r}")
+            trk = ind["tracks"][0] if ind.get("tracks") else {}
+            check(f"{fx['name']} independent codec", trk.get("codec") == exp.get("codec"),
+                  f"independent parser {trk.get('codec')!r} vs manifest {exp.get('codec')!r}")
+            check(f"{fx['name']} engine codec", kv.get("track0_codec") == exp.get("codec"),
+                  f"probe {kv.get('track0_codec')!r} vs manifest {exp.get('codec')!r}")
+            check(f"{fx['name']} independent tracks", len(ind.get("tracks", [])) == exp.get("tracks"),
+                  f"independent parser saw {len(ind.get('tracks', []))}")
+            if "samples" in exp:
+                check(f"{fx['name']} independent samples", len(trk.get("samples", [])) == exp["samples"],
+                      f"independent parser counted {len(trk.get('samples', []))}")
+                check(f"{fx['name']} engine samples", kv.get("track0_samples") == str(exp["samples"]),
+                      f"probe said {kv.get('track0_samples')}, manifest says {exp['samples']}")
+                if pyav is not None and fx.get("pyav_opens"):
+                    pd = pyav_demux(str(root_path))
+                    want = exp.get("pyav_packets", exp["samples"])
+                    check(f"{fx['name']} pyav packets", pd is not None and pd["packets"] == want,
+                          f"ffmpeg demuxed {pd['packets'] if pd else None}, manifest says {want}")
+            if "rate" in exp:
+                check(f"{fx['name']} engine rate", kv.get("track0_rate") == str(exp["rate"]),
+                      f"probe said {kv.get('track0_rate')}, manifest says {exp['rate']}")
+            if "pcm" in exp:
+                check(f"{fx['name']} engine pcm flag", kv.get("track0_pcm") == str(exp["pcm"]),
+                      f"probe said {kv.get('track0_pcm')}, manifest says {exp['pcm']}")
+            if exp.get("pcm") == 1 and "pcm_frames" in exp:
+                import hashlib
+                import array
+                tmp_pcm = str(ROOT / "build" / ".demux_pcm.tmp")
+                rc2, kv2 = probe_media(binary, str(root_path), pcm_out=tmp_pcm)
+                frames = exp["pcm_frames"]
+                raw = open(tmp_pcm, "rb").read()
+                vals = array.array("f")
+                vals.frombytes(raw[: frames * 4 * max(1, exp.get("channels", 1))])
+                as_int = b"".join(
+                    struct.pack("<h", max(-32768, min(32767, int(round(v * 32768.0)))))
+                    for v in vals
+                )
+                check(f"{fx['name']} pcm frames", kv2.get("pcm_frames") == str(frames),
+                      f"probe said {kv2.get('pcm_frames')}, manifest says {frames}")
+                md5 = hashlib.md5(as_int).hexdigest()
+                if exp.get("pcm_md5"):
+                    check(f"{fx['name']} pcm md5 vs ffmpeg's decode", md5 == exp["pcm_md5"],
+                          f"engine decode md5 {md5}, ffmpeg's is {exp['pcm_md5']}")
+                else:
+                    # No reference decode recorded: re-derive the PCM from the
+                    # independent parser's sample table and the raw file bytes.
+                    expect_bytes = b"".join(
+                        data[s["offset"] : s["offset"] + s["size"]] for s in trk.get("samples", [])
+                    )
+                    check(f"{fx['name']} pcm bytes vs the sample table", as_int == expect_bytes,
+                          f"the decode's {len(as_int)} bytes differ from the sample table's {len(expect_bytes)}")
+        else:
+            ind = parse_ogg_independently(data)
+            check(f"{fx['name']} independent status", ind.get("status") == "Ok",
+                  f"independent parser said {ind.get('status')}: {ind.get('error', '')}")
+            check(f"{fx['name']} independent pages", ind.get("pages") == exp.get("pages"),
+                  f"independent parser counted {ind.get('pages')}, manifest says {exp.get('pages')}")
+            check(f"{fx['name']} engine pages", kv.get("pages") == str(exp.get("pages")),
+                  f"probe said {kv.get('pages')}, manifest says {exp.get('pages')}")
+            check(f"{fx['name']} engine streams", kv.get("streams") == str(exp.get("streams")),
+                  f"probe said {kv.get('streams')}, manifest says {exp.get('streams')}")
+            if "codec" in exp:
+                check(f"{fx['name']} engine codec", kv.get("stream0_codec") == exp["codec"],
+                      f"probe said {kv.get('stream0_codec')}, manifest says {exp['codec']}")
+                check(f"{fx['name']} independent codec", ind["streams"][0]["codec"] == exp["codec"],
+                      f"independent parser said {ind['streams'][0]['codec']}")
+            if "codec_0" in exp:
+                check(f"{fx['name']} engine codecs",
+                      kv.get("stream0_codec") == exp["codec_0"] and kv.get("stream1_codec") == exp["codec_1"],
+                      f"probe said {kv.get('stream0_codec')},{kv.get('stream1_codec')}")
+                check(f"{fx['name']} independent codecs",
+                      ind["streams"][0]["codec"] == exp["codec_0"] and ind["streams"][1]["codec"] == exp["codec_1"],
+                      f"independent parser said {ind['streams'][0]['codec']},{ind['streams'][1]['codec']}")
+            if pyav is not None and fx.get("pyav_opens"):
+                pd = pyav_demux(str(root_path))
+                check(f"{fx['name']} pyav opens", pd is not None,
+                      "ffmpeg refused a file the manifest says it opens")
+
+    # The fuzz half: deterministic byte flips must never crash the parsers.
+    import random
+    rng = random.Random(1464)
+    ok_fixtures = [f for f in demux["fixtures"] if f["expect"]["status"] == "Ok"]
+    if ok_fixtures:
+        fuzz_dir = ROOT / "build" / ".demux_fuzz"
+        fuzz_dir.mkdir(parents=True, exist_ok=True)
+        crashes = 0
+        flips = 200
+        for i in range(flips):
+            fx = ok_fixtures[i % len(ok_fixtures)]
+            data = bytearray((ROOT / fx["path"]).read_bytes())
+            for _ in range(1 + i % 3):
+                data[rng.randrange(len(data))] ^= 1 << rng.randrange(8)
+            p = fuzz_dir / f"m{i}.bin"
+            p.write_bytes(bytes(data))
+            kind = fx["kind"]
+            res = subprocess.run(
+                [str(binary.parent / "media_check"), "--fuzz-batch", kind, str(p)],
+                capture_output=True, timeout=30,
+            )
+            if res.returncode not in (0, 1):
+                crashes += 1
+        check("fuzz crash-free", crashes == 0, f"{crashes} of {flips} mutations crashed")
+    return passed, failed
+
+
 def run_corpus(binary: Path, corpus_path: Path, strict: bool = False, quiet: bool = False) -> int:
     if not run_self_tests():
         return 1
@@ -264,17 +730,20 @@ def run_corpus(binary: Path, corpus_path: Path, strict: bool = False, quiet: boo
                     f"expected {row['expected']}, got {row['actual']}"
                 )
 
-    total = len(cases)
     parts = ", ".join(
         f"{dom}={st['pass']}/{sum(st.values())} pass ({st['known']} known)"
         for dom, st in domain_stats.items()
     )
+    if parts:
+        print(f"domains: [{parts}]")
+    demux_passed, demux_failed = verify_demux(binary, corpus, quiet=quiet)
+    total = len(cases)
     print(
         f"media/webgl/codecs conformance: {counts['pass']}/{total} pass, "
-        f"{counts['known']} known, {counts['fixed']} fixed, {counts['fail']} fail "
-        f"[{parts}]"
+        f"{counts['known']} known, {counts['fixed']} fixed, {counts['fail']} fail, "
+        f"demux {demux_passed}/{demux_passed + demux_failed}"
     )
-    return 1 if (counts["fail"] > 0 or counts["fixed"] > 0) else 0
+    return 1 if (counts["fail"] > 0 or counts["fixed"] > 0 or demux_failed > 0) else 0
 
 
 def main() -> int:

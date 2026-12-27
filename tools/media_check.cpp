@@ -3,6 +3,9 @@
 #include "litebird/render/WebPDecoder.hpp"
 #include "litebird/render/Vp8Decoder.hpp"
 #include "litebird/render/AvifContainer.hpp"
+#include "litebird/render/Mp4Container.hpp"
+#include "litebird/render/MediaAudioCodecs.hpp"
+#include "litebird/render/OggContainer.hpp"
 #include "litebird/render/Av1Decoder.hpp"
 #include "litebird/render/ImageDecoder.hpp"
 #include "litebird/render/SvgRenderer.hpp"
@@ -66,14 +69,14 @@ bool write_rgba(const std::string& path, const litebird::ImageData& img) {
 int main(int argc, char** argv) {
     if (argc < 3) {
         std::cerr << "Usage: media_check <--decode-jpeg|--decode-gif|--decode-webp|--decode-webp-anim|--decode-vp8|"
-                     "--probe-avif|--decode-avif|--render-svg|"
+                     "--probe-avif|--probe-media|--decode-avif|--render-svg|"
                      "--fuzz-jpeg|--fuzz-gif|--fuzz-webp|--fuzz-vp8|--fuzz-avif|--fuzz-svg> <in> [out]\n";
         return 2;
     }
     const std::string mode = argv[1];
 
     if (mode == "--fuzz-batch") {
-        // Usage: media_check --fuzz-batch <jpeg|gif|webp|vp8|avif|svg> <file1> [file2 ...]
+        // Usage: media_check --fuzz-batch <jpeg|gif|webp|vp8|avif|mp4|ogg|svg> <file1> [file2 ...]
         if (argc < 4) return 2;
         const std::string kind = argv[2];
         for (int i = 3; i < argc; ++i) {
@@ -102,6 +105,16 @@ int main(int argc, char** argv) {
                     (void)litebird::Av1Decoder::inspect(file.primary, av1, error);
                 }
                 (void)litebird::ImageDecoder::decode_bytes(b.data(), b.size(), "image/avif");
+            } else if (kind == "mp4") {
+                const auto file = litebird::Mp4Container::parse(b.data(), b.size());
+                if (file.audio_track() != nullptr) {
+                    litebird::WavAudio wav;
+                    std::string error;
+                    (void)litebird::Mp4Container::decode_pcm_track(*file.audio_track(),
+                                                                   b.data(), b.size(), wav, error);
+                }
+            } else if (kind == "ogg") {
+                (void)litebird::OggContainer::parse(b.data(), b.size());
             } else if (kind == "svg") {
                 std::string markup(reinterpret_cast<const char*>(b.data()), b.size());
                 auto doc = litebird::HtmlParser::parse(markup);
@@ -370,6 +383,96 @@ int main(int argc, char** argv) {
         }
         std::cout << "error=" << file.error << "\n";
         return 1;
+    }
+
+    if (mode == "--probe-media") {
+        // The media container layer: what MP4 and Ogg answer before any
+        // codec is asked to decode. With an output path, a decodable PCM
+        // track is decoded to planar float32 little-endian raw (channel
+        // major, the WavAudio layout).
+        const char* status_name = "Unknown";
+        auto status_line = [&status_name](const char* s) { status_name = s; };
+        std::ofstream pcm_out;
+        if (argc >= 4) pcm_out.open(argv[3], std::ios::binary);
+        if (litebird::Mp4Container::looks_like_mp4(bytes.data(), bytes.size())) {
+            const auto file = litebird::Mp4Container::parse(bytes.data(), bytes.size());
+            switch (file.status) {
+                case litebird::Mp4Container::Status::Ok: status_line("Ok"); break;
+                case litebird::Mp4Container::Status::NotMp4: status_line("NotMp4"); break;
+                case litebird::Mp4Container::Status::Malformed: status_line("Malformed"); break;
+                case litebird::Mp4Container::Status::Unsupported: status_line("Unsupported"); break;
+            }
+            std::cout << "container=mp4\n";
+            std::cout << "status=" << status_name << "\n";
+            std::cout << "brand=" << file.major_brand << "\n";
+            std::cout << "movie_timescale=" << file.timescale << "\n";
+            std::cout << "movie_duration=" << file.duration_in_timescale << "\n";
+            std::cout << "tracks=" << file.tracks.size() << "\n";
+            std::cout << "reason=" << file.error << "\n";
+            for (std::size_t i = 0; i < file.tracks.size(); ++i) {
+                const auto& t = file.tracks[i];
+                const char* kind = t.is_audio ? "soun" : (t.is_video ? "vide" : t.handler_type.c_str());
+                std::cout << "track" << i << "_id=" << t.track_id << "\n";
+                std::cout << "track" << i << "_kind=" << kind << "\n";
+                std::cout << "track" << i << "_codec=" << t.codec_fourcc << "\n";
+                std::cout << "track" << i << "_timescale=" << t.timescale << "\n";
+                std::cout << "track" << i << "_duration=" << t.duration_in_timescale << "\n";
+                std::cout << "track" << i << "_samples=" << t.samples.size() << "\n";
+                std::cout << "track" << i << "_channels=" << t.num_channels << "\n";
+                std::cout << "track" << i << "_bits=" << t.bits_per_sample << "\n";
+                std::cout << "track" << i << "_rate=" << t.sample_rate << "\n";
+                std::cout << "track" << i << "_pcm=" << (t.is_pcm() ? 1 : 0) << "\n";
+            }
+            const auto* audio = file.audio_track();
+            if (audio != nullptr && pcm_out.is_open()) {
+                litebird::WavAudio wav;
+                std::string err;
+                if (litebird::Mp4Container::decode_pcm_track(*audio, bytes.data(), bytes.size(), wav, err)) {
+                    std::cout << "pcm_frames=" << wav.num_frames << "\n";
+                    std::cout << "pcm_channels=" << wav.num_channels << "\n";
+                    std::cout << "pcm_rate=" << wav.sample_rate << "\n";
+                    std::cout << "pcm_duration=" << wav.duration_seconds << "\n";
+                    for (const auto& ch : wav.channels) {
+                        for (const float v : ch) {
+                            const float le = v;
+                            const char* p = reinterpret_cast<const char*>(&le);
+                            pcm_out.write(p, 4);
+                        }
+                    }
+                    std::cout << "pcm_written=" << 1 << "\n";
+                } else {
+                    std::cout << "pcm_written=" << 0 << "\n";
+                    std::cout << "pcm_refused=" << err << "\n";
+                }
+            }
+            return 0;
+        }
+        if (litebird::OggContainer::looks_like_ogg(bytes.data(), bytes.size())) {
+            const auto file = litebird::OggContainer::parse(bytes.data(), bytes.size());
+            switch (file.status) {
+                case litebird::OggContainer::Status::Ok: status_line("Ok"); break;
+                case litebird::OggContainer::Status::NotOgg: status_line("NotOgg"); break;
+                case litebird::OggContainer::Status::Malformed: status_line("Malformed"); break;
+                case litebird::OggContainer::Status::Unsupported: status_line("Unsupported"); break;
+            }
+            std::cout << "container=ogg\n";
+            std::cout << "status=" << status_name << "\n";
+            std::cout << "pages=" << file.page_count << "\n";
+            std::cout << "streams=" << file.streams.size() << "\n";
+            std::cout << "reason=" << file.error << "\n";
+            for (std::size_t i = 0; i < file.streams.size(); ++i) {
+                const auto& s = file.streams[i];
+                std::cout << "stream" << i << "_serial=" << s.serial << "\n";
+                std::cout << "stream" << i << "_codec=" << s.codec << "\n";
+                std::cout << "stream" << i << "_pages=" << s.pages.size() << "\n";
+                std::cout << "stream" << i << "_last_granule=" << s.last_granule << "\n";
+                std::cout << "stream" << i << "_first_packet=" << s.first_packet.size() << "\n";
+            }
+            return 0;
+        }
+        std::cout << "container=none\n";
+        std::cout << "status=NotMp4\n";
+        return 0;
     }
 
     if (mode == "--decode-avif") {

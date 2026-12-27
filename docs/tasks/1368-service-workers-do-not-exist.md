@@ -7,11 +7,16 @@ ReferenceError. (Read on 23 December 2026, with `main` at `16932b77f`.)
 ROADMAP.md listed this as a deliberate non-goal until that day, when the person
 made it a goal (Wave 8).
 
-**Still open:** all of it. In an order where each can land alone:
+**Cache and CacheStorage since Phase 1490**
+([phase](../phases/1490-caches-answer-in-a-page-and-in-a-worker.md),
+[finding](../findings/1490-a-page-that-named-caches-got-a-referenceerror.md)):
+`caches`, `CacheStorage` and `Cache` answer in a page and in a worker, in
+memory — `open`, `has`, `delete`, `keys`, `match`, `put`, `add`, `addAll`,
+`matchAll`, and `Vary`. The suite is
+`tests/suites/1490-caches-answer-in-a-page-and-in-a-worker.cpp`.
 
-1. **`Cache` and `CacheStorage`** in a page and in a worker, in memory: `open`,
-   `has`, `delete`, `keys`, `match`, `put`, `add`, `addAll`, and `Vary`. Useful
-   without a service worker, and the piece with the fewest dependencies.
+**Still open:** the rest, in an order where each can land alone:
+
 2. **Registration and the life of a worker**: `register`, `getRegistration`,
    `ready`, scopes, `Service-Worker-Allowed`, a secure context only; the states
    `installing`, `waiting`, `active`; `install` and `activate` with `waitUntil`,
@@ -31,9 +36,10 @@ Push and notifications are not part of this.
 
 ## Files
 
-New ones for the cache and for the registrations; `src/js/Worker.cpp` for a
-worker with another global; `src/net/ResourceLoader.cpp` and `src/net/Fetch.cpp`
-for step 3; `src/js/DomWindowBindings.cpp` for `navigator`
+`src/js/CacheStorage.cpp` for the cache (since Phase 1490) and new ones for
+the registrations; `src/js/Worker.cpp` for a worker with another global;
+`src/net/ResourceLoader.cpp` and `src/net/Fetch.cpp` for the fetch events;
+`src/js/DomWindowBindings.cpp` for `navigator`
 
 ## Described in
 

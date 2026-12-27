@@ -4,6 +4,7 @@
 #include "litebird/js/JsOps.hpp"
 #include "litebird/js/IterationCursor.hpp"
 #include "litebird/dom/Element.hpp"
+#include "litebird/js/CacheStorage.hpp"
 #include "litebird/js/EventLoop.hpp"
 #include "litebird/js/Promise.hpp"
 #include "litebird/js/Json.hpp"
@@ -466,6 +467,18 @@ void VM::init_builtins() {
         [request_context](const std::vector<JsValue>& args) {
             return FetchAPI::fetch(args, request_context());
         }));
+
+    // The Cache Storage API (Phase 1490), as in the interpreter's realm.
+    {
+        auto cache_globals = make_cache_storage_globals(
+            cache_origin_key(request_context().document_url), request_context);
+        set_global("CacheStorage", cache_globals.storage_ctor);
+        set_global("Cache", cache_globals.cache_ctor);
+        set_global("caches", cache_globals.caches);
+        win_obj.set_property("CacheStorage", cache_globals.storage_ctor);
+        win_obj.set_property("Cache", cache_globals.cache_ctor);
+        win_obj.set_property("caches", cache_globals.caches);
+    }
 
     // URL & URLSearchParams built-ins
     set_global("URLSearchParams", dom::current_realm().ctor("URLSearchParams"));

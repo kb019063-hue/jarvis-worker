@@ -662,11 +662,9 @@ was when the last watch ended.
 | | | | |
 | ~~**An RTL scroller scrolls leftward from zero**~~ **Done in Phase 1455** — a box whose own computed `direction` is `rtl` keeps its horizontal offsets on the negative side, and the page's side is its body's direction ([phase](docs/phases/1455-an-rtl-scroller-scrolls-leftward-from-zero.md), [finding](docs/findings/1455-the-offsets-had-only-one-side-of-zero.md)) ([task](docs/tasks/1455-an-rtl-scroller-scrolls-leftward-from-zero.md)) | | | |
 | | | | |
-| ~~**A sticky box sticks to the page's own scrollport**~~ **Done in Phase 1408** — `window.scroll`/`scrollTo`/`scrollBy` move the document, and a sticky box with no clipping ancestor sticks to the viewport ([phase](docs/phases/1408-a-sticky-box-sticks-to-the-pages-own-scrollport.md), [finding](docs/findings/1408-the-page-could-not-scroll-itself.md)) ([task](docs/tasks/1408-a-sticky-box-sticks-to-the-pages-own-scrollport.md)) | | | |
-| | | | |
 | ~~**An invalid token in a box shorthand leaves the others applied**~~ **Done in Phase 1382** ([phase](docs/phases/1382-an-invalid-token-in-a-box-shorthand-leaves-the-others-applied.md), [finding](docs/findings/1382-the-split-keeps-the-parts-that-parse.md)) ([task](docs/tasks/1344-an-invalid-token-in-a-box-shorthand-leaves-the-others-applied.md)) | | | |
 | | | | |
-| **A lone `inherit` answers getComputedStyle, not the used style** ([task](docs/tasks/1344-a-lone-inherit-answers-getcomputedstyle-not-the-used-style.md)) | | | |
+| ~~**A lone `inherit` answers getComputedStyle, not the used style**~~ **Done in Phase 1388** ([phase](docs/phases/1388-a-lone-css-wide-keyword-answers-the-cascade.md), [finding](docs/findings/1388-a-lone-css-wide-keyword-never-reached-the-cascade.md)) ([task](docs/tasks/1344-a-lone-inherit-answers-getcomputedstyle-not-the-used-style.md)) | | | |
 | | | | |
 | **Reftest pairs from web-platform-tests are graded by pixel agreement since Phase 714** ([task](docs/tasks/714-the-vendored-reftest-pairs-are-triaged-by-hand.md)) | | | |
 | | | | |
@@ -692,9 +690,7 @@ was when the last watch ended.
 | | | | |
 | [Accessibility beyond Element’s ARIA string reflection](docs/tasks/1421-accessibility-beyond-aria-strings.md) | `src/js/DomElementBindings.cpp`, `src/js/DomHtmlBindings.cpp`, `include/litebird/dom/Element.hpp` | Phase 1421 | L |
 | | | | |
-| ~~**A range's rectangle takes no unit snap, a `br` the range holds whole has no caret, a gap the line collapses away splits one node's run, and an inline under a covered inline of its own shows a box of its own**~~ **Done in Phase 1387** ([phase](docs/phases/1387-a-range-answers-its-client-rectangles.md), [finding](docs/findings/1387-four-rect-semantics-the-fold-found-and-mended.md)) ([task](docs/tasks/1387-a-range-rect-edges-take-no-unit-snap.md)) | | | |
-| | | | |
-| **A font with no `smcp` gets no small caps: Chromium uppercases and shrinks, and `ctx.fontVariantCaps` and `font-feature-settings: "smcp" 1` select no face either** ([task](docs/tasks/1349-small-caps-a-font-does-not-have.md)) | | [phase 1349](docs/phases/1349-font-variant-caps-asks-the-font-for-its-caps.md) | found by 1349 |
+| **`font-feature-settings: "smcp" 1` reaches nothing, `font-variant`'s other components are dropped, and the Canvas side has the caps features (Phase 1392) but not the synthesis** ([task](docs/tasks/1349-small-caps-a-font-does-not-have.md)) | | [phase 1349](docs/phases/1349-font-variant-caps-asks-the-font-for-its-caps.md), [phase 1395](docs/phases/1395-small-caps-a-font-does-not-have-are-synthesized.md) (the synthesis half) | found by 1349 |
 | | | | |
 | **The objects a tree hands out, by three implementations** ([task](docs/tasks/913-the-objects-a-tree-hands-out.md)) | | | |
 | | | | |
@@ -705,8 +701,6 @@ was when the last watch ended.
 | **A form's state, its validity and its data, by three implementations** ([task](docs/tasks/945-a-forms-state-its-validity-and-its-data.md)) | | | |
 | | | | |
 | **The accessibility tree does not exist** ([task](docs/tasks/1368-the-accessibility-tree-does-not-exist.md)) | | | |
-| | | | |
-| ~~**TodoMVC's completion checkbox center hits its sibling label**~~ **Done in Phase 1394** ([phase](docs/phases/1394-november-holdout-interactions.md), [finding](docs/findings/1394-holdout-interaction-state-and-targets.md)) ([task](docs/tasks/1365-todomvc-checkbox-hit-target.md)) | | | |
 | | | | |
 | **When a DOM call throws, and with what, by three implementations** ([task](docs/tasks/969-when-a-dom-call-throws.md)) | | | |
 | | | | |
@@ -747,13 +741,9 @@ was when the last watch ended.
 | | | | |
 | **General ES-module semantics and transferable messaging remain open; a transferred `MessagePort` crosses agents and a failed read is `messageerror` since Phase 824** ([task](docs/tasks/general-es-module-semantics-and-transferable-messaging.md)) ([phase](docs/phases/824-transferred-messageports-cross-agents.md), [finding](docs/findings/824-a-port-rides-the-packet.md)) | | | |
 | | | | |
-| ~~**The worker multiply result stays at zero after input changes**~~ **Done in Phase 1394** ([phase](docs/phases/1394-november-holdout-interactions.md), [finding](docs/findings/1394-holdout-interaction-state-and-targets.md)) ([task](docs/tasks/1365-worker-multiply-result-after-input-change.md)) | | | |
-| | | | |
 | **The exception a `DOMException` is made in is the receiver's realm** ([task](docs/tasks/the-exception-a-domexception-is-made-in-is-the-receivers.md)) | | | |
 | | | | |
 | **`TextDecoder` and `TextEncoder` reach script, and the decoder reads in pieces since Phase 163.** ([task](docs/tasks/textdecoder-and-textencoder-reach-script-and-the-decoder.md)) | | | |
-| | | | |
-| ~~**A vendored copy of the tests can be older than the standard without saying so**~~ **Done in #1390** ([pull request](https://github.com/kb019063-hue/jarvis-worker/pull/1390), no phase: a check in the runner and a document) ([task](docs/tasks/1357-a-vendored-copy-of-the-tests-can-be-older-than-the-standard.md)) | | | |
 | | | | |
 | **A global declaration is a property of the global object, and now has a descriptor, since Phase 199** ([task](docs/tasks/a-global-declaration-is-a-property-of-the-global-object-and.md)) | | | |
 | | | | |
@@ -792,7 +782,7 @@ was when the last watch ended.
 | | | | |
 | **XML serialization writes `xmlns=""` when it means something, since Phase 360** ([task](docs/tasks/xml-serialization-writes-xmlns-when-it-means-something.md)) | | | |
 | | | | |
-| **Three text properties keep whatever value they are handed: `text-decoration-style`, `text-underline-position` and `text-overflow` had no grammar** — since Phase 1423 `text-decoration-style` is one of five keywords, `text-underline-position` is `auto`, `from-font` or `under` beside one of `left`/`right` (serialized `under left`), `text-overflow` is one of `clip`, `ellipsis` or one string, and `CSS.supports` answers for all three; `CSS.supports`'s one-argument bare-declaration form is still false for every property, and `text-decoration-skip-ink` is still absent altogether ([task](docs/tasks/1423-three-text-properties-keep-what-they-are-given.md), [phase](docs/phases/1423-three-text-properties-keep-what-they-are-given.md), [finding](docs/findings/1423-three-text-properties-took-any-value.md)) | | | |
+| **Three text properties keep whatever value they are handed: `text-decoration-style`, `text-underline-position` and `text-overflow` had no grammar** ([task](docs/tasks/three-text-properties-keep-whatever-value-they-are-handed.md)) | | | |
 | | | | |
 | **All three `text-decoration` lines are painted since Phase 217** ([task](docs/tasks/all-three-text-decoration-lines-are-painted-since-phase-217.md)) | | | |
 | | | | |
@@ -865,6 +855,8 @@ was when the last watch ended.
 | **The bytecode VM has a differential oracle since Phase 259** ([task](docs/tasks/the-bytecode-vm-has-a-differential-oracle-since-phase-259.md)) | | | |
 | | | | |
 | **WebAssembly 2.0 runs, without SIMD and without what came after it** ([task](docs/tasks/1368-webassembly-runs-since-phase-1368.md)) | | | |
+| | | | |
+| **Every waiting animation callback runs in one frame** ([task](docs/tasks/1476-every-waiting-animation-callback-runs-in-one-frame.md)) | | | |
 | | | | |
 | ~~**A `switch` `break` through a nested `try`/`finally` loses its completion in the tree-walker**~~ **Done in Phase 1414** ([phase](docs/phases/1414-a-switch-break-through-a-nested-try-finally-loses-its-completion.md), [finding](docs/findings/1414-an-abrupt-statement-counts-as-nobodys-write.md)) ([task](docs/tasks/1369-switch-break-through-finally-loses-completion.md)) | | | |
 | | | | |
@@ -942,13 +934,13 @@ was when the last watch ended.
 | | | | |
 | **A `calc()` in an `<integer>` slot is refused where the browser keeps it: `z-index: calc(1 + 2)`, `order: calc(2 + 3)` and `column-count: calc(1 + 1)` are no declaration here, and their computed value is the integer the calculation makes, rounded half up and clamped to the property's range** ([task](docs/tasks/1237-a-calc-that-makes-an-integer.md)) | | | |
 | | | | |
-| **`orphans`, `widows` and `tab-size` had an initial value and no grammar, so any text was a declaration: `orphans: red`, `orphans: 0`, `tab-size: -1` and `tab-size: normal` all read back, a `calc()` in either was never folded, and a computed line count was not floored at one; `zoom`, the same defect, has its grammar and its computed value since Phase 1259 — and its layout half, a box under `zoom: 2` keeping its own size, is open** ([task](docs/tasks/1248-orphans-and-widows-are-integers-with-a-floor.md)) | | | |
+| **A property with an initial value and no grammar takes any text: `orphans`, `widows` and `tab-size` since Phase 1248, `zoom` since 1259, and the calculator's quotient — a length divided by a length is a number — in Phase 1475** ([phase](docs/phases/1475-a-length-divided-by-a-length-is-a-number.md), [finding](docs/findings/1475-the-calculator-had-no-quotient.md)) ([task](docs/tasks/1248-orphans-and-widows-are-integers-with-a-floor.md)) | | | |
 | | | | |
 | **`aspect-ratio` had no grammar: `red`, `-1`, `16/` and `50%` were declarations, `16/9` was never `16 / 9`, and `CSS.supports` said true to `red`** ([task](docs/tasks/1267-aspect-ratio-is-a-ratio-with-spaces.md)) | | | |
 | | | | |
 | **A calculated number with a repeating fraction prints seventeen digits where Chromium prints six: `calc(1/3)` is `0.3333333333333333` here, `0.333333` there** **Phase 1284** ([phase](docs/phases/1284-six-significant-digits.md)) ([task](docs/tasks/1267-a-calculated-number-with-a-repeating-fraction-prints-seventeen-digits.md)) | | | |
 | | | | |
-| **`letter-spacing` and `word-spacing` do not reach the terminal grid or the ligature flags; SVG `<text>` does since Phase 1352** ([phase](docs/phases/1352-letter-spacing-and-word-spacing-reach-svg-text.md)) ([task](docs/tasks/1320-the-rest-of-the-two-word-separations.md)) | | | |
+| **`letter-spacing` and `word-spacing` do not reach the terminal grid; SVG `<text>` does since Phase 1352, and since Phase 1465 a non-zero `letter-spacing` turns off the optional ligatures, so `fi` at `10px` is two glyphs and two spaces as Chromium puts it** ([phase](docs/phases/1465-a-non-zero-letter-spacing-turns-off-the-ligatures.md), [finding](docs/findings/1465-the-ligature-outlived-the-spacing.md)) ([phase](docs/phases/1352-letter-spacing-and-word-spacing-reach-svg-text.md)) ([task](docs/tasks/1320-the-rest-of-the-two-word-separations.md)) | | | |
 | | | | |
 | **SVG presentation properties do not see the cascade: a `<style>` rule for `letter-spacing`, `font-size` or `fill` reaches no SVG element** ([task](docs/tasks/1352-svg-presentation-properties-do-not-see-the-cascade.md)) | | | |
 | | | | |
@@ -956,3 +948,5 @@ was when the last watch ended.
 | | | | |
 | | | | |
 | **scrollIntoView: transformed geometry and asynchronous boundaries** ([task](docs/tasks/1373-scroll-into-view-boundaries.md)) | | | |
+| | | | |
+| **The `Error.prototype.stack` setter does not ask a proxy receiver, and compares against the wrong realm's prototype** ([task](docs/tasks/1448-the-error-stack-setter-does-not-ask-a-proxy-receiver.md)) | src/js/JsOps.cpp | [phase 1448](docs/phases/1448-the-stack-setter-asks-the-receiver-first.md), [finding 1448](docs/findings/1448-the-stack-setter-compared-against-the-wrong-realm-and-skipped-the-proxy.md) | 5 test262 tests in built-ins/Error gained (93/93); realm A's setter on realm B's Error.prototype recursed to a RangeError, and a proxy receiver's traps never fired |

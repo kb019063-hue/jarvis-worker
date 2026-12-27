@@ -12,8 +12,8 @@
 //
 //  * the callback fires asynchronously, never synchronously;
 //  * the blob is `image/png` and really holds PNG bytes;
-//  * an unsupported type, a non-MIME type and a zero-dimension canvas all
-//    hand the callback `null` — the encoding-failure answer;
+//  * unsupported and malformed types fall back to PNG, while a zero-sized
+//    canvas hands the callback `null`;
 //  * a callback that is not callable is a `TypeError`, thrown synchronously;
 //  * a tainted canvas throws `SecurityError` synchronously, the same rule
 //    `toDataURL()` enforces (Phase 237), instead of handing the pixels over.
@@ -87,7 +87,7 @@ TEST(a_canvas_serializes_itself_into_a_blob) {
     EventLoop::default_loop().run_until_idle(std::chrono::seconds(5));
     assert(js.global_object().get_property("__magic").to_string() == "137,80,78,71,13,10,26,10");
 
-    // --- the encoding-failure answers: the callback gets null --------------
+    // Unsupported types fall back; zero dimensions still give null.
     js.eval(
         "window.__nullJpeg = 'unset'; window.__nullGarbage = 'unset'; window.__nullZero = 'unset';"
         "var cj = document.createElement('canvas');"
@@ -97,8 +97,8 @@ TEST(a_canvas_serializes_itself_into_a_blob) {
         "var cz = document.createElement('canvas'); cz.width = 0; cz.height = 10;"
         "cz.toBlob(function(b) { window.__nullZero = b === null ? 'null' : b.type; });");
     EventLoop::default_loop().run_until_idle(std::chrono::seconds(5));
-    assert(js.global_object().get_property("__nullJpeg").to_string() == "null");
-    assert(js.global_object().get_property("__nullGarbage").to_string() == "null");
+    assert(js.global_object().get_property("__nullJpeg").to_string() == "image/png");
+    assert(js.global_object().get_property("__nullGarbage").to_string() == "image/png");
     assert(js.global_object().get_property("__nullZero").to_string() == "null");
 
     // An omitted type, the empty string and `undefined` all mean image/png;

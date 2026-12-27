@@ -41,6 +41,8 @@ def main(probe: str, check_node: bool = False) -> int:
         ('null', 'null', 'null'), ('"null"', 'string', 'null'),
         ('true', 'boolean', 'true'), ('"true"', 'string', 'true'),
         ('42', 'number', '42'), ('"42"', 'string', '42'),
+        ('42n', 'bigint', '42'), ('0n', 'bigint', '0'),
+        ('9007199254740993n', 'bigint', '9007199254740993'),
         ('NaN', 'number', 'NaN'), ('"NaN"', 'string', 'NaN'),
         ('({toString:function(){return "42"}})', 'object', '42'),
         ('Symbol("token")', 'symbol', 'Symbol(token)'),
@@ -283,6 +285,8 @@ def main(probe: str, check_node: bool = False) -> int:
     # Equal-looking text of different types must fail, including throws.
     for completion, ast_type, vm_type, value in [
         ('value', 'number', 'string', '42'),
+        ('value', 'bigint', 'number', '42'),
+        ('value', 'bigint', 'string', '42'),
         ('value', 'null', 'string', 'null'),
         ('threw', 'object', 'string', 'TypeError: boom'),
         ('value', 'number-negative-zero', 'number', '0'),

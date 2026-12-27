@@ -93,7 +93,13 @@ uint32_t EventLoop::set_animation_frame(TimerCallback cb, int delay_ms, std::vec
     uint32_t id = m_next_id++;
     TimerTask task;
     task.id = id;
-    task.trigger_time = std::chrono::steady_clock::now() + m_clock_skew + std::chrono::milliseconds(std::max(0, delay_ms));
+    // Asked for during a frame, this callback belongs to the next one: its
+    // wait runs from the running frame's time, not from a clock that has
+    // moved on while the frame's callbacks were running.
+    const auto base = m_animation_frame_time
+        ? *m_animation_frame_time
+        : std::chrono::steady_clock::now() + m_clock_skew;
+    task.trigger_time = base + std::chrono::milliseconds(std::max(0, delay_ms));
     task.is_interval = false;
     task.is_frame = true;
     task.callback = std::move(cb);
@@ -106,6 +112,43 @@ uint32_t EventLoop::set_animation_frame(TimerCallback cb, int delay_ms, std::vec
 size_t EventLoop::animation_frames_run() const {
     std::lock_guard<std::mutex> lock(m_mutex);
     return m_animation_frames_run;
+}
+
+bool EventLoop::begin_animation_frame(std::chrono::steady_clock::time_point now,
+                                      std::vector<TimerTask>& taken) {
+    taken.clear();
+    std::lock_guard<std::mutex> lock(m_mutex);
+    bool due = false;
+    for (const auto& task : m_timers) {
+        if (task.cancelled || task.consumed || !task.is_frame) continue;
+        if (task.trigger_time <= now) { due = true; break; }
+    }
+    if (!due) return false;
+    // No frame left in this settle's budget: take nothing. The callbacks
+    // keep waiting -- consumed here, they would be dropped for good.
+    if (m_frame_limit && m_animation_frames_run >= *m_frame_limit) return false;
+    // Every waiting frame callback registered before this moment is this
+    // frame, however far apart they were asked for: a callback asked for
+    // five milliseconds after another was asked for was still asked for
+    // before the frame, and in a browser it runs in it. Asked for during
+    // the running frame (a nested turn), it belongs to the next one.
+    const uint64_t cutoff = m_animation_frame_time ? m_animation_frame_cutoff : m_next_sequence;
+    for (auto& task : m_timers) {
+        if (task.cancelled || task.consumed || !task.is_frame) continue;
+        if (task.sequence >= cutoff) continue;
+        task.consumed = true;      // a frame callback fires once
+        taken.push_back(task);
+    }
+    if (taken.empty()) return false;
+    ++m_animation_frames_run;      // the frame, not each callback, is counted
+    m_animation_frame_time = now;
+    m_animation_frame_cutoff = m_next_sequence;
+    return true;
+}
+
+std::optional<std::chrono::steady_clock::time_point> EventLoop::animation_frame_time() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_animation_frame_time;
 }
 
 uint32_t EventLoop::set_interval(TimerCallback cb, int interval_ms, std::vector<JsRootSet> roots) {
@@ -310,6 +353,7 @@ size_t EventLoop::turn(std::chrono::steady_clock::time_point now, bool nested) {
         std::lock_guard<std::mutex> lock(m_mutex);
         for (auto& t : m_timers) {
             if (t.cancelled || t.consumed || t.trigger_time > now) continue;
+            if (t.is_frame) continue;   // taken as one frame, below
             if (t.is_interval) {
                 // A repetition raises the interval's nesting level, and past
                 // five deep a short interval takes the same 4 ms floor a
@@ -331,6 +375,30 @@ size_t EventLoop::turn(std::chrono::steady_clock::time_point now, bool nested) {
         }
     }
 
+    // The frame whose callbacks are running, as it was before this turn: a
+    // nested turn begins no frame of its own here, and the outer frame's
+    // time is restored when the batch is done.
+    std::optional<std::chrono::steady_clock::time_point> frame_time_was;
+    uint64_t frame_cutoff_was = 0;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        frame_time_was = m_animation_frame_time;
+        frame_cutoff_was = m_animation_frame_cutoff;
+    }
+    // One animation frame is every callback a page asked for before it, not
+    // one callback with a due time of its own (finding 1049, and the fix
+    // that follows it): begin_animation_frame takes them all as the frame
+    // that is due, counts it once, and leaves the rest waiting when the
+    // settle's frame budget is spent.
+    {
+        std::vector<TimerTask> frame_callbacks;
+        if (begin_animation_frame(now, frame_callbacks)) {
+            due_timers.insert(due_timers.end(),
+                              std::make_move_iterator(frame_callbacks.begin()),
+                              std::make_move_iterator(frame_callbacks.end()));
+        }
+    }
+
     // Timers fire in the order they come due, not the order they were set:
     // setTimeout(a, 20); setTimeout(b, 5) runs b first even when both are late.
     //
@@ -346,11 +414,6 @@ size_t EventLoop::turn(std::chrono::steady_clock::time_point now, bool nested) {
         return a.sequence < b.sequence;
     });
 
-    // The callbacks asked for one animation frame are that frame, however many
-    // of them there are: a page's two `requestAnimationFrame` callbacks both
-    // run in the frame it asked for, and it is the frame -- not each callback
-    // -- that the frame budget counts (finding 1049, Lander's settle4).
-    bool frame_counted = false;
     for (auto& dt : due_timers) {
         // An earlier callback in this batch may have cleared this timer.
         bool still_active = true;
@@ -364,14 +427,6 @@ size_t EventLoop::turn(std::chrono::steady_clock::time_point now, bool nested) {
             }
         }
         if (!still_active || !dt.callback) continue;
-        if (dt.is_frame) {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            if (!frame_counted) {
-                if (m_frame_limit && m_animation_frames_run >= *m_frame_limit) continue;  // no frame left
-                ++m_animation_frames_run;
-                frame_counted = true;
-            }
-        }
         QueuedCallback callback{dt.callback, dt.roots};
         // A timer's callback runs at the timer's nesting level, so a timeout
         // it creates is one level deeper and a chain of them is slowed by the
@@ -391,6 +446,12 @@ size_t EventLoop::turn(std::chrono::steady_clock::time_point now, bool nested) {
         }
         executed_count++;
         executed_count += run_microtasks(nested);
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_animation_frame_time = frame_time_was;
+        m_animation_frame_cutoff = frame_cutoff_was;
     }
 
     // 4. Drop finished timers. A nested turn leaves this to the outermost one,

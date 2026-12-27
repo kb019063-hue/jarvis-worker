@@ -611,6 +611,16 @@ public:
     /// means for strict-mode assignments.
     bool set_property(const std::string& name, JsValue val);
 
+    /// Apply one of the four legacy Canvas 2D state setters to the native
+    /// context. The HTML prototype accessor calls this after ordinary
+    /// JavaScript descriptor lookup has selected the native setter; the
+    /// standalone/offscreen fast path calls it directly. `val` is normalized
+    /// for lineWidth, as the legacy mirror did. True means an invalid value
+    /// was handled and ordinary property handling must stop; false means that
+    /// ordinary handling continues (including a valid assignment or an
+    /// author-owned lineWidth).
+    bool set_canvas_state_property(const std::string& name, JsValue& val);
+
     /// Why the last `set_property` on this value that was *refused* (`false`)
     /// was refused. `[[Set]]` has five ways to say no, and the language's
     /// exception for each is a different sentence: a non-writable property, an

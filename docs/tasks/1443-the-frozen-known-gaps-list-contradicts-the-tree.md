@@ -52,15 +52,28 @@ place: the `dom/nodes` + `domparsing` + `encoding` subset that the clause names 
 recorded nowhere, so a correction needs a run that reports the subset, not the
 five-directory total.
 
-**Still open:** amend the four clauses. This is deliberately not done here.
-`ARCHITECTURE.md` is a frozen append target — `docs/rules/notice.md`: "What is
-still in them stays exactly as it is: do not add to it, reorder it, re-wrap it or
-delete it in passing" — so it takes a pull request whose `Files:` line names it
-and nothing else, not a drive-by. That pull request changes no score, so it takes
-no phase and no finding; it keeps the file inside its 120 KB budget; and it names
-for each clause the phase that closed it, so the row can be checked. Where the
-clause is half true (`multicol`, `detect_leaks=0`, the native-capture leak,
-marked-script shaping) it says what stays open, in those words.
+**Amended by #1458.** Items 1, 4, 8 and 9 now say what the tree shows, each with
+the phase that closed the older claim, and each naming what stays open in those
+words rather than dropping it: `multicol` and the bound of the GSUB/GPOS shaping
+that exists; the two known leaks, `ASAN_OPTIONS=detect_leaks=0`, event-loop turn
+safe points and incremental collection; the differential's real defects (marked
+Hebrew and marked Arabic output order, combining Latin not composed, Devanagari
+unsupported, no CFF2 instancing beyond the default master); and, in item 9, the
+fact that `make wpt` has not measured three directories since Phase 1389.
+
+**Still open:** the subset figure itself. Item 9 now publishes the ledger's
+five-plus-directory figure with its command and date instead of the old
+three-directory one, because no run reports the `dom/nodes` + `domparsing` +
+`encoding` subset on its own and a number typed under a boundary the suite no
+longer has is not a measurement. Getting it means a `make wpt` run that prints
+per-directory totals — which is a tooling change to `tools/conformance/run_wpt.py`
+and a new row in `docs/metrics.json`, not a sentence in a frozen document.
+
+**Also open, and found on the way:** `docs/metrics.json`'s `wpt` row was measured
+on 25 December 2026, and #1389 vendored `streams/` and `fetch/api/response/`
+after it, so the published 10,136 / 10,390 across 208 files is the last measure
+rather than the tree's present size. `make metrics` at the end of a watch is the
+one to settle that; nothing was typed here.
 
 ## Files
 

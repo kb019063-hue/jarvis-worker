@@ -332,24 +332,54 @@ bool svg_opacity_operator_spacing(const std::string& text) {
     return litebird::calc_detail::operator_spacing_ok(masked);
 }
 
-bool svg_opacity_calc_units(const litebird::CalcNode& node) {
-    if (node.kind == litebird::CalcNode::Dimension && node.unit != "%") return false;
+int svg_opacity_classify(const litebird::CalcNode& node) {
+    litebird::CalcNode copy = node;
+    const auto siblings = [](auto&& self, litebird::CalcNode& at) -> void {
+        if (at.kind == litebird::CalcNode::Function && (at.function == "sibling-index" || at.function == "sibling-count")) {
+            at = litebird::CalcNode{};
+            at.number = 1.0;
+            return;
+        }
+        for (auto& child : at.children) self(self, child);
+    };
+    siblings(siblings, copy);
+    return litebird::calc_classify(copy);
+}
+
+bool svg_opacity_calc_units(const litebird::CalcNode& node, bool length = false) {
+    if (svg_opacity_classify(node) == 2) return false;
+    if (node.kind == litebird::CalcNode::Dimension && node.unit != "%") {
+        std::string key;
+        double factor = 0.0;
+        if (!length || !litebird::calc_detail::folded_unit(node.unit, key, factor)) return false;
+        return key != "s" && key != "deg";
+    }
     if (node.kind == litebird::CalcNode::Function) {
         if (node.function == "sibling-index" || node.function == "sibling-count") return node.children.empty();
-        if (node.function != "calc" && node.function != "min" && node.function != "max" &&
-            node.function != "clamp" && node.function != "abs" && node.function != "sign") return false;
+        if (node.function == "calc" || node.function == "abs" || node.function == "sign") {
+            if (node.children.size() != 1) return false;
+            if (node.function == "sign") length = true; // sign() returns a number even for a length
+        } else if (node.function == "min" || node.function == "max") {
+            if (node.children.empty()) return false;
+        } else if (node.function == "clamp") {
+            if (node.children.size() != 3) return false;
+        } else return false;
     }
-    for (const auto& child : node.children) if (!svg_opacity_calc_units(child)) return false;
+    if (node.kind == litebird::CalcNode::Product && svg_opacity_classify(node) == 0 &&
+        litebird::has_dimension_quotient(node)) length = true;
+    for (const auto& child : node.children) if (!svg_opacity_calc_units(child, length)) return false;
     return true;
 }
 
 bool svg_opacity_eval(const std::string& text, double& number, const litebird::CalcContext& ctx = {}) {
     litebird::CalcNode root;
     if (!svg_opacity_operator_spacing(text) || !litebird::calc_parse(text, root) ||
-        litebird::calc_classify(root) == 2 || !svg_opacity_calc_units(root)) return false;
+        svg_opacity_classify(root) == 2 || !svg_opacity_calc_units(root)) return false;
     // Check types before making percentages a share of one: mixing `50%` and
     // `.25` is invalid, but min()/max()/clamp()/sign() of percentages is valid.
     const auto percentages = [](auto&& self, litebird::CalcNode& node) -> void {
+        if (node.kind == litebird::CalcNode::Product && svg_opacity_classify(node) == 0 &&
+            litebird::has_dimension_quotient(node)) return;
         if (node.kind == litebird::CalcNode::Dimension && node.unit == "%") {
             node.kind = litebird::CalcNode::Number;
             node.number /= 100.0;
@@ -358,8 +388,10 @@ bool svg_opacity_eval(const std::string& text, double& number, const litebird::C
         for (auto& child : node.children) self(self, child);
     };
     percentages(percentages, root);
+    litebird::CalcContext opacity_ctx = ctx;
+    opacity_ctx.percent_basis = 100.0;
     litebird::CalcTriple result;
-    if (!litebird::calc_eval(root, ctx, result) || result.dimension) return false;
+    if (!litebird::calc_eval(root, opacity_ctx, result) || result.dimension) return false;
     number = result.number;
     return true;
 }
@@ -3630,6 +3662,17 @@ bool normalize_value(const std::string& property, const std::string& text, std::
             return true;
         }
     }
+    // A calculation that divides one length-percentage by another is kept as
+    // written where a number is wanted, and its computed value is the ratio:
+    // Chromium 158 reads `zoom: calc(2px / 1em)` back as written, computes
+    // `0.125`, and folds no such division into `calc(<n>)` (Phase 1463).
+    // `wanted` is `kNumber` for a number's slot, or the mask a `tab-size` takes.
+    const auto keeps_quotient = [&](const std::string& text, unsigned wanted) {
+        litebird::CalcNode tree;
+        return litebird::calc_parse(text, tree) &&
+               (litebird::calc_detail::type_mask(tree) & wanted) != 0u &&
+               litebird::has_dimension_quotient(tree);
+    };
     // These longhands accept a length-percentage. Other grammars (including
     // length-only and number-valued properties) need their own type checks.
     if (at_declaration_eof && eof_length_math_property(property)) {
@@ -3738,6 +3781,14 @@ bool normalize_value(const std::string& property, const std::string& text, std::
             // normalize_length below. A time or an angle is not a line-height
             // and is refused there, as a text that does not parse is.
             if (!litebird::grid_calc_family(lower).empty()) {
+                // A division of one length-percentage by another is kept as
+                // written, as the references keep it: `line-height: calc(10px /
+                // 2em)` reads back as written and computes `5px` (Phase 1463,
+                // and Phase 3691's `length_over_length` before it).
+                if (keeps_quotient(lower, litebird::calc_detail::kNumber)) {
+                    out = value;
+                    return true;
+                }
                 litebird::CalcTriple triple;
                 if (litebird::calc_eval_text(value, litebird::CalcContext{}, triple)) {
                     if (!triple.dimension) {
@@ -3817,7 +3868,28 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                 if (svg_opacity_property(property)) {
                     litebird::CalcNode root;
                     if (!svg_opacity_operator_spacing(lower) || !litebird::calc_parse(lower, root) ||
-                        litebird::calc_classify(root) == 2 || !svg_opacity_calc_units(root)) return false;
+                        !svg_opacity_calc_units(root)) return false;
+                }
+                if (keeps_quotient(lower, litebird::calc_detail::kNumber)) {
+                    out = value;
+                    return true;
+                }
+                if (!svg_opacity_property(property)) {
+                    // A calculation that makes a length is no number: the slot
+                    // refuses it, where the text used to be kept as written
+                    // (`opacity: calc(2px / 1em * 1px)` is `""` and `1` in
+                    // Chromium 158, Phase 1475).
+                    litebird::CalcNode tree;
+                    if (litebird::calc_parse(lower, tree)) {
+                        const unsigned mask = litebird::calc_detail::type_mask(tree);
+                        // A number, or the percentage `opacity` also takes; a
+                        // length, a time or an angle is no number at all.
+                        if (mask == 0u ||
+                            (mask & ~(litebird::calc_detail::kNumber |
+                                      litebird::calc_detail::kPercent)) != 0u) {
+                            return false;
+                        }
+                    }
                 }
                 litebird::CalcTriple triple;
                 if (litebird::calc_eval_text(lower, litebird::CalcContext{}, triple) && !triple.dimension) {
@@ -3846,9 +3918,14 @@ bool normalize_value(const std::string& property, const std::string& text, std::
             }
             if (!litebird::grid_calc_family(lower).empty()) {
                 const std::string math = ascii_lower(value);
+                if (!litebird::calc_detail::operator_spacing_ok(math)) return false;
+                if (keeps_quotient(math, litebird::calc_detail::kNumber | litebird::calc_detail::kLength |
+                                             litebird::calc_detail::kPercent)) {
+                    out = value;
+                    return true;
+                }
                 litebird::CalcTriple triple;
                 if (litebird::calc_eval_text(math, litebird::CalcContext{}, triple)) {
-                    if (!litebird::calc_detail::operator_spacing_ok(math)) return false;
                     if (!triple.dimension) {
                         out = "calc(" + litebird::calc_num_text(triple.number) + ")";
                         return true;
@@ -3914,6 +3991,10 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                 // (CSS Values 4 §10.1): `calc( 1+2 )` is refused.
                 if (!litebird::calc_detail::operator_spacing_ok(math)) return false;
                 const unsigned mask = litebird::calc_detail::type_mask(root);
+                if (mask == litebird::calc_detail::kNumber && litebird::has_dimension_quotient(root)) {
+                    out = value;
+                    return true;
+                }
                 if (mask == litebird::calc_detail::kNumber) {
                     litebird::CalcTriple triple;
                     if (!litebird::calc_eval_text(math, litebird::CalcContext{}, triple)) return false;
@@ -3976,6 +4057,10 @@ bool normalize_value(const std::string& property, const std::string& text, std::
             // its initial value.
             if (!litebird::grid_calc_family(lower).empty()) {
                 const std::string math = ascii_lower(value);
+                if (keeps_quotient(math, litebird::calc_detail::kNumber)) {
+                    out = value;
+                    return true;
+                }
                 litebird::CalcTriple triple;
                 if (litebird::calc_eval_text(math, litebird::CalcContext{}, triple)) {
                     // A `+` or a `-` with no space on each side is no operator
@@ -14883,7 +14968,8 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
     // `calc(-0.5)` to 0, reads `z-index: calc(2147483648)` as 2147483647, and
     // gives `column-count` at least one column). The declared text still
     // carries the `calc()`, which is what `element.style` answers.
-    if (computed.find("calc(") != std::string::npos) {
+    if (computed.find("calc(") != std::string::npos ||
+        !litebird::grid_calc_family(ascii_lower(computed)).empty()) {
         const auto rule = property_rules().find(name);
         if (rule != property_rules().end() && rule->second.kind == ValueKind::Integer) {
             // An `env()` this engine has no answer for leaves the calculation

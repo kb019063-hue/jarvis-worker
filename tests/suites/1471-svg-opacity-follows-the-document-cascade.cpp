@@ -253,6 +253,13 @@ TEST(svg_opacity_follows_the_document_cascade) {
         assert(computed("a", "opacity") == "0.5");
         page.js.eval("document.getElementById('a').style.opacity='sign(-50%)'");
         assert(computed("a", "opacity") == "0");
+        page.js.eval("document.getElementById('a').style.opacity='calc(1px / 2px)';"
+                     "document.getElementById('a').style.fillOpacity='calc(1px / 2px)';"
+                     "document.getElementById('a').style.strokeOpacity='calc(1px / 4px)'");
+        assert(computed("a", "opacity") == "0.5");
+        assert(computed("a", "fillOpacity") == "0.5");
+        assert(computed("a", "strokeOpacity") == "0.25");
+        assert(page.js.eval("document.getElementById('a').style.opacity").to_string() == "calc(1px / 2px)");
         page.js.eval("document.getElementById('a').style.opacity='.3';"
                      "document.getElementById('a').style.fillOpacity='.6';"
                      "document.getElementById('a').style.strokeOpacity='.4'");

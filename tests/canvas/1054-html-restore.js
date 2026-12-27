@@ -38,8 +38,9 @@ for(var pi=0;pi<props.length;pi++)for(var which=0;which<4;which++)(function(prop
  if(which===0)x.canvas.width=8;if(which===1)x.canvas.height=8;if(which===2)x.reset();if(which===3)x.canvas.setAttribute('width','8');
  x.restore();ask(q+'/value',function(){return x[prop];});ask(q+'/picture',function(){return picture(x,prop);});
 })(props[pi],which);
-// The foreign/prototype paths remain main-identical, not silently treated as
-// correct WebIDL. These controls are intentionally not expectations to lower.
+// Foreign/prototype paths are compared with both main and Chromium. Phase
+// 1454 repairs their receiver and live-property semantics without lowering
+// either control's expectations.
 for(var op=0;op<3;op++)(function(op){
  var x=fresh(),g=x.createLinearGradient(0,0,8,0);g.addColorStop(0,'red');x.fillStyle=g;x.save();x.fillStyle='black';
  var proto=Object.getPrototypeOf(x),old=Object.getOwnPropertyDescriptor(proto,'fillStyle');

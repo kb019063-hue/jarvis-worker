@@ -456,24 +456,52 @@ bool svg_opacity_operator_spacing(const std::string& text) {
     return calc_detail::operator_spacing_ok(masked);
 }
 
-bool svg_opacity_calc_units(const CalcNode& node) {
-    if (node.kind == CalcNode::Dimension && node.unit != "%") return false;
+int svg_opacity_classify(const CalcNode& node) {
+    CalcNode copy = node;
+    const auto siblings = [](auto&& self, CalcNode& at) -> void {
+        if (at.kind == CalcNode::Function && (at.function == "sibling-index" || at.function == "sibling-count")) {
+            at = CalcNode{};
+            at.number = 1.0;
+            return;
+        }
+        for (auto& child : at.children) self(self, child);
+    };
+    siblings(siblings, copy);
+    return calc_classify(copy);
+}
+
+bool svg_opacity_calc_units(const CalcNode& node, bool length = false) {
+    if (svg_opacity_classify(node) == 2) return false;
+    if (node.kind == CalcNode::Dimension && node.unit != "%") {
+        std::string key;
+        double factor = 0.0;
+        if (!length || !calc_detail::folded_unit(node.unit, key, factor)) return false;
+        return key != "s" && key != "deg";
+    }
     if (node.kind == CalcNode::Function) {
         if (node.function == "sibling-index" || node.function == "sibling-count") return node.children.empty();
-        if (node.function != "calc" && node.function != "min" && node.function != "max" &&
-            node.function != "clamp" && node.function != "abs" && node.function != "sign") return false;
+        if (node.function == "calc" || node.function == "abs" || node.function == "sign") {
+            if (node.children.size() != 1) return false;
+            if (node.function == "sign") length = true; // sign() returns a number even for a length
+        } else if (node.function == "min" || node.function == "max") {
+            if (node.children.empty()) return false;
+        } else if (node.function == "clamp") {
+            if (node.children.size() != 3) return false;
+        } else return false;
     }
-    for (const auto& child : node.children) if (!svg_opacity_calc_units(child)) return false;
+    if (node.kind == CalcNode::Product && svg_opacity_classify(node) == 0 && has_dimension_quotient(node)) length = true;
+    for (const auto& child : node.children) if (!svg_opacity_calc_units(child, length)) return false;
     return true;
 }
 
 bool svg_opacity_eval(const std::string& text, double& number, const CalcContext& ctx = {}) {
     CalcNode root;
-    if (!svg_opacity_operator_spacing(text) || !calc_parse(text, root) || calc_classify(root) == 2 ||
+    if (!svg_opacity_operator_spacing(text) || !calc_parse(text, root) || svg_opacity_classify(root) == 2 ||
         !svg_opacity_calc_units(root)) return false;
     // Opacity percentages are a share of one. Check the original type first:
     // Chromium refuses `calc(50% + .25)` even though either alone is valid.
     const auto percentages = [](auto&& self, CalcNode& node) -> void {
+        if (node.kind == CalcNode::Product && svg_opacity_classify(node) == 0 && has_dimension_quotient(node)) return;
         if (node.kind == CalcNode::Dimension && node.unit == "%") {
             node.kind = CalcNode::Number;
             node.number /= 100.0;
@@ -482,8 +510,10 @@ bool svg_opacity_eval(const std::string& text, double& number, const CalcContext
         for (auto& child : node.children) self(self, child);
     };
     percentages(percentages, root);
+    CalcContext opacity_ctx = ctx;
+    opacity_ctx.percent_basis = 100.0;
     CalcTriple result;
-    if (!calc_eval(root, ctx, result) || result.dimension) return false;
+    if (!calc_eval(root, opacity_ctx, result) || result.dimension) return false;
     number = result.number;
     return true;
 }
@@ -504,7 +534,7 @@ bool svg_opacity_syntax(std::string_view raw) {
     if (name != "calc" && name != "min" && name != "max" && name != "clamp" &&
         name != "abs" && name != "sign" && name != "sibling-index" && name != "sibling-count") return false;
     CalcNode root;
-    return calc_parse(value, root) && calc_classify(root) != 2 && svg_opacity_calc_units(root);
+    return calc_parse(value, root) && svg_opacity_classify(root) != 2 && svg_opacity_calc_units(root);
 }
 
 std::optional<float> svg_opacity_value(std::string_view raw, const CalcContext& ctx = {}) {
@@ -1895,8 +1925,10 @@ private:
         return fallback;
     }
 
-    CalcContext opacity_context(const std::shared_ptr<Element>& el) const {
+    CalcContext opacity_context(const std::shared_ptr<Element>& el, const ComputedStyle& style) const {
         CalcContext context;
+        context.em = style.font_size;
+        context.rem = m_resolver.length_value("1rem", 16.0f);
         if (const auto parent = el ? el->parent() : nullptr) {
             for (const auto& child : parent->children()) {
                 if (!child->is_element()) continue;
@@ -1932,8 +1964,9 @@ private:
         const auto opacity_value = [&](const std::string& raw) -> std::optional<float> {
             if (raw.find('(') != std::string::npos) {
                 const std::string lower = to_lower_ascii(raw);
-                if (lower.find("sibling-index") != std::string::npos || lower.find("sibling-count") != std::string::npos) {
-                    if (!opacity_math) opacity_math = opacity_context(el);
+                if (lower.find("sibling-index") != std::string::npos || lower.find("sibling-count") != std::string::npos ||
+                    lower.find("em") != std::string::npos) {
+                    if (!opacity_math) opacity_math = opacity_context(el, style);
                     return svg_opacity_value(raw, *opacity_math);
                 }
             }

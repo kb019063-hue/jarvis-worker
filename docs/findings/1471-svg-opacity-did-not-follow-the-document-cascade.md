@@ -16,7 +16,8 @@ its layer across runs split by positioning. `fill-opacity` and
 `stroke-opacity` are inherited and remain separate from element opacity.
 Computed style uses the same hints and property rules. The suite checks
 stylesheet and inline precedence, inheritance, CSS-wide values, layers,
-variables, math, group overlap, text and `<use>`.
+variables, math (including dimension quotients), group overlap, text and
+`<use>`.
 
 Run the rendering and DOM suite with:
 

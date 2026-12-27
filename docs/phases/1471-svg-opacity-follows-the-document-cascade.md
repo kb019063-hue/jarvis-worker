@@ -25,8 +25,8 @@ paint-opacity properties as inherited.
   Variables are substituted before the opacity grammar is checked; invalid
   substituted values take the property default or its inherited value.
 - Number and percentage values, CSS-wide keywords, and math (including
-  `sibling-index()` and `sibling-count()`) work for all three properties.
-  `opacity` is non-inherited; `fill-opacity` and
+  `sibling-index()`, `sibling-count()` and dimension quotients) work for all
+  three properties. `opacity` is non-inherited; `fill-opacity` and
   `stroke-opacity` inherit. The root SVG, nested SVG, groups, shapes, text,
   referenced elements and symbols resolve through the same cascade.
 - SVG opacity is applied once to an element's completed rendering, with

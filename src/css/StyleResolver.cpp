@@ -1605,7 +1605,10 @@ std::size_t ComputedStyle::hash() const {
         hash_combine(h, static_cast<std::size_t>(transition_timing_function));
         hash_combine(h, hash_float(transition_delay));
     }
-    if (has_transform || !transform_str.empty() || !transform_origin.empty()) {
+    if (has_transform || !transform_str.empty() || !transform_origin.empty() || !translate_str.empty() || !rotate_str.empty() || !scale_str.empty()) {
+        hash_combine(h, std::hash<std::string>{}(translate_str));
+        hash_combine(h, std::hash<std::string>{}(rotate_str));
+        hash_combine(h, std::hash<std::string>{}(scale_str));
         hash_combine(h, has_transform ? 1u : 0u);
         hash_combine(h, hash_float(transform_matrix.a));
         hash_combine(h, hash_float(transform_matrix.b));
@@ -6272,6 +6275,46 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         // record the keyword (CSS Sizing 3 §5.1) and let layout measure it.
         if (prop == "width" && val == "fit-content") style.width_fit_content = true;
         if (prop == "height" && val == "fit-content") style.height_fit_content = true;
+        // A later declaration of the same property replaces the keyword, as
+        // it replaces a length (CSS Cascading 4 §3): `max-width: 100px;
+        // max-width: min-content` must not leave both in force.
+        if (prop == "width") style.width_keyword = SizeKeyword::None;
+        else if (prop == "height") style.height_keyword = SizeKeyword::None;
+        else if (prop == "min-width") style.min_width_keyword = SizeKeyword::None;
+        else if (prop == "max-width") style.max_width_keyword = SizeKeyword::None;
+        // `min-content` and `max-content` are the same kind of size — the
+        // cascade records the keyword, layout measures it (§5.1). Measured on
+        // the probe page of this phase: a block with `width: min-content` is
+        // as wide as its widest word (48.17 for "one two"), `width:
+        // max-content` one line, `max-width: min-content` caps an 800px block
+        // at the widest word, and `min-width: max-content` raises a 20px box
+        // to its content's one line. The keyword replaces a length that an
+        // earlier declaration of the property wrote, and on `width` and
+        // `height` it answers its used size through the computed style, on
+        // `min-width` and `max-width` the keyword itself.
+        if (val == "min-content" || val == "max-content") {
+            const SizeKeyword keyword = val == "min-content" ? SizeKeyword::MinContent
+                                                             : SizeKeyword::MaxContent;
+            if (prop == "width") {
+                style.width_keyword = keyword;
+                style.width = -1.0f;
+                style.width_percent = kNoPercent;
+                style.width_fit_content = false;
+            } else if (prop == "height") {
+                style.height_keyword = keyword;
+                style.height = -1.0f;
+                style.height_percent = kNoPercent;
+                style.height_fit_content = false;
+            } else if (prop == "min-width") {
+                style.min_width_keyword = keyword;
+                style.min_width = -1.0f;
+                style.min_width_percent = kNoPercent;
+            } else if (prop == "max-width") {
+                style.max_width_keyword = keyword;
+                style.max_width = -1.0f;
+                style.max_width_percent = kNoPercent;
+            }
+        }
     } else if (prop == "box-sizing") {
         if (val == "border-box") style.box_sizing = BoxSizing::BorderBox;
         else if (val == "content-box") style.box_sizing = BoxSizing::ContentBox;
@@ -7371,6 +7414,11 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         style.has_transform = true;
     } else if (prop == "transform-origin") {
         style.transform_origin = val;
+    } else if (prop == "translate" || prop == "rotate" || prop == "scale") {
+        std::string& slot = prop == "translate" ? style.translate_str
+                          : prop == "rotate"    ? style.rotate_str : style.scale_str;
+        slot = val == "none" ? std::string() : val;
+        if (!slot.empty()) style.has_transform = true;
     } else if (prop == "filter") {
         if (val == "none") {
             style.filters.clear();
@@ -7595,6 +7643,35 @@ static TransformMatrix2D parse_transform_matrix(const std::string& str) {
         result = result.multiply(op);
     }
     return result;
+}
+
+// CSS Transforms 2 §3: the individual properties apply before `transform`,
+// translate, then rotate, then scale, then the transform list. Their values
+// are written as the functions they stand for and parsed by the same reader.
+// `translate: 10px 8px` and `scale: 2 3` write their arguments by space; the
+// function reader takes a comma-separated list, so the spaces become commas.
+static std::string space_args_as_commas(const std::string& v) {
+    std::istringstream in(v);
+    std::string out, t;
+    while (in >> t) out += out.empty() ? t : ", " + t;
+    return out;
+}
+
+static std::string transform_list_text(const ComputedStyle& s) {
+    std::string text;
+    if (!s.translate_str.empty()) text += "translate(" + space_args_as_commas(s.translate_str) + ") ";
+    if (!s.rotate_str.empty()) text += "rotate(" + s.rotate_str + ") ";
+    if (!s.scale_str.empty()) text += "scale(" + space_args_as_commas(s.scale_str) + ") ";
+    text += s.transform_str;
+    return text;
+}
+
+static void resolve_transform_matrix(ComputedStyle& style) {
+    if (!style.has_transform) return;
+    const std::string text = transform_list_text(style);
+    if (text.find_first_not_of(" \t\n\r\f") != std::string::npos) {
+        style.transform_matrix = parse_transform_matrix(text);
+    }
 }
 
 std::string StyleResolver::resolve_var_functions(
@@ -8006,7 +8083,45 @@ std::string StyleResolver::resolve_calc_functions(const std::string& value, floa
         std::string_view expr_slice = (fn_len == 5 && (value[fn_pos] | 0x20) == 'c')
                                           ? std::string_view(value).substr(content_start, content_end - content_start)
                                           : std::string_view(value).substr(fn_pos, (closed ? i : value.size()) - fn_pos);
-        const float val = evaluate_calc_expression(expr_slice, reference_size, &valid);
+        // A calculation that divides one length-percentage by another makes a
+        // **number**, not a length (CSS Values 4 §10.9): what this substitution
+        // writes is a length in px, so a number is no length here and the
+        // declaration is invalid -- `width: calc(4px / 2px)` keeps its initial
+        // `auto` and `width: calc(1em / 1px)` is no declaration at all, as
+        // Chromium 158 answers (Phase 1463).
+        // A calculation that divides one length-percentage by another makes a
+        // **number**, not a length (CSS Values 4 §10.9) -- unless a dimension
+        // multiplies it back on, when it is a length again (`calc(2px / 1em *
+        // 1px)` is `0.125px` in Chromium 158). What this substitution writes is
+        // a length in px, so a value with no length part is no length here and
+        // the declaration is invalid: `width: calc(4px / 2px)` and `width:
+        // calc(1em / 1px)` keep their initial `auto` (Phase 1475).
+        const std::string_view whole(value);
+        const std::string call(whole.substr(fn_pos, (closed ? i : value.size()) - fn_pos));
+        if (valid) {
+            litebird::CalcNode node;
+            if (litebird::calc_parse(call, node) &&
+                (litebird::calc_detail::type_mask(node) &
+                 (litebird::calc_detail::kLength | litebird::calc_detail::kPercent)) == 0u) {
+                valid = false;
+            }
+        }
+        float val = valid ? evaluate_calc_expression(expr_slice, reference_size, &valid) : 0.0f;
+        if (!valid) {
+            // The lexer above predates the calculator in `Calc.hpp` and refuses
+            // shapes it can read -- a length multiplied by a length and divided
+            // by a third (`calc(2px * 1px / 1em)`, `0.125px` in Chromium 158).
+            // The typed evaluator is asked before the declaration is called no
+            // length at all (Phase 1475).
+            litebird::CalcContext ctx;
+            ctx.em = m_em_base;
+            ctx.rem = m_root_font_size;
+            litebird::CalcTriple triple;
+            if (litebird::calc_eval_text(call, ctx, triple) && triple.dimension && triple.percent == 0.0) {
+                val = static_cast<float>(triple.px);
+                valid = true;
+            }
+        }
         result += valid ? std::to_string(val) + "px" : std::string("invalid");
         at = closed ? i : value.size();
     }
@@ -8648,9 +8763,7 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
     // identity matrix on every generated box, so the box was painted where it
     // would stand without a transform and a block-level one painted no picture
     // (docs/tasks/1106-a-generated-box-that-has-a-transform-paints-no-picture.md).
-    if (style.has_transform && !style.transform_str.empty()) {
-        style.transform_matrix = parse_transform_matrix(style.transform_str);
-    }
+    resolve_transform_matrix(style);
     resolve_currentcolor_borders(style);
     // Phase 1310: back to the originating element's painted pixels, with
     // this box's declarations scaled by them (the entry above divided).
@@ -9876,9 +9989,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.border_radius = ref * (style.border_radius_percent / 100.0f);
     }
 
-    if (style.has_transform && !style.transform_str.empty()) {
-        style.transform_matrix = parse_transform_matrix(style.transform_str);
-    }
+    resolve_transform_matrix(style);
 
     resolve_currentcolor_borders(style);
     // Phase 1310, CSS Viewport 1 §5.3: the cascade is over, so the style is

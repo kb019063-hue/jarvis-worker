@@ -130,6 +130,21 @@ zero LOST and zero wrong. `direction` and `font` keep the same
 own-accessor conversion defects and other members remain open; painting
 clamps the stored double as before, so raster output is unchanged.
 
+**Shared direction in Phase 1456**
+([phase](../phases/1456-both-contexts-direction.md),
+[finding](../findings/1456-direction-kept-its-own-accessor.md))
+moves `direction` to both branded context prototypes as a shared
+accessor pair with DOMString conversion: brand checks on both halves
+before any conversion, the string-hint
+`@@toPrimitive`/`toString`/`valueOf` order with this property's prefix,
+retention of the previous value on any failure, and only the exact
+`"ltr"`/`"rtl"`/`"inherit"` strings assigned — closing the
+"`direction` semantics" Phases 1359, 1401 and 1424 left open. There is
+no document-lifetime rejection. The 160-reading browser trial mends 60
+with zero LOST and zero wrong. `font` keeps the same own-accessor
+conversion defects and other members remain open; native storage,
+save/restore, `reset` and resize behaviour are unchanged.
+
 **Path boundaries in Phase 1154**
 ([phase](../phases/1154-both-contexts-bound-paths.md),
 [finding](../findings/1154-path-boundaries-kept-a-captured-context.md))

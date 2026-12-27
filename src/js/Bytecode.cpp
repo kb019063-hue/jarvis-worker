@@ -1,6 +1,8 @@
 #include "litebird/js/Bytecode.hpp"
 #include "litebird/common/TerminalText.hpp"
+#include "litebird/js/BigInt.hpp"
 #include "litebird/js/JsOps.hpp"
+#include <cmath>
 #include <iomanip>
 
 namespace litebird {
@@ -16,11 +18,20 @@ size_t Chunk::write_opcode(OpCode op, int line) {
 }
 
 size_t Chunk::add_constant(JsValue value) {
-    // Deduplicate simple constants
+    // Deduplicate simple constants without collapsing signed zeroes.
     for (size_t i = 0; i < constants.size(); ++i) {
         if (constants[i].type == value.type) {
-            if (value.type == JsType::Number && constants[i].number_val == value.number_val) return i;
+            if (value.type == JsType::Number &&
+                constants[i].number_val == value.number_val &&
+                std::signbit(constants[i].number_val) == std::signbit(value.number_val)) {
+                return i;
+            }
             if (value.type == JsType::String && constants[i].string_val == value.string_val) return i;
+            if (value.type == JsType::BigInt &&
+                constants[i].big_int_value() && value.big_int_value() &&
+                bigint_equal(*constants[i].big_int_value(), *value.big_int_value())) {
+                return i;
+            }
         }
     }
     constants.push_back(std::move(value));

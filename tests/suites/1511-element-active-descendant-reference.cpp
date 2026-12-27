@@ -1,4 +1,4 @@
-// Phase 1511: Chromium 158 independently supplied these 87 snapshots.
+// Phase 1511: Chromium 158 independently supplied these 95 snapshots.
 TEST(element_reflects_its_active_descendant_reference) {
     TestPage page;
     page.load(R"HTML(<!doctype html><meta charset="utf-8"><title>Element active-descendant reference reflection</title><body></body>
@@ -13,7 +13,7 @@ function activeDescendant1511() {
     var e = document.createElement(tag); e.setAttribute('data-mark', mark);
     if (parent) parent.appendChild(e); return e;
   }
-  function name(e) { return e === null ? null : e === undefined ? 'undefined' : e.getAttribute('data-mark'); }
+  function name(e) { return e === null ? null : e === undefined ? 'undefined' : typeof e.getAttribute === 'function' ? e.getAttribute('data-mark') : 'not-element:' + typeof e; }
   function read(q, e) { line(q, [name(e[prop]), e.getAttribute(attr), e.hasOwnProperty(prop)]); }
   var box = make('div', 'box', document.body), source = make('div', 'source', box);
   var a = make('div', 'a', box), b = make('div', 'b', box); a.id = 'target'; b.id = 'other';
@@ -83,6 +83,17 @@ function activeDescendant1511() {
     var el = document.createElementNS(p[0], p[1]); box.appendChild(el); el[prop] = a; read('namespace explicit ' + p[1], el);
     el.setAttribute(attr, 'other'); read('namespace id ' + p[1], el);
   });
+  var slotted = make('div', 'slotted', host3); slotted.id = 'slotted-target';
+  var slot = make('slot', 'slot', shadow3);
+  cousin.setAttribute(attr, 'slotted-target'); read('slot id uses ordinary tree', cousin);
+  cousin[prop] = slotted; read('slot explicit outer scope', cousin);
+  source[prop] = sibling; shadow.appendChild(source); read('source moved into target scope', source);
+  box.appendChild(source); read('source moved out again', source);
+  var xml = new DOMParser().parseFromString('<r><s data-mark="xml-source" aria-activedescendant="x"/><t id="x" data-mark="xml-target"/></r>', 'application/xml');
+  var xs = xml.documentElement.children[0], xt = xml.documentElement.children[1];
+  read('XML id reference', xs); xs[prop] = xt; read('XML explicit reference', xs);
+  xs.setAttributeNS('urn:test', 'q:aria-activedescendant', 'foreign'); read('XML foreign attribute preserves', xs);
+  xs.setAttribute(attr, 'x'); read('XML ordinary attribute resets', xs);
   var ceRecords = [];
   class ActiveRef1511 extends HTMLElement {
     static get observedAttributes() { return [attr]; }
@@ -181,8 +192,36 @@ namespace explicit foreign => ["a","",false]
 namespace id foreign => ["b","other",false]
 namespace explicit none => ["a","",false]
 namespace id none => ["b","other",false]
+slot id uses ordinary tree => [null,"slotted-target",false]
+slot explicit outer scope => ["slotted","",false]
+source moved into target scope => ["sibling","",false]
+source moved out again => [null,"",false]
+XML id reference => ["xml-target","x",false]
+XML explicit reference => ["xml-target","",false]
+XML foreign attribute preserves => ["xml-target","",false]
+XML ordinary attribute resets => ["xml-target","x",false]
 custom element explicit => ["a","",false]
 custom reactions => [[null,"","a"],["","","b"],["",null,null]])EXPECTED";
     if (actual != expected) std::cerr << "active descendant snapshots:\n" << actual << "\n";
     assert(actual == expected);
+
+    // The association is weak, even while its source lives; a self-reference
+    // must not make a native ownership cycle either.
+    auto source = std::make_shared<Element>("div");
+    std::weak_ptr<Element> weak_target;
+    {
+        auto target = std::make_shared<Element>("span");
+        weak_target = target;
+        source->set_aria_active_descendant_element(target);
+    }
+    assert(weak_target.expired());
+    assert(!source->aria_active_descendant_element());
+    std::weak_ptr<Element> weak_source;
+    {
+        auto self = std::make_shared<Element>("div");
+        weak_source = self;
+        self->set_aria_active_descendant_element(self);
+        assert(self->aria_active_descendant_element() == self);
+    }
+    assert(weak_source.expired());
 }

@@ -8,9 +8,11 @@ tree or a claim that assistive technology can read the page.
 
 ## Still open
 
-- Element-reference-valued ARIA properties (`ariaActiveDescendantElement`
-  and the `aria*Elements` arrays), including explicit-reference storage,
-  scope/ancestor rules and frozen-array identity.
+- Array-valued ARIA properties (`aria*Elements`), including explicit-reference
+  storage, scope/ancestor rules and frozen-array identity. The single-element
+  `ariaActiveDescendantElement` is being implemented in
+  [Phase 1511](../phases/1511-element-active-descendant-reference.md), with
+  independent reference verification in progress.
 - ARIA defaults and reflection through `ElementInternals`.
 - Computed semantic roles, accessible-name/description computation, tree
   exclusion and platform accessibility-tree construction. A native button's

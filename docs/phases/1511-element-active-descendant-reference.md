@@ -29,7 +29,7 @@ attribute-change steps; WAI-ARIA `index.html` ARIAMixin; upstream WPT
 `html/dom/aria-element-reflection-disconnected.html`.
 
 The independent page `tests/computed/1511-active-descendant.{html,js}` asks
-Chromium 158.0.0 for 87 snapshots before implementation. It covers ID and
+Chromium 158.0.0 for 95 snapshots before implementation. It covers ID and
 explicit-reference reads, duplicate-ID ordering, moves, detached fragments,
 open/closed/nested/cousin shadow roots, adoption, clones, invalid argument and
 receiver types, live Attr mutation, namespace collisions, SVG/MathML/XML
@@ -37,11 +37,23 @@ namespace elements, mutation records, and custom-element reactions.
 
 ## Implementation
 
-Pending. No results below are claimed until their commands have completed.
+The property is an enumerable/configurable accessor on Element.prototype and
+uses the ordinary binding's receiver checks and CE reaction scope. Invalid
+non-null values throw TypeError before mutation; null and undefined remove
+the content attribute. The native Element keeps one weak reference in Rare
+storage, with no per-element allocation until needed and no native ownership
+cycle. The core attribute-change and attribute-removal paths invalidate it,
+including Attr and NamedNodeMap writes and same-value updates, but not a
+same-spelled attribute in a foreign namespace. The getter walks parent and
+shadow-host chains iteratively for explicit scope, and uses an ordinary-tree,
+first-match, null-namespace ID walk for content-string references. Clone
+construction copies content attributes, not explicit state.
+
+Verification below is still in progress; no pending result is a pass.
 
 ## Verification
 
-- Reference: `bash tools/watch/chrome.sh tests/computed/1511-active-descendant.html tests/computed/1511-active-descendant.js` — 87 snapshots.
+- Reference: `bash tools/watch/chrome.sh tests/computed/1511-active-descendant.html tests/computed/1511-active-descendant.js` — 95 snapshots.
 - Baseline/fixed native suite, browser trial, regression checks, sanitizer,
   fuzz and cost comparison: pending.
 

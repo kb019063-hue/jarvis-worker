@@ -8,7 +8,7 @@ function activeDescendant1511() {
     var e = document.createElement(tag); e.setAttribute('data-mark', mark);
     if (parent) parent.appendChild(e); return e;
   }
-  function name(e) { return e === null ? null : e === undefined ? 'undefined' : e.getAttribute('data-mark'); }
+  function name(e) { return e === null ? null : e === undefined ? 'undefined' : typeof e.getAttribute === 'function' ? e.getAttribute('data-mark') : 'not-element:' + typeof e; }
   function read(q, e) { line(q, [name(e[prop]), e.getAttribute(attr), e.hasOwnProperty(prop)]); }
   var box = make('div', 'box', document.body), source = make('div', 'source', box);
   var a = make('div', 'a', box), b = make('div', 'b', box); a.id = 'target'; b.id = 'other';
@@ -78,6 +78,17 @@ function activeDescendant1511() {
     var el = document.createElementNS(p[0], p[1]); box.appendChild(el); el[prop] = a; read('namespace explicit ' + p[1], el);
     el.setAttribute(attr, 'other'); read('namespace id ' + p[1], el);
   });
+  var slotted = make('div', 'slotted', host3); slotted.id = 'slotted-target';
+  var slot = make('slot', 'slot', shadow3);
+  cousin.setAttribute(attr, 'slotted-target'); read('slot id uses ordinary tree', cousin);
+  cousin[prop] = slotted; read('slot explicit outer scope', cousin);
+  source[prop] = sibling; shadow.appendChild(source); read('source moved into target scope', source);
+  box.appendChild(source); read('source moved out again', source);
+  var xml = new DOMParser().parseFromString('<r><s data-mark="xml-source" aria-activedescendant="x"/><t id="x" data-mark="xml-target"/></r>', 'application/xml');
+  var xs = xml.documentElement.children[0], xt = xml.documentElement.children[1];
+  read('XML id reference', xs); xs[prop] = xt; read('XML explicit reference', xs);
+  xs.setAttributeNS('urn:test', 'q:aria-activedescendant', 'foreign'); read('XML foreign attribute preserves', xs);
+  xs.setAttribute(attr, 'x'); read('XML ordinary attribute resets', xs);
   var ceRecords = [];
   class ActiveRef1511 extends HTMLElement {
     static get observedAttributes() { return [attr]; }

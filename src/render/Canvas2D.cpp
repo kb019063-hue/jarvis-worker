@@ -1144,6 +1144,17 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
     // slant in it all along; this is the first thing to use it.
     const bool italic = parsed.style == "italic" || parsed.style == "oblique";
     const int width_class = canvas_width_class(font_stretch);
+    // The Canvas attribute uses the same CSS caps feature mapping as layout.
+    // An unknown direct member write, like "normal", asks for no feature.
+    uint8_t caps = TrueTypeFont::kCapsNone;
+    if (font_variant_caps == "small-caps") caps = TrueTypeFont::kCapsSmallCaps;
+    else if (font_variant_caps == "all-small-caps")
+        caps = TrueTypeFont::kCapsSmallCaps | TrueTypeFont::kCapsCapsToSmallCaps;
+    else if (font_variant_caps == "petite-caps") caps = TrueTypeFont::kCapsPetiteCaps;
+    else if (font_variant_caps == "all-petite-caps")
+        caps = TrueTypeFont::kCapsPetiteCaps | TrueTypeFont::kCapsCapsToPetiteCaps;
+    else if (font_variant_caps == "unicase") caps = TrueTypeFont::kCapsUnicase;
+    else if (font_variant_caps == "titling-caps") caps = TrueTypeFont::kCapsTitlingCaps;
     const auto metrics = FontRenderer::instance().em_ascent_descent(
         size_px, parsed.weight, parsed.family, italic, width_class);
     layout.ascent = metrics.first;
@@ -1203,7 +1214,8 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
         }
         if (!has_non_ascii && !has_sep) {
             return FontRenderer::instance().shape_text(
-                text, size_px, parsed.weight, parsed.family, italic, kern, true, false, width_class);
+                text, size_px, parsed.weight, parsed.family, italic, kern, true, false, width_class,
+                TrueTypeFont::kLigNormal, 0u, kSyntheticObliqueSkew, caps);
         }
 
         const int base_level = text_direction_is_rtl() ? 1 : 0;
@@ -1288,7 +1300,7 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
                 const std::string_view slice(text.data() + b0, b1 - b0);
                 return FontRenderer::instance().shape_text(
                     slice, size_px, parsed.weight, parsed.family, italic, kern, false, false,
-                    width_class, TrueTypeFont::kLigNormal, script_ctx);
+                    width_class, TrueTypeFont::kLigNormal, script_ctx, kSyntheticObliqueSkew, caps);
             }
             // Bidi odd-level runs pass codepoints in visual (reversed) order with
             // `pre_reversed=true` so FontRenderer restores logical order for RTL
@@ -1301,7 +1313,7 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
             }
             return FontRenderer::instance().shape_text(
                 rev, size_px, parsed.weight, parsed.family, italic, kern, true, true, width_class,
-                TrueTypeFont::kLigNormal, script_ctx);
+                TrueTypeFont::kLigNormal, script_ctx, kSyntheticObliqueSkew, caps);
         };
 
         auto run_script_context = [&](std::size_t cp0, std::size_t cp1) -> uint32_t {

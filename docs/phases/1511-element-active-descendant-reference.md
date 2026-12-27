@@ -57,7 +57,11 @@ Verification below is still in progress; no pending result is a pass.
 - Baseline `7ecdc911` and implementation `a4e555a`, `WATCH_STATE=build/bramble1511-state TRY_LOT=build/litebird bash tools/watch/try.sh tests/computed/1511-active-descendant`: 95 questions, main differs on 95, fixed differs on 0; 95 mended, LOST 0. No standard exclusions or ledger changes.
 - The original 87-snapshot native negative control failed its expected-answer assertion (signal 6, make exit 2) on the pre-implementation engine. With the implementation, `make -j1 suite SUITE=tests/suites/1511-element-active-descendant-reference.cpp` passes the expanded 95-snapshot suite and native weak-target/self-cycle checks.
 - jsdom 31.0.0 has no accessor either: the baseline and jsdom print the same 95 lines on this page. It is not a reference for the new feature. The independent Chromium answers are the contract here. `python3 tools/conformance/compare_with_jsdom.py tests/computed/1421-aria-reflection.html tests/computed/1421-aria-reflection.js` still reports 238 lines, 238 the same on the implementation.
-- Full regression checks, own sanitizer suite and exclusive fuzz: pending.
+- On implementation `a4e555a`, `make -j2 test`: 1,297 engine suites passed; 114 cross-origin checks, 0 failures.
+- `make conformance js-conformance dom-conformance url-conformance xml-conformance wpt`: HTML 1,973/1,973; JS 1,202/1,203 (the recorded existing failure), DOM 678/678, URL 1,188/1,188, XML 1,718/1,718; WPT 12,082/12,630 in 476 files, 548 listed failures and 0 unlisted. No floor, corpus expectation or ledger changed.
+- `make diff-trees`: four independent sets of 1,500 pages each, 0 differences against corrected parse5 8.1.1.
+- `PATH="$PWD/build/xml-venv/bin:$PATH" make diff-xml`: 4,000 generated XML documents, 0 differences where Expat/libxml2 agree; 3,000 serializer round trips, 0 losses. The first attempt stopped because the host Python lacked lxml; the successful run used lxml installed in the isolated build/xml-venv, not Expat-only mode.
+- Own sanitizer suite and exclusive fuzz: pending.
 
 ## Cost
 

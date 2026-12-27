@@ -2,7 +2,9 @@
 
 **A declarative popover is visible before Show and after Hide.** On the December 23, 2026 rerun of frozen November holdout-02 H1, Litebird reported `initially hidden: 'false'` and `hidden again: 'false'`. The `shown with text` check passed, but the content was already visible. The driver hit both invoker buttons; the process exited 0. Chromium 131 passed all three visibility checks; Litebird's H1 remains failed (holdout-02: 2/4).
 
-**Still open:** a declarative `[popover]` must start hidden, Show must expose it with its text, and Hide must hide it again. The frozen task does not distinguish initial UA visibility from invoker behavior: neither hiding gate passed, and the Show gate alone cannot show that the button did anything. Investigate default display/visibility and invoker activation separately; do not weaken the initial-hidden or hidden-again gates.
+**Phase 1394:** added separate popover state, default hidden/open styles, `:popover-open`, and declarative Show/Hide activation. The frozen H1 now passes all three gates: initially hidden, shown with text, and hidden again. A canceled click does not open it, and canceling `beforetoggle` prevents opening. See [Phase 1394](../phases/1394-november-holdout-interactions.md) and [finding 1394](../findings/1394-holdout-interaction-state-and-targets.md).
+
+**Still open:** no frozen visibility or invoker gate remains open. General top-layer ordering, light dismiss, and the complete popover API are separate from this fixture.
 
 ## Files
 

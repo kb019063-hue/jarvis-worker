@@ -1411,6 +1411,10 @@ std::size_t ComputedStyle::hash() const {
     hash_combine(h, hash_float(letter_spacing_px));
     hash_combine(h, hash_float(word_spacing_px));
     if (!font_family.empty()) hash_combine(h, std::hash<std::string>{}(font_family));
+    // Part of the key for the reason `font-kerning` is: two runs that differ
+    // only in language can measure differently (`locl` forms), so their styles
+    // may not share one cache entry.
+    if (!lang.empty()) hash_combine(h, std::hash<std::string>{}(lang));
     hash_combine(h, hash_float(line_height));
     hash_combine(h, hash_float(line_height_number));
     const uint32_t flags =
@@ -1742,6 +1746,11 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
     s.font_size = key->font_size;
     s.font_weight = key->font_weight;
     if (!key->font_family.empty()) s.font_family = key->font_family;
+    // The language inherits even when empty: the child of an element with no
+    // language has none, and `defaultLangSys` shapes both alike. Guarded like
+    // `font_family` above — `s` starts with no language, so an empty key
+    // leaves it so without a string assignment on every intern.
+    if (!key->lang.empty()) s.lang = key->lang;
     // And the slant, for the same reason and by the same argument: it inherits,
     // and this is the style a text box is measured and drawn with. An `<em>`
     // whose font-style stopped at the element would be upright in the box that
@@ -1825,6 +1834,18 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
         center, hgroup, menu, dir, search, listing, hr {
             display: block;
         }
+        /* HTML's popover rendering: closed by default, fixed and fit-content
+           when shown. The hiding rule is a normal UA declaration: an author
+           display value can override it, as it can for a closed dialog. */
+        [popover] {
+            position: fixed;
+            top: 0; right: 0; bottom: 0; left: 0;
+            width: fit-content; height: fit-content;
+            margin: auto; border: solid; padding: 0.25em; overflow: auto;
+            color: #000000; background-color: #ffffff;
+        }
+        [popover]:not(:popover-open) { display: none; }
+        [popover]:popover-open { display: block; }
         li { display: list-item; }
         ol { list-style-type: decimal; }
         :is(ol, ul, menu, dir) :is(ul, menu, dir) { list-style-type: circle; }
@@ -1861,6 +1882,14 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
             margin: 8px;
             color: #222222;
             font-size: 16px;
+        }
+        /* HTML §Rendering: `hr` is a zero-content block whose inset border is
+           the visible rule. The DOM style sheet already reports this border;
+           layout's separate sheet must carry it too. */
+        hr {
+            border-style: inset;
+            border-width: 1px;
+            color: gray;
         }
         /* HTML §Rendering 15.3.1: the six headings are bold, sized and
            margined in em of the heading's own font (0.67em of 2em's 32px is
@@ -2418,6 +2447,8 @@ bool StyleResolver::matches_simple_selector(const std::shared_ptr<Element>& elem
                 // to "matches", which made `dialog:modal` true for every dialog.
                 auto document = element->owner_document();
                 if (!document || document->modal_dialog().get() != element.get()) return false;
+            } else if (name == "popover-open") {
+                if (!element->popover_open()) return false;
             } else if (name == "open") {
                 if (element->is_foreign() ||
                     (element->tag_name() != "details" && element->tag_name() != "dialog") ||
@@ -5534,15 +5565,16 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
             {"block list-item", "list-item"},
         };
         if (const auto pair = s_pair.find(val_lower); pair != s_pair.end()) val_lower = pair->second;
-        // The forms this engine has no enum for. `flow-root` is a block-level
-        // box that establishes a block formatting context: the box is what
-        // layout needs and the context is not modelled here, so it is a block.
-        // Ruby and an inline `list-item` keep their outside keyword, which is
-        // the half the layout acts on.
+        // `flow-root` keeps its own display value: layout uses it as a block,
+        // while the formatting-context predicate can tell it from a plain
+        // block. Ruby and an inline `list-item` keep their outside keyword,
+        // which is the half the layout acts on.
         if (val_lower == "initial" || val_lower == "unset" || val_lower == "revert" || val_lower == "revert-layer" ||
             val_lower == "inherit") {
             // answered above
-        } else if (val_lower == "flow-root" || val_lower == "block ruby" || val_lower == "block list-item") {
+        } else if (val_lower == "flow-root") {
+            style.display = Display::FlowRoot;
+        } else if (val_lower == "block ruby" || val_lower == "block list-item") {
             style.display = Display::Block;
         } else if (val_lower == "inline ruby" || val_lower == "inline list-item" || val_lower == "ruby") {
             style.display = Display::Inline;
@@ -5601,6 +5633,39 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         style.empty_cells = (val == "hide") ? EmptyCells::Hide : EmptyCells::Show;
     } else if (prop == "caption-side") {
         style.caption_side = (val == "bottom") ? CaptionSide::Bottom : CaptionSide::Top;
+    } else if (prop == "object-fit") {
+        // CSS Images 3 §4.4. Neither this nor `object-position` is
+        // inherited (§4.4/4.3 both list no inherited-ness, so the initial
+        // value stands) — but `object-fit: inherit` takes the parent's
+        // answer the way any `inherit` does, from the copy the cascade
+        // keeps of it.
+        if (val == "inherit") {
+            if (m_inherit_parent) style.object_fit = m_inherit_parent->object_fit;
+        } else if (val == "contain") style.object_fit = ObjectFit::Contain;
+        else if (val == "cover") style.object_fit = ObjectFit::Cover;
+        else if (val == "none") style.object_fit = ObjectFit::None;
+        else if (val == "scale-down") style.object_fit = ObjectFit::ScaleDown;
+        else style.object_fit = ObjectFit::Fill;
+    } else if (prop == "object-position") {
+        // CSS Images 3 §4.3: a `<position>`, the same grammar
+        // `background-position` takes (one pair, no layers). The parser
+        // refuses a value it cannot place; the declaration then stands
+        // as the initial `50% 50%`, which is what a refused declaration
+        // does everywhere else in this switch.
+        BackgroundComponent x{50.0f, true, false}, y{50.0f, true, false};
+        if (val == "inherit") {
+            if (m_inherit_parent) {
+                style.object_position_x = m_inherit_parent->object_position_x;
+                style.object_position_y = m_inherit_parent->object_position_y;
+            }
+        } else if (val != "initial" && val != "unset" && !is_revert_value(val) &&
+                   parse_background_position(val, x, y)) {
+            style.object_position_x = x;
+            style.object_position_y = y;
+        } else if (val == "initial" || val == "unset") {
+            style.object_position_x = BackgroundComponent{50.0f, true, false};
+            style.object_position_y = BackgroundComponent{50.0f, true, false};
+        }
     } else if (prop == "border-collapse") {
         style.border_collapse = (val == "collapse") ? BorderCollapse::Collapse : BorderCollapse::Separate;
     } else if (prop == "border-spacing") {
@@ -8687,6 +8752,10 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.font_feature_lig_enable = parent_style->font_feature_lig_enable;
         style.font_feature_lig_disable = parent_style->font_feature_lig_disable;
         if (!parent_style->font_family.empty()) style.font_family = parent_style->font_family;
+        // Guarded like `font_family` above: a string assignment on every
+        // resolution for the usual empty language is work nothing reads.
+        // `style` starts with no language, so an empty parent leaves it so.
+        if (!parent_style->lang.empty()) style.lang = parent_style->lang;
         style.text_align = parent_style->text_align;
         // `list-style-type` inherits (CSS Lists 3): an `ol` carries `decimal`
         // from the sheet and its items carry it from the `ol`.
@@ -9402,6 +9471,38 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             }
             if (!unicode_bidi_declared && element->tag_name() != "bdo") {
                 style.unicode_bidi = UnicodeBidi::Isolate;
+            }
+        }
+    }
+    // Phase 1350: the element's language, as HTML §3.2.5 has it. An element's
+    // own attribute overrides the value inherited above; an empty attribute
+    // is present-and-empty — the element declares its language unknown and
+    // inheritance stops with it, where an absent one keeps the ancestor's.
+    // The document language says which attribute carries it (Phase 735's
+    // measurement: Chrome 158 ignores `xml:lang` in an HTML document), so
+    // HTML reads `lang` alone and XML reads `xml:lang`. The value is BCP-47
+    // as written; the font layer maps it to OpenType language-system tags.
+    if (element) {
+        // The send-back of 24 December 2026 on #1350 asked what this costs per
+        // resolution. An element that declares no language — nearly every one
+        // — used to take its owner document out of the weak reference and ask
+        // it which kind of document it was before looking at an attribute; now
+        // it pays two map lookups that miss and nothing else. An element that
+        // does declare one still pays what it always paid. The answers are the
+        // same in every case: an HTML document, or none, reads `lang`; an XML
+        // document reads `xml:lang`, which is what a `lang` written in an XML
+        // document is not (Phase 735's measurement: Chrome 158 ignores
+        // `xml:lang` written in an HTML document, so the HTML branch must not
+        // look at it either); and a `lang` present-and-empty still stops
+        // inheritance, because it is a hit on the map.
+        const std::string* own_lang = element->attribute("lang");
+        const std::string* xml_lang = element->attribute("xml:lang");
+        if (own_lang || xml_lang) {
+            auto owner = element->owner_document();
+            if (!owner || owner->is_html_document()) {
+                if (own_lang) style.lang = *own_lang;
+            } else if (xml_lang) {
+                style.lang = *xml_lang;
             }
         }
     }

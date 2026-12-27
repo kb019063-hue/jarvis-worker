@@ -82,7 +82,11 @@ enum class Display : uint8_t {
     /// generates a marker box outside it (CSS Lists 3). Layout keeps the value
     /// distinct from `Block` so the marker is made where layout builds the box,
     /// and the principal box itself lays out as a block.
-    ListItem
+    ListItem,
+    /// CSS Display 3 §2.2: `flow-root` is a block-level box whose contents
+    /// form an independent block formatting context. It lays out as a block,
+    /// but keeps its identity so float containment can be answered.
+    FlowRoot
 };
 
 /// CSS `overflow` values (only "does this establish a BFC" matters to layout).
@@ -324,6 +328,19 @@ enum class BackgroundSizeMode : uint8_t {
     Cover,
     Contain,
     Explicit
+};
+
+/// CSS `object-fit` (CSS Images 3 §4.4): how a replaced element's picture
+/// is sized inside its content box. The initial value is `fill` — the
+/// picture stretched to the box, which is all this engine painted before
+/// Phase 1418. `scale-down` behaves as `none` or `contain`, whichever
+/// scales the picture down less.
+enum class ObjectFit : uint8_t {
+    Fill,
+    Contain,
+    Cover,
+    None,
+    ScaleDown
 };
 
 /// One component of `background-position` or the explicit `background-size`:
@@ -696,6 +713,14 @@ struct ComputedStyle {
     /// against the viewport — the display list's viewport rect, the root box's
     /// border box — while its painting area stays the box's own clip.
     std::vector<BackgroundAttachment> background_attachment_layers{BackgroundAttachment::Scroll};
+    /// CSS `object-fit` (CSS Images 3 §4.4) and `object-position` (§4.3):
+    /// how a replaced element's picture fills its content box and where it
+    /// stands when the fit leaves room. Neither is inherited; `fill` and
+    /// `50% 50%` are their initial values, and the painter reads them at
+    /// the image's two emission sites (Phase 1418, row 118).
+    ObjectFit object_fit{ObjectFit::Fill};
+    BackgroundComponent object_position_x{50.0f, true, false};
+    BackgroundComponent object_position_y{50.0f, true, false};
     bool dark_color_scheme{false};
     /// The element's own `zoom` as a number (CSS Viewport 1 §5.3, Phase 1310):
     /// `normal` is 1, a percentage is its share, and a zoom that is not a
@@ -926,6 +951,15 @@ struct ComputedStyle {
     /// measured run of text. Empty means "inherit whichever family the parent
     /// got", which for the root is the engine's default face.
     std::string font_family;
+
+    /// The element's language, as HTML §3.2.5: the `lang` attribute (or
+    /// `xml:lang` on XML), else the nearest ancestor's, else empty ("no
+    /// language"). Not a CSS property — it selects the run's OpenType
+    /// language system (`LangSys`, Phase 1350): `sr` shapes Cyrillic under
+    /// `SRB ` where `ru` shapes it under the script default. Inherited like
+    /// the font group it steers, so a `<span>` inside a `<p lang="sr">` is
+    /// Serbian too.
+    std::string lang;
     // Line height: a -1 sentinel means "not declared" (normal; layout falls
     // back to 1.25 * font_size). line_height holds a computed px length;
     // line_height_number holds a bare unitless multiplier. Both inherit per
@@ -1311,7 +1345,7 @@ struct ComputedStyle {
     bool contains_paint() const { return (containment & static_cast<uint8_t>(Containment::Paint)) != 0; }
     bool contains_size() const { return (containment & static_cast<uint8_t>(Containment::Size)) != 0; }
 
-    bool is_block() const { return display == Display::Block; }
+    bool is_block() const { return display == Display::Block || display == Display::FlowRoot; }
     bool is_inline_block() const {
         return display == Display::InlineBlock ||
                (inline_outside && (display == Display::Flex || display == Display::Grid ||
@@ -1335,8 +1369,8 @@ struct ComputedStyle {
         if (inline_outside && (display == Display::Flex || display == Display::Grid ||
                                display == Display::InlineFlex || display == Display::InlineGrid ||
                                display == Display::Table || display == Display::InlineTable)) return false;
-        return display == Display::Block || display == Display::ListItem ||
-               display == Display::Flex ||
+        return display == Display::Block || display == Display::FlowRoot ||
+               display == Display::ListItem || display == Display::Flex ||
                display == Display::Grid || display == Display::Table ||
                display == Display::TableRow || display == Display::TableCell ||
                display == Display::TableRowGroup;

@@ -251,6 +251,16 @@ inline bool is_html_element(const Node& node, const char* tag) {
 #define LITEBIRD_DOM_TAG(name, tag) \
     inline bool name(const Node& node) { return ::litebird::dom::is_html_element(node, tag); }
 
+/// `scrollWidth`/`scrollHeight` of an element, in its own CSS pixels: the
+/// scrollable overflow, rounded to nearest and divided by the zoom the box was
+/// laid out at (Phases 1295 and 1355). One definition, so a scroll offset — an
+/// element's or the document's — clamps against exactly what the getters answer.
+struct ScrollArea {
+    float width;
+    float height;
+};
+ScrollArea scroll_area(const Element& element);
+
 inline std::shared_ptr<Element> shared(Element& element) {
     return std::static_pointer_cast<Element>(element.shared_from_this());
 }
@@ -765,6 +775,11 @@ bool is_event_target(Realm& realm, const JsValue& value);
 /// Runs `algorithm` when `signal` (an AbortSignal) aborts. False when
 /// `signal` is not one; `aborted` says whether it has aborted already.
 bool on_abort(const JsValue& signal, std::function<void()> algorithm, bool& aborted);
+/// A signal whose controller no script holds, how the engine aborts it, and
+/// why a signal aborted (undefined when it has not).
+JsValue new_abort_signal(Realm& realm);
+void abort_signal(Realm& realm, const JsValue& signal, const JsValue& reason);
+JsValue abort_signal_reason(const JsValue& signal);
 /// Milliseconds since the realm's time origin.
 double time_now(Realm& realm);
 /// `window.event`: the event whose listener is running, or undefined.
@@ -824,6 +839,11 @@ void set_attribute_from_script(Realm& realm, Element& element, const std::string
 // --- DomStyleBindings.cpp ---------------------------------------------------------
 /// A connected stylesheet owner's null-namespace media attribute was written.
 void note_style_media_attribute_changed(Realm& realm, Element& element);
+/// `HTMLStyleElement.prototype.disabled` (HTML §4.2.6): the IDL property
+/// delegates to the associated sheet's disabled flag, not to a content
+/// attribute.
+bool style_element_disabled_get(Realm& realm, Element& element);
+void style_element_disabled_set(Realm& realm, Element& element, bool value);
 void register_style_interfaces();
 JsValue inline_style(Realm& realm, Element& element);
 /// `getComputedStyle(element, pseudoElt)`: the element's own computed style,
@@ -926,9 +946,13 @@ void after_click(Realm& realm, Activation& activation, const JsValue& event, boo
 /// (`form[0]`, `select[2]`); null for the elements that compute nothing.
 std::shared_ptr<JsExotic> element_exotic(Realm& realm, Element& element);
 /// Focus, as `element.focus()` and `blur()` do it.
+bool text_change_control(const Element& element);
 void focus_element(Realm& realm, Element* element, const std::shared_ptr<Document>& blur_in = nullptr);
 /// Run HTML's dialog close steps without dispatching an author-overridable method.
 void close_dialog(Realm& realm, Element& dialog, const JsValue& return_value);
+/// HTML popover state and declarative invoker activation.
+bool set_popover_visibility(Realm& realm, Element& element, bool open);
+void activate_popover(Realm& realm, Element& invoker);
 bool is_focusable(const Element& element);
 /// form.reset() and form.requestSubmit(submitter).
 void reset_form(Realm& realm, Element& form);

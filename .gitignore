@@ -18,3 +18,6 @@ node_modules/
 tests/computed/*.chrome
 tests/computed/*.lot
 tests/computed/*.main
+docs/probe-*/*.chrome
+docs/probe-*/*.lot
+docs/probe-*/*.main

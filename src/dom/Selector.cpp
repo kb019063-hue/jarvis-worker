@@ -661,7 +661,7 @@ struct SelectorParser {
             {"in-range", Pseudo::Never}, {"out-of-range", Pseudo::Never},
             {"autofill", Pseudo::Never}, {"-webkit-autofill", Pseudo::Never},
             {"fullscreen", Pseudo::Never}, {"modal", Pseudo::Modal}, {"open", Pseudo::Open},
-            {"popover-open", Pseudo::Never}, {"picture-in-picture", Pseudo::Never},
+            {"popover-open", Pseudo::PopoverOpen}, {"picture-in-picture", Pseudo::Never},
             {"playing", Pseudo::Playing}, {"paused", Pseudo::Paused}, {"muted", Pseudo::Muted},
             {"seeking", Pseudo::Never}, {"stalled", Pseudo::Never}, {"buffering", Pseudo::Never},
             {"volume-locked", Pseudo::Never}, {"future", Pseudo::Never}, {"past", Pseudo::Never},
@@ -1847,6 +1847,7 @@ struct SelectorMatcher {
                 return !element.is_foreign() &&
                        (element.tag_name() == "details" || element.tag_name() == "dialog") &&
                        element.find_attribute_ns("", "open") != nullptr;
+            case Pseudo::PopoverOpen: return element.popover_open();
             case Pseudo::Playing:
                 return !element.is_foreign() &&
                        (element.tag_name() == "video" || element.tag_name() == "audio") &&

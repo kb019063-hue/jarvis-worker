@@ -829,7 +829,11 @@ StyleResolver DocumentStyles::build_resolver(
         const std::string& tag = el.tag_name();
 
         if (tag == "style") {
-            if (el.has_attribute("disabled")) return true;
+            // A `<style>` element has no `disabled` content attribute (HTML
+            // §4.2.6): the sheet's own disabled flag -- the one `sheet.disabled`
+            // and `styleEl.disabled` write -- is what takes it out of the
+            // cascade, and `<style disabled>` / `setAttribute("disabled", "")`
+            // leave the sheet applied (Chromium 158).
             if (!is_css_type_attr(el.get_attribute("type"))) return true;
             std::string css_text = el.text_content();
             const auto* cssom = doc.cssom_sheet(el, css_text);
@@ -1009,6 +1013,14 @@ bool DocumentStyles::is_stylesheet_rel(std::string_view rel) {
         }
     }
     return has_stylesheet && !has_alternate;
+}
+
+bool DocumentStyles::is_css_type_attr(std::string_view raw_type) {
+    raw_type = trim_ascii(raw_type);
+    if (raw_type.empty()) return true;
+    auto semi = raw_type.find(';');
+    if (semi != std::string_view::npos) raw_type = trim_ascii(raw_type.substr(0, semi));
+    return ascii_lower_str(raw_type) == "text/css";
 }
 
 bool DocumentStyles::load_linked_stylesheet(

@@ -46,7 +46,8 @@ Neither sheet has two things the standard's has: `center` does not centre
 (`text-align` is `start` in both), and `q` has no quotation marks
 (`getComputedStyle(q, '::before').content` is `normal`).
 
-**Still open:** the lines and colours (step 4) and `hr`'s border (step 5).
+**Still open:** the lines and colours of `u`, `ins`, `s`, `del`, `mark`,
+`a[href]`, and `code` (step 4).
 One sheet is the end: layout reads what `getComputedStyle` reads. The steps
 that can each land alone:
 
@@ -64,7 +65,7 @@ that can each land alone:
    **done in Phase 1238**;
 4. `u`, `ins`, `s`, `del` are drawn with their lines, `mark` with its
    background, `a[href]` in the standard's colour, `code` without one;
-5. `hr` is a box with its border.
+5. ~~`hr` is a box with its border~~ — **done in Phase 1399**.
 
 How to ask both on one page, for any element `T` (the first is what was laid
 out, the second what a script is told; they are to agree):
@@ -90,7 +91,12 @@ them for inline.
 - `src/js/DomStyleBindings.cpp`: `kElementDefaults`, the standard's, and
   `default_display()`.
 - `src/layout/LayoutBox.cpp`: the marker box of a list item.
-- `tests/reference/corpus/`, `tests/render/`: the pages whose numbers move.
+- `tests/reference/corpus/`, `tests/render/`: the pages whose numbers move;
+  `tests/render/reftests.json` also holds the focused `hr` pixel case.
+- `tests/suites/1229-the-elements-the-standard-makes-blocks-are-blocks-in-layout.cpp`:
+  the block-flow check accounts for the 2px `hr` border box.
+- `tests/suites/1399-hr-has-the-user-agent-border.cpp`: used style, geometry
+  and paint checks for step 5.
 - `README.md`, "Built-in User-Agent Stylesheet": it says lists are styled.
 
 ## Described in
@@ -142,3 +148,12 @@ the 7 December table's gap had already been half closed by Phases 1070,
 1130 and 1146, and `td`/`th` already had their 1px from the cellpadding
 hint). The corpora moved not at all: the reference pages pin their styles.
 Still open: steps 4 and 5.
+
+**Done in Phase 1399:** step 5: the layout sheet now gives `hr` the standard
+1px inset border and `color: gray` (the border's `currentColor`), so the
+40px content width has a 42×2 border box and paints dark `#404040` above light
+`#bfbfbf` (see [phase
+1399](../phases/1399-the-standard-hr-border-is-painted.md) and [finding
+1399](../findings/1399-the-hr-border-was-absent.md)). The flow suite from
+Phase 1229 now records the border's two pixels below `hr`; a focused suite
+and render reftest cover the style and paint. Step 4 remains open.

@@ -120,15 +120,15 @@ TEST(the_elements_the_standard_makes_blocks_are_blocks_in_layout) {
     }
 
     // An `hr` has a box in the flow: as wide as the body, between the two
-    // paragraphs. (Its margins and its border are steps 2 and 5 of the row,
-    // so no height and no gap are asserted; a step-1 check cannot tell a
-    // block `hr` from an inline one that fills its line, and that is named in
-    // the phase record's mutation table.)
+    // paragraphs. Its 1px inset top and bottom borders (step 5, Phase 1399)
+    // give it a 2px border box; no margin is introduced here. A step-1 check
+    // cannot tell a block `hr` from an inline one that fills its line, and
+    // that is named in the phase record's mutation table.
     assert_near(rect_of("before", 0), 560, "the paragraph before the hr");
     assert_near(rect_of("thehr", 1), 0, "hr left: the full width starts at the edge");
     if (rect_of("thehr", 2) < 700) {
         std::cerr << "ua-block hr: width " << rect_of("thehr", 2) << ", want the body's\n";
         assert(false);
     }
-    assert_near(rect_of("after", 0), 580, "the paragraph after the hr, on the next line box");
+    assert_near(rect_of("after", 0), 582, "the paragraph after the hr's 2px border box");
 }

@@ -532,9 +532,6 @@ void BytecodeCompiler::emit_self_write_noop_or_throw() {
 
 void BytecodeCompiler::emit_function_value(const FunctionNode& node, const std::string* name_hint,
                                            bool is_function_expr) {
-    if (m_catch_depth || m_finalizer_depth) {
-        throw std::runtime_error("A function in catch or finally is not supported by the bytecode compiler");
-    }
     require_simple_function(node);
     const std::vector<std::string> params = node.simple_param_names();
     auto sub_fn = std::make_shared<BytecodeFunction>(
@@ -1166,7 +1163,7 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
             // time; catch handlers are discarded, finalizers run inside out.
             // Inner throws still reach the remaining enclosing handlers.
             const auto targets = m_return_handlers;
-            const auto saved_locals = m_locals;
+            auto saved_locals = m_locals;
             auto saved_loops = m_loops;
             const int saved_scope = m_scope_depth;
             const int saved_protected = m_protected_depth;
@@ -1217,6 +1214,11 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
                     for (size_t loop = 0; loop < m_loops.size(); ++loop) {
                         saved_loops[loop].breaks = m_loops[loop].breaks;
                         saved_loops[loop].continues = m_loops[loop].continues;
+                    }
+                    // Preserve `is_captured` set while compiling inlined finalizers
+                    // so enclosing scopes still emit OpCloseUpvalues.
+                    for (size_t k = 0; k < m_locals.size() && k < saved_locals.size(); ++k) {
+                        if (m_locals[k].is_captured) saved_locals[k].is_captured = true;
                     }
                     m_locals.resize(target.locals);
                 }
@@ -1383,7 +1385,7 @@ void BytecodeCompiler::emit_loop_jump(size_t target, bool is_break) {
     const bool target_continue_forward = m_loops[target].continue_is_forward;
     if (m_return_handlers.size() > target_handler_depth) {
         const auto targets = m_return_handlers;
-        const auto saved_locals = m_locals;
+        auto saved_locals = m_locals;
         auto saved_loops = m_loops;
         const int saved_scope = m_scope_depth;
         const int saved_protected = m_protected_depth;
@@ -1435,6 +1437,11 @@ void BytecodeCompiler::emit_loop_jump(size_t target, bool is_break) {
                     emit_opcode(OpCode::OpPop);
                 } else {
                     compile_stmt(handler.body);
+                }
+                // Preserve `is_captured` set while compiling inlined finalizers
+                // so enclosing scopes still emit OpCloseUpvalues.
+                for (size_t k = 0; k < m_locals.size() && k < saved_locals.size(); ++k) {
+                    if (m_locals[k].is_captured) saved_locals[k].is_captured = true;
                 }
                 m_locals.resize(handler.locals);
             }
@@ -1807,17 +1814,36 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
         compile_expr(idx_expr->index.get());
         emit_opcode(OpCode::OpGetIndex);
     } else if (auto arr = dynamic_cast<const ArrayLiteralExpr*>(expr)) {
-        if (arr->elements.size() > 255) {
-            throw std::runtime_error("Large array literals (>255 elements) are not supported by the bytecode compiler");
-        }
-        for (const auto& elem : arr->elements) {
-            if (!elem || elem->kind == NodeKind::Spread) {
-                throw std::runtime_error("Array holes and spread are not supported by the bytecode compiler");
+        const bool has_hole_or_spread = std::any_of(
+            arr->elements.begin(), arr->elements.end(),
+            [](const auto& elem) { return !elem || elem->kind == NodeKind::Spread; });
+        if (has_hole_or_spread) {
+            // ECMA-262 §13.2.4: build the array left to right on the stack so
+            // spreads and element expressions evaluate in source order and
+            // elisions mark holes at the exact index reached after earlier spreads.
+            emit_opcode(OpCode::OpNewArray);
+            emit_byte(0);
+            for (const auto& elem : arr->elements) {
+                if (!elem) {
+                    emit_opcode(OpCode::OpArrayHole);
+                } else if (elem->kind == NodeKind::Spread) {
+                    compile_expr(static_cast<const SpreadExpr*>(elem.get())->argument.get());
+                    emit_opcode(OpCode::OpArraySpread);
+                } else {
+                    compile_expr(elem.get());
+                    emit_opcode(OpCode::OpArrayPush);
+                }
             }
-            compile_expr(elem.get());
+        } else {
+            if (arr->elements.size() > 255) {
+                throw std::runtime_error("Large array literals (>255 elements) are not supported by the bytecode compiler");
+            }
+            for (const auto& elem : arr->elements) {
+                compile_expr(elem.get());
+            }
+            emit_opcode(OpCode::OpNewArray);
+            emit_byte(static_cast<uint8_t>(arr->elements.size()));
         }
-        emit_opcode(OpCode::OpNewArray);
-        emit_byte(static_cast<uint8_t>(arr->elements.size()));
     } else if (auto obj_lit = dynamic_cast<const ObjectLiteralExpr*>(expr)) {
         const bool has_spread = std::any_of(obj_lit->properties.begin(), obj_lit->properties.end(),
             [](const ObjectProperty& p) { return p.kind == ObjectProperty::Kind::Spread; });

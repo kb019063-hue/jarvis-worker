@@ -22,6 +22,15 @@ A subtest that fails is either listed in tests/wpt/expected-failures.txt with
 the reason, or it is an error. A listed subtest that passes is an error too:
 the list says what is wrong today, and has to be kept true.
 
+A listed subtest that the run never names is a third thing, and which of the
+two it is depends on the clock: a page whose `promise_test` never settles gives
+up its later subtests earlier the shorter its file limit, so a listing written
+at 60 seconds names lines a 600-second lane never reports. `make wpt` keeps that
+an error, because that is the run the listing is written from; `make asan-wpt`
+says it and passes, under `--absent-listing-ok`, because the sanitizer lane
+measures the same copy at a different clock and cannot see the names (Phase 1440
+found the 59 lines that differ, and tests/wpt/README.md says why).
+
 The tests are checked against tests/wpt/MANIFEST.txt first, which has the Git
 blob id of every file as upstream has it: a test that was edited, added or
 removed stops the run.
@@ -56,6 +65,9 @@ Usage:
                          by SECONDS / 60, so a run that allows a slow build
                          ten times as long allows the harness that too
     --min-pass N         fail unless at least N subtests pass
+    --absent-listing-ok  a listed subtest this run never names is said, not
+                         failed (for a lane whose wall clock is not the one the
+                         listing was written at)
     --max-pin-age DAYS   fail when the copy is older than this; the head of
                          MANIFEST.txt says which commit it is and when, and a
                          `# later:` line each file taken at a newer one
@@ -594,6 +606,27 @@ def self_test() -> int:
                        sum(by_directory[name]["passed"] for name in ("dom/nodes", "domparsing", "encoding")) == 3
                        and sum(by_directory[name]["total"] for name in ("dom/nodes", "domparsing", "encoding")) == 5
                        and sum(by_directory[name]["files"] for name in ("dom/nodes", "domparsing", "encoding")) == 3, ""))
+        # The listing's three states, on a file of its own: a name the run
+        # reports is a listed failure, a name it reports and passes is an error,
+        # and a name no run reports is a line that clock cannot see. Which lines
+        # count as seen is what `--absent-listing-ok` turns on and off, so it is
+        # worth asserting here rather than hoping a lane notices.
+        listing = suite / "expected-failures.txt"
+        listing.write_text(
+            "encoding/probe.any.js\tone\tmeasured\n"
+            "encoding/probe.any.js\tglob:missing *\tmeasured\n"
+            "encoding/late.any.js\tgone\tmeasured\n", encoding="utf-8")
+        seen = Expectations(listing)
+        seen.reason("encoding/probe.any.js", "one")
+        checks.append(("a listed name the run reports is used",
+                       ("encoding/probe.any.js", "one") in seen.used, str(sorted(seen.used))))
+        checks.append(("a name and a pattern no run reports are both stale lines",
+                       sorted(seen.unused("")) == [("encoding/late.any.js", "gone"),
+                                                   ("encoding/probe.any.js", "glob:missing *")],
+                       str(seen.unused(""))))
+        checks.append(("a filtered run blames only the lines inside the filter",
+                       seen.unused("encoding/late") == [("encoding/late.any.js", "gone")],
+                       str(seen.unused("encoding/late"))))
 
     for name, ok, detail in checks:
         print(f"{'ok  ' if ok else 'FAIL'}  {name}{'' if ok or not detail else ': ' + detail}")
@@ -651,6 +684,8 @@ def main() -> int:
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 2)
     parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT)
     parser.add_argument("--min-pass", type=int, default=0)
+    parser.add_argument("--absent-listing-ok", action="store_true",
+                        help="say a listed subtest this run never names instead of failing on it")
     parser.add_argument("--max-pin-age", type=int, default=0,
                         help="fail when the copy is more days old than this; 0 leaves age alone")
     parser.add_argument("--json")
@@ -759,6 +794,9 @@ def main() -> int:
         print(f"listed as failing and passes (take it off the list): {path}: {name}")
     for path, name in stale:
         print(f"listed and not run (no such subtest): {path}: {name}")
+    if stale and args.absent_listing_ok:
+        print(f"{len(stale)} of them are lines this run's clock does not name, "
+              "which --absent-listing-ok allows")
 
     if by_reason and not args.quiet:
         print("Listed failures, by reason:")
@@ -784,7 +822,7 @@ def main() -> int:
             "results": [{"path": r.path, "subtests": [vars(s) for s in r.subtests]} for r in results],
         }, indent=1), encoding="utf-8")
 
-    ok = not unexpected and not unexpected_passes and not stale
+    ok = not unexpected and not unexpected_passes and (not stale or args.absent_listing_ok)
     if args.min_pass and passed < args.min_pass:
         print(f"FAIL: {passed} subtests pass, the floor is {args.min_pass}")
         ok = False

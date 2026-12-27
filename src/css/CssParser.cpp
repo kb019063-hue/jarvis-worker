@@ -1463,7 +1463,7 @@ bool CssParser::supports_declaration(std::string_view decl) const {
         "gap", "row-gap", "column-gap", "grid-gap", "grid-row-gap", "grid-column-gap",
         "grid-template-columns", "grid-template-rows", "grid-template-areas", "grid-area",
         "grid-column", "grid-row", "grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end",
-        "transform", "transform-origin", "filter", "backdrop-filter", "-webkit-backdrop-filter",
+        "transform", "transform-origin", "translate", "rotate", "scale", "filter", "backdrop-filter", "-webkit-backdrop-filter",
         "-webkit-appearance",
         // Registered properties both references answer a condition on:
         // `size` is a `@page` property and `-webkit-box-flex` a

@@ -1,4 +1,5 @@
 #include "litebird/layout/LayoutTree.hpp"
+#include "litebird/render/PaintCommand.hpp"
 #include "litebird/css/DocumentStyles.hpp"
 #include "litebird/dom/Document.hpp"
 #include "litebird/dom/FormState.hpp"
@@ -2187,8 +2188,9 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
             // is this box when it is positioned or transformed (Phase 1074).
             const bool transformed = box->style && box->style->has_transform;
             const bool is_layer = box->style && (box->style->is_positioned() || transformed);
-            el->set_layout_layer(is_layer, transformed ? box->style->transform_matrix.e : 0.0f,
-                                 transformed ? box->style->transform_matrix.f : 0.0f);
+            const TransformMatrix2D layer_matrix = transformed ? box_transform_matrix(*box) : TransformMatrix2D();
+            el->set_layout_layer(is_layer, transformed ? layer_matrix.e : 0.0f,
+                                 transformed ? layer_matrix.f : 0.0f);
         }
 
         // Synchronize inline elements (`<span>`, `<a>`, `<b>`, ...) and inline images from IFC fragments.

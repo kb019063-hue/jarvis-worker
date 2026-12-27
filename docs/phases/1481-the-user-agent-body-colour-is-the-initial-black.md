@@ -41,6 +41,13 @@ pins the law on the probe page's geometry: the four ring bands black, the
 body's computed `color` and a `currentcolor` edge the initial black, the
 object model's answer beside them.
 
+The WPT-pair ledger pays five debts the removal settled the same day:
+`t422-rgba-a0.0-a`, `t422-rgba-a1.0-a`, `t422-rgba-clamping-a0.0-b`,
+`t422-rgba-clamping-a1.0-b` and `t423-transparent-1-a` of `css-color` —
+the rgba alpha pages whose text painted the sheet's floor where the
+browser paints the initial black. Deleted from
+`tests/wpt-reftests/ledger.txt`, and `make reftests` exits clean.
+
 ## Gates
 
 `make -j2 test` passes **1,272/1,272** engine suites and **114/114**

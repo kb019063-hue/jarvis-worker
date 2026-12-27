@@ -5507,9 +5507,11 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     // `aspect-ratio`'s sides are numbers, not lengths: `resolve_calc_functions`
     // would write `calc(8 * 2)` as `16.000000px`, which no number parse takes,
     // and the ratio would never reach layout (Junco's `syn_calc`, row 155).
-    // The property's own branch evaluates the calculation instead.
+    // `z-index` also evaluates its own integer math: the length substitution
+    // would turn a number into px (and reject it when a quotient is typed),
+    // losing the exact value and half-up rounding before its branch sees it.
     if ((!deferred || deferred_keeps_viewport) && val.find('(') != std::string::npos &&
-        prop != "aspect-ratio") {
+        prop != "aspect-ratio" && prop != "z-index") {
         // A percentage inside a `calc()` is a share of whatever the property
         // is measured against, and only some properties have that in the
         // cascade. A `font-size` percentage is of the inherited font size and

@@ -8,7 +8,7 @@ The declaration store used the same folded string for CSSOM and computed style. 
 
 ## What changed
 
-The integer-property store now retains a round-tripping spelling near the six-digit boundary; only public serialization uses six significant digits. Inline CSSOM writes keep a rare exact snapshot beside the public style attribute so the two cascades and clones use the original value. A changed attribute invalidates that snapshot; a same-text assignment does not. Stylesheet CSSOM edits preserve the exact spelling internally. Plain integer tokens still serialize with their own digits.
+The integer-property store now retains a round-tripping spelling near the six-digit boundary; only public serialization uses six significant digits. Inline CSSOM writes keep a rare exact snapshot beside the public style attribute so the two cascades and clones use the original value. A changed attribute invalidates that snapshot; a same-text assignment does not. Stylesheet CSSOM edits preserve the exact spelling internally. The layout resolver leaves `z-index` math to its integer branch rather than the length substitution, which would reject a pure number once length quotients are typed and would truncate a fraction. Plain integer tokens still serialize with their own digits.
 
 ## Verification
 

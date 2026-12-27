@@ -78,15 +78,23 @@ TEST(large_integer_calculations_keep_their_value) {
     {
         assert(ask("var e = document.createElement('div'); e.id = 'typed'; e.style.zIndex = 'calc(1234567)';"
                    " document.body.appendChild(e); var f = e.cloneNode(true); f.id = 'typed-clone';"
-                   " document.body.appendChild(f); return e.getAttribute('style');") ==
-               "z-index: calc(1.23457e+06);");
+                   " document.body.appendChild(f); var low = document.createElement('div'); low.id = 'typed-low';"
+                   " low.style.zIndex = 'calc(1234567.4)'; document.body.appendChild(low);"
+                   " var high = document.createElement('div'); high.id = 'typed-high';"
+                   " high.style.zIndex = 'calc(1234567.6)'; document.body.appendChild(high);"
+                   " return [e.getAttribute('style'), getComputedStyle(e).zIndex, getComputedStyle(f).zIndex].join('|');") ==
+               "z-index: calc(1.23457e+06);|1234567|1234567");
         StyleResolver resolver;
         auto typed = page.document().get_element_by_id("typed");
         auto cloned = page.document().get_element_by_id("typed-clone");
-        assert(typed && cloned);
-        assert(resolver.resolve_style(typed).z_index == 1234567);
-        assert(resolver.resolve_style(cloned).z_index == 1234567);
+        auto low = page.document().get_element_by_id("typed-low");
+        auto high = page.document().get_element_by_id("typed-high");
+        assert(typed && cloned && low && high);
         assert(typed->get_attribute("style") == "z-index: calc(1.23457e+06);");
         assert(typed->style_attribute_for_cascade() == "z-index: calc(1234567);");
+        assert(resolver.resolve_style(typed).z_index == 1234567);
+        assert(resolver.resolve_style(cloned).z_index == 1234567);
+        assert(resolver.resolve_style(low).z_index == 1234567);
+        assert(resolver.resolve_style(high).z_index == 1234568);
     }
 }

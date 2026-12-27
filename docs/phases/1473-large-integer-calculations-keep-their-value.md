@@ -10,7 +10,7 @@ A static calculation in an `<integer>` property is public CSSOM text and an inte
 
 - `calc_exact_num_text` in `include/litebird/css/Calc.hpp` writes the shortest spelling that round-trips a double. Integer-property normalization keeps it around the six-digit boundary; `calc_num_text` remains the six-digit public writer.
 - `src/js/DomStyleBindings.cpp` now applies the public writer when reading a declaration, serializing `cssText` or a rule, and when returning `removeProperty`. The declaration store keeps the original value; stylesheet CSSOM edits retain it when reserializing their internal declarations. Plain integer tokens are unchanged.
-- `Element` keeps a rare snapshot of the public inline style text and its exact version. The snapshot survives a same-text attribute write and a node clone, but a different attribute write or removal clears it. The JS cascade and `StyleResolver` read the exact snapshot, so computed style and layout use the same value without exposing it through `getAttribute`.
+- `Element` keeps a rare snapshot of the public inline style text and its exact version. The snapshot survives a same-text attribute write and a node clone, but a different attribute write or removal clears it. The JS cascade and `StyleResolver` read the exact snapshot, so computed style and layout use the same value without exposing it through `getAttribute`. The layout resolver leaves `z-index` math to its integer branch instead of converting it to a length; otherwise a pure number is rejected once length quotients are typed, and a fraction can be truncated.
 
 ## Verification
 

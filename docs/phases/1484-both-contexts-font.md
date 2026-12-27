@@ -65,8 +65,11 @@ parse feeds the same parser with 16px references and keeps its
 
 ## Verification
 
-Main was `9ce18dcd4bd8fd46a37179556d865c72e818eca8`. Save its binary,
-then:
+Main was `9ce18dcd4bd8fd46a37179556d865c72e818eca8` (its binary is the
+comparison below); current main was merged in again before landing —
+including Phase 1483's letter-spacing, which also touched
+`Canvas2D.cpp` — and the fixture, suites and checker were re-run
+exact after the merge. Save the base binary, then:
 
 ```
 make -j2 all

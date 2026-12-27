@@ -1,4 +1,4 @@
-// Phase ?, finding ?: String.prototype.isSubsequence and String.prototype.codePoints
+// Phase 1448, finding 1448: String.prototype.isSubsequence and String.prototype.codePoints
 // (ECMA-262 §22.1.3, the ES2024 additions). Both live in src/js/BuiltinsString.cpp.
 
 TEST(string_issubsequence_and_codepoints) {

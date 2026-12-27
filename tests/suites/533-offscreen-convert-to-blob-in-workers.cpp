@@ -3,7 +3,7 @@
 // Phase 499 made OffscreenCanvas reachable in workers, but convertToBlob still
 // searched only realm.window for Promise. A worker has no Window, so successful
 // conversion and every specified rejection returned undefined. This suite asks
-// classic and module workers for real PNG bytes and two rejected promises.
+// classic and module workers for real PNG bytes, fallback and a rejected promise.
 
 TEST(offscreen_canvas_convert_to_blob_uses_promises_in_classic_and_module_workers) {
     using namespace litebird;
@@ -55,7 +55,7 @@ TEST(offscreen_canvas_convert_to_blob_uses_promises_in_classic_and_module_worker
                            u32(bytes, 16) + 'x' + u32(bytes, 20);
                 });
             });
-            var badType = rejectedName(canvas.convertToBlob({type: 'image/jpeg'}));
+            var badType = canvas.convertToBlob({type: 'image/jpeg'}).then(function(b) { return b.type; });
             var badSize = rejectedName(new OffscreenCanvas(0, 2).convertToBlob());
 
             Promise.all([good, badType, badSize]).then(function (answers) {
@@ -69,7 +69,7 @@ TEST(offscreen_canvas_convert_to_blob_uses_promises_in_classic_and_module_worker
 
         const std::string expected =
             "promise=true|blob=image/png,true,true,137,80,78,71,13,10,26,10,3x2|"
-            "EncodingError|IndexSizeError";
+            "image/png|IndexSizeError";
 
         const auto run_worker = [&](const std::string& kind, const std::string& options) {
             js.eval(

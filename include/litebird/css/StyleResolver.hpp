@@ -1352,6 +1352,10 @@ struct ComputedStyle {
     std::string translate_str;
     std::string rotate_str;
     std::string scale_str;
+    // `clip-path` and `clip` as declared (empty for none and auto). Painted by
+    // PaintCommand: `clip-path: inset()` and `clip: rect()` only.
+    std::string clip_path_str;
+    std::string clip_str;
 
     // CSS Custom Properties (Variables)
     std::unordered_map<std::string, std::string> custom_properties;

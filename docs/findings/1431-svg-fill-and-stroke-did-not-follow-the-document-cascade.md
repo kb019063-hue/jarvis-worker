@@ -43,5 +43,8 @@ outer versus internal/simple selectors. The paint-specific pixel suite also
 distinguishes the two: main ignores stylesheet paint, whereas this branch
 paints it.
 
-Text spacing and opacity remain separate; this finding is fixed in
+Text spacing is separate work, implemented in
+[Phase 1428](../phases/1428-svg-text-spacing-follows-the-document-cascade.md);
+its probes coexist with paint on copied use instances. Opacity remains open.
+This finding is fixed in
 [Phase 1431](../phases/1431-svg-fill-and-stroke-follow-the-document-cascade.md).

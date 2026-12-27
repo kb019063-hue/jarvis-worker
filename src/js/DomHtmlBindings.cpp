@@ -413,7 +413,7 @@ void define_common_element_members(Iface& I, bool (*accepts)(const Node&)) {
 void setup_html_element(Iface& I) {
     Html H(I);
     reflect(I, "s:title s:lang b:hidden s:accessKey:accesskey b:inert s:inputMode:inputmode "
-               "s:enterKeyHint:enterkeyhint s:autocapitalize s:role");
+               "s:enterKeyHint:enterkeyhint s:autocapitalize");
     H.accessor("popover",
         [](Realm&, Element& el) {
             const std::string mode = el.popover_mode();
@@ -5330,6 +5330,48 @@ void setup_canvas_2d_context(Iface& I) {
         define_accessor_value(I.proto, "lineDashOffset", getter, setter);
     }
     {
+        // globalAlpha is a shared prototype accessor, not the renderer's
+        // captured-owner own accessor: brand-checked before any conversion,
+        // converting its value as an unrestricted double (the dash conversion
+        // above, with this property's prefix). A non-finite result, or one
+        // outside [0, 1], is ignored and the previous value retained; an
+        // accepted value is stored as a double, so readback is exact.
+        // Errors carry the operation realm's traced TypeError prototype, so
+        // a saved accessor keeps working after its realm ends; and there is
+        // no document-lifetime rejection, like lineDashOffset.
+        const std::string alpha_prefix = std::string("Failed to set the 'globalAlpha' property on '") + interface_name + "': ";
+        JsValue getter = js_make_method("get globalAlpha", 0,
+            [owner_slot, interface_name](Args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            return num(context->global_alpha);
+        });
+        JsValue setter = js_make_method("set globalAlpha", 1,
+            [owner_slot, alpha_prefix](Args args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            const double value = dash_value_to_number(args.size() ? args[0] : undefined(), error_prototype, alpha_prefix);
+            if (!std::isfinite(value) || value < 0.0 || value > 1.0) return undefined();
+            // An assignment equal to the current alpha is skipped entirely,
+            // as in Blink: assigning -0 over 0 (or 0 over -0) retains the
+            // previous sign, since -0 == 0.
+            if (value == context->global_alpha) return undefined();
+            context->global_alpha = value;
+            return undefined();
+        });
+        const JsValue type_error_prototype = JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
+        getter.set_payload_captured({type_error_prototype});
+        setter.set_payload_captured({type_error_prototype});
+        define_accessor_value(I.proto, "globalAlpha", getter, setter);
+    }
+    {
         // reset() is a shared prototype operation on both interfaces, not the
         // captured-owner own function the HTML association used to install:
         // it acts on the actual receiver (brand-checked) and then resyncs the
@@ -5392,7 +5434,7 @@ void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& ca
     // The renderer's standalone JS bridge still supplies its legacy methods;
     // DOM contexts expose only the realm's shared operations, never those
     // captured-owner closures. Do not disturb other legacy context members.
-    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "setLineDash", "lineDashOffset", "reset", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse", "roundRect"})
+    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "setLineDash", "lineDashOffset", "globalAlpha", "reset", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse", "roundRect"})
         context.property_cell()->properties.erase(name);
 }
 
@@ -6233,7 +6275,7 @@ const SimpleInterface kSimple[] = {
     {"HTMLLinkElement", "r:href s:crossOrigin:crossorigin s:rel s:as s:media s:hreflang s:type s:integrity "
                         "s:referrerPolicy:referrerpolicy b:disabled s:charset s:rev s:target"},
     {"HTMLMetaElement", "s:name s:httpEquiv:http-equiv s:content s:scheme s:media"},
-    {"HTMLStyleElement", "s:media s:type b:disabled"},
+    {"HTMLStyleElement", "s:media s:type"},
     {"HTMLBodyElement", "s:text s:link s:vLink:vlink s:aLink:alink s:bgColor:bgcolor s:background"},
     {"HTMLHeadingElement", "s:align"},
     {"HTMLParagraphElement", "s:align"},
@@ -6316,6 +6358,16 @@ void setup_style_element(Iface& I) {
     setup_reflecting(I);
     Html H(I);
     H.getter("sheet", [](Realm& r, Element& el) { return style_sheet(r, el); });
+    // `disabled` is not a content attribute of `<style>` (HTML §4.2.6): the
+    // IDL property delegates to the associated sheet's disabled flag, so
+    // `styleEl.disabled = true` switches the sheet off without leaving an
+    // attribute behind, and `<style disabled>` and `setAttribute("disabled",
+    // "")` leave the sheet applied (Chromium 158).
+    H.accessor("disabled",
+        [](Realm& r, Element& el) { return boolean(style_element_disabled_get(r, el)); },
+        [](Realm& r, Element& el, const JsValue& value) {
+            style_element_disabled_set(r, el, value.is_truthy());
+        });
 }
 
 void setup_link_element(Iface& I) {

@@ -240,6 +240,16 @@ TEST(svg_fill_and_stroke_follow_the_document_cascade) {
     assert(same(render("", "<defs><text id=\"copy\" x=\"10\" y=\"60\" font-size=\"28\">AB</text></defs>"
                            "<use href=\"#copy\" fill=\"red\"/>"),
                 render("", "<text x=\"10\" y=\"60\" font-size=\"28\" fill=\"red\">AB</text>")));
+    assert(same(render("<style>#copy{letter-spacing:12px;fill:red}</style>",
+                       "<defs><text id=\"copy\" x=\"10\" y=\"60\">AB</text></defs><use href=\"#copy\"/>"),
+                render("", "<text x=\"10\" y=\"60\" letter-spacing=\"12\" fill=\"red\">AB</text>")));
+    assert(same(render("", "<defs><text id=\"copy\" x=\"10\" y=\"60\" letter-spacing=\"12\">AB</text></defs>"
+                           "<use href=\"#copy\" fill=\"red\"/>"),
+                render("", "<text x=\"10\" y=\"60\" letter-spacing=\"12\" fill=\"red\">AB</text>")));
+    assert(same(render("<style>#copy tspan{letter-spacing:12px;fill:green}</style>",
+                       "<defs><text id=\"copy\" x=\"10\" y=\"60\">A<tspan>B</tspan>C</text></defs>"
+                       "<use href=\"#copy\" fill=\"red\"/>"),
+                render("", "<text x=\"10\" y=\"60\" fill=\"red\">A<tspan letter-spacing=\"12\" fill=\"green\">B</tspan>C</text>")));
     assert(same(render("<style>#shape{fill:url(#grad);stroke:url(#grad)}</style>", gradient +
                        "<defs><rect id=\"shape\" x=\"12\" y=\"12\" width=\"60\" height=\"40\"/></defs>"
                        "<use href=\"#shape\" " + wide + "/>"), reference));

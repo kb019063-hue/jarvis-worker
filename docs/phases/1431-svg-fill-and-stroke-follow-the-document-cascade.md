@@ -40,7 +40,9 @@ was first parsed instead of resolving it against each descendant's color.
   cases cover direct targets, groups and symbols, outer versus internal/simple
   selectors, structural selectors, host inheritance and href lookup. The
   font-size suite's combined oracle now uses a red presentation reference
-  instead of asserting that stylesheet fill is ignored.
+  instead of asserting that stylesheet fill is ignored. The paint and spacing
+  cascades coexist on copied use instances, including presentation spacing
+  hints and stylesheet selectors inside the referenced subtree.
 
 ## How it was verified
 
@@ -75,6 +77,7 @@ versus internal/simple selectors, structural selectors and host inheritance.
 
 ## Still open
 
-Text spacing (`letter-spacing` and `word-spacing`) and opacity are separate
-work. This phase does not route stroke geometry properties such as
-`stroke-width`, stop colors, or add SVG `getComputedStyle()` serialization.
+Text spacing (`letter-spacing` and `word-spacing`) is separate work, implemented
+in [Phase 1428](../phases/1428-svg-text-spacing-follows-the-document-cascade.md);
+opacity remains open. This phase does not route stroke geometry properties such
+as `stroke-width`, stop colors, or add SVG `getComputedStyle()` serialization.

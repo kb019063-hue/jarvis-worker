@@ -49,7 +49,15 @@ The four cases this row names pass, and the walk is on the microtask queue:
 `built-ins/Array/fromAsync/asyncitems-array-{add,add-to-singleton,mutate,remove}.js`
 answers **4 tests run, 4 pass**, and `var a=[1]; var p=Array.fromAsync(a);
 a.push(2)` answers `1,2`. The 17 failures of the whole directory are BigInt
-literals in the harness and one test that needs `Proxy`, which are other rows'.
+literals in the harness and ~~one test that needs `Proxy`, which are other
+rows'~~ **its proxy case — `this-constructor-operations` — is a species/realm
+question, not the Proxy's absence any more: the Proxy answers for every
+internal method since Phase 1323**
+([phase](../phases/1323-proxy-traps-answer-for-every-internal-method.md),
+[finding](../findings/1323-proxy-traps-answer-for-every-internal-method.md))
+**and Phase 1416 routes the built-ins through its traps**
+([phase](../phases/1416-the-proxy-follow-through-the-built-ins-answer-through-the-traps.md),
+[finding](../findings/1416-the-proxy-follow-through-the-built-ins-answer-through-the-traps.md)).
 [Phase 1187](../phases/1187-the-rows-that-were-already-done.md),
 [finding 1187](../findings/1187-the-board-offered-finished-work.md).
 

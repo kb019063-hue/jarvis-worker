@@ -26,7 +26,7 @@ python3 tools/conformance/run_wpt.py --self-test           # what a .any.js test
 
 Copied from `web-platform-tests/wpt` at commit
 `f2b7b7add021b5f40e30c65dd348135058996249` (14 November 2026), unchanged:
-268 files, `MANIFEST.txt` has the Git blob id of each as that commit has it,
+366 files, `MANIFEST.txt` has the Git blob id of each as that commit has it,
 and the runner checks the files against it before every run. Do not edit a
 test. To take a newer copy, replace the files and write the manifest again
 from upstream's tree.
@@ -58,8 +58,11 @@ current, and the manifest check cannot see the difference.
 | `css/css-grid/parsing/` | 60 test files, 1 metadata file (`WEB_FEATURES.yml`) | the grid track properties, named lines and `grid-template-areas`, the `repeat()` notation including auto-fill/auto-fit, the shorthands and their serialization |
 | `css/support/`, `css/css-grid/support/` | 7 support files | what the parsing tests include (`parsing-testcommon.js`, `computed-testcommon.js`, `shorthand-testcommon.js`, `grid-child-utils.js`, three stylesheets) |
 | `encoding/` | 34 test files (18 of them `.any.js`), 5 scripts and `.headers` sidecars, 16 resources | `bom-handling`, `remove-only-one-bom`, `utf-32` and `utf-32-from-win1252`, and the `legacy-mb-{japanese,korean,tchinese}` error pages: each test iframes a document in a legacy encoding and reads the text it decoded to, which is the byte-level check on the tables of the Encoding Standard. Since Phase 1328 the script tests too — `TextDecoder`'s arguments, byte-order marks, end of queue, `fatal`, `ignoreBOM`, labels, streaming and the surrogate and mistake vectors, `TextEncoder`'s legacy labels and surrogates, `encodeInto`'s tail, the replacement encodings, the unsupported ones, and `iso-2022-jp` — the half of the suite that calls the browser's own decoder |
+| `streams/` | 68 test files, 4 resources | since Phase 1389: `ReadableStream`, its byte streams and BYOB reads, `tee`, `from` and async iteration, `WritableStream`, `TransformStream`, the pipes and what they propagate, the two queuing strategies, garbage collection under way |
+| `encoding/streams/` | 10 test files, 2 resources | `TextDecoderStream` and `TextEncoderStream`: characters cut between chunks, back pressure, chunks of the wrong type |
+| `fetch/api/response/` | 11 test files, 2 support files | a `Response` made from a stream, and when its body is disturbed, locked or unusable |
 | `resources/testharness.js`, `common/subset-tests.js` | 2 | the harness, and the subset runner `big5-decode-extra.html` counts its 2,472 subtests with |
-| `dom/common.js`, `dom/constants.js`, `common/` | 5 | what the tests include, and three documents (`blank.html`, `dummy.xml`, `dummy.xhtml`) some load into a frame |
+| `dom/common.js`, `dom/constants.js`, `common/` | 6 | what the tests include, and three documents (`blank.html`, `dummy.xml`, `dummy.xhtml`) some load into a frame |
 | `fonts/` | 3 | Ahem and its stylesheet, used by two grid tests |
 | `LICENSE.md` | 1 | the licence of the tests |
 
@@ -78,7 +81,7 @@ since Phases 127 and 163 (with `{stream: true}` decoding and `encodeInto()`),
 so 18 of them were taken in Phase 1328 — the runner makes the page a `.any.js`
 file does not have ("How a test is run", below). The rest of that half is not
 vendored yet, and each file left is a thing the runner cannot do rather than a
-page it cannot read: `streams/` wants Web Streams, `idlharness.any.js` wants
+page it cannot read: `idlharness.any.js` wants
 WebIDL and `/resources/idlharness.js`, the five files that include
 `/common/sab.js` or `/common/subset-tests.js` (`encodeInto`, `textdecoder-copy`,
 `textdecoder-streaming`, `api-invalid-label`, `textdecoder-fatal-single-byte`)
@@ -89,6 +92,15 @@ tables, and `iso-2022-jp-encoder.html` and `big5-encoder.html` submit a form to
 a legacy encoder. The `.window.js` files are the same shape as the `.any.js`
 ones (`single-byte-decoder-iframe.window.js`, `unsupported-labels.window.js`)
 and want the runner to read their `// META:` too.
+
+Left out of `streams/`: `transferable/` (a stream cannot be posted to another
+agent here), `idlharness.any.js`, the `.window.js` files, the crash tests that
+are pages without a harness, and the `.tentative` ones. Two files wait for
+WebAssembly, which another pull request adds: `non-transferable-buffers.any.js`
+needs a `WebAssembly.Memory`, and `encoding/streams/decode-utf8.any.js` makes
+its `SharedArrayBuffer` through one (its `ArrayBuffer` half passed when it was
+run by hand). Of `fetch/api/response/` only the files about streams are here;
+`response-cancel-stream.any.js` needs a server that answers slowly.
 
 Left out of `domparsing/`: streaming and Trusted Types tests, and `.sub.html`
 server-substitution tests. Left out of `css/`: the layout suites, `animation/`,
@@ -148,9 +160,12 @@ with `--quiet`.
 The runner fails when a subtest fails that is not listed, and when a listed
 one passes, so the list stays what is true today.
 
-**10,128 of 10,384 subtests pass. 256 are listed:** the 7 below from the DOM
-suites, the 2 of the encoding suite's script tests (a section of its own, under
-this one), and these 247 from the CSS parsing suites.
+**11,513 of 11,770 subtests pass. 257 are listed:** the 7 below from the DOM
+suites, 3 of `fetch/api/response` (`no-body-form-data`: `formData()` of a
+body does not exist, since the engine writes `multipart/form-data` and does not
+read it), and these 247 from the CSS parsing suites. The encoding suite's
+script tests had 1 row here until Phase 1434 and have none now; the section
+below says what it was.
 
 | Reason | Subtests | What it is |
 | :--- | ---: | :--- |
@@ -170,8 +185,9 @@ conversion order, GBK's lead byte, ISO-2022-JP's mode across a fatal throw, and
 the two `streaming-reprocess` subtests, all four measured through the engine
 before and after (the write-up is
 [`docs/phases/1337-four-decoder-states-the-script-tests-read-wrong.md`](../../docs/phases/1337-four-decoder-states-the-script-tests-read-wrong.md)).
-Of the other two, the page too slow for the runner was a speed boundary; the
-EUC-JP row was not a defect at all.
+Of the other two, the EUC-JP row was not a defect at all, and the page the
+runner called too slow was not the interpreter's speed: it was this runner's
+own page spending most of each assertion on a log it never reads (Phase 1434).
 
 **What happened.** The copy this directory pinned is 14 November 2026. Five
 days later the standard's `decode()` gained a step: when it throws, it sets
@@ -197,11 +213,29 @@ it was fixed, and `WPT_FLOOR` went 10,128 → 10,135 with the total 10,384 →
 and
 [`docs/findings/1357-the-standard-moved-under-the-vendored-tests.md`](../../docs/findings/1357-the-standard-moved-under-the-vendored-tests.md).
 
-One row is what is left:
+**What Phase 1434 did.** The one row left was `too-slow-for-the-runner`:
+`encodeInto-tail-unmodified.any.js` calls `assert_equals` once per byte the
+encoder did not write, 1,721,440 times inside one `test()`, and the page had
+not finished after ten minutes where the runner allows 60 seconds (600 in the
+sanitizer job). The entry said the interpreter took about half a millisecond
+per assertion, and that was not what the time went on. testharness.js keeps
+every assertion it is given — its `settings.output` is true by default and a
+page has a document, so `tests.output` follows — and `assert_wrapper` then
+calls `tests.set_assert` with the arguments, `get_stack()` (a stack read,
+`document.getElementsByTagName("script")`, and a `new RegExp` per assertion,
+which is 6 µs on its own) and `tests.set_assert_status`, keeping all of it in
+`tests.asserts_run`. Measured in the page: 20,000 `assert_true(true)` calls
+took 1,379 ms with the log on and 140 ms with `setup({output: false})`, so 62
+of the 69 µs an assertion cost were the log. Nothing here reads that log — the
+reporter prints a line per subtest and once for the harness — so the reporter
+now turns it off, and the file passes in 14 s. `make wpt` on this two-core
+sandbox went from 1 m 16 s to 18 s, the list from 255 rows to 254, `WPT_FLOOR`
+from 10,135 to 10,136.
 
-| Word | Subtests | What it is |
-| :--- | ---: | :--- |
-| `too-slow-for-the-runner` | 1 | `encodeInto-tail-unmodified.any.js` calls `assert_equals` once per byte the encoder did not write, which is somewhere near two million of them, and this engine's interpreter and harness take about half a millisecond for one: a run with the first 4 of its 70 prefix lengths takes 28 seconds, and the whole page had not finished after 20 minutes, where the runner allows 60 seconds (600 in the sanitizer job). It is a speed boundary and not a behaviour one; the `(harness)` row it reports is the runner's own `TIMEOUT` |
+What is left of the file's cost is the engine's own floor: 1,721,440
+assertions at 8 µs each is 14 s, of which a comparison that passes is about
+2 µs. That is a speed boundary of the interpreter's, and it is not this row's
+any more.
 
 The five defects Phase 1337 did find are written up in
 [`docs/findings/1328-the-encoding-script-tests-find-five-decoder-defects.md`](../../docs/findings/1328-the-encoding-script-tests-find-five-decoder-defects.md)

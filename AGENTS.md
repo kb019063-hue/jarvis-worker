@@ -690,10 +690,6 @@ was when the last watch ended.
 | | | | |
 | [Accessibility beyond Element’s ARIA string reflection](docs/tasks/1421-accessibility-beyond-aria-strings.md) | `src/js/DomElementBindings.cpp`, `src/js/DomHtmlBindings.cpp`, `include/litebird/dom/Element.hpp` | Phase 1421 | L |
 | | | | |
-| ~~**`Selection.modify` measures line-movement caret columns at normal width**~~ **Done in Phase 1346** ([phase](docs/phases/1346-selection-modify-uses-fragment-font-width.md), [finding](docs/findings/1346-selection-modify-used-normal-width-for-caret-columns.md)) ([task](docs/tasks/1325-a-range-rect-is-measured-at-the-normal-width.md)) | | | |
-| | | | |
-| ~~**A non-empty `Range` has no client rectangles or bounding box**~~ **Done in Phase 1372** ([phase](docs/phases/1372-a-range-rect-is-measured-in-the-face-the-page-asked-for.md), [finding](docs/findings/1372-the-range-asked-for-the-normal-face.md)) ([task](docs/tasks/1346-range-rectangles-return-empty-geometry.md)) | | | |
-| | | | |
 | ~~**A range's rectangle takes no unit snap, a `br` the range holds whole has no caret, a gap the line collapses away splits one node's run, and an inline under a covered inline of its own shows a box of its own**~~ **Done in Phase 1387** ([phase](docs/phases/1387-a-range-answers-its-client-rectangles.md), [finding](docs/findings/1387-four-rect-semantics-the-fold-found-and-mended.md)) ([task](docs/tasks/1387-a-range-rect-edges-take-no-unit-snap.md)) | | | |
 | | | | |
 | **A font with no `smcp` gets no small caps: Chromium uppercases and shrinks, and `ctx.fontVariantCaps` and `font-feature-settings: "smcp" 1` select no face either** ([task](docs/tasks/1349-small-caps-a-font-does-not-have.md)) | | [phase 1349](docs/phases/1349-font-variant-caps-asks-the-font-for-its-caps.md) | found by 1349 |
@@ -866,10 +862,7 @@ was when the last watch ended.
 | | | | |
 | **`getComputedStyle` answers the element's own style for `::first-line` and every other pseudo-element** ([task](docs/tasks/930-getcomputedstyle-answers-the-elements-own-style-for-every-other.md)) | | | |
 | | | | |
-| ~~**The engine reads at most 256 stylesheets: a page with more has no rule, and no generated box, after the 256th**~~ **Done in Phase 1230** ([phase](docs/phases/1230-a-document-reads-all-its-stylesheets.md), [finding](docs/findings/1230-the-256th-sheet-was-the-last-one-read.md)) ([task](docs/tasks/990-the-engine-reads-at-most-256-stylesheets.md)) | | | |
 | **The record of a written sheet ends when the browser's sheet does** ([task](docs/tasks/1107-the-record-of-a-written-sheet-ends-when-the-browsers-does.md)) | | | |
-| | | | |
-| ~~**An inline generated box takes no padding, border or margin: it is laid out as its text alone**~~ **Done in Phase 1172** ([phase](docs/phases/1172-inline-generated-boxes-take-inline-edges.md), [finding](docs/findings/1172-an-inline-pseudo-was-only-a-text-run.md)) ([task](docs/tasks/990-an-inline-generated-box-takes-no-padding-border-or-margin.md)) | | | |
 | | | | |
 | **An `inline-flex` or `inline-grid` box is laid out as a block-level box: it is as wide as its containing block** ([task](docs/tasks/990-an-inline-flex-or-inline-grid-box-is-laid-out-as-a-block-level-box.md)) | | | |
 | | | | |
@@ -889,7 +882,7 @@ was when the last watch ended.
 | | | | |
 | **An inline box's rectangle is as tall as its line-height, where Chromium 158 gives the font's own height** ([task](docs/tasks/990-an-inline-boxs-rectangle-is-a-line-height-tall.md)) | | | |
 | | | | |
-| **A line box is as tall as its strut's line-height, not as the face's ink that spills out of it** — since Phase 1402 a `line-height` smaller than the face's content area (negative half-leading) no longer grows the line to the baseline inside it, so `font: 16px/8px` is an 8px line where it was 9 and every box after it stands where Chromium puts it; the line's reported baseline keeps the true value. Since Phase 1422 a smaller *font* inside a short line is 10px here and in Chromium; the table-cell and replaced-inline questions remain open ([phase](docs/phases/1422-a-smaller-font-in-a-short-line.md), [finding](docs/findings/1422-the-short-line-lost-the-fragments-extent.md), [task](docs/tasks/1402-a-line-box-is-as-tall-as-its-struts-line-height.md), [phase](docs/phases/1402-a-line-box-is-as-tall-as-its-struts-line-height.md), [finding](docs/findings/1402-the-line-took-its-height-from-the-baseline.md)) | | | |
+| **A line box is as tall as its strut's line-height, not as the face's ink that spills out of it** ([task](docs/tasks/a-line-box-is-as-tall-as-its-struts-line-height-not-as-the.md)) | | | |
 | | | | |
 | **An inline box's background colour is painted over its line box, and a gradient on it is not painted** ([task](docs/tasks/1106-an-inline-boxs-background-colour-is-painted-over-its-line-box.md)) | | | |
 | | | | |
@@ -941,10 +934,6 @@ was when the last watch ended.
 | | | | |
 | ~~**The layout never reads `aspect-ratio`: a box with a definite width takes no height from its ratio**~~ **Done in Phase 1279** ([task](docs/tasks/1267-the-layout-never-reads-aspect-ratio.md)) | | | |
 | | | | |
-| | | | |
-| ~~**A box answers the area it would scroll**~~ ([task](docs/tasks/a-box-answers-the-area-it-would-scroll.md)) | | [phase 1355](docs/phases/1355-a-scroll-offset-moves-what-the-box-holds.md) | the offsets move it |
-| | | | |
-| ~~**A run is shaped under `defaultLangSys` whatever language the page writes it in**~~ **Done in Phase 1350** ([phase](docs/phases/1350-the-language-a-run-is-written-in-selects-its-language-system.md)) ([task](docs/tasks/1350-a-run-is-shaped-under-the-language-it-is-written-in.md)) | | | |
 | | | | |
 | **scrollIntoView: transformed geometry and asynchronous boundaries** ([task](docs/tasks/1373-scroll-into-view-boundaries.md)) | | | |
 | | | | |

@@ -12,7 +12,7 @@
 
 **Phase 769** ([phase](../phases/769-origin-auth-prompt-subresources.md), [finding](../findings/769-page-subresources-could-not-prompt-for-origin-authentication.md)) extends the existing origin `401` prompt and stored-credential flow to page-initiated HTTP(S) requests through `load_for_page`. It prompts only after an origin challenge, uses the challenged origin and its offered realm, preserves stored-credential precedence and Digest stale handling, and obeys the request's credentials mode: `omit` skips both stored auth and prompting. Proxy `407` authentication remains separate.
 
-**Still open:** Digest challenges with charsets other than UTF-8 remain out of scope; `Basic` remains unnormalized because RFC 7617 does not require normalization.
+**Phase 1358** ([phase](../phases/1358-a-digest-challenge-naming-a-charset-is-answered-not-refused.md), [finding](../findings/1358-a-charset-was-refused-where-references-answer.md)) answers challenges naming other charsets: the refusal is gone on both the stored-credential and prompt paths, and the credential is digested in NFC UTF-8 whatever the parameter names — as Chromium (parameter dropped unrecognised, UTF-8 always) and libcurl 7.88 (measured live, every spelling answered in UTF-8) both do; suite `1358-a-digest-challenge-naming-a-charset-is-answered.cpp` proves it over a loopback origin. **Still open:** `Basic` remains unnormalized because RFC 7617 does not require normalization.
 
 ## Files
 
@@ -20,7 +20,7 @@
 
 ## Described in
 
-`docs/phases/113-http-authentication-challenges.md`, `docs/phases/115-the-rest-of-http-authentications-challenge.md`, `docs/phases/162-digest-stale-retries.md`, `docs/phases/434-proxy-authorization.md`, `docs/phases/492-http-https-websocket-proxy-routing-and-digest-407.md`, `docs/phases/729-origin-auth-prompt-callback.md`, `docs/phases/760-proxy-auth-prompt-callback.md`, `docs/phases/769-origin-auth-prompt-subresources.md`, `docs/findings/117-a-401-was-just-a-failed-load.md`, `docs/findings/120-a-published-vector-can-be-wrong.md`, `docs/findings/167-stale-digest-nonce-is-not-a-refusal.md`, `docs/findings/492-http-https-websocket-proxy-routing-and-digest-407.md`, `docs/findings/729-origin-auth-prompt-callback.md`, `docs/findings/760-proxy-407-had-no-embedder-prompt.md`, `docs/findings/769-page-subresources-could-not-prompt-for-origin-authentication.md`
+`docs/phases/113-http-authentication-challenges.md`, `docs/phases/115-the-rest-of-http-authentications-challenge.md`, `docs/phases/162-digest-stale-retries.md`, `docs/phases/434-proxy-authorization.md`, `docs/phases/492-http-https-websocket-proxy-routing-and-digest-407.md`, `docs/phases/729-origin-auth-prompt-callback.md`, `docs/phases/760-proxy-auth-prompt-callback.md`, `docs/phases/769-origin-auth-prompt-subresources.md`, `docs/findings/117-a-401-was-just-a-failed-load.md`, `docs/findings/120-a-published-vector-can-be-wrong.md`, `docs/findings/167-stale-digest-nonce-is-not-a-refusal.md`, `docs/findings/492-http-https-websocket-proxy-routing-and-digest-407.md`, `docs/findings/729-origin-auth-prompt-callback.md`, `docs/findings/760-proxy-407-had-no-embedder-prompt.md`, `docs/findings/769-page-subresources-could-not-prompt-for-origin-authentication.md`, `docs/phases/1358-a-digest-challenge-naming-a-charset-is-answered-not-refused.md`, `docs/findings/1358-a-charset-was-refused-where-references-answer.md`, `tests/suites/1358-a-digest-challenge-naming-a-charset-is-answered.cpp`
 
 ## Note
 

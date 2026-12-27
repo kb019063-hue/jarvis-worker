@@ -330,17 +330,22 @@ TEST(intl_datetimeformat_answers_the_four_locale_patterns) {
                () => new Intl.DateTimeFormat('en-US', { timeStyle: 'tiny' })), true);
             eq('NaN', kind(RangeError, () => new Intl.DateTimeFormat('en-US').format(NaN)), true);
             eq('Infinity', kind(RangeError, () => new Intl.DateTimeFormat('en-US').format(Infinity)), true);
-            // A component option is refused rather than ignored: answering a
-            // `year: 'numeric'` request with a `dateStyle` would be a wrong
-            // answer, and Node throws here too when the two are mixed.
-            eq('component option refused', kind(RangeError,
-               () => new Intl.DateTimeFormat('en-US', { year: 'numeric' })), true);
-            eq('component option named', (() => {
-               try { new Intl.DateTimeFormat('en-US', { weekday: 'long' }); return ''; }
-               catch (e) { return e.message; }
-            })().indexOf('weekday') >= 0, true);
-            eq('hour12 against the locale clock', kind(RangeError,
+            // A component option answers its own pattern since phase 1364, and
+            // is still refused where it mixes with a `dateStyle`, which is
+            // what Node throws on too.
+            eq('component option answers its own pattern',
+               new Intl.DateTimeFormat('en-US', { year: 'numeric', timeZone: 'UTC' })
+                   .format(Date.UTC(2026, 0, 2)), '2026');
+            eq('component with a dateStyle is refused', kind(RangeError,
+               () => new Intl.DateTimeFormat('en-US', { dateStyle: 'short', weekday: 'long' })), true);
+            // `hour12` picks the clock for a component time since phase 1364;
+            // against a `timeStyle`, whose pattern is one fixed string, it is
+            // still refused (a Node formatter would answer `15:04`).
+            eq('hour12 against the locale clock with a timeStyle', kind(RangeError,
                () => new Intl.DateTimeFormat('en-US', { timeStyle: 'short', hour12: false })), true);
+            eq('hour12 picks the clock for a component time',
+               new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: 'numeric', hour12: false, timeZone: 'UTC' })
+                   .format(Date.UTC(2026, 0, 2, 15, 4)), '15:04');
             eq('hour12 with the locale clock',
                new Intl.DateTimeFormat('en-US', { timeStyle: 'short', hour12: true, timeZone: 'UTC' })
                    .format(Date.UTC(2026, 0, 2, 15, 4)), '3:04 PM');

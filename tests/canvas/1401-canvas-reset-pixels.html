@@ -1,0 +1,13 @@
+<!doctype html><meta charset="utf-8"><style>html,body{margin:0;background:white}canvas{display:block}</style><canvas id="c" width="320" height="80"></canvas><script>
+var out=document.getElementById('c').getContext('2d');out.fillStyle='white';out.fillRect(0,0,320,80);
+function paint(x){
+ x.fillStyle='#ff0000';x.fillRect(0,0,160,20);
+ x.setLineDash([4,4]);x.lineDashOffset=2;x.globalAlpha=0.5;x.lineWidth=6;x.strokeStyle='#00ff00';
+ x.beginPath();x.moveTo(0,30);x.lineTo(160,30);x.stroke();
+ x.reset();
+ x.fillStyle='#0000ff';x.fillRect(0,40,160,20);
+ x.setLineDash([6,3]);x.beginPath();x.moveTo(0,70);x.lineTo(160,70);x.stroke();
+}
+var a=document.createElement('canvas');a.width=160;a.height=80;paint(a.getContext('2d'));out.drawImage(a,0,0);
+var b=new OffscreenCanvas(160,80),x=b.getContext('2d');paint(x);out.putImageData(x.getImageData(0,0,160,80),160,0);
+</script>

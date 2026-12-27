@@ -82,7 +82,11 @@ enum class Display : uint8_t {
     /// generates a marker box outside it (CSS Lists 3). Layout keeps the value
     /// distinct from `Block` so the marker is made where layout builds the box,
     /// and the principal box itself lays out as a block.
-    ListItem
+    ListItem,
+    /// CSS Display 3 §2.2: `flow-root` is a block-level box whose contents
+    /// form an independent block formatting context. It lays out as a block,
+    /// but keeps its identity so float containment can be answered.
+    FlowRoot
 };
 
 /// CSS `overflow` values (only "does this establish a BFC" matters to layout).
@@ -221,7 +225,13 @@ enum class Position : uint8_t {
     Static,
     Relative,
     Absolute,
-    Fixed
+    Fixed,
+    /// `position: sticky` (CSS Position 3 §3.4): in flow like `static`, a
+    /// containing block and a layer like `relative`, and shifted towards the
+    /// scrollport's sticky view rectangle as that scrollport scrolls. The
+    /// numbering is the one `Element::layout_position` keeps, so `Sticky` is 4
+    /// and nothing before it moved (Phase 1372-shaped work).
+    Sticky
 };
 
 enum class BoxSizing : uint8_t {
@@ -303,6 +313,19 @@ enum class BackgroundSizeMode : uint8_t {
     Explicit
 };
 
+/// CSS `object-fit` (CSS Images 3 §4.4): how a replaced element's picture
+/// is sized inside its content box. The initial value is `fill` — the
+/// picture stretched to the box, which is all this engine painted before
+/// Phase 1418. `scale-down` behaves as `none` or `contain`, whichever
+/// scales the picture down less.
+enum class ObjectFit : uint8_t {
+    Fill,
+    Contain,
+    Cover,
+    None,
+    ScaleDown
+};
+
 /// One component of `background-position` or the explicit `background-size`:
 /// a length in px, a percentage, or (for size alone) the `auto` keyword.
 struct BackgroundComponent {
@@ -354,6 +377,33 @@ enum class FontKerning : uint8_t {
     Auto,
     Normal,
     None
+};
+
+/// CSS `font-variant-caps` (CSS Fonts 4 §6.2): one keyword, not a set, so it is
+/// kept as the specified value -- `getComputedStyle` and the `font-variant`
+/// shorthand's serialisation both answer the word the author wrote.
+enum class FontVariantCaps : uint8_t {
+    Normal,
+    SmallCaps,
+    AllSmallCaps,
+    PetiteCaps,
+    AllPetiteCaps,
+    Unicase,
+    TitlingCaps
+};
+
+/// The OpenType features `font-variant-caps` asks the font for, §6.2's table,
+/// as a bitmask of the same shape the shaper takes. Mirrored by
+/// `TrueTypeFont::CapsFlags`, as `FontVariantLigatures` is by its own; the two
+/// must agree, which `TrueTypeFont`'s `static_assert`s check.
+struct CapsFeature {
+    static constexpr uint8_t None = 0u;
+    static constexpr uint8_t SmallCaps = 1u << 0;         // `smcp`
+    static constexpr uint8_t CapsToSmallCaps = 1u << 1;   // `c2sc`
+    static constexpr uint8_t PetiteCaps = 1u << 2;        // `pcap`
+    static constexpr uint8_t CapsToPetiteCaps = 1u << 3;  // `c2pc`
+    static constexpr uint8_t Unicase = 1u << 4;           // `unic`
+    static constexpr uint8_t TitlingCaps = 1u << 5;       // `titl`
 };
 
 /// CSS `font-variant-ligatures`: bitmask matching `TrueTypeFont::LigatureFlags`.
@@ -646,6 +696,14 @@ struct ComputedStyle {
     /// against the viewport — the display list's viewport rect, the root box's
     /// border box — while its painting area stays the box's own clip.
     std::vector<BackgroundAttachment> background_attachment_layers{BackgroundAttachment::Scroll};
+    /// CSS `object-fit` (CSS Images 3 §4.4) and `object-position` (§4.3):
+    /// how a replaced element's picture fills its content box and where it
+    /// stands when the fit leaves room. Neither is inherited; `fill` and
+    /// `50% 50%` are their initial values, and the painter reads them at
+    /// the image's two emission sites (Phase 1418, row 118).
+    ObjectFit object_fit{ObjectFit::Fill};
+    BackgroundComponent object_position_x{50.0f, true, false};
+    BackgroundComponent object_position_y{50.0f, true, false};
     bool dark_color_scheme{false};
     /// The element's own `zoom` as a number (CSS Viewport 1 §5.3, Phase 1310):
     /// `normal` is 1, a percentage is its share, and a zoom that is not a
@@ -822,6 +880,48 @@ struct ComputedStyle {
     uint8_t ligature_flags() const {
         return static_cast<uint8_t>((font_variant_ligatures | font_feature_lig_enable) &
                                     ~font_feature_lig_disable);
+    }
+
+    /// CSS `font-variant-caps`. Inherited, like the rest of the font group: a
+    /// `<p>` that asks for small caps asks for them in the `<span>`s that hold
+    /// its words, and a property that stopped at the element would leave the
+    /// very children that hold the text in full size.
+    FontVariantCaps font_variant_caps{FontVariantCaps::Normal};
+
+    /// The features that value names, for the shaper (CSS Fonts 4 §6.2).
+    uint8_t caps_flags() const {
+        switch (font_variant_caps) {
+        case FontVariantCaps::SmallCaps:
+            return CapsFeature::SmallCaps;
+        case FontVariantCaps::AllSmallCaps:
+            return static_cast<uint8_t>(CapsFeature::SmallCaps | CapsFeature::CapsToSmallCaps);
+        case FontVariantCaps::PetiteCaps:
+            return CapsFeature::PetiteCaps;
+        case FontVariantCaps::AllPetiteCaps:
+            return static_cast<uint8_t>(CapsFeature::PetiteCaps | CapsFeature::CapsToPetiteCaps);
+        case FontVariantCaps::Unicase:
+            return CapsFeature::Unicase;
+        case FontVariantCaps::TitlingCaps:
+            return CapsFeature::TitlingCaps;
+        case FontVariantCaps::Normal:
+            break;
+        }
+        return CapsFeature::None;
+    }
+
+    /// The keyword for `getComputedStyle` and for the two shorthands that carry
+    /// it (`font`, `font-variant`).
+    const char* font_variant_caps_name() const {
+        switch (font_variant_caps) {
+        case FontVariantCaps::SmallCaps: return "small-caps";
+        case FontVariantCaps::AllSmallCaps: return "all-small-caps";
+        case FontVariantCaps::PetiteCaps: return "petite-caps";
+        case FontVariantCaps::AllPetiteCaps: return "all-petite-caps";
+        case FontVariantCaps::Unicase: return "unicase";
+        case FontVariantCaps::TitlingCaps: return "titling-caps";
+        case FontVariantCaps::Normal: break;
+        }
+        return "normal";
     }
     /// The `font-family` list exactly as it was written — quotes, commas and
     /// all. It is not resolved here: which file on the host answers to a name
@@ -1214,7 +1314,7 @@ struct ComputedStyle {
     bool contains_paint() const { return (containment & static_cast<uint8_t>(Containment::Paint)) != 0; }
     bool contains_size() const { return (containment & static_cast<uint8_t>(Containment::Size)) != 0; }
 
-    bool is_block() const { return display == Display::Block; }
+    bool is_block() const { return display == Display::Block || display == Display::FlowRoot; }
     bool is_inline_block() const {
         return display == Display::InlineBlock ||
                (inline_outside && (display == Display::Flex || display == Display::Grid ||
@@ -1238,8 +1338,8 @@ struct ComputedStyle {
         if (inline_outside && (display == Display::Flex || display == Display::Grid ||
                                display == Display::InlineFlex || display == Display::InlineGrid ||
                                display == Display::Table || display == Display::InlineTable)) return false;
-        return display == Display::Block || display == Display::ListItem ||
-               display == Display::Flex ||
+        return display == Display::Block || display == Display::FlowRoot ||
+               display == Display::ListItem || display == Display::Flex ||
                display == Display::Grid || display == Display::Table ||
                display == Display::TableRow || display == Display::TableCell ||
                display == Display::TableRowGroup;

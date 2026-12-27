@@ -29,4 +29,8 @@ namespace litebird {
 // interpreted as a control. The `--dump-dom-webplatform` data is not filtered.
 std::string terminal_safe(std::string text);
 
+// For page-controlled fields embedded in one structured dump line.
+// Unlike terminal_safe, represent tabs and newlines visibly.
+std::string terminal_safe_line(std::string text);
+
 } // namespace litebird

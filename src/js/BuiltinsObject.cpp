@@ -83,6 +83,24 @@ bool parse_array_index(const std::string& name, size_t& out) {
 std::vector<std::string> reflected_own_keys(const JsValue& object, bool include_non_enumerable) {
     std::vector<std::string> keys;
     if (litebird::dom::cross_origin_own_keys(object, include_non_enumerable, keys)) return keys;
+    // A proxy's own keys are its ownKeys trap's (or its target's), string keys
+    // only here — the symbol-keyed ones belong to getOwnPropertySymbols, and
+    // the engine's internal spellings of symbols are not property names. The
+    // enumerable-only ask filters by the descriptors the gopd question gives,
+    // and a key with no descriptor is skipped, as §7.3.23 has it.
+    if (js_value_is_proxy(object)) {
+        std::vector<std::string> names;
+        for (const std::string& key : js_proxy_own_keys(object)) {
+            JsValue symbol;
+            if (js_symbol_from_key(key, symbol)) continue;
+            if (!include_non_enumerable) {
+                const JsValue descriptor = js_proxy_get_own_property_descriptor(object, key);
+                if (descriptor.is_undefined() || !descriptor.get_property("enumerable").is_truthy()) continue;
+            }
+            names.push_back(key);
+        }
+        return names;
+    }
     return object.own_keys(include_non_enumerable);
 }
 
@@ -168,6 +186,12 @@ std::vector<std::string> assign_keys(const JsValue& object, bool enumerable_only
 }
 
 JsValue descriptor_for(const JsValue& object, const std::string& key) {
+    // A proxy's own descriptor is its getOwnPropertyDescriptor trap (or its
+    // target's): nothing of the accounts below is asked of it, because it
+    // holds no properties of its own for them to describe.
+    if (js_value_is_proxy(object)) {
+        return js_proxy_get_own_property_descriptor(object, key);
+    }
     {
         // A cross-origin WindowProxy or Location describes exactly its
         // exposed keys, each configurable, and nothing else (HTML §7.2.3.5,
@@ -404,9 +428,14 @@ JsValue descriptor_for(const JsValue& object, const std::string& key) {
 /// own to prevent), and a non-configurable property fails both.
 bool test_integrity_level(const JsValue& object, bool frozen) {
     // `[[IsExtensible]]`, asked the same way `Object.isExtensible` asks it: an
-    // object with no cell of its own has nothing to prevent.
-    const JsObject* cell = object.property_cell();
-    const bool extensible = !cell || cell->extensible;
+    // object with no cell of its own has nothing to prevent. A proxy is asked
+    // through its isExtensible trap, which throws when it disagrees with its
+    // target.
+    const bool extensible = [&] {
+        if (js_value_is_proxy(object)) return js_proxy_is_extensible(object);
+        const JsObject* cell = object.property_cell();
+        return !cell || cell->extensible;
+    }();
     if (object.is_object_like() && !extensible) {
         for (const std::string& key : reflected_own_keys(object, true)) {
             // `descriptor_for` is the same account `getOwnPropertyDescriptor`
@@ -673,6 +702,27 @@ bool define_parsed_descriptor(JsValue object, const std::string& key,
     const bool array_length = cell && cell->is_array && cell->klass != ObjectClass::Arguments && key == "length";
     bool has_requested_length = false;
     size_t requested_length = 0;
+
+    // A String object's characters and its `length` are non-configurable,
+    // non-writable virtual properties (`descriptor_for` describes them): a
+    // definition is refused unless it names exactly what is already there,
+    // and the characters cannot become accessors.
+    if (cell && cell->klass == ObjectClass::String) {
+        const JsValue* wrapped = js_wrapped_primitive(object);
+        size_t char_at = 0;
+        const bool is_char = wrapped && wrapped->type == JsType::String &&
+                             parse_index(key, char_at) && char_at < wrapped->string_val.length();
+        if (is_char || key == "length") {
+            const JsValue current = object.get_property(key);
+            bool allowed = !wants_accessor;
+            if (configurable.present && configurable.value.is_truthy()) allowed = false;
+            if (writable.present && writable.value.is_truthy()) allowed = false;
+            if (enumerable.present && enumerable.value.is_truthy() != is_char) allowed = false;
+            if (value.present && !js_same_value(value.value, current)) allowed = false;
+            if (!allowed) return refuse("Cannot redefine property: " + key);
+            return true;
+        }
+    }
 
     // Array elements are stored densely; attributes on them are not tracked.
     // An *accessor* already defined on the index is a different matter: it
@@ -1213,6 +1263,12 @@ bool ordinary_set_with_receiver(const JsValue& target, const std::string& key,
                         case JsExotic::SetResult::NotHandled: break;
                     }
                 } else {
+                    // A proxy found in the chain runs its set trap with the
+                    // receiver the call carries (the receiver is who
+                    // [[Set]] hands on), and its answer is the answer here.
+                    if (js_cell_is_proxy(hcell)) {
+                        return js_proxy_set_through_cell(hcell, key, value, receiver);
+                    }
                     if (!hcell->exotic->has(hcell, key)) return true;
                     bool enumerable = true, writable = true;
                     if (hcell->exotic->computed_property(hcell, key, enumerable, writable) && !writable) {
@@ -1266,16 +1322,10 @@ bool ordinary_set_with_receiver(const JsValue& target, const std::string& key,
     if (!receiver.is_object_like()) return false;
 
     JsValue receiver_object = receiver;
-    if (JsObject* rcell = receiver_object.property_cell()) {
-        if (rcell->exotic) {
-            bool exotic_result = false;
-            if (rcell->exotic->define_own_property(
-                    rcell, key, false, false, false, false, false, false, false,
-                    true, value, exotic_result)) {
-                return exotic_result;
-            }
-        }
-    }
+    // §10.1.9 step 4.b: the receiver's own descriptor decides where the write
+    // lands, and it is asked *before* the receiver's exotic [[DefineOwnProperty]]
+    // takes it — a proxy receiver's getOwnPropertyDescriptor trap must run
+    // ahead of its defineProperty trap, in that order, per assignment.
     const JsValue receiver_descriptor = descriptor_for(receiver_object, key);
     if (!receiver_descriptor.is_undefined()) {
         if (receiver_descriptor.has_own_property("get") ||
@@ -1284,9 +1334,35 @@ bool ordinary_set_with_receiver(const JsValue& target, const std::string& key,
             return false;
         }
         // This is a value-only [[DefineOwnProperty]] on a known writable own
-        // data property. set_property reaches that own slot without consulting
-        // inherited setters, and preserves its existing attributes.
+        // data property. An exotic receiver's own define takes it; a plain
+        // one writes its own slot and keeps its existing attributes.
+        if (JsObject* rcell = receiver_object.property_cell()) {
+            if (rcell->exotic) {
+                bool exotic_result = false;
+                if (rcell->exotic->define_own_property(
+                        rcell, key, false, false, false, false, false, false, false,
+                        true, value, exotic_result)) {
+                    return exotic_result;
+                }
+            }
+        }
         return receiver_object.set_property(key, value);
+    }
+    if (JsObject* rcell = receiver_object.property_cell()) {
+        if (rcell->exotic) {
+            bool exotic_result = false;
+            // CreateDataProperty is a definition of the full data descriptor:
+            // the flattened hook must say so, or the trap's rebuilt descriptor
+            // would drop the writable, enumerable and configurable bits.
+            if (rcell->exotic->define_own_property(
+                    rcell, key, false,
+                    true, true,
+                    true, true,
+                    true, true,
+                    true, value, exotic_result)) {
+                return exotic_result;
+            }
+        }
     }
     return receiver_object.create_data_property(key, value);
 }
@@ -1619,6 +1695,8 @@ JsValue structured_clone(const JsValue& value, CloneState& state) {
         switch (cell->klass) {
             case ObjectClass::WeakMap: throw_data_clone("#<WeakMap>");
             case ObjectClass::WeakSet: throw_data_clone("#<WeakSet>");
+            case ObjectClass::WeakRef: throw_data_clone("#<WeakRef>");
+            case ObjectClass::FinalizationRegistry: throw_data_clone("#<FinalizationRegistry>");
             case ObjectClass::Promise: throw_data_clone("#<Promise>");
             default: break;
         }
@@ -1738,6 +1816,25 @@ const char* kErrorNames[7] = {"Error", "TypeError", "RangeError", "SyntaxError",
 
 } // namespace
 
+/// The descriptor answer and key list the Proxy trap algorithms ask the target
+/// through (BuiltinsProxy.cpp): the file-local answers above, under external
+/// names because the anonymous namespace keeps those in.
+JsValue js_target_descriptor(const JsValue& object, const std::string& key) {
+    return descriptor_for(object, key);
+}
+
+std::vector<std::string> js_own_keys_for_forward(const JsValue& object, bool enumerable_only) {
+    return assign_keys(object, enumerable_only);
+}
+
+/// Ordinary [[Set]] with a receiver, for the Proxy set forward: the receiver
+/// steps (the gopd consult before the define) are this function's, and the
+/// tree-walk in JsValue.cpp does not ask them.
+bool js_ordinary_set_with_receiver(const JsValue& target, const std::string& key,
+                                   const JsValue& value, const JsValue& receiver) {
+    return ordinary_set_with_receiver(target, key, value, receiver);
+}
+
 // ---------------------------------------------------------------------------
 // The two own-property questions a built-in in another file asks
 // ---------------------------------------------------------------------------
@@ -1776,6 +1873,13 @@ bool js_own_property_is_enumerable(const JsValue& object, const std::string& key
 bool define_from_descriptor(JsValue object, const std::string& key, const JsValue& descriptor,
                             bool should_throw = true) {
     ensure_definition_target_is_same_origin(object);
+    // A proxy answers for its own definitions: the defineProperty trap (or the
+    // target's, worded as it words itself) with the invariants against the
+    // target. The ordinary path below would check the engine's own integrity
+    // bits, which no proxy cell carries.
+    if (js_value_is_proxy(object)) {
+        return js_proxy_define_descriptor(object, key, descriptor, should_throw);
+    }
     PropertyDescriptorRecord parsed = to_property_descriptor(descriptor);
     return define_parsed_descriptor(object, key, parsed, should_throw);
 }
@@ -2057,6 +2161,15 @@ void install_object_builtins(JsIntrinsics& realm) {
     js_define_method(object_ctor, "getOwnPropertySymbols", 1, [](Args args) {
         if (js_arg(args, 0).is_nullish()) js_throw_type_error("Cannot convert undefined or null to object");
         std::vector<JsValue> symbols;
+        // A proxy's symbols come from its ownKeys trap, in the order the trap
+        // gives — the property table below is one no proxy cell keeps.
+        if (js_value_is_proxy(js_arg(args, 0))) {
+            for (const std::string& key : js_proxy_own_keys(js_arg(args, 0))) {
+                JsValue symbol;
+                if (js_symbol_from_key(key, symbol)) symbols.push_back(symbol);
+            }
+            return JsValue::make_array(symbols);
+        }
         if (PropertyMap* table = own_table(js_arg(args, 0), false)) {
             for (const auto& entry : *table) {
                 JsValue symbol;
@@ -2108,6 +2221,23 @@ void install_object_builtins(JsIntrinsics& realm) {
     };
     js_define_method(object_ctor, "freeze", 1, [&](Args args) {
         const JsValue& object = js_arg(args, 0);
+        // A proxy's integrity level is its traps' work: preventExtensions
+        // through its trap, then { writable: false, configurable: false } on
+        // each own key through its defineProperty trap. The engine's own
+        // integrity bits are nothing of the proxy's to set (the cell holds
+        // none of the properties the level is made of).
+        if (js_value_is_proxy(object)) {
+            if (!js_proxy_prevent_extensions(object)) {
+                js_throw_type_error("'preventExtensions' on proxy: trap returned falsish");
+            }
+            for (const std::string& key : reflected_own_keys(object, true)) {
+                JsValue level = JsValue::make_object();
+                level.set_property("writable", JsValue::make_boolean(false));
+                level.set_property("configurable", JsValue::make_boolean(false));
+                define_from_descriptor(object, key, level);
+            }
+            return object;
+        }
         refuse_frozen_exotic(object);
         // Phase 852: a typed array with elements cannot be frozen: SetIntegrityLevel
         // makes each index non-writable, and a typed array refuses that. A
@@ -2150,6 +2280,22 @@ void install_object_builtins(JsIntrinsics& realm) {
     });
     js_define_method(object_ctor, "seal", 1, [&](Args args) {
         const JsValue& object = js_arg(args, 0);
+        // A proxy's integrity level is its traps' work, as freeze's comment
+        // has it: preventExtensions through its trap, then { configurable:
+        // false } on each own key through its defineProperty trap — the
+        // levels are made of the descriptors, and the descriptors live on the
+        // target, reached through the proxy's own questions.
+        if (js_value_is_proxy(object)) {
+            if (!js_proxy_prevent_extensions(object)) {
+                js_throw_type_error("'preventExtensions' on proxy: trap returned falsish");
+            }
+            for (const std::string& key : reflected_own_keys(object, true)) {
+                JsValue level = JsValue::make_object();
+                level.set_property("configurable", JsValue::make_boolean(false));
+                define_from_descriptor(object, key, level);
+            }
+            return object;
+        }
         refuse_frozen_exotic(object);
         if (JsObject* cell = object.property_cell(object.is_function())) {
             cell->sealed = true;
@@ -2164,6 +2310,15 @@ void install_object_builtins(JsIntrinsics& realm) {
     });
     js_define_method(object_ctor, "preventExtensions", 1, [&](Args args) {
         const JsValue& object = js_arg(args, 0);
+        // A proxy's extensibility is its preventExtensions trap's answer; the
+        // engine's bit is nothing of the proxy's to set. A falsish trap throws
+        // here, where Reflect.preventExtensions reports it.
+        if (js_value_is_proxy(object)) {
+            if (!js_proxy_prevent_extensions(object)) {
+                js_throw_type_error("'preventExtensions' on proxy: trap returned falsish");
+            }
+            return object;
+        }
         refuse_frozen_exotic(object);
         if (JsObject* cell = object.property_cell(object.is_function())) cell->extensible = false;
         return object;
@@ -2171,6 +2326,11 @@ void install_object_builtins(JsIntrinsics& realm) {
     js_define_method(object_ctor, "isExtensible", 1, [](Args args) {
         const JsValue& object = js_arg(args, 0);
         if (!object.is_object_like()) return JsValue::make_boolean(false);
+        // A proxy's answer is its isExtensible trap's (an invariant against
+        // the target throws from the dispatch).
+        if (js_value_is_proxy(object)) {
+            return JsValue::make_boolean(js_proxy_is_extensible(object));
+        }
         JsObject* cell = object.property_cell();
         return JsValue::make_boolean(!cell || cell->extensible);
     });
@@ -2220,7 +2380,11 @@ void install_object_builtins(JsIntrinsics& realm) {
         if (JsObject* cell = object.is_function() ? object.function_cell() : object.property_cell()) {
             JsObject* target = proto.type == JsType::Null ? nullptr : proto.as_prototype();
             if (!js_set_prototype(cell, target)) {
-                js_throw_type_error(cell->extensible ? "Cyclic __proto__ value" : "Object is not extensible");
+                // A proxy's refusal is its setPrototypeOf trap's; V8 words it
+                // with a bare `undefined` where the property name would be.
+                js_throw_type_error(js_cell_is_proxy(cell)
+                    ? std::string("'setPrototypeOf' on proxy: trap returned falsish for property 'undefined'")
+                    : (cell->extensible ? "Cyclic __proto__ value" : "Object is not extensible"));
             }
         }
         return object;
@@ -2561,7 +2725,14 @@ void install_object_builtins(JsIntrinsics& realm) {
         // cross-origin answer first and falls back to the copy list.
         JsValue object = require_object(js_arg(args, 0), "Reflect.ownKeys");
         std::vector<std::string> keys;
-        if (!litebird::dom::cross_origin_own_keys(object, true, keys)) keys = assign_keys(object, false);
+        if (js_value_is_proxy(object)) {
+            // §28.1.11 through a proxy: the ownKeys trap's list (or the
+            // target's [[OwnPropertyKeys]] — its traps asked again), symbols
+            // in the order the list gave them.
+            keys = js_proxy_own_keys(object);
+        } else if (!litebird::dom::cross_origin_own_keys(object, true, keys)) {
+            keys = assign_keys(object, false);
+        }
         std::vector<JsValue> values;
         values.reserve(keys.size());
         for (const std::string& key : keys) {
@@ -2675,6 +2846,11 @@ void install_object_builtins(JsIntrinsics& realm) {
             std::vector<std::string> exposed;
             if (litebird::dom::cross_origin_own_keys(object, true, exposed)) return JsValue::make_boolean(false);
         }
+        // A proxy's answer is its isExtensible trap's, the invariant against
+        // its target throwing from the dispatch (§28.1.7 steps 3-4).
+        if (js_value_is_proxy(object)) {
+            return JsValue::make_boolean(js_proxy_is_extensible(object));
+        }
         // A script function with no cell yet has one made for it here: it is
         // extensible until something asks, and the answer must not depend on
         // whether a cell happened to exist.
@@ -2690,6 +2866,11 @@ void install_object_builtins(JsIntrinsics& realm) {
         {
             std::vector<std::string> exposed;
             if (litebird::dom::cross_origin_own_keys(object, true, exposed)) return JsValue::make_boolean(false);
+        }
+        // A proxy's answer is its preventExtensions trap's: false reported
+        // where the Object call throws (§28.1.8 step 4).
+        if (js_value_is_proxy(object)) {
+            return JsValue::make_boolean(js_proxy_prevent_extensions(object));
         }
         // A native function with no cell keeps its properties in a table; a
         // cell is what has the extensible bit, so one is made for it. (The

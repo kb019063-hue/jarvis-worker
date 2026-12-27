@@ -1,0 +1,13 @@
+<!doctype html><meta charset="utf-8"><style>html,body{margin:0;background:white}canvas{display:block}</style><canvas id="c" width="320" height="80"></canvas><script>
+var out=document.getElementById('c').getContext('2d');out.fillStyle='white';out.fillRect(0,0,320,80);
+function paint(x){
+ x.strokeStyle='#008000';x.lineWidth=3;
+ x.setLineDash([8,4]);x.lineDashOffset=2;x.beginPath();x.moveTo(4,10);x.lineTo(156,10);x.stroke();
+ x.setLineDash([6,3,2]);x.lineDashOffset='2.5';x.beginPath();x.moveTo(4,26);x.lineTo(156,26);x.stroke();
+ x.setLineDash([5,5]);x.lineDashOffset=NaN;x.beginPath();x.moveTo(4,42);x.lineTo(156,42);x.stroke();
+ x.setLineDash([10,5]);x.lineDashOffset=-3;x.beginPath();x.rect(20,64,40,12);x.stroke();
+ x.setLineDash([]);x.lineDashOffset=0;x.beginPath();x.moveTo(80,70);x.lineTo(150,70);x.stroke();
+}
+var a=document.createElement('canvas');a.width=160;a.height=80;paint(a.getContext('2d'));out.drawImage(a,0,0);
+var b=new OffscreenCanvas(160,80),x=b.getContext('2d');paint(x);out.putImageData(x.getImageData(0,0,160,80),160,0);
+</script>

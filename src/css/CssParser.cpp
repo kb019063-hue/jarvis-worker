@@ -627,6 +627,21 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
         }
         return count > 0;
     }
+    if (name == "font-variant-caps") {
+        // CSS Fonts 4 §6.2: one keyword from a closed list, or a CSS-wide one.
+        // `font-variant`'s other components (`historical-forms`, `lining-nums`,
+        // ...) are not values of this property, and neither is a second word.
+        const std::string lower = ascii_lower(css_trim_view(value));
+        if (lower.empty()) return false;
+        if (lower == "inherit" || lower == "initial" || lower == "unset" || lower == "revert" ||
+            lower == "revert-layer") {
+            return true;
+        }
+        if (css_holds_var_function(value) && css_is_declaration_value(value)) return true;
+        return lower == "normal" || lower == "small-caps" || lower == "all-small-caps" ||
+               lower == "petite-caps" || lower == "all-petite-caps" || lower == "unicase" ||
+               lower == "titling-caps";
+    }
     const auto found = s_keyword_values.find(name);
     if (found == s_keyword_values.end()) return true;
 

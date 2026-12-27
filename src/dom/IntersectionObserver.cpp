@@ -1,5 +1,6 @@
 #include "litebird/dom/IntersectionObserver.hpp"
 #include "litebird/js/EventLoop.hpp"
+#include "litebird/js/JsOps.hpp"
 #include <algorithm>
 #include <sstream>
 
@@ -274,6 +275,62 @@ JsValue IntersectionObserver::to_js_value() {
     obj.set_property("thresholds", th_arr);
 
     return obj;
+}
+
+JsValue make_intersection_observer_constructor() {
+    // The interface prototype object of this realm's constructor: a plain
+    // object with `constructor` and `@@toStringTag`, rooted twice over — by
+    // the constructor's own `prototype` property and by the payload capture.
+    // A JsValue inside the lambda itself would be a handle the collector
+    // cannot count (finding 792), so the body reaches it through
+    // `current_captured()` the way `js_bind_this` does.
+    JsValue proto = JsValue::make_object();
+    if (proto.object_val) {
+        auto& tag = proto.object_val->properties.entry("@@toStringTag");
+        tag.second = JsValue::make_string("IntersectionObserver");
+        tag.flags = PropertyMap::Configurable;
+    }
+    JsValue ctor = js_make_native("IntersectionObserver", 1, [](const std::vector<JsValue>& args) {
+        if (args.empty()) return JsValue::make_undefined();
+        JsValue callback = args[0];
+        IntersectionObserverInit opts;
+        if (args.size() > 1 && args[1].is_object()) {
+            JsValue root_val = args[1].get_property("root");
+            if (root_val.dom_node_value()) {
+                opts.root = std::dynamic_pointer_cast<Element>(root_val.dom_node_value());
+            }
+            JsValue rm_val = args[1].get_property("rootMargin");
+            if (rm_val.type == JsType::String) {
+                opts.root_margin = rm_val.to_string();
+            }
+            JsValue th_val = args[1].get_property("threshold");
+            if (th_val.type == JsType::Number) {
+                opts.thresholds = {static_cast<float>(th_val.to_number())};
+            } else if (th_val.is_array()) {
+                double len = th_val.get_property("length").to_number();
+                opts.thresholds.clear();
+                for (size_t i = 0; i < static_cast<size_t>(len); ++i) {
+                    opts.thresholds.push_back(static_cast<float>(th_val.get_property(std::to_string(i)).to_number()));
+                }
+            }
+        }
+        auto obs = std::make_shared<IntersectionObserver>(callback, opts);
+        JsValue inst = obs->to_js_value();
+        // The instance's prototype is this constructor's own, read now — the
+        // property can have been deleted since the constructor was made, and
+        // an object then falls back to the realm's default like any other.
+        const std::vector<JsValue>& kept = JsValue::current_captured();
+        if (!kept.empty() && kept[0].object_val && inst.object_val) {
+            inst.object_val->prototype = kept[0].object_val;
+        }
+        return inst;
+    });
+    ctor.set_property("prototype", proto);
+    ctor.set_payload_captured({proto});
+    if (proto.object_val) {
+        js_define_hidden(proto.object_val, "constructor", ctor);
+    }
+    return ctor;
 }
 
 } // namespace litebird

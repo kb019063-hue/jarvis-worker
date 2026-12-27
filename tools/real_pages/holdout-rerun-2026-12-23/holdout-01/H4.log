@@ -1,0 +1,11 @@
+stage: open
+READ	0
+HIT	.new-todo @ 400,162.5 -> input#
+READ	true
+READ	Buy mangoes
+READ	1
+READ	Buy mangoes
+READ	<empty>
+HIT	.todo-list .toggle @ 145,225.4 -> label#
+BLOCKED	no clickable target: .todo-list .toggle
+END

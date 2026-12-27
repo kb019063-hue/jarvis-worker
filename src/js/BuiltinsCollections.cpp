@@ -7,6 +7,7 @@
 #include "litebird/js/JsBuiltins.hpp"
 #include "litebird/js/BigInt.hpp"
 #include "litebird/js/Heap.hpp"
+#include "litebird/js/WeakStore.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -22,7 +23,7 @@ using Args = const std::vector<JsValue>&;
 
 JsValue self() { return JsValue::current_this(); }
 
-struct CollectionData {
+struct CollectionData : WeakStore {
     struct Entry {
         JsValue key;
         JsValue value;
@@ -93,6 +94,9 @@ struct CollectionData {
         entries.push_back(std::move(entry));
         ++live;
     }
+
+    /// The collector found a weak entry's key unreachable (WeakStore).
+    void drop(const JsValue& key) override { remove(key); }
 
     bool remove(const JsValue& key) {
         auto it = index.find(hash_key(key));
@@ -224,26 +228,19 @@ struct CollectionData {
 // JsBuiltins.hpp; the rest of the file's helpers stay private.
 
 
-// The collector finds a weak entry's key unreachable and asks this to take
-// the entry out. `owner` is the CollectionData the trace reported; a pointer
-// that is not one of ours is refused rather than cast, because the collector
-// calls this for every weak collection it saw and has no way to check.
-bool drop_weak_entry(void* owner, const JsValue& key) {
-    if (!owner) return false;
-    auto* data = static_cast<CollectionData*>(owner);
-    return data->remove(key);
-}
+} // namespace
 
-/// Registers the dropper once, on first construction of any collection.
 void ensure_weak_dropper() {
     static const bool registered = [] {
-        Heap::set_weak_entry_dropper({&drop_weak_entry});
+        Heap::set_weak_entry_dropper({[](void* owner, const JsValue& key) {
+            if (!owner) return false;
+            static_cast<WeakStore*>(owner)->drop(key);
+            return true;
+        }});
         return true;
     }();
     (void)registered;
 }
-
-} // namespace
 
 bool is_keyed_collection(const JsValue& value, bool& entries) {
     if (value.type != JsType::Object || !value.object_val || !value.object_val->internal) return false;
@@ -266,6 +263,22 @@ bool collection_entries(const JsValue& value, bool& entries,
         out.emplace_back(entry.key, entries ? entry.value : entry.key);
     }
     return true;
+}
+
+/// CanBeHeldWeakly: an object or function, or a symbol that is not in the
+/// GlobalSymbolRegistry. `Symbol.for` keys carry the "@@for:" prefix while
+/// `Symbol()` mints "@@sym:N" and well-known symbols carry their own "@@..."
+/// names (see BuiltinsObject.cpp); `string_val` is the symbol's unique key, so
+/// two `Symbol('a')` never meet.
+bool can_be_held_weakly(const JsValue& key) {
+    if (key.type == JsType::Symbol) {
+        return key.string_val.view().substr(0, 6) != "@@for:";
+    }
+    return key.is_object_like();
+}
+
+void ensure_weak_identity(const JsValue& target) {
+    if (target.is_function()) target.function_cell();
 }
 
 JsValue make_collection_copy(bool entries, const std::vector<std::pair<JsValue, JsValue>>& items) {
@@ -353,9 +366,9 @@ JsValue make_collection(ObjectClass klass, JsObject* proto, const JsValue* deriv
                     if (key_only) {
                         // A WeakSet reports its key alone: the member is the
                         // value of nothing, so only the ephemeron applies.
-                        heap.mark_ephemeron(entry.key, entry.key, d.get());
+                        heap.mark_ephemeron(entry.key, entry.key, static_cast<WeakStore*>(d.get()));
                     } else {
-                        heap.mark_ephemeron(entry.key, entry.value, d.get());
+                        heap.mark_ephemeron(entry.key, entry.value, static_cast<WeakStore*>(d.get()));
                     }
                 }
             }
@@ -364,20 +377,9 @@ JsValue make_collection(ObjectClass klass, JsObject* proto, const JsValue* deriv
     return JsValue::make_object(cell);
 }
 
-/// CanBeHeldWeakly (§6.1.5 / §24.3.3, symbols since ES2023): an object or
-/// function, or a symbol that is not in the GlobalSymbolRegistry. `Symbol.for`
-/// keys carry the "@@for:" prefix while `Symbol()` mints "@@sym:N" and
-/// well-known symbols carry their own "@@..." names (see BuiltinsObject.cpp);
-/// `string_val` is the symbol's unique key, so two `Symbol('a')` never meet.
-bool can_be_held_weakly(const JsValue& key) {
-    if (key.type == JsType::Symbol) {
-        return key.string_val.view().substr(0, 6) != "@@for:";
-    }
-    return key.is_object_like();
-}
-
 void require_weak_key(const JsValue& key, const char* what) {
     if (!can_be_held_weakly(key)) js_throw_type_error(std::string("Invalid value used ") + what);
+    ensure_weak_identity(key);
 }
 
 /// §24.1.3.10 and its Set/WeakMap/WeakSet siblings: `@@toStringTag` is
@@ -912,9 +914,8 @@ void install_collection_builtins(JsIntrinsics& realm) {
 
     // ---- WeakMap and WeakSet ----------------------------------------------
     //
-    // Keyed by object or non-registered symbol identity. Entries are held
-    // strongly: nothing is reclaimed early, which is safe, just not
-    // memory-optimal.
+    // Keyed by object or non-registered symbol identity. An entry
+    // goes when the collector finds its key unreachable (Phase 931).
     JsObject* wmp = realm.weakmap_proto;
     JsValue weakmap_ctor = js_make_native("WeakMap", 0, [](Args args) {
         require_new("WeakMap");
@@ -1038,6 +1039,8 @@ void install_collection_builtins(JsIntrinsics& realm) {
         return JsValue::make_boolean(data->remove(js_arg(args, 0)));
     });
     realm.add_global("WeakSet", weakset_ctor);
+
+    install_weak_ref_builtins(realm);
 }
 
 } // namespace litebird

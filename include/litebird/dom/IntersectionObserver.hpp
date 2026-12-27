@@ -64,4 +64,12 @@ private:
     static std::vector<std::shared_ptr<IntersectionObserver>> s_active_observers;
 };
 
+/// The `IntersectionObserver` constructor of a realm, with the interface
+/// prototype object the host's constructors were installed without — Phase
+/// 1379 gave `Worker`, `IntersectionObserver` and `ResizeObserver` a
+/// `prototype` (Headers, Response and Request gained theirs in Phase 173,
+/// WebSocket in Phase 756) so that `instanceof` can walk a chain instead of
+/// the operator falling back to a native's missing property.
+JsValue make_intersection_observer_constructor();
+
 } // namespace litebird

@@ -5,6 +5,7 @@
 #include <functional>
 #include <initializer_list>
 #include <vector>
+#include <unordered_map>
 #include <optional>
 #include <cstdint>
 #include <algorithm>
@@ -104,6 +105,9 @@ public:
     void add_gc_root_provider(const void* owner, GcRootProvider provider);
     void remove_gc_root_provider(const void* owner);
     void collect_gc_roots(std::vector<JsValue*>& roots) const;
+    /// AddToKeptObjects (§9.11): keeps `value` alive until the running job and
+    /// its microtasks are over, so that two reads of one WeakRef in a job agree.
+    void keep_during_job(const JsValue& value);
     /// Drains the microtask queue. A call made while a drain is already in
     /// progress returns 0 unless `nested` is set: microtasks run in FIFO order,
     /// and a nested drain would let newer jobs overtake older ones. Only the
@@ -200,6 +204,9 @@ private:
     // Callbacks that have been taken off a queue and are running or about to
     // run still own captured values; their root sets stay listed here.
     std::vector<JsRootSet> m_in_flight_roots;
+    /// [[KeptAlive]], by identity: a loop that reads one WeakRef a million
+    /// times keeps one value.
+    std::unordered_map<const void*, JsValue> m_kept_alive;
     uint64_t m_next_sequence{0};
     int m_drain_depth{0};
     int m_turn_depth{0};

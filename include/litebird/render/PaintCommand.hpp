@@ -133,6 +133,11 @@ struct DrawTextCommand {
     /// glyph of a spaced line lands somewhere the box was not sized for.
     float letter_spacing{0.0f};
     float word_spacing{0.0f};
+    /// The active caps features (`TrueTypeFont::CapsFlags` bits), which CSS
+    /// `font-variant-caps` set. Carried for the same reason as the ligature
+    /// flags and the width class: the shaper paints what layout measured, and a
+    /// run painted without `smcp` would be a different width than the box.
+    uint8_t font_caps{0u};
     /// True when UAX #9 bidi already wrote this run's characters in visual
     /// left-to-right order (mirrored and reversed); `FontRenderer` restores
     /// logical order for OpenType shaping before reordering clusters visually.

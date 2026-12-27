@@ -1,0 +1,12 @@
+stage: open
+READ	true
+HIT	#updateDetails @ 64.4732,18.5 -> button#updateDetails
+Dialog open
+READ	true
+READ	Favorite animal:
+HIT	#cancel @ 300.221,326.5 -> button#cancel
+Dialog closed
+READ	true
+READ	animalNotChosen
+READ	updateDetails
+END

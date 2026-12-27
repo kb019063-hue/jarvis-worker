@@ -1,0 +1,8 @@
+stage: open
+READ	true
+HIT	#tab-1 @ 101.903,300 -> button#tab-1
+READ	tab-2
+READ	true
+READ	true
+READ	true
+END

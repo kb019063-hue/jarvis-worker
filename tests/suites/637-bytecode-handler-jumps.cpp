@@ -58,10 +58,11 @@ TEST(the_bytecode_vm_jumps_across_live_handlers) {
     agree("function f(){switch(2){case 1:let x=3;case 2:try{break}finally{}}}f()", "undefined");
     agree("function f(){let a=9;while(true){try{switch(2){case 1:let x=3;case 2:return 1}}finally{break}}let z=4;return a+z}String(f())", "13");
     agree("function f(){try{throw [1]}catch([a]){while(true){try{switch(2){case 1:1;case 2:return 1}}finally{{let [a]=[3];break}}}}}f()", "undefined");
+    // Phase 1369: script-level break/continue across try/catch/finally now agree; labels remain refused.
+    agree("while(true){try{1;try{break}finally{}}catch(e){}}", "undefined");
+    agree("while(true){try{1}finally{break}}", "undefined");
+    agree("while(true){try{1;throw 2}catch(e){break}}", "undefined");
     for (const char* source : {
-        "while(true){try{1;try{break}finally{}}catch(e){}}",
-        "while(true){try{1}finally{break}}",
-        "while(true){try{1;throw 2}catch(e){break}}",
         "outer:while(true){try{break outer}finally{}}",
     }) {
         TestPage page;

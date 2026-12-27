@@ -60,33 +60,26 @@ phase.
 AGENTS.md has no room for a row of its own for either of these, so they are
 written here, under the row that found them.
 
-### A `<number>` property's computed value is the calculation's text
+### ~~A `<number>` property's computed value is the calculation's text~~
 
-The digits are right since Phase 1284; the *shape* is not.
-
-```
-opacity: calc(1/3)      here computed "calc(0.333333)"   Chromium 158 "0.333333"
-opacity: calc(1/7)      here computed "calc(0.142857)"               "0.142857"
-opacity: calc(0.5)      here computed "calc(0.5)"                    "0.5"
-opacity: calc(-1/3)     here computed "calc(-0.333333)"              "0"
-line-height: calc(1/3)  here computed "calc(0.333333)"               "5.33333px"
-```
-
-`opacity`, `flex-grow`, `zoom` and `line-height` take a `<number>`, and a
-calculation in one of them should compute to **the number it makes** (CSS Values
-4 §10.1: a math function resolves at computed-value time). This engine keeps the
-calculation's text, which a script reads back as the text — and `line-height`
-is a second rule on top: a number `line-height` computes to a length
-(`calc(1/3)` of 16px is `5.33333px`), so its text has to be resolved against the
-font size as well. `zoom` is already right (Phase 1259 folded its computed
-value), so the shape of the fix is there to copy: what the property's grammar
-says, folded in `computed_longhand` (`src/js/DomStyleBindings.cpp`,
-`ValueKind::Number` and `ValueKind::LineHeight`), and `line-height` taking the
-number a length's own way. Eight of the seventy-four readings of `/tmp/nf` are
-this one — five of `opacity` and three of `line-height`; the scripts are
-`/tmp/nf/nf.js` and `/tmp/nf/nf4.js`, and the fifth and sixth blocks of
-`tests/suites/1284-a-calculated-number-prints-six-significant-digits.cpp` hold
-the readings as they are today.
+**Done in Phase 1361**
+([phase](../phases/1361-a-number-property-computes-the-number-its-calculation-makes.md),
+[finding](../findings/1361-the-calculation-s-text-was-its-computed-value.md),
+suite `tests/suites/1361-a-number-property-computes-the-number-its-calculation-makes.cpp`):
+`opacity` computes to its number, clamped to [0, 1] and with a percentage
+written as the hundredth it is; `line-height` computes to the length a number
+line-height makes of the element's own font size, at the subject's font size
+because the number is inherited; `font-weight` computes to its number, clamped
+to 1..1000 and taken down to a quarter step, and a plain number outside that
+range is refused at parse time as the browser refuses it. 156 readings of
+`/tmp/p128`, `/tmp/p128b` and `/tmp/p128d` read whole in Chromium 158.0.0: 102
+differed on `main`, 27 differ with the phase, and none of the 27 is a reading
+`main` had right — the twenty-seven are the length-over-length division, the
+integer calculation above a million, `order`'s own serialisation, the browser's
+two storage limits, the quarter step taken on the declaration's six digits, and
+a length of a million or more written without an exponent. The eight of Phase
+1284's readings are five `opacity` and three `line-height`, and `zoom` and the
+two flex factors were already right.
 
 ### An integer calculation above a million cannot hold both texts
 

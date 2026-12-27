@@ -36,7 +36,14 @@ where this sandbox has `19` — moves them and they still pass.
 height is taken from the strut's ascent and descent rather than from its
 `line-height`, so the span in it stands at `-5` where the browser has `-6`.
 That is the line box's own arithmetic (`finish_line`), not the rectangle's, and
-it is a row of its own.
+it is a row of its own — **done in Phase 1402**
+([phase](../phases/1402-a-line-box-is-as-tall-as-its-struts-line-height.md),
+[finding](../findings/1402-the-line-took-its-height-from-the-baseline.md),
+[row](../tasks/1402-a-line-box-is-as-tall-as-its-struts-line-height.md)): a
+fragment's baseline no longer grows the line past the fragment's own height, so
+`font: 16px/8px` is an 8px line and `line-height: 0` a zero-tall one, as
+Chromium 158 answers, and the span in a short line stands where the browser puts
+it.
 
 **Still open:** the rectangle of an inline on a line of two font sizes. With
 `<span style="font: 20px/24px monospace">A</span><span>one</span>`, the small

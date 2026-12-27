@@ -929,21 +929,19 @@ bool js_ordinary_has_instance(const JsValue& function, const JsValue& value) {
     }
     JsValue proto = function.get_property("prototype");
     // A `prototype` that is there and is not an object is a TypeError, as the
-    // language has it. One that is not there at all is a TypeError too — an
-    // arrow function and a method have none — but a host constructor of this
-    // engine may have none either, and `r instanceof Response` must answer
-    // rather than throw.
+    // language has it — and one that is not there at all is the same
+    // TypeError, for a native as for a script function: `delete Boolean
+    // .prototype` leaves `({} instanceof Boolean)` a throw in Node v22.22.3
+    // (Phase 1379 measured the whole matrix), and the escape hatch that let
+    // a native answer `false` instead existed only because three of the
+    // host's constructors were installed without a `prototype` at all. They
+    // have one now (Worker, IntersectionObserver, ResizeObserver, Phase
+    // 1379; Headers, Response, Request since Phase 173; WebSocket since
+    // Phase 756), so nothing needs the hatch: every function whose
+    // `prototype` is not an object throws here, and the operators' own
+    // earlier return for a primitive left-hand side is what keeps
+    // `1 instanceof Math.max` at `false` on both engines.
     if (!proto.is_object_like()) {
-        // A script function with no `prototype` — an arrow function, a method,
-        // an async or generator function — is a TypeError, as the language has
-        // it. A native function with none is left answering false: three of
-        // the host's constructors (`Worker`, `IntersectionObserver`,
-        // `ResizeObserver`) are installed without one, and `o instanceof
-        // IntersectionObserver` must not start to throw. The others
-        // (`Response`, `Headers`, `Request` since Phase 173, `WebSocket`
-        // since Phase 756) have an interface prototype object, and the walk
-        // below answers for them.
-        if (proto.type == JsType::Undefined && !function.function_data()) return false;
         js_throw_type_error("Function has non-object prototype '" + js_describe_thrown(proto) +
                             "' in instanceof check");
     }
@@ -951,10 +949,18 @@ bool js_ordinary_has_instance(const JsValue& function, const JsValue& value) {
     // A function with no cell is in nobody's chain.
     const JsObject* target_cell = proto.property_cell();
     if (!target_cell) return false;
+    // OrdinaryHasInstance walks [[GetPrototypeOf]] step by step (§7.3.21's
+    // Repeat): a proxy anywhere in the chain answers from its getPrototypeOf
+    // trap, an error the trap throws is the walk's result, and a revoked one
+    // refuses with the ordinary revoked-proxy wording.
     int guard = 0;
-    for (JsObject* obj = value.prototype_object(); obj && guard < kMaxPrototypeChain;
-         obj = obj->prototype, ++guard) {
+    for (JsValue step = value; guard < kMaxPrototypeChain; ++guard) {
+        // prototype_object is [[GetPrototypeOf]]: a proxy step answers from
+        // its getPrototypeOf trap, and what its error throws propagates.
+        JsObject* obj = step.prototype_object();
+        if (!obj) return false;
         if (obj == target_cell) return true;
+        step = JsValue::make_object(obj);
     }
     return false;
 }
@@ -1053,6 +1059,11 @@ JsValue js_construct(const JsValue& ctor, const std::vector<JsValue>& args, cons
     if (!js_is_constructor(ctor)) {
         js_throw_type_error((!fd || fd->name.empty() ? std::string("function") : fd->name) + " is not a constructor");
     }
+    // A proxy answers for its own construction: the construct trap (or the
+    // target's, when there is none) is the whole of [[Construct]], and none of
+    // the instance bookkeeping below may run ahead of it — a prototype read
+    // through the proxy would be a get trap the language never asks here.
+    if (js_value_is_proxy(ctor)) return js_proxy_construct(ctor, args, new_target);
     if (new_target) {
         // It has to be something `new` could be used on as well.
         if (!js_is_constructor(*new_target)) {
@@ -1069,13 +1080,18 @@ JsValue js_construct(const JsValue& ctor, const std::vector<JsValue>& args, cons
         // construct() rescopes the call, so it is the realms' own records
         // (function_realm) and not the realm of whoever invoked this.
         JsValue instance = JsValue::make_object();
-        JsIntrinsics* proto_realm = new_target ? new_target->function_realm() : nullptr;
-        if (!proto_realm) proto_realm = ctor.function_realm();
-        if (!proto_realm) proto_realm = JsValue::default_proto_realm();
-        instance.object_val->prototype = proto_realm->object_proto;
+        // §10.1.14: `prototype` is asked of new.target (through its traps when
+        // it is a proxy) first; only a `prototype` that is not an object
+        // brings the realm question — GetFunctionRealm of the newTarget, which
+        // a revoked proxy answers with a TypeError after the get has run.
         JsValue proto = (new_target ? *new_target : ctor).get_property("prototype");
-        if (proto.is_object_like()) {
-            if (JsObject* target = proto.as_prototype()) instance.object_val->prototype = target;
+        if (!proto.is_object_like()) {
+            JsIntrinsics* proto_realm = new_target ? new_target->function_realm() : nullptr;
+            if (!proto_realm) proto_realm = ctor.function_realm();
+            if (!proto_realm) proto_realm = JsValue::default_proto_realm();
+            instance.object_val->prototype = proto_realm->object_proto;
+        } else if (JsObject* target = proto.as_prototype()) {
+            instance.object_val->prototype = target;
         }
         JsValue result = ctor.construct(args, &instance, new_target);
         return result.is_object_like() ? result : instance;
@@ -1304,6 +1320,8 @@ const char* unsupported_clone_kind(const JsValue& value) {
         case ObjectClass::Set: return "Set";
         case ObjectClass::WeakMap: return "WeakMap";
         case ObjectClass::WeakSet: return "WeakSet";
+        case ObjectClass::WeakRef: return "WeakRef";
+        case ObjectClass::FinalizationRegistry: return "FinalizationRegistry";
         case ObjectClass::Error: return "Error";
         case ObjectClass::DOMException: return "DOMException";
         case ObjectClass::Promise: return "Promise";
@@ -1374,6 +1392,8 @@ private:
         } else if (value.type == JsType::Object && value.object_val &&
                    (value.object_val->klass == ObjectClass::WeakMap ||
                     value.object_val->klass == ObjectClass::WeakSet ||
+                    value.object_val->klass == ObjectClass::WeakRef ||
+                    value.object_val->klass == ObjectClass::FinalizationRegistry ||
                     value.object_val->klass == ObjectClass::Promise)) {
             // Node prints the engine's inspection form for these -- `#<WeakMap>`,
             // `#<Promise>` -- where the plain words would say "A WeakMap".
@@ -2613,6 +2633,8 @@ JsIntrinsics::JsIntrinsics() {
     set_proto = make(object_proto);
     weakmap_proto = make(object_proto);
     weakset_proto = make(object_proto);
+    weakref_proto = make(object_proto);
+    finalization_registry_proto = make(object_proto);
     promise_proto = make(object_proto);
     error_protos[static_cast<int>(JsErrorKind::Error)] = make(object_proto);
     for (int i = 1; i < 7; ++i) error_protos[i] = make(error_protos[0]);
@@ -2625,7 +2647,8 @@ JsIntrinsics::JsIntrinsics() {
                            map_iterator_proto, set_iterator_proto, string_iterator_proto,
                            regexp_string_iterator_proto, url_search_params_iterator_proto,
                            form_data_iterator_proto, regexp_proto, date_proto,
-                           map_proto, set_proto, weakmap_proto, weakset_proto, promise_proto}) {
+                           map_proto, set_proto, weakmap_proto, weakset_proto, weakref_proto,
+                           finalization_registry_proto, promise_proto}) {
         m_roots.push_back(JsValue::make_object(cell));
     }
     for (JsObject* cell : error_protos) m_roots.push_back(JsValue::make_object(cell));
@@ -2697,6 +2720,7 @@ void JsIntrinsics::install() {
     install_date_builtins(*this);
     install_json_builtins(*this);
     install_promise_builtins(*this);
+    install_proxy_builtins(*this);
 
     t_current_realm = previous;
     m_ready.store(true);

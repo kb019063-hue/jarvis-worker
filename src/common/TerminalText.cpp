@@ -1,4 +1,5 @@
 #include "litebird/common/TerminalText.hpp"
+#include <utility>
 
 namespace litebird {
 
@@ -69,6 +70,18 @@ std::string terminal_safe(std::string text) {
             out.append(text, i, length);
             i += length;
         }
+    }
+    return out;
+}
+
+std::string terminal_safe_line(std::string text) {
+    const std::string safe = terminal_safe(std::move(text));
+    std::string out;
+    out.reserve(safe.size());
+    for (char c : safe) {
+        if (c == '\n') out += "\\n";
+        else if (c == '\t') out += "\\t";
+        else out += c;
     }
     return out;
 }

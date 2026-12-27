@@ -41,10 +41,29 @@ which this branch had made unreachable — `0.0f` was written under the branch
 that looks like it handles that case. The probe above now prints
 `a 20 20 | b 0 200`.
 
-**Still open:** a replaced element given only one dimension does not take the
-other from its intrinsic aspect ratio (CSS 2.1 §10.4), so `width: 200px` on a
-96x96 image is 200x96 here. `object-fit` and `object-position` paint nothing
-differently yet.
+**Since (23 December 2026):** the one-dimension ratio clause holds —
+`width: 200px` on a 96x96 image is 200x200 here as in Chromium 158
+(Phase 1279 gave the replaced box its effective ratio; the `200x96`
+above predates it), and the percentage-height half of this row's family
+landed in [Phase 1375](../phases/1375-a-percentage-height-survives-the-block-in-inline-split.md)
+([finding](../findings/1375-the-split-box-swallowed-the-share.md)): a
+`height: 50%` on a picture or an `inline-block` is the containing
+block's share even where a block sibling's arrival split the line, and
+an atomic inline receives the containing height at all.
+
+**Since (24 December 2026):** the row's last line closed with
+[Phase 1418](../phases/1418-object-fit-and-object-position-paint.md)
+([finding](../findings/1418-the-cascade-read-the-fit-and-the-painter-ignored-it.md)):
+`object-fit` and `object-position` paint — the fit sizes the picture
+inside its content box (`contain` letterboxes, `cover` crops through a
+clip, `none` draws the intrinsic size, `scale-down` takes whichever of
+the two scales down less) and the position moves it through the free
+space the way a background's first tile is placed, on inline pictures
+and block ones alike.
+
+**Still open:** — the row's clauses are all closed (sizing in Phase
+1006, percentage heights in Phase 1375, the one-dimension ratio in
+Phase 1279, paint here).
 
 How it was seen:
 

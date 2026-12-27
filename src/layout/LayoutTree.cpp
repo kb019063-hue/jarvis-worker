@@ -584,6 +584,12 @@ void normalize_block_children(
                     anon_style = pool.inherited_only(parent_style, Display::Block);
                 }
                 current_anon = LayoutBox::create_anonymous(anon_style);
+                // The box a block sibling's arrival split the inline run
+                // into (CSS 2.1 §9.2.2.1): its height is its content's and
+                // must not swallow the percentage heights inside it -- they
+                // are shares of the height this run's parent was laid out
+                // against (row 111, `split_from_inline`).
+                current_anon->split_from_inline = true;
                 normalized.push_back(current_anon);
             }
             current_anon->append_child(ch);
@@ -2132,6 +2138,20 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
             el->set_layout_position(box->style
                                         ? static_cast<uint8_t>(box->style->position)
                                         : static_cast<uint8_t>(Position::Static));
+            // A sticky box's used insets, for the shift it takes up as its
+            // scrollport scrolls (CSS Position 3 §3.4). Solved here because the
+            // box's own size is what a percentage inset is a share of.
+            if (box->style && box->style->position == Position::Sticky) {
+                uint8_t mask = 0;
+                if (box->style->has_top) mask |= 1;
+                if (box->style->has_right) mask |= 2;
+                if (box->style->has_bottom) mask |= 4;
+                if (box->style->has_left) mask |= 8;
+                el->set_sticky(box->style->used_insets(box->dimensions.content.width, box->dimensions.content.height),
+                               mask);
+            } else if (el->sticky_insets() != 0) {
+                el->set_sticky(EdgeSizes(), 0);
+            }
             // A MouseEvent's layerX is measured from its target's layer, which
             // is this box when it is positioned or transformed (Phase 1074).
             const bool transformed = box->style && box->style->has_transform;

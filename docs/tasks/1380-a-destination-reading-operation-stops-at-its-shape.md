@@ -1,0 +1,72 @@
+# A destination-reading canvas operation stops at its shape
+
+**An operation that reads the destination changes the pixels the shape does not
+reach as well, and the browser applies it to the whole clip region of the draw**
+(found by Phase 1380,
+[phase](../phases/1380-a-destination-reading-operation-covers-the-clip.md),
+[finding](../findings/1380-the-empty-source-stopped-at-the-shape.md)).
+
+`copy`, `source-in`, `source-out`, `destination-in` and `destination-atop` are
+the five operations whose result with an empty source is not the destination:
+`copy` replaces it, the other four scale or drop it. Where a shape has no
+coverage, an empty source is what the compositing step sees, and Chromium 158
+applies the operation there too — over the whole clip region of the draw, not
+only over the shape.
+
+Measured 23 December 2026 through `tools/watch/chrome.sh`, on an 8 by 8 canvas
+filled opaque red and then drawn with an opaque blue `fillRect(4, 4, 1, 1)`:
+
+| asked | Chromium 158 | the engine before Phase 1380 |
+| :--- | :--- | :--- |
+| `copy` | 1 opaque pixel, the other 63 transparent | 64 opaque: the shape painted, the rest red |
+| `copy` under `rect(2, 2, 2, 2)` | exactly those 4 pixels cleared, 60 red | 64 red, the shape was outside the clip |
+| `source-in`, `destination-in`, `destination-atop`, `source-out` | everywhere outside the shape: transparent | red |
+| `destination-out`, `source-over`, `multiply`, `screen`, `xor`, `lighter`, `overlay`, `darken`, `lighten` | outside the shape: unchanged | unchanged |
+
+The region is the **clip**, not the canvas and not the shape's bounding box: the
+clipped `copy` above clears four pixels and leaves sixty, and a shape entirely
+outside the clip clears the clip and nothing else.
+
+**Resolved in Phase 1380:** `DestinationReadGuard` keeps the bitmap's pre-draw
+pixels while a primitive under one of these five operations runs, paints the
+empty-source result over the whole region first (through `set_pixel_safe`, so the
+clip decides which pixels a draw may touch at all), and lets the shape's own
+pixels compose against the pre-draw snapshot. Fills, strokes, rectangles, text
+and images all carry it; the sixteen operations' answers at a half-covered edge
+were measured at the same time and already agreed with Chromium, so the
+antialiased-edge question the old row had left open is closed as well.
+
+**Still open:**
+
+- **A draw with a visible shadow keeps the covered-pixels-only behaviour**: the
+  guard stands aside when `shadowColor` is not transparent, because the shadow's
+  replay would compose against the snapshot the shadow itself belongs under.
+  Chromium applies the operation over the region there too.
+- `putImageData` is not a compositing draw (it replaces pixels whatever
+  `globalCompositeOperation` says) and is deliberately outside this; a
+  destination-reading operation inside a **capture** (a shadow, or a filter that
+  reads neighbours) is the same question as the first point.
+- The engine's own `drawImage` with a `copy` op over a large canvas now
+  allocates one snapshot of the bitmap per draw, as the browser's layer does;
+  the cost of that on a 4-Mpixel canvas is not measured.
+
+## Files
+
+`src/render/Canvas2D.cpp` (`DestinationReadGuard`, `composite_pixel_at`),
+`include/litebird/render/Canvas2D.hpp`, `tests/suites/`
+
+## Described in
+
+[Phase 1380](../phases/1380-a-destination-reading-operation-covers-the-clip.md),
+[finding 1380](../findings/1380-the-empty-source-stopped-at-the-shape.md); the
+composite operations themselves: [Phase 1092](../phases/1092-compose-in-premultiplied-space.md),
+`docs/tasks/980-twelve-of-the-sixteen-composite-operations-of-a-canvas.md`; the
+Canvas 2D compositing model: HTML §4.12.5.1.3.
+
+## Note
+
+The oracle is a page: fill the canvas opaque, ask the operation, draw a one-pixel
+shape, and read `getImageData`. Chromium's answer for each of the five is the
+whole row of the table above; for `copy` the count of opaque pixels is the
+cheapest line to assert, and the clip case is what tells the region from the
+canvas.

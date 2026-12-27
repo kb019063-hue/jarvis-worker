@@ -50,4 +50,9 @@ private:
     static std::vector<std::shared_ptr<ResizeObserver>> s_active_observers;
 };
 
+/// The `ResizeObserver` constructor of a realm, with the interface prototype
+/// object Phase 1379 gave the host's constructors that were installed
+/// without one — see `make_intersection_observer_constructor`.
+JsValue make_resize_observer_constructor();
+
 } // namespace litebird

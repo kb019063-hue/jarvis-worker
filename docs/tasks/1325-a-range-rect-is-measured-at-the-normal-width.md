@@ -1,50 +1,19 @@
-# A `Range`'s rect is measured at the normal width
+# `Selection.modify` measures line-movement caret columns at normal width
 
-**A `Range`'s rect is measured at the normal width whatever `font-stretch` the
-page asked for** (found by Phase 1325, [phase](../phases/1325-font-stretch-selects-a-face.md),
-[finding](../findings/1325-the-computed-value-nobody-asked-the-font-for.md)).
+This task was first filed under a mistaken Range-geometry description after Phase 1325. The six relevant calls in `src/js/DomTraversalBindings.cpp` are in `sel_modify::Ctx::caret_x` and `line_points`: they measure the source caret column, preceding and current line pieces, fragment bounds, and per-boundary positions for `Selection.modify(..., "line")`. They omitted `font_width_class()`, so mixed-width fragments were measured at class 5 (normal).
 
-Phase 1325 carried `font-stretch` from the cascade through layout and paint, so
-a run of text is measured and drawn in the face the page asked for. The text
-metrics that `src/js/DomTraversalBindings.cpp` computes for
-`Range.getClientRects()` and `Range.getBoundingClientRect()` were not part of
-that pass: they call `FontRenderer::measure_text(text, size, weight, family,
-italic, kerning)` — five arguments, so the width class defaults to `5`, the
-normal one — and splice the pieces together with the same call for the
-whitespace and the tails.
+Phase 1346 passes each fragment's font-width class through all six calls and adds a regression using the three patched Phase 1325 faces. The path of this file preserves the original task record; its former Range claim was incorrect.
 
-The result is a range whose quoted rectangle is the width of the normal face
-while the line it sits on is the width of the condensed one. On a page whose
-only styled text is a `<span>` with `font-stretch: condensed` inside a
-`font-family` that has both faces, `range.getBoundingClientRect().width` is
-wider than the fragment layout drew, and a selection highlight drawn from it
-runs past the glyphs. `document.getSelection()` rectangles take the same path.
-
-**Still open:** every `measure_text` call in `DomTraversalBindings.cpp` that
-belongs to a text fragment's own style (the ones at lines ~2086, ~2100, ~2104,
-~2223, ~2243, ~2246 on the tree of Phase 1325) should pass
-`fs.font_width_class()`, as layout's did; the whitespace-only pieces should use
-the same class as the fragment they belong to. `DomStyleBindings.cpp`'s
-`measureText` for a hidden element (~13749) takes a canvas-shaped `font` string
-and is a separate question — canvas has its own `fontStretch` since Phase 902
-and already passes it. Nothing about the layout cascade is open here; only the
-`Selection`-side consumer.
+**Still open:** none for this `Selection.modify` issue. `Range.getClientRects()` and `Range.getBoundingClientRect()` are stubs, not measurements; that distinct implementation work remains open in [task 1346](1346-range-rectangles-return-empty-geometry.md).
 
 ## Files
 
-`src/js/DomTraversalBindings.cpp` (`Range.getClientRects`, `Range.getBoundingClientRect`,
-the fragment/whitespace measure calls), `tests/suites/` (one new suite, which
-must fail on the tree of Phase 1325)
+`src/js/DomTraversalBindings.cpp`, `tests/suites/1346-selection-modify-measures-the-fragment-width.cpp`
 
 ## Described in
 
-Nothing yet: this file is the description, filed by Phase 1325.
+[Phase 1325](../phases/1325-font-stretch-selects-a-face.md), [Phase 1346](../phases/1346-selection-modify-uses-fragment-font-width.md).
 
 ## Note
 
-The oracle is a page whose `<span>` carries the condensed face and a range over
-the same text: the range's rect and the fragment's rect are the same four
-numbers in Chromium, and are not here. The three patched faces in
-`tests/suites/1325-font-stretch-selects-the-face-the-page-asked-for.cpp` are a
-ready fixture — the advances are 26/30/34 px per glyph at 20 px, so a 4-pixel
-difference is not a rounding question.
+The Phase 1325 font's `X` advances 26/30/34px at 20px in width classes 3/5/7.

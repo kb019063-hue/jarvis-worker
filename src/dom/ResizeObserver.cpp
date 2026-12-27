@@ -1,5 +1,6 @@
 #include "litebird/dom/ResizeObserver.hpp"
 #include "litebird/js/EventLoop.hpp"
+#include "litebird/js/JsOps.hpp"
 #include <algorithm>
 
 namespace litebird {
@@ -188,6 +189,35 @@ JsValue ResizeObserver::to_js_value() {
     }));
 
     return obj;
+}
+
+JsValue make_resize_observer_constructor() {
+    // As `make_intersection_observer_constructor`: the realm's interface
+    // prototype object, rooted by the constructor's `prototype` property and
+    // its payload capture, reached from the body through `current_captured`.
+    JsValue proto = JsValue::make_object();
+    if (proto.object_val) {
+        auto& tag = proto.object_val->properties.entry("@@toStringTag");
+        tag.second = JsValue::make_string("ResizeObserver");
+        tag.flags = PropertyMap::Configurable;
+    }
+    JsValue ctor = js_make_native("ResizeObserver", 1, [](const std::vector<JsValue>& args) {
+        if (args.empty()) return JsValue::make_undefined();
+        JsValue callback = args[0];
+        auto obs = std::make_shared<ResizeObserver>(callback);
+        JsValue inst = obs->to_js_value();
+        const std::vector<JsValue>& kept = JsValue::current_captured();
+        if (!kept.empty() && kept[0].object_val && inst.object_val) {
+            inst.object_val->prototype = kept[0].object_val;
+        }
+        return inst;
+    });
+    ctor.set_property("prototype", proto);
+    ctor.set_payload_captured({proto});
+    if (proto.object_val) {
+        js_define_hidden(proto.object_val, "constructor", ctor);
+    }
+    return ctor;
 }
 
 } // namespace litebird

@@ -38,14 +38,6 @@ TEST(the_bytecode_vm_catches_exceptions) {
     agree("function f(){try{throw 1}catch(e){return e}}try{throw f()}catch(e){e+1}", "2");
     agree("var it={};it[Symbol.iterator]=function(){throw 'iter'};try{var [x]=it}catch(e){e}", "iter");
     agree("function f(){try{}finally{return 2}}f()", "2");
-    // Closures in catch remain refused.
-    for (const char* source : {"try{throw 3}catch(e){function f(){return e}f()}"}) {
-        TestPage page;
-        bool refused = false;
-        try { page.js.eval_bytecode(source); }
-        catch (const std::exception& e) {
-            refused = std::string(e.what()).find("not supported by the bytecode compiler") != std::string::npos;
-        }
-        assert(refused);
-    }
+    // Phase 1410: closures in catch compile with upvalues.
+    agree("try{throw 3}catch(e){function f(){return e}f()}", "3");
 }

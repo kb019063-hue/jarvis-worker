@@ -41,7 +41,8 @@ The full local verification passed: `make -j2 test` (1,268 engine suites and
 114 cross-origin checks); `make -j2 conformance js-conformance dom-conformance
 url-conformance xml-conformance wpt diff-trees diff-xml` (run one target at a
 time); and `make -j1 fuzz`. The WPT run was 11,513/11,770 with no unlisted
-failures. The targeted sanitizer suite passed with
+failures. `make -j2 render-conformance` passed 94/94 and 41/41 reftest pages,
+plus 45,016/45,016 canvas checks after updating the fallback oracle. The targeted sanitizer suite passed with
 `make -j1 asan-suite 'CXX=g++ --param=ggc-min-expand=5 --param=ggc-min-heapsize=16384' SUITE=tests/suites/1472-canvas-encoding-fallback.cpp`.
 The compiler garbage-collection parameters kept the test runner build within
 this sandbox's memory limit; they do not alter the tested program.

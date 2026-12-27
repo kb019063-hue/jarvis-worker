@@ -50,6 +50,19 @@ answered differently, so a written length, `min-content`, a refused value and an
 inherited one read what they read before, and the layout is untouched (it reads
 the cascade's own `ComputedStyle`, not this text).
 
+## The DOM corpus
+
+`tests/dom-conformance/style.dat` asked `min-width` and `min-height` of an
+element nobody declared, in its case "a property nobody declared has its
+initial value", and that case's expectation is jsdom's — which answers `auto`,
+the keyword, because it lays nothing out. The browser answers `0px`, and CI's
+DOM floor is 678 of 678, so this is one of the points `tests/dom-conformance/README.md`
+says the corpus does not record: the two properties were taken out of that case
+(its expectation re-recorded from jsdom) and the browser's answer is asserted in
+the suite below, the way Phase 1291 took `margin-left: auto` out of the same
+file. The full corpus is 678 of 678 again, and `--reference` still agrees with
+jsdom on every expectation.
+
 ## What it does not do
 
 - **`min-inline-size` and `min-block-size`** read nothing when nothing was

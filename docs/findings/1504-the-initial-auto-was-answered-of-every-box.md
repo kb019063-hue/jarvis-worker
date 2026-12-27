@@ -34,6 +34,13 @@ item, with Phase 930's own two helpers deciding which box it is —
 `min-content`, a refused value and an inherited one are untouched, and the
 layout reads the cascade rather than this text.
 
+The DOM corpus was one reading of the old answer: `style.dat`'s "a property
+nobody declared has its initial value" asked `min-width`/`min-height` because
+jsdom answers the keyword, and jsdom lays nothing out. Those two were taken out
+of the case and its expectation re-recorded, and the browser's answer is
+asserted in the phase's suite; the corpus is 678 of 678 and its `--reference`
+check still agrees with jsdom.
+
 ## What it leaves
 
 - **The logical min sizes.** `min-inline-size` and `min-block-size` read

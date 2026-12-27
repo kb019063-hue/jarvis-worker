@@ -310,6 +310,12 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
             ctx.mode = RequestMode::NoCors;
         }
 
+        const std::string resolved_src = ResourceLoader::resolve_url(ctx.base_url, raw_src);
+        if (!resolved_src.empty() &&
+            !document->csp().allows_url("script-src-elem", resolved_src, document->url(),
+                                        script->get_attribute("nonce"))) {
+            return false;
+        }
         ResourceResponse resp = ResourceLoader::load_for_page(raw_src, ctx);
         if (!resp.success) return false;
         if (classic_script_refused(resp)) return false;
@@ -372,6 +378,13 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
             ResourceRequestContext mod_ctx = dom::make_module_request_context(realm, *document, *script);
             if (script->has_attribute("src")) {
                 const std::string raw_src = dom::strip_ascii_space(script->get_attribute("src"));
+                const std::string resolved_mod = ResourceLoader::resolve_url(mod_ctx.base_url, raw_src);
+                if (!resolved_mod.empty() &&
+                    !document->csp().allows_url("script-src-elem", resolved_mod, document->url(),
+                                                script->get_attribute("nonce"))) {
+                    fire_script_event_if_observed(script, "error");
+                    return;
+                }
                 if (script->has_attribute("async")) {
                     dom::schedule_async_module_script(realm, script, /*is_external=*/true, raw_src, std::move(mod_ctx));
                     return;
@@ -382,6 +395,9 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
             }
             const std::string source = script->text_content();
             if (source.empty()) return;
+            if (!document->csp().allows_inline("script-src-elem", script->get_attribute("nonce"))) {
+                return;
+            }
             if (script->has_attribute("async")) {
                 dom::schedule_async_module_script(realm, script, /*is_external=*/false, source, std::move(mod_ctx));
                 return;
@@ -428,6 +444,9 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
 
         const std::string source = script->text_content();
         if (source.empty()) return;
+        if (!document->csp().allows_inline("script-src-elem", script->get_attribute("nonce"))) {
+            return;
+        }
         ScriptOrModuleRecord inline_record = make_inline_script_record(*script);
         if (before) before(source);
         {
@@ -651,6 +670,12 @@ bool JsInterpreter::load_xml_page(std::string_view xml_bytes, const std::string&
             ctx.mode = RequestMode::NoCors;
         }
 
+        const std::string resolved_src = ResourceLoader::resolve_url(ctx.base_url, raw_src);
+        if (!resolved_src.empty() &&
+            !document->csp().allows_url("script-src-elem", resolved_src, document->url(),
+                                        script->get_attribute("nonce"))) {
+            return false;
+        }
         ResourceResponse resp = ResourceLoader::load_for_page(raw_src, ctx);
         if (!resp.success) return false;
         if (classic_script_refused(resp)) return false;
@@ -712,6 +737,13 @@ bool JsInterpreter::load_xml_page(std::string_view xml_bytes, const std::string&
             ResourceRequestContext mod_ctx = dom::make_module_request_context(realm, *document, *script);
             if (script->has_attribute("src")) {
                 const std::string raw_src = dom::strip_ascii_space(script->get_attribute("src"));
+                const std::string resolved_mod = ResourceLoader::resolve_url(mod_ctx.base_url, raw_src);
+                if (!resolved_mod.empty() &&
+                    !document->csp().allows_url("script-src-elem", resolved_mod, document->url(),
+                                                script->get_attribute("nonce"))) {
+                    fire_script_event_if_observed(script, "error");
+                    continue;
+                }
                 if (script->has_attribute("async")) {
                     dom::schedule_async_module_script(realm, script, /*is_external=*/true, raw_src, std::move(mod_ctx));
                     continue;
@@ -722,6 +754,9 @@ bool JsInterpreter::load_xml_page(std::string_view xml_bytes, const std::string&
             }
             const std::string source = script->text_content();
             if (source.empty()) continue;
+            if (!document->csp().allows_inline("script-src-elem", script->get_attribute("nonce"))) {
+                continue;
+            }
             if (script->has_attribute("async")) {
                 dom::schedule_async_module_script(realm, script, /*is_external=*/false, source, std::move(mod_ctx));
                 continue;
@@ -765,6 +800,9 @@ bool JsInterpreter::load_xml_page(std::string_view xml_bytes, const std::string&
 
         const std::string source = script->text_content();
         if (source.empty()) continue;
+        if (!document->csp().allows_inline("script-src-elem", script->get_attribute("nonce"))) {
+            continue;
+        }
         ScriptOrModuleRecord inline_record = make_inline_script_record(*script);
         if (before) before(source);
         {
@@ -1239,6 +1277,9 @@ void JsInterpreter::init_builtins() {
             // the meta of the parse. A request with no referrerPolicy of its
             // own uses it (Phase 896).
             context.document_referrer_policy = document->effective_referrer_policy();
+            if (!document->csp().empty()) {
+                context.csp = std::make_shared<ContentSecurityPolicy>(document->csp());
+            }
         }
         return context;
     };

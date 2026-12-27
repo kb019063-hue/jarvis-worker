@@ -9700,6 +9700,10 @@ std::string sheet_text_and_base(Element& element, std::string& base_out) {
     if (!doc) return element.tag_name() == "link" ? std::string() : element.text_content();
     std::string css, base;
     if (!DocumentStyles::load_stylesheet_text(element, *doc, &doc->stylesheet_cache(), css, base)) {
+        if (element.tag_name() == "style" &&
+            !doc->csp().allows_inline("style-src-elem", element.get_attribute("nonce"))) {
+            return std::string();
+        }
         return element.tag_name() == "link" ? std::string() : element.text_content();
     }
     base_out = base;

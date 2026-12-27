@@ -215,6 +215,7 @@ void HtmlTreeBuilder::process_in_head(const HtmlToken& token) {
                     // directive wins, an unknown one ignored), and a later
                     // meta replaces an earlier one's answer.
                     std::string meta_name;
+                    std::string http_equiv;
                     std::string content;
                     for (const auto& [key, value] : token.attributes) {
                         std::string lower;
@@ -226,9 +227,16 @@ void HtmlTreeBuilder::process_in_head(const HtmlToken& token) {
                         }
                         if (lower == "name") meta_name = value;
                         else if (lower == "content") content = value;
+                        else if (lower == "http-equiv") http_equiv = value;
                     }
                     for (char& ch : meta_name) {
                         if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+                    }
+                    for (char& ch : http_equiv) {
+                        if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+                    }
+                    if (http_equiv == "content-security-policy") {
+                        m_document->add_csp_meta(content);
                     }
                     if (meta_name == "referrer") {
                         // HTML §4.2.5: the meta's list takes the legacy

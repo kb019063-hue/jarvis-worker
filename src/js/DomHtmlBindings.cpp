@@ -5027,6 +5027,49 @@ double dash_value_to_number(const JsValue& value, JsObject* error_prototype, con
     return js_to_number(prim, error_prototype);
 }
 
+// The DOMString twin of dash_value_to_number: ToString of the assigned value
+// (@@toPrimitive with the string hint, else toString then valueOf), with the
+// same prefixed, operation-realm TypeErrors. Authored exceptions propagate.
+std::string direction_value_to_string(const JsValue& value, JsObject* error_prototype, const std::string& prefix) {
+    if (value.type == JsType::String) return value.string_val.str();
+    JsValue prim = value;
+    ScopedJsRoots prim_roots{&prim};
+    if (value.is_object_like()) {
+        ScopedJsRoots value_roots{&value};
+        JsValue exotic = value.get_property("@@toPrimitive");
+        ScopedJsRoots exotic_roots{&exotic};
+        if (!exotic.is_nullish()) {
+            if (!exotic.is_function()) {
+                std::string object_description = js_describe_thrown(value);
+                if (object_description == "[object Object]") object_description = "#<Object>";
+                throw_dash_type_error(error_prototype, prefix + "'" + js_describe_thrown(exotic) +
+                    "' returned for property 'Symbol(Symbol.toPrimitive)' of object '" +
+                    object_description + "' is not a function");
+            }
+            JsValue result = exotic.call_with_this(value, {JsValue::make_string("string")});
+            ScopedJsRoots result_roots{&result};
+            if (result.is_object_like())
+                throw_dash_type_error(error_prototype, prefix + "Cannot convert object to primitive value");
+            prim = result;
+        } else {
+            bool found = false;
+            for (const char* name : {"toString", "valueOf"}) {
+                JsValue method = value.get_property(name);
+                ScopedJsRoots method_roots{&method};
+                if (!method.is_function()) continue;
+                JsValue result = method.call_with_this(value, {});
+                ScopedJsRoots result_roots{&result};
+                if (!result.is_object_like()) { prim = result; found = true; break; }
+            }
+            if (!found)
+                throw_dash_type_error(error_prototype, prefix + "Cannot convert object to primitive value");
+        }
+    }
+    if (prim.type == JsType::Symbol)
+        throw_dash_type_error(error_prototype, prefix + "Cannot convert a Symbol value to a string");
+    return js_to_string(prim);
+}
+
 std::vector<double> dash_sequence(const JsValue& value, JsObject* error_prototype, const std::string& prefix) {
     if (!value.is_object_like())
         throw_dash_type_error(error_prototype, prefix + "The provided value cannot be converted to a sequence.");
@@ -5372,6 +5415,44 @@ void setup_canvas_2d_context(Iface& I) {
         define_accessor_value(I.proto, "globalAlpha", getter, setter);
     }
     {
+        // direction is a shared prototype accessor, not the renderer's
+        // captured-owner own accessor: brand-checked before any conversion,
+        // converting its value as a DOMString (the string twin of the dash
+        // conversion above, with this property's prefix). Only the exact
+        // strings "ltr", "rtl" and "inherit" are taken; anything else the
+        // conversion yields is ignored and the previous value retained.
+        // Errors carry the operation realm's traced TypeError prototype, so
+        // a saved accessor keeps working after its realm ends; and there is
+        // no document-lifetime rejection, like globalAlpha.
+        const std::string direction_prefix = std::string("Failed to set the 'direction' property on '") + interface_name + "': ";
+        JsValue getter = js_make_method("get direction", 0,
+            [owner_slot, interface_name](Args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            return JsValue::make_string(context->direction);
+        });
+        JsValue setter = js_make_method("set direction", 1,
+            [owner_slot, direction_prefix](Args args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            const std::string value = direction_value_to_string(args.size() ? args[0] : undefined(), error_prototype, direction_prefix);
+            if (value == "ltr" || value == "rtl" || value == "inherit")
+                context->direction = value;
+            return undefined();
+        });
+        const JsValue type_error_prototype = JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
+        getter.set_payload_captured({type_error_prototype});
+        setter.set_payload_captured({type_error_prototype});
+        define_accessor_value(I.proto, "direction", getter, setter);
+    }
+    {
         // reset() is a shared prototype operation on both interfaces, not the
         // captured-owner own function the HTML association used to install:
         // it acts on the actual receiver (brand-checked) and then resyncs the
@@ -5434,7 +5515,7 @@ void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& ca
     // The renderer's standalone JS bridge still supplies its legacy methods;
     // DOM contexts expose only the realm's shared operations, never those
     // captured-owner closures. Do not disturb other legacy context members.
-    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "setLineDash", "lineDashOffset", "globalAlpha", "reset", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse", "roundRect"})
+    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "setLineDash", "lineDashOffset", "globalAlpha", "direction", "reset", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse", "roundRect"})
         context.property_cell()->properties.erase(name);
 }
 

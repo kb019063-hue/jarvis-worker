@@ -1,0 +1,12 @@
+small => 10.000
+same => 8.000
+large => 10.000
+tiny => 11.000
+middle => 9.000
+own12 => 12.000
+own0 => 8.000
+block => 8.000
+atomic => 10.000
+parent0 => 2.000
+parent0same => 0.000
+parent1 => 3.000

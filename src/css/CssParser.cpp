@@ -3,6 +3,7 @@
 #include "litebird/common/Color.hpp"
 #include "litebird/dom/Selector.hpp"
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
@@ -2193,6 +2194,11 @@ StyleSheet CssParser::parse_stylesheet() {
 }
 
 void CssParser::parse_stylesheet_blocks(StyleSheet& sheet) {
+    // Anonymous layers are distinct even when separate sheets are parsed by
+    // separate CssParser instances. The leading '!' cannot be authored as a
+    // layer identifier; the per-sheet counter keeps each block distinct.
+    static std::atomic<std::size_t> next_layer_scope{0};
+    const std::size_t layer_scope = next_layer_scope.fetch_add(1, std::memory_order_relaxed);
     struct BlockFrame {
         std::string layer;
         bool emit_rules{true};
@@ -2328,7 +2334,8 @@ void CssParser::parse_stylesheet_blocks(StyleSheet& sheet) {
                 if (match('{')) {
                     std::string layer_ident = std::string(css_trim_view(prelude));
                     if (layer_ident.empty()) {
-                        layer_ident = "__anon_" + std::to_string(m_anon_layer_counter++);
+                        layer_ident = "!anon-" + std::to_string(layer_scope) + "-" +
+                                      std::to_string(m_anon_layer_counter++);
                     }
                     std::string qualified = current_layer.empty()
                                                 ? layer_ident

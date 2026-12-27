@@ -36,3 +36,11 @@ JPEG and WebP encoding and Path2D caching remain unimplemented. OffscreenCanvas
 transfer is separate. The trial catches an unrelated existing difference:
 Chromium throws when `getContext` receives an invalid enum string, while this
 engine returns null; this phase does not change it.
+
+The full local run passed: `make -j2 test` (1,281 suites, 114 cross-origin
+checks), render conformance (45,016/45,016 canvas checks), the HTML, JS, DOM,
+URL, XML and WPT conformance targets, tree and XML differentials, and serial
+`make -j1 fuzz`. WPT reported 11,513/11,770, with no unlisted failures. The
+targeted sanitizer suite passed with
+`make -j1 asan-suite 'CXX=g++ --param=ggc-min-expand=5 --param=ggc-min-heapsize=16384' SUITE=tests/suites/1489-offscreen-blob-needs-a-context.cpp`;
+the compiler parameters bound memory use, not the program's behavior.

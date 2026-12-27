@@ -55,6 +55,16 @@ All in the dispatch path:
 - `make diff-events`: 200 cases, 4,448 graded answers, **0 disagreements**
   — the lane asks no detached frame, which is why this needed its own
   suite.
+- `make wpt`: 12,087/12,630 subtests pass (floor 12,082). Five subtests of
+  `dom/events/event-listener-not-fully-active-*.html` that the list carried
+  as failing now pass — *Element of a removed iframe*, *Event handler IDL
+  attribute on an element in a removed iframe*, *Window of a removed
+  iframe*, *Document of a removed iframe*, and the adopted-node file's
+  *Node created in this realm and adopted into an iframe's document, iframe
+  removed* — and are off `tests/wpt/expected-failures.txt`. The rest of
+  that family stays listed: a plain `EventTarget` of the removed frame,
+  an iframe removed during dispatch (the check here is made once, at the
+  dispatch's start), and the AbortSignal listeners.
 - `make test`: **1,287 engine suites + 114 cross-origin checks**, all
   passing.
 

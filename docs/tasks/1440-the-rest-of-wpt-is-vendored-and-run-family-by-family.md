@@ -4,7 +4,7 @@
 in `tests/wpt` is a set of families, each vendored, run, and listed one at a
 time. Six are in — `dom/nodes`, `domparsing`, `encoding`, `css/css-flexbox` and
 `css/css-grid` parsing, and the `html` global attributes — and **Phase 1440 added
-the seventh, `dom/events`**: 203 files and the six support files some of them
+the seventh, `dom/events`**: 201 files and the six support files some of them
 load, 179 tests the runner takes, 860 subtests, 569 of which pass. What the run
 found and shipped is in
 [the phase](../phases/1440-the-dom-events-family-is-vendored-run-and-measured.md)

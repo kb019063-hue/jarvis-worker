@@ -18,7 +18,7 @@ tree's. The directory form of the contents API returns entries *without* a
 which is how the first attempt at this went. 205 files came over under
 `dom/events/`, with the six support files some of them load (`common/` two,
 `resources/` three, `visual-viewport/` one), and `tests/wpt/MANIFEST.txt` grows
-from 268 lines to 481, which `tools/conformance/run_wpt.py` verifies hash by hash
+from 268 lines to 481 in that first pass — it is 584 lines now, other families having landed on `main` since — which `tools/conformance/run_wpt.py` verifies hash by hash
 before it runs anything.
 
 **The measured start was 522 of 858, with 336 subtests failing that no one had

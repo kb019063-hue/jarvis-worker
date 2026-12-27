@@ -180,27 +180,29 @@ until Phase 1434 and have none now; the section below says what it was.
 ### `dom/events`: 291 of 860, and what the other 569 are
 
 Phase 1440 vendored the family — 205 files under `dom/events/` at the pin, of
-which the copy keeps 201 (three are named below), plus the six support files some
-of them load — and the runner takes 179 of them as test files, of which 860
+which the copy keeps 201 (four were taken out again, named below), plus the six
+support files some of them load — and the runner takes 179 of them as test files, of which 860
 subtests are reported at the default sixty-second wall clock. 569 pass. The 291
 that do not are 285 lines below, four of them a `glob:` for a name the harness
 only writes when it gets that far, and every one of them names something the
 engine does not have rather than a rule it gets wrong, which is why they can be
 said in fourteen words.
 
-**Three files are in the tree and not in the run.**
-`scrolling/scrollend-event-handler-content-attributes.html`,
-`scrolling/scrollend-event-not-fired-after-removing-scroller.tentative.html` and
-`scrolling/save-iframe-scroll-offset-when-display-none.html` (with the
-`.sub.html` it loads) were vendored and then taken out again: which subtests either one reports
-changes with how fast the page runs, because a `promise_test` that never settles
-leaves its neighbours `NOTRUN`, and one of the two asks a question that then
-never gets asked — so a line for it is sometimes a stale line and sometimes an
-unlisted failure, the listing cannot hold it either way, and the copy refuses the file rather than
-the listing: the third of them asks whether an iframe keeps its `scrollY` across
-`display: none`, which one in-flight pull request answers and another does not,
-so the same line is an unexpected pass in one lot and an unlisted failure in the
-next (Junco's lot of 27 December found it).
+**Four files were vendored and then taken out of the tree.**
+`scrolling/scrollend-event-handler-content-attributes.html` and
+`scrolling/scrollend-event-not-fired-after-removing-scroller.tentative.html`
+came first: which subtests either one reports changes with how fast the page
+runs, because a `promise_test` that never settles leaves its neighbours
+`NOTRUN`, and one of the two asks a question that then never gets asked — so a
+line for it is sometimes a stale line and sometimes an unlisted failure, the
+listing cannot hold it either way, and the copy refuses the file rather than the
+listing. `scrolling/save-iframe-scroll-offset-when-display-none.html` and the
+`.sub.html` it loads left the same way in the same phase, for the second half of
+the same reason: the outer page fails on this head, while a lot that carries a
+pull request with iframe scroll offsets reads the very same three lines as
+unexpected passes. A listed failure that passes in someone else's lot is a line
+nobody owns, so #1440 gives the question up until `scrollend` and scroll
+animation land together.
 
 **The listing is measured at the runner's own wall clock.** `make wpt` runs a
 file for sixty seconds and gives the harness a timeout multiplier from that
@@ -209,7 +211,7 @@ subtests as `NOTRUN`, and at a longer clock it reports them by name instead, or
 not at all when the harness dies of an error first. Twelve of this family's
 subtests are named only at the default sixty seconds, which CI found on the head
 commit: a listing written from a run with `--timeout 120` is not the listing
-`make wpt` needs. Six of the family's lines are therefore a `glob:` — for the
+`make wpt` needs. Four of the family's lines are therefore a `glob:` — for the
 files whose names move, `Event-dispatch-on-disabled-elements.html`,
 `scrollend-event-fired-for-scrollIntoView.html`, where every subtest the pattern
 could catch is a failing one and no passing subtest of the file matches it.

@@ -1315,6 +1315,7 @@ bool parse_font_feature_ligatures(std::string_view val, uint8_t& out_enable, uin
 std::size_t ComputedStyle::hash() const {
     std::size_t h = static_cast<std::size_t>(display);
     h = h * 7u + static_cast<std::size_t>(list_style_type);
+    hash_combine(h, out_of_flow_was_inline_level ? 1u : 0u);
     hash_color(h, color);
     hash_color(h, background_color);
     hash_combine(h, dark_color_scheme ? 1u : 0u);
@@ -2054,10 +2055,10 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
         address, blockquote, center, dialog, div, figure, figcaption, footer, form, header, hr, legend, listing, main, p,
         plaintext, pre, search, xmp, article, aside, h1, h2, h3, h4, h5, h6, hgroup, nav, section, table, caption, colgroup,
         col, thead, tbody, tfoot, tr, td, th, dir, dd, dl, dt, menu, ol, ul, li, bdi, output { unicode-bidi: isolate }
-        /* `bdo` turns the algorithm for its content: each character takes
-           the direction the `dir` attribute gives the element, and no
-           surrounding text can reorder it. */
-        bdo { unicode-bidi: bidi-override }
+        /* HTML §Rendering: `bdo` isolates its contents as well as overriding
+           their direction. The isolate keeps surrounding neutrals from
+           resolving against the forced-direction text. */
+        bdo { unicode-bidi: isolate-override }
         /* The top layer's `::backdrop`, CSS Positioned Layout 4 §7.2: the box
            the size of the viewport that every element rendered in the top
            layer has beneath it, for which that element is the originating
@@ -9638,6 +9639,12 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     // made it an `InlineNode`, and a block child split the span out of the
     // tree -- Chromium 158 reports `display: block` and a real box for the
     // same element (finding 940).
+    // What the blockification below erases is the box's outside level, and an
+    // out-of-flow box's static position depends on it: an inline-level one
+    // stood in a line (CSS 2.1 §10.3.7), a block-level one at the block-start
+    // edge (§10.6.4). Keep it on the computed style before it is lost.
+    style.out_of_flow_was_inline_level =
+        style.is_out_of_flow() && style.display != Display::None && !style.is_block_level();
     if (style.is_out_of_flow() || style.is_floated()) {
         // CSS Display 3 §2.7: an inline-level box that is blockified becomes
         // its block-level counterpart -- `inline`/`inline-block` to `block`,

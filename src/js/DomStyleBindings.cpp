@@ -757,6 +757,78 @@ bool normalize_text_decoration_line(const std::string& text, std::string& out) {
     return true;
 }
 
+// CSS Text Decoration 4 §2.3. `text-underline-position` had no grammar at
+// all, so `red`, `2px`, `0`, `under under`, `left right` and
+// `from-font under` were all declarations in this engine and none of them is
+// one in Chromium 158. The grammar is
+// `auto | [ [ under | from-font ] || [ left | right ] ]`: the first group's
+// word and the second group's word may stand together, whichever order the
+// page writes them in — `from-font left` as well as `under left`, which the
+// first cut of this phase missed (Virel's trial, 27 December) — and both
+// references serialize the pair `under left` / `under right` /
+// `from-font left` / `from-font right` (Phase 1423).
+bool normalize_text_underline_position(const std::string& text, std::string& out) {
+    const std::vector<std::string> components = split_components(ascii_lower(trim(text)));
+    if (components.empty() || components.size() > 2) return false;
+    if (components.size() == 1) {
+        if (!one_of(components.front(), {"auto", "from-font", "under", "left", "right"})) return false;
+        out = components.front();
+        return true;
+    }
+    // Two words: one of `under`/`from-font` and one of `left`/`right`, each
+    // once, in either order. `under from-font` and `left right` are two words
+    // of the same group and are no value.
+    const std::string& first = components[0];
+    const std::string& second = components[1];
+    const auto first_group = [](const std::string& word) {
+        return word == "under" || word == "from-font";
+    };
+    const auto second_group = [](const std::string& word) {
+        return word == "left" || word == "right";
+    };
+    if (first_group(first) && second_group(second)) {
+        out = first + " " + second;
+        return true;
+    }
+    if (second_group(first) && first_group(second)) {
+        out = second + " " + first;
+        return true;
+    }
+    return false;
+}
+
+// CSS Overflow 3 §5.1, as Chromium 158 answers it: one of `clip` and
+// `ellipsis` or one string. This engine kept `red`, `2px`, `clip ellipsis`,
+// `ellipsis ellipsis` and `clip clip clip`, and the browser keeps none of
+// them; a string is serialized with the quotes it was written with, so the
+// value is not lowercased here (Phase 1423).
+bool normalize_text_overflow(const std::string& text, std::string& out) {
+    const std::string trimmed = trim(text);
+    if (trimmed.empty()) return false;
+    if (trimmed.front() == '"' || trimmed.front() == '\'') {
+        const char quote = trimmed.front();
+        std::size_t at = 1;
+        while (at < trimmed.size()) {
+            const char c = trimmed[at];
+            if (c == '\\' && at + 1 < trimmed.size()) {
+                at += 2;
+                continue;
+            }
+            if (c == quote) break;
+            ++at;
+        }
+        if (at + 1 != trimmed.size()) return false;
+        out = trimmed;
+        return true;
+    }
+    const std::string lower = ascii_lower(trimmed);
+    if (lower == "clip" || lower == "ellipsis") {
+        out = lower;
+        return true;
+    }
+    return false;
+}
+
 bool is_border_style(const std::string& lower) {
     return one_of(lower, {"none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset"});
 }
@@ -952,6 +1024,13 @@ enum class ValueKind {
     /// computed value is that angle in degrees on the quarter-degree grid
     /// Chromium 158 keeps (Phase 1329).
     FontStyle,
+    /// CSS Text Decoration 4 §2.3: `auto`, `from-font`, or `under` beside at
+    /// most one of `left` and `right`, in either order — the value is
+    /// serialized `under left` however it was written (Phase 1423).
+    UnderlinePosition,
+    /// CSS Overflow 3 §5.1: `clip`, `ellipsis` or one string, one of them and
+    /// no more, which is what Chromium 158 keeps (Phase 1423).
+    TextOverflow,
     Color, BorderWidth, BorderStyle, DecorationLine, Keyword, Number, Integer, FontSize, LineHeight
 };
 
@@ -1349,6 +1428,15 @@ const std::unordered_map<std::string, PropertyRule>& property_rules() {
             rules[name] = {ValueKind::Color, {}};
         }
         rules["text-decoration-line"] = {ValueKind::DecorationLine, {}};
+        // CSS Text Decoration 3 §2.3 and 4 §2.3, and CSS Overflow 3 §5.1:
+        // three text properties that kept whatever they were handed, so a
+        // `text-decoration-style: red` was a declaration and so were
+        // `text-underline-position: 0` and `text-overflow: clip ellipsis`
+        // (Phase 1423). `text-decoration-style` is a keyword of the shared
+        // table; the other two carry a grammar of their own.
+        rules["text-decoration-style"] = {ValueKind::Keyword, {}};
+        rules["text-underline-position"] = {ValueKind::UnderlinePosition, {}};
+        rules["text-overflow"] = {ValueKind::TextOverflow, {}};
         // A column rule's width takes the same three keywords and the same
         // lengths as the other two (Phase 790): jsdom 31 and Chromium 158 both
         // refuse a negative length and a percentage for it, as they do for an
@@ -3618,6 +3706,10 @@ bool normalize_value(const std::string& property, const std::string& text, std::
             return true;
         case ValueKind::DecorationLine:
             return normalize_text_decoration_line(value, out);
+        case ValueKind::UnderlinePosition:
+            return normalize_text_underline_position(value, out);
+        case ValueKind::TextOverflow:
+            return normalize_text_overflow(value, out);
         case ValueKind::Keyword:
             return false;
         case ValueKind::FontStyle: {
@@ -6183,6 +6275,34 @@ public:
         });
     }
 
+    // CSSOM §6.2 serialises a declaration block in two passes: the
+    // declarations that are not important, in order, and then the important
+    // ones. Chromium 158 answers that once a block lists three properties, and
+    // keeps the written order of a block of one or two, which is the shape of
+    // its own small-set storage; both references keep the written order of a
+    // two-property block, so a block of one or two keeps it here too. The
+    // order is decided once, when the parse completes, and frozen: a script
+    // write after it -- setProperty, a property's setter, removeProperty --
+    // replaces in place or appends at the end and never re-partitions
+    // (`color: red !important; width: 10px; height: 20px` parsed, then
+    // `setProperty('color', 'green')` is `width, color, height` in Chromium
+    // 158, not `height, width, color`).
+    //
+    // The `cssText` setter is the one parse Chromium partitions at every size:
+    // `style.cssText = 'color: red !important; width: 10px'` is `width, color`
+    // there, while the same text as a `style` attribute or in a rule is
+    // `color, width`. `always` is that setter.
+    void partition_by_importance(bool always) {
+        std::size_t listed = 0;
+        for (const auto& entry : entries) {
+            if (!entry.implicit) ++listed;
+        }
+        if (!always && listed <= 2) return;
+        std::stable_sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
+            return !a.important && b.important;
+        });
+    }
+
     // A value carrying var() cannot be told apart into components, so the
     // shorthand stays whole under its own name (set() below). Both references
     // still list its covered longhands for it: `transition: var(--x)` answers
@@ -8317,12 +8437,14 @@ bool set_while_parsing(Block& block, const std::string& name, const std::string&
     return true;
 }
 
-void apply_declarations(Block& block, const std::string& text, bool inline_mode = false) {
+void apply_declarations(Block& block, const std::string& text, bool inline_mode = false,
+                        bool partition_always = false) {
     for (const auto& declaration : parse_declarations(text)) {
         if (!is_css_property(declaration.name)) continue;
         set_while_parsing(block, declaration.name, declaration.value, declaration.important, inline_mode);
     }
     block.finish_parse_order();
+    block.partition_by_importance(partition_always);
 }
 
 // ---------------------------------------------------------------------------
@@ -10075,7 +10197,7 @@ const char* const kElementDefaults = R"CSS(
 address, blockquote, center, dialog, div, figure, figcaption, footer, form, header, hr, legend, listing, main, p,
 plaintext, pre, search, xmp, article, aside, h1, h2, h3, h4, h5, h6, hgroup, nav, section, table, caption, colgroup,
 col, thead, tbody, tfoot, tr, td, th, dir, dd, dl, dt, menu, ol, ul, li, bdi, output { unicode-bidi: isolate }
-bdo { unicode-bidi: bidi-override }
+bdo { unicode-bidi: isolate-override }
 address, cite, dfn, em, i, var { font-style: italic }
 b, strong { font-weight: bolder }
 h1, h2, h3, h4, h5, h6, th { font-weight: bold }
@@ -16517,7 +16639,10 @@ struct StyleState : JsExotic {
                     set_while_parsing(block, declaration.name, declaration.value, declaration.important, true);
                 }
             }
-            if (!font_face()) block.finish_parse_order();
+            if (!font_face()) {
+                block.finish_parse_order();
+                block.partition_by_importance(false);
+            }
             source = block_text();
             if (font_face() && !rule->rule->font_face_parsed) {
                 *declarations = parse_declarations(source);
@@ -16775,7 +16900,7 @@ void setup_style_declaration(Iface& I) {
                         font_face_value(declaration.name, declaration.value, normalized))
                         font_face_put(state.block, declaration.name, normalized, false);
                 }
-            } else apply_declarations(state.block, to_str_null_empty(value), !state.computed);
+            } else apply_declarations(state.block, to_str_null_empty(value), !state.computed, true);
             state.store();
         });
     I.getter("length", [](Realm&) {
@@ -18756,7 +18881,7 @@ void set_inline_css_text(Realm& realm, Element& element, const std::string& text
     JsValue style = inline_style(realm, element);
     StyleState& state = *state_of<StyleState>(style);
     state.block.clear();
-    apply_declarations(state.block, text, true);
+    apply_declarations(state.block, text, true, true);
     state.store();
 }
 

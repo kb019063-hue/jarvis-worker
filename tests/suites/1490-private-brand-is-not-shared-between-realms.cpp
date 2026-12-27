@@ -1,4 +1,4 @@
-// Phase ?, finding ?: a private name is an identity minted per class
+// Phase 1490, finding 1490: a private name is an identity minted per class
 // evaluation, and the serial it is minted from belongs to the process, not
 // to one interpreter. Two realms each evaluating their first class with a
 // `#m` used to mint the same slot key in both, so instance of realm 2's

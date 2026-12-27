@@ -1,4 +1,4 @@
-// Phase 1490, finding 1490: `caches`, `CacheStorage` and `Cache` exist, in
+// Phase 1491, finding 1491: `caches`, `CacheStorage` and `Cache` exist, in
 // a page and in a worker, in memory (step 1 of
 // docs/tasks/1368-service-workers-do-not-exist.md). A cache is put to and
 // matched by the spec's own rules -- method, URL with the query ignored or

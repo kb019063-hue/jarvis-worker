@@ -1268,7 +1268,7 @@ void JsInterpreter::init_builtins() {
         [request_context](const std::vector<JsValue>& args) {
             return FetchAPI::fetch(args, request_context());
         }));
-    // The Cache Storage API (Phase 1490): caches, CacheStorage and Cache
+    // The Cache Storage API (Phase 1491): caches, CacheStorage and Cache
     // for this document's origin; a worker's are installed over these with
     // the worker's own origin (Worker.cpp).
     {

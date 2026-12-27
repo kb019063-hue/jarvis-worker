@@ -2914,7 +2914,7 @@ void WorkerObject::worker_thread_main(std::string script_source) {
     env->define("Worker", nested_worker_ctor);
 
     // The worker's caches are its script origin's store, not the creator's
-    // document's (Phase 1490): installed over the interpreter's own here.
+    // document's (Phase 1491): installed over the interpreter's own here.
     {
         auto cache_globals = make_cache_storage_globals(
             cache_origin_key(m_resolved_url),

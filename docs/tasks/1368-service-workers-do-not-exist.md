@@ -7,13 +7,13 @@ ReferenceError. (Read on 23 December 2026, with `main` at `16932b77f`.)
 ROADMAP.md listed this as a deliberate non-goal until that day, when the person
 made it a goal (Wave 8).
 
-**Cache and CacheStorage since Phase 1490**
-([phase](../phases/1490-caches-answer-in-a-page-and-in-a-worker.md),
-[finding](../findings/1490-a-page-that-named-caches-got-a-referenceerror.md)):
+**Cache and CacheStorage since Phase 1491**
+([phase](../phases/1491-caches-answer-in-a-page-and-in-a-worker.md),
+[finding](../findings/1491-a-page-that-named-caches-got-a-referenceerror.md)):
 `caches`, `CacheStorage` and `Cache` answer in a page and in a worker, in
 memory — `open`, `has`, `delete`, `keys`, `match`, `put`, `add`, `addAll`,
 `matchAll`, and `Vary`. The suite is
-`tests/suites/1490-caches-answer-in-a-page-and-in-a-worker.cpp`.
+`tests/suites/1491-caches-answer-in-a-page-and-in-a-worker.cpp`.
 
 **Still open:** the rest, in an order where each can land alone:
 
@@ -36,7 +36,7 @@ Push and notifications are not part of this.
 
 ## Files
 
-`src/js/CacheStorage.cpp` for the cache (since Phase 1490) and new ones for
+`src/js/CacheStorage.cpp` for the cache (since Phase 1491) and new ones for
 the registrations; `src/js/Worker.cpp` for a worker with another global;
 `src/net/ResourceLoader.cpp` and `src/net/Fetch.cpp` for the fetch events;
 `src/js/DomWindowBindings.cpp` for `navigator`

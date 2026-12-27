@@ -468,7 +468,7 @@ void VM::init_builtins() {
             return FetchAPI::fetch(args, request_context());
         }));
 
-    // The Cache Storage API (Phase 1490), as in the interpreter's realm.
+    // The Cache Storage API (Phase 1491), as in the interpreter's realm.
     {
         auto cache_globals = make_cache_storage_globals(
             cache_origin_key(request_context().document_url), request_context);

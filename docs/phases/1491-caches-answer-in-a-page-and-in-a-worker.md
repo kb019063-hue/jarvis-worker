@@ -1,6 +1,6 @@
-# Phase 1490: caches answer in a page and in a worker
+# Phase 1491: caches answer in a page and in a worker
 
-[Finding 1490](../findings/1490-a-page-that-named-caches-got-a-referenceerror.md).
+[Finding 1491](../findings/1491-a-page-that-named-caches-got-a-referenceerror.md).
 What is left is [its task](../tasks/1368-service-workers-do-not-exist.md).
 
 ## What was wrong
@@ -39,7 +39,7 @@ answers a fetch yet.
 
 ## Measured
 
-The new suite, `tests/suites/1490-caches-answer-in-a-page-and-in-a-worker.cpp`,
+The new suite, `tests/suites/1491-caches-answer-in-a-page-and-in-a-worker.cpp`,
 in eight blocks: the storage's bookkeeping (creation order, `has`,
 `delete`, the illegal constructors); put/match with `ignoreSearch` and
 `prefixMatch`, `keys` answering the stored requests, replacement moving

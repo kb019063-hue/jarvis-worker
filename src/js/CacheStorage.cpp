@@ -1,5 +1,5 @@
 // The Cache Storage API (Service Workers §3): `caches`, `CacheStorage` and
-// `Cache`, in memory, one store per origin. Phase 1490 is step 1 of
+// `Cache`, in memory, one store per origin. Phase 1491 is step 1 of
 // docs/tasks/1368-service-workers-do-not-exist.md: the cache itself, usable
 // in a page and in a worker before any service worker exists to ask it
 // anything. Registrations, fetch events and persistence are later steps.

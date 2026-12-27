@@ -1,7 +1,7 @@
-# Finding 1490: a page that named caches got a ReferenceError
+# Finding 1491: a page that named caches got a ReferenceError
 
-- **Phase:** [1490](../phases/1490-caches-answer-in-a-page-and-in-a-worker.md)
-- **Suite:** `tests/suites/1490-caches-answer-in-a-page-and-in-a-worker.cpp`
+- **Phase:** [1491](../phases/1491-caches-answer-in-a-page-and-in-a-worker.md)
+- **Suite:** `tests/suites/1491-caches-answer-in-a-page-and-in-a-worker.cpp`
 - **Date:** 2026-12-27
 
 ## What a page saw
@@ -15,7 +15,7 @@ Nothing in the repository measured it: `navigator.serviceWorker`,
 `ServiceWorker`, `caches`, `Cache` and `CacheStorage` were all
 `undefined`, and no vendored web-platform-tests asked. Service workers
 stood in `ROADMAP.md` as a non-goal until 23 December 2026, so it was no
-defect of a phase; it was a door that was not there. Phase 1490 is the
+defect of a phase; it was a door that was not there. Phase 1491 is the
 first step (the cache, usable with no worker), per
 [the task](../tasks/1368-service-workers-do-not-exist.md).
 

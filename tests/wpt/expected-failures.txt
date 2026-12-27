@@ -555,7 +555,6 @@ dom/events/Event-dispatch-on-disabled-elements.html	glob:CSS Transitions*	no-ani
 dom/events/Event-dispatch-on-disabled-elements.html	glob:CSS Animation*	no-animation-timeline
 dom/events/Event-dispatch-on-disabled-elements.html	glob:Real clicks on disabled*	no-user-input-channel
 dom/events/scrolling/scrollend-event-fired-for-scrollIntoView.html	glob:Tests scrollend event for*	no-scroll-animation
-# Response.formData() is not there: the engine writes multipart/form-data and does not read it.
-fetch/api/response/response-error-from-stream.any.js	ReadableStream start() Error propagates to Response.formData() Promise	no-body-form-data
-fetch/api/response/response-error-from-stream.any.js	ReadableStream pull() Error propagates to Response.formData() Promise	no-body-form-data
-fetch/api/response/response-stream-bad-chunk.any.js	ReadableStream with non-Uint8Array chunk passed to Response.formData() causes TypeError	no-body-form-data
+# Response.formData() is there since Phase 1513: the engine writes
+# multipart/form-data and reads it back, so the three rows that waited
+# for the reader pass now.

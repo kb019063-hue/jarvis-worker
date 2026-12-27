@@ -177,11 +177,12 @@ with `--quiet`.
 The runner fails when a subtest fails that is not listed, and when a listed
 one passes, so the list stays what is true today.
 
-**12,082 of 12,630 subtests pass. 548 are listed:** the 7 below from the DOM
-suites, 3 of `fetch/api/response` (`no-body-form-data`: `formData()` of a
-body does not exist, since the engine writes `multipart/form-data` and does not
-read it), these 247 from the CSS parsing suites, and the 291 in the section on
-`dom/events` further down. The encoding suite's script tests had 1 row here
+**12,085 of 12,630 subtests pass. 545 are listed:** the 7 below from the DOM
+suites, these 247 from the CSS parsing suites, and the 291 in the section on
+`dom/events` further down. The 3 of `fetch/api/response` that waited for
+`formData()` (`no-body-form-data`) are gone from the list in Phase 1513, which
+taught the engine to read a `multipart/form-data` body back; the ledger and the
+floor follow the landing session's measurement. The encoding suite's script tests had 1 row here
 until Phase 1434 and have none now; the section below says what it was.
 
 | Reason | Subtests | What it is |

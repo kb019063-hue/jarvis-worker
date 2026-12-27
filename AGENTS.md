@@ -860,8 +860,6 @@ was when the last watch ended.
 | | | | |
 | **Every waiting animation callback runs in one frame** ([task](docs/tasks/1476-every-waiting-animation-callback-runs-in-one-frame.md)) | | | |
 | | | | |
-| ~~**A `switch` `break` through a nested `try`/`finally` loses its completion in the tree-walker**~~ **Done in Phase 1414** ([phase](docs/phases/1414-a-switch-break-through-a-nested-try-finally-loses-its-completion.md), [finding](docs/findings/1414-an-abrupt-statement-counts-as-nobodys-write.md)) ([task](docs/tasks/1369-switch-break-through-finally-loses-completion.md)) | | | |
-| | | | |
 | **`::before` and `::after` generate since Phase 215** ([task](docs/tasks/before-and-after-generate-since-phase-215.md)) | | | |
 | | | | |
 | **The geometry a script reads disagrees with the painted layout.** ([task](docs/tasks/the-geometry-a-script-reads-disagrees-with-the-painted.md)) | | | |

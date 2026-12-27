@@ -116,6 +116,21 @@ excluded counts are for.
 | `make diff-values` | 5,626 graded, 0 excluded, 0 disagreements; ledger 0 lines |
 | `make diff-computed` | 2,646 graded, 36 excluded, 0 disagreements; ledger 0 lines |
 | `make reference-diff` | 36 pages measured, 321 boxes graded, 0 disagree |
+| `make wpt` | 12,082 of 12,630 subtests pass in 476 files; 548 fail as listed, **0 fail and are not listed** |
+| `make diff-trees` | 3 × 1,500 random pages equal to parse5 8.1.1 corrected, 0 differ |
+| `make conformance` | DOM tree construction 1,973/1,973 |
+| `make js-conformance`, `dom-conformance`, `url-conformance`, `xml-conformance` | all pass |
+| `make diff-xml` | 3,000 trees, 3,000 come back the same as Expat, 0 do not |
+
+| Same two corpora, the branch base `7ecdc91` | **380 disagreements** over the style-api run's 4,381 answers and **238** over the declaration run's 6,007; 0 here |
+
+`make fuzz` and the sanitizer builds are CI's and are not run in the sandbox, as
+AGENTS.md directs; they run on the lot before the merge.
+
+The last line is the one that says the corpora were written for this cause and not
+relabelled: the branch's two binaries differ in the scan and in `set_value` alone,
+and the same 200 cases of each lane grade the same 4,381 and 6,007 answers. Both
+ledgers held no line before it and hold none after, which is what the row asked for.
 
 `tests/suites/1514-a-variables-semicolon-ends-the-value.cpp` is the suite: the
 value door's twenty refusals, each checked against a property the element already

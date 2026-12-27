@@ -271,3 +271,1243 @@ css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAut
 fetch/api/response/response-error-from-stream.any.js	ReadableStream start() Error propagates to Response.formData() Promise	no-body-form-data
 fetch/api/response/response-error-from-stream.any.js	ReadableStream pull() Error propagates to Response.formData() Promise	no-body-form-data
 fetch/api/response/response-stream-bad-chunk.any.js	ReadableStream with non-Uint8Array chunk passed to Response.formData() causes TypeError	no-body-form-data
+# Phase 1457 vendored url/. The word body-json-escape-lossy means Response.json()
+# replaces every \uXXXX escape above U+007F with U+003F; see README.md, and the
+# report on board #1378. Those rows are expected to pass once that is fixed.
+url/IdnaTestV2-removed.any.js	ToASCII("-??????????") P1; V6; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2-removed.any.js	ToASCII("-????.??") C1; P1; V5; V6; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2-removed.any.js	(harness)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("fa?.de")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("Fa?.de")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("a?.??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A?.??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("a??.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A??.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("a?b") C1	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A?B") C1	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A?b") C1	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("a??b")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A??B")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A??b")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("a?b")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A?B")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A?b")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("a?b") C2	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A?B") C2	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A?b") C2	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("a??b")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A??B")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A??b")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?") A4_1 (ignored); A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("1234567890?1234567890123456789012345678901234567890123456") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("1234567890a?1234567890123456789012345678901234567890123456") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("1234567890A?1234567890123456789012345678901234567890123456") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("1234567890?1234567890123456789012345678901234567890123456") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("B?cher.de")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("Bu?cher.de")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("bu?cher.de")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("b?cher.de")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("B?CHER.DE")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("BU?CHER.DE")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?BB")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("O?BB")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("o?bb")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?bb")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?bb")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("O?bb")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("FA?.de")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("FA?.DE")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?????.com")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????.com")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????.COM")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?????.COM")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?????.com")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????.com")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????.com")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?????.com")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????.com")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?????.com")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("www.?????.com")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("WWW.?????.COM")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("Www.?????.com")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("www.????.com")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("WWW.????.COM")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("Www.????.com")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???????.com")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???????.COM")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????.com")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????.COM")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("a.b?c?d?") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("a.b.c?d?") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A.B.C?D?") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A.b.c?D?") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A.B?C?D?") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A.b?c?D?") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("U?.xn--tda")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.xn--tda")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.xn--tda")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("u?.xn--tda")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("U?.XN--TDA")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.XN--TDA")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.xn--Tda")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("U?.xn--Tda")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("u?.u?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("U?.U?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("U?.u?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("a?com") V7	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A?COM") V7	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A?Com") V7	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("xn--a-?.pt") P4	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("xn--a-A?.pt") P4	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("xn--a-a?.pt") P4	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("xn--a-?.pt") P4	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("XN--A-?.PT") P4	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("XN--A-A?.PT") P4	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("Xn--A-A?.pt") P4	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("Xn--A-?.pt") P4	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????JP")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????jp")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????Jp")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???.jp")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???.JP")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???.Jp")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("1.a???b??c????d??????????e??????????x??????????y??????????z") C1; C2; A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("1.ASS??B??CSSSSSSSSD??SSSSSSSSSSSSSSSSESSSSSSSSSSSSSSSSSSSSXSSSSSSSSSSSSSSSSSSSSYSSSSSSSSSSSSSSSS?SSZ") C1; C2; A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("1.ASS??B??CSSSSSSSSD??SSSSSSSSSSSSSSSSESSSSSSSSSSSSSSSSSSSSXSSSSSSSSSSSSSSSSSSSSYSSSSSSSSSSSSSSS?SSZ") C1; C2; A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("1.ass??b??cssssssssd??ssssssssssssssssessssssssssssssssssssxssssssssssssssssssssysssssssssssssss?ssz") C1; C2; A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("1.ass??b??cssssssssd??ssssssssssssssssessssssssssssssssssssxssssssssssssssssssssyssssssssssssssss?ssz") C1; C2; A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("1.Ass??b??cssssssssd??ssssssssssssssssessssssssssssssssssssxssssssssssssssssssssyssssssssssssssss?ssz") C1; C2; A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("1.Ass??b??cssssssssd??ssssssssssssssssessssssssssssssssssssxssssssssssssssssssssysssssssssssssss?ssz") C1; C2; A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("1.assbcssssssssd??ssssssssssssssssessssssssssssssssssssxssssssssssssssssssssysssssssssssssss?ssz") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("1.assbcssssssssd??ssssssssssssssssessssssssssssssssssssxssssssssssssssssssssyssssssssssssssss?ssz") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("1.ASSBCSSSSSSSSD??SSSSSSSSSSSSSSSSESSSSSSSSSSSSSSSSSSSSXSSSSSSSSSSSSSSSSSSSSYSSSSSSSSSSSSSSSS?SSZ") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("1.ASSBCSSSSSSSSD??SSSSSSSSSSSSSSSSESSSSSSSSSSSSSSSSSSSSXSSSSSSSSSSSSSSSSSSSSYSSSSSSSSSSSSSSS?SSZ") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("1.Assbcssssssssd??ssssssssssssssssessssssssssssssssssssxssssssssssssssssssssysssssssssssssss?ssz") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("1.Assbcssssssssd??ssssssssssssssssessssssssssssssssssssxssssssssssssssssssssyssssssssssssssss?ssz") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("1.A???b??c????d??????????e??????????x??????????y??????????z") C1; C2; A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?????????????????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("x?N?-?-?B?s?s??ffl")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("x?n?-?-?b?s?s??ffl")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("X?N?-?-?B?S?S??FFL")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("X?n?-?-?B?s?s??ffl")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????????S?????FFL")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("x?N?-?-?B?S?s??FFL")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????????s?????ffl")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?1234567890123456789012345678901234567890123456789012345")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("a?1234567890123456789012345678901234567890123456789012345")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A?1234567890123456789012345678901234567890123456789012345")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?1234567890123456789012345678901234567890123456789012345")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890?123456789012345678901234567890123456789012345.123456789012345678901234567890123456789012345678901234567890123.123456789012345678901234567890123456789012345678901234567890b")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890a?123456789012345678901234567890123456789012345.123456789012345678901234567890123456789012345678901234567890123.123456789012345678901234567890123456789012345678901234567890b")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890A?123456789012345678901234567890123456789012345.123456789012345678901234567890123456789012345678901234567890123.123456789012345678901234567890123456789012345678901234567890B")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890?123456789012345678901234567890123456789012345.123456789012345678901234567890123456789012345678901234567890123.123456789012345678901234567890123456789012345678901234567890B")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890?123456789012345678901234567890123456789012345.123456789012345678901234567890123456789012345678901234567890123.123456789012345678901234567890123456789012345678901234567890b.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890a?123456789012345678901234567890123456789012345.123456789012345678901234567890123456789012345678901234567890123.123456789012345678901234567890123456789012345678901234567890b.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890A?123456789012345678901234567890123456789012345.123456789012345678901234567890123456789012345678901234567890123.123456789012345678901234567890123456789012345678901234567890B.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890?123456789012345678901234567890123456789012345.123456789012345678901234567890123456789012345678901234567890123.123456789012345678901234567890123456789012345678901234567890B.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890?123456789012345678901234567890123456789012345.123456789012345678901234567890123456789012345678901234567890123.1234567890123456789012345678901234567890123456789012345678901c") A4_1 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890a?123456789012345678901234567890123456789012345.123456789012345678901234567890123456789012345678901234567890123.1234567890123456789012345678901234567890123456789012345678901c") A4_1 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890A?123456789012345678901234567890123456789012345.123456789012345678901234567890123456789012345678901234567890123.1234567890123456789012345678901234567890123456789012345678901C") A4_1 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890?123456789012345678901234567890123456789012345.123456789012345678901234567890123456789012345678901234567890123.1234567890123456789012345678901234567890123456789012345678901C") A4_1 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890?1234567890123456789012345678901234567890123456.123456789012345678901234567890123456789012345678901234567890123.12345678901234567890123456789012345678901234567890123456789a") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890a?1234567890123456789012345678901234567890123456.123456789012345678901234567890123456789012345678901234567890123.12345678901234567890123456789012345678901234567890123456789a") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890A?1234567890123456789012345678901234567890123456.123456789012345678901234567890123456789012345678901234567890123.12345678901234567890123456789012345678901234567890123456789A") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890?1234567890123456789012345678901234567890123456.123456789012345678901234567890123456789012345678901234567890123.12345678901234567890123456789012345678901234567890123456789A") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890?1234567890123456789012345678901234567890123456.123456789012345678901234567890123456789012345678901234567890123.12345678901234567890123456789012345678901234567890123456789a.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890a?1234567890123456789012345678901234567890123456.123456789012345678901234567890123456789012345678901234567890123.12345678901234567890123456789012345678901234567890123456789a.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890A?1234567890123456789012345678901234567890123456.123456789012345678901234567890123456789012345678901234567890123.12345678901234567890123456789012345678901234567890123456789A.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890?1234567890123456789012345678901234567890123456.123456789012345678901234567890123456789012345678901234567890123.12345678901234567890123456789012345678901234567890123456789A.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890?1234567890123456789012345678901234567890123456.123456789012345678901234567890123456789012345678901234567890123.123456789012345678901234567890123456789012345678901234567890b") A4_1 (ignored); A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890a?1234567890123456789012345678901234567890123456.123456789012345678901234567890123456789012345678901234567890123.123456789012345678901234567890123456789012345678901234567890b") A4_1 (ignored); A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890A?1234567890123456789012345678901234567890123456.123456789012345678901234567890123456789012345678901234567890123.123456789012345678901234567890123456789012345678901234567890B") A4_1 (ignored); A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890?1234567890123456789012345678901234567890123456.123456789012345678901234567890123456789012345678901234567890123.123456789012345678901234567890123456789012345678901234567890B") A4_1 (ignored); A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("a.b..-q--?-.e") V2 (ignored); V3 (ignored); A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("a.b..-q--a?-.e") V2 (ignored); V3 (ignored); A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A.B..-Q--A?-.E") V2 (ignored); V3 (ignored); A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A.B..-Q--?-.E") V2 (ignored); V3 (ignored); A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A.b..-Q--?-.E") V2 (ignored); V3 (ignored); A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A.b..-Q--A?-.E") V2 (ignored); V3 (ignored); A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?.c") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("a?.?.c") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A?.?.C") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?.C") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.-b.") V3 (ignored); A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("a?.-b.") V3 (ignored); A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A?.-B.") V3 (ignored); A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.-B.") V3 (ignored); A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.b-.c") V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("a?.b-.c") V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A?.B-.C") V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.B-.C") V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.b-.C") V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A?.b-.C") V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.-.c") V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("a?.-.c") V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A?.-.C") V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.-.C") V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.bc--de.f") V2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("a?.bc--de.f") V2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A?.BC--DE.F") V2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.BC--DE.F") V2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.bc--De.f") V2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A?.bc--De.f") V2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("a.b.?c.d") V6	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A.B.?C.D") V6	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A.b.?c.d") V6	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?9?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?7?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("a??b") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A??B") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.four") U1 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.FOUR") U1 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.Four") U1 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("a?z") V7; A3	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A?Z") V7; A3	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???????????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("a?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("ao?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("AO?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("Ao?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("=?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890A?123456789012345678901234567890123456789012345.123456789012345678901234567890123456789012345678901234567890123.123456789012345678901234567890123456789012345678901234567890b")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890?123456789012345678901234567890123456789012345.123456789012345678901234567890123456789012345678901234567890123.123456789012345678901234567890123456789012345678901234567890b")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890A?123456789012345678901234567890123456789012345.123456789012345678901234567890123456789012345678901234567890123.123456789012345678901234567890123456789012345678901234567890b.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890?123456789012345678901234567890123456789012345.123456789012345678901234567890123456789012345678901234567890123.123456789012345678901234567890123456789012345678901234567890b.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890A?123456789012345678901234567890123456789012345.123456789012345678901234567890123456789012345678901234567890123.1234567890123456789012345678901234567890123456789012345678901c") A4_1 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890?123456789012345678901234567890123456789012345.123456789012345678901234567890123456789012345678901234567890123.1234567890123456789012345678901234567890123456789012345678901c") A4_1 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890A?1234567890123456789012345678901234567890123456.123456789012345678901234567890123456789012345678901234567890123.12345678901234567890123456789012345678901234567890123456789a") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890?1234567890123456789012345678901234567890123456.123456789012345678901234567890123456789012345678901234567890123.12345678901234567890123456789012345678901234567890123456789a") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890A?1234567890123456789012345678901234567890123456.123456789012345678901234567890123456789012345678901234567890123.12345678901234567890123456789012345678901234567890123456789a.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890?1234567890123456789012345678901234567890123456.123456789012345678901234567890123456789012345678901234567890123.12345678901234567890123456789012345678901234567890123456789a.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890A?1234567890123456789012345678901234567890123456.123456789012345678901234567890123456789012345678901234567890123.123456789012345678901234567890123456789012345678901234567890b") A4_1 (ignored); A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("123456789012345678901234567890123456789012345678901234567890123.1234567890?1234567890123456789012345678901234567890123456.123456789012345678901234567890123456789012345678901234567890123.123456789012345678901234567890123456789012345678901234567890b") A4_1 (ignored); A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("14.????.-??") V7; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???.?-??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("=??>?.???-??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("=??>?.???-??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???.?-??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???.i.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???.I.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????.i.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????.I.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("SS???") C2	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("ss???") C2	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("Ss???") C2	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("ss?.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("SS?.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("Ss?.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("2.???????") V7	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("2.??=?????") V7	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("2.??=?????") V7	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("2.???????") V7	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.???????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.????????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.????????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.???????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-??????????") V7; V3 (ignored); U1 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-???.????8,") V7; V3 (ignored); U1 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????.??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????.??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????.??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????.??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A????-??") C1; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("A????-.?") C1; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("a????-.?") C1; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("a????-??") C1; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("3,.?1.?") V6; U1 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("3,.?1.SS") V6; U1 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("3,.?1.ss") V6; U1 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("3,.?1.Ss") V6; U1 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("SS?????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("ss?????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("Ss?????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("ss.????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("SS.????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("Ss.????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("SS?????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("ss?????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("Ss?????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("6,??.???") V7; U1 (ignored); A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-.???-") V6; V7; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("4.?1.???") C2; V7; A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????SS??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????ss??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????Ss??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.??ss??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.??SS??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.??Ss??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????SS??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????ss??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????Ss??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("1.??-??") C2; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("1.??-????") C2; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-???????") V3 (ignored); A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??-?-?") V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??-.-?") V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????5??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????5??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???.5??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???.5??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("=?.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?1.??") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII(">?1.??") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII(">?1.?SS") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?1.?SS") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?1.?ss") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII(">?1.?ss") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII(">?1.?Ss") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?1.?Ss") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?????-") V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???????-") V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???????-") V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?????-") V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?????8?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?????85")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("SS????85")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("ss????85")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("Ss????85")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("ss??.?85")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("SS??.?85")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("Ss??.?85")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???.?85")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("SS????8?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("ss????8?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("Ss????8?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-???????") C1; V6; V7; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-?18.?????") C1; V6; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.>???=?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("1.??.????") C2; V6; V7	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-3.???") C2; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.=?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.=?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("9??.??") C1	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("9??.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????.???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????.???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.??") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???>?") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???>?") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-???.????") C2; V7; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-???.????") C2; V7; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???.?7?") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("SS???.???") C1	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("ss???.???") C1	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("Ss???.???") C1	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("ss??.???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("SS??.???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("Ss??.???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("SS???????") C1	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("ss???????") C1	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("Ss???????") C1	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("11.??????.-??") V7; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-??") C2; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-??") C2; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("=??????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????6")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("=????6")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.??6")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("=?.??6")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("5??") V6	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?????.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?????.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?????.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???4.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???4.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-??") V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-??") V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????>??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?5??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?5>??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?5>?SS")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?5?SS")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?5?ss")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?5>?ss")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?5>?Ss")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?5?Ss")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????>?SS")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?????SS")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?????ss")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????>?ss")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????>?Ss")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?????Ss")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("SS?????????SS") V6; V7	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("ss?????????ss") V6; V7	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("Ss?????????Ss") V6; V7	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("SS?????????SS") V6; V7	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("ss?????????ss") V6; V7	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("Ss?????????Ss") V6; V7	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("1??2?7") C2	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-?????????") V7; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-??8..7.????") V7; V3 (ignored); A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.<?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.<?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("1.???.?") C1; V6; A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("SS?.???") C2; V6; V7	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("ss?.???") C2; V6; V7	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("Ss?.???") C2; V6; V7	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.?") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.y??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.Y??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("1??????") V6	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("1?SS????") V6	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("1?ss????") V6	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("1?Ss????") V6	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??20.?.?1.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???<???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???<???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????SS?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???<?SS?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???<?ss?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????ss?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????Ss?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???<?Ss?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.??ss?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?<?ss?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?<?SS?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.??SS?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.??Ss?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?<?Ss?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?<???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?--??.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?--4.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?--4.SS")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?--4.ss")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?--4.Ss")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?--??.SS")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?--??.ss")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?--??.Ss")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??9??.ss")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??9??.SS")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???.???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("9.?-????-??") V7; V3 (ignored); A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("3????.???8??") V6	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-?????") C2; V7; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-?????") C2; V7; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("5?2???????") V6; V7	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-.-???") V7; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?????1.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?????1.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?????1.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("9??????") V7	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("9??.???") V7	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-???????") V7; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???-??") V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.?-?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.?-?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.16.3??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.16.3????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("1???.?") C2	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("1???.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("F??????") V7	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("F??????") V7	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("f??????") V7	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("f??????") V7	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("ss?.b.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("SS?.B.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("Ss?.b.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("SS????") C2; V7	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("ss????") C2; V7	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("Ss????") C2; V7	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("SS?.b.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???.????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???.SS???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???.ss???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????SS???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????ss???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???.Ss???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????Ss???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("8??????") C1; A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("8?.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("8<?.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("1.???.9??") V7	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??>?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??>?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.>?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-?????.?-?") V6; V7; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-?????.?-?") V6; V7; V3 (ignored); A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("3.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-?.???") C2; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-?.???") C2; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("=???") C2	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("=?.?") C2	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("=?.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-??") V7; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-??") V3 (ignored); A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.ss")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.SS")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.Ss")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("0??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("0.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-???") V6; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-?.?") V6; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-??") V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-??") V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???.<?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???.<?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("1.????") V6; A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("84????.?????") C2	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("84??.???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("<??????>?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?7.???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("<?7.??>?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("<?7.?SS>?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?7.?SS?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?7.?ss?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("<?7.?ss>?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("<?7.?Ss>?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?7.?Ss?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("<?????SS>?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?????SS?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?????ss?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("<?????ss>?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("<?????Ss>?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?????Ss?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("ss??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("SS??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("Ss??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???9???1.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-??0?????") V6; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-??0?????????") V6; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-??0?????") V6; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-??0?????????") V6; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("3?????-") V6; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????5")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????????5")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.?.?5")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.?.???5")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-????.??") C1; V6; V3 (ignored); U1 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-??3,.??") C1; V6; V3 (ignored); U1 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.?-") V3 (ignored); A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.???-") V3 (ignored); A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-??.??-") V6; V7; V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??-?") V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.-?") V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("???.??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??6????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??6????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??6??SS?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??6??ss?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??6??Ss?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??6?.ss?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??6?.SS?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??6?.Ss?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??6?.??")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.ss")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("?.SS")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-??") V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("-??") V3 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("????.?")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??????")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.???")	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("=????") V6	body-json-escape-lossy
+url/IdnaTestV2.any.js	ToASCII("??.") A4_2 (ignored)	body-json-escape-lossy
+url/IdnaTestV2.any.js	(harness)	body-json-escape-lossy
+url/a-element-origin-xhtml.xhtml	Parsing origin: <http://GOO???goo.com> against <http://other.com/>	body-json-escape-lossy
+url/a-element-origin.html	Parsing origin: <http://GOO???goo.com> against <http://other.com/>	body-json-escape-lossy
+url/a-element-xhtml.xhtml	Parsing: <http://example.com/foo ?%91> against <about:blank>	body-json-escape-lossy
+url/a-element-xhtml.xhtml	Parsing: <http://GOO??goo.com> against <http://other.com/>	body-json-escape-lossy
+url/a-element-xhtml.xhtml	Parsing: <http://GOO???goo.com> against <http://other.com/>	body-json-escape-lossy
+url/a-element-xhtml.xhtml	Parsing: <https://x/???#?> against <about:blank>	body-json-escape-lossy
+url/a-element-xhtml.xhtml	Parsing: <wow:?> against <about:blank>	body-json-escape-lossy
+url/a-element-xhtml.xhtml	Parsing: <http://example.org/test??> against <about:blank>	body-json-escape-lossy
+url/a-element-xhtml.xhtml	Parsing: <file://a?b/p> against <about:blank>	body-json-escape-lossy
+url/a-element-xhtml.xhtml	Parsing: <file://?/p> against <about:blank>	body-json-escape-lossy
+url/a-element-xhtml.xhtml	Parsing: <non-special:cannot-be-a-base-url-����~�?> against <about:blank>	body-json-escape-lossy
+url/a-element-xhtml.xhtml	Parsing: <https://x/?y> against <about:blank>	body-json-escape-lossy
+url/a-element-xhtml.xhtml	Parsing: <https://x/??y> against <about:blank>	body-json-escape-lossy
+url/a-element-xhtml.xhtml	Parsing: <https://x/?#?y> against <about:blank>	body-json-escape-lossy
+url/a-element-xhtml.xhtml	Parsing: <non-special:?y> against <about:blank>	body-json-escape-lossy
+url/a-element-xhtml.xhtml	Parsing: <non-special:x/?y> against <about:blank>	body-json-escape-lossy
+url/a-element-xhtml.xhtml	Parsing: <non-special:x/??y> against <about:blank>	body-json-escape-lossy
+url/a-element-xhtml.xhtml	Parsing: <non-special:x/?#?y> against <about:blank>	body-json-escape-lossy
+url/a-element-xhtml.xhtml	Parsing: <data:text/plain,test#�� � !"#$%&'()*+,-./09:;<=>?@AZ[\]^_`az{|}~�??Éé> against <about:blank>	body-json-escape-lossy
+url/a-element-xhtml.xhtml	Parsing: <about:blank#�� � !"#$%&'()*+,-./09:;<=>?@AZ[\]^_`az{|}~�??Éé> against <about:blank>	body-json-escape-lossy
+url/a-element-xhtml.xhtml	Parsing: <http://example.com/?????????????????????> against <about:blank>	body-json-escape-lossy
+url/a-element-xhtml.xhtml	Parsing: <b/c> against <http://example.com/?/b>	body-json-escape-lossy
+url/a-element.html	Parsing: <http://example.com/foo ?%91> against <about:blank>	body-json-escape-lossy
+url/a-element.html	Parsing: <http://GOO??goo.com> against <http://other.com/>	body-json-escape-lossy
+url/a-element.html	Parsing: <http://GOO???goo.com> against <http://other.com/>	body-json-escape-lossy
+url/a-element.html	Parsing: <https://x/???#?> against <about:blank>	body-json-escape-lossy
+url/a-element.html	Parsing: <wow:?> against <about:blank>	body-json-escape-lossy
+url/a-element.html	Parsing: <http://example.org/test??> against <about:blank>	body-json-escape-lossy
+url/a-element.html	Parsing: <file://a?b/p> against <about:blank>	body-json-escape-lossy
+url/a-element.html	Parsing: <file://?/p> against <about:blank>	body-json-escape-lossy
+url/a-element.html	Parsing: <non-special:cannot-be-a-base-url-����~�?> against <about:blank>	body-json-escape-lossy
+url/a-element.html	Parsing: <https://x/?y> against <about:blank>	body-json-escape-lossy
+url/a-element.html	Parsing: <https://x/??y> against <about:blank>	body-json-escape-lossy
+url/a-element.html	Parsing: <https://x/?#?y> against <about:blank>	body-json-escape-lossy
+url/a-element.html	Parsing: <non-special:?y> against <about:blank>	body-json-escape-lossy
+url/a-element.html	Parsing: <non-special:x/?y> against <about:blank>	body-json-escape-lossy
+url/a-element.html	Parsing: <non-special:x/??y> against <about:blank>	body-json-escape-lossy
+url/a-element.html	Parsing: <non-special:x/?#?y> against <about:blank>	body-json-escape-lossy
+url/a-element.html	Parsing: <data:text/plain,test#�� � !"#$%&'()*+,-./09:;<=>?@AZ[\]^_`az{|}~�??Éé> against <about:blank>	body-json-escape-lossy
+url/a-element.html	Parsing: <about:blank#�� � !"#$%&'()*+,-./09:;<=>?@AZ[\]^_`az{|}~�??Éé> against <about:blank>	body-json-escape-lossy
+url/a-element.html	Parsing: <http://example.com/?????????????????????> against <about:blank>	body-json-escape-lossy
+url/a-element.html	Parsing: <b/c> against <http://example.com/?/b>	body-json-escape-lossy
+url/failure.html	sendBeacon(): file://example:1/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): file://example:1/ should throw	no-window-open
+url/failure.html	sendBeacon(): file://example:test/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): file://example:test/ should throw	no-window-open
+url/failure.html	sendBeacon(): file://example%/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): file://example%/ should throw	no-window-open
+url/failure.html	sendBeacon(): file://[example]/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): file://[example]/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://user:pass@/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://user:pass@/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://foo:-80/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://foo:-80/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://user@/www.example.com should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://user@/www.example.com should throw	no-window-open
+url/failure.html	sendBeacon(): http://@/www.example.com should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://@/www.example.com should throw	no-window-open
+url/failure.html	sendBeacon(): http://a:b@/www.example.com should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a:b@/www.example.com should throw	no-window-open
+url/failure.html	sendBeacon(): http://@:www.example.com should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://@:www.example.com should throw	no-window-open
+url/failure.html	sendBeacon(): https://? should throw	send-beacon-no-url-check
+url/failure.html	window.open(): https://? should throw	no-window-open
+url/failure.html	sendBeacon(): https://%EF%BF%BD should throw	send-beacon-no-url-check
+url/failure.html	window.open(): https://%EF%BF%BD should throw	no-window-open
+url/failure.html	sendBeacon(): https://x x:12 should throw	send-beacon-no-url-check
+url/failure.html	window.open(): https://x x:12 should throw	no-window-open
+url/failure.html	sendBeacon(): http://[www.google.com]/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://[www.google.com]/ should throw	no-window-open
+url/failure.html	sendBeacon(): sc://@/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): sc://@/ should throw	no-window-open
+url/failure.html	sendBeacon(): sc://te@s:t@/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): sc://te@s:t@/ should throw	no-window-open
+url/failure.html	sendBeacon(): sc://:/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): sc://:/ should throw	no-window-open
+url/failure.html	sendBeacon(): sc://:12/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): sc://:12/ should throw	no-window-open
+url/failure.html	sendBeacon(): sc://a�b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): sc://a�b/ should throw	no-window-open
+url/failure.html	sendBeacon(): sc://a b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): sc://a b/ should throw	no-window-open
+url/failure.html	sendBeacon(): sc://a<b should throw	send-beacon-no-url-check
+url/failure.html	window.open(): sc://a<b should throw	no-window-open
+url/failure.html	sendBeacon(): sc://a>b should throw	send-beacon-no-url-check
+url/failure.html	window.open(): sc://a>b should throw	no-window-open
+url/failure.html	sendBeacon(): sc://a[b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): sc://a[b/ should throw	no-window-open
+url/failure.html	sendBeacon(): sc://a\b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): sc://a\b/ should throw	no-window-open
+url/failure.html	sendBeacon(): sc://a]b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): sc://a]b/ should throw	no-window-open
+url/failure.html	sendBeacon(): sc://a^b should throw	send-beacon-no-url-check
+url/failure.html	window.open(): sc://a^b should throw	no-window-open
+url/failure.html	sendBeacon(): sc://a|b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): sc://a|b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a�b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a�b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a�b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a�b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a�b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a�b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a�b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a�b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a�b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a�b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a�b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a�b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a�b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a�b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a�b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a�b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a�b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a�b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a�b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a�b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a�b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a�b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a�b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a�b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a�b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a�b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a�b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a�b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a�b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a�b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a�b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a�b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a�b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a�b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a�b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a�b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a�b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a�b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a�b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a�b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a�b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a�b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a�b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a�b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a�b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a�b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a�b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a�b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a�b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a�b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a�b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a�b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a�b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a�b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a%b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a%b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a<b should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a<b should throw	no-window-open
+url/failure.html	sendBeacon(): http://a>b should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a>b should throw	no-window-open
+url/failure.html	sendBeacon(): http://a[b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a[b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a]b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a]b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a^b should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a^b should throw	no-window-open
+url/failure.html	sendBeacon(): http://a|b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a|b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://a�b/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://a�b/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%00st/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%00st/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%01st/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%01st/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%02st/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%02st/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%03st/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%03st/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%04st/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%04st/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%05st/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%05st/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%06st/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%06st/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%07st/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%07st/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%08st/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%08st/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%09st/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%09st/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%0Ast/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%0Ast/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%0Bst/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%0Bst/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%0Cst/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%0Cst/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%0Dst/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%0Dst/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%0Est/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%0Est/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%0Fst/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%0Fst/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%10st/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%10st/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%11st/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%11st/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%12st/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%12st/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%13st/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%13st/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%14st/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%14st/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%15st/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%15st/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%16st/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%16st/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%17st/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%17st/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%18st/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%18st/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%19st/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%19st/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%1Ast/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%1Ast/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%1Bst/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%1Bst/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%1Cst/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%1Cst/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%1Dst/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%1Dst/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%1Est/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%1Est/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%1Fst/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%1Fst/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%20st/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%20st/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%23st/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%23st/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%25st/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%25st/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%2Fst/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%2Fst/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%3Ast/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%3Ast/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%3Cst/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%3Cst/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%3Est/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%3Est/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%3Fst/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%3Fst/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%40st/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%40st/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%5Bst/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%5Bst/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%5Cst/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%5Cst/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%5Dst/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%5Dst/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%7Cst/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%7Cst/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://ho%7Fst/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://ho%7Fst/ should throw	no-window-open
+url/failure.html	sendBeacon(): ftp://example.com%80/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): ftp://example.com%80/ should throw	no-window-open
+url/failure.html	sendBeacon(): ftp://example.com%A0/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): ftp://example.com%A0/ should throw	no-window-open
+url/failure.html	sendBeacon(): https://example.com%80/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): https://example.com%80/ should throw	no-window-open
+url/failure.html	sendBeacon(): https://example.com%A0/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): https://example.com%A0/ should throw	no-window-open
+url/failure.html	sendBeacon(): https://0x100000000/test should throw	send-beacon-no-url-check
+url/failure.html	window.open(): https://0x100000000/test should throw	no-window-open
+url/failure.html	sendBeacon(): https://256.0.0.1/test should throw	send-beacon-no-url-check
+url/failure.html	window.open(): https://256.0.0.1/test should throw	no-window-open
+url/failure.html	sendBeacon(): file://%43%3A should throw	send-beacon-no-url-check
+url/failure.html	window.open(): file://%43%3A should throw	no-window-open
+url/failure.html	sendBeacon(): file://%43%7C should throw	send-beacon-no-url-check
+url/failure.html	window.open(): file://%43%7C should throw	no-window-open
+url/failure.html	sendBeacon(): file://%43| should throw	send-beacon-no-url-check
+url/failure.html	window.open(): file://%43| should throw	no-window-open
+url/failure.html	sendBeacon(): file://C%7C should throw	send-beacon-no-url-check
+url/failure.html	window.open(): file://C%7C should throw	no-window-open
+url/failure.html	sendBeacon(): file://%43%7C/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): file://%43%7C/ should throw	no-window-open
+url/failure.html	sendBeacon(): https://%43%7C/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): https://%43%7C/ should throw	no-window-open
+url/failure.html	sendBeacon(): asdf://%43|/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): asdf://%43|/ should throw	no-window-open
+url/failure.html	sendBeacon(): https://[0:1:2:3:4:5:192.0.02.1]/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): https://[0:1:2:3:4:5:192.0.02.1]/ should throw	no-window-open
+url/failure.html	sendBeacon(): https://[192.0.2.1::]/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): https://[192.0.2.1::]/ should throw	no-window-open
+url/failure.html	sendBeacon(): https://[0::0::0] should throw	send-beacon-no-url-check
+url/failure.html	window.open(): https://[0::0::0] should throw	no-window-open
+url/failure.html	sendBeacon(): https://[0:.0] should throw	send-beacon-no-url-check
+url/failure.html	window.open(): https://[0:.0] should throw	no-window-open
+url/failure.html	sendBeacon(): https://[0:0:] should throw	send-beacon-no-url-check
+url/failure.html	window.open(): https://[0:0:] should throw	no-window-open
+url/failure.html	sendBeacon(): https://[0:1:2:3:4:5:6:7.0.0.0.1] should throw	send-beacon-no-url-check
+url/failure.html	window.open(): https://[0:1:2:3:4:5:6:7.0.0.0.1] should throw	no-window-open
+url/failure.html	sendBeacon(): https://[0:1.00.0.0.0] should throw	send-beacon-no-url-check
+url/failure.html	window.open(): https://[0:1.00.0.0.0] should throw	no-window-open
+url/failure.html	sendBeacon(): https://[0:1.290.0.0.0] should throw	send-beacon-no-url-check
+url/failure.html	window.open(): https://[0:1.290.0.0.0] should throw	no-window-open
+url/failure.html	sendBeacon(): https://[0:1.23.23] should throw	send-beacon-no-url-check
+url/failure.html	window.open(): https://[0:1.23.23] should throw	no-window-open
+url/failure.html	sendBeacon(): http://? should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://? should throw	no-window-open
+url/failure.html	sendBeacon(): http://# should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://# should throw	no-window-open
+url/failure.html	sendBeacon(): non-special://[:80/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): non-special://[:80/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://[::127.0.0.0.1] should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://[::127.0.0.0.1] should throw	no-window-open
+url/failure.html	URL's constructor's base argument: file://?/p should throw	no-throw-on-invalid-file-url
+url/failure.html	URL's href: file://?/p should throw	no-throw-on-invalid-file-url
+url/failure.html	XHR: file://?/p should throw	no-throw-on-invalid-file-url
+url/failure.html	sendBeacon(): file://?/p should throw	send-beacon-no-url-check
+url/failure.html	Location's href: file://?/p should throw	no-throw-on-invalid-file-url
+url/failure.html	window.open(): file://?/p should throw	no-window-open
+url/failure.html	sendBeacon(): file://%C2%AD/p should throw	send-beacon-no-url-check
+url/failure.html	window.open(): file://%C2%AD/p should throw	no-window-open
+url/failure.html	sendBeacon(): http://0..0x300/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://0..0x300/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://0..0x300./ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://0..0x300./ should throw	no-window-open
+url/failure.html	sendBeacon(): http://1.2.3.08 should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://1.2.3.08 should throw	no-window-open
+url/failure.html	sendBeacon(): http://1.2.3.08. should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://1.2.3.08. should throw	no-window-open
+url/failure.html	sendBeacon(): http://1.2.3.09 should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://1.2.3.09 should throw	no-window-open
+url/failure.html	sendBeacon(): http://09.2.3.4 should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://09.2.3.4 should throw	no-window-open
+url/failure.html	sendBeacon(): http://09.2.3.4. should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://09.2.3.4. should throw	no-window-open
+url/failure.html	sendBeacon(): http://01.2.3.4.5 should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://01.2.3.4.5 should throw	no-window-open
+url/failure.html	sendBeacon(): http://01.2.3.4.5. should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://01.2.3.4.5. should throw	no-window-open
+url/failure.html	sendBeacon(): http://0x100.2.3.4 should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://0x100.2.3.4 should throw	no-window-open
+url/failure.html	sendBeacon(): http://0x100.2.3.4. should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://0x100.2.3.4. should throw	no-window-open
+url/failure.html	sendBeacon(): http://0x1.2.3.4.5 should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://0x1.2.3.4.5 should throw	no-window-open
+url/failure.html	sendBeacon(): http://0x1.2.3.4.5. should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://0x1.2.3.4.5. should throw	no-window-open
+url/failure.html	sendBeacon(): http://foo.1.2.3.4 should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://foo.1.2.3.4 should throw	no-window-open
+url/failure.html	sendBeacon(): http://foo.1.2.3.4. should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://foo.1.2.3.4. should throw	no-window-open
+url/failure.html	sendBeacon(): http://foo.2.3.4 should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://foo.2.3.4 should throw	no-window-open
+url/failure.html	sendBeacon(): http://foo.2.3.4. should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://foo.2.3.4. should throw	no-window-open
+url/failure.html	sendBeacon(): http://foo.09 should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://foo.09 should throw	no-window-open
+url/failure.html	sendBeacon(): http://foo.09. should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://foo.09. should throw	no-window-open
+url/failure.html	sendBeacon(): http://foo.0x4 should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://foo.0x4 should throw	no-window-open
+url/failure.html	sendBeacon(): http://foo.0x4. should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://foo.0x4. should throw	no-window-open
+url/failure.html	sendBeacon(): http://0999999999999999999/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://0999999999999999999/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://foo.0x should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://foo.0x should throw	no-window-open
+url/failure.html	sendBeacon(): http://foo.0XFfFfFfFfFfFfFfFfFfAcE123 should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://foo.0XFfFfFfFfFfFfFfFfFfAcE123 should throw	no-window-open
+url/failure.html	sendBeacon(): http://💩.123/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://💩.123/ should throw	no-window-open
+url/failure.html	sendBeacon(): https://�y should throw	send-beacon-no-url-check
+url/failure.html	window.open(): https://�y should throw	no-window-open
+url/failure.html	sendBeacon(): https://?y should throw	send-beacon-no-url-check
+url/failure.html	window.open(): https://?y should throw	no-window-open
+url/failure.html	sendBeacon(): https://?/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): https://?/ should throw	no-window-open
+url/failure.html	sendBeacon(): https://%C2%AD/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): https://%C2%AD/ should throw	no-window-open
+url/failure.html	sendBeacon(): data://:443 should throw	send-beacon-no-url-check
+url/failure.html	window.open(): data://:443 should throw	no-window-open
+url/failure.html	sendBeacon(): data://test:test should throw	send-beacon-no-url-check
+url/failure.html	window.open(): data://test:test should throw	no-window-open
+url/failure.html	sendBeacon(): data://[:1] should throw	send-beacon-no-url-check
+url/failure.html	window.open(): data://[:1] should throw	no-window-open
+url/failure.html	sendBeacon(): javascript://:443 should throw	send-beacon-no-url-check
+url/failure.html	window.open(): javascript://:443 should throw	no-window-open
+url/failure.html	sendBeacon(): javascript://test:test should throw	send-beacon-no-url-check
+url/failure.html	window.open(): javascript://test:test should throw	no-window-open
+url/failure.html	sendBeacon(): javascript://[:1] should throw	send-beacon-no-url-check
+url/failure.html	window.open(): javascript://[:1] should throw	no-window-open
+url/failure.html	sendBeacon(): mailto://:443 should throw	send-beacon-no-url-check
+url/failure.html	window.open(): mailto://:443 should throw	no-window-open
+url/failure.html	sendBeacon(): mailto://test:test should throw	send-beacon-no-url-check
+url/failure.html	window.open(): mailto://test:test should throw	no-window-open
+url/failure.html	sendBeacon(): mailto://[:1] should throw	send-beacon-no-url-check
+url/failure.html	window.open(): mailto://[:1] should throw	no-window-open
+url/failure.html	sendBeacon(): intent://:443 should throw	send-beacon-no-url-check
+url/failure.html	window.open(): intent://:443 should throw	no-window-open
+url/failure.html	sendBeacon(): intent://test:test should throw	send-beacon-no-url-check
+url/failure.html	window.open(): intent://test:test should throw	no-window-open
+url/failure.html	sendBeacon(): intent://[:1] should throw	send-beacon-no-url-check
+url/failure.html	window.open(): intent://[:1] should throw	no-window-open
+url/failure.html	sendBeacon(): urn://:443 should throw	send-beacon-no-url-check
+url/failure.html	window.open(): urn://:443 should throw	no-window-open
+url/failure.html	sendBeacon(): urn://test:test should throw	send-beacon-no-url-check
+url/failure.html	window.open(): urn://test:test should throw	no-window-open
+url/failure.html	sendBeacon(): urn://[:1] should throw	send-beacon-no-url-check
+url/failure.html	window.open(): urn://[:1] should throw	no-window-open
+url/failure.html	sendBeacon(): turn://:443 should throw	send-beacon-no-url-check
+url/failure.html	window.open(): turn://:443 should throw	no-window-open
+url/failure.html	sendBeacon(): turn://test:test should throw	send-beacon-no-url-check
+url/failure.html	window.open(): turn://test:test should throw	no-window-open
+url/failure.html	sendBeacon(): turn://[:1] should throw	send-beacon-no-url-check
+url/failure.html	window.open(): turn://[:1] should throw	no-window-open
+url/failure.html	sendBeacon(): stun://:443 should throw	send-beacon-no-url-check
+url/failure.html	window.open(): stun://:443 should throw	no-window-open
+url/failure.html	sendBeacon(): stun://test:test should throw	send-beacon-no-url-check
+url/failure.html	window.open(): stun://test:test should throw	no-window-open
+url/failure.html	sendBeacon(): stun://[:1] should throw	send-beacon-no-url-check
+url/failure.html	window.open(): stun://[:1] should throw	no-window-open
+url/failure.html	sendBeacon(): non-special://host\a should throw	send-beacon-no-url-check
+url/failure.html	window.open(): non-special://host\a should throw	no-window-open
+url/historical.any.js	(harness)	no-browsing-context
+url/idlharness.any.js	(harness)	no-idlharness
+url/url-constructor.any.js	(harness)	variant-not-run
+url/url-origin.any.js	Origin parsing: <http://GOO???goo.com> against <http://other.com/>	body-json-escape-lossy
+url/url-setters-stripping.any.js	Setting search with leading U+0009 updates searchParams (https:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with leading U+0009 updates previously obtained searchParams (https:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with middle U+0009 updates searchParams (https:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with middle U+0009 updates previously obtained searchParams (https:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with trailing U+0009 updates searchParams (https:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with trailing U+0009 updates previously obtained searchParams (https:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with leading U+000A updates searchParams (https:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with leading U+000A updates previously obtained searchParams (https:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with middle U+000A updates searchParams (https:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with middle U+000A updates previously obtained searchParams (https:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with trailing U+000A updates searchParams (https:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with trailing U+000A updates previously obtained searchParams (https:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with leading U+000D updates searchParams (https:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with leading U+000D updates previously obtained searchParams (https:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with middle U+000D updates searchParams (https:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with middle U+000D updates previously obtained searchParams (https:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with trailing U+000D updates searchParams (https:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with trailing U+000D updates previously obtained searchParams (https:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with leading U+0009 updates searchParams (wpt++:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with leading U+0009 updates previously obtained searchParams (wpt++:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with middle U+0009 updates searchParams (wpt++:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with middle U+0009 updates previously obtained searchParams (wpt++:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with trailing U+0009 updates searchParams (wpt++:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with trailing U+0009 updates previously obtained searchParams (wpt++:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with leading U+000A updates searchParams (wpt++:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with leading U+000A updates previously obtained searchParams (wpt++:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with middle U+000A updates searchParams (wpt++:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with middle U+000A updates previously obtained searchParams (wpt++:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with trailing U+000A updates searchParams (wpt++:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with trailing U+000A updates previously obtained searchParams (wpt++:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with leading U+000D updates searchParams (wpt++:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with leading U+000D updates previously obtained searchParams (wpt++:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with middle U+000D updates searchParams (wpt++:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with middle U+000D updates previously obtained searchParams (wpt++:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with trailing U+000D updates searchParams (wpt++:)	setter-no-strip-c0-control
+url/url-setters-stripping.any.js	Setting search with trailing U+000D updates previously obtained searchParams (wpt++:)	setter-no-strip-c0-control
+url/url-setters.any.js	(harness)	variant-not-run
+url/urlencoded-parser.any.js	request.formData() with input: test	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: test	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: test= 	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: test= 	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: %EF%BB%BFtest=%EF%BB%BF	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: %EF%BB%BFtest=%EF%BB%BF	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: %EF%BF%BF=%EF%BF%BF	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: %EF%BF%BF=%EF%BF%BF	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: %FE%FF	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: %FE%FF	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: %FF%FE	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: %FF%FE	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: †&†=x	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: †&†=x	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: %C2	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: %C2	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: %C2x	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: %C2x	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: _charset_=windows-1252&test=%C2x	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: _charset_=windows-1252&test=%C2x	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: 	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: 	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: a	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: a	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: a=b	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: a=b	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: a=	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: a=	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: =b	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: =b	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: &	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: &	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: &a	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: &a	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: a&	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: a&	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: a&a	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: a&a	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: a&b&c	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: a&b&c	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: a=b&c=d	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: a=b&c=d	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: a=b&c=d&	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: a=b&c=d&	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: &&&a=b&&&&c=d&	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: &&&a=b&&&&c=d&	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: a=a&a=b&a=c	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: a=a&a=b&a=c	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: a==a	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: a==a	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: a=a+b+c+d	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: a=a+b+c+d	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: %=a	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: %=a	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: %a=a	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: %a=a	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: %a_=a	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: %a_=a	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: %61=a	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: %61=a	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: %61+%4d%4D=	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: %61+%4d%4D=	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: id=0&value=%	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: id=0&value=%	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: b=%2sf%2a	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: b=%2sf%2a	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: b=%2%2af%2a	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: b=%2%2af%2a	no-body-form-data
+url/urlencoded-parser.any.js	request.formData() with input: b=%%2a	no-body-form-data
+url/urlencoded-parser.any.js	response.formData() with input: b=%%2a	no-body-form-data
+url/urlsearchparams-constructor.any.js	URLSearchParams constructor, DOMException as argument	urlsearchparams-branding

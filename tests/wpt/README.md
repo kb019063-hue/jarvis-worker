@@ -160,10 +160,11 @@ with `--quiet`.
 The runner fails when a subtest fails that is not listed, and when a listed
 one passes, so the list stays what is true today.
 
-**11,513 of 11,770 subtests pass. 257 are listed:** the 7 below from the DOM
-suites, 3 of `fetch/api/response` (`no-body-form-data`: `formData()` of a
-body does not exist, since the engine writes `multipart/form-data` and does not
-read it), and these 247 from the CSS parsing suites. The encoding suite's
+**17,785 of 19,279 subtests pass in 328 files. 1,494 are listed:** the 7 below
+from the DOM suites, 3 of `fetch/api/response` (`no-body-form-data`: `formData()`
+of a body does not exist, since the engine writes `multipart/form-data` and does
+not read it), 247 from the CSS parsing suites, and 1,237 from `url/` (Phase 1457),
+whose words are in the section below. The encoding suite's
 script tests had 1 row here until Phase 1434 and have none now; the section
 below says what it was.
 
@@ -176,6 +177,38 @@ below says what it was.
 | :--- | ---: | :--- |
 | `test-checks-parent-global` | 1 | `domparsing/innerhtml-05.xhtml` calls `assert_throws_dom('SyntaxError', …)` without `window[0].DOMException` when setting `innerHTML` on an element from `window[0]`. The engine throws `window[0]`'s exception, as browsers do: a node's realm is its document's, so the binding's current realm is `window[0]`'s. The same rule is what `dom/nodes/Document-createElement.html` asks of 240 subtests that name the frame's constructor, and no implementation passes both. See [`docs/findings/68-the-realm-of-a-domexception.md`](../../docs/findings/68-the-realm-of-a-domexception.md) |
 | the three below | 6 | Where the test and the standard, or the test and XML, disagree: `serializer-standard-moved` ×2 (the vendored test predates the 2026-09-01 standard change), `serializer-not-well-formed` ×3 (one, the issue-44 attribute case; two, `xml-serialization.xhtml` doctype subtests expecting unquoted `"""` inside a `PUBLIC` literal), `serializer-another-tree` ×1 (issue 45). The section below says which of these is the engine's doing |
+
+### `url/`: what one decode defect hides
+
+Phase 1457 vendored `url/` at the pin — 35 files, 44 blobs checked against the
+upstream tree, plus `common/subset-tests-by-key.js`, which `url-constructor`,
+`url-setters` and the `a-element` pages name in a `// META: script=` line and
+which this directory had never held. **That one file is worth 1,808 subtests:**
+before it, the `a-element` pages reported `subsetTestByKey is not defined` and
+ran a fraction of what they iterate; after it, the family went from 4,502 to
+6,272 passing. A family's `META: script=` references have to be vendored with
+it, or the tests silently shrink to less than they ask.
+
+The family runs 31 of its 35 files and **17,785 − 11,513 = 6,272 subtests pass**.
+Four files are not run, and that is the runner's edge, not the engine's:
+`javascript-urls`, `percent-encoding`, `toascii` and `url-setters-a-area` are
+`.window.js`, which `is_test_file` does not treat as a test; `url-constructor`
+and `url-setters` carry `META: variant=` and are refused rather than run wrong.
+The variants are the expensive part — `resources/urltestdata.json` holds 904
+cases and each variant asks for a different slice of it.
+
+| Reason | Subtests | What it is |
+| :--- | ---: | :--- |
+| `body-json-escape-lossy` | 742 | **Not a URL defect.** `Response.json()` replaces every `\uXXXX` escape above U+007F with U+003F (`?`), while `JSON.parse` and `Response.text()` on the same bytes are correct. A `?` opens a query, so `http://GOO\u200b\u2060\ufeffgoo.com` reaches the parser as `http://GOO???goo.com` and the host is `goo`; `fa\u00df.de` reaches it as `fa?.de` and the host is `fa`. Measured on the file itself: the same 2,675 assertions score **1,980 pass / 695 fail** through `res.json()` and **2,582 / 93** through `res.text()` + `JSON.parse`. So most of `IdnaTestV2` is this defect, and about 93 of them are real UTS#46 work that it hides. The same substitution makes `IdnaTestV2-removed` report a duplicate test name. Reported on the board (#1378) rather than fixed here: `src/js/DomWindowBindings.cpp`, where the `Body` mixin lives, is claimed by PR #1455 and #1460 |
+| `send-beacon-no-url-check` | 190 | `navigator.sendBeacon(<invalid>)` does not throw the `SyntaxError` the URL parser's failure calls for |
+| `no-window-open` | 190 | `window.open(<invalid>)` returns `null` instead of throwing, so the test's `.close()` on it throws a `TypeError` that is not the `SyntaxError` asked for. `failure.html`'s inputs are `// META`-inlined JavaScript literals, which is why these are engine gaps and not the decode above |
+| `no-body-form-data` | 70 | `request.formData()` / `response.formData()` are not there — the same word `fetch/api/response` already uses |
+| `setter-no-strip-c0-control` | 36 | `url-setters-stripping` sets a C0 control or a tab in each URL part; the standard strips it, Litebird keeps it (`expected ["test"] got ["\ttest"]`) |
+| `no-throw-on-invalid-file-url` | 4 | `URL`'s constructor base argument, `URL`'s href, XHR and `Location`'s href accept `file://?/p`, which should fail to parse |
+| `variant-not-run` | 2 | The `(harness)` rows of `url-constructor` and `url-setters`, refused for their `META: variant=` |
+| `no-idlharness` | 1 | `idlharness.any.js` needs `/resources/WebIDLParser.js` and `/resources/idlharness.js`, which this directory does not vendor |
+| `no-browsing-context` | 1 | `historical.any.js` reads `isWindow` off a window the shell does not give it |
+| `urlsearchparams-branding` | 1 | `new URLSearchParams(DOMException.prototype)` should throw on the branding check and does not |
 
 ### The encoding script tests: what the standard changed under them
 

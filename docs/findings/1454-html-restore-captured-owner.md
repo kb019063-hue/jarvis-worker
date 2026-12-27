@@ -26,7 +26,10 @@ lifetime suite. The independent shadow-edge page matches Chromium on **103/103
 answers**, with **49 mended and zero LOST**. The canonical Phase 1054 trial
 reports **126 mended, zero LOST** on scripts and zero LOST on all 480000 PNG
 pixels. The aligned receiver probe reports **14 mended, zero LOST**; remaining
-own-key and object-predicate differences are recorded rather than waived.
+own-key and object-predicate differences are recorded rather than waived. The
+full ordinary native run passes 1251 suites plus 114 cross-origin checks, the
+listed conformance/differential targets pass, and the focused Phase 1454
+ASan/UBSan suite passes with `-j1`.
 
 ## Still open
 

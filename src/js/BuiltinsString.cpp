@@ -1604,51 +1604,6 @@ void install_string_builtins(JsIntrinsics& realm) {
         return JsValue::make_string(JsString::from_unit(s.unit_at(static_cast<size_t>(index))));
     });
 
-    // ---- ES2024 additions (ECMA-262 §22.1.3) ------------------------------
-    // `isSubsequence` walks UTF-16 code units: it reports whether every code
-    // unit of `searchString` appears, in order, in this string from `position`.
-    define_str_method("isSubsequence", 1, [](Args args) {
-        const Utf16View view = this_units("isSubsequence");
-        const Utf16View search = arg_units(args, 0);
-        const double position = js_to_number(js_arg(args, 1));
-        size_t pos = 0;
-        if (!std::isnan(position)) {
-            if (position < 0) pos = 0;
-            else if (position > static_cast<double>(view.size())) pos = view.size();
-            else pos = static_cast<size_t>(js_to_integer(position));
-        }
-        const size_t len = view.size();
-        const size_t search_len = search.size();
-        if (search_len == 0) return JsValue::make_boolean(true);
-        if (search_len > len - pos) return JsValue::make_boolean(false);
-        size_t i = pos;
-        for (size_t k = 0; k < search_len; ++k) {
-            const char16_t want = search[k];
-            while (i < len && view[i] != want) ++i;
-            if (i >= len) return JsValue::make_boolean(false);
-            ++i;
-        }
-        return JsValue::make_boolean(true);
-    });
-
-    // `codePoints` yields each Unicode code point of the string as its own
-    // string, the same walk the string iterator already does.
-    define_str_method("codePoints", 0, [](Args) {
-        const JsString text = this_string("codePoints");
-        auto offset = std::make_shared<size_t>(0);
-        return js_make_iterator([text, offset](const std::vector<JsValue>&, JsValue& value) {
-            const std::string_view s = text.view();
-            size_t i = *offset;
-            if (i >= s.size()) return false;
-            unsigned char c = static_cast<unsigned char>(s[i]);
-            size_t len = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 1;
-            if (i + len > s.size()) len = s.size() - i;
-            value = len == 1 ? JsValue::make_string(JsString::from_unit(c)) : JsValue::make_string(s.substr(i, len));
-            *offset = i + len;
-            return true;
-        }, {}, JsIntrinsics::get().string_iterator_proto);
-    });
-
     // ---- Searching --------------------------------------------------------
     define_str_method("indexOf", 1, [](Args args) {
         const Utf16View view = this_units("indexOf");

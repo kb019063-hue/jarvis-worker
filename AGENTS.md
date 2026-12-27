@@ -690,8 +690,6 @@ was when the last watch ended.
 | | | | |
 | [Accessibility beyond Element’s ARIA string reflection](docs/tasks/1421-accessibility-beyond-aria-strings.md) | `src/js/DomElementBindings.cpp`, `src/js/DomHtmlBindings.cpp`, `include/litebird/dom/Element.hpp` | Phase 1421 | L |
 | | | | |
-| ~~**A range's rectangle takes no unit snap, a `br` the range holds whole has no caret, a gap the line collapses away splits one node's run, and an inline under a covered inline of its own shows a box of its own**~~ **Done in Phase 1387** ([phase](docs/phases/1387-a-range-answers-its-client-rectangles.md), [finding](docs/findings/1387-four-rect-semantics-the-fold-found-and-mended.md)) ([task](docs/tasks/1387-a-range-rect-edges-take-no-unit-snap.md)) | | | |
-| | | | |
 | **`font-feature-settings: "smcp" 1` reaches nothing, `font-variant`'s other components are dropped, and the Canvas side has the caps features (Phase 1392) but not the synthesis** ([task](docs/tasks/1349-small-caps-a-font-does-not-have.md)) | | [phase 1349](docs/phases/1349-font-variant-caps-asks-the-font-for-its-caps.md), [phase 1395](docs/phases/1395-small-caps-a-font-does-not-have-are-synthesized.md) (the synthesis half) | found by 1349 |
 | | | | |
 | **The objects a tree hands out, by three implementations** ([task](docs/tasks/913-the-objects-a-tree-hands-out.md)) | | | |
@@ -703,8 +701,6 @@ was when the last watch ended.
 | **A form's state, its validity and its data, by three implementations** ([task](docs/tasks/945-a-forms-state-its-validity-and-its-data.md)) | | | |
 | | | | |
 | **The accessibility tree does not exist** ([task](docs/tasks/1368-the-accessibility-tree-does-not-exist.md)) | | | |
-| | | | |
-| ~~**TodoMVC's completion checkbox center hits its sibling label**~~ **Done in Phase 1394** ([phase](docs/phases/1394-november-holdout-interactions.md), [finding](docs/findings/1394-holdout-interaction-state-and-targets.md)) ([task](docs/tasks/1365-todomvc-checkbox-hit-target.md)) | | | |
 | | | | |
 | **When a DOM call throws, and with what, by three implementations** ([task](docs/tasks/969-when-a-dom-call-throws.md)) | | | |
 | | | | |

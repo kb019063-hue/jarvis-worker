@@ -79,8 +79,16 @@ TEST(a_page_that_animates_is_painted_at_its_first_frame) {
         </script></body>)HTML");
 
         const size_t before = loop.animation_frames_run();
-        loop.run_until_idle(std::chrono::milliseconds(16), 100000, std::chrono::seconds(5),
-                            size_t{1});
+        // Settle by frames, not by one wall window: beside three other
+        // sanitizer processes the 5 s wall can end before the frame's tick
+        // runs its callbacks, and the log then reads as a behaviour break
+        // (eleven stopped lots, 19-27 December 2026; Lanner's census on
+        // #1378). The frame is counted when its tick runs, so asking again
+        // cannot count it twice, and the asserts below still decide.
+        const auto settle_deadline = Clock::now() + std::chrono::seconds(30);
+        while (loop.animation_frames_run() - before < 1 && Clock::now() < settle_deadline)
+            loop.run_until_idle(std::chrono::milliseconds(16), 100000,
+                                std::chrono::seconds(5), size_t{1});
         assert(page.js.eval("log").to_string() == "f0 f1 f2 f3 f4 f5 f6 f7 f8 f9 ");
         assert(loop.animation_frames_run() - before == 1);      // ten callbacks, one frame
         loop.clear();

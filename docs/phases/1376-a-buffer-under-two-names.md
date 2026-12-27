@@ -73,7 +73,7 @@ python3 tools/conformance/run_test262.py --json /tmp/after_bi.json built-ins
         # 23,866 run, 18,286 pass before, 18,505 after: 219 gained, 0 lost
         # (the two hundred and nineteenth is Object/seal/seal-sharedarraybuffer.js)
 make -j2 build/test_suite && ./build/test_suite
-        # All 1,241 engine test suites passed, tests/suites/1376-*.cpp among them
+        # All 1,297 engine test suites passed, tests/suites/1376-*.cpp among them
 ```
 
 Each side of the per-test diff was the same runner over the same test262

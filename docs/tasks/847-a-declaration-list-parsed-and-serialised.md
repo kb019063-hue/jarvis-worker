@@ -15,7 +15,21 @@ CSS-wide keyword is rejected rather than accepted as one side. The 259-snapshot 
 base `85b1881` and passes fixed. The repeated-custom-property order cause was independently
 resolved in Phase 1278; it is not changed by Phase 1315.
 
-**Still open:** the custom-property block boundary below and the broader
+**What Phase 1453 did** ([phase](../phases/1453-a-block-a-page-wrote-keeps-its-semicolons.md),
+[finding](../findings/1453-a-block-a-page-wrote-was-cut-at-its-first-semicolon.md)): turned the nest
+level of CSS Syntax 3 §5.4.2 on for the doors a page writes a declaration list through — the
+attribute, a `cssText` write, `setInlineCSSStyleDeclaration` and the cascade's read of the attribute
+— so `--x: { a: b; c: d }` is one declaration whose value is the block, and an unmatched `}` in a
+written list drops the declaration it stands in instead of ending it. The five block-valued lists
+joined the corpus: 18 custom-boundary lists, 131 in all. The 200-case run grades 5,982 answers with
+143 excluded and 0 disagreements; 11,760 with 335 at 400 cases seed 3; 29,639 with 771 at 1,000 cases
+seed 2; the ledger holds no line, and the parent's engine fails 116 of the same answers.
+
+**Still open:** the parser behind layout — `StyleResolver.cpp:8788` wraps the attribute as
+`* { … }` and `CssParser` ends a value at a `{`, so `style="--x: {color: red; width: 30px}"` applies
+`width: 30px`, which neither reference does, and the `width: 25px` written after `--x: {a; b}` is
+lost — the `setProperty` value parser, which stores four lists both references refuse, and a
+semicolon inside a `var()` fallback; and the broader
 [comment token-boundary follow-ups](1315-comment-token-boundaries.md), including nested-function
 comments, the closed-rule hex-escape boundary, other properties and pending token streams.
 The full fixture retains 27 existing differences; none are added to an expectation ledger.
@@ -25,7 +39,7 @@ from the still-open cause.
 | Cause | Minimal input | References | Litebird |
 |---|---|---|---|
 | Comment-separated margin shorthand | `margin: 1px/**/2px/**/3px/**/4px` | Accepts four-value margin | Fixed in Phase 1315 for concrete components |
-| Custom-property block boundary | `--x: { a: b; c: d }` | Keeps token stream intact | Serializes a different value |
+| Custom-property block boundary | `--x: { a: b; c: d }` | Keeps token stream intact | Fixed in Phase 1453 at the doors a page writes through; the parser behind layout still cuts |
 | Repeated custom-property order | `--x: red; color: var(--x); --x: blue` | Emits `color` before `--x` | Fixed independently in Phase 1278 |
 
 The oracle-only disagreement on `--x: red !important junk` remains ungraded because jsdom and Chromium differ.

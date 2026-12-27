@@ -335,6 +335,19 @@ public:
     /// `restore()`, which puts back the state that `save()` recorded: `reset()`
     /// ignores what was saved.
     void reset();
+
+    /// Parses and serialises a canvas `font` shorthand the way Chromium
+    /// accepts and stores it (Phase 1484): on success the stored `font` is
+    /// the serialised shorthand and true is returned; an invalid value
+    /// leaves the previous font untouched, as the `font` setter requires.
+    bool set_font(const std::string& value);
+
+    /// The reference sizes a `font` shorthand resolves against: the owner
+    /// element's computed font-size (and the root's for rem) when the owner
+    /// is connected, the detached-HTML-canvas pair (10px, 20px) when it is
+    /// not, and 10px/10px with no owner (offscreen). The parent weight is
+    /// the owner element's computed weight, for bolder/lighter.
+    void font_references(float& em_px, float& rem_px, int& parent_weight) const;
     /// Resets the drawing state, current default path, transformation matrix,
     /// clip region, state stack and any active shadow/filter capture to their
     /// initial values without touching the output bitmap. Used by `reset()`

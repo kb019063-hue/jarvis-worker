@@ -4959,7 +4959,7 @@ double dash_value_to_number(const JsValue& value, JsObject* error_prototype, con
 // The DOMString twin of dash_value_to_number: ToString of the assigned value
 // (@@toPrimitive with the string hint, else toString then valueOf), with the
 // same prefixed, operation-realm TypeErrors. Authored exceptions propagate.
-std::string direction_value_to_string(const JsValue& value, JsObject* error_prototype, const std::string& prefix) {
+std::string dom_string_value_to_string(const JsValue& value, JsObject* error_prototype, const std::string& prefix) {
     if (value.type == JsType::String) return value.string_val.str();
     JsValue prim = value;
     ScopedJsRoots prim_roots{&prim};
@@ -5410,7 +5410,7 @@ void setup_canvas_2d_context(Iface& I) {
             auto context = receiver.canvas_context();
             if (!context || !slot(receiver, owner_slot))
                 js_throw_type_error("Illegal invocation", error_prototype);
-            const std::string value = direction_value_to_string(args.size() ? args[0] : undefined(), error_prototype, direction_prefix);
+            const std::string value = dom_string_value_to_string(args.size() ? args[0] : undefined(), error_prototype, direction_prefix);
             if (value == "ltr" || value == "rtl" || value == "inherit")
                 context->direction = value;
             return undefined();
@@ -5420,6 +5420,39 @@ void setup_canvas_2d_context(Iface& I) {
         getter.set_payload_captured({type_error_prototype});
         setter.set_payload_captured({type_error_prototype});
         define_accessor_value(I.proto, "direction", getter, setter);
+    }
+    {
+        // font is a shared prototype accessor like direction: brand-checked
+        // before any conversion, converting its value as a DOMString with
+        // this property's prefix. The native setter then parses the CSS
+        // font shorthand and stores its serialised form; an invalid value
+        // is ignored and the previous font retained.
+        const std::string font_prefix = std::string("Failed to set the 'font' property on '") + interface_name + "': ";
+        JsValue getter = js_make_method("get font", 0,
+            [owner_slot, interface_name](Args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            return JsValue::make_string(context->font);
+        });
+        JsValue setter = js_make_method("set font", 1,
+            [owner_slot, font_prefix](Args args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            const std::string value = dom_string_value_to_string(args.size() ? args[0] : undefined(), error_prototype, font_prefix);
+            context->set_font(value);
+            return undefined();
+        });
+        const JsValue type_error_prototype = JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
+        getter.set_payload_captured({type_error_prototype});
+        setter.set_payload_captured({type_error_prototype});
+        define_accessor_value(I.proto, "font", getter, setter);
     }
     {
         // reset() is a shared prototype operation on both interfaces, not the
@@ -5485,7 +5518,7 @@ void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& ca
     // The renderer's standalone JS bridge still supplies its legacy methods;
     // DOM contexts expose only the realm's shared operations, never those
     // captured-owner closures. Do not disturb other legacy context members.
-    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "setLineDash", "lineDashOffset", "globalAlpha", "direction", "reset", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse", "roundRect"})
+    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "setLineDash", "lineDashOffset", "globalAlpha", "direction", "font", "reset", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse", "roundRect"})
         context.property_cell()->properties.erase(name);
     if (!offscreen) {
         // These four attributes and save/restore are now prototype members.

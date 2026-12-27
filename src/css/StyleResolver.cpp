@@ -1881,7 +1881,6 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
         }
         body {
             margin: 8px;
-            color: #222222;
             font-size: 16px;
         }
         /* HTML §Rendering: `hr` is a zero-content block whose inset border is

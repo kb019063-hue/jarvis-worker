@@ -1,6 +1,6 @@
 # The user-agent body colour paints where the browser and the object model answer black
 
-**The user-agent body colour paints `#222222` where the browser and the object model answer black** (found in
+~~**The user-agent body colour paints `#222222` where the browser and the object model answer black** (found in
 Phase 1388, [phase](../phases/1388-a-lone-css-wide-keyword-answers-the-cascade.md),
 [finding](../findings/1388-a-lone-css-wide-keyword-never-reached-the-cascade.md)): the resolver's user-agent
 sheet (`src/css/StyleResolver.cpp`) carries `body { color: #222222; }` — an invented floor — where Chromium's
@@ -19,7 +19,7 @@ suite holds both readers and would rather hold one answer.
 **Still open:** remove the body colour from the resolver's sheet (the `dialog` rule's `#222222` stays — that
 one the standard's own sheet carries), so text and `currentcolor` edges paint the initial black the browser
 and the object model already answer; re-measure every door — paint pixels, the suite 1275 floor, and the
-text-pixel assertions of any suite the sweep surfaces, each mended to the browser's answer.
+text-pixel assertions of any suite the sweep surfaces, each mended to the browser's answer.~~ **Done in Phase 1481**
 
 ## Files
 

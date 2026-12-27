@@ -951,4 +951,4 @@ was when the last watch ended.
 | | | | |
 | **scrollIntoView: transformed geometry and asynchronous boundaries** ([task](docs/tasks/1373-scroll-into-view-boundaries.md)) | | | |
 | | | | |
-| **The user-agent body colour paints `#222222` where the browser and the object model answer black** ([task](docs/tasks/1481-the-user-agent-body-colour-paints-where-the-browser-and-the-object-model-answer-black.md)) | | | |
+| ~~**The user-agent body colour paints `#222222` where the browser and the object model answer black**~~ **Done in Phase 1481** ([phase](docs/phases/1481-the-user-agent-body-colour-is-the-initial-black.md), [finding](docs/findings/1481-the-body-colour-the-two-cascades-disagreed-on.md)) ([task](docs/tasks/1481-the-user-agent-body-colour-paints-where-the-browser-and-the-object-model-answer-black.md)) | | | |

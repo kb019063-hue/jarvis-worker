@@ -111,6 +111,7 @@ SRCS = src/common/Color.cpp \
        src/js/Promise.cpp \
        src/js/Storage.cpp \
        src/js/EventLoop.cpp \
+       src/js/CacheStorage.cpp \
        src/js/Worker.cpp \
        src/js/DomBindings.cpp \
        src/js/DomEventBindings.cpp \

@@ -363,6 +363,14 @@ std::size_t utf16_length(const std::string& text);
 const JsValue* slot(const JsValue& owner, const std::string& name);
 void set_slot(const JsValue& owner, const std::string& name, JsValue value);
 void clear_slot(const JsValue& owner, const std::string& name);
+
+// HTML canvas readback mirrors live in internal slots, not in the context's
+// property table. Web IDL state attributes belong to the interface prototype;
+// keeping their legacy string/readback values here must not make them own
+// JavaScript properties.
+inline std::string html_canvas_mirror_slot(const std::string& name) {
+    return "%html:canvas:" + name;
+}
 /// The object in `owner`'s slot `name`, made by `make` the first time: how
 /// `element.classList === element.classList` holds.
 JsValue cached(const JsValue& owner, const std::string& name, const std::function<JsValue()>& make);

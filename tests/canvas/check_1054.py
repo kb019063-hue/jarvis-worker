@@ -20,7 +20,7 @@ def run(command, **kwargs):
     return proc.stdout
 
 
-def score(reference, before, after, label):
+def score(reference, before, after, label, require_mended=True):
     assert set(reference) == set(before) == set(after), label + ': missing answers'
     old = sum(before[k] == v for k, v in reference.items())
     new = sum(after[k] == v for k, v in reference.items())
@@ -28,7 +28,8 @@ def score(reference, before, after, label):
     lost = [k for k, v in reference.items() if before[k] == v and after[k] != v]
     print(f'{label}: main {old}/{len(reference)}, candidate {new}/{len(reference)}, mended {mended}, LOST {len(lost)}')
     assert not lost, lost[:30]
-    assert mended > 0
+    if require_mended:
+        assert mended > 0
 
 
 def main():
@@ -66,7 +67,10 @@ def main():
     assert all(image.size == (800, 600) for image in images.values())
     # Every pixel, not a successful script readback or a hand-picked sample.
     pixels = {label: dict(enumerate(image.getdata())) for label, image in images.items()}
-    score(pixels['browser'], pixels['main'], pixels['candidate'], 'actual PNG pixels')
+    # The claim-base binary already contains Phase 1054's pixel repair. This
+    # row must preserve those pixels, not require the same improvement twice.
+    score(pixels['browser'], pixels['main'], pixels['candidate'], 'actual PNG pixels',
+          require_mended=False)
     for label in images:
         # The bottom native-paint rows and alpha controls must remain exactly main.
         assert images[label].crop((0, 64, 256, 128)).tobytes() == images['main'].crop((0, 64, 256, 128)).tobytes(), label

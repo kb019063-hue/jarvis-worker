@@ -130,12 +130,26 @@ The floor is two floors now. `make asan-wpt` runs the same copy of the same
 binary's sanitizer build at a 600 s file limit and reached **12,035 of 12,486**
 in Junco's lot of 27 December (run 52079506477; the lot before it, run
 52070171230, read 12,036) where Release read 12,082 of 12,630 — 47 subtests
-fewer, on the timing-sensitive tests, with 47 subtests not even named because a
-page that never settles gives up its neighbours earlier at the longer clock.
-`WPT_ASAN_FLOOR` is therefore 12,000, in the manner of `JS_ASAN_FLOOR`, and
-`WPT_FLOOR` stays the plain count. This was found by CI and not here: the
-sanitizer lane is skipped on a branch's own run and only runs inside a lot, and
-`make asan` is not a thing to start in a sandbox.
+fewer, on the timing-sensitive tests, with **144 fewer subtests named** — and 59
+of this family's listing lines among them, which is the part that failed the run.
+A page whose first `promise_test` never settles spends whatever it is given
+inside that one test: at 600 s it never reaches the neighbours that the 60 s run
+names, so lines that are true of `make wpt` are unnameable there. `handler-count.html`,
+`focus-event-document-move.html`, `Event-dispatch-on-disabled-elements.html`, the
+four `webkit-*-event.html` files and seven files of `dom/events/scrolling/` — 59
+lines between them, all listed in CI's log.
+
+So the lane gets its own floor, **12,000**, in the manner of `JS_ASAN_FLOOR`, and
+its own tolerance: `make asan-wpt` now passes `--absent-listing-ok`, which prints
+an unnamed line and lets the run stand, while a listed subtest that passes there
+is still an error and an unlisted failure still one. `WPT_FLOOR` stays the plain
+count and no line of `expected-failures.txt` moved for this — every one of the 59
+is true of `make wpt`, which is the run the listing is written from.
+The 59 were reproduced here without a sanitizer build: the same runner at
+`--timeout 600` on the plain binary loses 64 of them on this machine. That is
+worth doing next time, because `make asan` is not a thing to start in a sandbox
+(AGENTS.md) and the sanitizer lane is skipped on a branch's own run, so a lot is
+the only place either figure is ever measured.
 
 ## What the run also taught, which is the more useful half
 

@@ -1355,7 +1355,7 @@ asan-xml:
 
 ## The web-platform-tests.
 asan-wpt:
-	ASAN_OPTIONS=detect_leaks=0 $(WPT) --binary build-asan/litebird --quiet --timeout 600 --min-pass $(WPT_ASAN_FLOOR) --max-pin-age $(WPT_PIN_AGE)
+	ASAN_OPTIONS=detect_leaks=0 $(WPT) --binary build-asan/litebird --quiet --timeout 600 --min-pass $(WPT_ASAN_FLOOR) --absent-listing-ok --max-pin-age $(WPT_PIN_AGE)
 
 ## Generated XML against Expat, and the serializer's round trip.
 asan-xml-generated:

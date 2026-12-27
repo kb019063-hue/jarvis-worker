@@ -45,10 +45,12 @@ tests in it fail.
 ## Files
 
 - `tools/conformance/run_wpt.py` — the runner, which reads the listing and owns
-  the `Expectations` class that matches a subtest against it
+  the `Expectations` class that matches a subtest against it. Phase 1440 added one
+  option to it, `--absent-listing-ok`: a lane run at a different wall clock cannot
+  name every line, and says so instead of failing
 - `tests/wpt/**`, `tests/wpt/MANIFEST.txt`, `tests/wpt/expected-failures.txt`,
   `tests/wpt/README.md` — the copy, its hashes, its rows, its words
-- `Makefile` (`WPT_FLOOR` 12,082 and `WPT_ASAN_FLOOR` 12,000 since Phase 1440: the plain run's count and the sanitizer lane's, which is 47 lower and measured by CI), `README.md`'s scoreboard row,
+- `Makefile` (`WPT_FLOOR` 12,082 and `WPT_ASAN_FLOOR` 12,000 since Phase 1440: the plain run's count and the sanitizer lane's, which is 47 lower and measured by CI, at a clock that leaves 59 of the family's lines unnamed), `README.md`'s scoreboard row,
   `docs/metrics.json`'s `wpt` entry
 - `src/**` — whatever a family's first real defect turns out to be
 

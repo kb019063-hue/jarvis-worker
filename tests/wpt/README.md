@@ -161,9 +161,12 @@ the timing-sensitive tests a build with sanitizers was already losing on a busy
 machine. CI measured both halves of that on 27 December 2026: 12,036 and 12,035
 against floors set at the plain counts (runs 52070171230, 52079506477). So the
 plain floor stays at what `make wpt` reaches here, and the sanitizer floor sits
-35 subtests under what the sanitizer lane reaches there. A sandbox does not
-measure the sanitizer one: `make asan` is CI's, and running it here has cost two
-sandboxes and their work (AGENTS.md, "What done means").
+35 subtests under what the sanitizer lane reaches there. That lane also runs with
+`--absent-listing-ok`, because the longer clock leaves 59 of `dom/events`' lines
+unnameable — the paragraph below, "The sanitizer lane is a second clock", says
+which and shows how to see it without a sanitizer build. A sandbox does not
+measure the sanitizer score itself: `make asan` is CI's, and running it here has
+cost two sandboxes and their work (AGENTS.md, "What done means").
 
 A run that fails names the first ten failures that are not listed, also
 with `--quiet`.
@@ -218,17 +221,34 @@ unexpected passes. A listed failure that passes in someone else's lot is a line
 nobody owns, so #1440 gives the question up until `scrollend` and scroll
 animation land together.
 
-**The listing is measured at the runner's own wall clock.** `make wpt` runs a
-file for sixty seconds and gives the harness a timeout multiplier from that
-number; a page whose first `promise_test` never settles reports its later
-subtests as `NOTRUN`, and at a longer clock it reports them by name instead, or
-not at all when the harness dies of an error first. Twelve of this family's
-subtests are named only at the default sixty seconds, which CI found on the head
-commit: a listing written from a run with `--timeout 120` is not the listing
-`make wpt` needs. Four of the family's lines are therefore a `glob:` — for the
-files whose names move, `Event-dispatch-on-disabled-elements.html`,
+**The listing is measured at the runner's own wall clock, and the longer the
+clock the fewer names it has.** `make wpt` runs a file for sixty seconds and
+gives the harness a timeout multiplier from that number; a page whose first
+`promise_test` never settles spends whatever it is given inside that one test, so
+at sixty seconds it reaches the point of naming its neighbours and at six hundred
+it does not. Twelve of this family's subtests are named only at the default sixty
+seconds, which CI found on the head commit: a listing written from a run with
+`--timeout 120` is not the listing `make wpt` needs. Four of the family's lines
+are therefore a `glob:` — for the files whose names move,
+`Event-dispatch-on-disabled-elements.html`,
 `scrollend-event-fired-for-scrollIntoView.html`, where every subtest the pattern
-could catch is a failing one and no passing subtest of the file matches it.
+could catch is a failing one and no passing subtest of the file matches it, and a
+`glob:` a clock never matches is said as a stale line all the same.
+
+**The sanitizer lane is a second clock, and says what it cannot see.**
+`make asan-wpt` runs the same listing at `--timeout 600`, where the same pages
+report 12,486 subtests rather than 12,630 and never name **59** of this family's
+lines: 36 of the four `webkit-*-event.html` files, 17 in `dom/events/scrolling/`,
+and `handler-count.html` (2), `Event-dispatch-on-disabled-elements.html` (its
+three globs) and `focus-event-document-move.html`. CI found all of them on the
+head commit (run 52079506477); they are reproducible here without a sanitizer
+build, with `python3 tools/conformance/run_wpt.py --timeout 600 --absent-listing-ok`,
+which loses 64 of the lines on this machine. So the lane runs with
+`--absent-listing-ok`: an absent line is printed and counted, and does not fail
+the run. It is not a looser listing — a listed subtest that *passes* there is
+still an error, and a failure that is not listed still one. Staleness of the
+listing as such is caught by `make wpt`, which is the run the file is written
+from; the sanitizer lane's job is memory, not the list.
 
 Three rules of the family did ship with the phase, and are the reason the count
 is 569 and not 522:

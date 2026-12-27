@@ -23,9 +23,9 @@ Run the rendering and DOM suite with:
     make -j2 suite SUITE=tests/suites/1471-svg-opacity-follows-the-document-cascade.cpp
         1 suite passed, each alone
 
-Chromium 158's computed-style trial reported 38 lines: 27 mended on this
+Chromium 158's computed-style trial reported 41 lines: 27 mended on this
 branch and 0 lost. It includes precedence, inheritance, rollback, variables,
-live style changes and percentage math.
+live style changes, percentage math and sibling math.
 
 Remaining SVG presentation properties are separate work. This finding is
 fixed in [Phase 1471](../phases/1471-svg-opacity-follows-the-document-cascade.md).

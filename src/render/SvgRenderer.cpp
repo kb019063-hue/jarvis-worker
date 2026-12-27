@@ -444,18 +444,33 @@ bool svg_opacity_property(std::string_view property) {
     return property == "opacity" || property == "fill-opacity" || property == "stroke-opacity";
 }
 
+bool svg_opacity_operator_spacing(const std::string& text) {
+    // The shared spacing check treats every hyphen as an operator. These two
+    // identifiers are part of the math grammar, not binary subtraction.
+    if (text.find("sibling-") == std::string::npos) return calc_detail::operator_spacing_ok(text);
+    std::string masked = text;
+    for (const std::string name : {"sibling-index", "sibling-count"}) {
+        for (std::size_t at = 0; (at = masked.find(name, at)) != std::string::npos; at += name.size())
+            masked[at + name.find('-')] = '_';
+    }
+    return calc_detail::operator_spacing_ok(masked);
+}
+
 bool svg_opacity_calc_units(const CalcNode& node) {
     if (node.kind == CalcNode::Dimension && node.unit != "%") return false;
-    if (node.kind == CalcNode::Function && node.function != "calc" && node.function != "min" &&
-        node.function != "max" && node.function != "clamp" && node.function != "abs" && node.function != "sign")
-        return false;
+    if (node.kind == CalcNode::Function) {
+        if (node.function == "sibling-index" || node.function == "sibling-count") return node.children.empty();
+        if (node.function != "calc" && node.function != "min" && node.function != "max" &&
+            node.function != "clamp" && node.function != "abs" && node.function != "sign") return false;
+    }
     for (const auto& child : node.children) if (!svg_opacity_calc_units(child)) return false;
     return true;
 }
 
-bool svg_opacity_eval(const std::string& text, double& number) {
+bool svg_opacity_eval(const std::string& text, double& number, const CalcContext& ctx = {}) {
     CalcNode root;
-    if (!calc_parse(text, root) || calc_classify(root) == 2 || !svg_opacity_calc_units(root)) return false;
+    if (!svg_opacity_operator_spacing(text) || !calc_parse(text, root) || calc_classify(root) == 2 ||
+        !svg_opacity_calc_units(root)) return false;
     // Opacity percentages are a share of one. Check the original type first:
     // Chromium refuses `calc(50% + .25)` even though either alone is valid.
     const auto percentages = [](auto&& self, CalcNode& node) -> void {
@@ -468,7 +483,7 @@ bool svg_opacity_eval(const std::string& text, double& number) {
     };
     percentages(percentages, root);
     CalcTriple result;
-    if (!calc_eval(root, CalcContext{}, result) || result.dimension) return false;
+    if (!calc_eval(root, ctx, result) || result.dimension) return false;
     number = result.number;
     return true;
 }
@@ -484,15 +499,15 @@ bool svg_opacity_syntax(std::string_view raw) {
     std::string unit;
     if (svg_spacing_number(value, number, unit)) return unit.empty() || unit == "%";
     const auto open = value.find('(');
-    if (open == std::string::npos || value.back() != ')' || !calc_detail::operator_spacing_ok(value)) return false;
+    if (open == std::string::npos || value.back() != ')' || !svg_opacity_operator_spacing(value)) return false;
     const auto name = std::string_view(value).substr(0, open);
     if (name != "calc" && name != "min" && name != "max" && name != "clamp" &&
-        name != "abs" && name != "sign") return false;
+        name != "abs" && name != "sign" && name != "sibling-index" && name != "sibling-count") return false;
     CalcNode root;
     return calc_parse(value, root) && calc_classify(root) != 2 && svg_opacity_calc_units(root);
 }
 
-std::optional<float> svg_opacity_value(std::string_view raw) {
+std::optional<float> svg_opacity_value(std::string_view raw, const CalcContext& ctx = {}) {
     const std::string value = to_lower_ascii(trim_wsp(raw));
     if (!svg_opacity_syntax(value) || svg_spacing_wide(value)) return std::nullopt;
     double number = 0.0;
@@ -500,7 +515,7 @@ std::optional<float> svg_opacity_value(std::string_view raw) {
     if (svg_spacing_number(value, number, unit)) {
         if (unit == "%") number /= 100.0;
         else if (!unit.empty()) return std::nullopt;
-    } else if (!svg_opacity_eval(value, number)) return std::nullopt;
+    } else if (!svg_opacity_eval(value, number, ctx)) return std::nullopt;
     return std::clamp(static_cast<float>(number), 0.0f, 1.0f);
 }
 
@@ -1880,6 +1895,18 @@ private:
         return fallback;
     }
 
+    CalcContext opacity_context(const std::shared_ptr<Element>& el) const {
+        CalcContext context;
+        if (const auto parent = el ? el->parent() : nullptr) {
+            for (const auto& child : parent->children()) {
+                if (!child->is_element()) continue;
+                ++context.sibling_count;
+                if (child.get() == el.get()) context.sibling_index = context.sibling_count;
+            }
+        }
+        return context;
+    }
+
     void resolve_paints(const std::shared_ptr<Element>& el, ComputedStyle& style,
                         const ComputedStyle* parent) const {
         normalize_paint_variables(style, parent);
@@ -1901,6 +1928,17 @@ private:
             if (!parse_paint_server(value, parsed, color, style.dark_color_scheme)) value = inherited;
             style.custom_properties[svg_paint_computed(property)] = std::move(value);
         }
+        std::optional<CalcContext> opacity_math;
+        const auto opacity_value = [&](const std::string& raw) -> std::optional<float> {
+            if (raw.find('(') != std::string::npos) {
+                const std::string lower = to_lower_ascii(raw);
+                if (lower.find("sibling-index") != std::string::npos || lower.find("sibling-count") != std::string::npos) {
+                    if (!opacity_math) opacity_math = opacity_context(el);
+                    return svg_opacity_value(raw, *opacity_math);
+                }
+            }
+            return svg_opacity_value(raw);
+        };
         for (const char* property : {"opacity", "fill-opacity", "stroke-opacity"}) {
             std::string inherited = "1";
             if (parent) {
@@ -1910,8 +1948,8 @@ private:
             }
             const std::string value = paint_value(property, el, style, inherited,
                                                    std::string_view(property) == "opacity" ? "1" : inherited);
-            const float resolved = svg_opacity_value(value).value_or(std::string_view(property) == "opacity" ? 1.0f :
-                (parent ? svg_opacity_value(inherited).value_or(1.0f) : 1.0f));
+            const float resolved = opacity_value(value).value_or(std::string_view(property) == "opacity" ? 1.0f :
+                (parent ? opacity_value(inherited).value_or(1.0f) : 1.0f));
             style.custom_properties[svg_paint_computed(property)] = std::to_string(resolved);
             if (std::string_view(property) == "opacity") style.opacity = resolved;
         }

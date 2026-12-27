@@ -24,8 +24,9 @@ paint-opacity properties as inherited.
   priority, and layer rollback can restore a lower declaration or hint.
   Variables are substituted before the opacity grammar is checked; invalid
   substituted values take the property default or its inherited value.
-- Number and percentage values, CSS-wide keywords, and static math work for
-  all three properties. `opacity` is non-inherited; `fill-opacity` and
+- Number and percentage values, CSS-wide keywords, and math (including
+  `sibling-index()` and `sibling-count()`) work for all three properties.
+  `opacity` is non-inherited; `fill-opacity` and
   `stroke-opacity` inherit. The root SVG, nested SVG, groups, shapes, text,
   referenced elements and symbols resolve through the same cascade.
 - SVG opacity is applied once to an element's completed rendering, with
@@ -34,8 +35,9 @@ paint-opacity properties as inherited.
   fill and stroke are composed before the element opacity is applied. Text
   spans keep a layer across runs split by positioning, while sibling spans
   remain separate. The paint opacities remain separate inherited values;
-  gradients and their alpha are preserved. When no layer can be reserved, the renderer retains the
-  previous multiplicative fallback rather than exceeding the raster budget.
+  gradients and their alpha are preserved. When no layer can be reserved,
+  the renderer retains the previous multiplicative fallback rather than
+  exceeding the raster budget.
 - `src/js/DomStyleBindings.cpp` adds the two paint opacities as inherited
   properties, validates their numbers/percentages and math, and reads SVG
   presentation hints below author declarations. Its computed style and
@@ -53,9 +55,9 @@ paint-opacity properties as inherited.
         1 suite passed, each alone
 
 A Chromium 158 trial compared computed values on `main` and this branch:
-38 lines, 27 mended, 0 lost. It covers precedence, hints, inheritance, layers,
-rollback, variables, live style changes and percentage math; the branch agreed
-with Chromium on every line.
+41 lines, 27 mended, 0 lost. It covers precedence, hints, inheritance, layers,
+rollback, variables, live style changes, percentage math and sibling math; the
+branch agreed with Chromium on every line.
 
 ## Still open
 

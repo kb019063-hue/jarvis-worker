@@ -315,18 +315,38 @@ bool svg_hint_property(const std::string& property) {
     return property == "letter-spacing" || property == "word-spacing" || svg_opacity_property(property);
 }
 
+bool svg_opacity_math(const std::string& lower) {
+    return !litebird::grid_calc_family(lower).empty() ||
+           ((lower.starts_with("sibling-index(") || lower.starts_with("sibling-count(")) && lower.back() == ')');
+}
+
+bool svg_opacity_operator_spacing(const std::string& text) {
+    // The shared spacing check treats every hyphen as an operator. These two
+    // identifiers are part of the math grammar, not binary subtraction.
+    if (text.find("sibling-") == std::string::npos) return litebird::calc_detail::operator_spacing_ok(text);
+    std::string masked = text;
+    for (const std::string name : {"sibling-index", "sibling-count"}) {
+        for (std::size_t at = 0; (at = masked.find(name, at)) != std::string::npos; at += name.size())
+            masked[at + name.find('-')] = '_';
+    }
+    return litebird::calc_detail::operator_spacing_ok(masked);
+}
+
 bool svg_opacity_calc_units(const litebird::CalcNode& node) {
     if (node.kind == litebird::CalcNode::Dimension && node.unit != "%") return false;
-    if (node.kind == litebird::CalcNode::Function && node.function != "calc" && node.function != "min" &&
-        node.function != "max" && node.function != "clamp" && node.function != "abs" && node.function != "sign")
-        return false;
+    if (node.kind == litebird::CalcNode::Function) {
+        if (node.function == "sibling-index" || node.function == "sibling-count") return node.children.empty();
+        if (node.function != "calc" && node.function != "min" && node.function != "max" &&
+            node.function != "clamp" && node.function != "abs" && node.function != "sign") return false;
+    }
     for (const auto& child : node.children) if (!svg_opacity_calc_units(child)) return false;
     return true;
 }
 
-bool svg_opacity_eval(const std::string& text, double& number) {
+bool svg_opacity_eval(const std::string& text, double& number, const litebird::CalcContext& ctx = {}) {
     litebird::CalcNode root;
-    if (!litebird::calc_parse(text, root) || litebird::calc_classify(root) == 2 || !svg_opacity_calc_units(root)) return false;
+    if (!svg_opacity_operator_spacing(text) || !litebird::calc_parse(text, root) ||
+        litebird::calc_classify(root) == 2 || !svg_opacity_calc_units(root)) return false;
     // Check types before making percentages a share of one: mixing `50%` and
     // `.25` is invalid, but min()/max()/clamp()/sign() of percentages is valid.
     const auto percentages = [](auto&& self, litebird::CalcNode& node) -> void {
@@ -339,7 +359,7 @@ bool svg_opacity_eval(const std::string& text, double& number) {
     };
     percentages(percentages, root);
     litebird::CalcTriple result;
-    if (!litebird::calc_eval(root, litebird::CalcContext{}, result) || result.dimension) return false;
+    if (!litebird::calc_eval(root, ctx, result) || result.dimension) return false;
     number = result.number;
     return true;
 }
@@ -3792,10 +3812,11 @@ bool normalize_value(const std::string& property, const std::string& text, std::
             }
             // A calc() is a number: a static one folds into "calc(<n>)", the
             // rest is kept written the way a calculation serializes.
-            if (!litebird::grid_calc_family(lower).empty()) {
+            if (!litebird::grid_calc_family(lower).empty() ||
+                (svg_opacity_property(property) && svg_opacity_math(lower))) {
                 if (svg_opacity_property(property)) {
                     litebird::CalcNode root;
-                    if (!litebird::calc_detail::operator_spacing_ok(lower) || !litebird::calc_parse(lower, root) ||
+                    if (!svg_opacity_operator_spacing(lower) || !litebird::calc_parse(lower, root) ||
                         litebird::calc_classify(root) == 2 || !svg_opacity_calc_units(root)) return false;
                 }
                 litebird::CalcTriple triple;
@@ -13924,7 +13945,7 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
             if (at + 1 == lower.size() && lower[at] == '%') return format_number(clamp(number / 100.0));
             return value;
         }
-        if (!litebird::grid_calc_family(lower).empty() && svg_opacity_eval(lower, number))
+        if (svg_opacity_math(lower) && svg_opacity_eval(lower, number, ensure_calc_ctx()))
             return format_number(clamp(number));
         return value;
     }

@@ -97,6 +97,9 @@ TEST(svg_opacity_follows_the_document_cascade) {
     paints(render(sheet("#r{opacity:50%}"), rect()), 128, 128);
     paints(render(sheet("#r{opacity:calc(50%)}"), rect()), 128, 128);
     paints(render(sheet("#r{opacity:calc(.25 + .25)}"), rect()), 128, 128);
+    paints(render(sheet("#r{opacity:calc(sibling-index() / 4)}"),
+                  "<g><rect x=\"0\" y=\"0\" width=\"1\" height=\"1\" fill=\"none\"/>" + rect() + "</g>"), 128, 128);
+    paints(render(sheet("#r{opacity:sibling-index()}"), rect("opacity=\".5\"")), 255, 255);
     paints(render(sheet("#r{opacity:min(.75, .5)}"), rect()), 128, 128);
     paints(render(sheet("#r{opacity:min(75%, 50%)}"), rect()), 128, 128);
     paints(render(sheet("#r{opacity:max(25%, 50%)}"), rect()), 128, 128);
@@ -122,6 +125,10 @@ TEST(svg_opacity_follows_the_document_cascade) {
     paints(render(sheet("@layer a{#r{opacity:revert-layer}}"), rect("opacity=\".5\"")), 128, 128);
     paints(render(sheet("#r{opacity:.2}"), rect("style=\"opacity:revert-layer\"")), 51, 51);
     paints(render(sheet("#r{opacity:.2;opacity:revert-layer}"), rect("opacity=\".5\"")), 128, 128);
+    paints(render(sheet("@layer a{#r{opacity:.2}}#r{all:revert-layer;fill:red;stroke:blue}"),
+                  rect("opacity=\".8\"")), 51, 51);
+    paints(render(sheet("@layer a{#r{fill-opacity:.5;stroke-opacity:.25}}#r{all:revert-layer;fill:red;stroke:blue}"),
+                  rect("fill-opacity=\".8\" stroke-opacity=\".8\"")), 128, 64);
     paints(render(sheet("g{fill-opacity:.5;stroke-opacity:.25}#r{all:initial;fill:red;stroke:blue}"),
                   "<g>" + rect() + "</g>"), 255, 255);
     paints(render(sheet("g{fill-opacity:.5;stroke-opacity:.25}#r{all:unset;fill:red;stroke:blue}"),
@@ -211,11 +218,15 @@ TEST(svg_opacity_follows_the_document_cascade) {
         page.load("<!doctype html><head><style>g{opacity:.5;fill-opacity:.25;stroke-opacity:.75}"
                   "#a{opacity:.8;fill-opacity:50%;stroke-opacity:calc(.5)}#b{opacity:inherit}"
                   "#c{opacity:unset;fill-opacity:unset;stroke-opacity:initial}#d{opacity:var(--missing)}"
-                  "#e{opacity:bogus;fill-opacity:bogus}#f{opacity:revert-layer}</style></head><body>"
+                  "#e{opacity:bogus;fill-opacity:bogus}#f{opacity:revert-layer}"
+                  "@layer a{#g{opacity:.2;fill-opacity:.5;stroke-opacity:.25}}#g{all:revert-layer}"
+                  "#h{opacity:calc(sibling-index() / 10)}#i{opacity:calc(1 / sibling-count())}"
+                  "#j{opacity:sibling-index()}</style></head><body>"
                   "<svg><g><rect id=\"a\" opacity=\".2\" fill-opacity=\".2\" stroke-opacity=\".2\"/>"
                   "<rect id=\"b\"/><rect id=\"c\"/><rect id=\"d\" opacity=\".2\"/>"
                   "<rect id=\"e\" opacity=\".4\" fill-opacity=\".6\"/><rect id=\"f\" opacity=\".3\"/>"
-                  "</g></svg></body></html>");
+                  "<rect id=\"g\" opacity=\".8\" fill-opacity=\".8\" stroke-opacity=\".8\"/><rect id=\"h\"/>"
+                  "<rect id=\"i\"/><rect id=\"j\" opacity=\".5\"/></g></svg></body></html>");
         const auto computed = [&](const std::string& id, const std::string& property) {
             return page.js.eval("getComputedStyle(document.getElementById('" + id + "'))." + property).to_string();
         };
@@ -232,6 +243,12 @@ TEST(svg_opacity_follows_the_document_cascade) {
         assert(computed("e", "opacity") == "0.4");
         assert(computed("e", "fillOpacity") == "0.6");
         assert(computed("f", "opacity") == "0.3");
+        assert(computed("g", "opacity") == "0.2");
+        assert(computed("g", "fillOpacity") == "0.5");
+        assert(computed("g", "strokeOpacity") == "0.25");
+        assert(computed("h", "opacity") == "0.8");
+        assert(computed("i", "opacity") == "0.1");
+        assert(computed("j", "opacity") == "1");
         page.js.eval("document.getElementById('a').style.opacity='min(75%, 50%)'");
         assert(computed("a", "opacity") == "0.5");
         page.js.eval("document.getElementById('a').style.opacity='sign(-50%)'");

@@ -176,6 +176,7 @@ dbd9a0be01c71cc70fdea5bdba261bb87ce42412  dom/nodes/Text-constructor.html
 0b631c1fb93d9ff32fa012540630791326508269  dom/nodes/attributes-namednodemap.html
 c292f8b9d94fb8f50bcc19e2614eefaefccb4146  dom/nodes/attributes.html
 a90159803749d369f219edc128e5bfa285e3e39c  dom/nodes/attributes.js
+a95529ab39cdcbc19c627d1b1dc998ac426c5e9b  dom/nodes/mutationobservers.js
 7f48bf8c1577af9e8c248d73e01539fd59b40984  dom/nodes/pre-insertion-validation-hierarchy.js
 705283fa235093eb4be4251b265729412679baf8  dom/nodes/pre-insertion-validation-notfound.js
 f779c467d890a8f2d6fdaaf8942b98439f0b1e00  dom/nodes/productions.js

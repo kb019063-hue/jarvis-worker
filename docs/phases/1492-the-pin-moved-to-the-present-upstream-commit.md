@@ -1,0 +1,78 @@
+# The pin moved to the present upstream commit
+
+`tests/wpt/MANIFEST.txt` had pinned `f2b7b7add0` (14 November 2026) since Phase
+1328 vendored the encoding script tests, and nothing had moved it since: the two
+files Phase 1357 took ahead of it were the only exceptions, and they were recorded
+as `# later:` lines beside it. Phase 1492 re-vendors the whole copy to
+`4ad746aa56904f76f7ae069c404c66de1e30564d` (27 December 2026) — the first time the
+pin moved — because the rule that reads that date was about to stop every pull
+request in the repository.
+
+## Why now, and not when a test failed
+
+`tools/conformance/run_wpt.py`'s `say_pin()` fails a run when the pinned copy is
+older than `WPT_PIN_AGE` (60 days, `Makefile:171`), and it fails on the **age
+alone**: it does not ask whether any file moved. `make wpt` is a job of every pull
+request (`.github/workflows/ci.yml:843`). At the copy of 14 November the age was 43
+days on 27 December, so on 14 January 2027 every open and every incoming pull
+request would have failed a job for a reason no agent caused — including the
+landing session's lot, and the pull requests 45 to 200 commits behind `main` that
+were already waiting. `tests/wpt/README.md` says a re-vendor is the event that
+restarts that clock, so the re-vendor was worth doing for the clock even before its
+tests were worth doing for what they ask.
+
+## What moved upstream, and how it was proved
+
+Of the 366 vendored files, **ten** differ between the two commits; none disappeared.
+The list came from `git/trees/<commit>:<dir>` for each of the 34 directories the
+manifest names, comparing the blob id upstream has at each commit with the id
+`MANIFEST.txt` records — no file was rewritten on the strength of a diff. Each of
+the ten was then fetched at `4ad746aa5690` and its bytes hashed to the id the tree
+listing had said, the way `tools/reftests/pin.py` defines an unmodified file:
+`sha1("blob <len>\0" + bytes)`.
+
+| File | Why upstream moved |
+| :--- | :--- |
+| `css/css-flexbox/parsing/flex-{computed,invalid,valid}.html` | "[Test cleanup] Port CSS parsing tests to WPT" |
+| `css/css-grid/parsing/WEB_FEATURES.yml` | the same GFC work, metadata only |
+| `css/css-grid/parsing/grid-content-sized-columns-resolution.html` | "[GFC][Integration] Allow content-alignment values that keep the tracks at the start", 7 December |
+| `dom/nodes/Document-createProcessingInstruction.js` | "Test the XML Name and Char productions for PI attributes", 16 November |
+| `dom/nodes/Document-importNode.html` | "document.importNode() should accept DocumentType nodes", 15 November |
+| `dom/nodes/Node-normalize.html` | "Test the observable effects of normalize()", 12 December |
+| `encoding/streams/encode-utf8.any.js` | "TextEncoderStream converts one code unit at a time" (2 December) and "Use NewDecoderWithoutBOMHandling in TextEncoderStream" (9 December) |
+| `streams/readable-streams/general.any.js` | "Don't defer promise resolution via SafeResolve on the basis of a callable-then property", 26 November |
+
+`Node-normalize.html` gained `<script src="mutationobservers.js">`. The runner
+inlines a test's external scripts, and that file was not vendored, so all three of
+the new subtests failed with `checkRecords is not defined` before any behaviour was
+measured. It is vendored as the 367th file, at the same commit, with its blob id
+verified the same way; two of the three then passed. A failure caused by a
+prerequisite that was not taken is not a defect of the engine, and listing it as
+one would have hidden the defect that remains.
+
+## Measured, before and after
+
+| | before (the copy of 14 November) | after (the copy of 27 December) |
+| :--- | :--- | :--- |
+| subtests passing | 11,513 | **11,633** |
+| subtests in the run | 11,770 | **11,899** |
+| files | 297 | 297 |
+| listed failures | 257 | **266** |
+| failures not listed | 0 | 0 |
+| the copy's age | 43 days | **0 days** |
+
+`WPT_FLOOR` goes 11,513 → 11,633, which is 120 more passing subtests on 129 more
+subtests asked: the newer files add tests, most of which pass. `expected-failures.txt`
+lost six rows and gained fifteen; the six are the grid rows whose subtest *names*
+carry the expected value, which the 7 December change reworded, and the fifteen are
+the eight new `flex-invalid.html` cases, the six renamed grid cases, and the one
+`normalize()` case that still fails with its support file present. Finding 1492 has
+each with what the engine said instead.
+
+The two `# later:` lines are gone, and not because they were forgotten: the new pin
+*is* a descendant of `f0045110fe` and holds both files byte-identically, so they are
+simply at the pin now. Keeping the lines would have made the manifest claim an
+exception that no longer exists, which is the thing `verify_copy()` cannot see.
+
+The clock runs to 25 February 2027. `docs/tasks/1492-what-the-newer-tests-reveal.md`
+carries what the fifteen new rows say about the engine.

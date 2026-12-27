@@ -25,23 +25,28 @@ python3 tools/conformance/run_wpt.py --self-test           # what a .any.js test
 ## What is here
 
 Copied from `web-platform-tests/wpt` at commit
-`f2b7b7add021b5f40e30c65dd348135058996249` (14 November 2026), unchanged:
-366 files, `MANIFEST.txt` has the Git blob id of each as that commit has it,
+`4ad746aa56904f76f7ae069c404c66de1e30564d` (27 December 2026), unchanged:
+367 files, `MANIFEST.txt` has the Git blob id of each as that commit has it,
 and the runner checks the files against it before every run. Do not edit a
 test. To take a newer copy, replace the files and write the manifest again
-from upstream's tree.
+from upstream's tree: Phase 1492 did that on 27 December, the first time the
+pin moved, and ten of the 366 files had changed upstream in the 43 days since
+the copy of 14 November.
 
-Two of them are not that commit's copy: `encoding/textdecoder-mistakes.any.js`
-and `encoding/textdecoder-fatal-streaming.any.js` are upstream's of
-`f0045110fe` (20 November 2026), taken in Phase 1357 because the standard
-changed under the pinned copy — the section on the encoding script tests
-below says what and why.
+No file is ahead of this pin. `encoding/textdecoder-mistakes.any.js` and
+`encoding/textdecoder-fatal-streaming.any.js` were upstream's of `f0045110fe`
+(20 November 2026), taken in Phase 1357 because the standard changed under the
+copy of 14 November that was the pin then; `f0045110fe` is an ancestor of this
+commit and both files are byte-identical to what it holds, so the pin carries
+them and no `# later:` line is owed — the manifest says so in a comment rather
+than keeping two lines that would read as exceptions. The section on the
+encoding script tests below says what changed and why they were taken early.
 
 **How old the copy is, and why a run says so.** `MANIFEST.txt`'s head is
 read, not just its listing: `# <repo> at <sha>:` is the commit,
 `# pin: <sha> <date>` is the day that commit is, and a
-`# later: <path> <sha> <date>` line is a file taken at a newer commit (the two
-above are the only two). Every run of `tools/conformance/run_wpt.py` prints
+`# later: <path> <sha> <date>` line is a file taken at a newer commit. None is
+here today: the two that were, when the pin was `f2b7b7add0`, are at this one. Every run of `tools/conformance/run_wpt.py` prints
 the age of the copy, and `make wpt` fails when it is older than
 `WPT_PIN_AGE` in the Makefile — 60 days today — because a copy can be exactly
 the one `MANIFEST.txt` describes and still be too old to measure against: a

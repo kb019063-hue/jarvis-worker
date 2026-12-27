@@ -173,22 +173,21 @@ static EdgeSizes painted_border(const EdgeSizes& border, const EdgeStyles& style
 
 struct BidiLineText {
     std::u32string text;
+    std::vector<std::size_t> fragment_of;
+    std::vector<std::size_t> char_in;
+    std::vector<bool> synthetic;
 };
 
-static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_style,
-                                    bool keep_fragment_width, BidiLineText* collect = nullptr,
-                                    const BidiParagraph* supplied_paragraph = nullptr) {
-    if (line.fragments.empty()) return;
-
-    // Whether the pass can possibly change anything. Every right-to-left
-    // script is above U+0080, and the Latin pages that make up almost all of
-    // what this engine lays out are pure ASCII — but an ASCII line still
-    // reorders when the paragraph is right-to-left (a trailing space moves to
-    // the other end of the line) or when a fragment carries an override
-    // (`bdo` forces its characters' direction) or an isolate/embed at the
-    // right edge of its own direction, which resolves `!?` as `?!` against
-    // that direction. One scan of the bytes answers the first question
-    // without decoding anything; the styles answer the rest.
+// Whether the pass can possibly change anything. Every right-to-left
+// script is above U+0080, and the Latin pages that make up almost all of
+// what this engine lays out are pure ASCII — but an ASCII line still
+// reorders when the paragraph is right-to-left (a trailing space moves to
+// the other end of the line) or when a fragment carries an override
+// (`bdo` forces its characters' direction) or an isolate/embed at the
+// right edge of its own direction, which resolves `!?` as `?!` against
+// that direction. One scan of the bytes answers the first question
+// without decoding anything; the styles answer the rest.
+static bool bidi_line_needs_pass(const LineBox& line, const ComputedStyle& para_style) {
     bool non_ascii = false;
     bool force_pass = para_style.direction == Direction::Rtl;
     for (const InlineFragment& fragment : line.fragments) {
@@ -206,7 +205,50 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
         }
         if (non_ascii && force_pass) break;
     }
-    if (!collect && !non_ascii && !force_pass) return;
+    return non_ascii || force_pass;
+}
+
+// The continuous pass also has to account for CSS wraps on inline ancestors
+// and for atomic-inline replacement characters. HTML's ordinary LTR isolate
+// default is harmless here; the expensive path is needed for an actual RTL,
+// override, non-ASCII, or atomic-inline context instead.
+static bool bidi_line_needs_continuous_pass(const LineBox& line,
+                                            const ComputedStyle& para_style) {
+    if (bidi_line_needs_pass(line, para_style) ||
+        para_style.unicode_bidi == UnicodeBidi::BidiOverride ||
+        para_style.unicode_bidi == UnicodeBidi::IsolateOverride) return true;
+    for (const InlineFragment& fragment : line.fragments) {
+        const bool atomic_inline = fragment.box && fragment.box->style &&
+            (fragment.box->style->is_atomic_inline() ||
+             fragment.box->box_type == BoxType::ImageNode);
+        if (atomic_inline || (!fragment.is_text && fragment.text.empty())) return true;
+        const ComputedStyle& fs = fragment.style ? *fragment.style : para_style;
+        if (fs.direction == Direction::Rtl ||
+            fs.unicode_bidi == UnicodeBidi::BidiOverride ||
+            fs.unicode_bidi == UnicodeBidi::IsolateOverride) return true;
+        if (!fragment.box) continue;
+        const LayoutBox* cur = (fragment.box->box_type == BoxType::InlineNode)
+                                   ? fragment.box.get()
+                                   : fragment.box->parent.lock().get();
+        while (cur && cur->box_type == BoxType::InlineNode) {
+            if (cur->style &&
+                (cur->style->direction == Direction::Rtl ||
+                 cur->style->unicode_bidi == UnicodeBidi::BidiOverride ||
+                 cur->style->unicode_bidi == UnicodeBidi::IsolateOverride)) return true;
+            cur = cur->parent.lock().get();
+        }
+    }
+    return false;
+}
+
+static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_style,
+                                    bool keep_fragment_width, BidiLineText* collect = nullptr,
+                                    const BidiParagraph* supplied_paragraph = nullptr,
+                                    const BidiLineText* supplied_text = nullptr) {
+    if (line.fragments.empty()) return;
+
+    const bool needs_pass = bidi_line_needs_pass(line, para_style);
+    if (!collect && !supplied_text && !needs_pass) return;
 
     std::vector<DecodedFragment> decoded(line.fragments.size());
     std::u32string text;
@@ -429,9 +471,22 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
     while (!open_wraps.empty()) {
         close_wrap(line.fragments.empty() ? 0 : line.fragments.size() - 1);
     }
+    if (supplied_text) {
+        // A soft-wrap segment was collected as one logical inline stream. Use
+        // that stream's controls and source positions here; synthesizing them
+        // again at this physical line's edges would close isolates that are
+        // still open on the next line.
+        text = supplied_text->text;
+        fragment_of = supplied_text->fragment_of;
+        char_in = supplied_text->char_in;
+        synthetic = supplied_text->synthetic;
+    }
     if (text.empty()) return;
     if (collect) {
         collect->text = std::move(text);
+        collect->fragment_of = std::move(fragment_of);
+        collect->char_in = std::move(char_in);
+        collect->synthetic = std::move(synthetic);
         return;
     }
 
@@ -718,13 +773,17 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
 struct BidiLineParagraphContext {
     BidiParagraph paragraph;
     std::vector<std::pair<std::size_t, std::size_t>> ranges;
+    std::vector<BidiLineText> line_text;
+    bool continuous{false};
 };
 
 // Collect the logical text of each forced-break segment before any line is
 // rewritten. Soft wraps stay in one segment; `<br>` and preserved newlines
-// end one. The collection uses the same CSS isolate/override synthesis as the
-// line pass, so each collected substring has the same code-point positions as
-// the paragraph passed to the line pass below.
+// end one. The first pass below is the old, per-line collection. For a
+// multi-line segment it is also collected as one continuous inline stream:
+// closing and reopening a CSS isolate at a soft wrap would change the neutral
+// levels on either side of that wrap. The continuous result is used only when
+// every character can be mapped back to its original physical line.
 static std::vector<BidiLineParagraphContext> make_bidi_line_paragraph_contexts(
     const std::vector<LineBox>& lines, const ComputedStyle& para_style,
     std::vector<std::size_t>& line_segment, std::vector<std::size_t>& line_within) {
@@ -733,6 +792,8 @@ static std::vector<BidiLineParagraphContext> make_bidi_line_paragraph_contexts(
     line_within.clear();
     line_segment.reserve(lines.size());
     line_within.reserve(lines.size());
+    const int direction_level = para_style.direction == Direction::Rtl ? 1 : 0;
+    const int paragraph_level = para_style.unicode_bidi == UnicodeBidi::Plaintext ? -1 : direction_level;
     std::size_t first_line = 0;
     while (first_line < lines.size()) {
         std::size_t last_line = first_line + 1;
@@ -740,25 +801,99 @@ static std::vector<BidiLineParagraphContext> make_bidi_line_paragraph_contexts(
             ++last_line;
         }
         const std::size_t segment = contexts.size();
+        const std::size_t line_count = last_line - first_line;
         contexts.emplace_back();
-        contexts.back().ranges.reserve(last_line - first_line);
+        auto& context = contexts.back();
+        context.ranges.reserve(line_count);
         std::u32string text;
+        bool segment_needs_pass = false;
         for (std::size_t i = first_line; i < last_line; ++i) {
+            const std::size_t within = i - first_line;
             line_segment.push_back(segment);
-            line_within.push_back(i - first_line);
+            line_within.push_back(within);
+            if (line_count > 1) {
+                segment_needs_pass = segment_needs_pass ||
+                                     bidi_line_needs_continuous_pass(lines[i], para_style);
+            }
             LineBox copy;
             copy.fragments = lines[i].fragments;
             BidiLineText collected;
             apply_bidi_to_line_impl(copy, para_style, false, &collected);
             const std::size_t first = text.size();
             text += collected.text;
-            contexts.back().ranges.emplace_back(first, text.size());
+            context.ranges.emplace_back(first, text.size());
         }
-        if (last_line - first_line > 1) {
-            const int direction_level = para_style.direction == Direction::Rtl ? 1 : 0;
-            contexts.back().paragraph = bidi_paragraph(
-                text, para_style.unicode_bidi == UnicodeBidi::Plaintext ? -1 : direction_level,
-                direction_level);
+        if (line_count > 1 && segment_needs_pass) {
+            // Keep the previous paragraph as a fallback for a malformed or
+            // unsupported source mapping. If no line needs bidi processing,
+            // do not copy every fragment into a second continuous pass.
+            context.paragraph = bidi_paragraph(text, paragraph_level, direction_level);
+
+            // There are no line-boundary callbacks in this collection. CSS
+            // wraps therefore stay open across a soft wrap and close only at
+            // a real style transition or at the forced-break segment's end.
+            LineBox whole;
+            std::vector<std::size_t> fragment_begin(line_count + 1, 0);
+            std::vector<std::size_t> fragment_line;
+            for (std::size_t i = 0; i < line_count; ++i) {
+                fragment_begin[i] = whole.fragments.size();
+                const auto& fragments = lines[first_line + i].fragments;
+                fragment_line.insert(fragment_line.end(), fragments.size(), i);
+                whole.fragments.insert(whole.fragments.end(), fragments.begin(), fragments.end());
+            }
+            fragment_begin[line_count] = whole.fragments.size();
+            BidiLineText continuous;
+            apply_bidi_to_line_impl(whole, para_style, false, &continuous);
+            if (!continuous.text.empty() &&
+                continuous.fragment_of.size() == continuous.text.size() &&
+                continuous.char_in.size() == continuous.text.size() &&
+                continuous.synthetic.size() == continuous.text.size()) {
+                BidiParagraph whole_paragraph =
+                    bidi_paragraph(continuous.text, paragraph_level, direction_level);
+                std::vector<std::size_t> line_for_char(continuous.text.size());
+                bool valid = true;
+                for (std::size_t k = 0; k < continuous.text.size(); ++k) {
+                    const std::size_t fragment = continuous.fragment_of[k];
+                    if (fragment >= fragment_line.size()) {
+                        valid = false;
+                        break;
+                    }
+                    line_for_char[k] = fragment_line[fragment];
+                }
+                BidiLineParagraphContext continuous_context;
+                continuous_context.paragraph = whole_paragraph;
+                continuous_context.ranges.resize(line_count);
+                continuous_context.line_text.resize(line_count);
+                continuous_context.continuous = true;
+                std::size_t at = 0;
+                for (std::size_t i = 0; i < line_count && valid; ++i) {
+                    if (at < line_for_char.size() && line_for_char[at] < i) {
+                        valid = false;
+                        break;
+                    }
+                    const std::size_t first = at;
+                    while (at < line_for_char.size() && line_for_char[at] == i) ++at;
+                    const std::size_t last = at;
+                    continuous_context.ranges[i] = {first, last};
+                    auto& local = continuous_context.line_text[i];
+                    local.text = continuous.text.substr(first, last - first);
+                    local.fragment_of.reserve(last - first);
+                    local.char_in.reserve(last - first);
+                    local.synthetic.reserve(last - first);
+                    for (std::size_t k = first; k < last; ++k) {
+                        const std::size_t fragment = continuous.fragment_of[k];
+                        if (fragment < fragment_begin[i] || fragment >= fragment_begin[i + 1]) {
+                            valid = false;
+                            break;
+                        }
+                        local.fragment_of.push_back(fragment - fragment_begin[i]);
+                        local.char_in.push_back(continuous.char_in[k]);
+                        local.synthetic.push_back(continuous.synthetic[k]);
+                    }
+                }
+                if (at != continuous.text.size()) valid = false;
+                if (valid) context = std::move(continuous_context);
+            }
         }
         first_line = last_line;
     }
@@ -771,8 +906,9 @@ static BidiParagraph bidi_line_paragraph(const BidiParagraph& whole,
 }
 
 static void apply_bidi_to_line_with_paragraph(LineBox& line, const ComputedStyle& para_style,
-                                              const BidiParagraph& paragraph) {
-    apply_bidi_to_line_impl(line, para_style, true, nullptr, &paragraph);
+                                              const BidiParagraph& paragraph,
+                                              const BidiLineText* collected_text = nullptr) {
+    apply_bidi_to_line_impl(line, para_style, true, nullptr, &paragraph, collected_text);
 }
 
 void apply_bidi_to_line(LineBox& line, const ComputedStyle& para_style) {
@@ -5337,6 +5473,47 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
         return std::nullopt;
     };
 
+    // Task 1425: a plain picture with `vertical-align: middle` or `text-bottom`
+    // is a box of the line, placed by its extent above the baseline `A`, and
+    // the line reaches down by the rest of its height. CSS 2.1 §10.8.1 puts
+    // `middle`'s midpoint half an x-height above the baseline, and
+    // `text-bottom`'s bottom edge on the font's descent below it. The font is
+    // the parent box's (see below). Chromium 158 gives these
+    // lines (suite 1425): an x-height of 9 at 16px and 6 at 10px, and a
+    // descent of 4 and 2; `decoration_lines` measures the x-height on the
+    // same raster the glyphs are drawn from, and `em_ascent_descent` the
+    // descent, which is rounded as Chromium rounds it.
+    auto replaced_image_ascent = [&](const InlineFragment& fragment) -> std::optional<float> {
+        if (!fragment.style || !fragment.box || !fragment.box->style) return std::nullopt;
+        if (fragment.box->box_type != BoxType::ImageNode || image_is_block_level(*fragment.box)) {
+            return std::nullopt;
+        }
+        // The font is the parent box's (CSS 2.1 10.8.1: the x-height and the
+        // descent are the parent's), not the picture's own: a picture with its
+        // own `font-size` in a 16px line is still placed by the 16px font.
+        const auto parent = fragment.box->parent.lock();
+        const ComputedStyle& fs = (parent && parent->style) ? *parent->style : *fragment.style;
+        const VerticalAlign va = fragment.style->vertical_align;
+        const float font_size = fs.font_size > 0.0f ? fs.font_size : 16.0f;
+        const bool italic = fs.font_style != FontStyle::Normal;
+        const float h = fragment.rect.height;
+        if (va == VerticalAlign::Middle) {
+            const float x_height =
+                FontRenderer::instance()
+                    .decoration_lines(font_size, fs.font_weight, fs.font_family, italic, fs.font_width_class())
+                    .first;
+            return h * 0.5f + x_height * 0.5f;
+        }
+        if (va == VerticalAlign::TextBottom) {
+            const float descent = FontRenderer::instance()
+                                      .em_ascent_descent(font_size, fs.font_weight, fs.font_family, italic,
+                                                         fs.font_width_class())
+                                      .second;
+            return h - std::round(descent);
+        }
+        return std::nullopt;
+    };
+
     // Where an out-of-flow box's line put it, held until every line has its
     // final place: text alignment, float intrusion and bidi all move a line
     // after it is finished (CSS 2.1 §10.3.7, §10.6.4).
@@ -5472,6 +5649,13 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
                     if (f.box && f.box->box_type == BoxType::ImageNode) {
                         baseline_only = false;
                     }
+                } else if (const auto above = replaced_image_ascent(f)) {
+                    // Task 1425: the picture's part above the baseline, and
+                    // the part below it, which the line must reach down to.
+                    ascent = std::max(ascent, *above);
+                    height_ascent = std::max(height_ascent, std::clamp(*above, 0.0f, f.rect.height));
+                    descent = std::max(descent, std::max(0.0f, f.rect.height - *above));
+                    baseline_only = false;
                 } else if (!(f.is_text && f.style && f.style->font_size <= 0.0f &&
                              f.style->vertical_align == VerticalAlign::Baseline)) {
                     // A non-baseline vertical-align fragment keeps the older
@@ -6139,6 +6323,10 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
                 // its old centered position. Recompute the sink from the final
                 // line metrics, including the inline-block's own top padding.
                 frag.rect.y += line.baseline - *baseline;
+            } else if (const auto above = replaced_image_ascent(frag)) {
+                // Task 1425: the picture's top is its extent above the baseline
+                // up from the line's baseline.
+                frag.rect.y += line.baseline - *above;
             } else if (frag.rect.height < line.rect.height) {
                 const VerticalAlign va = frag.style ? frag.style->vertical_align : VerticalAlign::Baseline;
                 switch (va) {
@@ -6165,10 +6353,16 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
                                         ? bidi_line_segment[current_line]
                                         : std::numeric_limits<std::size_t>::max();
         if (segment < bidi_contexts.size() && bidi_contexts[segment].ranges.size() > 1) {
-            const auto [first, last] = bidi_contexts[segment].ranges[bidi_line_within[current_line]];
+            const std::size_t within = bidi_line_within[current_line];
+            const auto [first, last] = bidi_contexts[segment].ranges[within];
             const BidiParagraph line_paragraph =
                 bidi_line_paragraph(bidi_contexts[segment].paragraph, first, last);
-            apply_bidi_to_line_with_paragraph(line, s, line_paragraph);
+            const BidiLineText* collected_text = nullptr;
+            if (bidi_contexts[segment].continuous && within < bidi_contexts[segment].line_text.size()) {
+                const BidiLineText& candidate = bidi_contexts[segment].line_text[within];
+                if (candidate.text.size() == line_paragraph.size()) collected_text = &candidate;
+            }
+            apply_bidi_to_line_with_paragraph(line, s, line_paragraph, collected_text);
         } else {
             apply_bidi_to_line(line, s);
         }

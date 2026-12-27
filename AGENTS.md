@@ -672,6 +672,8 @@ was when the last watch ended.
 | | | | |
 | ~~**A sticky box sticks to its scrollport**~~ **Done in Phase 1367** — `position: sticky` is a `Position`, in flow and a layer, shifted into its scrollport's view rectangle and clamped to its containing block ([phase](docs/phases/1367-a-sticky-box-sticks-to-its-scrollport.md), [finding](docs/findings/1367-sticky-was-a-word-the-cascade-dropped.md)) ([task](docs/tasks/1367-a-sticky-box-sticks-to-its-scrollport.md)) | | | |
 | | | | |
+| ~~**A sticky box is clamped to its containing block's content box, not its padding box**~~ **Done in Phase 1468** — the clamp reads the containing block's content box, as Chromium does ([phase](docs/phases/1468-a-sticky-box-is-clamped-to-its-content-box.md), [finding](docs/findings/1468-the-clamp-read-the-padding-box.md)) ([task](docs/tasks/1468-a-sticky-box-is-clamped-to-its-content-box.md)) | | | |
+| | | | |
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
 | | | | |
 | **Comment token boundaries outside concrete margin separators** ([task](docs/tasks/1315-comment-token-boundaries.md)) | | | |
@@ -858,8 +860,6 @@ was when the last watch ended.
 | | | | |
 | **Every waiting animation callback runs in one frame** ([task](docs/tasks/1476-every-waiting-animation-callback-runs-in-one-frame.md)) | | | |
 | | | | |
-| ~~**A `switch` `break` through a nested `try`/`finally` loses its completion in the tree-walker**~~ **Done in Phase 1414** ([phase](docs/phases/1414-a-switch-break-through-a-nested-try-finally-loses-its-completion.md), [finding](docs/findings/1414-an-abrupt-statement-counts-as-nobodys-write.md)) ([task](docs/tasks/1369-switch-break-through-finally-loses-completion.md)) | | | |
-| | | | |
 | **`::before` and `::after` generate since Phase 215** ([task](docs/tasks/before-and-after-generate-since-phase-215.md)) | | | |
 | | | | |
 | **The geometry a script reads disagrees with the painted layout.** ([task](docs/tasks/the-geometry-a-script-reads-disagrees-with-the-painted.md)) | | | |
@@ -906,7 +906,7 @@ was when the last watch ended.
 | | | | |
 | ~~**An image takes no margin, and a percentage in its width is dropped**~~ **Done in Phase 1418** ([phase](docs/phases/1418-object-fit-and-object-position-paint.md), [finding](docs/findings/1418-the-cascade-read-the-fit-and-the-painter-ignored-it.md)) ([task](docs/tasks/898-an-image-takes-no-margin-and-no-percentage-width.md)) | | | |
 | | | | |
-| **A picture on `middle` or `text-bottom` differs from Chromium** (the text baseline of a 20px/24px line is done in Phase 1426) ([task](docs/tasks/1386-an-image-on-its-baseline-takes-no-strut-descent.md)) | | | |
+| ~~**A picture on `middle` or `text-bottom`, and a text baseline in a 20px/24px line, differ from Chromium**~~ **Done in Phase 1425** ([phase](docs/phases/1425-a-picture-on-middle-or-text-bottom-is-measured.md), [finding](docs/findings/1425-the-middle-and-text-bottom-offsets-round-differently.md)); its text baseline is Phase 1426 ([task](docs/tasks/1386-an-image-on-its-baseline-takes-no-strut-descent.md)) | | | |
 | | | | |
 | **`matchMedia` and a sheet's `media` attribute honour `not` and `only` since Phase 949, an unknown media type matches nothing (`not bogus` matches) and an unknown or malformed feature cannot match — the landing session's keep-true tables kept, a query that ends inside a parenthesis closed where the text ends, and the window the evaluator asks is the page's own viewport.** ([task](docs/tasks/868-matchmedia-and-a-sheets-media-drop-not.md)) | | | |
 | | | | |

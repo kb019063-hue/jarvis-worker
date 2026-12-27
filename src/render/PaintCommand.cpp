@@ -1,4 +1,6 @@
 #include <cctype>
+#include <sstream>
+#include <sstream>
 #include "litebird/render/PaintCommand.hpp"
 #include "litebird/common/StackLimit.hpp"
 #include "litebird/render/FontRenderer.hpp"
@@ -437,6 +439,55 @@ bool box_clips(const LayoutBox& box) {
     return s.overflow != Overflow::Visible || s.contains_paint();
 }
 
+/// `transform-origin` as an offset from the border box's top-left corner
+/// (CSS Transforms 1 s6). Keywords are `left`/`center`/`right` and
+/// `top`/`center`/`bottom`, a percentage is of the box's width or height, and
+/// a length is taken as pixels. A missing value is the centre.
+static Point transform_origin_offset(const std::string& text, float width, float height) {
+    std::vector<std::string> tokens;
+    std::istringstream in(text);
+    for (std::string t; in >> t;) tokens.push_back(t);
+    auto keyword = [](const std::string& t) -> int {
+        if (t == "left" || t == "top") return 0;
+        if (t == "center") return 1;
+        if (t == "right" || t == "bottom") return 2;
+        return -1;
+    };
+    // Each token as a fraction-or-length: `frac` set for keywords and percentages.
+    struct Part { bool is_frac; float value; bool vertical_keyword; bool horizontal_keyword; };
+    auto part = [&](const std::string& t) -> Part {
+        const int k = keyword(t);
+        if (k >= 0) {
+            const float frac = k == 0 ? 0.0f : (k == 1 ? 0.5f : 1.0f);
+            return {true, frac, t == "top" || t == "bottom", t == "left" || t == "right"};
+        }
+        if (!t.empty() && t.back() == '%') {
+            float v = 0.0f;
+            try { v = std::stof(t.substr(0, t.size() - 1)); } catch (...) {}
+            return {true, v / 100.0f, false, false};
+        }
+        float v = 0.0f;
+        try { v = std::stof(t); } catch (...) {}
+        return {false, v, false, false};
+    };
+    Part x{true, 0.5f, false, false}, y{true, 0.5f, false, false};
+    if (tokens.size() == 1) {
+        Part p = part(tokens[0]);
+        if (p.vertical_keyword) y = p; else x = p;
+    } else if (tokens.size() >= 2) {
+        Part a = part(tokens[0]), b = part(tokens[1]);
+        // `top left` is written `left top`: a vertical keyword first, or a
+        // horizontal keyword second, swaps the two.
+        if (a.vertical_keyword || b.horizontal_keyword) std::swap(a, b);
+        x = a;
+        y = b;
+    }
+    const float ox = x.is_frac ? x.value * width : x.value;
+    const float oy = y.is_frac ? y.value * height : y.value;
+    return Point(ox, oy);
+}
+
+
 /// A non-identity transform creates a stacking context (CSS Transforms 1 s3).
 bool box_has_transform(const LayoutBox& box) {
     const ComputedStyle& s = *box.style;
@@ -571,6 +622,22 @@ void stroke_decoration_line(TextDecorationStyle style, float x, float width, flo
 }
 
 }  // namespace
+
+}  // namespace
+
+TransformMatrix2D box_transform_matrix(const LayoutBox& box) {
+    const ComputedStyle& s = *box.style;
+    if (!s.has_transform) return TransformMatrix2D::identity();
+    const Rect border = box.dimensions.border_box();
+    const Point origin = transform_origin_offset(s.transform_origin, border.width, border.height);
+    const float px = border.x + origin.x;
+    const float py = border.y + origin.y;
+    return TransformMatrix2D::translation(px, py)
+        .multiply(s.transform_matrix)
+        .multiply(TransformMatrix2D::translation(-px, -py));
+}
+
+namespace {
 
 void emit_text_decoration(const ComputedStyle& s, const Rect& rect, DisplayList& list) {
     if (!s.has_text_decoration() || rect.width <= 0.0f) return;
@@ -2209,7 +2276,7 @@ void paint_atom(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLay
     const bool has_opacity = s.opacity < 1.0f;
     if (has_opacity) list.add(PushOpacityCommand{s.opacity});
     const bool has_t = box_has_transform(*box);
-    if (has_t) list.add(PushTransformCommand{s.transform_matrix});
+    if (has_t) list.add(PushTransformCommand{box_transform_matrix(*box)});
 
     // The box's own border and background are not inside its overflow clip:
     // CSS 2.1 11.1.1 clips a box's *contents*, not its chrome. This used to

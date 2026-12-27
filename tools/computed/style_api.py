@@ -80,7 +80,7 @@ INVALID = ("nonsense", "7px 7px", "calc(", "-1px", "url(")
 #: to substitute. CSS Variables 1 §3 makes either one the end of a value rather
 #: than a fallback written inside it, so no declaration comes of it: which is
 #: what jsdom 31.0.0 and Chromium 158.0.0 answer here, where the engine used to
-#: store the text verbatim (docs/findings/1507-var-arguments-refused.md).
+#: store the text verbatim (docs/findings/1514-a-var-argument-list-was-stored-verbatim.md).
 #:
 #: `func(a; b)`, `{a; b}` and `var(--a,)` are the controls: a plain function, a
 #: block and an empty fallback all keep the semicolon, because none of them is a

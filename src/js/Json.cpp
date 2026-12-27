@@ -1,6 +1,7 @@
 #include "litebird/js/Json.hpp"
 #include "litebird/js/Heap.hpp"
 #include "litebird/js/JsOps.hpp"
+#include <cstdint>
 #include <sstream>
 #include <cctype>
 #include <stdexcept>
@@ -54,6 +55,22 @@ private:
         throw std::runtime_error(std::string("Unexpected character in JSON: '") + c + "'");
     }
 
+    /// The four hexadecimal digits of a `\u` escape, or the syntax the string
+    /// grammar asks for when one of them is not a digit.
+    std::uint32_t read_hex4() {
+        if (m_pos + 4 > m_src.size()) throw std::runtime_error("Invalid unicode escape");
+        std::uint32_t value = 0;
+        for (int i = 0; i < 4; i++) {
+            const char c = m_src[m_pos++];
+            value <<= 4;
+            if (c >= '0' && c <= '9') value |= static_cast<std::uint32_t>(c - '0');
+            else if (c >= 'a' && c <= 'f') value |= static_cast<std::uint32_t>(c - 'a' + 10);
+            else if (c >= 'A' && c <= 'F') value |= static_cast<std::uint32_t>(c - 'A' + 10);
+            else throw std::runtime_error("Invalid unicode escape");
+        }
+        return value;
+    }
+
     JsValue parse_string() {
         advance(); // skip opening quote
         std::string s;
@@ -75,16 +92,23 @@ private:
                     case 'r': s += '\r'; break;
                     case 't': s += '\t'; break;
                     case 'u': {
-                        if (m_pos + 4 > m_src.size()) throw std::runtime_error("Invalid unicode escape");
-                        std::string hex_str(m_src.substr(m_pos, 4));
-                        m_pos += 4;
-                        try {
-                            int code = std::stoi(hex_str, nullptr, 16);
-                            if (code < 128) s += static_cast<char>(code);
-                            else s += '?';
-                        } catch (...) {
-                            s += '?';
+                        // `\uXXXX` names a code point, whatever its value: the
+                        // four digits are read, a high surrogate is joined to
+                        // the low one written after it, and the result is
+                        // UTF-8. Writing `?` for everything above U+007F was a
+                        // defect this parser had to itself — `fetch().json()`
+                        // read a `\u200b` as `?`, which in a URL opens a query
+                        // (Phase 1480).
+                        std::uint32_t cp = read_hex4();
+                        if (cp >= 0xD800 && cp <= 0xDBFF && m_pos + 1 < m_src.size() &&
+                            m_src[m_pos] == '\\' && m_src[m_pos + 1] == 'u') {
+                            const std::size_t save = m_pos;
+                            m_pos += 2;
+                            const std::uint32_t low = read_hex4();
+                            if (low >= 0xDC00 && low <= 0xDFFF) cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
+                            else m_pos = save;
                         }
+                        js_append_code_point(s, cp);
                         break;
                     }
                     default: s += esc; break;

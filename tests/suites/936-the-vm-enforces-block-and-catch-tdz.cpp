@@ -142,7 +142,8 @@ TEST(the_vm_enforces_block_and_catch_tdz) {
     refused(big_new.c_str());
     refused(big_obj.c_str());
     refused(big_tpl.c_str());
-    refused("try{throw [1]}catch([a]){{let [...a]=[...[3]];a}}");
+    // Phase 1429: array literal spread and holes compile with OpArrayPush/OpArrayHole/OpArraySpread.
+    agree("try{throw [1]}catch([a]){{let [...a]=[...[3]];a}}", "3");
     refused("var x=1;try{throw [2]}catch([x]){eval(\"x\")}");
     // Phase 1410: closures inside object catch compile with upvalues.
     agree("try{throw {a:1}}catch({a}){function f(){return a}f()}", "1");

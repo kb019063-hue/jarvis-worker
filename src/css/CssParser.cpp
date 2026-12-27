@@ -3,6 +3,7 @@
 #include "litebird/common/Color.hpp"
 #include "litebird/dom/Selector.hpp"
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
@@ -516,6 +517,11 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
         add("text-align", {"left", "right", "center", "justify", "start", "end", "match-parent", "-webkit-center"});
         add("font-style", {"normal", "italic", "oblique"});
         add("text-transform", {"none", "capitalize", "uppercase", "lowercase", "full-width"});
+        // CSS Text Decoration 3 §2.3: the style of the three decoration lines is
+        // one of five keywords, and this engine had no grammar for it, so
+        // `text-decoration-style: red`, `2px` and `solid dashed` were
+        // declarations (Phase 1423).
+        add("text-decoration-style", {"solid", "double", "dotted", "dashed", "wavy"});
         add("table-layout", {"auto", "fixed"});
         add("border-collapse", {"separate", "collapse"});
         add("empty-cells", {"show", "hide"});
@@ -642,8 +648,16 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
                lower == "petite-caps" || lower == "all-petite-caps" || lower == "unicase" ||
                lower == "titling-caps";
     }
+    // Two properties whose grammars the keyword table cannot hold are read
+    // after the guards below, so that the CSS-wide keywords and a `var()` are
+    // answered as they are for every other property (Phase 1423: read before
+    // them, `text-underline-position: inherit` and `text-overflow: var(--o)`
+    // were dropped from a rule and from a condition).
+    const bool own_grammar =
+        name == "text-underline-position" || name == "text-overflow";
     const auto found = s_keyword_values.find(name);
-    if (found == s_keyword_values.end()) return true;
+    if (found == s_keyword_values.end() && !own_grammar) return true;
+
 
     const std::string lower = ascii_lower(css_trim_view(value));
     if (lower.empty()) return false;
@@ -658,6 +672,49 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
     // to be a `<declaration-value>`: `var(--c); extra` and `var(--c) ]` are
     // refused by both references.
     if (css_holds_var_function(value) && css_is_declaration_value(value)) return true;
+    // `text-underline-position` (CSS Text Decoration 4 §2.3) is not a keyword
+    // of the table because two of its words may stand together in either
+    // order: `auto`, `from-font`, or one of `under`, `left` and `right` --
+    // `under` beside exactly one of `left`/`right`, whichever is written
+    // first. `left right`, a repeated word and a third word are no value, and
+    // the whitespace between the two words does not count (`under   left` is
+    // the value `under left`) -- Chromium 158, Phase 1423.
+    if (name == "text-underline-position") {
+        const std::string lower_pos = ascii_lower(collapse_unquoted_space(css_trim_view(value)));
+        if (lower_pos == "auto" || lower_pos == "from-font" || lower_pos == "under" ||
+            lower_pos == "left" || lower_pos == "right") {
+            return true;
+        }
+        // `[ [ under | from-font ] || [ left | right ] ]`: one word of each
+        // group, in either order. `from-font left` is the pair the first cut
+        // of this phase missed (Virel's trial, 27 December).
+        return lower_pos == "under left" || lower_pos == "left under" ||
+               lower_pos == "under right" || lower_pos == "right under" ||
+               lower_pos == "from-font left" || lower_pos == "left from-font" ||
+               lower_pos == "from-font right" || lower_pos == "right from-font";
+    }
+    // `text-overflow` (CSS Overflow 3 §5.1) is `clip`, `ellipsis` or one
+    // string, and this Chromium keeps exactly one of them: `clip ellipsis`
+    // and `ellipsis ellipsis` are refused, as `red` and `2px` are (Phase
+    // 1423). The string keeps the case it was written in, so the raw value is
+    // read here and not the lowercased one.
+    if (name == "text-overflow") {
+        const std::string_view trimmed = css_trim_view(value);
+        if (trimmed.empty()) return false;
+        if (trimmed.front() == '"' || trimmed.front() == '\'') {
+            const char quote = trimmed.front();
+            std::size_t at = 1;
+            while (at < trimmed.size()) {
+                const char c = trimmed[at];
+                if (c == '\\' && at + 1 < trimmed.size()) { at += 2; continue; }
+                if (c == quote) break;
+                ++at;
+            }
+            return at + 1 == trimmed.size();
+        }
+        const std::string lower_overflow = ascii_lower(collapse_unquoted_space(trimmed));
+        return lower_overflow == "clip" || lower_overflow == "ellipsis";
+    }
     // `cursor` (CSS UI 4 §5.7): every entry but the last is an image, a
     // `url()` and an optional hot spot of two numbers, and the last is a
     // keyword of the table. The image's own text is not checked here.
@@ -1406,7 +1463,7 @@ bool CssParser::supports_declaration(std::string_view decl) const {
         "gap", "row-gap", "column-gap", "grid-gap", "grid-row-gap", "grid-column-gap",
         "grid-template-columns", "grid-template-rows", "grid-template-areas", "grid-area",
         "grid-column", "grid-row", "grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end",
-        "transform", "transform-origin", "filter", "backdrop-filter", "-webkit-backdrop-filter",
+        "transform", "transform-origin", "translate", "rotate", "scale", "filter", "backdrop-filter", "-webkit-backdrop-filter",
         "-webkit-appearance",
         // Registered properties both references answer a condition on:
         // `size` is a `@page` property and `-webkit-box-flex` a
@@ -1417,7 +1474,12 @@ bool CssParser::supports_declaration(std::string_view decl) const {
         "animation", "animation-name", "animation-duration", "animation-timing-function", "animation-iteration-count",
         "transition", "transition-property", "transition-duration", "transition-timing-function", "transition-delay",
         "contain", "cursor", "content", "pointer-events", "user-select", "vertical-align", "all",
-        "mask-repeat"
+        "mask-repeat",
+        // Three text properties whose grammars the fallback below answers
+        // itself (Phase 1423): `text-decoration-style` by the keyword table,
+        // and `text-underline-position` and `text-overflow` by the two cases
+        // the table cannot hold.
+        "text-decoration-style", "text-underline-position", "text-overflow"
     };
     if (!supported_props.count(prop)) return false;
     if (!css_keyword_value_is_valid(prop, val)) return false;
@@ -2193,6 +2255,11 @@ StyleSheet CssParser::parse_stylesheet() {
 }
 
 void CssParser::parse_stylesheet_blocks(StyleSheet& sheet) {
+    // Anonymous layers are distinct even when separate sheets are parsed by
+    // separate CssParser instances. The leading '!' cannot be authored as a
+    // layer identifier; the per-sheet counter keeps each block distinct.
+    static std::atomic<std::size_t> next_layer_scope{0};
+    const std::size_t layer_scope = next_layer_scope.fetch_add(1, std::memory_order_relaxed);
     struct BlockFrame {
         std::string layer;
         bool emit_rules{true};
@@ -2328,7 +2395,8 @@ void CssParser::parse_stylesheet_blocks(StyleSheet& sheet) {
                 if (match('{')) {
                     std::string layer_ident = std::string(css_trim_view(prelude));
                     if (layer_ident.empty()) {
-                        layer_ident = "__anon_" + std::to_string(m_anon_layer_counter++);
+                        layer_ident = "!anon-" + std::to_string(layer_scope) + "-" +
+                                      std::to_string(m_anon_layer_counter++);
                     }
                     std::string qualified = current_layer.empty()
                                                 ? layer_ident

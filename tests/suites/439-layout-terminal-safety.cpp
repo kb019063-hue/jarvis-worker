@@ -32,10 +32,12 @@ TEST(layout_dump_filters_page_controls_without_changing_layout_data) {
     assert(ifc->text == attack && ifc->lines[0] == attack);
 
     // A layout object can also carry malformed bytes when made by API code.
-    // Tabs and line feeds remain the dump format's existing whitespace.
+    // The control bytes a terminal acts on are gone; a tab and a line feed are
+    // now written as the two characters `\t`/`\n`, which is the rule the dump
+    // applies to every other field (Phase 1398).
     auto bytes = LayoutBox::create_text(nullptr, std::string("ok\t\n\x9b\xc0\x9b", 7), nullptr);
     std::ostringstream invalid;
     bytes->dump(invalid);
-    assert(invalid.str().find("text=\"ok\t\n\xef\xbf\xbd\xef\xbf\xbd\xef\xbf\xbd\"") != std::string::npos);
+    assert(invalid.str().find("text=\"ok\\t\\n\xef\xbf\xbd\xef\xbf\xbd\xef\xbf\xbd\"") != std::string::npos);
     assert(bytes->text == std::string("ok\t\n\x9b\xc0\x9b", 7));
 }

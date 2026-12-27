@@ -158,6 +158,30 @@ PropertyMap* own_table(const JsValue& value, bool create) {
 /// copy every key (`Object.assign`, spread, `Object.getOwnPropertyDescriptors`)
 /// have to add the symbols themselves; this is that list.
 std::vector<std::string> assign_keys(const JsValue& object, bool enumerable_only = true) {
+    // A cross-origin Window or Location reports exactly its exposed keys and
+    // no symbol key of its own table: the same guard `js_own_property_keys`
+    // makes, here so every caller of this list inherits it.
+    {
+        std::vector<std::string> exposed;
+        if (litebird::dom::cross_origin_own_keys(object, !enumerable_only, exposed)) return exposed;
+    }
+    // A proxy's keys are its [[OwnPropertyKeys]] list, in the order the
+    // ownKeys trap (or the target) gave them — symbols interleaved with
+    // strings exactly as listed, never gathered after the strings. The
+    // enumerable-only ask consults the descriptor of each key in that
+    // order, as §7.3.24 and §20.1.2.3 do key by key.
+    if (js_value_is_proxy(object)) {
+        std::vector<std::string> keys = js_proxy_own_keys(object);
+        if (!enumerable_only) return keys;
+        std::vector<std::string> enumerable_keys;
+        for (const std::string& key : keys) {
+            const JsValue descriptor = descriptor_for(object, key);
+            if (descriptor.is_undefined()) continue;
+            const JsValue enumerable = descriptor.get_property("enumerable");
+            if (enumerable.type == JsType::Boolean && enumerable.bool_val) enumerable_keys.push_back(key);
+        }
+        return enumerable_keys;
+    }
     std::vector<std::string> keys = reflected_own_keys(object, !enumerable_only);
     // The symbols come from `own_table`, the table `js_own_property_keys` and
     // `Object.getOwnPropertySymbols` take theirs from — not from
@@ -183,6 +207,29 @@ std::vector<std::string> assign_keys(const JsValue& object, bool enumerable_only
         }
     }
     return keys;
+}
+
+/// True when `value` is a typed-array view (never a DataView) whose backing
+/// buffer is resizable. Such a view's [[PreventExtensions]] refuses — at any
+/// length, in bounds or out of it, detached or not — so the integrity-level
+/// calls fail before extensibility changes (Chromium 158, measured; pinned
+/// test262 `freeze/typedarray-backed-by-resizable-buffer.js`).
+///
+/// `buffer_view_info` reads the native viewed buffer and answers for every
+/// in-bounds view. A detached or out-of-bounds view has no native info, but
+/// it is still a view (`js_typed_array_name` names it), and its buffer's
+/// `resizable` accessor still reports the buffer's own bit; an own `buffer`
+/// property shadowing the accessor is not asked, because it is not the
+/// viewed buffer.
+bool typed_array_backed_by_resizable_buffer(const JsValue& value) {
+    BufferViewInfo info;
+    if (buffer_view_info(value, info)) return info.kind == 2 && info.resizable;
+    if (!js_typed_array_name(value)) return false;
+    if (!descriptor_for(value, "buffer").is_undefined()) return false;
+    const JsValue buffer = value.get_property("buffer");
+    if (!value_is_array_buffer(buffer)) return false;
+    const JsValue resizable = buffer.get_property("resizable");
+    return resizable.type == JsType::Boolean && resizable.bool_val;
 }
 
 JsValue descriptor_for(const JsValue& object, const std::string& key) {
@@ -437,7 +484,10 @@ bool test_integrity_level(const JsValue& object, bool frozen) {
         return !cell || cell->extensible;
     }();
     if (object.is_object_like() && !extensible) {
-        for (const std::string& key : reflected_own_keys(object, true)) {
+        // Every own key, symbols included and in [[OwnPropertyKeys]] order:
+        // `assign_keys(object, false)` is that list (a proxy's trap order
+        // included), where `reflected_own_keys` answers strings only.
+        for (const std::string& key : assign_keys(object, false)) {
             // `descriptor_for` is the same account `getOwnPropertyDescriptor`
             // gives, so a property this cannot describe is not one the level
             // can fail on.
@@ -1389,10 +1439,29 @@ std::string object_tag(const JsValue& value) {
         case JsType::Null: return "Null";
         default: break;
     }
+    // §20.1.3.6 step 4: IsArray(O) is asked before the @@toStringTag lookup,
+    // and a proxy's answer is its target's (a revoked proxy throws here). The
+    // order is observable: a get trap that revokes the proxy while answering
+    // the tag still leaves an array proxy branded "Array", because the array
+    // answer was already taken (test262 proxy-revoked-during-get-call).
+    const bool is_array = [&] {
+        if (js_value_is_proxy(value)) {
+            const std::shared_ptr<ProxyData>& state = js_proxy_data_of(value);
+            // V8 words a proxy revoked before the call with this builtin's
+            // own name; a revoked target deeper down is IsArray's refusal.
+            if (state->revoked) {
+                js_throw_type_error("Cannot perform 'Object.prototype.toString' on a proxy that has been revoked");
+            }
+            return js_is_proxy_target_array(state);
+        }
+        return value.is_array() && value.object_val &&
+               value.object_val->klass != ObjectClass::Arguments;
+    }();
     {
         JsValue tag = value.get_property("@@toStringTag");
         if (tag.type == JsType::String) return tag.string_val.str();
     }
+    if (is_array) return "Array";
     // Only now, when nothing along the chain named a tag. The primitive
     // brands follow, and a native function that carries no tag answers
     // "Function", as it did before.
@@ -1400,10 +1469,11 @@ std::string object_tag(const JsValue& value) {
         case JsType::Boolean: return "Boolean";
         case JsType::Number: return "Number";
         case JsType::String: return "String";
-        // §20.3.3.4's builtin tag for a BigInt value, reached when
-        // BigInt.prototype's own @@toStringTag has been deleted — the same
-        // fallback Boolean and Number have.
-        case JsType::BigInt: return "BigInt";
+        // No "BigInt" here: a BigInt has no builtinTag in §20.1.3.6 — its
+        // brand is only BigInt.prototype's @@toStringTag, so a deleted or
+        // non-string tag (86, null, a String object…) leaves both the
+        // primitive and its wrapper "[object Object]" (test262
+        // symbol-tag-non-str-bigint, Chromium 158 measured).
         // No "Symbol" here: §20.5.1.2 puts the brand on Symbol.prototype as
         // its @@toStringTag, so a Symbol whose tag has been deleted is an
         // Object, as it is in Node v22.22.3.
@@ -1842,18 +1912,11 @@ bool js_ordinary_set_with_receiver(const JsValue& target, const std::string& key
 std::vector<std::string> js_own_property_keys(const JsValue& object) {
     std::vector<std::string> keys;
     if (dom::cross_origin_own_keys(object, /*include_non_enumerable=*/true, keys)) return keys;
-    keys = reflected_own_keys(object, /*include_non_enumerable=*/true);
-    // `own_keys` answers with strings only. The symbols are in the object's
-    // own table, which is a cell's or, for a native function that has none,
-    // the table beside its payload (`own_table`): `Object
-    // .getOwnPropertySymbols`' list, in creation order, after every string key.
-    if (PropertyMap* table = own_table(object, /*create=*/false)) {
-        for (const auto& entry : *table) {
-            JsValue symbol;
-            if (js_symbol_from_key(entry.first, symbol)) keys.push_back(entry.first);
-        }
-    }
-    return keys;
+    // `assign_keys(object, false)` is the full list: the string keys in
+    // `own_keys` order, then the symbols of the object's own table, or a
+    // proxy's [[OwnPropertyKeys]] in the trap's order with its symbols
+    // among them.
+    return assign_keys(object, /*enumerable_only=*/false);
 }
 
 bool js_own_property_is_enumerable(const JsValue& object, const std::string& key) {
@@ -2183,8 +2246,9 @@ void install_object_builtins(JsIntrinsics& realm) {
     /// returns a Number object carrying `0` and `1`, and hands back the *box*,
     /// never the primitive); each copy is a strict `Set` — `[[Set]]`'s `false`
     /// throws a `TypeError` instead of dropping the value; the keys of a source
-    /// are the *own* keys `[[OwnPropertyKeys]]` gives, so the symbols come too,
-    /// after every string key and in creation order; and a source whose own key
+    /// are the *own* keys `[[OwnPropertyKeys]]` gives, so the symbols come too
+    /// (after every string key in creation order on an ordinary source, in
+    /// the trap's own order on a proxy); and a source whose own key
     /// has gone missing between the key list and the read (`Proxy`) skips it
     /// rather than copying `undefined`.
     js_define_method(object_ctor, "assign", 2, [](Args args) {
@@ -2195,10 +2259,17 @@ void install_object_builtins(JsIntrinsics& realm) {
             // `from` is the boxed source: a string source is read through its
             // characters, which only a String object answers for.
             JsValue from = js_to_object(source);
-            for (const auto& key : assign_keys(from)) {
-                // A key that was there for `[[OwnPropertyKeys]]` and is gone
-                // now — a Proxy that answers differently twice — is not copied.
-                if (!from.has_own_property(key)) continue;
+            // §20.1.2.1 steps 4.b.ii–iii: the key list is [[OwnPropertyKeys]]
+            // (symbols in it, a proxy's in its trap's order), and each key's
+            // descriptor is consulted as the key is reached — once. A key
+            // whose descriptor has gone by then is not copied, and neither
+            // is a non-enumerable one; pre-filtering the list would ask a
+            // proxy's traps twice and read yesterday's enumerability.
+            for (const auto& key : assign_keys(from, false)) {
+                const JsValue descriptor = descriptor_for(from, key);
+                if (descriptor.is_undefined()) continue;
+                const JsValue enumerable = descriptor.get_property("enumerable");
+                if (!(enumerable.type == JsType::Boolean && enumerable.bool_val)) continue;
                 JsValue value = from.get_property(key);
                 // `Set(target, key, value, true)`: no silent failures. The
                 // sentence says which of [[Set]]'s five refusals it was, read
@@ -2221,24 +2292,40 @@ void install_object_builtins(JsIntrinsics& realm) {
     };
     js_define_method(object_ctor, "freeze", 1, [&](Args args) {
         const JsValue& object = js_arg(args, 0);
-        // A proxy's integrity level is its traps' work: preventExtensions
-        // through its trap, then { writable: false, configurable: false } on
-        // each own key through its defineProperty trap. The engine's own
-        // integrity bits are nothing of the proxy's to set (the cell holds
-        // none of the properties the level is made of).
+        // A proxy's integrity level is its traps' work, §7.3.15
+        // SetIntegrityLevel: preventExtensions through its trap, then, for
+        // each own key (symbols included, in [[OwnPropertyKeys]] order), the
+        // descriptor is consulted — an accessor takes only
+        // { configurable: false }, a data property also writable: false —
+        // through its defineProperty trap. The engine's own integrity bits
+        // are nothing of the proxy's to set (the cell holds none of the
+        // properties the level is made of).
         if (js_value_is_proxy(object)) {
             if (!js_proxy_prevent_extensions(object)) {
                 js_throw_type_error("'preventExtensions' on proxy: trap returned falsish");
             }
-            for (const std::string& key : reflected_own_keys(object, true)) {
+            for (const std::string& key : js_proxy_own_keys(object)) {
+                const JsValue current = descriptor_for(object, key);
+                if (current.is_undefined()) continue;
                 JsValue level = JsValue::make_object();
-                level.set_property("writable", JsValue::make_boolean(false));
+                const bool accessor = current.has_own_property("get") ||
+                                      current.has_own_property("set");
+                if (!accessor) level.set_property("writable", JsValue::make_boolean(false));
                 level.set_property("configurable", JsValue::make_boolean(false));
                 define_from_descriptor(object, key, level);
             }
             return object;
         }
         refuse_frozen_exotic(object);
+        // A typed array on a resizable buffer is refused before anything
+        // changes: its [[PreventExtensions]] fails at any length, so the
+        // object stays extensible (pinned test262
+        // typedarray-backed-by-resizable-buffer; Chromium 158 measured —
+        // this supersedes Phase 852's Node v22.22.3 reading, which froze a
+        // zero-length resizable view).
+        if (typed_array_backed_by_resizable_buffer(object)) {
+            js_throw_type_error("Cannot freeze");
+        }
         // Phase 852: a typed array with elements cannot be frozen: SetIntegrityLevel
         // makes each index non-writable, and a typed array refuses that. A
         // zero-length, detached or out-of-bounds one has no index to refuse. The
@@ -2289,7 +2376,7 @@ void install_object_builtins(JsIntrinsics& realm) {
             if (!js_proxy_prevent_extensions(object)) {
                 js_throw_type_error("'preventExtensions' on proxy: trap returned falsish");
             }
-            for (const std::string& key : reflected_own_keys(object, true)) {
+            for (const std::string& key : js_proxy_own_keys(object)) {
                 JsValue level = JsValue::make_object();
                 level.set_property("configurable", JsValue::make_boolean(false));
                 define_from_descriptor(object, key, level);
@@ -2297,7 +2384,26 @@ void install_object_builtins(JsIntrinsics& realm) {
             return object;
         }
         refuse_frozen_exotic(object);
-        if (JsObject* cell = object.property_cell(object.is_function())) {
+        // As freeze: a resizable-backed typed array refuses
+        // [[PreventExtensions]] itself, before the cell's bits change.
+        if (typed_array_backed_by_resizable_buffer(object)) {
+            js_throw_type_error("Cannot seal");
+        }
+        JsObject* cell = object.property_cell(object.is_function());
+        // A typed array with elements cannot be sealed either: sealing asks
+        // each index for { configurable: false }, and an index refuses that
+        // definition here as it does through Object.defineProperty. The
+        // object is made non-extensible first, as SetIntegrityLevel does, so
+        // a refused seal leaves it non-extensible (Chromium 158 measured;
+        // Phase 852's Node v22.22.3 reading of seal is superseded).
+        {
+            BufferViewInfo info;
+            if (buffer_view_info(object, info) && info.kind == 2 && info.byte_length > 0) {
+                if (cell) cell->extensible = false;
+                js_throw_type_error("Cannot seal array buffer views with elements");
+            }
+        }
+        if (cell) {
             cell->sealed = true;
             cell->extensible = false;
         }
@@ -2320,6 +2426,12 @@ void install_object_builtins(JsIntrinsics& realm) {
             return object;
         }
         refuse_frozen_exotic(object);
+        // A resizable-backed typed array's [[PreventExtensions]] refuses:
+        // the Object call throws, Reflect.preventExtensions reports false,
+        // and extensibility is unchanged either way.
+        if (typed_array_backed_by_resizable_buffer(object)) {
+            js_throw_type_error("Cannot prevent extensions");
+        }
         if (JsObject* cell = object.property_cell(object.is_function())) cell->extensible = false;
         return object;
     });
@@ -2399,7 +2511,9 @@ void install_object_builtins(JsIntrinsics& realm) {
         const JsValue& props = js_arg(args, 1);
         if (!props.is_undefined()) {
             JsValue propsObj = js_to_object(props);
-            auto keys = reflected_own_keys(propsObj, false);
+            // ObjectDefineProperties (§20.1.2.3, shared with defineProperties
+            // below): the enumerable own keys, symbols included.
+            auto keys = assign_keys(propsObj, true);
             std::vector<std::pair<std::string, PropertyDescriptorRecord>> descs;
             descs.reserve(keys.size());
             for (const auto& key : keys) descs.emplace_back(key, to_property_descriptor(propsObj.get_property(key)));
@@ -2416,11 +2530,41 @@ void install_object_builtins(JsIntrinsics& realm) {
         JsValue object = require_object(js_arg(args, 0), "Object.defineProperties");
         const JsValue& props = js_arg(args, 1);
         if (props.is_nullish()) js_throw_type_error("Cannot convert undefined or null to object");
-        auto keys = reflected_own_keys(props, false);
+        // §20.1.2.3 ObjectDefineProperties: the enumerable own keys of the
+        // properties object, symbols included — a proxy source's in its
+        // [[OwnPropertyKeys]] order, each descriptor consulted as reached
+        // (`assign_keys` with enumerable_only), then the descriptor object
+        // read and converted before anything is defined.
+        auto keys = assign_keys(props, true);
         std::vector<std::pair<std::string, PropertyDescriptorRecord>> descs;
         descs.reserve(keys.size());
         for (const auto& key : keys) descs.emplace_back(key, to_property_descriptor(props.get_property(key)));
-        for (auto& pr : descs) define_parsed_descriptor(object, pr.first, pr.second);
+        // A proxy destination answers through its defineProperty trap with
+        // the descriptor object FromPropertyDescriptor would build — the
+        // parsed record whole, get/set values included. The flattened
+        // exotic hook define_parsed_descriptor rebuilds from has no place
+        // for an accessor's functions, so it would hand the trap undefined
+        // getters and lose the definition.
+        auto descriptor_object = [](const PropertyDescriptorRecord& parsed) {
+            JsValue descriptor = JsValue::make_object();
+            if (parsed.wants_accessor()) {
+                if (parsed.get.present) descriptor.set_property("get", parsed.get.value);
+                if (parsed.set.present) descriptor.set_property("set", parsed.set.value);
+            } else {
+                if (parsed.value.present) descriptor.set_property("value", parsed.value.value);
+                if (parsed.writable.present) descriptor.set_property("writable", parsed.writable.value);
+            }
+            if (parsed.enumerable.present) descriptor.set_property("enumerable", parsed.enumerable.value);
+            if (parsed.configurable.present) descriptor.set_property("configurable", parsed.configurable.value);
+            return descriptor;
+        };
+        for (auto& pr : descs) {
+            if (js_value_is_proxy(object)) {
+                define_from_descriptor(object, pr.first, descriptor_object(pr.second));
+            } else {
+                define_parsed_descriptor(object, pr.first, pr.second);
+            }
+        }
         return object;
     });
     js_define_method(object_ctor, "getOwnPropertyDescriptor", 2, [](Args args) {
@@ -2433,10 +2577,14 @@ void install_object_builtins(JsIntrinsics& realm) {
         JsValue result = JsValue::make_object();
         // §20.1.2.9 walks `[[OwnPropertyKeys]]`, so a symbol key gets a
         // symbol-keyed descriptor entry: the same list `Reflect.ownKeys`
-        // reports, strings and then symbols, and every key rather than the
-        // enumerable ones `Object.assign` copies.
+        // reports (a proxy's in its trap's order), and every key rather than
+        // the enumerable ones `Object.assign` copies. A key whose descriptor
+        // comes back undefined — a proxy that lists a key its
+        // getOwnPropertyDescriptor trap will not describe — is left out of
+        // the result, not stored as an undefined-valued entry.
         for (const auto& key : assign_keys(object, false)) {
             JsValue descriptor = descriptor_for(object, key);
+            if (descriptor.is_undefined()) continue;
             // `assign_keys` answers the internal key a symbol is stored under;
             // `js_to_property_key` is what turns a symbol back into it, so the
             // descriptor lands under the symbol rather than under its text.
@@ -2871,6 +3019,11 @@ void install_object_builtins(JsIntrinsics& realm) {
         // where the Object call throws (§28.1.8 step 4).
         if (js_value_is_proxy(object)) {
             return JsValue::make_boolean(js_proxy_prevent_extensions(object));
+        }
+        // A resizable-backed typed array refuses [[PreventExtensions]]:
+        // reported here, thrown by the Object call.
+        if (typed_array_backed_by_resizable_buffer(object)) {
+            return JsValue::make_boolean(false);
         }
         // A native function with no cell keeps its properties in a table; a
         // cell is what has the extensible bit, so one is made for it. (The

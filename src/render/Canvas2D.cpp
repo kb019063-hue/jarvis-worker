@@ -420,7 +420,7 @@ int canvas_font_lighter(int weight) {
     return 700;
 }
 
-bool parse_canvas_font_full(const std::string& input, float em_ref, float rem_ref,
+bool parse_canvas_font_full(const std::string& input, float em_ref, float rem_ref, float pct_ref,
                             int parent_weight, CanvasFontParse& out) {
     std::vector<CanvasFontToken> toks;
     if (!canvas_font_tokenise(input, toks)) return false;
@@ -538,7 +538,7 @@ bool parse_canvas_font_full(const std::string& input, float em_ref, float rem_re
             if (size_tok.number != 0.0) return false;
             out.size_px = 0.0f;
         } else if (size_tok.kind == CanvasFontToken::Percentage) {
-            if (!resolve(size_tok.number, static_cast<double>(em_ref) / 100.0)) return false;
+            if (!resolve(size_tok.number, static_cast<double>(pct_ref) / 100.0)) return false;
         } else if (size_tok.kind == CanvasFontToken::Dimension) {
             const std::string& unit = size_tok.text;
             double factor = 0.0;
@@ -562,8 +562,8 @@ bool parse_canvas_font_full(const std::string& input, float em_ref, float rem_re
             bool found = false;
             for (const Keyword& k : kKeywords)
                 if (w == k.name) { out.size_px = k.px; found = true; break; }
-            if (!found && w == "larger") { out.size_px = std::min(em_ref * 1.2f, 10000.0f); found = true; }
-            if (!found && w == "smaller") { out.size_px = em_ref / 1.2f; found = true; }
+            if (!found && w == "larger") { out.size_px = std::min(pct_ref * 1.2f, 10000.0f); found = true; }
+            if (!found && w == "smaller") { out.size_px = pct_ref / 1.2f; found = true; }
             if (!found) return false;
         } else {
             return false;
@@ -727,7 +727,7 @@ std::string serialise_canvas_font(const CanvasFontParse& parsed) {
 // direct member write), so the 16px references only matter for the latter.
 bool parse_canvas_font(const std::string& input, ParsedCanvasFont& out) {
     CanvasFontParse parsed;
-    if (!parse_canvas_font_full(input, 16.0f, 16.0f, 400, parsed)) return false;
+    if (!parse_canvas_font_full(input, 16.0f, 16.0f, 16.0f, 400, parsed)) return false;
     out.size_px = std::min(parsed.size_px, 1600.0f);
     if (out.size_px < 0.0f) out.size_px = 0.0f;
     out.weight = parsed.weight;
@@ -7322,31 +7322,46 @@ static FillRule parse_fill_rule_arg(const std::vector<JsValue>& args, size_t idx
 /// on the initial values (black, 16px). Where there is no element at all — an
 /// OffscreenCanvas, a context made bare — §4.12.5.1.1's fallback is the same
 /// initial values, so one resolver serves every context.
-void CanvasRenderingContext2D::font_references(float& em_px, float& rem_px, int& parent_weight) const {
+void CanvasRenderingContext2D::font_references(float& em_px, float& rem_px, float& pct_px,
+                                               int& parent_weight) const {
     // Chromium resolves the font shorthand's relative sizes against the
-    // canvas element's computed style when the element is in a document;
-    // a detached HTML canvas has no style to ask and falls back to a
-    // 10px em with a 20px rem, and an offscreen context (no element at
-    // all) to 10px for both. Measured in Chromium 158 (Phase 1484).
+    // canvas element's computed style when the element is in a document.
+    // A detached HTML canvas has no style to ask: em and the percentage
+    // reference fall back to 10px, rem to the document root's size. An
+    // offscreen context has no element at all: em and rem are 10px, and
+    // percentages with larger/smaller resolve against zero. Measured in
+    // Chromium 158 (Phase 1484).
     em_px = 10.0f;
     rem_px = 10.0f;
+    pct_px = 0.0f;
     parent_weight = 400;
     const std::shared_ptr<const Node> element = m_owner_element.lock();
     if (!element) return;
-    rem_px = 20.0f;
-    if (!element->is_connected()) return;
+    if (!element->is_connected()) {
+        pct_px = 10.0f;
+        rem_px = 16.0f;
+        if (const std::shared_ptr<Document> doc = element->owner_document()) {
+            if (const std::shared_ptr<Element> root = doc->document_element()) {
+                StyleResolver resolver = DocumentStyles::build_resolver(
+                    *doc, &doc->stylesheet_cache(), doc->viewport_width(), doc->viewport_height());
+                rem_px = resolver.resolve_style(root, nullptr).font_size;
+            }
+        }
+        return;
+    }
     const FilterEnvironment env = filter_environment();
     em_px = env.font_size;
+    pct_px = env.font_size;
     rem_px = env.root_font_size;
     parent_weight = env.font_weight;
 }
 
 bool CanvasRenderingContext2D::set_font(const std::string& value) {
-    float em_ref = 10.0f, rem_ref = 10.0f;
+    float em_ref = 10.0f, rem_ref = 10.0f, pct_ref = 0.0f;
     int parent_weight = 400;
-    font_references(em_ref, rem_ref, parent_weight);
+    font_references(em_ref, rem_ref, pct_ref, parent_weight);
     CanvasFontParse parsed;
-    if (!parse_canvas_font_full(value, em_ref, rem_ref, parent_weight, parsed)) return false;
+    if (!parse_canvas_font_full(value, em_ref, rem_ref, pct_ref, parent_weight, parsed)) return false;
     font = serialise_canvas_font(parsed);
     return true;
 }

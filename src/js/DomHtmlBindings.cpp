@@ -5426,25 +5426,39 @@ void setup_canvas_2d_context(Iface& I) {
         // before any conversion, converting its value as a DOMString with
         // this property's prefix. The native setter then parses the CSS
         // font shorthand and stores its serialised form; an invalid value
-        // is ignored and the previous font retained.
+        // is ignored and the previous font retained. Unlike direction and
+        // globalAlpha, an HTML context whose document was discarded reads
+        // the default font and ignores sets (Chromium's context dies with
+        // its document; conversion errors still throw). The lost check
+        // follows the coordinate lifetimes' idiom below: after conversion
+        // in the setter, since conversion may discard the frame.
+        auto font_document_lost = [](const JsValue& receiver) {
+            const JsValue* value = slot(receiver, "canvasCoordinateLifetime");
+            auto state = value && value->property_cell() ?
+                std::dynamic_pointer_cast<CanvasCoordinateLifetime>(value->property_cell()->exotic) : nullptr;
+            return state && state->lost;
+        };
         const std::string font_prefix = std::string("Failed to set the 'font' property on '") + interface_name + "': ";
         JsValue getter = js_make_method("get font", 0,
-            [owner_slot, interface_name](Args) {
+            [owner_slot, interface_name, offscreen, font_document_lost](Args) {
             const JsValue receiver = JsValue::current_this();
             JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
             auto context = receiver.canvas_context();
             if (!context || !slot(receiver, owner_slot))
                 js_throw_type_error("Illegal invocation", error_prototype);
+            if (!offscreen && font_document_lost(receiver))
+                return JsValue::make_string("10px sans-serif");
             return JsValue::make_string(context->font);
         });
         JsValue setter = js_make_method("set font", 1,
-            [owner_slot, font_prefix](Args args) {
+            [owner_slot, font_prefix, offscreen, font_document_lost](Args args) {
             const JsValue receiver = JsValue::current_this();
             JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
             auto context = receiver.canvas_context();
             if (!context || !slot(receiver, owner_slot))
                 js_throw_type_error("Illegal invocation", error_prototype);
             const std::string value = dom_string_value_to_string(args.size() ? args[0] : undefined(), error_prototype, font_prefix);
+            if (!offscreen && font_document_lost(receiver)) return undefined();
             context->set_font(value);
             return undefined();
         });

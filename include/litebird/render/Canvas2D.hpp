@@ -343,11 +343,13 @@ public:
     bool set_font(const std::string& value);
 
     /// The reference sizes a `font` shorthand resolves against: the owner
-    /// element's computed font-size (and the root's for rem) when the owner
-    /// is connected, the detached-HTML-canvas pair (10px, 20px) when it is
-    /// not, and 10px/10px with no owner (offscreen). The parent weight is
-    /// the owner element's computed weight, for bolder/lighter.
-    void font_references(float& em_px, float& rem_px, int& parent_weight) const;
+    /// element's computed font-size (for em, %, larger and smaller) and the
+    /// root's (for rem) when the owner is connected; 10px for em/% and the
+    /// document root's size for rem when it is not; and 10px/10px/0px with
+    /// no owner (offscreen), where percentages and larger/smaller resolve
+    /// against zero. The parent weight is the owner element's computed
+    /// weight, for bolder/lighter.
+    void font_references(float& em_px, float& rem_px, float& pct_px, int& parent_weight) const;
     /// Resets the drawing state, current default path, transformation matrix,
     /// clip region, state stack and any active shadow/filter capture to their
     /// initial values without touching the output bitmap. Used by `reset()`

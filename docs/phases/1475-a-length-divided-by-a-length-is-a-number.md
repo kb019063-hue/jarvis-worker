@@ -66,7 +66,9 @@ refused or laid out as a length, and `width: calc(1em / 1px)` laid the box out
   `min()`/`max()`.
 
 `make -j2 suite SUITE=tests/suites/1475-a-length-divided-by-a-length-is-a-number.cpp`
-passes; `make -j2 test` and the checks are below.
+passes; `make -j2 test` passes all 1,268 suites, and the cross-origin checks
+114 with no failure; `check_docs.py`, `check_numbers.py`, `check_suites.py`,
+`gate.py --self-test` and `check_pr.py --self-test` are clean.
 
 ## What this does not do
 

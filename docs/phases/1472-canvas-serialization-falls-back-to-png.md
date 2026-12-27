@@ -1,0 +1,33 @@
+# Phase 1472: Canvas serialization falls back to PNG
+
+Canvas serialization rejected an unrecognized or unsupported requested type,
+although HTML's serialization algorithm falls back to PNG. `toDataURL` gave
+`data:,`, `toBlob` gave null, and `OffscreenCanvas.convertToBlob` rejected.
+Even `image/png` with a parameter was serialized with the parameter in the
+result, unlike the browser.
+
+All three doors now encode PNG, the only encoder available here, whenever no
+other encoder is available. Argument string conversion still runs; the HTML
+canvas origin-clean check and the existing failure paths for empty or over-budget
+bitmaps and genuine encoding failure are unchanged. The old regression suites
+which expected rejection now check the fallback, including both worker kinds.
+
+## Verification
+
+`WATCH_STATE=/tmp/1472-watch TRY_LOT=build/litebird tools/watch/try.sh tests/dom/1472-canvas-encoding`,
+with a baseline binary in `/tmp/1472-watch/pm/litebird`, compares 23 readings
+against Chromium 158: 14 mended, 0 lost, 0 left. The independent page covers
+unknown, malformed, empty, case-varied, parameterized and default types, an
+empty bitmap, and equality of the returned PNG data URLs.
+
+`make -j2 suite SUITE=tests/suites/1472-canvas-encoding-fallback.cpp` passes:
+it checks decoded PNG pixel values, data URLs and blobs, asynchronous callbacks,
+OffscreenCanvas promises, PNG signatures, zero dimensions, and conversion side
+effects. The pre-existing Blob, worker, origin-clean and zero-size suites remain
+part of `make test`.
+
+## Still open
+
+JPEG and WebP encoders and quality handling are not implemented: requesting
+those formats falls back to PNG here, whereas browsers can encode them. Cached
+Path2D flattening also remains open.

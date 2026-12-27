@@ -10,7 +10,9 @@
 
 **Phase 545 closes ImageData construction in workers** ([`docs/phases/545-image-data-constructor-in-workers.md`](docs/phases/545-image-data-constructor-in-workers.md), [finding 545](docs/findings/545-the-interface-existed-behind-the-worker-global.md)): the interface, overloads, and worker-safe typed-array lookup already existed, but non-document interpreters did not install the constructor. The worker realm's existing constructor is now a bare global and the identical `self.ImageData`; classic and module workers construct both overloads, pass four exact RGBA pixels through OffscreenCanvas, and receive branded ImageData and typed arrays back.
 
-**Still open:** no cached Path2D flattening; OffscreenCanvas encodes PNG only.
+**Phase 1472** ([phase](../phases/1472-canvas-serialization-falls-back-to-png.md), [finding](../findings/1472-unsupported-canvas-types-refused-instead-of-png.md)) makes HTML and OffscreenCanvas serialization fall back to PNG when the requested encoding is unsupported, instead of returning `data:,`, null or an `EncodingError`.
+
+**Still open:** no cached Path2D flattening; Canvas and OffscreenCanvas encode PNG only (JPEG/WebP encoders and quality settings remain unimplemented).
 
 ## Files
 

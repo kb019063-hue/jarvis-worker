@@ -2,8 +2,9 @@
 
 **Phase 1461** ([phase](../phases/1461-atomic-inline-soft-wrap-context.md),
 [finding](../findings/1461-soft-wraps-closed-css-isolates.md)) collects each
-forced-break segment as one continuous inline stream instead of synthesizing
-fresh CSS isolate controls at every physical line. Atomic-inline markers now
+multi-line segment with bidi or atomic-inline context as one continuous inline
+stream instead of synthesizing fresh CSS isolate controls at every physical
+line. Atomic-inline markers now
 use the shared UAX #9 levels across soft wraps, while `<br>` and preserved
 newlines still close those controls. The focused regression and the standard
 reference gate pass, and the diagnostic atomic-marker matrices agree with
@@ -31,6 +32,6 @@ alignment, text-only literal U+FFFC line breaking, and the separate
 
 The fixed-size marker probes use element rectangles rather than Range/caret
 geometry. The continuous collection is used only for multi-line soft-wrap
-segments; single-line and forced-break-only segments retain their previous
-path, with the old collection as a fallback if source mapping validation
-fails.
+segments with bidi or atomic-inline context; single-line segments and ordinary
+LTR segments retain their previous path, with the old collection as a fallback
+if source mapping validation fails.

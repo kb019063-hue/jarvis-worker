@@ -179,21 +179,16 @@ struct BidiLineText {
     std::vector<bool> synthetic;
 };
 
-static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_style,
-                                    bool keep_fragment_width, BidiLineText* collect = nullptr,
-                                    const BidiParagraph* supplied_paragraph = nullptr,
-                                    const BidiLineText* supplied_text = nullptr) {
-    if (line.fragments.empty()) return;
-
-    // Whether the pass can possibly change anything. Every right-to-left
-    // script is above U+0080, and the Latin pages that make up almost all of
-    // what this engine lays out are pure ASCII — but an ASCII line still
-    // reorders when the paragraph is right-to-left (a trailing space moves to
-    // the other end of the line) or when a fragment carries an override
-    // (`bdo` forces its characters' direction) or an isolate/embed at the
-    // right edge of its own direction, which resolves `!?` as `?!` against
-    // that direction. One scan of the bytes answers the first question
-    // without decoding anything; the styles answer the rest.
+// Whether the pass can possibly change anything. Every right-to-left
+// script is above U+0080, and the Latin pages that make up almost all of
+// what this engine lays out are pure ASCII — but an ASCII line still
+// reorders when the paragraph is right-to-left (a trailing space moves to
+// the other end of the line) or when a fragment carries an override
+// (`bdo` forces its characters' direction) or an isolate/embed at the
+// right edge of its own direction, which resolves `!?` as `?!` against
+// that direction. One scan of the bytes answers the first question
+// without decoding anything; the styles answer the rest.
+static bool bidi_line_needs_pass(const LineBox& line, const ComputedStyle& para_style) {
     bool non_ascii = false;
     bool force_pass = para_style.direction == Direction::Rtl;
     for (const InlineFragment& fragment : line.fragments) {
@@ -211,7 +206,50 @@ static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_sty
         }
         if (non_ascii && force_pass) break;
     }
-    if (!collect && !supplied_text && !non_ascii && !force_pass) return;
+    return non_ascii || force_pass;
+}
+
+// The continuous pass also has to account for CSS wraps on inline ancestors
+// and for atomic-inline replacement characters. HTML's ordinary LTR isolate
+// default is harmless here; the expensive path is needed for an actual RTL,
+// override, non-ASCII, or atomic-inline context instead.
+static bool bidi_line_needs_continuous_pass(const LineBox& line,
+                                            const ComputedStyle& para_style) {
+    if (bidi_line_needs_pass(line, para_style) ||
+        para_style.unicode_bidi == UnicodeBidi::BidiOverride ||
+        para_style.unicode_bidi == UnicodeBidi::IsolateOverride) return true;
+    for (const InlineFragment& fragment : line.fragments) {
+        const bool atomic_inline = fragment.box && fragment.box->style &&
+            (fragment.box->style->is_atomic_inline() ||
+             fragment.box->box_type == BoxType::ImageNode);
+        if (atomic_inline || (!fragment.is_text && fragment.text.empty())) return true;
+        const ComputedStyle& fs = fragment.style ? *fragment.style : para_style;
+        if (fs.direction == Direction::Rtl ||
+            fs.unicode_bidi == UnicodeBidi::BidiOverride ||
+            fs.unicode_bidi == UnicodeBidi::IsolateOverride) return true;
+        if (!fragment.box) continue;
+        const LayoutBox* cur = (fragment.box->box_type == BoxType::InlineNode)
+                                   ? fragment.box.get()
+                                   : fragment.box->parent.lock().get();
+        while (cur && cur->box_type == BoxType::InlineNode) {
+            if (cur->style &&
+                (cur->style->direction == Direction::Rtl ||
+                 cur->style->unicode_bidi == UnicodeBidi::BidiOverride ||
+                 cur->style->unicode_bidi == UnicodeBidi::IsolateOverride)) return true;
+            cur = cur->parent.lock().get();
+        }
+    }
+    return false;
+}
+
+static void apply_bidi_to_line_impl(LineBox& line, const ComputedStyle& para_style,
+                                    bool keep_fragment_width, BidiLineText* collect = nullptr,
+                                    const BidiParagraph* supplied_paragraph = nullptr,
+                                    const BidiLineText* supplied_text = nullptr) {
+    if (line.fragments.empty()) return;
+
+    const bool needs_pass = bidi_line_needs_pass(line, para_style);
+    if (!collect && !supplied_text && !needs_pass) return;
 
     std::vector<DecodedFragment> decoded(line.fragments.size());
     std::u32string text;
@@ -768,12 +806,16 @@ static std::vector<BidiLineParagraphContext> make_bidi_line_paragraph_contexts(
         contexts.emplace_back();
         auto& context = contexts.back();
         context.ranges.reserve(line_count);
-        context.line_text.resize(line_count);
         std::u32string text;
+        bool segment_needs_pass = false;
         for (std::size_t i = first_line; i < last_line; ++i) {
             const std::size_t within = i - first_line;
             line_segment.push_back(segment);
             line_within.push_back(within);
+            if (line_count > 1) {
+                segment_needs_pass = segment_needs_pass ||
+                                     bidi_line_needs_continuous_pass(lines[i], para_style);
+            }
             LineBox copy;
             copy.fragments = lines[i].fragments;
             BidiLineText collected;
@@ -781,11 +823,11 @@ static std::vector<BidiLineParagraphContext> make_bidi_line_paragraph_contexts(
             const std::size_t first = text.size();
             text += collected.text;
             context.ranges.emplace_back(first, text.size());
-            context.line_text[within] = std::move(collected);
         }
-        if (line_count > 1) {
+        if (line_count > 1 && segment_needs_pass) {
             // Keep the previous paragraph as a fallback for a malformed or
-            // unsupported source mapping.
+            // unsupported source mapping. If no line needs bidi processing,
+            // do not copy every fragment into a second continuous pass.
             context.paragraph = bidi_paragraph(text, paragraph_level, direction_level);
 
             // There are no line-boundary callbacks in this collection. CSS

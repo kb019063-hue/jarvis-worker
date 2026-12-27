@@ -543,6 +543,16 @@ bool create_array_data_property(JsValue object, size_t index, const JsValue& val
 
 void create_data_property_or_throw(JsValue object, size_t index, const JsValue& value) {
     const std::string key = std::to_string(index);
+    // §7.3.22's CreateDataPropertyOrThrow is `? CreateDataProperty` + the
+    // TypeError on false: a proxy answers through its defineProperty trap
+    // alone (Node v22.22.3's splice fill logs the trap and no descriptor
+    // consult), so its cell — array storage the proxy does not answer for —
+    // must not take the fast path below. The descriptor path runs with Throw
+    // on, so a falsish trap refuses with the proxy's own sentence.
+    if (js_value_is_proxy(object)) {
+        js_create_data_property_or_throw(object, key, value);
+        return;
+    }
     JsObject* cell = object.object_val.get();
     if (cell && cell->is_array) {
         (void)create_array_data_property(object, index, value, /*should_throw=*/true);

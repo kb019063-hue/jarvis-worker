@@ -1431,6 +1431,14 @@ std::string object_tag(const JsValue& value) {
         }
         if (cell->is_array) return "Array";
     }
+    // §20.1.3.6's builtin tag is IsArray's answer, and the question is the
+    // unwrapping one (§7.2.2): a proxy of an array is an Array here — Node
+    // v22.22.3 answers "[object Array]" for a proxy of an array whose own
+    // "join" is not callable, which is what Array.prototype.toString hands
+    // over once the tag lookup has answered. A revoked proxy has already
+    // thrown from the tag lookup above, so the question sees live proxies
+    // only.
+    if (js_is_array_argument(value)) return "Array";
     // A typed array's name is its @@toStringTag, the accessor on
     // %TypedArray%.prototype (§23.2.3.38), and nothing else. §20.1.3.6's
     // builtinTag for a view is "Object": a view is not on the list of
@@ -1898,6 +1906,37 @@ bool js_create_data_property(JsValue object, const std::string& key, const JsVal
     parsed.value = {true, value};
     parsed.writable = parsed.enumerable = parsed.configurable = {true, JsValue::make_boolean(true)};
     return define_parsed_descriptor(object, key, parsed, /*should_throw=*/false);
+}
+
+void js_create_data_property_or_throw(JsValue object, const std::string& key, const JsValue& value) {
+    ensure_definition_target_is_same_origin(object);
+    size_t index = 0;
+    if (object.is_array() && object.object_val->klass != ObjectClass::Arguments && parse_array_index(key, index)) {
+        if (!js_create_array_data_property(object, index, value)) {
+            js_throw_type_error("Cannot create property '" + key + "'");
+        }
+        return;
+    }
+    // Throw on: the refusal speaks in its own words. A proxy answers through
+    // define_from_descriptor with the flag carried — the falsish sentence is
+    // the trap's own (`'defineProperty' on proxy: trap returned falsish for
+    // property '0'`, measured against Node v22.22.3) — so the descriptor is
+    // built in the shape the proxy path reads, before the ordinary record.
+    if (js_value_is_proxy(object)) {
+        JsValue descriptor = JsValue::make_object();
+        descriptor.define_property("value", value, PropertyMap::Default);
+        descriptor.define_property("writable", JsValue::make_boolean(true), PropertyMap::Default);
+        descriptor.define_property("enumerable", JsValue::make_boolean(true), PropertyMap::Default);
+        descriptor.define_property("configurable", JsValue::make_boolean(true), PropertyMap::Default);
+        (void)define_from_descriptor(object, key, descriptor, /*should_throw=*/true);
+        return;
+    }
+    // This is an internal descriptor record, not a JavaScript descriptor
+    // object whose missing fields could read author-defined getters.
+    PropertyDescriptorRecord parsed;
+    parsed.value = {true, value};
+    parsed.writable = parsed.enumerable = parsed.configurable = {true, JsValue::make_boolean(true)};
+    define_parsed_descriptor(object, key, parsed, /*should_throw=*/true);
 }
 
 void install_object_builtins(JsIntrinsics& realm) {

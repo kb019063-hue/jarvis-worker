@@ -8009,9 +8009,28 @@ std::string trim_declaration_value(const std::string& text) {
 // way a `<style>`'s serial is in the other cascade -- `--x: {a` written
 // back as `--x: {a; }` reads as `{a`, not as the block `{a; }` (the eof2
 // replaceSync sheets, #1007).
+//
+// `inline_list` is the same nest level, read at the door a page writes a
+// block through: the `style` attribute, a `cssText` write on an element's or
+// a rule's own `CSSStyleDeclaration`, and `setInlineCSSStyleDeclaration`.
+// CSS Syntax 3 §5.4.2 counts `(`, `[` and `{` as one nest level wherever a
+// declaration list is consumed, so a `;` inside `--x: { a: b; c: d }` is a
+// token of the value and not the end of the declaration; jsdom 31.0.0 and
+// Chromium 158.0.0 both read that block whole, and this engine cut it at the
+// attribute while its sheet door kept it (row 8, the custom-property block
+// boundary). The one place the two doors legitimately differ is a `}` with
+// nothing open: inside a sheet that closer is the rule's own, and the
+// declaration ends holding what came before it (`--x: a`), while a written
+// block has no rule to close, so the declaration is the parse error and is
+// dropped -- `--x: a} b; color: red` reads back as `color: red` alone in both
+// references.
 std::vector<RawDeclaration> parse_declarations(const std::string& text, bool check_stray_math_braces = false,
-                                               bool rule_comments_as_space = false, bool block_shield = false) {
+                                               bool rule_comments_as_space = false, bool block_shield = false,
+                                               bool inline_list = false) {
     std::vector<RawDeclaration> out;
+    // Which delimiters the reader is counting: the sheet's own list and the
+    // block a page writes both nest, the plain record does not.
+    const bool shield = block_shield || inline_list;
     std::string current;
     // The `(`, `[` and `{` the declaration being read still has open. A `;`
     // ends the declaration only when none is open — a `;` inside a `{` block
@@ -8186,11 +8205,11 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
                         ++i;
                         continue;
                     }
-                    if (r == '(' || (block_shield && (r == '[' || r == '{'))) {
+                    if (r == '(' || (shield && (r == '[' || r == '{'))) {
                         open.push_back(r);
                         continue;
                     }
-                    if (r == ')' || (block_shield && (r == ']' || r == '}'))) {
+                    if (r == ')' || (shield && (r == ']' || r == '}'))) {
                         if (!open.empty() &&
                             ((r == ')' && open.back() == '(') ||
                              (r == ']' && open.back() == '[') ||
@@ -8243,24 +8262,35 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             current += c;
         } else if (c == ')') {
             if (!open.empty() && open.back() == '(') open.pop_back();
-            else if (block_shield) unmatched = true;
+            else if (shield) unmatched = true;
             if (url_depth > 0) --url_depth;
             current += c;
-        } else if (block_shield && c == '[') {
+        } else if (shield && c == '[') {
             open.push_back('[');
             current += c;
-        } else if (block_shield && c == ']') {
+        } else if (shield && c == ']') {
             if (!open.empty() && open.back() == '[') open.pop_back();
             else unmatched = true;
             current += c;
-        } else if (block_shield && c == '{') {
+        } else if (shield && c == '{') {
             open.push_back('{');
             current += c;
-        } else if (block_shield && c == '}') {
+        } else if (shield && c == '}') {
             if (!open.empty() && open.back() == '{') {
                 // The `{` block's own closer: part of the value.
                 open.pop_back();
                 current += c;
+            } else if (inline_list && open.empty()) {
+                // No rule's block to close: a `}` here is the parse error
+                // CSS Syntax 3 §5.4.4 hands back to the list, and the
+                // declaration is dropped with it. Both references read
+                // `--x: a} b; color: red` as `color: red` alone, so the scan
+                // goes on after the brace and the list keeps its rest.
+                current.clear();
+                url_depth = 0;
+                unmatched = false;
+                stray_brace = false;
+                segment_start = i + 1;
             } else if (open.empty()) {
                 // The declaration's own closer, without it.
                 finish(false, i);
@@ -8317,8 +8347,17 @@ bool set_while_parsing(Block& block, const std::string& name, const std::string&
     return true;
 }
 
+// A declaration list a page wrote, at whichever door it was written: the
+// `style` attribute, a `cssText` write, and the cascade's own read of the
+// attribute. The nest level counts `{` and `[` beside `(`, so a semicolon
+// inside `--x: { a: b; c: d }` is a token of the value and not the end of the
+// declaration, and a `}` with nothing open drops the declaration it stands in.
+std::vector<RawDeclaration> parse_inline_declaration_list(const std::string& text) {
+    return parse_declarations(text, false, false, false, /*inline_list=*/true);
+}
+
 void apply_declarations(Block& block, const std::string& text, bool inline_mode = false) {
-    for (const auto& declaration : parse_declarations(text)) {
+    for (const auto& declaration : parse_inline_declaration_list(text)) {
         if (!is_css_property(declaration.name)) continue;
         set_while_parsing(block, declaration.name, declaration.value, declaration.important, inline_mode);
     }
@@ -11196,7 +11235,9 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     std::vector<RawDeclaration> inline_declarations;
     if (pseudo_element.empty()) {
         if (const std::string* inline_text = element.attribute("style")) {
-            inline_declarations = parse_declarations(*inline_text);
+            // The same list the `style` object reads: one nest level, so a
+            // block a page wrote reaches the cascade whole (row 8).
+            inline_declarations = parse_inline_declaration_list(*inline_text);
             for (const auto& declaration : inline_declarations) {
                 matched.push_back({declaration.important ? 5 : 2, 0, &declaration, false, true});
             }

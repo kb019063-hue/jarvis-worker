@@ -1126,16 +1126,23 @@ void JsInterpreter::init_builtins() {
         if (!timer_doc) return true;
         return dom::browsing_realm_of(*timer_doc) == timer_realm->dom_realm;
     };
-    JsValue raf = js_make_native("requestAnimationFrame", 1, [elapsed_ms, window_document_active](const std::vector<JsValue>& args) {
+    JsValue raf = js_make_native("requestAnimationFrame", 1, [elapsed_ms, window_document_active, time_origin](const std::vector<JsValue>& args) {
         const JsValue callback = js_arg(args, 0);
         if (!callback.is_function()) js_throw_type_error("requestAnimationFrame: the callback is not a function");
         if (!window_document_active()) return JsValue::make_number(0);
         // A frame is a timer of its own kind: a host that paints a page may
         // give the page a number of frames and stop, which it cannot do by
-        // counting timeouts (findings 1030 and 1049).
-        uint32_t id = EventLoop::default_loop().set_animation_frame([callback, elapsed_ms, window_document_active]() {
+        // counting timeouts (findings 1030 and 1049). Every callback in one
+        // frame is handed that frame's one time, as in a browser -- not the
+        // moment it happens to run at, which a slow earlier callback in the
+        // same frame would push later for the ones behind it.
+        uint32_t id = EventLoop::default_loop().set_animation_frame([callback, elapsed_ms, window_document_active, time_origin]() {
             if (!window_document_active()) return;
-            callback.call({JsValue::make_number(elapsed_ms())});
+            const auto frame_time = EventLoop::default_loop().animation_frame_time();
+            const double stamp = frame_time
+                ? std::chrono::duration<double, std::milli>(*frame_time - time_origin).count()
+                : elapsed_ms();
+            callback.call({JsValue::make_number(stamp)});
         }, 16, {js_roots({callback})});
         return JsValue::make_number(id);
     });

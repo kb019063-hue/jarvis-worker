@@ -1071,6 +1071,12 @@ struct ComputedStyle {
     // not yet implement these properties (see finding 1164).
     bool word_break_all{false};
     bool overflow_wrap_anywhere{false};
+    /// `overflow-wrap: break-word`: the same emergency break as `anywhere`
+    /// (CSS Text 4 §5.5) — a word first on its line that still does not fit
+    /// is split — but no part of the min-content sizing, where the word stays
+    /// whole. Phase 1462's row kept this value unstored; the breaker's
+    /// emergency is the only door it opens.
+    bool overflow_wrap_break_word{false};
     VerticalAlign vertical_align{VerticalAlign::Baseline};
     Visibility visibility{Visibility::Visible};
 

@@ -1329,11 +1329,15 @@ private:
     /// wrapper after the `document` binding left the environment record
     /// (see the init tail). C++ storage the collector cannot walk.
     JsValue m_document_object;
-    /// Serial number for the private names this interpreter has minted. A class
+    /// Serial number for the private names class evaluations mint. A class
     /// evaluation takes the next one and every private member it declares is
     /// stored under a key built from it, so a name never means the same slot in
-    /// two classes, or in two evaluations of one class expression.
-    uint64_t m_next_private_id{0};
+    /// two classes, or in two evaluations of one class expression. The counter
+    /// is the process's, not one interpreter's: a second realm's first class
+    /// evaluation must not re-mint serial 1, or its `#m` would be the same
+    /// slot as the first realm's `#m` and the brand check would wave an
+    /// instance of one realm's class through another realm's private methods.
+    static inline std::atomic<uint64_t> m_next_private_id{0};
     std::shared_ptr<Document> m_document;
     std::shared_ptr<class History> m_history;
     std::vector<std::weak_ptr<struct GeneratorData>> m_generators;

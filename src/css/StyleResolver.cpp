@@ -2947,6 +2947,48 @@ static float gap_percent_of(std::string_view val) {
     }
 }
 
+/// Whether a value is one math function and nothing else -- `calc(4em)`,
+/// `abs(-4em)`, `min(1px, 2em)`. Text beside the function, joined by an
+/// operator (`abs(-4em) + 4px`), is no value of any length property (CSS
+/// Values 4 §10.1), and a length parse that only reads the first number would
+/// take it for one (Phase 1477).
+/// Whether an operator sits outside the value's parentheses, joining a math
+/// function to text: `abs(-4em) + 4px`, `2 * calc(1px)`. Such a value is no
+/// length, and a length parse that reads its first number would take it for
+/// one (CSS Values 4 §10.1; Chromium 158 refuses both, Phase 1477).
+static bool operator_beside_math_fn(std::string_view value) {
+    int depth = 0;
+    for (const char c : value) {
+        if (c == '(') {
+            ++depth;
+        } else if (c == ')') {
+            if (depth > 0) --depth;
+        } else if (depth == 0 && (c == '+' || c == '*' || c == '/')) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool math_function_is_whole(std::string_view value) {
+    const std::string_view text = css_trim_view(value);
+    if (text.empty() || text.back() != ')') return false;
+    const std::size_t open = text.find('(');
+    if (open == std::string_view::npos || open == 0) return false;
+    for (std::size_t i = 0; i < open; ++i) {
+        const char c = text[i];
+        if (!std::isalpha(static_cast<unsigned char>(c)) && c != '-') return false;
+    }
+    int depth = 0;
+    for (std::size_t i = open; i < text.size(); ++i) {
+        if (text[i] == '(') ++depth;
+        else if (text[i] == ')') {
+            if (--depth == 0) return i + 1 == text.size();
+        }
+    }
+    return false;
+}
+
 float StyleResolver::parse_length(std::string_view val, float default_val) const {
     val = css_trim_view(val);
     if (val.empty() || val == "auto" || val == "none" || val == "normal") return default_val;
@@ -2955,15 +2997,38 @@ float StyleResolver::parse_length(std::string_view val, float default_val) const
         std::string low(val);
         for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         if (low.find("calc(") != std::string::npos || low.find("min(") != std::string::npos ||
-            low.find("max(") != std::string::npos || low.find("clamp(") != std::string::npos) {
+            low.find("max(") != std::string::npos || low.find("clamp(") != std::string::npos ||
+            low.find("abs(") != std::string::npos || low.find("sign(") != std::string::npos) {
+            if (!math_function_is_whole(val)) return default_val;
+            // A math function is a length only when it makes one: a `sign()`
+            // or a `calc(0)` is a number, and no length's slot takes it
+            // (`width: sign(-4em)` and `width: calc(0)` are no declarations in
+            // Chromium 158, Phase 1477).
+            litebird::CalcNode node;
+            if (litebird::calc_parse(std::string(val), node) &&
+                (litebird::calc_detail::type_mask(node) &
+                 (litebird::calc_detail::kLength | litebird::calc_detail::kPercent)) == 0u) {
+                return default_val;
+            }
             std::string resolved = resolve_calc_functions(std::string(val), m_viewport_width);
             std::string rlow = resolved;
             for (char& c : rlow) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             if (rlow == "invalid" || rlow.find("calc(") != std::string::npos ||
                 rlow.find("min(") != std::string::npos || rlow.find("max(") != std::string::npos ||
-                rlow.find("clamp(") != std::string::npos) {
+                rlow.find("clamp(") != std::string::npos || rlow.find("abs(") != std::string::npos ||
+                rlow.find("sign(") != std::string::npos) {
                 return default_val;
             }
+            // The substitution answers the function; text left beside it is no
+            // part of a length, so `abs(-4em) + 4px` is no declaration at all
+            // (CSS Values 4 §10.1, and Chromium 158's answer).
+            std::size_t used = 0;
+            try {
+                (void)std::stof(resolved, &used);
+            } catch (...) {
+                return default_val;
+            }
+            if (std::string_view(resolved).substr(used) != "px") return default_val;
             return parse_length(resolved, default_val);
         }
     }
@@ -5528,6 +5593,23 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         // the comparisons -- `min()`, `max()`, `clamp()` -- whose operands
         // have to be the same kind before they can be compared, which needs
         // the basis first and has none. Those still get the viewport.
+        // A math function is a box length's value only when it makes one, and
+        // only when it is the whole value: `width: sign(-4em)`, `width:
+        // calc(0)` and `width: abs(0)` are numbers and no declarations, and
+        // `width: abs(-4em) + 4px` joins a length to text with an operator,
+        // which is no length at all (CSS Values 4 §10.1; Chromium 158 refuses
+        // all four, Phase 1477).
+        if (defers_its_percentage(prop)) {
+            litebird::CalcNode node;
+            if (operator_beside_math_fn(val)) {
+                val = "invalid";
+            } else if (litebird::calc_parse(val, node)) {
+                if ((litebird::calc_detail::type_mask(node) &
+                     (litebird::calc_detail::kLength | litebird::calc_detail::kPercent)) == 0u) {
+                    val = "invalid";
+                }
+            }
+        }
         float basis = m_viewport_width;
         if (prop == "font-size") basis = m_em_base;
         else if (prop == "line-height") basis = style.font_size;
@@ -7904,6 +7986,8 @@ static float parse_calc_math_fn(CalcLexer& lex, float ref_size, const std::strin
         }
         return args[0];
     }
+    if (fn == "abs") return std::fabs(args[0]);
+    if (fn == "sign") return args[0] > 0.0f ? 1.0f : (args[0] < 0.0f ? -1.0f : 0.0f);
     return args[0];
 }
 
@@ -7953,7 +8037,12 @@ static float parse_calc_primary(CalcLexer& lex, float ref_size) {
             value = parse_calc_group(lex, ref_size);
             return negative ? -value : value;
         }
-        if (token_lower == "min" || token_lower == "max" || token_lower == "clamp") {
+        // `abs()` and `sign()` are math functions too (CSS Values 4 §10.9 and
+        // §10.10), and a length's slot meets them: `width: abs(-4em)` is 64px
+        // and `width: calc(sign(-4em) * 8px)` is the 0 the clamp makes of
+        // -8px in Chromium 158 (Phase 1477).
+        if (token_lower == "min" || token_lower == "max" || token_lower == "clamp" ||
+            token_lower == "abs" || token_lower == "sign") {
             lex.pos++;
             value = parse_calc_math_fn(lex, ref_size, token_lower);
             return negative ? -value : value;
@@ -8030,7 +8119,7 @@ std::string StyleResolver::resolve_calc_functions(const std::string& value, floa
         return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_';
     };
     auto find_math_fn = [&](size_t from, size_t& fn_len) -> size_t {
-        static const char* const fns[] = {"calc(", "clamp(", "min(", "max("};
+        static const char* const fns[] = {"calc(", "clamp(", "min(", "max(", "abs(", "sign("};
         size_t best = std::string::npos;
         size_t best_len = 0;
         for (size_t idx = from; idx < value.size(); ++idx) {
@@ -8083,6 +8172,21 @@ std::string StyleResolver::resolve_calc_functions(const std::string& value, floa
         std::string_view expr_slice = (fn_len == 5 && (value[fn_pos] | 0x20) == 'c')
                                           ? std::string_view(value).substr(content_start, content_end - content_start)
                                           : std::string_view(value).substr(fn_pos, (closed ? i : value.size()) - fn_pos);
+        // Text joined to a math function by an operator is no value at all:
+        // `width: calc(4em) + 4px` and `width: abs(-4em) + 4px` are no
+        // declarations in Chromium 158 (CSS Values 4 §10.1), and the
+        // substitution below would otherwise leave `64.000000px + 4px`, whose
+        // first number a length parse reads and the rest it never sees. A `-`
+        // is not counted: it signs a number in a list of values.
+        if (closed) {
+            std::size_t next_len = 0;
+            const std::size_t next_fn = find_math_fn(i, next_len);
+            const std::size_t span_end = next_fn == std::string::npos ? value.size() : next_fn;
+            if (span_end > i &&
+                value.substr(i, span_end - i).find_first_of("+*/") != std::string::npos) {
+                return "invalid";
+            }
+        }
         // A calculation that divides one length-percentage by another makes a
         // **number**, not a length (CSS Values 4 §10.9): what this substitution
         // writes is a length in px, so a number is no length here and the

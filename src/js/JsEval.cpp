@@ -3365,19 +3365,24 @@ bool JsInterpreter::try_lookup_identifier(const IdentifierExpr& id, const EnvPtr
                 return true;
             }
         }
-    } else if (JsEnvironment::Binding* own = env->find_own(name)) {
-        if (!own->is_initialized) throw_tdz_error(name);
-        out_value = own->value;
-        if (env->m_frame_owner) {
-            id.slot_hint.owner = env->m_frame_owner;
-            id.slot_hint.slot = env->own_index(own);
-            id.slot_hint.valid = true;
+    } else {
+        // The plain walk, one environment at a time — what lookup does — so
+        // a capture can only ever name what this environment itself holds:
+        // `cur == env.get()` is the whole of the capture's guard, and a
+        // binding found in an enclosing scope is structurally out of the
+        // hint's reach.
+        for (JsEnvironment* cur = env.get(); cur; cur = cur->parent_raw()) {
+            if (auto* binding = cur->find_own(name)) {
+                if (!binding->is_initialized) throw_tdz_error(name);
+                out_value = binding->value;
+                if (cur == env.get() && cur->m_frame_owner) {
+                    id.slot_hint.owner = cur->m_frame_owner;
+                    id.slot_hint.slot = cur->own_index(binding);
+                    id.slot_hint.valid = true;
+                }
+                return true;
+            }
         }
-        return true;
-    } else if (auto* binding = env->lookup(name)) {
-        if (!binding->is_initialized) throw_tdz_error(name);
-        out_value = binding->value;
-        return true;
     }
 
     // Properties of the global object are global variables too: `window.x = 1`
@@ -6173,12 +6178,17 @@ JsValue JsInterpreter::eval_update(const UpdateExpr* update, const EnvPtr& env) 
             if (!binding) target_id->slot_hint.valid = false;
         }
         if (!binding) {
-            binding = env->find_own(name);
-            if (!binding) binding = env->lookup(name);
-            else if (env->m_frame_owner) {
-                target_id->slot_hint.owner = env->m_frame_owner;
-                target_id->slot_hint.slot = env->own_index(binding);
-                target_id->slot_hint.valid = true;
+            // The plain walk, one environment at a time — what lookup does —
+            // with the capture guarded by `cur == env.get()` as
+            // try_lookup_identifier's is: a hit in an enclosing scope is no
+            // hint for this frame.
+            for (JsEnvironment* cur = env.get(); cur && !binding; cur = cur->parent_raw()) {
+                binding = cur->find_own(name);
+                if (binding && cur == env.get() && cur->m_frame_owner) {
+                    target_id->slot_hint.owner = cur->m_frame_owner;
+                    target_id->slot_hint.slot = cur->own_index(binding);
+                    target_id->slot_hint.valid = true;
+                }
             }
         }
         if (binding) {

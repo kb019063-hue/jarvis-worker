@@ -245,7 +245,7 @@ name 12,486 subtests rather than 12,630 and leave lines of this family unreporte
 `handler-count.html` (2), `Event-dispatch-on-disabled-elements.html`'s three
 `glob:`, `focus-event-document-move.html`), and **91** on this checkout nine hours
 later, across 23 files, with the totals of that run matched to the subtest (12,035
-of 12,486, 451 listed). The second figure is the one to learn from:
+of 12,486, 451 listed — 12,052 and 434 after Phase 1515, still the same 91). The second figure is the one to learn from:
 `python3 tools/conformance/run_wpt.py --timeout 600 --max-absent-listing 0` on an
 ordinary Release binary prints those 91 by name in nine minutes, so what moves the
 set is the *clock* and not the sanitizer — which means a sandbox can measure the

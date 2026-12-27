@@ -29,7 +29,8 @@ attribute-change steps; WAI-ARIA `index.html` ARIAMixin; upstream WPT
 `html/dom/aria-element-reflection-disconnected.html`.
 
 The independent page `tests/computed/1511-active-descendant.{html,js}` asks
-Chromium 158.0.0 for 95 snapshots before implementation. It covers ID and
+Chromium 158.0.0 for an initial 87 snapshots before implementation, expanded
+to 95 with slot and XML probes. It covers ID and
 explicit-reference reads, duplicate-ID ordering, moves, detached fragments,
 open/closed/nested/cousin shadow roots, adoption, clones, invalid argument and
 receiver types, live Attr mutation, namespace collisions, SVG/MathML/XML
@@ -49,7 +50,8 @@ shadow-host chains iteratively for explicit scope, and uses an ordinary-tree,
 first-match, null-namespace ID walk for content-string references. Clone
 construction copies content attributes, not explicit state.
 
-Verification below is still in progress; no pending result is a pass.
+The completed author checks are recorded below; the landing lot also runs the
+full CI matrix before any merge.
 
 ## Verification
 
@@ -61,7 +63,9 @@ Verification below is still in progress; no pending result is a pass.
 - `make conformance js-conformance dom-conformance url-conformance xml-conformance wpt`: HTML 1,973/1,973; JS 1,202/1,203 (the recorded existing failure), DOM 678/678, URL 1,188/1,188, XML 1,718/1,718; WPT 12,082/12,630 in 476 files, 548 listed failures and 0 unlisted. No floor, corpus expectation or ledger changed.
 - `make diff-trees`: four independent sets of 1,500 pages each, 0 differences against corrected parse5 8.1.1.
 - `PATH="$PWD/build/xml-venv/bin:$PATH" make diff-xml`: 4,000 generated XML documents, 0 differences where Expat/libxml2 agree; 3,000 serializer round trips, 0 losses. The first attempt stopped because the host Python lacked lxml; the successful run used lxml installed in the isolated build/xml-venv, not Expat-only mode.
-- Own sanitizer suite and exclusive fuzz: pending.
+- After pushing, `make -j1 asan-suite SUITE=tests/suites/1511-element-active-descendant-reference.cpp SUITE_FILES=tests/suites/1511-element-active-descendant-reference.cpp` completed with exit 0: the focused suite passes under ASan/UBSan. The build began serially; a two-compiler attempt made the 3.9 GiB sandbox unresponsive, was stopped, and compilation resumed serially with the completed objects. This was a compiler-memory interruption, not a test failure. Only the PR's dedicated suite file was included, avoiding compilation of all other dedicated suites; no full local asan-unit/deep run was attempted.
+- With no other heavy process running, `make -j1 fuzz` completed with exit 0: parser 400 mutations, pipeline 400 runs, XML 1,927 originals plus 600 mutations, media 2,400 cases, CSS color 5,009 inputs, Brotli 53 valid/49 cap/6 invalid/2,000 mutations, network 57 curated plus 150 mutations. Zero findings; all 4 planted network controls caught.
+- `python3 tools/ci/check_suites.py`, `python3 tools/ci/check_docs.py --base origin/main`, and `git diff --check` pass. The final short PR run is the remaining remote check; only a landing session merges after the full lot run.
 
 ## Cost
 

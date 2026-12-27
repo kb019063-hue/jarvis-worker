@@ -10,9 +10,10 @@ tree or a claim that assistive technology can read the page.
 
 - Array-valued ARIA properties (`aria*Elements`), including explicit-reference
   storage, scope/ancestor rules and frozen-array identity. The single-element
-  `ariaActiveDescendantElement` is being implemented in
-  [Phase 1511](../phases/1511-element-active-descendant-reference.md), with
-  independent reference verification in progress.
+  `ariaActiveDescendantElement` is implemented in
+  [Phase 1511](../phases/1511-element-active-descendant-reference.md): ID lookup,
+  explicit weak references, current tree-scope checks and null-namespace
+  mutation invalidation, measured by 95 Chromium snapshots (0 lost).
 - ARIA defaults and reflection through `ElementInternals`.
 - Computed semantic roles, accessible-name/description computation, tree
   exclusion and platform accessibility-tree construction. A native button's

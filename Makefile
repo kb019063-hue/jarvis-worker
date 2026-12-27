@@ -142,6 +142,7 @@ SRCS = src/common/Color.cpp \
        src/net/Fetch.cpp \
        src/net/WebSocket.cpp \
        src/net/AbortController.cpp \
+       src/net/ContentSecurityPolicy.cpp \
        src/shell/BrowserShell.cpp \
        src/shell/WebBrowserServer.cpp \
        src/text/Bidi.cpp \

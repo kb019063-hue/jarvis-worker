@@ -692,12 +692,16 @@ public:
     /// Called once by the binding that hands the context to script.
     void set_owner_element(const std::shared_ptr<const Node>& element) { m_owner_element = element; }
 private:
-    /// §4.12.5.1's letter/word spacing applied to one shaping result: every glyph
-    /// after a base advances by the letter spacing, and every U+0020 that is not
-    /// the first character by the word spacing as well. Kept in one place so
-    /// `measureText` and the painter cannot disagree about it.
-    static void apply_text_spacing(std::vector<FontRenderer::ShapedGlyph>& glyphs,
-                                   const std::string& text, float letter_px, float word_px);
+    /// §4.12.5.1's letter/word spacing applied to one shaping result: the gap
+    /// after **every** character is the letter spacing (the last one's too, which
+    /// Chromium 158 counts in `measureText`), and a U+0020's gap takes the word
+    /// spacing as well unless the string opens with one, which is Chromium's
+    /// answer. The inter-character gaps go on the glyphs so the ink moves; the
+    /// gap after the last character is returned, because it can move no ink and
+    /// belongs only in the advance. Kept in one place so `measureText` and the
+    /// painter cannot disagree about it.
+    static float apply_text_spacing(std::vector<FontRenderer::ShapedGlyph>& glyphs,
+                                    const std::string& text, float letter_px, float word_px);
     /// A primitive's coverage, or nothing. While one of these is alive
     /// `set_pixel_safe` records **what** the primitive covers instead of painting
     /// it, and the destructor paints the shadow first and the primitive second.

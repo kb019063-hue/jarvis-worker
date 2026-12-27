@@ -12,10 +12,11 @@
 // The suite is built around the parts of the specification that are easy to get
 // plausibly wrong:
 //
-//   * letter spacing follows **every** character and word spacing follows only a
-//     word separator, but neither applies to the **first** character — so "ab" at
-//     5px gains 5 and not 10, and "a b" gains two letter spaces and one word
-//     space;
+//   * letter spacing follows **every** character, the last one included — "a"
+//     gains 5 at `letterSpacing: 5px` and "ab" gains 10 — and word spacing
+//     follows every U+0020 unless the string opens with one; Phase 1483 corrected
+//     this part from "neither applies to the first character", which was the
+//     engine's reading and not Chromium's;
 //   * a spacing is a CSS `<length>`, resolved against the font size **at the
 //     moment of assignment**, so `1em` under a 20px font is 20px, and changing
 //     `font` afterwards does not re-resolve it;
@@ -73,12 +74,13 @@ TEST(the_seven_canvas_text_properties_exist_and_reach_both_the_measurement_and_t
     js.eval("var w_ab = ck.measureText('ab').width; var w_a = ck.measureText('a').width;");
     js.eval("ck.letterSpacing = '5px';");
     js.eval("var s_ab = ck.measureText('ab').width; var s_a = ck.measureText('a').width;");
-    // Exactly one space on "ab"...
-    assert(js.eval("Math.round((s_ab - w_ab) * 1000) / 1000").to_string() == "5");
-    // ...and none at all on a single character, which is the assertion that fails
-    // for an implementation that spaces before every glyph.
-    assert(js.eval("Math.round((s_a - w_a) * 1000) / 1000").to_string() == "0");
-    // Three characters gain two spaces: measured with the spacing on and then
+    // Two spaces on "ab", one after each character...
+    assert(js.eval("Math.round((s_ab - w_ab) * 1000) / 1000").to_string() == "10");
+    // ...and one on a single character too, which is what Chromium 158 measures
+    // (`a` at 100px is 71.279 at `letterSpacing: 10px` against 61.279) and what
+    // Phase 1483 mended: the engine dropped the last character's gap.
+    assert(js.eval("Math.round((s_a - w_a) * 1000) / 1000").to_string() == "5");
+    // Three characters gain three spaces: measured with the spacing on and then
     // after it is turned off, which is the other order from the pair above and
     // the one that catches a space counted per *character* rather than per
     // character after the first. Written the other way first — `w_abc` taken
@@ -86,40 +88,42 @@ TEST(the_seven_canvas_text_properties_exist_and_reach_both_the_measurement_and_t
     js.eval("var s_abc = ck.measureText('abc').width;");
     js.eval("ck.letterSpacing = '0px';");
     js.eval("var w_abc = ck.measureText('abc').width;");
-    assert(js.eval("String(Math.round((s_abc - w_abc) * 1000) / 1000)").to_string() == "10");
+    assert(js.eval("String(Math.round((s_abc - w_abc) * 1000) / 1000)").to_string() == "15");
 
     // --- Part 3: word spacing applies **as well as** letter spacing, and only to
     // the separator. "a b" is three characters with one U+0020, so at 2px letter
-    // and 10px word it gains 2 + 2 + 10 = 14.
+    // and 10px word it gains 2 + 2 + 2 + 10 = 16.
     fresh_text_canvas(js, "w", 120, 30);
     js.eval("ck.font = '10px sans-serif'; var plain = ck.measureText('a b').width;"
             "ck.letterSpacing = '2px'; ck.wordSpacing = '10px';"
             "ck.letterSpacing = '2px';"
             "__spaced = ck.measureText('a b').width;");
-    assert(js.eval("String(Math.round((__spaced - plain) * 1000) / 1000)").to_string() == "14");
+    assert(js.eval("String(Math.round((__spaced - plain) * 1000) / 1000)").to_string() == "16");
     // Word spacing on its own takes nothing from the letters: "abc" has no
     // separator, so it gains only the letter space.
     js.eval("ck.letterSpacing = '0px'; ck.wordSpacing = '10px';"
             "var w_abc2 = ck.measureText('abc').width;"
             "var w_abc3 = ck.measureText('abc').width;");
     assert(js.eval("String(w_abc2)").to_string() == js.eval("String(w_abc3)").to_string());
-    // A space in the *first* position is not a word separator for this purpose:
-    // " a" gains one letter space and no word space.
+    // A string that opens with a space takes no word spacing at all — Chromium
+    // 158 measures " b" at `wordSpacing: 20px` as it does at zero — so " a"
+    // gains two letter spaces (2px each) and no word space.
     fresh_text_canvas(js, "lead", 120, 30);
     js.eval("ck.font = '10px sans-serif'; var lp = ck.measureText(' a').width;"
             "ck.letterSpacing = '2px'; ck.wordSpacing = '10px';"
             "var ls = ck.measureText(' a').width;");
-    assert(js.eval("String(Math.round((ls - lp) * 1000) / 1000)").to_string() == "2");
+    assert(js.eval("String(Math.round((ls - lp) * 1000) / 1000)").to_string() == "4");
 
     // --- Part 4: `em` resolves against the font size in force **when it is set**.
     // 1em under a 20px font is 20px, and a later `font` change does not move it:
     // the specification's setter resolves the length then, and this is the
-    // assertion that catches a spacing re-resolved at draw time.
+    // assertion that catches a spacing re-resolved at draw time. Two characters
+    // take two of those spaces, since Phase 1483 counts every character.
     fresh_text_canvas(js, "em", 200, 30);
     js.eval("ck.font = '20px sans-serif'; var e0 = ck.measureText('ab').width;"
             "ck.letterSpacing = '1em'; var e1 = ck.measureText('ab').width;"
             "ck.font = '40px sans-serif'; var e2 = ck.measureText('ab').width;");
-    assert(js.eval("String(Math.round((e1 - e0) * 1000) / 1000)").to_string() == "20");
+    assert(js.eval("String(Math.round((e1 - e0) * 1000) / 1000)").to_string() == "40");
     // The 40px measurement is not compared to e1 here: the glyphs changed too. What
     // is asserted is that the spacing did not double with the font, which would
     // have been 40px of extra advance on top of the wider glyphs. The spacing

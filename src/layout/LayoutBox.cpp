@@ -5140,8 +5140,42 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
         float line_left{0.0f};
         bool block_level{false};
         bool has_in_flow_before{false};
+        /// The pen is read from the line's right edge, not its left one: the
+        /// direction of the strong characters the box stands among, or the
+        /// paragraph's own when it stands among none (UAX #9 P2/P3).
+        bool from_right{false};
     };
     std::vector<PendingStaticPosition> pending_static_positions;
+
+    // Which side of the line the pen is read from, for a box standing at
+    // `at` in the item stream. CSS 2.1 §10.3.7 makes the *right* margin edge
+    // the static one in `rtl`, but a box standing among left-to-right text
+    // keeps the line's own left-to-right order whatever the paragraph says:
+    // Chromium 158 reads `abc <span abs> def` in a `dir="rtl"` block from the
+    // left and `אבג <span abs> דה` from the right, and an atomic inline or an
+    // empty line from the paragraph's edge. So the nearest strong character
+    // decides (UAX #9 P2/P3), and the paragraph's direction when there is
+    // none.
+    auto strong_side = [](const std::vector<InlineItem>& items, size_t at) -> int {   // 1 left-to-right, -1 right-to-left, 0 none
+        auto of_item = [](const InlineItem& item) -> int {
+            if (item.type != InlineItem::Type::Text && item.type != InlineItem::Type::Space) return 0;
+            int side = 0;
+            for (const uint32_t cp : decode_utf8_with_offsets(item.text).codepoints) {
+                const BidiClass cls = bidi_class(cp);
+                if (cls == BidiClass::L) side = 1;
+                else if (cls == BidiClass::R) side = -1;
+                else if (cls == BidiClass::AL) side = -1;
+            }
+            return side;
+        };
+        for (size_t i = at; i-- > 0;) {
+            if (const int side = of_item(items[i])) return side;
+        }
+        for (size_t i = at + 1; i < items.size(); ++i) {
+            if (const int side = of_item(items[i])) return side;
+        }
+        return 0;
+    };
 
     auto finish_line = [&](LineBox& line, float width) -> float {
         const float width_before_trim = width;
@@ -5314,10 +5348,12 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
                 // pass remembers only where the box would have stood. The
                 // final pass is the one that is placed, so only it records.
                 if (!record) {
+                    const int side = strong_side(line_items, item_index);
                     pending_static_positions.push_back(PendingStaticPosition{
                         item.source_box, line_boxes.size(), current_x, line_top, line_left,
                         item.type == InlineItem::Type::BlockOutOfFlow,
-                        !current_line.fragments.empty()});
+                        !current_line.fragments.empty(),
+                        side ? side < 0 : s.direction == Direction::Rtl});
                 }
                 continue;
             }
@@ -5973,15 +6009,22 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
         } else if (pending.line_index < line_boxes.size()) {
             const LineBox& line = line_boxes[pending.line_index];
             // `inline_x` is the pen in the line's logical item stream; the
-            // line's final origin carries alignment and float intrusion.
-            static_x = line.rect.x + pending.inline_x;
+            // line's final origin carries alignment and float intrusion. A
+            // `rtl` line starts at its right edge and its pen runs leftwards
+            // (CSS 2.1 §10.3.7: there `right` takes the static position), so
+            // the logical advance is read back from that edge.
+            static_x = pending.from_right ? line.rect.x + line.rect.width - pending.inline_x
+                                          : line.rect.x + pending.inline_x;
             static_y = line.rect.y;
         } else {
             // An out-of-flow child alone does not create a line box. Its y is
             // the sum of the finished lines before it (`line_top` is only the
             // estimate the float bands were asked with); Chromium 158 puts it
             // below a taller line ended by `<br>`.
-            static_x = dimensions.content.x + pending.line_left + pending.inline_x;
+            static_x = pending.from_right
+                           ? dimensions.content.x + dimensions.content.width - pending.line_left -
+                                 pending.inline_x
+                           : dimensions.content.x + pending.line_left + pending.inline_x;
             static_y = dimensions.content.y;
             for (size_t i = 0; i < pending.line_index && i < line_boxes.size(); ++i) {
                 static_y += line_boxes[i].rect.height;
@@ -5997,6 +6040,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
         }
         if (!pending.block_level) {
             pending.box->static_offset_x = static_x - static_parent->dimensions.content.x;
+            pending.box->static_from_right = pending.from_right;
         }
         pending.box->static_offset_y = static_y - static_parent->dimensions.content.y;
     }
@@ -6224,7 +6268,14 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
                 // alignment, the float intrusion and the box's own place in
                 // the line (CSS 2.1 §10.3.7).
                 const std::string& writing_mode = static_parent->style->writing_mode;
-                if (box->static_offset_x >= 0.0f) {
+                const bool horizontal = writing_mode != "vertical-rl" && writing_mode != "vertical-lr";
+                if (box->static_offset_x >= 0.0f && horizontal && box->static_from_right) {
+                    // In `rtl` the static position is the box's right margin
+                    // edge, not its left one (§10.3.7), and `static_offset_x`
+                    // holds the pen read from the line's right edge.
+                    x = static_parent->dimensions.content.x + box->static_offset_x -
+                        margin_right - d.border.right - d.padding.right - d.content.width;
+                } else if (box->static_offset_x >= 0.0f) {
                     x = static_parent->dimensions.content.x + box->static_offset_x +
                         margin_left + d.border.left + d.padding.left;
                 } else if (writing_mode == "vertical-rl") {

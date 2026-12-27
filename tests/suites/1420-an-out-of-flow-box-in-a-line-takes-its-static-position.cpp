@@ -163,4 +163,81 @@ TEST(an_out_of_flow_box_in_a_line_takes_its_static_position) {
     assert(element && element->has_layout_box());
     assert(near(element->bounding_box().x, static_x));
     assert(near(element->bounding_box().y, line_box.rect.y));
+
+    // An `rtl` line: the static position is the right margin edge, and which
+    // edge that is follows the strong characters beside the box (UAX #9
+    // P2/P3), not the paragraph alone.
+    // One case: a 200px content box with 10px padding and a 2px border, the
+    // out-of-flow box 24 wide, and whatever the case puts beside it.
+    auto case_page = [&](const std::string& direction, const std::string& inside) {
+        return build("<body style=\"margin:0\">"
+                     "<div id=\"cb\" dir=\"" + direction + "\" style=\"position:relative;width:200px;"
+                     "padding:10px;border:2px solid #000;font:16px monospace\">" + inside + "</div></body>");
+    };
+    auto box_of = [&](const Page& page) { return find_by_id(find_by_id, page.root, "a"); };
+    auto cb_of = [&](const Page& page) { return find_by_id(find_by_id, page.root, "cb"); };
+
+    // No line at all: the box alone. Its right margin edge is the content's
+    // right edge, 186 from the padding box's left and 10 from its right.
+    Page empty = case_page("rtl", "<span id=\"a\" style=\"position:absolute;width:24px;height:10px\"></span>");
+    const auto empty_abs = box_of(empty);
+    const auto empty_cb = cb_of(empty);
+    assert(empty_abs && empty_cb && empty_abs->static_from_right);
+    assert(near(empty_abs->dimensions.border_box().right(), empty_cb->dimensions.content.right()));
+    assert(near(empty_abs->dimensions.border_box().x, empty_cb->dimensions.content.right() - 24.0f));
+
+    // An inline-block before it is the only thing on the line, and the box
+    // keeps the line's start: the browser has 186/10 there too.
+    Page before_ib = case_page("rtl", "<span id=\"a\" style=\"position:absolute;width:24px;height:10px\"></span>"
+                                       "<span style=\"display:inline-block;width:40px;height:10px\"></span>");
+    const auto before_ib_abs = box_of(before_ib);
+    const auto before_ib_cb = cb_of(before_ib);
+    assert(before_ib_abs && before_ib_cb);
+    assert(near(before_ib_abs->dimensions.border_box().right(), before_ib_cb->dimensions.content.right()));
+
+    // The inline-block first: the pen has moved 40 from the line's start, so
+    // the right margin edge stands 40 left of the content's right edge (146).
+    Page after_ib = case_page("rtl", "<span style=\"display:inline-block;width:40px;height:10px\"></span>"
+                                      "<span id=\"a\" style=\"position:absolute;width:24px;height:10px\"></span>");
+    const auto after_ib_abs = box_of(after_ib);
+    const auto after_ib_cb = cb_of(after_ib);
+    assert(after_ib_abs && after_ib_cb);
+    assert(near(after_ib_abs->dimensions.border_box().right(),
+                after_ib_cb->dimensions.content.right() - 40.0f));
+
+    // The mirror in `ltr` is unchanged: the left edge is the pen.
+    Page after_ib_ltr = case_page("ltr", "<span style=\"display:inline-block;width:40px;height:10px\"></span>"
+                                          "<span id=\"a\" style=\"position:absolute;width:24px;height:10px\"></span>");
+    const auto after_ib_ltr_abs = box_of(after_ib_ltr);
+    const auto after_ib_ltr_cb = cb_of(after_ib_ltr);
+    assert(after_ib_ltr_abs && after_ib_ltr_cb && !after_ib_ltr_abs->static_from_right);
+    assert(near(after_ib_ltr_abs->dimensions.border_box().x,
+                after_ib_ltr_cb->dimensions.content.x + 40.0f));
+
+    // Latin text beside the box keeps the line's left (the browser's 181.094
+    // is this engine's logical pen), Hebrew takes its right (149.828).
+    Page latin = case_page("rtl", "abc <span id=\"a\" style=\"position:absolute;width:24px;height:10px\"></span> def");
+    const auto latin_abs = box_of(latin);
+    const auto latin_cb = cb_of(latin);
+    assert(latin_abs && latin_cb && !latin_abs->static_from_right);
+    // Read from the line's left, so the box's left edge is where the pen
+    // stands: inside the content box and short of its right edge.
+    assert(latin_abs->dimensions.border_box().x > latin_cb->dimensions.content.x);
+    assert(latin_abs->dimensions.border_box().right() < latin_cb->dimensions.content.right());
+
+    Page hebrew = case_page("rtl", "אבג <span id=\"a\" style=\"position:absolute;width:24px;height:10px\"></span> דה");
+    const auto hebrew_abs = box_of(hebrew);
+    const auto hebrew_cb = cb_of(hebrew);
+    assert(hebrew_abs && hebrew_cb && hebrew_abs->static_from_right);
+    assert(hebrew_abs->dimensions.border_box().right() < hebrew_cb->dimensions.content.right());
+    assert(hebrew_abs->dimensions.border_box().x > hebrew_cb->dimensions.content.x + 100.0f);
+
+    // A block-level out-of-flow box in `rtl` takes the same right edge, which
+    // is the block-start side there (the browser's 186/10 at 26 down).
+    Page block = case_page("rtl", "<div style=\"height:14px\">one</div>"
+                                  "<div id=\"a\" style=\"position:absolute;width:24px;height:10px\"></div><div style=\"height:14px\">two</div>");
+    const auto block_abs = box_of(block);
+    const auto block_cb = cb_of(block);
+    assert(block_abs && block_cb);
+    assert(near(block_abs->dimensions.border_box().right(), block_cb->dimensions.content.right()));
 }

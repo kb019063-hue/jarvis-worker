@@ -72,6 +72,7 @@ parent:
 | `1420-inline-static-position` | 6 | 0 |
 | `1420-block-level-static-position` | 7 | 0 |
 | `1420-empty-inline-static-position` | 5 | 1 |
+| `1420-rtl-static-position` | 15 | 0 |
 
 Before this phase the same measures read the containing block's corner, as
 Phase 774 recorded for the box with no offsets (`InlineBox #a [x=0 y=0 …]`,
@@ -91,14 +92,45 @@ suite `tests/suites/1420-an-out-of-flow-box-in-a-line-takes-its-static-position.
 passes alone, and `tools/ci/check_docs.py` and `tools/ci/check_suites.py` are
 clean.
 
+## The side the pen is read from, and what a watch sent back
+
+The first version read the pen in the line's logical item order and anchored
+every box's **left** margin edge there. Virel's watch trialed it against
+Chromium 158.0.0 on 25 December 2026 and found one case lost and two `rtl`
+cases left: a `dir="rtl"` block whose only child is an out-of-flow box (no
+line box at all) put it at `left=10` where the browser has `right=10`, and the
+two `rtl` lines with an inline-block beside the box were wrong too.
+
+CSS 2.1 §10.3.7 says `right` takes the static position in `rtl`, so the
+right margin edge is anchored there and the pen is read back from the line's
+right end (`line.rect.x + line.rect.width - inline_x`). Which side applies is
+not the paragraph's direction alone, though: the browser reads
+`abc <span abs> def` in a `dir="rtl"` block from the line's **left**
+(`left=181.094`) and `אבג <span abs> דה` from its **right** (`left=149.828`),
+and an atomic inline or an empty line from the paragraph's edge. That is UAX
+#9 P2/P3 — the strong characters nearest the box decide — so
+`strong_side()` reads them from the item stream and `LayoutBox::
+static_from_right` carries the answer to `resolve_out_of_flow_positions`,
+which anchors the right margin edge of such a box. The flags byte had room
+(`sizeof(LayoutBox)` stays 392; suite 423's budget).
+
+Measured with `tools/watch/chrome.sh --files` on `tests/layout/
+1420-rtl-static-position` (15 lines): 0 differ, and the three earlier pages
+are unchanged (0, 0 and the one float line below differ).
+
 ## What is still open
 
-- A line laid out in `rtl` takes the pen in the line's **logical** item order,
-  which is the visual order only for an `ltr` line; the static x of a box in an
-  `rtl` line follows the logical pen. The measured `rtl` line of the inline
-  page holds, but a box among reversed runs is not measured.
+- A line laid out in `rtl` still places its items in the **logical** order;
+  the side is now right, but the *distances* are logical. Where the line's
+  items are not one text run the two disagree: a padded inline holding the
+  box in a `dir="rtl"` block reads `left=210` here against the browser's
+  `left=190` (the span's padding is counted on the wrong side of the pen).
+  Reordering the items by bidi level is the work that would mend it.
+- An inline-level out-of-flow box in `writing-mode: vertical-rl` or
+  `vertical-lr` is given a horizontal pen: `rel=51,12` here against the
+  browser's `188,51` (`vertical-rl`) and `12,51` (`vertical-lr`). The inline
+  formatting context is horizontal throughout, so the pen of a vertical line
+  is not measured at all; the block-level box in a vertical mode is placed
+  from the block-start edge and holds.
 - A float that overflows its block does not band the following sibling's line
   (above). The static position inherits that boundary.
-- A block-level positioned box in an `rtl` or `vertical-*` block takes the
-  block-start edge; the inline page and the block-level page measure only
-  `horizontal-tb` and `ltr` for that case.

@@ -37,7 +37,15 @@ have stood in. The x travels in the `LayoutBox::static_offset_x` slot (the
 `inherited_bands_offset_y` union member, which an out-of-flow box never uses),
 `-1` meaning "no line gave it a pen".
 
-Read back through `getBoundingClientRect` against Chromium 158, the three pages
+`rtl` takes the other half of §10.3.7: `right` is the static position there,
+so a box in an `rtl` line is anchored by its **right** margin edge, and the
+line's pen is read back from that end. Which side applies follows the strong
+characters nearest the box (UAX #9 P2/P3), not the paragraph alone — the
+browser reads Latin text beside a box from the line's left in a `dir="rtl"`
+block and Hebrew from its right — and `LayoutBox::static_from_right` carries
+that answer to the resolver.
+
+Read back through `getBoundingClientRect` against Chromium 158, the four pages
 of `tests/layout/1420-*-static-position` now agree line for line except one,
 which is the float-propagation boundary and not this finding: an ordinary word
 reads `0,0` there too, where Chromium reads `60,0`. The phase write-up says
@@ -45,8 +53,10 @@ which line, and why.
 
 ## What is still open
 
-- The pen of an `rtl` line is read in the line's logical item order.
+- An `rtl` line places its items in the logical order, so the distances a box
+  takes from the right are logical too: with a padded inline between, the box
+  reads `left=210` against the browser's `left=190`.
+- An inline-level box in `writing-mode: vertical-*` is given a horizontal pen
+  (`51,12` against `188,51`), the inline formatting context being horizontal.
 - A float that overflows its block does not band the following sibling's line,
   so a static position beside it inherits that boundary.
-- A block-level positioned box's block-start edge is measured only in
-  `horizontal-tb` and `ltr`.

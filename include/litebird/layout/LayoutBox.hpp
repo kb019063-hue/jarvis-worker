@@ -351,6 +351,13 @@ public:
     /// share is of the height this box was laid out against (row 111).
     /// Still in the flags byte.
     bool split_from_inline : 1 {false};
+    /// Which edge an inline out-of-flow box's static position was read from:
+    /// `true` when the pen came from a line's right end (Hebrew or Arabic
+    /// beside the box, or an `rtl` paragraph with no strong character in it).
+    /// CSS 2.1 §10.3.7 makes the *right* margin edge the static one there, so
+    /// `resolve_out_of_flow_positions` anchors on this, not on the
+    /// paragraph's direction alone. In the flags byte (suite 423's budget).
+    bool static_from_right : 1 {false};
 
     void mark_needs_layout() {
         needs_layout = true;

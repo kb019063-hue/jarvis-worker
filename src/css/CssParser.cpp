@@ -2578,6 +2578,72 @@ std::size_t declaration_end(std::string_view text, std::size_t from) {
     return text.size();
 }
 
+namespace {
+/// The index of the first significant character of a `var()` call's first
+/// argument, or the end of `text` if the call is cut off before one: whitespace
+/// and comments carry no argument, so `var( , 1px)` starts empty.
+std::size_t first_argument(std::string_view text, std::size_t from) {
+    std::size_t i = from;
+    while (i < text.size()) {
+        if (text[i] == ' ' || text[i] == '\t' || text[i] == '\n' ||
+            text[i] == '\r' || text[i] == '\f') { ++i; continue; }
+        const std::size_t last = skip_string_or_comment(text, i);
+        if (last != i) { i = last + 1; continue; }
+        break;
+    }
+    return i;
+}
+
+/// Whether the `(` at `open` opens a `var(` call, and whether that call is
+/// written without a name to substitute. `url(` is a url token rather than a
+/// function and is not a variable; an escape inside the name (`va\72 (`) stays
+/// what the scanner reads, which is what both references make of it here too.
+bool opens_variable(std::string_view text, std::size_t open, std::size_t& argument) {
+    std::size_t start = open;
+    while (start > 0 && (css_is_ident_char(text[start - 1]) || text[start - 1] == '-')) --start;
+    if (start == open) return false;  // `(` with no name is a block, not a call
+    std::string name;
+    for (std::size_t i = start; i < open; ++i)
+        name += static_cast<char>(std::tolower(static_cast<unsigned char>(text[i])));
+    if (name != "var") return false;
+    argument = first_argument(text, open + 1);
+    return true;
+}
+}  // namespace
+
+bool variable_call_invalid(std::string_view text) {
+    // One entry per bracket still open, saying whether it is a `var(` call. The
+    // innermost one decides the semicolon, because that semicolon has to sit at
+    // the top level of the variable's own argument list to be read as ending a
+    // value; an empty first argument decides on its own, wherever it is written.
+    std::vector<bool> frames;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (c == '\\') { ++i; continue; }  // `\;` is a semicolon character, not one
+        if (c == '"' || c == '\'' || c == '/') {
+            const std::size_t last = skip_string_or_comment(text, i);
+            if (last != i) { i = last; continue; }
+        }
+        if (c == '(' || c == '[' || c == '{') {
+            std::size_t argument = i;
+            const bool variable = c == '(' && opens_variable(text, i, argument);
+            // CSS Variables 1 §3 wants a name to substitute: `var()`, `var(,)`
+            // and `var( , 1px)` name nothing, and both references drop the
+            // declaration that holds one, in any bracket it is nested in.
+            if (variable && argument < text.size() &&
+                (text[argument] == ')' || text[argument] == ',')) return true;
+            frames.push_back(variable);
+            continue;
+        }
+        if (c == ')' || c == ']' || c == '}') {
+            if (!frames.empty()) frames.pop_back();
+            continue;
+        }
+        if (c == ';' && !frames.empty() && frames.back()) return true;
+    }
+    return false;
+}
+
 bool nested_at_rule_prelude(std::string_view prelude, std::string& keyword, std::string& rest) {
     keyword.clear();
     rest.clear();
@@ -3437,6 +3503,19 @@ Declaration CssParser::parse_declaration() {
     // and so does a grid property's value, which GridGrammar reads from the
     // source with its escapes intact (CSS Syntax 3 §4.3.8, Phase 944).
     if (!is_grid_property(decl.property) && !css_is_custom_name(decl.property)) decl.value = css_decode_escapes_outside_urls(decl.value);
+
+    // CSS Variables 1 §3: what a `var()` call holds is a value, so a semicolon
+    // at the top level of its argument list ends one instead of filling in a
+    // fallback, and a call with nothing to substitute is not a call. Either way
+    // the declaration is none, which is what both references make of it:
+    // `width: var(--y, 1px; 2px)` computes the width the page has without it,
+    // and the substitution never happens (the cascade painted `1px` here while
+    // it read nothing at all). Finding N.
+    if (!decl.property.empty() && variable_call_invalid(decl.value)) {
+        decl.property.clear();
+        decl.value.clear();
+        decl.important = false;
+    }
 
     if (peek() == ';') advance();
 

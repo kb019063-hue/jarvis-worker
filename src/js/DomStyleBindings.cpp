@@ -8309,9 +8309,18 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             // a `[` — makes the value invalid for any property, not only a
             // custom one: the browser computes nothing from it (the eof2
             // sheets' @layer inserts, #1007).
+            // What a `var()` call holds is a value and not a fallback list to
+            // be read around: a semicolon at its top level ends a value, and a
+            // call with nothing to substitute is not a call, so either one makes
+            // the declaration none. The list door keeps `--x: { a: b; c: d }`
+            // whole (the block above) and drops `--x: var(--y, 1px; 2px)` and
+            // `--x: var()` (the variable is the innermost frame, not a bracket),
+            // which is what jsdom 31.0.0 and Chromium 158.0.0 both do at the
+            // attribute, at a `cssText` write and in a sheet alike
+            // (CSS Variables 1 §3; finding N).
             if (valid_declaration_name(declaration.name) &&
                 (!declaration.value.empty() || is_custom_property(declaration.name)) &&
-                !unmatched) {
+                !unmatched && !variable_call_invalid(declaration.value)) {
                 out.push_back(std::move(declaration));
             }
         }
@@ -8528,6 +8537,45 @@ bool set_while_parsing(Block& block, const std::string& name, const std::string&
 // (Phase 1453, finding 1453).
 std::vector<RawDeclaration> parse_inline_declaration_list(const std::string& text) {
     return parse_declarations(text, false, false, false, /*inline_list=*/true);
+}
+
+// What the value argument of `setProperty` is not allowed to hold: the argument
+// is one value, not a declaration list, so a semicolon at its top level ends a
+// declaration that was never written, a `}` with nothing open closes a block
+// that was never opened, and a `!` is the important marker — which the method's
+// third argument carries and the second does not. jsdom 31.0.0 and
+// Chromium 158.0.0 refuse all three whatever the property, and this is narrower
+// than the list door above: the same text written as `style="--x: {a}; color:
+// red"` is two declarations and both references keep them (CSSOM §5.2,
+// CSS Syntax 3 §5.3.5; finding N).
+bool script_value_refused(const std::string& text) {
+    int depth = 0;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (c == '\\') { ++i; continue; }  // `\;` and `\!` are characters, not marks
+        if (c == '"' || c == '\'') {  // a string holds whatever it holds
+            const char quote = c;
+            for (++i; i < text.size(); ++i) {
+                if (text[i] == '\\') { ++i; continue; }
+                if (text[i] == quote) break;
+            }
+            continue;
+        }
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            const std::size_t end = text.find("*/", i + 2);
+            if (end == std::string::npos) break;
+            i = end + 1;
+            continue;
+        }
+        if (c == '(' || c == '[' || c == '{') { ++depth; continue; }
+        if (c == ')' || c == ']' || c == '}') {
+            if (depth == 0) return true;  // a closer with nothing open
+            --depth;
+            continue;
+        }
+        if ((c == ';' || c == '!') && depth == 0) return true;
+    }
+    return false;
 }
 
 void apply_declarations(Block& block, const std::string& text, bool inline_mode = false,
@@ -16915,6 +16963,14 @@ struct StyleState : JsExotic {
             if (block.text(true) != before) store();
             return;
         }
+        // The second argument of `setProperty` is a value, not a declaration
+        // list: a semicolon, a `}` with nothing open or a `!` in it is not part
+        // of any value, and a `var()`'s fallback ends at a semicolon like any
+        // other value does. Both references answer nothing at all — no entry, no
+        // length, nothing to read back — and the block keeps what it held before
+        // the write (CSSOM §5.2, CSS Syntax 3 §5.3.5, CSS Variables 1 §3;
+        // finding N).
+        if (script_value_refused(text) || variable_call_invalid(text)) return;
         const std::string before = block.text(true);
         // The text is not the whole store: a `mask-image` written over a
         // two-layer `mask` gives the same text back (`mask: none, none`) and a

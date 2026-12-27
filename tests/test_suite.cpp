@@ -15,6 +15,7 @@
 #include "litebird/html/HtmlTokenizer.hpp"
 #include "litebird/html/HtmlTreeBuilder.hpp"
 #include "litebird/html/TreeDump.hpp"
+#include "litebird/css/Calc.hpp"
 #include "litebird/css/CssParser.hpp"
 #include "litebird/css/CssText.hpp"
 #include "litebird/css/DocumentStyles.hpp"

@@ -1,4 +1,4 @@
-// Phase 1463, finding 1463: the one quotient CSS Values 4 §10.9 asks for and
+// Phase 1475, finding 1475: the one quotient CSS Values 4 §10.9 asks for and
 // this calculator had no type for -- a `<length-percentage>` divided by a
 // `<length-percentage>`, which is a `<number>`.
 //
@@ -68,7 +68,23 @@ TEST(a_length_divided_by_a_length_is_a_number) {
     {
         assert(ask(decl + "return [at('width', 'calc(4px / 2px)'), at('height', 'calc(1em / 1px)'),"
                           " at('max-width', 'calc(1em / 1px)'), at('font-size', 'calc(10px / 2em)')].join('|');") ==
-               "\"\" / \"784px\"|\"\" / \"0px\"|\"\" / \"none\"|\"\" / \"16px\"");
+               "\"\" / \"1008px\"|\"\" / \"0px\"|\"\" / \"none\"|\"\" / \"16px\"");
+    }
+
+    // A length multiplied by a length and divided by a third is a length
+    // again: the count of dimensioned factors decides the type, not any one
+    // factor, and Chromium 158 reads `calc(2px * 1px / 1em)` as `0.125px`.
+    // The division is a node of the text here, so the declaration is kept as
+    // written and the boxes lay out at the ratio.
+    {
+        assert(ask(decl + "return [at('width', 'calc(2px / 1em * 1px)'), at('width', 'calc(2px * 1px / 1em)'),"
+                          " at('height', 'calc(1px / 1em * 1px)'), at('margin-top', 'calc(2px / 1em * 1px)'),"
+                          " at('width', 'calc(4px * 2px / 1em)')].join('|');") ==
+               "\"calc(2px / 1em * 1px)\" / \"0.125px\"|\"calc(2px * 1px / 1em)\" / \"0.125px\"|"
+               "\"calc(1px / 1em * 1px)\" / \"0.0625px\"|\"calc(2px / 1em * 1px)\" / \"0.125px\"|"
+               "\"calc(4px * 2px / 1em)\" / \"0.5px\"");
+        // ... and a number's slot refuses it, which the text alone would not.
+        assert(ask(decl + "return at('opacity', 'calc(2px / 1em * 1px)');") == "\"\" / \"1\"");
     }
 
     // --- 3. what the types still refuse -------------------------------------
@@ -101,7 +117,7 @@ TEST(a_length_divided_by_a_length_is_a_number) {
     // --- 5. the decided boundaries ------------------------------------------
     //
     // Three shapes the browser answers differently, pinned here so that the
-    // next reader knows they were measured and not missed (finding 1463):
+    // next reader knows they were measured and not missed (finding 1475):
     //
     // - a number factor beside the quotient is folded into the dimension by
     //   Chromium (`calc(2 * 4px / 2px)` reads `calc(8px / 2px)`); this engine
@@ -151,7 +167,7 @@ TEST(a_length_divided_by_a_length_is_a_number) {
         // And the text that carries such a division is kept, which is what the
         // two helpers above are for: `has_dimension_quotient` of the tree.
         assert(calc_keeps_dimension_quotient("calc(2px / 1em)"));
-        assert(!calc_keeps_dimension_quotient("calc(2px / 2px * 1px)"));
+        assert(!calc_keeps_dimension_quotient("calc(2px * 2)"));
         assert(!calc_keeps_dimension_quotient("calc(1 + 2)"));
     }
 

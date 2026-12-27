@@ -3778,6 +3778,17 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                     out = value;
                     return true;
                 }
+                {
+                    // A calculation that makes a length is no number: the slot
+                    // refuses it, where the text used to be kept as written
+                    // (`opacity: calc(2px / 1em * 1px)` is `""` and `1` in
+                    // Chromium 158, Phase 1475).
+                    litebird::CalcNode tree;
+                    if (litebird::calc_parse(lower, tree) &&
+                        (litebird::calc_detail::type_mask(tree) & litebird::calc_detail::kNumber) == 0u) {
+                        return false;
+                    }
+                }
                 litebird::CalcTriple triple;
                 if (litebird::calc_eval_text(lower, litebird::CalcContext{}, triple) && !triple.dimension) {
                     out = "calc(" + litebird::calc_num_text(triple.number) + ")";

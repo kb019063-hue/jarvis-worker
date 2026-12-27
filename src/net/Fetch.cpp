@@ -1496,6 +1496,10 @@ JsValue FetchAPI::fetch(const std::vector<JsValue>& args,
             return;
         }
 
+        if (req_context.csp && !req_context.csp->allows_url("connect-src", url, req_context.document_url)) {
+            Promise::reject(pdata, make_type_error_value("Refused by Content-Security-Policy connect-src"));
+            return;
+        }
         ResourceResponse resp = ResourceLoader::load_for_page(url, req_context, method, req_headers, req_body);
         if (abort_state->first || (signal && signal->aborted())) {
             JsValue reason = abort_state->first

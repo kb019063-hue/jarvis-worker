@@ -177,12 +177,13 @@ with `--quiet`.
 The runner fails when a subtest fails that is not listed, and when a listed
 one passes, so the list stays what is true today.
 
-**18354 of 20139 subtests pass in 507 files. 1785 are listed:**
-the 7 below from the DOM suites, 3 of `fetch/api/response` (`no-body-form-data`: `formData()` of a
-body does not exist, since the engine writes `multipart/form-data` and does not read it), 247 from
-the CSS parsing suites, 291 from `dom/events` (Phase 1440, whose section is below) and 1,237 from
-`url/` (Phase 1457, whose words are in the section after it). The encoding suite's script tests had
-1 row here until Phase 1434 and have none now; the section below says what it was.
+**19,001 of 20,137 subtests pass in 507 files. 1,136 are listed:** the 7 below from the DOM
+suites, 3 of `fetch/api/response` (`no-body-form-data`: `formData()` of a body does not exist,
+since the engine writes `multipart/form-data` and does not read it), 247 from the CSS parsing
+suites, 291 from `dom/events` (Phase 1440, whose section is below) and 588 from `url/`
+(Phase 1457, whose words are in the section after it — and that block assumes #1488's parser
+fix). The encoding suite's script tests had 1 row here until Phase 1434 and have none now;
+the section below says what it was.
 
 | Reason | Subtests | What it is |
 | :--- | ---: | :--- |
@@ -270,73 +271,77 @@ is 569 and not 522:
 | `is-trusted-not-an-own-accessor` | 1 | `isTrusted` should be an own accessor of the instance the UA created; `Object.getOwnPropertyDescriptor(new Event(''), 'isTrusted')` is `undefined` here because the engine puts it on the prototype |
 | `unclamped-event-timestamp` | 1 | `Event-timestamp-safe-resolution.html` reads `timeStamp` twice around a busy loop and wants the 100 µs clamping of the specification; the engine gives the clock's own resolution |
 
-### `url/`: what one decode defect hides
+### `url/`: 588 subtests, and the one defect that hid most of them
 
 Phase 1457 vendored `url/` at the pin — 35 files, 44 blobs checked against the
 upstream tree, plus `common/subset-tests-by-key.js`, which `url-constructor`,
 `url-setters` and the `a-element` pages name in a `// META: script=` line and
 which this directory had never held. **That one file is worth 1,808 subtests:**
-before it, the `a-element` pages reported `subsetTestByKey is not defined` and
-ran a fraction of what they iterate; after it, the family went from 4,502 to
-6,272 passing. A family's `META: script=` references have to be vendored with
-it, or the tests silently shrink to less than they ask.
+without it the `a-element` pages reported `subsetTestByKey is not defined` and ran
+a fraction of what they ask. A family's `META: script=` references have to be
+vendored with it, or the tests shrink in silence and nothing says so.
 
-The 1,237 failures of this family are **956 rows** in `expected-failures.txt`: 281
-subtests come back with a name another subtest already has, because the defect that
-replaces their characters also collapses their names — the same collapse that makes
-`IdnaTestV2-removed.any.js` report a duplicate test name. The runner matches a row by
-name, so listing a name once covers every subtest that arrives under it; `make wpt`
-still counts all 1,237 of them.
+31 of the 35 files report rows and 29 run subtests; four are not run, and none of
+that is the engine's doing: `javascript-urls`, `percent-encoding`, `toascii` and
+`url-setters-a-area` are `.window.js`, which `is_test_file` does not treat as a
+test, and `url-constructor` and `url-setters` carry `META: variant=` and are
+refused rather than run wrong. The variants are the expensive part —
+`resources/urltestdata.json` holds 904 cases and each variant wants another slice.
 
-**31 of its 35 files report rows and 6,272 of their subtests pass** (18,354 − 12,082,
-the whole-suite difference). 29 of the 31 run subtests; the other two report a
-refusal row, and four files report nothing at all. None of that is the engine:
-`javascript-urls`, `percent-encoding`, `toascii` and `url-setters-a-area` are
-`.window.js`, which `is_test_file` does not treat as a test; `url-constructor`
-and `url-setters` carry `META: variant=` and are refused rather than run wrong.
-The variants are the expensive part — `resources/urltestdata.json` holds 904
-cases and each variant asks for a different slice of it.
+**This block is written against the engine with a correct `Body.json()`.** The
+defect was the engine's private JSON parser (`src/js/Json.cpp`) writing `?` for
+every `\uXXXX` escape above U+007F and ignoring surrogate pairs, while
+`JSON.parse` on the same text was right. Since a `?` opens a query, hosts arrived
+*cut*: `http://GOO\u200b\u2060\ufeffgoo.com` reached the parser as
+`http://GOO???goo.com` with host `goo`. **PR #1488 fixes it**, and this list carries
+the row names a fixed decode produces — under `--shim-body-json`, which emulates
+that tree, `url/` reads **588 failing subtests in 530 rows** and the suite reads
+19,001 of 20,137 with 0 unlisted. Against an unfixed `Json.cpp` these rows read as
+absent and the collapsed `?` names come back: **#1457 wants #1488 in the same lot.**
 
 | Reason | Subtests | What it is |
 | :--- | ---: | :--- |
-| `body-json-escape-lossy` | 742 | **Not a URL defect.** `Response.json()` replaces every escape `\uXXXX` above U+007F with U+003F (`?`), while `JSON.parse` and `Response.text()` on the same bytes are correct. A `?` opens a query, so `http://GOO\u200b\u2060\ufeffgoo.com` reaches the parser as `http://GOO???goo.com` with host `goo`, and `fa\u00df.de` arrives as `fa?.de` with host `fa`. Measured with `--shim-body-json` below: **645 of these 742 pass** once the decode is right, and 97 do not — 93 of `IdnaTestV2.any.js` and 4 of the `a-element` pages, which are real work listed under the words after this one. They stay under this word because a row's name is made of the very characters the defect corrupts: two distinct inputs already arrive as one name, which is also the duplicate-test-name row of `IdnaTestV2-removed.any.js`. `make wpt` grades the unshimmed run, so that is what this list records. Reported on the board (#1378), not fixed here: the `Body` mixin lives in `src/js/DomWindowBindings.cpp`, claimed by #1455 and #1460 |
-| `idna-uts46-not-implemented` | 97 | *Not rows of their own, and this is why.* With a correct decode `IdnaTestV2.any.js` still fails **93** of its 2,675 assertions and the two `a-element` pages 4 more: real UTS#46 work — the mappings, the STD3 and bidi rules — plus whatever anchor reflection those 4 are. They ride under `body-json-escape-lossy` above, since the runner cannot name them separately while it sees their names through `?`, and they move to this word when `Response.json()` is fixed
-| `send-beacon-no-url-check` | 190 | `navigator.sendBeacon(<invalid>)` does not throw the `SyntaxError` the URL parser's failure calls for |
-| `no-window-open` | 190 | `window.open(<invalid>)` returns `null` instead of throwing, so the test's `.close()` on it throws a `TypeError` that is not the `SyntaxError` asked for. `failure.html`'s inputs are `// META`-inlined JavaScript literals, which is why these are engine gaps and not the decode above |
-| `no-body-form-data` | 70 | `request.formData()` / `response.formData()` are not there — the same word `fetch/api/response` already uses |
+| `send-beacon-no-url-check` | 190 | `navigator.sendBeacon(<invalid>)` does not throw the `SyntaxError` the URL parser's failure calls for. `failure.html`'s inputs are inline JavaScript literals, so these were never the decode defect |
+| `no-window-open` | 190 | `window.open(<invalid>)` returns `null` instead of throwing, so the test's `.close()` on it raises a `TypeError` that is not the `SyntaxError` asked for |
+| `idna-uts46-not-implemented` | 93 | Real UTS#46 work in `IdnaTestV2.any.js`: mappings, the STD3 and bidi rules. This is the whole of what looked like 696 IDNA failures before the parser was fixed — a useful reminder that a corpus measured through a defect describes the defect |
+| `no-body-form-data` | 70 | `request.formData()` / `response.formData()` are not there — the word `fetch/api/response` already uses |
 | `setter-no-strip-c0-control` | 36 | `url-setters-stripping` sets a C0 control or a tab in each URL part; the standard strips it, Litebird keeps it (`expected ["test"] got ["\ttest"]`) |
-| `no-throw-on-invalid-file-url` | 4 | `URL`'s constructor base argument, `URL`'s href, XHR and `Location`'s href accept `file://?/p`, which should fail to parse |
+| `anchor-reflection-url-data` | 5 | Five `a-element` rows still differ once the data arrives whole: href and origin reflection through the element, which is where the URL parser meets the DOM |
 | `variant-not-run` | 2 | The `(harness)` rows of `url-constructor` and `url-setters`, refused for their `META: variant=` |
 | `no-idlharness` | 1 | `idlharness.any.js` needs `/resources/WebIDLParser.js` and `/resources/idlharness.js`, which this directory does not vendor |
 | `no-browsing-context` | 1 | `historical.any.js` reads `isWindow` off a window the shell does not give it |
-| `urlsearchparams-branding` | 1 | `new URLSearchParams(DOMException.prototype)` should throw on the branding check and does not |
+
+Before #1488 the family listed **1,237** failing subtests in 956 rows, 742 of them
+under a word called `body-json-escape-lossy`, and 281 of those rows were duplicates
+for the same reason: two distinct inputs arrived with the same corrupted name (the
+collapse that also made `IdnaTestV2-removed.any.js` report a duplicate test name).
+The word is gone from the list, and this paragraph is where its numbers live now.
 
 ### Measuring a defect that is not the engine's
 
-`--shim-body-json` (Phase 1457) answers `Body.json()` as `text().then(JSON.parse)`
-and changes nothing else about a page. It is a diagnostic and never a score:
-`make wpt` does not pass it, and no figure it produces belongs in
-`docs/metrics.json` or `WPT_FLOOR`, because the graded run has to grade the engine
-that exists.
+`--shim-body-json` answers `Body.json()` as `text().then(JSON.parse)` and changes
+nothing else about a page. It is a diagnostic and never a score: `make wpt` does not
+pass it, and no figure it produces belongs in `docs/metrics.json` as the engine's
+result — the graded run has to grade the engine that exists.
 
-Same binary, same pinned copy, two runs:
+It earned its keep twice. First, on 27 December morning, when it showed that 647 of
+the 1,237 `url/` rows I had just listed were a parser defect and not 1,237 engine
+gaps; that report is what PR #1488 went and fixed in `src/js/Json.cpp`. Then again,
+when the lot that tested #1457 also carried #1488 and my fresh list went stale in it:
+the same flag reproduced CI's lot exactly — **the same 105 rows unlisted** — without
+neither a sanitizer build nor anyone's branch checked out. Same binary, same pinned
+copy, the tree of #1457 rebased on `f6cf06b48`:
 
 | | `url/` | the whole suite |
 | :--- | ---: | ---: |
-| as recorded | 6,272 / 7,509 | 18,354 / 20,139 |
-| with `--shim-body-json` | **6,919 / 7,507** | **19,001 / 20,137** |
+| as recorded, `Json.cpp` writing `?` | 6,272 / 7,509 | 18,354 / 20,139 |
+| with `--shim-body-json`, as #1488 lands it | **6,919 / 7,507** | **19,001 / 20,137** |
 
-649 of `url/`'s 1,237 rows flip (647 of them counted as passes, the other two
-being rows whose names collapse into one another), leaving **588** as the family's
-real gap. Nothing outside `url/` moves at all: the suite's listed rows fall from
-1,785 to 1,136 under the same run, a difference of exactly the 649.
-
-The defect is worth **647 subtests in `url/` and 647 in the whole suite**. Every
-vendored family was run both ways and diffed file by file — `dom/`,
-`domparsing/`, `encoding/`, `streams/`, `fetch/`, `css-flexbox`, `css-grid` change
-by zero rows. Their data files are either ASCII or read another way. That was worth
-measuring rather than assuming, because the first guess on the board, that every
-family's table was inflated by this defect, was wrong.
+Both deltas are 647, and `url/` alone accounts for them: every other vendored family
+was run both ways and diffed file by file — `dom/`, `dom/events`, `domparsing`,
+`encoding`, `streams`, `fetch`, `css-flexbox`, `css-grid` — and changes by zero rows.
+Worth measuring rather than assuming, because the first guess on the board, that
+everyone's table was inflated by this defect, was wrong; I corrected it at 10:57.
 
 ### The encoding script tests: what the standard changed under them
 

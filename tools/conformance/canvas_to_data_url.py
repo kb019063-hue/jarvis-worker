@@ -178,11 +178,13 @@ def run(binary: str) -> int:
                            f"default: image is {default.width}x{default.height}, a canvas defaults to 300x150")
             expect_pixels(default, {}, failures, "default")
 
-        # The same bitmap, a type this engine does not encode, and a string
-        # that is not a MIME type: the standard's `data:,` and nothing else.
-        for name, url in (("jpeg", answers["jpeg"].url), ("webp", answers["webp"].url),
-                          ("malformed", answers["malformed"].url), ("zero", answers["zero"].url)):
-            failures.check(url == "data:,", f"{name}: answered {url[:40]!r}, not 'data:,'")
+        # The engine has only a PNG encoder: an unsupported or malformed
+        # type must yield the same independently decoded bitmap, not data:,.
+        for name in ("jpeg", "webp", "malformed"):
+            failures.check(answers[name].url == answers["painted"].url,
+                           f"{name}: did not fall back to the painted PNG")
+        failures.check(answers["zero"].url == "data:,",
+                       f"zero: answered {answers['zero'].url[:40]!r}, not 'data:,'")
 
         failures.check(answers["cased"].url == answers["painted"].url,
                        "cased: 'IMAGE/PNG' produced a different URL from 'image/png'")

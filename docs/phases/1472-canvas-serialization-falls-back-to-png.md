@@ -11,6 +11,8 @@ other encoder is available. Argument string conversion still runs; the HTML
 canvas origin-clean check and the existing failure paths for empty or over-budget
 bitmaps and genuine encoding failure are unchanged. The old regression suites
 which expected rejection now check the fallback, including both worker kinds.
+The independent render-conformance oracle checks that unsupported requests equal
+the same decoded PNG; zero dimensions still require `data:,`.
 
 ## Verification
 

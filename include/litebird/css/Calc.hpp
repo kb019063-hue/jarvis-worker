@@ -388,6 +388,10 @@ inline bool sign_of(const CalcTriple& value, int& sign) {
     return true;
 }
 
+// Defined below, in the section that reads the families a value may hold; the
+// evaluator asks it which kind a product makes (Phase 1475).
+unsigned type_mask(const CalcNode& node);
+
 inline bool eval(const CalcNode& node, const CalcContext& ctx, CalcTriple& out) {
     switch (node.kind) {
         case CalcNode::Number:
@@ -465,31 +469,74 @@ inline bool eval(const CalcNode& node, const CalcContext& ctx, CalcTriple& out) 
         }
         case CalcNode::Product: {
             double factor = 1.0;
-            double px = 0.0, percent = 0.0;
+            CalcTriple typed;
             bool have_typed = false;
-            bool typed_dim = false;
+            double divisor = 0.0;
+            bool have_divisor = false;
             for (const auto& child : node.children) {
+                // A dimensioned divisor is not a value this evaluator can write
+                // down -- `1 / 1px` has no triple -- so it is read here as the
+                // magnitude the quotient will divide the numerator by.
+                if (child.kind == CalcNode::Invert && child.children.size() == 1u) {
+                    CalcTriple value;
+                    if (!eval(child.children.front(), ctx, value)) return false;
+                    if (value.dimension) {
+                        if (have_divisor) return false;
+                        have_divisor = true;
+                        divisor = value.px + value.percent;
+                        continue;
+                    }
+                    if (value.number == 0.0) return false;
+                    factor /= value.number;
+                    continue;
+                }
                 CalcTriple value;
                 if (!eval(child, ctx, value)) return false;
                 if (value.dimension) {
-                    if (have_typed) return false;
-                    have_typed = true;
-                    typed_dim = true;
-                    px = value.px;
-                    percent = value.percent;
-                } else {
-                    factor *= value.number;
+                    if (!have_typed) {
+                        have_typed = true;
+                        typed = value;
+                        continue;
+                    }
+                    // A second dimensioned factor is the product of two
+                    // lengths, which is a length again only when a divisor
+                    // cancels one of them -- `calc(2px * 1px / 1em)` is
+                    // `0.125px` in Chromium 158. Two lengths of separate
+                    // families (a length and a percentage) are not multiplied
+                    // here; that is a value neither reference writes.
+                    if (typed.percent != 0.0 || value.percent != 0.0) return false;
+                    typed.px *= value.px;
+                    continue;
                 }
+                factor *= value.number;
             }
             out = CalcTriple{};
+            if (have_divisor) {
+                // `a / b` of two `<length-percentage>`s is their ratio as a
+                // number; a divisor with no numerator (`2 / 1px`) has no type,
+                // and one that is zero makes the infinity the browser makes.
+                // With one length still standing in the numerator the ratio is
+                // a length again -- `calc(2px * 1px / 1em)` is `0.125px` in
+                // Chromium 158 -- and which of the two it is, is the count
+                // `type_mask` keeps (Phase 1475).
+                if (!have_typed) return false;
+                const double ratio = factor * ((typed.px + typed.percent) / divisor);
+                if ((type_mask(node) & ~1u) != 0u) {   // 1 is `calc_detail::kNumber`
+                    out.dimension = true;
+                    out.px = ratio;
+                    out.percent = 0.0;
+                } else {
+                    out.number = ratio;
+                }
+                return true;
+            }
             if (have_typed) {
                 out.dimension = true;
-                out.px = px * factor;
-                out.percent = percent * factor;
+                out.px = typed.px * factor;
+                out.percent = typed.percent * factor;
             } else {
                 out.number = factor;
             }
-            (void)typed_dim;
             return true;
         }
         case CalcNode::Function: {
@@ -647,13 +694,16 @@ inline int calc_classify(const CalcNode& node) {
             return have_dim ? 1 : 0;
         }
         case CalcNode::Product: {
-            int typed = 0;
-            for (const auto& child : node.children) {
-                const int child_class = calc_classify(child);
-                if (child_class == 2) return 2;
-                if (child_class == 1) ++typed;
-            }
-            return typed > 1 ? 2 : (typed == 1 ? 1 : 0);
+            // A product's type is a count of dimensioned factors, the divisors
+            // negative: one more in the numerator is that type, an equal count
+            // is a **number** (CSS Values 4 §10.9's division by a value of the
+            // same type), and anything else is no value. `type_mask` below is
+            // the one place that count lives, and this asks it: `calc(2px /
+            // 1em)` is a number, `calc(2px / 1em * 1px)` a length, `calc(1px *
+            // 1em)` and `calc(2 / 1px)` no value (Phase 1475). `kNumber` is 1.
+            const unsigned mask = calc_detail::type_mask(node);
+            if (mask == 0u) return 2;
+            return mask == 1u ? 0 : 1;
         }
         case CalcNode::Function: {
             const std::string& name = node.function;
@@ -1065,16 +1115,41 @@ inline unsigned type_mask(const CalcNode& node) {
             return 0;   // var(), env(), round(): filtered before this walk
         }
         case CalcNode::Product: {
-            unsigned mask = 0;
-            int typed = 0;
+            // A product's type is a **count** of dimensioned factors, the
+            // divisors negative: one more in the numerator is that type, an
+            // equal count is a number (CSS Values 4 §10.9's division by a value
+            // of the same type), and anything else is no value at all. A length
+            // and a percentage are one family here -- Chromium 158 reads
+            // `calc(50% / 25%)` as `2` and `calc(50% / 1px)` as `50` -- so a
+            // length-percentage of one count is written as both bits, which is
+            // what a caller asking "may this be a length" reads.
+            int length = 0;
+            int time = 0;
+            int angle = 0;
+            unsigned numerator = 0;   // what the factors that survive were made of
             for (const auto& child : node.children) {
-                const unsigned m = type_mask(child);
-                if (m == 0) return 0;
-                if (m == kNumber) continue;          // a scalar, or 1 / 2
-                if (++typed > 1) return 0;           // length x length
-                mask = m;
+                const bool inverts = child.kind == CalcNode::Invert && child.children.size() == 1u;
+                const unsigned m = type_mask(inverts ? child.children.front() : child);
+                if (m == 0u) return 0;
+                if (m == kNumber) continue;                 // a scalar, or 1 / 2
+                const int step = inverts ? -1 : 1;
+                if (!inverts) numerator |= m;
+                if ((m & ~(kLength | kPercent)) == 0u) length += step;
+                else if (m == kTime) time += step;
+                else if (m == kAngle) angle += step;
+                else return 0;                              // a min() of a time and a length
             }
-            return typed == 0 ? kNumber : mask;
+            if (length < 0 || time < 0 || angle < 0) return 0;
+            const int families = (length > 0 ? 1 : 0) + (time > 0 ? 1 : 0) + (angle > 0 ? 1 : 0);
+            if (families > 1) return 0;
+            if (length > 1 || time > 1 || angle > 1) return 0;
+            if (time == 1) return kTime;
+            if (angle == 1) return kAngle;
+            // The bits a caller reads: a product of percentages is a
+            // percentage (`zoom: calc(50% * 2)` is `calc(100%)`), a product of
+            // lengths a length, and a length-percentage the two bits.
+            if (length == 1) return numerator == 0u ? static_cast<unsigned>(kLength | kPercent) : numerator;
+            return kNumber;
         }
     }
     return 0;
@@ -1482,6 +1557,40 @@ inline bool calc_integer_round(const std::string& text, double& out) {
     return std::isfinite(out);
 }
 
+// Whether a calculation divides one length-percentage by another. Such a
+// declaration's *value* is the ratio as a number, but its *text* keeps the
+// division: Chromium 158 reads `zoom: calc(2px / 1em)` back as written and
+// computes `0.125`, and writes `calc(2px / 1px + 1)` with the product in
+// parentheses, where a plain `calc(1 + 2)` is folded to `calc(3)` (Phase 1463).
+// The callers that write a declaration back keep the text as written when this
+// holds rather than folding the number the ratio makes.
+inline bool has_dimension_quotient(const CalcNode& node) {
+    if (node.kind == CalcNode::Product) {
+        bool typed = false;
+        bool divisor = false;
+        for (const auto& child : node.children) {
+            if (child.kind == CalcNode::Invert && child.children.size() == 1u &&
+                calc_classify(child.children.front()) == 1) {
+                divisor = true;
+            } else if (calc_classify(child) == 1) {
+                typed = true;
+            }
+        }
+        if (typed && divisor) return true;
+    }
+    for (const auto& child : node.children) {
+        if (has_dimension_quotient(child)) return true;
+    }
+    return false;
+}
+
+// The same question of a text: whether the calculation it holds divides one
+// length-percentage by another. False for a text that does not parse.
+inline bool calc_keeps_dimension_quotient(const std::string& text) {
+    CalcNode root;
+    return calc_parse(text, root) && has_dimension_quotient(root);
+}
+
 // The folded canonical form of `text` (a calc(), or a min(), max() or clamp()
 // that is the whole value), when it is one the folded form covers; see the
 // header above. Returns false, and leaves `out` alone, for anything else.
@@ -1525,6 +1634,9 @@ inline bool canonicalize_calc_folded(const std::string& text, std::string& out,
     if (require_length && (mask & ~(calc_detail::kLength | calc_detail::kPercent)) != 0) {
         return false;
     }
+    // A division of one length-percentage by another is kept as written: the
+    // folded form has no term for it, and the references do not fold it.
+    if (has_dimension_quotient(root)) return false;
     calc_detail::Folded value;
     if (!calc_detail::linearize(root, value)) return false;
     if (value.rest.empty() && calc_detail::is_scalar(value)) return false;   // a bare number

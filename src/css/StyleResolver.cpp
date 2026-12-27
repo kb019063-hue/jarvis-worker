@@ -6354,6 +6354,46 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         // record the keyword (CSS Sizing 3 §5.1) and let layout measure it.
         if (prop == "width" && val == "fit-content") style.width_fit_content = true;
         if (prop == "height" && val == "fit-content") style.height_fit_content = true;
+        // A later declaration of the same property replaces the keyword, as
+        // it replaces a length (CSS Cascading 4 §3): `max-width: 100px;
+        // max-width: min-content` must not leave both in force.
+        if (prop == "width") style.width_keyword = SizeKeyword::None;
+        else if (prop == "height") style.height_keyword = SizeKeyword::None;
+        else if (prop == "min-width") style.min_width_keyword = SizeKeyword::None;
+        else if (prop == "max-width") style.max_width_keyword = SizeKeyword::None;
+        // `min-content` and `max-content` are the same kind of size — the
+        // cascade records the keyword, layout measures it (§5.1). Measured on
+        // the probe page of this phase: a block with `width: min-content` is
+        // as wide as its widest word (48.17 for "one two"), `width:
+        // max-content` one line, `max-width: min-content` caps an 800px block
+        // at the widest word, and `min-width: max-content` raises a 20px box
+        // to its content's one line. The keyword replaces a length that an
+        // earlier declaration of the property wrote, and on `width` and
+        // `height` it answers its used size through the computed style, on
+        // `min-width` and `max-width` the keyword itself.
+        if (val == "min-content" || val == "max-content") {
+            const SizeKeyword keyword = val == "min-content" ? SizeKeyword::MinContent
+                                                             : SizeKeyword::MaxContent;
+            if (prop == "width") {
+                style.width_keyword = keyword;
+                style.width = -1.0f;
+                style.width_percent = kNoPercent;
+                style.width_fit_content = false;
+            } else if (prop == "height") {
+                style.height_keyword = keyword;
+                style.height = -1.0f;
+                style.height_percent = kNoPercent;
+                style.height_fit_content = false;
+            } else if (prop == "min-width") {
+                style.min_width_keyword = keyword;
+                style.min_width = -1.0f;
+                style.min_width_percent = kNoPercent;
+            } else if (prop == "max-width") {
+                style.max_width_keyword = keyword;
+                style.max_width = -1.0f;
+                style.max_width_percent = kNoPercent;
+            }
+        }
     } else if (prop == "box-sizing") {
         if (val == "border-box") style.box_sizing = BoxSizing::BorderBox;
         else if (val == "content-box") style.box_sizing = BoxSizing::ContentBox;
@@ -8102,15 +8142,53 @@ std::string StyleResolver::resolve_calc_functions(const std::string& value, floa
         // first number a length parse reads and the rest it never sees. A `-`
         // is not counted: it signs a number in a list of values.
         if (closed) {
-            std::size_t fn_len_next = 0;
-            const std::size_t next_fn = find_math_fn(at, fn_len_next);
+            std::size_t next_len = 0;
+            const std::size_t next_fn = find_math_fn(i, next_len);
             const std::size_t span_end = next_fn == std::string::npos ? value.size() : next_fn;
-            if (span_end > at &&
-                value.substr(at, span_end - at).find_first_of("+*/") != std::string::npos) {
+            if (span_end > i &&
+                value.substr(i, span_end - i).find_first_of("+*/") != std::string::npos) {
                 return "invalid";
             }
         }
-        const float val = evaluate_calc_expression(expr_slice, reference_size, &valid);
+        // A calculation that divides one length-percentage by another makes a
+        // **number**, not a length (CSS Values 4 §10.9): what this substitution
+        // writes is a length in px, so a number is no length here and the
+        // declaration is invalid -- `width: calc(4px / 2px)` keeps its initial
+        // `auto` and `width: calc(1em / 1px)` is no declaration at all, as
+        // Chromium 158 answers (Phase 1463).
+        // A calculation that divides one length-percentage by another makes a
+        // **number**, not a length (CSS Values 4 §10.9) -- unless a dimension
+        // multiplies it back on, when it is a length again (`calc(2px / 1em *
+        // 1px)` is `0.125px` in Chromium 158). What this substitution writes is
+        // a length in px, so a value with no length part is no length here and
+        // the declaration is invalid: `width: calc(4px / 2px)` and `width:
+        // calc(1em / 1px)` keep their initial `auto` (Phase 1475).
+        const std::string_view whole(value);
+        const std::string call(whole.substr(fn_pos, (closed ? i : value.size()) - fn_pos));
+        if (valid) {
+            litebird::CalcNode node;
+            if (litebird::calc_parse(call, node) &&
+                (litebird::calc_detail::type_mask(node) &
+                 (litebird::calc_detail::kLength | litebird::calc_detail::kPercent)) == 0u) {
+                valid = false;
+            }
+        }
+        float val = valid ? evaluate_calc_expression(expr_slice, reference_size, &valid) : 0.0f;
+        if (!valid) {
+            // The lexer above predates the calculator in `Calc.hpp` and refuses
+            // shapes it can read -- a length multiplied by a length and divided
+            // by a third (`calc(2px * 1px / 1em)`, `0.125px` in Chromium 158).
+            // The typed evaluator is asked before the declaration is called no
+            // length at all (Phase 1475).
+            litebird::CalcContext ctx;
+            ctx.em = m_em_base;
+            ctx.rem = m_root_font_size;
+            litebird::CalcTriple triple;
+            if (litebird::calc_eval_text(call, ctx, triple) && triple.dimension && triple.percent == 0.0) {
+                val = static_cast<float>(triple.px);
+                valid = true;
+            }
+        }
         result += valid ? std::to_string(val) + "px" : std::string("invalid");
         at = closed ? i : value.size();
     }

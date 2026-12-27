@@ -1642,7 +1642,7 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
     // answered 16 where Chromium 158 answers 400 (trial of #1273).
     bool width_from_measure = false;
     if (!ignore_own_width &&
-        (s.width_fit_content ||
+        (s.width_fit_content || s.width_keyword != SizeKeyword::None ||
          (s.is_inline_block() && s.width < 0.0f && !is_flex_or_grid_item))) {
         width_from_measure = true;
         const float min_content = std::max(
@@ -1650,7 +1650,16 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
         const float max_content = std::max(
             min_content, max_content_width(*this, 0.0f) - h_padding_border);
         const float available = std::max(0.0f, containing_width - total_horizontal_spacing);
-        dimensions.content.width = std::min(max_content, std::max(min_content, available));
+        // A keyword is the size itself, where `fit-content` clamps it against
+        // the available width (CSS Sizing 3 §5.1): `width: min-content` is
+        // the widest word and `width: max-content` the whole text one line,
+        // however wide or narrow the containing block is (measured: the
+        // min-content block of "one two three four" with a 1px border is
+        // 50.17 wide and four lines tall, the max-content one 175.39 and one).
+        dimensions.content.width =
+            s.width_keyword == SizeKeyword::MinContent ? min_content
+            : s.width_keyword == SizeKeyword::MaxContent ? max_content
+            : std::min(max_content, std::max(min_content, available));
     }
 
     // CSS Sizing 4 §5: a definite height transfers to the width — a block
@@ -1662,6 +1671,7 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
     // inside a measured width — keeps the width it had (row 155).
     if (!ignore_own_width && !s.is_out_of_flow() && !s.is_floated() &&
         s.height >= 0.0f && s.width < 0.0f && !s.width_fit_content &&
+        s.width_keyword == SizeKeyword::None &&
         !parent_is_flex_or_grid && !cb_intrinsic) {
         float rn = 0.0f;
         float rd = 1.0f;
@@ -1687,10 +1697,35 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
             std::max(0.0f, s.max_width - h_padding_border) : s.max_width;
         dimensions.content.width = std::min(dimensions.content.width, max_w);
     }
+    if (s.max_width_keyword != SizeKeyword::None) {
+        // A keyword constraint is the content's own size, and is read in
+        // content-box terms whatever `box-sizing` says — measured: `width:
+        // 800px; max-width: min-content; border: 1px` is 50.17 wide in
+        // Chromium 158 (the 48.17 word plus the two borders), where a length
+        // under `border-box` would subtract them. It applies beside a length
+        // `width`, and the maximum is applied before the minimum, as the
+        // lengths do (CSS 2.1 §10.4).
+        // `ignore_width` measures the box's own content where a definite
+        // `width` would be read back as the size (`min_content_width` gives a
+        // definite width's box that width) — the keyword is what the content
+        // needs, not what the width says.
+        const float keyword = std::max(
+            0.0f, s.max_width_keyword == SizeKeyword::MinContent
+                      ? min_content_width(*this, 0.0f, true) - h_padding_border
+                      : max_content_width(*this, 0.0f, 0.0f, true) - h_padding_border);
+        dimensions.content.width = std::min(dimensions.content.width, keyword);
+    }
     if (s.min_width >= 0.0f) {
         float min_w = (s.box_sizing == BoxSizing::BorderBox) ?
             std::max(0.0f, s.min_width - h_padding_border) : s.min_width;
         dimensions.content.width = std::max(dimensions.content.width, min_w);
+    }
+    if (s.min_width_keyword != SizeKeyword::None) {
+        const float keyword = std::max(
+            0.0f, s.min_width_keyword == SizeKeyword::MinContent
+                      ? min_content_width(*this, 0.0f, true) - h_padding_border
+                      : max_content_width(*this, 0.0f, 0.0f, true) - h_padding_border);
+        dimensions.content.width = std::max(dimensions.content.width, keyword);
     }
 
     // The width this box hands its children: a measured one (shrink-to-fit,
@@ -1713,7 +1748,8 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
     // and section 4, both of which run after the children.
     float ratio_content_height = -1.0f;
     if (!ignore_own_width && !s.is_out_of_flow() && !s.is_floated() &&
-        s.height < 0.0f && !s.height_fit_content) {
+        s.height < 0.0f && !s.height_fit_content &&
+        s.height_keyword == SizeKeyword::None) {
         float rn = 0.0f;
         float rd = 1.0f;
         if (preferred_ratio(s, rn, rd)) {
@@ -2274,6 +2310,11 @@ static bool item_lays_out_at_its_area(const LayoutBox& box) {
     auto p = box.parent.lock();
     if (!p || !box.style || !p->style) return false;
     if (p->box_type == BoxType::GridNode) {
+        // A keyword `width` is a size of its own and is not stretched over
+        // (CSS Grid 1 §6.6, the same `width` beats `stretch` a length is):
+        // Chromium 158 lays a grid item with `width: max-content` holding
+        // "one two three" out 127.23px wide inside an 800px area.
+        if (box.style->width_keyword != SizeKeyword::None) return false;
         return resolve_item_align(box.style->justify_self, p->style->justify_items) ==
                AlignItems::Stretch;
     }
@@ -2450,10 +2491,35 @@ void LayoutBox::layout_flex(float containing_width) {
             std::max(0.0f, s.max_width - h_padding_border) : s.max_width;
         dimensions.content.width = std::min(dimensions.content.width, max_w);
     }
+    if (s.max_width_keyword != SizeKeyword::None) {
+        // A keyword constraint is the content's own size, and is read in
+        // content-box terms whatever `box-sizing` says — measured: `width:
+        // 800px; max-width: min-content; border: 1px` is 50.17 wide in
+        // Chromium 158 (the 48.17 word plus the two borders), where a length
+        // under `border-box` would subtract them. It applies beside a length
+        // `width`, and the maximum is applied before the minimum, as the
+        // lengths do (CSS 2.1 §10.4).
+        // `ignore_width` measures the box's own content where a definite
+        // `width` would be read back as the size (`min_content_width` gives a
+        // definite width's box that width) — the keyword is what the content
+        // needs, not what the width says.
+        const float keyword = std::max(
+            0.0f, s.max_width_keyword == SizeKeyword::MinContent
+                      ? min_content_width(*this, 0.0f, true) - h_padding_border
+                      : max_content_width(*this, 0.0f, 0.0f, true) - h_padding_border);
+        dimensions.content.width = std::min(dimensions.content.width, keyword);
+    }
     if (s.min_width >= 0.0f) {
         float min_w = (s.box_sizing == BoxSizing::BorderBox) ?
             std::max(0.0f, s.min_width - h_padding_border) : s.min_width;
         dimensions.content.width = std::max(dimensions.content.width, min_w);
+    }
+    if (s.min_width_keyword != SizeKeyword::None) {
+        const float keyword = std::max(
+            0.0f, s.min_width_keyword == SizeKeyword::MinContent
+                      ? min_content_width(*this, 0.0f, true) - h_padding_border
+                      : max_content_width(*this, 0.0f, 0.0f, true) - h_padding_border);
+        dimensions.content.width = std::max(dimensions.content.width, keyword);
     }
 
     // Filter in-flow children
@@ -2538,6 +2604,15 @@ void LayoutBox::layout_flex(float containing_width) {
             if (cs.flex_basis >= 0.0f || cs.width >= 0.0f) {
                 float declared = (cs.flex_basis >= 0.0f) ? cs.flex_basis : cs.width;
                 base = (cs.box_sizing == BoxSizing::BorderBox) ? std::max(0.0f, declared - h_pb) : declared;
+            } else if (cs.width_keyword != SizeKeyword::None) {
+                // A keyword width is the item's base size (CSS Flexbox 1 §4.1
+                // takes the `width` for it): `min-content` is the widest word
+                // and `max-content` the one line, as the flex container's own
+                // auto width reads them.
+                base = std::max(0.0f, (cs.width_keyword == SizeKeyword::MinContent
+                                           ? min_content_width(*child, 0.0f)
+                                           : max_content_width(*child, 0.0f)) -
+                                          h_pb);
             } else {
                 base = std::max(0.0f, max_content_width(*child, 0.0f) - h_pb);
             }
@@ -3327,10 +3402,35 @@ void LayoutBox::layout_grid(float containing_width) {
             std::max(0.0f, s.max_width - h_padding_border) : s.max_width;
         dimensions.content.width = std::min(dimensions.content.width, max_w);
     }
+    if (s.max_width_keyword != SizeKeyword::None) {
+        // A keyword constraint is the content's own size, and is read in
+        // content-box terms whatever `box-sizing` says — measured: `width:
+        // 800px; max-width: min-content; border: 1px` is 50.17 wide in
+        // Chromium 158 (the 48.17 word plus the two borders), where a length
+        // under `border-box` would subtract them. It applies beside a length
+        // `width`, and the maximum is applied before the minimum, as the
+        // lengths do (CSS 2.1 §10.4).
+        // `ignore_width` measures the box's own content where a definite
+        // `width` would be read back as the size (`min_content_width` gives a
+        // definite width's box that width) — the keyword is what the content
+        // needs, not what the width says.
+        const float keyword = std::max(
+            0.0f, s.max_width_keyword == SizeKeyword::MinContent
+                      ? min_content_width(*this, 0.0f, true) - h_padding_border
+                      : max_content_width(*this, 0.0f, 0.0f, true) - h_padding_border);
+        dimensions.content.width = std::min(dimensions.content.width, keyword);
+    }
     if (s.min_width >= 0.0f) {
         float min_w = (s.box_sizing == BoxSizing::BorderBox) ?
             std::max(0.0f, s.min_width - h_padding_border) : s.min_width;
         dimensions.content.width = std::max(dimensions.content.width, min_w);
+    }
+    if (s.min_width_keyword != SizeKeyword::None) {
+        const float keyword = std::max(
+            0.0f, s.min_width_keyword == SizeKeyword::MinContent
+                      ? min_content_width(*this, 0.0f, true) - h_padding_border
+                      : max_content_width(*this, 0.0f, 0.0f, true) - h_padding_border);
+        dimensions.content.width = std::max(dimensions.content.width, keyword);
     }
 
     // Filter in-flow children
@@ -3859,7 +3959,7 @@ void LayoutBox::layout_grid(float containing_width) {
                 // here because the intrinsic size is no longer written into
                 // the style (see `populate_special_element_box`), which is what
                 // this test used to rely on.
-                if (item_cs.width < 0.0f &&
+                if (item_cs.width < 0.0f && item_cs.width_keyword == SizeKeyword::None &&
                     (child->box_type != BoxType::ImageNode ||
                      (child->is_iframe_node() && item_cs.justify_self == AlignSelf::Stretch))) {
                     float item_h_extra = child->dimensions.margin.left + child->dimensions.margin.right +
@@ -4590,7 +4690,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
                 const bool item = pflex && !s.is_out_of_flow() && !s.is_floated() &&
                                   item_lays_out_at_its_area(*this);
                 const bool own_fit =
-                    s.width_fit_content ||
+                    s.width_fit_content || s.width_keyword != SizeKeyword::None ||
                     (s.is_inline_block() && s.width < 0.0f && !ignore_own_width && !item);
                 const bool width_definite =
                     s.width >= 0.0f ? (s.width_percent == kNoPercent || !cb_intrinsic)
@@ -4668,13 +4768,18 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
     // Skipped when `ignore_own_width` says the width is the outside's answer
     // (a flex item's second layout, row 106): the `else` above has already
     // taken the width it was given, and the formula would take it back.
-    if (s.width_fit_content && !ignore_own_width) {
+    if ((s.width_fit_content || s.width_keyword != SizeKeyword::None) && !ignore_own_width) {
         const float min_content = std::max(
             0.0f, min_content_width(*this, 0.0f) - h_padding_border);
         const float max_content = std::max(
             min_content, max_content_width(*this, 0.0f) - h_padding_border);
         const float available = std::max(0.0f, containing_width - total_horizontal_spacing);
-        dimensions.content.width = std::min(max_content, std::max(min_content, available));
+        // A keyword is the size itself, not a clamp against the available
+        // width — the measured-width path above records why.
+        dimensions.content.width =
+            s.width_keyword == SizeKeyword::MinContent ? min_content
+            : s.width_keyword == SizeKeyword::MaxContent ? max_content
+            : std::min(max_content, std::max(min_content, available));
     }
     // CSS Sizing 4 §5: a definite height transfers to the width, so a box
     // whose `height` is set and whose `width` is auto is as wide as the ratio
@@ -4732,11 +4837,29 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
                           : s.max_width;
         dimensions.content.width = std::min(dimensions.content.width, max_w);
     }
+    if (s.max_width_keyword != SizeKeyword::None) {
+        // `ignore_width` measures the box's own content where a definite
+        // `width` would be read back as the size (`min_content_width` gives a
+        // definite width's box that width) — the keyword is what the content
+        // needs, not what the width says.
+        const float keyword = std::max(
+            0.0f, s.max_width_keyword == SizeKeyword::MinContent
+                      ? min_content_width(*this, 0.0f, true) - h_padding_border
+                      : max_content_width(*this, 0.0f, 0.0f, true) - h_padding_border);
+        dimensions.content.width = std::min(dimensions.content.width, keyword);
+    }
     if (s.min_width >= 0.0f) {
         float min_w = (s.box_sizing == BoxSizing::BorderBox)
                           ? std::max(0.0f, s.min_width - h_padding_border)
                           : s.min_width;
         dimensions.content.width = std::max(dimensions.content.width, min_w);
+    }
+    if (s.min_width_keyword != SizeKeyword::None) {
+        const float keyword = std::max(
+            0.0f, s.min_width_keyword == SizeKeyword::MinContent
+                      ? min_content_width(*this, 0.0f, true) - h_padding_border
+                      : max_content_width(*this, 0.0f, 0.0f, true) - h_padding_border);
+        dimensions.content.width = std::max(dimensions.content.width, keyword);
     }
 
     float available_width = dimensions.content.width;
@@ -6323,7 +6446,13 @@ void LayoutBox::resolve_out_of_flow_positions(const std::shared_ptr<LayoutBox>& 
                 const float available = std::max(0.0f, layout_width - ml - mr - h_edges);
                 const float min_content = std::max(0.0f, min_content_width(*box, 0.0f) - h_edges);
                 const float max_content = std::max(min_content, max_content_width(*box, 0.0f) - h_edges);
-                const float content_width = std::min(max_content, std::max(min_content, available));
+                // A keyword width on an absolutely positioned box is the size
+                // itself, not a shrink-to-fit against what is left over (CSS
+                // Sizing 3 §5.1), as in `layout_block`'s measured-width path.
+                const float content_width =
+                    bs.width_keyword == SizeKeyword::MinContent ? min_content
+                    : bs.width_keyword == SizeKeyword::MaxContent ? max_content
+                    : std::min(max_content, std::max(min_content, available));
                 layout_width = content_width + ml + mr + h_edges;
             }
 

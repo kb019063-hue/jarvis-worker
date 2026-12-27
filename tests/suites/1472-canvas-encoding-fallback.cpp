@@ -33,7 +33,8 @@ TEST(canvas_serialization_falls_back_to_png) {
         og1472.fillStyle = '#12ab34'; og1472.fillRect(0, 0, 2, 1);
         oc1472.convertToBlob({type:'image/gif'}).then(function(b) { off1472.push(b); });
         oc1472.convertToBlob({type:'image/png;foo=bar'}).then(function(b) { off1472.push(b); });
-        new OffscreenCanvas(0,2).convertToBlob({type:'image/gif'}).catch(function(e) { errors1472.push(e.name); });
+        var zero1472 = new OffscreenCanvas(0,2); zero1472.getContext('2d');
+        zero1472.convertToBlob({type:'image/gif'}).catch(function(e) { errors1472.push(e.name); });
     )JS");
     assert(js.eval("callbacks1472.length === 0").is_truthy());
     EventLoop::default_loop().run_until_idle(std::chrono::seconds(5));

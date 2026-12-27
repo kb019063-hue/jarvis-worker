@@ -22,12 +22,15 @@ empty bitmap, and equality of the returned PNG data URLs.
 
 `make -j2 suite SUITE=tests/suites/1472-canvas-encoding-fallback.cpp` passes:
 it checks decoded PNG pixel values, data URLs and blobs, asynchronous callbacks,
-OffscreenCanvas promises, PNG signatures, zero dimensions, and conversion side
-effects. The pre-existing Blob, worker, origin-clean and zero-size suites remain
+OffscreenCanvas promises, PNG signatures, zero dimensions with a context, and
+conversion side effects. Chromium 158 also returned PNG blobs and signatures
+for four unsupported or parameterized types in both Blob doors. The pre-existing Blob, worker, origin-clean and zero-size suites remain
 part of `make test`.
 
 ## Still open
 
 JPEG and WebP encoders and quality handling are not implemented: requesting
 those formats falls back to PNG here, whereas browsers can encode them. Cached
-Path2D flattening also remains open.
+Path2D flattening also remains open. Chromium rejects `convertToBlob` without a
+rendering context with `InvalidStateError`; this pre-existing discrepancy is
+not repaired here.

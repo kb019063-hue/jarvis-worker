@@ -251,6 +251,16 @@ inline bool is_html_element(const Node& node, const char* tag) {
 #define LITEBIRD_DOM_TAG(name, tag) \
     inline bool name(const Node& node) { return ::litebird::dom::is_html_element(node, tag); }
 
+/// `scrollWidth`/`scrollHeight` of an element, in its own CSS pixels: the
+/// scrollable overflow, rounded to nearest and divided by the zoom the box was
+/// laid out at (Phases 1295 and 1355). One definition, so a scroll offset — an
+/// element's or the document's — clamps against exactly what the getters answer.
+struct ScrollArea {
+    float width;
+    float height;
+};
+ScrollArea scroll_area(const Element& element);
+
 inline std::shared_ptr<Element> shared(Element& element) {
     return std::static_pointer_cast<Element>(element.shared_from_this());
 }

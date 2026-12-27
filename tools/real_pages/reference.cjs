@@ -4,6 +4,15 @@ const path = require('node:path');
 const puppeteer = require('puppeteer-core');
 const packaged = require('@sparticuz/chromium');
 const {pages} = require('./pages.json');
+// The frozen set's reference build, stated in the tree and not only in the
+// install line of tools/real_pages/README.md: @sparticuz/chromium@131.0.1 ships
+// HeadlessChrome/131.0.6778.0. The parity lane measures a different Chromium --
+// tools/reference/diff_reference.py pins CHROMIUM_VERSION 158.0.0 -- so a
+// browsing score is a 131-era answer, which BROWSING-HANDOFF.md now says where
+// each score is claimed. A run on another build is still recorded, and says so
+// on stderr, because it is not comparable with rerun-01..08 or the holdouts.
+const REFERENCE_PACKAGE = '@sparticuz/chromium@131.0.1';
+const REFERENCE_BUILD = '131.0.6778.0';
 const [root, out] = process.argv.slice(2);
 const origin = 'http://snapshot.test';
 const mime = {html:'text/html; charset=utf-8',css:'text/css',js:'text/javascript',svg:'image/svg+xml',png:'image/png',woff2:'font/woff2',json:'application/json'};
@@ -69,7 +78,10 @@ async function run() {
       } catch (e) {row.error=String(e);} finally {await ctx.close();}
       console.log(i+1, row.passed, row.error??row.observed??'');
     }
-    await fs.writeFile(path.join(out,'reference.json'),JSON.stringify({browser:await browser.version(),results},null,2));
+    const measured = await browser.version();
+    const matches = measured.includes(REFERENCE_BUILD);
+    if (!matches) console.error(`reference.cjs: the reference browser is ${measured}, not the pinned ${REFERENCE_BUILD} (${REFERENCE_PACKAGE}); this run does not compare with the reruns that recorded ${REFERENCE_BUILD}`);
+    await fs.writeFile(path.join(out,'reference.json'),JSON.stringify({browser:measured,reference_package:REFERENCE_PACKAGE,reference_pinned:matches,results},null,2));
   } finally {await browser.close();}
 }
 run().catch(e=>{console.error(e);process.exitCode=1;});

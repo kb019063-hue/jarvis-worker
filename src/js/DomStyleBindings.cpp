@@ -517,6 +517,9 @@ EofMath recover_eof_length_math(const std::string& text, const std::string& prop
     return EofMath::Accepted;
 }
 
+bool integer_property(const std::string& name);
+std::string integer_declared_text(const std::string& name, const std::string& value);
+
 // Every `calc()`/`min()`/`max()`/`clamp()` a value holds is written back in the
 // folded, sorted form both references give it (Phase 1211). The property
 // normalisers that take a value apart and put it back together again — a grid
@@ -529,6 +532,9 @@ EofMath recover_eof_length_math(const std::string& text, const std::string& prop
 // text it had, which is what both references do with the ones they keep too.
 std::string fold_math_functions(const std::string& property, const std::string& value) {
     if (is_custom_property(property)) return value;
+    // Integer normalization already folded this number without dropping the
+    // precision the cascade needs. The public writer below applies six digits.
+    if (integer_property(property)) return value;
     const std::string lower = ascii_lower(value);
     // A declaration that holds a `var()` or an `env()` is kept as it was
     // written, whole (CSS Variables 1 §3.1): its text is not parsed until the
@@ -1555,6 +1561,24 @@ const std::unordered_map<std::string, PropertyRule>& property_rules() {
         return rules;
     }();
     return s_rules;
+}
+
+bool integer_property(const std::string& name) {
+    if (name.empty()) return false;
+    const auto rule = property_rules().find(name);
+    return rule != property_rules().end() && rule->second.kind == ValueKind::Integer;
+}
+
+// A plain integer token keeps its digits. A static calculation in the same
+// slot writes a CSS number: six significant digits, including an exponent when
+// needed. The internal value is deliberately not used as the public text.
+std::string integer_declared_text(const std::string& name, const std::string& value) {
+    if (!is_function_value(ascii_lower(value), "calc") || !integer_property(name)) return value;
+    const std::string lower = ascii_lower(value);
+    litebird::CalcTriple triple;
+    if (!litebird::calc_detail::operator_spacing_ok(lower) ||
+        !litebird::calc_eval_text(lower, litebird::CalcContext{}, triple) || triple.dimension) return value;
+    return "calc(" + litebird::calc_num_text(triple.number) + ")";
 }
 
 // The grid properties have a grammar of their own (include/litebird/css/
@@ -3918,17 +3942,17 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                     // (CSS Values 4 §10.1), so `calc( 1+2 )` is refused — the
                     // parser here is willing where the browser is not.
                     if (triple.dimension || !litebird::calc_detail::operator_spacing_ok(math)) return false;
-                    // A fraction keeps a number's six significant digits
-                    // (`calc(1/3)` reads `calc(0.333333)`, `calc(10/4)` reads
-                    // `calc(2.5)`) and the computed value rounds that to the
-                    // integer; an integer keeps its own digits, so that the
-                    // computed value read back from this text is the integer
-                    // the calculation made — Chromium 158 writes
-                    // `calc(1234567)` as `calc(1.23457e+06)` and computes
-                    // `1234567`, a pair no folded text holds (Phase 1284).
+                    // The public calculation uses six digits, but the cascade
+                    // must round the original value, not that public spelling:
+                    // `calc(1234567)` reads `calc(1.23457e+06)` and computes
+                    // `1234567`, not `1234570`. Keep a round-tripping spelling
+                    // around the six-digit boundary, including fractions there.
                     const bool integral = triple.number == std::floor(triple.number);
-                    out = "calc(" + (integral ? litebird::calc_integer_text(triple.number)
-                                              : litebird::calc_num_text(triple.number)) + ")";
+                    const std::string number = std::fabs(triple.number) >= 999999.0
+                        ? litebird::calc_exact_num_text(triple.number)
+                        : integral ? litebird::calc_integer_text(triple.number)
+                                   : litebird::calc_num_text(triple.number);
+                    out = "calc(" + number + ")";
                     return true;
                 }
                 // A calculation waiting on a `var()` or an `env()` is kept as
@@ -6265,6 +6289,14 @@ public:
         return const_cast<Entry*>(static_cast<const Block*>(this)->find(name));
     }
 
+    bool has_integer_precision() const {
+        for (const Entry& entry : entries) {
+            if (integer_property(entry.name) && integer_declared_text(entry.name, entry.value) != entry.value)
+                return true;
+        }
+        return false;
+    }
+
     // A parsed declaration list keeps each winner at its application place,
     // including longhands expanded from a shorthand. store() deliberately
     // replaces in place for script writes; only the completed parse sorts.
@@ -6353,7 +6385,7 @@ public:
     // computes `none`, and this engine keeps the computed value right by
     // writing the two longhands and not the shorthand.
     static std::string serialize_inline(const InlineShorthandDef& def, const Block& block,
-                                        bool for_text = false) {
+                                        bool for_text = false, bool exact_integers = false) {
         std::vector<std::string> values;
         values.reserve(def.longhands.size());
         bool first_imp = false;
@@ -6362,7 +6394,7 @@ public:
             if (!e) return std::string();
             if (i == 0) first_imp = e->important;
             else if (e->important != first_imp) return std::string();
-            values.push_back(e->value);
+            values.push_back(exact_integers ? e->value : integer_declared_text(def.longhands[i], e->value));
         }
         // A shorthand whose longhands all carry the same CSS-wide keyword is
         // written as that keyword (like put_together does).
@@ -6839,7 +6871,7 @@ public:
             }
             if (!parts_of(name) && !find_shorthand(name)) {
                 const Entry* entry = find(name);
-                return entry ? background_list_read_text(name, entry->value) : std::string();
+                return entry ? background_list_read_text(name, integer_declared_text(name, entry->value)) : std::string();
             }
             // Otherwise: assemble from the longhands like the non-inline
             // case does (the shorthand machinery wrote them).
@@ -6893,7 +6925,7 @@ public:
         const Shorthand* shorthand = find_shorthand(name);
         if (!shorthand) {
             const Entry* entry = find(name);
-            return entry ? entry->value : std::string();
+            return entry ? integer_declared_text(name, entry->value) : std::string();
         }
         if (shorthand->kind == ShorthandKind::Background) {
             const Entry* entry = find(name);
@@ -7290,11 +7322,12 @@ public:
         return old;
     }
 
-    std::string text(bool inline_mode = false) const {
+    std::string text(bool inline_mode = false, bool exact_integers = false) const {
         std::string out;
         auto write = [&](const std::string& name, const std::string& value, bool important) {
             if (!out.empty()) out += ' ';
-            out += name + ": " + value + (important ? " !important;" : ";");
+            out += name + ": " + (exact_integers ? value : integer_declared_text(name, value)) +
+                   (important ? " !important;" : ";");
         };
         // A `mask` longhand's list as text, a slot no layer filled written as
         // that property's initial value: an empty slot is no value at all, and
@@ -7453,7 +7486,7 @@ public:
                     // none, none, none` beside a three-entry `mask-repeat` is
                     // `space round, none, repeat-y, none`, which reads back as
                     // four repeats (Phase 1005's suite).
-                    const std::string serialized = serialize_inline(*def, *this, /*for_text=*/true);
+                    const std::string serialized = serialize_inline(*def, *this, /*for_text=*/true, exact_integers);
                     if (!serialized.empty()) {
                         write(def->name, serialized, find(def->longhands[0])->important);
                         write_mask_longhands(*def, serialized);
@@ -7510,7 +7543,7 @@ public:
                         }
                         if (!whole) continue;
                     }
-                    const std::string serialized = serialize_inline(def, *this, /*for_text=*/true);
+                    const std::string serialized = serialize_inline(def, *this, /*for_text=*/true, exact_integers);
                     if (serialized.empty()) {
                         // `mask` is the one shorthand whose text may not read
                         // back into the longhands it stands for and still be
@@ -7526,7 +7559,7 @@ public:
                         // attribute reads `mask` as the browser does (task
                         // 1125, the loss #1100 wrote down).
                         if (!(inline_mode && def.name == "mask")) continue;
-                        const std::string composed = serialize_inline(def, *this, /*for_text=*/false);
+                        const std::string composed = serialize_inline(def, *this, /*for_text=*/false, exact_integers);
                         if (composed.empty()) continue;
                         write(def.name, composed, entry.important);
                         // Every longhand this text does not give back is
@@ -7610,7 +7643,7 @@ public:
                         // for the write, so refuse the composition and let the
                         // loop write each one.
                         if (background_text_as_longhands && def->name == "background") continue;
-                        const std::string serialized = serialize_inline(*def, *this);
+                        const std::string serialized = serialize_inline(*def, *this, /*for_text=*/false, exact_integers);
                         if (serialized.empty()) {
                             // A shorthand kept whole because its value is a
                             // `var()` the grammar cannot look through: its own
@@ -11364,8 +11397,9 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     }
     std::vector<RawDeclaration> inline_declarations;
     if (pseudo_element.empty()) {
-        if (const std::string* inline_text = element.attribute("style")) {
-            inline_declarations = parse_declarations(*inline_text);
+        const std::string& inline_text = element.style_attribute_for_cascade();
+        if (!inline_text.empty()) {
+            inline_declarations = parse_declarations(inline_text);
             for (const auto& declaration : inline_declarations) {
                 matched.push_back({declaration.important ? 5 : 2, 0, &declaration, false, true});
             }
@@ -16706,7 +16740,7 @@ struct StyleState : JsExotic {
         }
         if (has_source && *attribute == source) return;
         block.clear();
-        apply_declarations(block, *attribute, true);
+        apply_declarations(block, element->style_attribute_for_cascade(), true);
         source = *attribute;
         has_source = true;
     }
@@ -16719,7 +16753,9 @@ struct StyleState : JsExotic {
             std::vector<RawDeclaration>* declarations = rule_declarations(*rule);
             if (!declarations) return;
             declarations->clear();
-            for (const auto& declaration : parse_declarations(source)) {
+            const std::string stored = font_face() || !block.has_integer_precision()
+                ? source : block.text(true, /*exact_integers=*/true);
+            for (const auto& declaration : parse_declarations(stored)) {
                 if (!font_face() && !is_css_property(declaration.name)) continue;
                 declarations->push_back(declaration);
             }
@@ -16739,12 +16775,15 @@ struct StyleState : JsExotic {
             if (e.implicit && background_family(e.name)) e.implicit = false;
         }
         source = block.text(!computed);
+        const std::string precise = block.has_integer_precision()
+            ? block.text(!computed, /*exact_integers=*/true) : source;
         for (std::size_t i = 0; i < block.entries.size() && i < was_implicit.size(); ++i)
             block.entries[i].implicit = was_implicit[i];
         block.background_text_as_longhands = false;
         block.mask_text_as_longhands = false;
         has_source = true;
         element->set_attribute("style", source);
+        element->set_style_attribute_precision(precise);
     }
 
     void refuse_write() const {

@@ -752,6 +752,7 @@ void Element::attribute_changed(const Attribute& attribute, const std::string* o
     const std::string* ns = attribute.ns;
     const bool had_old = old_value != nullptr;
     const std::string old_val = had_old ? *old_value : std::string();
+    if (!ns && local == "style" && (!had_old || old_val != value)) clear_style_attribute_precision();
     mark_needs_layout();
     bump_tree_version();
     if (!is_foreign() && !ns && local == "popover" && m_rare && m_rare->popover_open) {
@@ -790,6 +791,7 @@ void Element::attribute_removed(const Attribute& attribute, const std::string& o
     const std::string name = attribute.name;
     const std::string local = std::string(attribute.local_name());
     const std::string* ns = attribute.ns;
+    if (!ns && local == "style") clear_style_attribute_precision();
     mark_needs_layout();
     bump_tree_version();
     if (!is_foreign() && !ns && local == "popover") set_popover_open(false);

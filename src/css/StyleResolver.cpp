@@ -7956,7 +7956,7 @@ ComputedStyle StyleResolver::resolve_backdrop(const std::shared_ptr<Element>& el
 
 
 bool StyleResolver::get_inline_property(const Element& el, const std::string& prop, std::string& out) const {
-    std::string style = el.get_attribute("style");
+    std::string style = el.style_attribute_for_cascade();
     if (style.empty()) return false;
     bool found = false;
     std::string want = prop;
@@ -8786,7 +8786,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
 
     // 3. Inline style attribute
     std::vector<Declaration> inline_declarations;
-    std::string inline_style = element->get_attribute("style");
+    std::string inline_style = element->style_attribute_for_cascade();
     if (!inline_style.empty()) {
         std::string dummy_css = "* { " + inline_style + " }";
         auto sheet = CssParser::parse(dummy_css);

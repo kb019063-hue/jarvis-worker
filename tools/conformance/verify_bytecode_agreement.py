@@ -1294,6 +1294,58 @@ AGREES: list[Case] = [
     Case("try{[...42];'ok'}catch(e){e.name}", "spread number throws TypeError"),
     Case("try{[...{}];'ok'}catch(e){e.name}", "spread plain object throws TypeError"),
     Case("let log=[];function boom(){log.push('boom');throw 'E'}let r='ok';try{let a=[...[1,2],boom(),3]}catch(e){r='caught:'+e}finally{log.push('fin')}r+'|'+log.join(',')", "element throwing after spread unwinds"),
+    # Phase 1466: ECMAScript numeric, relational, equality, bitwise,
+    # exponentiation, nullish, compound/logical assignment, and BigInt parity.
+    Case("\"10\" < \"2\"", "lexicographical string comparison"),
+    Case("\"b\" > \"a\"", "string greater than"),
+    Case("undefined < 1", "undefined relational conversion"),
+    Case("NaN <= NaN", "NaN less equal false"),
+    Case("9007199254740993n > 9007199254740992", "exact BigInt vs double greater"),
+    Case("10n >= \"10\"", "BigInt vs integer string greater equal"),
+    Case("10n <= \"invalid\"", "BigInt vs unparseable string indeterminate"),
+    Case("null == undefined", "null loosely equals undefined"),
+    Case("null != undefined", "null not-equal undefined false"),
+    Case("1 == true", "boolean loose equality"),
+    Case("0n == \"\"", "zero BigInt loosely equals empty string"),
+    Case("1e21 == 1000000000000000000000n", "BigInt exact equality beside Number"),
+    Case("9007199254740993n == 9007199254740992", "BigInt strict beyond double precision"),
+    Case("100000000000000000000n + 1n", "exact BigInt addition"),
+    Case("\"a\" + 1n", "string plus BigInt"),
+    Case("try{1n + 1}catch(e){e.name}", "BigInt plus Number throws TypeError"),
+    Case("undefined - 1", "undefined ToNumber arithmetic gives NaN"),
+    Case("\"abc\" * 2", "non-numeric string ToNumber gives NaN"),
+    Case("try{Symbol(\"s\") - 1}catch(e){e.name}", "Symbol ToNumeric throws TypeError"),
+    Case("7n / 3n", "BigInt truncating division"),
+    Case("(-7n) % 3n", "BigInt remainder sign"),
+    Case("try{1n / 0n}catch(e){e.name}", "BigInt division by zero throws RangeError"),
+    Case("-1n", "unary negate BigInt"),
+    Case("-0n", "unary negate zero BigInt has no negative zero"),
+    Case("try{+1n}catch(e){e.name}", "unary plus rejects BigInt"),
+    Case("+\"0x10\"", "unary plus converts hex string"),
+    Case("~\"5\" + \",\" + typeof ~5n + \",\" + ~(-1n) + \",\" + ~9007199254740992n", "bitwise not on Number and BigInt"),
+    Case("2 ** 3 ** 2", "exponentiation right associativity"),
+    Case("1 ** Infinity", "1 ** Infinity is NaN per ECMA-262"),
+    Case("(-1) ** Infinity", "-1 ** Infinity is NaN per ECMA-262"),
+    Case("1 / ((-0) ** 3)", "negative zero odd power preserves sign"),
+    Case("2n ** 65n", "exact BigInt exponentiation"),
+    Case("try{2n ** -1n}catch(e){e.name}", "negative BigInt exponent throws RangeError"),
+    Case("(-8 >> 1) + \",\" + (-1 >>> 1) + \",\" + (1 << 33) + \",\" + (5 & 3 | 8 ^ 1)", "Number bitwise and shift operators"),
+    Case("(1n << 70n) + \",\" + (-8n >> 1n) + \",\" + (5n & 3n | 8n ^ 1n)", "BigInt bitwise and shift operators"),
+    Case("try{1n >>> 1n}catch(e){e.name}", "BigInt unsigned right shift throws TypeError"),
+    Case("(null ?? 1) + \",\" + (undefined ?? 2) + \",\" + (0 ?? 9) + \",\" + (0n ?? 9n)", "nullish coalescing"),
+    Case("var c=0; (0 ?? ++c) + \",\" + (null ?? ++c) + \",\" + c", "nullish coalescing short-circuit"),
+    Case("let a=2n; a **= 10n; a &= 255n; a |= 16n; a ^= 3n; a <<= 1n; a >>= 2n; a", "BigInt compound assignments"),
+    Case("let o={x:3}; o.x **= 4; o[\"x\"] >>>= 1; o.x", "member and computed compound assignments"),
+    Case("let a=0,s=0; let r=(a &&= ++s); r + \",\" + a + \",\" + s", "logical and-assign short-circuit"),
+    Case("let a=0,s=0; let r=(a ||= (s=9)); r + \",\" + a + \",\" + s", "logical or-assign writes falsy"),
+    Case("let a=0n,s=0; let r=(a ??= ++s); r + \",\" + typeof r + \",\" + s", "nullish assign preserves 0n"),
+    Case("let o={},log=''; Object.defineProperty(o,'x',{get:function(){log+='g';return null},set:function(v){log+='s'+v}}); (o.x ??= 5n)+','+typeof o.x+','+log", "dotted nullish assign runs setter only when nullish"),
+    Case("let o={a:0},klog=0,k={toString:function(){klog++;return 'a'}}; (o[k] ??= 7)+','+o.a+','+klog", "computed nullish assign skips second key conversion when not nullish"),
+    Case("let f=null; f ??= function(){}; let g=null; (g) ??= function(){}; f.name + '|' + g.name", "logical assign function name inference"),
+    Case("function up(){let n=9007199254740992n;return function(){return n++}}let g=up();g()+','+g()", "BigInt postfix update in closure upvalue"),
+    Case("let x=9007199254740992n; let r=x++; [r,x,typeof r,typeof x].join(',')", "BigInt postfix increment stays exact"),
+    Case("let log=''; let a={valueOf:function(){log+='L';return Symbol('s')}}; let b={valueOf:function(){log+='R';return 1}}; try{a-b}catch(e){log+':'+e.name}", "ToNumeric left operand completes before right"),
+    Case("let a={tag:9007199254740992n,valueOf:function(){a=null;gc();return this.tag}}; let r=a++; r+','+a+','+typeof a", "BigInt update operand GC-rooted across valueOf"),
 ]
 
 # Whole methods/classes are not yet compiled; the compiler-body test is not
@@ -1447,6 +1499,8 @@ def main(argv: list[str]) -> int:
             "ast value number-negative-zero 0": ("ast", "ok:number-negative-zero:0"),
             "vm threw number-negative-zero 0": ("vm", "err:number-negative-zero:0"),
             "vm value number 0": ("vm", "ok:number:0"),
+            "ast value bigint 42": ("ast", "ok:bigint:42"),
+            "vm threw bigint 9007199254740993": ("vm", "err:bigint:9007199254740993"),
             "ast value string ": ("ast", "ok:string:"),
             "vm value null null": ("vm", "ok:null:null"),
             "vm compile-error Function-scoped var is not supported": (
@@ -1602,7 +1656,7 @@ def parse_line(line: str) -> tuple[str, str] | None:
     encoded = parts[2] if len(parts) > 2 else ""
     if status in ("value", "threw"):
         kind, separator, payload = encoded.partition(" ")
-        allowed = {"undefined", "null", "boolean", "number", "number-negative-zero", "string", "object", "function", "symbol"}
+        allowed = {"undefined", "null", "boolean", "number", "number-negative-zero", "bigint", "string", "object", "function", "symbol"}
         if status == "threw":
             allowed.add("native")
         if not separator or kind not in allowed:

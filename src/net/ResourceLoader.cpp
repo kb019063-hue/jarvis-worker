@@ -3632,6 +3632,7 @@ std::string ResourceLoader::detect_mime_type(std::string_view path_or_url) {
     if (ext_lower == ".svg") return "image/svg+xml";
     if (ext_lower == ".css") return "text/css";
     if (ext_lower == ".js" || ext_lower == ".mjs") return "application/javascript";
+    if (ext_lower == ".wasm") return "application/wasm";
     if (ext_lower == ".json") return "application/json";
     if (ext_lower == ".txt") return "text/plain";
     if (ext_lower == ".png") return "image/png";

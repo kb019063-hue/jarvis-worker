@@ -3,7 +3,9 @@
 #include "litebird/js/JsInterpreter.hpp"
 
 #include <cstdint>
+#include <memory>
 #include <string>
+#include <vector>
 
 namespace litebird {
 
@@ -152,6 +154,19 @@ bool array_buffer_transfer_into(const JsValue& source, const JsValue& target);
 /// bytes leave `value` and a fresh buffer holds them, which is what a transfer
 /// does. False when `value` is not a buffer or is already detached.
 bool array_buffer_transfer(const JsValue& value, JsValue& out);
+
+/// An `ArrayBuffer` over bytes someone else keeps using: a WebAssembly
+/// memory's. The bytes move into the buffer and `bytes` then points at them
+/// there, so both see every write. A script cannot detach such a buffer: a
+/// transfer of one is refused.
+JsValue array_buffer_over_external(std::shared_ptr<std::vector<std::uint8_t>>& bytes);
+/// Ends that: the buffer is detached, and `bytes` holds them alone again.
+void array_buffer_release_external(const JsValue& buffer, std::shared_ptr<std::vector<std::uint8_t>>& bytes);
+
+/// A BigInt from the 64 bits of an integer, and ToBigInt (it throws what that
+/// throws) reduced to them: what a BigInt64Array's element and an i64 are.
+JsValue bigint_from_raw64(std::uint64_t raw, bool is_signed);
+std::uint64_t bigint_to_raw64(const JsValue& value);
 
 /// The prototype each typed-array constructor's instances have, by element
 /// type. Used where a clone has to name the constructor the bytes belong to.

@@ -21,11 +21,16 @@ painted 16px with no spacing. Both properties are now routed; the geometry
 and spacing paths remain separate from `getComputedTextLength()`, which is
 not implemented here.
 
-**Still open:** route the other SVG presentation properties (including `fill`,
-`stroke` and `opacity`) through the same cascade, keeping SVG-only properties
-and paint servers that `ComputedStyle` does not model. Presentation attributes
-precede author rules; normal inline beats normal stylesheet declarations, and
-`!important` reverses that order.
+Phase 1431 routes **`fill` and `stroke`** through the document cascade without
+losing SVG paint servers. Presentation attributes precede author rules; normal
+inline beats normal stylesheet declarations, and `!important` reverses that
+order. Paint inheritance and `currentColor` reach descendants and use instances
+([phase](../phases/1431-svg-fill-and-stroke-follow-the-document-cascade.md),
+[finding](../findings/1431-svg-fill-and-stroke-did-not-follow-the-document-cascade.md)).
+
+**Still open:** route the other SVG presentation properties (including
+`opacity`) through the same cascade, keeping SVG-only properties that
+`ComputedStyle` does not model.
 
 ## Files
 
@@ -38,7 +43,8 @@ precede author rules; normal inline beats normal stylesheet declarations, and
 
 `docs/phases/1352-letter-spacing-and-word-spacing-reach-svg-text.md`,
 `docs/phases/1366-svg-font-size-follows-the-document-cascade.md`,
-`docs/phases/1428-svg-text-spacing-follows-the-document-cascade.md`, SVG 2 §6.4
+`docs/phases/1428-svg-text-spacing-follows-the-document-cascade.md`,
+`docs/phases/1431-svg-fill-and-stroke-follow-the-document-cascade.md`, SVG 2 §6.4
 (Styling), CSS Cascade 5 §6.1.
 
 ## Note

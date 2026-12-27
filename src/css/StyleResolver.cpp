@@ -1636,10 +1636,12 @@ std::size_t ComputedStyle::hash() const {
         hash_combine(h, static_cast<std::size_t>(transition_timing_function));
         hash_combine(h, hash_float(transition_delay));
     }
-    if (has_transform || !transform_str.empty() || !transform_origin.empty() || !translate_str.empty() || !rotate_str.empty() || !scale_str.empty()) {
+    if (has_transform || !transform_str.empty() || !transform_origin.empty() || !translate_str.empty() || !rotate_str.empty() || !scale_str.empty() || !clip_path_str.empty() || !clip_str.empty()) {
         hash_combine(h, std::hash<std::string>{}(translate_str));
         hash_combine(h, std::hash<std::string>{}(rotate_str));
         hash_combine(h, std::hash<std::string>{}(scale_str));
+        hash_combine(h, std::hash<std::string>{}(clip_path_str));
+        hash_combine(h, std::hash<std::string>{}(clip_str));
         hash_combine(h, has_transform ? 1u : 0u);
         hash_combine(h, hash_float(transform_matrix.a));
         hash_combine(h, hash_float(transform_matrix.b));
@@ -7547,6 +7549,10 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         style.has_transform = true;
     } else if (prop == "transform-origin") {
         style.transform_origin = val;
+    } else if (prop == "clip-path") {
+        style.clip_path_str = val == "none" ? std::string() : val;
+    } else if (prop == "clip") {
+        style.clip_str = val == "auto" ? std::string() : val;
     } else if (prop == "translate" || prop == "rotate" || prop == "scale") {
         std::string& slot = prop == "translate" ? style.translate_str
                           : prop == "rotate"    ? style.rotate_str : style.scale_str;

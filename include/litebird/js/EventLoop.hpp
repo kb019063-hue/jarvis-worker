@@ -91,6 +91,18 @@ public:
     uint32_t set_animation_frame(TimerCallback cb, int delay_ms, std::vector<JsRootSet> roots = {});
     /// How many animation frames have run on this loop.
     size_t animation_frames_run() const;
+    /// Begins the animation frame whose first callback is due at `now`:
+    /// takes every waiting frame callback registered before this moment as
+    /// that one frame, however far apart they were asked for, counts the
+    /// frame once and marks those callbacks consumed. Returns false --
+    /// taking nothing, so the callbacks keep waiting -- when no frame
+    /// callback is due or the settle's frame budget is spent. A callback
+    /// asked for while the frame runs belongs to the next frame.
+    bool begin_animation_frame(std::chrono::steady_clock::time_point now,
+                               std::vector<TimerTask>& taken);
+    /// The time of the frame whose callbacks are running now, if any: every
+    /// callback in one frame is handed this one time.
+    std::optional<std::chrono::steady_clock::time_point> animation_frame_time() const;
     void clear_timer(uint32_t id);
 
     void post_task(std::function<void()> task, std::vector<JsRootSet> roots = {});
@@ -220,6 +232,11 @@ private:
     /// callbacks due at once, so the budget has to be held inside the batch
     /// as well as between turns (finding 1049).
     std::optional<size_t> m_frame_limit;
+    /// The frame whose callbacks are running, and the sequence bound at its
+    /// start: a frame callback with a later sequence was asked for during
+    /// the frame and belongs to the next one.
+    std::optional<std::chrono::steady_clock::time_point> m_animation_frame_time;
+    uint64_t m_animation_frame_cutoff{0};
     /// The nesting level of the timer callback running now, or 0 when no
     /// timer callback is running: a timeout created meanwhile is one level
     /// deeper, and past five deep it is given the 4 ms floor (finding 1186).

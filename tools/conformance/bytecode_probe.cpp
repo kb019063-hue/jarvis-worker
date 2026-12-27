@@ -126,6 +126,7 @@ const char* completion_type(const JsValue& value) {
         case JsType::Number:
             return value.number_val == 0.0 && std::signbit(value.number_val)
                 ? "number-negative-zero" : "number";
+        case JsType::BigInt: return "bigint";
         case JsType::String: return "string";
         case JsType::Object: return "object";
         case JsType::Function:

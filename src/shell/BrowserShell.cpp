@@ -1,4 +1,5 @@
 #include "litebird/shell/BrowserShell.hpp"
+#include "litebird/render/PaintCommand.hpp"
 #include "litebird/common/StackLimit.hpp"
 #include "litebird/css/CssParser.hpp"
 #include "litebird/css/DocumentStyles.hpp"
@@ -729,7 +730,7 @@ std::shared_ptr<Element> BrowserShell::element_at(float x, float y) const {
         std::function<void(const std::shared_ptr<LayoutBox>&, Point, bool)> visit =
             [&](const std::shared_ptr<LayoutBox>& current, Point p, bool only_stacking) {
             if (!current || stack_is_exhausted()) return;
-            if (transformed(*current)) p = current->style->transform_matrix.inverse().map_point(p.x, p.y);
+            if (transformed(*current)) p = box_transform_matrix(*current).inverse().map_point(p.x, p.y);
             const Rect rect = current->dimensions.border_box();
             const bool inside = rect.contains(p.x, p.y);
             if (inside && !only_stacking) {

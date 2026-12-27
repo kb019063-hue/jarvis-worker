@@ -163,7 +163,18 @@ XML_FLOOR ?= 1718
 # Subtests of the web-platform-tests in tests/wpt that must pass. Each of the
 # others is listed with its reason in tests/wpt/expected-failures.txt; the
 # runner also fails on one that fails and is not listed.
-WPT_FLOOR ?= 11633
+WPT_FLOOR ?= 12082
+# The same corpus in the sanitizer build is a second measurement, the way
+# JS_ASAN_FLOOR is a second floor beside the JS one: under ASan the runner
+# reports 12,486 subtests rather than 12,630 — a page whose first `promise_test`
+# never settles names fewer of its neighbours at the sanitizer lane's 600 s wall
+# clock — and it passes 12,035 of them where Release passes 12,082, the
+# difference being the timing-sensitive tests a slower build was already
+# losing. Both figures are CI's, from the lots of 27 December 2026 (runs
+# 52070171230 and 52079506477, which read 12,036 and 12,035 against a floor of
+# 12,083 and 12,082); a sandbox is not run for `make asan-wpt`, as `make asan`
+# is not (AGENTS.md, "What done means"). Leave 35 subtests of runner headroom.
+WPT_ASAN_FLOOR ?= 12000
 # Days a pinned copy of the tests may go unsaid before `make wpt` says so:
 # the head of tests/wpt/MANIFEST.txt carries the commit and its date, and
 # nothing else here notices a copy that is right and old at once (Phase
@@ -1360,7 +1371,7 @@ asan-xml:
 
 ## The web-platform-tests.
 asan-wpt:
-	ASAN_OPTIONS=detect_leaks=0 $(WPT) --binary build-asan/litebird --quiet --timeout 600 --min-pass $(WPT_FLOOR) --max-pin-age $(WPT_PIN_AGE)
+	ASAN_OPTIONS=detect_leaks=0 $(WPT) --binary build-asan/litebird --quiet --timeout 600 --min-pass $(WPT_ASAN_FLOOR) --absent-listing-ok --max-pin-age $(WPT_PIN_AGE)
 
 ## Generated XML against Expat, and the serializer's round trip.
 asan-xml-generated:

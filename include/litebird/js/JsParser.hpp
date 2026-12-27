@@ -127,6 +127,23 @@ public:
     /// name. The evaluator may still answer without a scope lookup as long as
     /// no scope has ever declared it (see JsEnvironment::undefined_shadowed).
     bool is_undefined{false};
+    /// Where this name resolved the last time it resolved to a call frame's
+    /// own bindings: the frame's owner (the `FunctionNode` that shaped the
+    /// environment) and the slot index it lives at. A hint, never a fact. The
+    /// evaluator reads it before the chain walk and answers by slot when the
+    /// running environment still is that frame — two compares where the walk
+    /// compared the name against every binding — and falls back to the walk
+    /// (and recaptures) on any mismatch. It dies with this node: an AST is
+    /// one agent's, so a hint is written and read by the same thread, and a
+    /// frame's slot order is fixed by the node that shaped it (`frame_done`),
+    /// so a recaptured hint cannot point at another name. Binding *flags*
+    /// (TDZ, const, read-only) are always read live from the binding itself.
+    struct SlotHint {
+        const void* owner{nullptr};
+        std::uint32_t slot{0};
+        bool valid{false};
+    };
+    mutable SlotHint slot_hint;
     explicit IdentifierExpr(std::string n)
         : Expr(NodeKind::Identifier), name(std::move(n)), is_undefined(name == "undefined") {}
 };

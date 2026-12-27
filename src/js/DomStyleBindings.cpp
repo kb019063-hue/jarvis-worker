@@ -3784,9 +3784,15 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                     // (`opacity: calc(2px / 1em * 1px)` is `""` and `1` in
                     // Chromium 158, Phase 1475).
                     litebird::CalcNode tree;
-                    if (litebird::calc_parse(lower, tree) &&
-                        (litebird::calc_detail::type_mask(tree) & litebird::calc_detail::kNumber) == 0u) {
-                        return false;
+                    if (litebird::calc_parse(lower, tree)) {
+                        const unsigned mask = litebird::calc_detail::type_mask(tree);
+                        // A number, or the percentage `opacity` also takes; a
+                        // length, a time or an angle is no number at all.
+                        if (mask == 0u ||
+                            (mask & ~(litebird::calc_detail::kNumber |
+                                      litebird::calc_detail::kPercent)) != 0u) {
+                            return false;
+                        }
                     }
                 }
                 litebird::CalcTriple triple;

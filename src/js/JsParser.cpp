@@ -1647,6 +1647,20 @@ std::string JsParser::parse_property_name(std::unique_ptr<Expr>& computed, bool 
     }
     if (t.type == JsTokenType::Number) {
         const JsToken& tok = advance();
+        if (tok.is_bigint) {
+            // §13.2.5.4 / §12.9.3: LiteralPropertyName of a NumericLiteral that is
+            // a BigIntLiteral uses MV(NumericLiteral) formatted in radix 10, never
+            // the lossy IEEE-754 number_value approximation.
+            std::string text = tok.text;
+            text.pop_back();
+            JsValue digits;
+            try {
+                digits = bigint_from_string(text, /*allow_separators=*/true);
+            } catch (const JsThrow&) {
+                fail("Invalid or unexpected token");
+            }
+            return bigint_to_string(*digits.big_int_value(), 10);
+        }
         if (is_strict() && tok.is_legacy_octal) {
             fail("Octal literals are not allowed in strict mode");
         }

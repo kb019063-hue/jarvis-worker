@@ -584,7 +584,7 @@ TEST(rtl_joiner_preserves_script_in_layout_fragments) {
         assert(gs("s_norm", "direction") == "rtl" && gs("s_norm", "unicodeBidi") == "normal");
         assert(gs("s_emb", "direction") == "rtl" && gs("s_emb", "unicodeBidi") == "embed");
         assert(gs("s_dir_over", "direction") == "ltr" && gs("s_dir_over", "unicodeBidi") == "isolate");
-        assert(gs("bdo_rtl", "direction") == "rtl" && gs("bdo_rtl", "unicodeBidi") == "bidi-override");
+        assert(gs("bdo_rtl", "direction") == "rtl" && gs("bdo_rtl", "unicodeBidi") == "isolate-override");
         assert(gs("bdi_plain", "unicodeBidi") == "isolate");
 
         // Isolated standalone joiner spans stay at left edge (0..12) before `\u05d0` (12..32).

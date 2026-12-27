@@ -6009,13 +6009,18 @@ TEST(box_sizing_and_constraints) {
 
     assert(c_box != nullptr && b_box != nullptr && min_box != nullptr && max_box != nullptr && center_box != nullptr);
 
-    // Content box: content.width = 200px, border_box.width = 200 + 30 (padding) + 10 (border) = 240px
+    // Content box: content.width = 200px, border_box.width = 200 + 30
+    // (padding) = 230px. The cases declare `border-width: 5px` and no
+    // `border-style`, and the initial style `none` collapses the used width
+    // to zero (CSS 2.1 §8.5.3) — Chromium 158 lays the same page out at 230
+    // and paints no ring, where a reservation without a drawing style was
+    // this engine's old answer.
     assert(c_box->dimensions.content.width == 200.0f);
-    assert(c_box->dimensions.border_box().width == 240.0f);
+    assert(c_box->dimensions.border_box().width == 230.0f);
 
-    // Border box: border_box.width = 200px, content.width = 200 - 30 (padding) - 10 (border) = 160px
+    // Border box: border_box.width = 200px, content.width = 200 - 30 (padding) = 170px
     assert(b_box->dimensions.border_box().width == 200.0f);
-    assert(b_box->dimensions.content.width == 160.0f);
+    assert(b_box->dimensions.content.width == 170.0f);
 
     // Clamped min: min-width: 120px clamped width to 120px, min-height clamped to 80px
     assert(min_box->dimensions.content.width == 120.0f);

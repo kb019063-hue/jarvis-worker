@@ -104,6 +104,33 @@ function main() {
 }
 console.log(String(main()));
 """,
+    # The same pattern built a hundred thousand times: what a compiled-pattern
+    # cache is for, and what `String.prototype.match` with a string argument,
+    # `split` and `replace` pay per call if there is none (Phase 1439).
+    "regexp": """
+function main() {
+    var t = 0;
+    for (var i = 0; i < 100000; i++) {
+        var re = new RegExp("\\btestharness.js:\\d+:\\d+", "g");
+        if (re.global) t++;
+    }
+    return t;
+}
+console.log(String(main()));
+""",
+    # One new pattern per iteration: a cache must not make this dearer, since
+    # nothing in it is ever looked up twice.
+    "regexp-var": """
+function main() {
+    var t = 0;
+    for (var i = 0; i < 20000; i++) {
+        var re = new RegExp("p" + i + "x");
+        t += re.source.length;
+    }
+    return t;
+}
+console.log(String(main()));
+""",
 }
 
 

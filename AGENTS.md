@@ -656,13 +656,15 @@ was when the last watch ended.
 | :--- | :--- | :--- | :--- |
 | **Relative links in docs/ are written from the repo root and break on GitHub** ([task](docs/tasks/1404-relative-links-in-docs-are-written-from-the-root.md)) | | | |
 | | | | |
+| **`ARCHITECTURE.md`'s Known gaps contradicts the tree in four clauses** ([task](docs/tasks/1443-the-frozen-known-gaps-list-contradicts-the-tree.md)) | | | |
+| | | | |
 | **Pixels are measured since Phase 120** ([task](docs/tasks/pixels-are-measured-since-phase-120.md)) | | | |
 | | | | |
-| ~~**A sticky box sticks to the page's own scrollport**~~ **Done in Phase 1408** — `window.scroll`/`scrollTo`/`scrollBy` move the document, and a sticky box with no clipping ancestor sticks to the viewport ([phase](docs/phases/1408-a-sticky-box-sticks-to-the-pages-own-scrollport.md), [finding](docs/findings/1408-the-page-could-not-scroll-itself.md)) ([task](docs/tasks/1408-a-sticky-box-sticks-to-the-pages-own-scrollport.md)) | | | |
+| ~~**An RTL scroller scrolls leftward from zero**~~ **Done in Phase 1455** — a box whose own computed `direction` is `rtl` keeps its horizontal offsets on the negative side, and the page's side is its body's direction ([phase](docs/phases/1455-an-rtl-scroller-scrolls-leftward-from-zero.md), [finding](docs/findings/1455-the-offsets-had-only-one-side-of-zero.md)) ([task](docs/tasks/1455-an-rtl-scroller-scrolls-leftward-from-zero.md)) | | | |
 | | | | |
 | ~~**An invalid token in a box shorthand leaves the others applied**~~ **Done in Phase 1382** ([phase](docs/phases/1382-an-invalid-token-in-a-box-shorthand-leaves-the-others-applied.md), [finding](docs/findings/1382-the-split-keeps-the-parts-that-parse.md)) ([task](docs/tasks/1344-an-invalid-token-in-a-box-shorthand-leaves-the-others-applied.md)) | | | |
 | | | | |
-| **A lone `inherit` answers getComputedStyle, not the used style** ([task](docs/tasks/1344-a-lone-inherit-answers-getcomputedstyle-not-the-used-style.md)) | | | |
+| ~~**A lone `inherit` answers getComputedStyle, not the used style**~~ **Done in Phase 1388** ([phase](docs/phases/1388-a-lone-css-wide-keyword-answers-the-cascade.md), [finding](docs/findings/1388-a-lone-css-wide-keyword-never-reached-the-cascade.md)) ([task](docs/tasks/1344-a-lone-inherit-answers-getcomputedstyle-not-the-used-style.md)) | | | |
 | | | | |
 | **Reftest pairs from web-platform-tests are graded by pixel agreement since Phase 714** ([task](docs/tasks/714-the-vendored-reftest-pairs-are-triaged-by-hand.md)) | | | |
 | | | | |
@@ -688,13 +690,9 @@ was when the last watch ended.
 | | | | |
 | [Accessibility beyond Element’s ARIA string reflection](docs/tasks/1421-accessibility-beyond-aria-strings.md) | `src/js/DomElementBindings.cpp`, `src/js/DomHtmlBindings.cpp`, `include/litebird/dom/Element.hpp` | Phase 1421 | L |
 | | | | |
-| ~~**`Selection.modify` measures line-movement caret columns at normal width**~~ **Done in Phase 1346** ([phase](docs/phases/1346-selection-modify-uses-fragment-font-width.md), [finding](docs/findings/1346-selection-modify-used-normal-width-for-caret-columns.md)) ([task](docs/tasks/1325-a-range-rect-is-measured-at-the-normal-width.md)) | | | |
-| | | | |
-| ~~**A non-empty `Range` has no client rectangles or bounding box**~~ **Done in Phase 1372** ([phase](docs/phases/1372-a-range-rect-is-measured-in-the-face-the-page-asked-for.md), [finding](docs/findings/1372-the-range-asked-for-the-normal-face.md)) ([task](docs/tasks/1346-range-rectangles-return-empty-geometry.md)) | | | |
-| | | | |
 | ~~**A range's rectangle takes no unit snap, a `br` the range holds whole has no caret, a gap the line collapses away splits one node's run, and an inline under a covered inline of its own shows a box of its own**~~ **Done in Phase 1387** ([phase](docs/phases/1387-a-range-answers-its-client-rectangles.md), [finding](docs/findings/1387-four-rect-semantics-the-fold-found-and-mended.md)) ([task](docs/tasks/1387-a-range-rect-edges-take-no-unit-snap.md)) | | | |
 | | | | |
-| **A font with no `smcp` gets no small caps: Chromium uppercases and shrinks, and `ctx.fontVariantCaps` and `font-feature-settings: "smcp" 1` select no face either** ([task](docs/tasks/1349-small-caps-a-font-does-not-have.md)) | | [phase 1349](docs/phases/1349-font-variant-caps-asks-the-font-for-its-caps.md) | found by 1349 |
+| **`font-feature-settings: "smcp" 1` reaches nothing, `font-variant`'s other components are dropped, and the Canvas side has the caps features (Phase 1392) but not the synthesis** ([task](docs/tasks/1349-small-caps-a-font-does-not-have.md)) | | [phase 1349](docs/phases/1349-font-variant-caps-asks-the-font-for-its-caps.md), [phase 1395](docs/phases/1395-small-caps-a-font-does-not-have-are-synthesized.md) (the synthesis half) | found by 1349 |
 | | | | |
 | **The objects a tree hands out, by three implementations** ([task](docs/tasks/913-the-objects-a-tree-hands-out.md)) | | | |
 | | | | |
@@ -703,6 +701,8 @@ was when the last watch ended.
 | **A dispatch, its three phases and its listeners, by three implementations** ([task](docs/tasks/925-a-dispatch-its-phases-and-its-listeners.md)) | | | |
 | | | | |
 | **A form's state, its validity and its data, by three implementations** ([task](docs/tasks/945-a-forms-state-its-validity-and-its-data.md)) | | | |
+| | | | |
+| **The accessibility tree does not exist** ([task](docs/tasks/1368-the-accessibility-tree-does-not-exist.md)) | | | |
 | | | | |
 | ~~**TodoMVC's completion checkbox center hits its sibling label**~~ **Done in Phase 1394** ([phase](docs/phases/1394-november-holdout-interactions.md), [finding](docs/findings/1394-holdout-interaction-state-and-targets.md)) ([task](docs/tasks/1365-todomvc-checkbox-hit-target.md)) | | | |
 | | | | |
@@ -735,17 +735,19 @@ was when the last watch ended.
 | | | | |
 | **HTTP authentication is whole except for the parts that need a prompt or a proxy.** ([task](docs/tasks/http-authentication-is-whole-except-for-the-parts-that-need.md)) | | | |
 | | | | |
+| **A page is parsed and run with the user's own rights** ([task](docs/tasks/1368-a-page-is-parsed-and-run-with-the-users-own-rights.md)) | | | |
+| | | | |
 | **`FormData` bodies reach the wire as `multipart/form-data` since Phase 488** ([task](docs/tasks/formdata-bodies-reach-the-wire-as-multipart-form-data-since.md)) | | | |
 | | | | |
-| **General ES-module semantics and transferable messaging remain open; a transferred `MessagePort` crosses agents and a failed read is `messageerror` since Phase 824** ([task](docs/tasks/general-es-module-semantics-and-transferable-messaging.md)) ([phase](docs/phases/824-transferred-messageports-cross-agents.md), [finding](docs/findings/824-a-port-rides-the-packet.md)) | | | |
+| **IndexedDB does not exist** ([task](docs/tasks/1368-indexeddb-does-not-exist.md)) | | | |
 | | | | |
-| ~~**The worker multiply result stays at zero after input changes**~~ **Done in Phase 1394** ([phase](docs/phases/1394-november-holdout-interactions.md), [finding](docs/findings/1394-holdout-interaction-state-and-targets.md)) ([task](docs/tasks/1365-worker-multiply-result-after-input-change.md)) | | | |
+| **Service workers do not exist** ([task](docs/tasks/1368-service-workers-do-not-exist.md)) | | | |
+| | | | |
+| **General ES-module semantics and transferable messaging remain open; a transferred `MessagePort` crosses agents and a failed read is `messageerror` since Phase 824** ([task](docs/tasks/general-es-module-semantics-and-transferable-messaging.md)) ([phase](docs/phases/824-transferred-messageports-cross-agents.md), [finding](docs/findings/824-a-port-rides-the-packet.md)) | | | |
 | | | | |
 | **The exception a `DOMException` is made in is the receiver's realm** ([task](docs/tasks/the-exception-a-domexception-is-made-in-is-the-receivers.md)) | | | |
 | | | | |
 | **`TextDecoder` and `TextEncoder` reach script, and the decoder reads in pieces since Phase 163.** ([task](docs/tasks/textdecoder-and-textencoder-reach-script-and-the-decoder.md)) | | | |
-| | | | |
-| ~~**A vendored copy of the tests can be older than the standard without saying so**~~ **Done in #1390** ([pull request](https://github.com/kb019063-hue/jarvis-worker/pull/1390), no phase: a check in the runner and a document) ([task](docs/tasks/1357-a-vendored-copy-of-the-tests-can-be-older-than-the-standard.md)) | | | |
 | | | | |
 | **A global declaration is a property of the global object, and now has a descriptor, since Phase 199** ([task](docs/tasks/a-global-declaration-is-a-property-of-the-global-object-and.md)) | | | |
 | | | | |
@@ -783,6 +785,8 @@ was when the last watch ended.
 | **What an iterator still is not** ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
 | | | | |
 | **XML serialization writes `xmlns=""` when it means something, since Phase 360** ([task](docs/tasks/xml-serialization-writes-xmlns-when-it-means-something.md)) | | | |
+| | | | |
+| **Three text properties keep whatever value they are handed: `text-decoration-style`, `text-underline-position` and `text-overflow` had no grammar** ([task](docs/tasks/three-text-properties-keep-whatever-value-they-are-handed.md)) | | | |
 | | | | |
 | **All three `text-decoration` lines are painted since Phase 217** ([task](docs/tasks/all-three-text-decoration-lines-are-painted-since-phase-217.md)) | | | |
 | | | | |
@@ -830,6 +834,8 @@ was when the last watch ended.
 | | | | |
 | **Images are sampled bilinearly since Phase 382, and the two properties that choose it exist; since Phase 885 a footprint wider than the 64-tile-pixel bound takes a mip level, for `drawImage` and patterns alike, and a parallelogram-aware sampler for a shear's box remains open.** ([task](docs/tasks/images-are-sampled-bilinearly-since-phase-382-and-the-two.md)) | | | |
 | | | | |
+| **AVIF still pictures read their alpha auxiliary item since Phase 1441; grids, animations and `irot`/`imir`/`clap` stay refused** ([task](docs/tasks/1441-avif-still-pictures-alpha-grids-animations.md)) | `src/render/AvifContainer.cpp`, `src/render/ImageDecoder.cpp` | [phase 1441](docs/phases/1441-avif-alpha-auxiliary-item.md) | The alpha channel matched libheif sample for sample on every fixture; the trailing-bit strictness defect the fixtures route around is recorded in the phase file for a future pull request |
+| | | | |
 | **Canvas `filter` exists since Phase 406** ([task](docs/tasks/canvas-filter-exists-since-phase-406.md)) | | | |
 | | | | |
 | **Canvas text styles exist since Phase 417; since Phase 717 an `ex` is the font's measured x-height in both length parsers and `textRendering`'s `optimizeSpeed` unkerns when `fontKerning` is `auto`; `fontStretch`/`fontVariantCaps` still select no face, and ligature spacing and the ligature half of `optimizeSpeed` wait on a shaper parameter.** ([task](docs/tasks/canvas-text-styles-exist-since-phase-417.md)) | | | |
@@ -844,11 +850,15 @@ was when the last watch ended.
 | | | | |
 | **Audio/Video (`HTMLMediaElement`, `MediaSource`, Web Audio), WebCodecs, and WebGL 1/2 — measured by CI oracle since Phase 229** ([task](docs/tasks/audio-video-htmlmediaelement-mediasource-web-audio.md)) | | | |
 | | | | |
+| **WebRTC does not exist** ([task](docs/tasks/1368-webrtc-does-not-exist.md)) | | | |
+| | | | |
 | **The tree-walker's per-iteration cost is measured since Phase 204** ([task](docs/tasks/the-tree-walkers-per-iteration-cost-is-measured-since-phase.md)) | | | |
 | | | | |
 | **A page's cost is measured beside Chromium since Phase 1030** ([task](docs/tasks/1030-a-page-s-cost-is-measured-beside-chromium.md)) | | | |
 | | | | |
 | **The bytecode VM has a differential oracle since Phase 259** ([task](docs/tasks/the-bytecode-vm-has-a-differential-oracle-since-phase-259.md)) | | | |
+| | | | |
+| **WebAssembly 2.0 runs, without SIMD and without what came after it** ([task](docs/tasks/1368-webassembly-runs-since-phase-1368.md)) | | | |
 | | | | |
 | ~~**A `switch` `break` through a nested `try`/`finally` loses its completion in the tree-walker**~~ **Done in Phase 1414** ([phase](docs/phases/1414-a-switch-break-through-a-nested-try-finally-loses-its-completion.md), [finding](docs/findings/1414-an-abrupt-statement-counts-as-nobodys-write.md)) ([task](docs/tasks/1369-switch-break-through-finally-loses-completion.md)) | | | |
 | | | | |
@@ -864,10 +874,7 @@ was when the last watch ended.
 | | | | |
 | **`getComputedStyle` answers the element's own style for `::first-line` and every other pseudo-element** ([task](docs/tasks/930-getcomputedstyle-answers-the-elements-own-style-for-every-other.md)) | | | |
 | | | | |
-| ~~**The engine reads at most 256 stylesheets: a page with more has no rule, and no generated box, after the 256th**~~ **Done in Phase 1230** ([phase](docs/phases/1230-a-document-reads-all-its-stylesheets.md), [finding](docs/findings/1230-the-256th-sheet-was-the-last-one-read.md)) ([task](docs/tasks/990-the-engine-reads-at-most-256-stylesheets.md)) | | | |
 | **The record of a written sheet ends when the browser's sheet does** ([task](docs/tasks/1107-the-record-of-a-written-sheet-ends-when-the-browsers-does.md)) | | | |
-| | | | |
-| ~~**An inline generated box takes no padding, border or margin: it is laid out as its text alone**~~ **Done in Phase 1172** ([phase](docs/phases/1172-inline-generated-boxes-take-inline-edges.md), [finding](docs/findings/1172-an-inline-pseudo-was-only-a-text-run.md)) ([task](docs/tasks/990-an-inline-generated-box-takes-no-padding-border-or-margin.md)) | | | |
 | | | | |
 | **An `inline-flex` or `inline-grid` box is laid out as a block-level box: it is as wide as its containing block** ([task](docs/tasks/990-an-inline-flex-or-inline-grid-box-is-laid-out-as-a-block-level-box.md)) | | | |
 | | | | |
@@ -887,7 +894,9 @@ was when the last watch ended.
 | | | | |
 | **An inline box's rectangle is as tall as its line-height, where Chromium 158 gives the font's own height** ([task](docs/tasks/990-an-inline-boxs-rectangle-is-a-line-height-tall.md)) | | | |
 | | | | |
-| **A line box is as tall as its strut's line-height, not as the face's ink that spills out of it** — since Phase 1402 a `line-height` smaller than the face's content area (negative half-leading) no longer grows the line to the baseline inside it, so `font: 16px/8px` is an 8px line where it was 9 and every box after it stands where Chromium puts it; the line's reported baseline keeps the true value. Since Phase 1422 a smaller *font* inside a short line is 10px here and in Chromium; the table-cell and replaced-inline questions remain open ([phase](docs/phases/1422-a-smaller-font-in-a-short-line.md), [finding](docs/findings/1422-the-short-line-lost-the-fragments-extent.md), [task](docs/tasks/1402-a-line-box-is-as-tall-as-its-struts-line-height.md), [phase](docs/phases/1402-a-line-box-is-as-tall-as-its-struts-line-height.md), [finding](docs/findings/1402-the-line-took-its-height-from-the-baseline.md)) | | | |
+| **A line box is as tall as its strut's line-height, not as the face's ink that spills out of it** ([task](docs/tasks/a-line-box-is-as-tall-as-its-struts-line-height-not-as-the.md)) | | | |
+| | | | |
+| **Atomic inline placement across wrapped bidi lines still differs from Chromium** ([task](docs/tasks/1446-atomic-inline-placement-across-wrapped-bidi-lines.md)) | | | |
 | | | | |
 | **An inline box's background colour is painted over its line box, and a gradient on it is not painted** ([task](docs/tasks/1106-an-inline-boxs-background-colour-is-painted-over-its-line-box.md)) | | | |
 | | | | |
@@ -899,7 +908,7 @@ was when the last watch ended.
 | | | | |
 | ~~**An image takes no margin, and a percentage in its width is dropped**~~ **Done in Phase 1418** ([phase](docs/phases/1418-object-fit-and-object-position-paint.md), [finding](docs/findings/1418-the-cascade-read-the-fit-and-the-painter-ignored-it.md)) ([task](docs/tasks/898-an-image-takes-no-margin-and-no-percentage-width.md)) | | | |
 | | | | |
-| ~~**A picture on `middle` or `text-bottom`, and a text baseline in a 20px/24px line, differ from Chromium**~~ **Done in Phase 1425** ([phase](docs/phases/1425-a-picture-on-middle-or-text-bottom-is-measured.md), [finding](docs/findings/1425-the-middle-and-text-bottom-offsets-round-differently.md)) ([task](docs/tasks/1386-an-image-on-its-baseline-takes-no-strut-descent.md)) | | | |
+| ~~**A picture on `middle` or `text-bottom`, and a text baseline in a 20px/24px line, differ from Chromium**~~ **Done in Phase 1425** ([phase](docs/phases/1425-a-picture-on-middle-or-text-bottom-is-measured.md), [finding](docs/findings/1425-the-middle-and-text-bottom-offsets-round-differently.md)); its text baseline is Phase 1426 ([task](docs/tasks/1386-an-image-on-its-baseline-takes-no-strut-descent.md)) | | | |
 | | | | |
 | **`matchMedia` and a sheet's `media` attribute honour `not` and `only` since Phase 949, an unknown media type matches nothing (`not bogus` matches) and an unknown or malformed feature cannot match — the landing session's keep-true tables kept, a query that ends inside a parenthesis closed where the text ends, and the window the evaluator asks is the page's own viewport.** ([task](docs/tasks/868-matchmedia-and-a-sheets-media-drop-not.md)) | | | |
 | | | | |
@@ -940,10 +949,4 @@ was when the last watch ended.
 | ~~**The layout never reads `aspect-ratio`: a box with a definite width takes no height from its ratio**~~ **Done in Phase 1279** ([task](docs/tasks/1267-the-layout-never-reads-aspect-ratio.md)) | | | |
 | | | | |
 | | | | |
-| ~~**A box answers the area it would scroll**~~ ([task](docs/tasks/a-box-answers-the-area-it-would-scroll.md)) | | [phase 1355](docs/phases/1355-a-scroll-offset-moves-what-the-box-holds.md) | the offsets move it |
-| | | | |
-| ~~**A run is shaped under `defaultLangSys` whatever language the page writes it in**~~ **Done in Phase 1350** ([phase](docs/phases/1350-the-language-a-run-is-written-in-selects-its-language-system.md)) ([task](docs/tasks/1350-a-run-is-shaped-under-the-language-it-is-written-in.md)) | | | |
-| | | | |
 | **scrollIntoView: transformed geometry and asynchronous boundaries** ([task](docs/tasks/1373-scroll-into-view-boundaries.md)) | | | |
-| | | | |
-| **A `new RegExp` of the same source compiles again** ([task](docs/tasks/1434-a-new-regexp-of-the-same-source-compiles-again.md)) | | [phase 1434](docs/phases/1434-the-assertion-log-nobody-reads.md) | 5.8 µs for a 24-character pattern, per construction, and no cache by source and flags |

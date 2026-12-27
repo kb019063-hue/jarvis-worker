@@ -77,9 +77,13 @@ TEST(html_restore_keeps_paint_and_shadows) {
     auto c = js.eval("x").canvas_context();
     std::weak_ptr<CanvasRenderingContext2D> weak = c;
     c.reset();
-    js.eval("var retained=x.restore;x=null;");
+    js.eval("var retained=x.restore;retained.call(x);x=null;");
     Heap::default_heap().collect_garbage();
-    assert(!weak.expired()); // same bound owner retention as main
+    // A shared prototype method is not an opaque owner of its construction
+    // context. This is the same lifetime contract as the other shared canvas
+    // methods and the offscreen restore binding.
+    assert(weak.expired());
+    assert(js.eval("(function(){try{retained();return false;}catch(e){return e.name==='TypeError';}})()").is_truthy());
     js.eval("retained=null;");
     Heap::default_heap().collect_garbage();
     assert(weak.expired());

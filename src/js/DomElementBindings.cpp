@@ -320,6 +320,40 @@ ScrollArea scroll_area(const Element& element) {
             std::round(axis(pad.height, content.height, padding.top + padding.bottom, padding.bottom) / zoom))};
 }
 
+// CSSOM View §7, and the side of zero a scroller's horizontal offsets live on.
+// A left-to-right box scrolls rightward from zero; a right-to-left one scrolls
+// leftward from zero, so its offsets are negative and a positive one is not
+// where it can go. Chromium 158, 27 December 2026: in a 200px `dir="rtl"` port
+// holding 500px of content, `scrollLeft = 100` reads back `0`, `-100` reads
+// `-100`, `-1000` reads `-300` (the scrollable width), `scrollTo({left: -50})`
+// answers `-50` and `scrollBy(-25, 0)` answers `-75`.
+double clamp_scroll_offset(double want, double limit, bool leftward) {
+    if (!std::isfinite(want)) return 0.0;
+    const double reach = std::max(0.0, limit);
+    if (!leftward) return want <= 0.0 ? 0.0 : std::min(want, reach);
+    return want >= 0.0 ? 0.0 : std::max(want, -reach);
+}
+
+// The box that decides is the scroller itself: a `dir="rtl"` box inherits the
+// attribute, a `direction: rtl` declaration on it or on an ancestor answers the
+// same, and a `direction: ltr` box inside an RTL page still moves rightward.
+bool scrolls_leftward(Realm& realm, Element& element) {
+    return to_str(computed_style(realm, element).get_property("direction")) == "rtl";
+}
+
+// The page's own leftward origin is the **body's** direction, not the root
+// element's — Chromium 158 answers `0` for `window.scrollTo(150, 0)` on
+// `<html dir="ltr"><body dir="rtl">` and `-150` for `scrollTo(-150, 0)`, and
+// keeps both positive when the two are swapped. Without a body to ask, the
+// root element answers.
+bool viewport_scrolls_leftward(Realm& realm, Document& document) {
+    auto root = document.document_element();
+    if (!root) return false;
+    if (auto body = document.body(); body && body->has_layout_box() && body != root)
+        return scrolls_leftward(realm, *body);
+    return scrolls_leftward(realm, *root);
+}
+
 
 namespace {
 
@@ -1059,13 +1093,15 @@ void setup_element(Iface& I) {
         if (target.viewport) return vertical ? target.viewport->scroll_y() : target.viewport->scroll_x();
         return vertical ? el.scroll_top() : el.scroll_left();
     };
-    auto store = [offset_of](Element& el, const ScrollTarget& target, double left, double top) -> bool {
-        auto clamp = [](double want, float hi) {
-            if (!std::isfinite(want) || want <= 0.0) return 0.0;
-            return std::min(want, static_cast<double>(hi));
-        };
-        const double new_left = clamp(left, target.limits.width);
-        const double new_top = clamp(top, target.limits.height);
+    // The side of zero an offset may sit on is the scroller's own (the page
+    // asks the body), and the clamp is shared with the window's `scroll` —
+    // Phase 1455.
+    auto leftward_of = [](Realm& r, Element& el, const ScrollTarget& target) {
+        return target.viewport ? viewport_scrolls_leftward(r, *target.viewport) : scrolls_leftward(r, el);
+    };
+    auto store = [offset_of](Element& el, const ScrollTarget& target, double left, double top, bool leftward) -> bool {
+        const double new_left = clamp_scroll_offset(left, target.limits.width, leftward);
+        const double new_top = clamp_scroll_offset(top, target.limits.height, false);
         const double old_left = offset_of(el, target, false);
         const double old_top = offset_of(el, target, true);
         if (target.viewport) {
@@ -1092,18 +1128,20 @@ void setup_element(Iface& I) {
         [target_of, offset_of](Realm& r, Element& el) {
             return num(std::round(offset_of(el, target_of(r, el), true)));
         },
-        [target_of, offset_of, store, note_scroll](Realm& r, Element& el, const JsValue& value) {
+        [target_of, offset_of, store, note_scroll, leftward_of](Realm& r, Element& el, const JsValue& value) {
             const ScrollTarget target = target_of(r, el);
-            const bool changed = store(el, target, offset_of(el, target, false), to_double(value));
+            const bool changed = store(el, target, offset_of(el, target, false), to_double(value),
+                                       leftward_of(r, el, target));
             note_scroll(r, el, changed);
         });
     E.accessor("scrollLeft",
         [target_of, offset_of](Realm& r, Element& el) {
             return num(std::round(offset_of(el, target_of(r, el), false)));
         },
-        [target_of, offset_of, store, note_scroll](Realm& r, Element& el, const JsValue& value) {
+        [target_of, offset_of, store, note_scroll, leftward_of](Realm& r, Element& el, const JsValue& value) {
             const ScrollTarget target = target_of(r, el);
-            const bool changed = store(el, target, to_double(value), offset_of(el, target, true));
+            const bool changed = store(el, target, to_double(value), offset_of(el, target, true),
+                                       leftward_of(r, el, target));
             note_scroll(r, el, changed);
         });
     // `scroll(x, y)` and `scrollTo(x, y)`, or one `{left, top, behavior}`
@@ -1113,7 +1151,7 @@ void setup_element(Iface& I) {
     // still answers the old offset to a synchronous read).
     for (const std::string name : {"scroll", "scrollTo", "scrollBy"}) {
         const bool relative = name == "scrollBy";
-        E.method(name.c_str(), 2, [target_of, offset_of, store, note_scroll, relative](
+        E.method(name.c_str(), 2, [target_of, offset_of, store, note_scroll, leftward_of, relative](
                                       Realm& r, Element& el, Args args) {
             const ScrollTarget target = target_of(r, el);
             double left = offset_of(el, target, false);
@@ -1142,14 +1180,14 @@ void setup_element(Iface& I) {
             // nothing: WebIDL converts the number to `ScrollOptions`, whose
             // members are then absent, and Chromium keeps both offsets for
             // `scrollTo(5)` and for `scrollTo({left: 7})` alike.
-            const bool changed = store(el, target, left, top);
+            const bool changed = store(el, target, left, top, leftward_of(r, el, target));
             note_scroll(r, el, changed);
             return undefined();
         });
     }
     // CSSOM View §6/§7: align the target's border box (expanded by its scroll
     // margin) in each ancestor's scrollport, from the innermost outwards.
-    E.method("scrollIntoView", 0, [ensure_element_layout, target_of, offset_of, store, note_scroll](
+    E.method("scrollIntoView", 0, [ensure_element_layout, target_of, offset_of, store, note_scroll, leftward_of](
                                           Realm& r, Element& el, Args args) {
         // Promise-returning WebIDL operations reject conversion errors too.
         try {
@@ -1196,15 +1234,16 @@ void setup_element(Iface& I) {
                 const double pr = scroll_view_length(style, "scroll-padding-right", width);
                 const double pt = scroll_view_length(style, "scroll-padding-top", height);
                 const double pb = scroll_view_length(style, "scroll-padding-bottom", height);
-                // Physical axes for the engine's horizontal, rightward scroll
-                // range. Negative RTL/vertical ranges remain the offset layer's
-                // separate limitation, not a new scrolling-area implementation.
+                // The side of zero this port's inline axis runs to, and the
+                // horizontal deltas above are measured rightward: a port that
+                // scrolls leftward takes the same clamp as `scrollLeft` does.
+                const bool leftward = leftward_of(r, port, target);
                 const double old_left = offset_of(port, target, false);
                 const double old_top = offset_of(port, target, true);
-                const double next_left = std::clamp(old_left + scroll_view_delta(left, right, pl, width - pr,
-                                                    options.inline_axis), 0.0, static_cast<double>(target.limits.width));
-                const double next_top = std::clamp(old_top + scroll_view_delta(top, bottom, pt, height - pb,
-                                                    options.block), 0.0, static_cast<double>(target.limits.height));
+                const double next_left = clamp_scroll_offset(old_left + scroll_view_delta(left, right, pl, width - pr,
+                                                    options.inline_axis), target.limits.width, leftward);
+                const double next_top = clamp_scroll_offset(old_top + scroll_view_delta(top, bottom, pt, height - pb,
+                                                    options.block), target.limits.height, false);
                 const bool smooth = options.behavior == "smooth" ||
                     (options.behavior == "auto" && to_str(style.get_property("scroll-behavior")) == "smooth");
                 if (smooth && (next_left != old_left || next_top != old_top)) {
@@ -1215,7 +1254,7 @@ void setup_element(Iface& I) {
                     pending_x += (next_left - old_left) * zoom;
                     pending_y += (next_top - old_top) * zoom;
                 } else {
-                    note_scroll(r, port, store(port, target, next_left, next_top));
+                    note_scroll(r, port, store(port, target, next_left, next_top, leftward));
                 }
                 if (options.container == "nearest") break;
             }
@@ -1223,12 +1262,13 @@ void setup_element(Iface& I) {
             auto data = std::make_shared<PromiseData>();
             JsValue promise = Promise::create_promise_instance(data);
             Realm* realm = &r;
-            EventLoop::default_loop().post_task([realm, data, deferred = std::move(deferred), target_of, store, note_scroll]() {
+            EventLoop::default_loop().post_task([realm, data, deferred = std::move(deferred), target_of, store, note_scroll, leftward_of]() {
                 if (!realm->alive) return;
                 for (const Move& move : deferred) {
                     if (!move.element->is_connected()) continue;
                     const ScrollTarget target = target_of(*realm, *move.element);
-                    note_scroll(*realm, *move.element, store(*move.element, target, move.left, move.top));
+                    note_scroll(*realm, *move.element,
+                                store(*move.element, target, move.left, move.top, leftward_of(*realm, *move.element, target)));
                 }
                 Promise::resolve(data, scroll_view_result());
             });

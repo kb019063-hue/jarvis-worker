@@ -59,6 +59,11 @@ probe's own suite). `make reference-diff` is 36 pages and 321
 boxes, 0 disagree. `make render-conformance` passes. The web-platform-tests reftests have the
 same 134 disagreeing pairs as the ledger records, and no others.
 
+- **Done in Phase 1426** ([phase](../phases/1426-a-text-baseline-in-a-line-sits-where-chromium-puts-it.md),
+  [finding](../findings/1426-the-baseline-took-the-unrounded-face.md)): the text baseline of a
+  `20px/24px` line is 19 here as in Chromium 158, from rounding the face's ascent and descent
+  before the leading is taken. A picture on that baseline follows it.
+
 Still open: nothing in this row.
 
 ## Files

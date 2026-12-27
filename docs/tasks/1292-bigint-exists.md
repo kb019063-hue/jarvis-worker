@@ -37,21 +37,23 @@ This task is BigInt itself, as the standard describes it:
 `BigInt.prototype.toJSON` (the `TypedArray.cpp` file is held by #1286);
 `SharedArrayBuffer`; `Symbol.species`; BigInt in the bytecode VM (the
 compiler path stays refused or routed to the tree-walker as it does for
-other unimplemented ops); `toLocaleString`'s locale-aware digit
-grouping beyond the plain path; and every test262 directory outside the
-run's twenty-one that this task's suite does not reach.
+other unimplemented ops); cross-realm `Object(1n)` `ToObject` prototype
+identity (`built-ins/JSON/stringify/value-bigint-cross-realm.js`); and
+every test262 directory outside the run's twenty-one that this task's
+suite does not reach.
 
 ## Files
 
 `include/litebird/js/BigInt.hpp`, `src/js/BigInt.cpp`,
 `src/js/BuiltinsBigInt.cpp` (the three new ones), `src/js/JsLexer.cpp`,
-`src/js/JsLexer.hpp`, `src/js/JsParser.cpp`, `src/js/JsEval.cpp`,
+`include/litebird/js/JsLexer.hpp`, `src/js/JsParser.cpp`, `src/js/JsEval.cpp`,
 `src/js/JsValue.cpp`, `include/litebird/js/JsValue.hpp`,
 `src/js/JsOps.cpp`, `include/litebird/js/JsOps.hpp`,
 `include/litebird/js/JsBuiltins.hpp`, `include/litebird/js/Heap.hpp`,
 `src/js/BuiltinsObject.cpp`, `src/js/BuiltinsCollections.cpp`,
 `src/js/BuiltinsJson.cpp`, `src/js/BuiltinsNumber.cpp`, `Makefile`,
 `tests/suites/1292-bigint-exists.cpp`,
+`tests/suites/1450-bigint-exactness-and-division-context.cpp`,
 `tests/js-conformance/bigint.dat`, this file, and `ROADMAP.md` row 8.
 (No row of `AGENTS.md`: at landing the file had ten bytes of its
 80,000-byte budget left and main's own commit of the day had said
@@ -63,6 +65,16 @@ the pull request's body names the file.)
 Phase 1292 / finding 1292 of this pull request's number
 (`docs/phases/1292-bigint-exists.md`,
 `docs/findings/1292-the-bigint-ceiling-is-two-to-the-thirty.md`).
+
+Follow-up Phase 1450 / finding 1450
+([`../phases/1450-bigint-exactness-and-division-context.md`](../phases/1450-bigint-exactness-and-division-context.md),
+[`../findings/1450-bigint-conversion-two-complement-and-lexer-division-context.md`](../findings/1450-bigint-conversion-two-complement-and-lexer-division-context.md))
+fixed word-aligned `bigint_from_exact_double`, negative two's-complement
+`from_twos` carries, `BigInt` `[[Construct]]` + `ToBigInt` in `asIntN`/`asUintN`,
+exact BigInt literal property names in `JsParser::parse_property_name`, and
+brace/parenthesis division-vs-RegExp disambiguation in `JsLexer` (`77/77`
+`built-ins/BigInt`, `16/16` `language/expressions/division`, `35/35`
+`language/expressions/bitwise-xor`, and `object/literal-property-name-bigint.js`).
 
 ## Results
 

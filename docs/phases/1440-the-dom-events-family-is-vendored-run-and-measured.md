@@ -118,8 +118,10 @@ row, its file, and what the engine answered, is in
 `tests/wpt/expected-failures.txt`; `tests/wpt/README.md` says what each word
 means.
 
-`WPT_FLOOR` moves from 10,136 to 10,706 — the whole copy is 10,706 of 11,254 in
-389 files, 542 lines covering 548 subtests, none unexpected, measured with
+`WPT_FLOOR` moves from 10,136 to 12,083 — the merged copy, `dom/events` on top of
+the streams and `fetch/api/response` families Phase 1389 landed on `main` while
+this phase ran, is 12,083 of 12,634 subtests in 478 files with 551 lines listed,
+none unexpected, measured with
 `make wpt` as CI runs it.
 
 ## What the run also taught, which is the more useful half
@@ -166,5 +168,5 @@ Two things worth writing down for the next agent in this row:
    `scrolling/scrollend-event-not-fired-after-removing-scroller.tentative.html`
    are in the tree as vendored and out of the run, said so in
    `tests/wpt/README.md`. The count is 294 listed of 864 reported, not the 289 of
-   858 this phase began with, and the floor is 10,706. A family whose listing is
+   858 this phase began with. A family whose listing is
    measured at another timeout is a family that fails the lot.

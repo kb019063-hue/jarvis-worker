@@ -38,7 +38,7 @@ The next family that can be *fixed* rather than only listed is probably a small
 one — `dom/abort`, the `hr` and global-attribute pages, a `css` parsing subset —
 because the families with many subtests each want one of the three subsystems
 above. `README.md` says what WPT's whole catalog is: about 120,000 files, of
-which this copy has 389. The row is not finishable by one agent, and that is not
+which this copy has 478. The row is not finishable by one agent, and that is not
 what it asks for; it asks that each family that comes in be able to say why the
 tests in it fail.
 
@@ -48,7 +48,7 @@ tests in it fail.
   the `Expectations` class that matches a subtest against it
 - `tests/wpt/**`, `tests/wpt/MANIFEST.txt`, `tests/wpt/expected-failures.txt`,
   `tests/wpt/README.md` — the copy, its hashes, its rows, its words
-- `Makefile` (`WPT_FLOOR` 10,706 since Phase 1440), `README.md`'s scoreboard row,
+- `Makefile` (`WPT_FLOOR` 12,083 since Phase 1440), `README.md`'s scoreboard row,
   `docs/metrics.json`'s `wpt` entry
 - `src/**` — whatever a family's first real defect turns out to be
 

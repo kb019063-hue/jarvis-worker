@@ -1,8 +1,8 @@
-# Phase 1417: the species answer and the tag answer through the traps
+# Phase 1451: the species answer and the tag answer through the traps
 
 Follow-through of [ROADMAP.md row 9](../../ROADMAP.md), the `Proxy` entry of
 Language tier 2, after [Phase 1416](1416-the-proxy-follow-through-the-built-ins-answer-through-the-traps.md);
-[finding 1417](../findings/1417-the-writes-into-the-species-answer-skipped-the-mop.md).
+[finding 1451](../findings/1451-the-writes-into-the-species-answer-skipped-the-mop.md).
 
 ## What was wrong
 
@@ -52,7 +52,7 @@ same door).
   fallback, so the Array brand is IsArray's unwrapping answer (§20.1.3.6 step
   4's `? IsArray(O)`); a revoked proxy has already thrown from the tag
   lookup, which runs first as it does in Node.
-- **`tests/suites/1417-the-species-answer-and-the-tag-answer-through-the-traps.cpp`**
+- **`tests/suites/1451-the-species-answer-and-the-tag-answer-through-the-traps.cpp`**
   (new) — the splice trap orders, the falsish sentence, the huge-length
   interruption, the tag answers for proxies of arrays, functions and dates,
   and the revoked throw.

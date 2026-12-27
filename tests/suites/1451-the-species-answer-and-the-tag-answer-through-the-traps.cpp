@@ -1,4 +1,4 @@
-// Phase 1417, finding 1417: the species answer answers — the writes the array
+// Phase 1451, finding 1451: the species answer answers — the writes the array
 // methods make into what ArraySpeciesCreate handed back, and the tag
 // Object.prototype.toString brands, route through the internal methods when
 // the answer is a proxy. CreateDataPropertyOrThrow is [[DefineOwnProperty]]:
@@ -141,6 +141,6 @@ TEST(the_species_answer_and_the_tag_answer_through_the_traps) {
             Object.prototype.toString.call(new Proxy((function() { return arguments; })(), {})) !== '[object Array]');
     )JS");
     const std::string failed = js.eval("failures.join('\\n')").to_string();
-    if (!failed.empty()) std::cerr << "1417 failures:\n" << failed << "\n";
+    if (!failed.empty()) std::cerr << "1451 failures:\n" << failed << "\n";
     assert(failed.empty());
 }

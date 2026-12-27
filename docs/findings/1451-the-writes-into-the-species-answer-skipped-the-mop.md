@@ -1,7 +1,7 @@
-# Finding 1417: the writes into the species answer skipped the MOP
+# Finding 1451: the writes into the species answer skipped the MOP
 
 **Date:** 2026-12-27
-**Phase:** [`1417`](../phases/1417-the-species-answer-and-the-tag-answer-through-the-traps.md)
+**Phase:** [`1451`](../phases/1451-the-species-answer-and-the-tag-answer-through-the-traps.md)
 
 Phase 1416's survey read the built-ins' *questions* — IsArray, the
 LengthOfArrayLike+Get walks — and fixed those. The fixes left one side of the

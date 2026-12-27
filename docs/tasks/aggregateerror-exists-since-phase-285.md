@@ -18,9 +18,9 @@ wanted by the tests of the next row, and is not one of these two. The
 GetFunctionRealm's revoked rule — **done in Phase 1416**
 ([phase](../phases/1416-the-proxy-follow-through-the-built-ins-answer-through-the-traps.md),
 [finding](../findings/1416-the-built-ins-bypassed-the-traps-the-proxy-landed-outside-them.md));
-25/25 measured again with the tag and species-answer walks of **Phase 1417**
-([phase](../phases/1417-the-species-answer-and-the-tag-answer-through-the-traps.md),
-[finding](../findings/1417-the-writes-into-the-species-answer-skipped-the-mop.md)).
+25/25 measured again with the tag and species-answer walks of **Phase 1451**
+([phase](../phases/1451-the-species-answer-and-the-tag-answer-through-the-traps.md),
+[finding](../findings/1451-the-writes-into-the-species-answer-skipped-the-mop.md)).
 
 ## Files
 

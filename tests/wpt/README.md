@@ -179,11 +179,11 @@ one passes, so the list stays what is true today.
 
 **19,001 of 20,137 subtests pass in 507 files. 1,136 are listed:** the 7 below from the DOM
 suites, 3 of `fetch/api/response` (`no-body-form-data`: `formData()` of a body does not exist,
-since the engine writes `multipart/form-data` and does not read it), 247 from the CSS parsing
-suites, 291 from `dom/events` (Phase 1440, whose section is below) and 588 from `url/`
-(Phase 1457, whose words are in the section after it; that block is measured on the tree
-with #1488's parser fix in it). The encoding suite's script tests had 1 row here until Phase 1434 and have none now;
-the section below says what it was.
+since the engine writes `multipart/form-data` and does not read it), these 247 from the CSS
+parsing suites, the 291 in the section on `dom/events` below, and the 588 in the section on
+`url/` after it (Phase 1457, measured with #1488's parser fix in `main`). The encoding suite's
+script tests had 1 row here until Phase 1434 and have none now; the section below says what it was.
+
 
 | Reason | Subtests | What it is |
 | :--- | ---: | :--- |
@@ -276,10 +276,13 @@ is 569 and not 522:
 Phase 1457 vendored `url/` at the pin — 35 files, 44 blobs checked against the
 upstream tree, plus `common/subset-tests-by-key.js`, which `url-constructor`,
 `url-setters` and the `a-element` pages name in a `// META: script=` line and
-which this directory had never held. **That one file is worth 1,808 subtests:**
+which the copy at this phase's base did not hold. Phase 1440 vendored the same file
+independently the same day (`d9074efad`), so `main` has it too now and this branch
+carries one manifest line for it rather than two. **That one file is worth 1,808 subtests:**
 without it the `a-element` pages reported `subsetTestByKey is not defined` and ran
 a fraction of what they ask. A family's `META: script=` references have to be
-vendored with it, or the tests shrink in silence and nothing says so.
+vendored with it, or the tests shrink in silence and nothing says so — and two
+phases reaching for the same missing file at once is the cost of that silence.
 
 31 of the 35 files report rows and 29 run subtests; four are not run, and none of
 that is the engine's doing: `javascript-urls`, `percent-encoding`, `toascii` and

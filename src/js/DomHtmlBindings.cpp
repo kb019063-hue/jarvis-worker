@@ -3066,61 +3066,10 @@ void install_draw_image(Realm& r, JsValue context_object,
 
 // --- HTMLCanvasElement.toDataURL() -----------------------------------------
 //
-// HTML §4.12.5.4, "serializing the bitmap": a type, the pixels encoded as that
-// type, and the bytes in a `data:` URL. The engine encodes one type,
-// `image/png` (`ImageDecoder::encode_png`), so every other valid type answers
-// `data:,` — which is what the standard asks of a type the user agent does not
-// support, and what this method answered for *every* type before it did
-// anything at all.
-//
-// `drawImage` draws from sources that carry the origin-clean bit
-// (Phase 237): an `<img>` whose fetch was not CORS-same-origin, a canvas or
-// an ImageBitmap that is itself not clean, clears the flag this method must
-// consult. A bitmap that never saw one of those holds only a script's own
-// drawing and is clean.
-
-std::string ascii_trimmed(std::string_view text) {
-    const auto blank = [](char c) {
-        return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
-    };
-    std::size_t first = 0;
-    std::size_t last = text.size();
-    while (first < last && blank(text[first])) ++first;
-    while (last > first && blank(text[last - 1])) --last;
-    return std::string(text.substr(first, last - first));
-}
-
-bool is_mime_token_char(char c) {
-    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) return true;
-    switch (c) {
-        case '!': case '#': case '$': case '%': case '&': case '\'': case '*': case '+':
-        case '-': case '.': case '^': case '_': case '`': case '|': case '~': case '/':
-            return true;
-        default:
-            return false;
-    }
-}
-
-/// A valid MIME type whose essence is the one type this engine encodes. The
-/// essence is ASCII-lowercased; parameters are carried into the URL unchanged.
-bool png_mime_type(const std::string& raw, std::string& canonical) {
-    const std::string trimmed = ascii_trimmed(raw);
-    if (trimmed.empty()) return false;
-    const std::size_t semicolon = trimmed.find(';');
-    const std::string essence =
-        ascii_lower(ascii_trimmed(std::string_view(trimmed).substr(0, semicolon)));
-    const std::size_t slash = essence.find('/');
-    if (slash == std::string::npos || slash == 0 || slash + 1 == essence.size()) return false;
-    for (char c : essence) {
-        if (!is_mime_token_char(c)) return false;
-    }
-    if (essence != "image/png") return false;
-    canonical = essence;
-    if (semicolon != std::string::npos) {
-        canonical += ascii_trimmed(std::string_view(trimmed).substr(semicolon));
-    }
-    return true;
-}
+// HTML §4.12.5.4, "serializing the bitmap": this engine has a PNG
+// encoder only. Every requested type without an encoder falls back to PNG;
+// an invalid or unsupported MIME type is not itself an encoding failure.
+// A canvas that is not origin-clean still refuses to expose its pixels.
 
 /// The bitmap to serialize. A canvas that has never had a context still has
 /// one — the standard's canvas bitmap exists from the element — so this builds
@@ -3155,8 +3104,9 @@ std::shared_ptr<ImageData> canvas_bitmap_for_serialization(Element& el) {
 }
 
 JsValue canvas_to_data_url(Element& el, Args args) {
-    std::string type = "image/png";
-    if (!args.empty() && !args[0].is_undefined()) type = to_str(args[0]);
+    // Convert even though every type selects PNG: conversion can run script
+    // and throw, as required by the IDL argument conversion.
+    if (!args.empty() && !args[0].is_undefined()) (void)to_str(args[0]);
 
     // HTML §4.12.5.1 and §4.12.5.4: a bitmap that is not origin-clean must not
     // be handed back, whatever type was asked for — the check comes before the
@@ -3169,25 +3119,17 @@ JsValue canvas_to_data_url(Element& el, Args args) {
                   "cross-origin data.");
     }
 
-    std::string canonical;
-    if (!png_mime_type(type, canonical)) return str("data:,");
-
     const std::shared_ptr<ImageData> bitmap = canvas_bitmap_for_serialization(el);
     if (!bitmap || !bitmap->is_valid()) return str("data:,");
 
     std::vector<uint8_t> png;
     if (!ImageDecoder::encode_png(*bitmap, png)) return str("data:,");
-    return str("data:" + canonical + ";base64," + base64_encode(png.data(), png.size()));
+    return str("data:image/png;base64," + base64_encode(png.data(), png.size()));
 }
 
-/// The same serialization as `canvas_to_data_url`, into a `Blob`, with the
-/// callback fired in a task of its own (WHATWG HTML §4.12.5.4). The engine
-/// encodes one type, `image/png`; anything else — a type with no encoder, a
-/// string that is not a MIME type, a bitmap there is nothing to put in a
-/// Blob — hands the callback `null`, the answer the encoding failure takes,
-/// rather than a promise the page can neither use nor detect. The quality
-/// argument is accepted and ignored: it selects between lossy encoders, of
-/// which there are none.
+/// Serialize as PNG, asynchronously delivering the Blob or null for an
+/// invalid bitmap or a genuine encoding failure. Unsupported types fall back
+/// to PNG; the quality argument does not affect this lossless encoder.
 JsValue canvas_to_blob(Realm& r, Element& el, Args args) {
     require_args(args, 1, "HTMLCanvasElement.toBlob");
     const JsValue callback = js_arg(args, 0);
@@ -3195,10 +3137,8 @@ JsValue canvas_to_blob(Realm& r, Element& el, Args args) {
         js_throw_type_error(
             "Failed to execute 'toBlob' on 'HTMLCanvasElement': parameter 1 is not of type 'Function'.");
     }
-    // Only an omitted type means the default, exactly as `toDataURL` reads it:
-    // an explicit `null` is the string "null", which is not a MIME type.
-    std::string type = "image/png";
-    if (args.size() > 1 && !args[1].is_undefined()) type = to_str(args[1]);
+    // Preserve IDL string conversion and its observable side effects.
+    if (args.size() > 1 && !args[1].is_undefined()) (void)to_str(args[1]);
 
     // §4.12.5.1 and §4.12.5.4: an unclean bitmap is not handed back,
     // whatever type was asked for. The check comes before the type is looked
@@ -3211,15 +3151,12 @@ JsValue canvas_to_blob(Realm& r, Element& el, Args args) {
                   "cross-origin data.");
     }
 
-    std::string canonical;
     std::string bytes;
-    if (png_mime_type(type, canonical)) {
-        if (const std::shared_ptr<ImageData> bitmap = canvas_bitmap_for_serialization(el);
-            bitmap && bitmap->is_valid()) {
-            std::vector<uint8_t> png;
-            if (ImageDecoder::encode_png(*bitmap, png)) {
-                bytes.assign(reinterpret_cast<const char*>(png.data()), png.size());
-            }
+    if (const std::shared_ptr<ImageData> bitmap = canvas_bitmap_for_serialization(el);
+        bitmap && bitmap->is_valid()) {
+        std::vector<uint8_t> png;
+        if (ImageDecoder::encode_png(*bitmap, png)) {
+            bytes.assign(reinterpret_cast<const char*>(png.data()), png.size());
         }
     }
     const bool produced = !bytes.empty();
@@ -3228,9 +3165,9 @@ JsValue canvas_to_blob(Realm& r, Element& el, Args args) {
     // a script that did both see the standard's shape.
     Realm* realm = &r;
     EventLoop::default_loop().post_task(
-        [realm, callback, bytes = std::move(bytes), canonical = std::move(canonical), produced]() {
+        [realm, callback, bytes = std::move(bytes), produced]() {
             if (!realm->alive) return;
-            JsValue argument = produced ? make_blob(*realm, bytes, canonical) : null();
+            JsValue argument = produced ? make_blob(*realm, bytes, "image/png") : null();
             js_call(callback, JsValue(), {argument});
         },
         {js_roots({callback})});
@@ -5903,10 +5840,9 @@ void setup_offscreen_canvas(Iface& I) {
     });
     I.method("convertToBlob", 0, [](Realm& r, Args args) {
         auto& st = this_state<OffscreenCanvasState>("OffscreenCanvas");
-        std::string type = "image/png";
         if (!args.empty() && args[0].is_object_like()) {
             JsValue t = args[0].get_property("type");
-            if (!t.is_undefined()) type = to_str(t);
+            if (!t.is_undefined()) (void)to_str(t);
         }
         // OffscreenCanvas is exposed in both Window and worker realms. Promise
         // is a realm-global dependency, not a Window dependency.
@@ -5916,10 +5852,6 @@ void setup_offscreen_canvas(Iface& I) {
             if (promise.is_function()) return js_call(promise.get_property("reject"), promise, {err});
             return undefined();
         };
-        std::string canonical;
-        if (!png_mime_type(type, canonical)) {
-            return reject_with("EncodingError", "OffscreenCanvas.convertToBlob: unsupported type '" + type + "'.");
-        }
         if (st.width <= 0 || st.height <= 0 ||
             !RasterBudget::allows(static_cast<std::int64_t>(st.width), static_cast<std::int64_t>(st.height))) {
             return reject_with("IndexSizeError", "OffscreenCanvas.convertToBlob: canvas has invalid or over-budget dimensions.");
@@ -5940,7 +5872,7 @@ void setup_offscreen_canvas(Iface& I) {
         if (!ImageDecoder::encode_png(*bitmap, png)) {
             return reject_with("EncodingError", "OffscreenCanvas.convertToBlob: PNG encoding failed.");
         }
-        JsValue blob = make_blob(r, std::string(reinterpret_cast<const char*>(png.data()), png.size()), canonical);
+        JsValue blob = make_blob(r, std::string(reinterpret_cast<const char*>(png.data()), png.size()), "image/png");
         if (promise.is_function()) return js_call(promise.get_property("resolve"), promise, {blob});
         return undefined();
     });

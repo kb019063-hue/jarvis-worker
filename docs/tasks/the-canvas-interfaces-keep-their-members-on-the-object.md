@@ -145,6 +145,26 @@ with zero LOST and zero wrong. `font` keeps the same own-accessor
 conversion defects and other members remain open; native storage,
 save/restore, `reset` and resize behaviour are unchanged.
 
+**Shared font in Phase 1484**
+([phase](../phases/1484-both-contexts-font.md),
+[finding](../findings/1484-font-kept-its-own-accessor.md))
+moves `font` to both branded context prototypes as a shared
+accessor pair with DOMString conversion, and replaces the raw-string
+renderer parser with a full CSS shorthand parse and serialise:
+brand checks on both halves before any conversion, retention of the
+previous font on any failure, any-order-once components with the
+oblique/weight/size-keyword/family rules, system fonts, the 10000px
+cap, and Chromium's per-owner relative references (connected
+computed style, detached 10px with root rem, offscreen percentages
+against 0px), resolved lazily by kind — closing the "`font`
+semantics" Phases 1359, 1401, 1424 and 1456 left open. After the
+owner document is discarded an HTML context's `font` reads the
+default and ignores sets while conversions still throw. The
+368-reading browser trial mends 239 with zero LOST and zero wrong.
+Viewport units, `ch`/`ex`/`lh` and `calc()` sizes, and other members
+remain open; native storage holds the serialised form, and
+`measureText` and rendering are unchanged.
+
 **Path boundaries in Phase 1154**
 ([phase](../phases/1154-both-contexts-bound-paths.md),
 [finding](../findings/1154-path-boundaries-kept-a-captured-context.md))

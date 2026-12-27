@@ -1446,6 +1446,7 @@ std::size_t ComputedStyle::hash() const {
     hash_combine(h, (static_cast<std::size_t>(white_space) << 10) |
                     (static_cast<std::size_t>(word_break_all) << 9) |
                     (static_cast<std::size_t>(overflow_wrap_anywhere) << 8) |
+                    static_cast<std::size_t>(overflow_wrap_break_word) |
                     (static_cast<std::size_t>(vertical_align) << 4) |
                     static_cast<std::size_t>(visibility));
     if (has_background_image) {
@@ -1798,6 +1799,7 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
     s.white_space = key->white_space;
     s.word_break_all = key->word_break_all;
     s.overflow_wrap_anywhere = key->overflow_wrap_anywhere;
+    s.overflow_wrap_break_word = key->overflow_wrap_break_word;
     s.visibility = key->visibility;
     s.border_collapse = key->border_collapse;
     s.border_spacing_x = key->border_spacing_x;
@@ -7309,10 +7311,21 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     } else if (prop == "overflow-wrap" || prop == "word-wrap") {
         if (val_lower == "inherit" || val_lower == "unset") {
             style.overflow_wrap_anywhere = m_inherit_parent && m_inherit_parent->overflow_wrap_anywhere;
-        } else if (val_lower == "initial" || val_lower == "normal" || val_lower == "break-word") {
+            style.overflow_wrap_break_word = m_inherit_parent && m_inherit_parent->overflow_wrap_break_word;
+        } else if (val_lower == "initial" || val_lower == "normal") {
+            style.overflow_wrap_anywhere = false;
+            style.overflow_wrap_break_word = false;
+        } else if (val_lower == "break-word") {
+            // The value the row kept unstored: the same emergency as
+            // `anywhere` once it is kept (CSS Text 4 §5.5), and no part of
+            // the min-content sizing — Chromium 158 lays a zero-width float
+            // holding `host` out 38.53 wide under it, the whole word, where
+            // `anywhere` gives the 9.64 character.
+            style.overflow_wrap_break_word = true;
             style.overflow_wrap_anywhere = false;
         } else if (val_lower == "anywhere") {
             style.overflow_wrap_anywhere = true;
+            style.overflow_wrap_break_word = false;
         }
     } else if (prop == "vertical-align") {
         if (val_lower == "initial" || val_lower == "unset") {
@@ -8885,6 +8898,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.white_space = parent_style->white_space;
         style.word_break_all = parent_style->word_break_all;
         style.overflow_wrap_anywhere = parent_style->overflow_wrap_anywhere;
+        style.overflow_wrap_break_word = parent_style->overflow_wrap_break_word;
         style.visibility = parent_style->visibility;
         if (!parent_style->custom_properties.empty()) style.custom_properties = parent_style->custom_properties;
         // empty-cells and caption-side inherit per CSS 2.1 17.5.1.2 and 17.4.1.

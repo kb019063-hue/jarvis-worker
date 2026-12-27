@@ -1,0 +1,9 @@
+<!doctype html><body style="margin:0">
+  <div id="outer" style="position:absolute;left:31px;top:27px;width:300px;height:60px">
+    <div id="line" style="margin:0;width:300px;text-align:center;font-size:16px;line-height:20px;font-family:monospace">abcd <span id="static" style="position:absolute">X</span>efgh <span id="offset" style="position:absolute;left:7px;top:9px">Y</span></div>
+  </div>
+  <div id="nested-line" style="position:relative;margin:0;width:300px;font-size:16px;line-height:20px;font-family:monospace">outer <span id="wrap">inside <span id="nested" style="position:absolute">Z</span> tail</span></div>
+  <div id="wrapped-line" style="position:relative;margin:0;width:75px;font-size:16px;line-height:20px;font-family:monospace">aa bb <span id="wrapped" style="position:absolute">X</span> cc dd</div>
+  <div id="float-line" style="position:relative;margin:0;width:300px;font-size:16px;line-height:20px;font-family:monospace"><span style="float:left;width:60px;height:80px"></span>abc <span id="float-static" style="position:absolute">X</span>def ghi</div>
+  <div id="rtl-line" style="position:relative;margin:0;width:300px;direction:rtl;text-align:start;font-size:16px;line-height:20px;font-family:monospace">abc <span id="rtl-static" style="position:absolute">X</span> def</div>
+</body>

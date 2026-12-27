@@ -1266,6 +1266,34 @@ AGREES: list[Case] = [
     Case("var g;try{throw {a:1,b:2,c:3}}catch({a,...r}){g=function(){return a+r.b+r.c}}g()", "object rest destructuring catch captured by closure"),
     Case("var r;try{throw 5}catch(n){r=(function fact(k){return k<=1?1:k*fact(k-1)})(n)}r", "named function expression self recursion in catch"),
     Case("var r;try{}finally{r=(function fact(k){fact=999;return k<=1?1:k*fact(k-1)})(4)}r", "named function expression sloppy write in finalizer"),
+    # Phase 1429: array literal holes and spread (`OpArrayPush`, `OpArrayHole`,
+    # `OpArraySpread`). Former REFUSES entry:
+    Case("try{throw [1]}catch([a]){{let [...a]=[...[3]];a}}", "rest spread source"),
+    Case("let a=[,];[a.length,a.hasOwnProperty(0),a[0]===undefined].join(',')", "single leading hole"),
+    Case("let a=[,,];[a.length,a.hasOwnProperty(0),a.hasOwnProperty(1)].join(',')", "two holes"),
+    Case("let a=[1,,3];[a.length,a.hasOwnProperty(0),a.hasOwnProperty(1),a.hasOwnProperty(2),a[0],a[1],a[2]].join(',')", "middle hole"),
+    Case("let a=[1,,3,];[a.length,a.hasOwnProperty(0),a.hasOwnProperty(1),a.hasOwnProperty(2),a.hasOwnProperty(3)].join(',')", "trailing comma does not add hole"),
+    Case("let a=[1,,3,,];[a.length,a.hasOwnProperty(0),a.hasOwnProperty(1),a.hasOwnProperty(2),a.hasOwnProperty(3)].join(',')", "double trailing comma adds hole"),
+    Case("let a=[,1,,2,];[a.length,a.hasOwnProperty(0),a.hasOwnProperty(1),a.hasOwnProperty(2),a.hasOwnProperty(3),Object.keys(a).join('|')].join(',')", "leading middle trailing holes"),
+    Case("let a=[1,undefined,,4];[a.hasOwnProperty(0),a.hasOwnProperty(1),a.hasOwnProperty(2),a.hasOwnProperty(3)].join(',')", "undefined distinct from hole"),
+    Case("JSON.stringify([1,,3,,])", "json stringify array holes"),
+    Case("let a=[1,,3].map(function(x){return x*2});[a.length,a.hasOwnProperty(0),a.hasOwnProperty(1),a.hasOwnProperty(2),a[0],a[2]].join(',')", "map preserves holes"),
+    Case("let a=[...[,1,,2,]];[a.length,a.hasOwnProperty(0),a.hasOwnProperty(1),a.hasOwnProperty(2),a.hasOwnProperty(3),a.join('|')].join(',')", "spread fills holes with undefined"),
+    Case("let a=[...[1,2],,4];[a.length,a.hasOwnProperty(0),a.hasOwnProperty(1),a.hasOwnProperty(2),a.hasOwnProperty(3)].join(',')", "hole after spread"),
+    Case("let a=[,,...[1,2],,,...[3],,];[a.length,Object.keys(a).join('|'),a.join(':')].join(',')", "holes before between after spreads"),
+    Case("let log=[];function p(v){log.push(v);return v}function s(v,r){log.push(v);return r}let a=[p(1),...s(2,[3,4]),p(5),,p(6)];a.join(',')+'|'+log.join(',')", "array spread evaluation order"),
+    Case("[...'abc'].join(',')", "spread string"),
+    Case("[...'a\\u{1F600}b'].length", "spread surrogate pair string"),
+    Case("[...[...[1,,2]],,...[3]].length", "nested array spread with holes"),
+    Case("let it={};it[Symbol.iterator]=function(){let i=0;return {next:function(){return i<4?{value:i++,done:false}:{done:true}}}};[...it].join(',')", "spread custom iterable"),
+    Case("let it={};it[Symbol.iterator]=function(){let i=0;return {next:function(){if(i===2)throw 'boom';return {value:i++,done:false}}}};let r='ok';try{[1,...it,9]}catch(e){r='caught:'+e}r", "spread custom iterable throws mid-way"),
+    Case("let o={};Object.defineProperty(o,Symbol.iterator,{get:function(){throw 'bad'}});try{[...o];'ok'}catch(e){'caught:'+e}", "spread iterator getter throws"),
+    Case("let it={};it[Symbol.iterator]=function(){return {next:function(){return 42}}};try{[...it];'ok'}catch(e){e.name}", "spread next returns non-object"),
+    Case("try{[...null];'ok'}catch(e){e.name}", "spread null throws TypeError"),
+    Case("try{[...undefined];'ok'}catch(e){e.name}", "spread undefined throws TypeError"),
+    Case("try{[...42];'ok'}catch(e){e.name}", "spread number throws TypeError"),
+    Case("try{[...{}];'ok'}catch(e){e.name}", "spread plain object throws TypeError"),
+    Case("let log=[];function boom(){log.push('boom');throw 'E'}let r='ok';try{let a=[...[1,2],boom(),3]}catch(e){r='caught:'+e}finally{log.push('fin')}r+'|'+log.join(',')", "element throwing after spread unwinds"),
 ]
 
 # Whole methods/classes are not yet compiled; the compiler-body test is not
@@ -1291,9 +1319,10 @@ REFUSES: list[Case] = [
     # them: what they were here for (a compiler refusal to one day remove) is
     # no longer a compiler question. Phase 747's suite in `tests/suites/747-*`
     # and the six suites beside it hold the rule on the compiler's side.
-    # Forty-three more left in Phase 936 when blocks, function bodies, for-heads,
-    # and destructuring catch parameters predeclared their lexicals in TDZ.
-    Case("try{throw [1]}catch([a]){{let [...a]=[...[3]];a}}", "rest spread source"),
+    # Forty-three former REFUSES entries moved to AGREES in Phase 936 when blocks,
+    # function bodies, for-heads, and destructuring catch parameters predeclared
+    # their lexicals in TDZ.
+    # One rest spread source case moved to AGREES in Phase 1429.
     Case("var x=1;try{throw [2]}catch([x]){eval(\"x\")}", "direct eval cannot see catch local"),
     Case("var x=1;try{throw {x:2}}catch({x}){eval(\"x\")}", "direct eval cannot see object catch local"),
     # Three catch/finally closure cases moved to AGREES in Phase 1410.

@@ -15,9 +15,9 @@ answer is "this face has no such glyph".
   `PositionedGlyph` carries advances and offsets and no size -- and a rasterizer
   call at that size, so it is a change to the shaper's output contract, not a
   flag.
-- **Canvas `ctx.fontVariantCaps`** (`AGENTS.md`, the Canvas text-styles row)
-  still selects no face: `Canvas2D` shapes without the caps flags, so the DOM
-  and the canvas answer differently for the same font and the same value.
+- **Canvas `ctx.fontVariantCaps`** reaches the font's caps features for
+  measurement and painting since [Phase 1392](../phases/1392-canvas-caps-reach-the-shaper.md).
+  Synthesis for missing features remains open on Canvas as well as CSS text.
 - **`font-feature-settings`' raw tags.** `"smcp" 1` is a legal way to ask for
   the same feature and `parse_font_feature_ligatures` still reads only
   `liga`/`clig`; §6.2's six tags reach the shaper through the property and not

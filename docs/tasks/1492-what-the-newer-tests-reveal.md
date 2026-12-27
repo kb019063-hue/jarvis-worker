@@ -29,16 +29,40 @@ No phase, no finding: filed by Phase 1492 as the work its re-vendor uncovered.
 
 ## Also open, and found on the way
 
-`ARCHITECTURE.md`'s Known gaps, item 9, quotes **10,136 / 10,390 across 208 files** —
-the ledger's figure when #1458 amended it. `docs/metrics.json` now says **11,633 /
-11,899 across 297 files**, because this pull request re-measured it. The clause is
-therefore stale again, and it will go stale with every re-vendor until it is *marked*:
-`tests/wpt/README.md` and `docs/rules/notice.md` allow an amendment to a frozen document
-only through a pull request that names it alone, and `tools/ci/check_numbers.py` has a
-marker form (`<!--metrics:wpt/frac-->`) that makes `make metrics` refresh a published
-figure instead of leaving it to rot. A follow-up pull request should put item 9's
-figures behind markers so the frozen list stops disagreeing with the ledger on a schedule
-rather than by accident.
+`ARCHITECTURE.md`'s Known gaps, item 9, is stale in two ways now, and this is the record of
+why the obvious remedy is the wrong one.
+
+**The figure.** It quotes **10,136 / 10,390 across 208 files**, the ledger's row on 25 December,
+which #1458 amended to. `docs/metrics.json` says **12,211 / 12,768 across 476 files** after this
+pull request, and said **12,082 / 12,630** after Phase 1440 — so the clause has been overtaken
+twice in two days.
+
+**The directory list, which is the sharper half.** Item 9 names seven suites (`dom/nodes`,
+`domparsing`, `encoding`, `css/css-flexbox`, `css/css-grid`, `streams`, `fetch/api/response`)
+and says `make wpt` runs those "not the three directories first vendored". `main` now runs
+**eight**: `dom/events` joined in Phase 1440, and `README.md`'s row already lists it. That is the
+same species of contradiction #1443 was filed for — a frozen clause stating what the tree no
+longer does — and it is a fact about the suite, not a number, so it does not go stale on a
+schedule.
+
+**Why not markers.** The tempting fix is to put item 9's figures behind
+`tools/ci/check_numbers.py`'s marker form and let `make metrics` refresh them. It does not work
+and the tool says so: `DOCUMENTS = (README, ROADMAP)` at `tools/ci/check_numbers.py:116`, with
+the comment "*ARCHITECTURE.md and AUDIT.md are frozen append targets, and a phase row quotes the
+figures of its own day.*" A marker in a frozen document would refresh nothing, silently —
+`check_numbers.py` calls that failure mode worse than an unmarked figure, in its own comment on
+`LOOKS_LIKE_MARKER`. So the amendment a follow-up pull request should make is the other one:
+**name `dom/events`**, keep the figure as the dated measure of its own day, and say where the
+live figure is kept (`README.md`'s marked web-platform-tests row, refreshed by `make metrics` at
+the end of a watch) so a reader cannot mistake a snapshot for the scoreboard. A frozen document
+that quotes a measurement is allowed to be out of date; a frozen document that names the wrong
+corpus is not.
+
+## Follow-up, in one line
+
+An amendment pull request naming `ARCHITECTURE.md` alone: item 9's seven directories become
+eight, and its figure is labelled as the measure of 25 December rather than left to read as
+current. Not markers — see above.
 
 ## Files
 

@@ -1,29 +1,36 @@
 # Atomic inline placement across wrapped bidi lines still differs from Chromium
 
-**Still open:** Phase 1446 makes soft-wrapped lines share their bidi paragraph
-context and keeps explicit `<br>` boundaries separate. It does not establish a
-general fix for atomic inline placement. In the differential probes, the
-`ascii-pre` and `text-fffc-no-space` cases in `/tmp/atomic-wrap` still disagree
-with Chromium 158.0.8127.0. Those cases need a separate atomic-inline layout
-investigation; this phase does not claim that every inline marker is placed
-correctly.
+**Phase 1461** ([phase](../phases/1461-atomic-inline-soft-wrap-context.md),
+[finding](../findings/1461-soft-wraps-closed-css-isolates.md)) collects each
+forced-break segment as one continuous inline stream instead of synthesizing
+fresh CSS isolate controls at every physical line. Atomic-inline markers now
+use the shared UAX #9 levels across soft wraps, while `<br>` and preserved
+newlines still close those controls. The focused regression and the standard
+reference gate pass, and the diagnostic atomic-marker matrices agree with
+Chromium.
 
-General `white-space: pre-wrap` preserved-space wrapping is a separate issue.
-Phase 1446 deliberately does not change it, and the `ltr-bdo` and `rtl-iso`
-marker probes remain outside this scoped fix.
+**Still open:** the exact historical `/tmp/atomic-wrap` `ascii-pre` and
+`text-fffc-no-space` files are no longer available, so those two original
+probes could not be rerun. Recreated versions agree. General
+`white-space: pre-wrap` preserved-space wrapping, general RTL overflow
+alignment, text-only literal U+FFFC line breaking, and the separate
+`ltr-bdo`/`rtl-iso` issues remain outside this scoped fix.
 
 ## Files
 
-`src/layout/LayoutBox.cpp`, `src/text/Bidi.cpp`, and
-`tests/suites/1446-wrapped-bidi-paragraph-context.cpp`.
+`src/layout/LayoutBox.cpp`, `tests/suites/1461-atomic-inline-soft-wrap.cpp`,
+`docs/phases/1461-atomic-inline-soft-wrap-context.md`, and
+`docs/findings/1461-soft-wraps-closed-css-isolates.md`.
 
 ## Described in
 
-[Phase 1446](../phases/1446-wrapped-bidi-paragraph-context.md) and
-[finding 1446](../findings/1446-wrapped-lines-lost-their-bidi-paragraph-context.md).
+[Phase 1461](../phases/1461-atomic-inline-soft-wrap-context.md) and
+[finding 1461](../findings/1461-soft-wraps-closed-css-isolates.md).
 
 ## Note
 
-Found while comparing Litebird with Chromium during the wrapped-bidi work.
 The fixed-size marker probes use element rectangles rather than Range/caret
-geometry, so they do not make the remaining atomic-inline differences disappear.
+geometry. The continuous collection is used only for multi-line soft-wrap
+segments; single-line and forced-break-only segments retain their previous
+path, with the old collection as a fallback if source mapping validation
+fails.

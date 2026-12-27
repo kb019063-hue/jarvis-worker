@@ -894,8 +894,24 @@ struct ComputedStyle {
     /// very children that hold the text in full size.
     FontVariantCaps font_variant_caps{FontVariantCaps::Normal};
 
+    /// `font-feature-settings`' tags for those same six features -- the
+    /// low-level door CSS Fonts 4 §6.2 leaves open beside the property, written
+    /// as `"smcp" 1` rather than as a keyword. The property is the higher-level
+    /// of the two, so its bits are taken first and these are laid over them: a
+    /// `"smcp" 0` beside `font-variant-caps: small-caps` turns the feature off,
+    /// which is the order `font-feature-settings` and `font-variant-ligatures`
+    /// already meet in.
+    uint8_t font_feature_caps_enable{0u};
+    uint8_t font_feature_caps_disable{0u};
+
     /// The features that value names, for the shaper (CSS Fonts 4 §6.2).
     uint8_t caps_flags() const {
+        return static_cast<uint8_t>((caps_of_property() | font_feature_caps_enable) &
+                                    ~font_feature_caps_disable);
+    }
+
+    /// The half of `caps_flags()` the property asks for, before the tags.
+    uint8_t caps_of_property() const {
         switch (font_variant_caps) {
         case FontVariantCaps::SmallCaps:
             return CapsFeature::SmallCaps;

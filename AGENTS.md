@@ -656,6 +656,8 @@ was when the last watch ended.
 | :--- | :--- | :--- | :--- |
 | **Relative links in docs/ are written from the repo root and break on GitHub** ([task](docs/tasks/1404-relative-links-in-docs-are-written-from-the-root.md)) | | | |
 | | | | |
+| **`ARCHITECTURE.md`'s Known gaps contradicts the tree in four clauses** ([task](docs/tasks/1443-the-frozen-known-gaps-list-contradicts-the-tree.md)) | | | |
+| | | | |
 | **Pixels are measured since Phase 120** ([task](docs/tasks/pixels-are-measured-since-phase-120.md)) | | | |
 | | | | |
 | ~~**A sticky box sticks to the page's own scrollport**~~ **Done in Phase 1408** — `window.scroll`/`scrollTo`/`scrollBy` move the document, and a sticky box with no clipping ancestor sticks to the viewport ([phase](docs/phases/1408-a-sticky-box-sticks-to-the-pages-own-scrollport.md), [finding](docs/findings/1408-the-page-could-not-scroll-itself.md)) ([task](docs/tasks/1408-a-sticky-box-sticks-to-the-pages-own-scrollport.md)) | | | |

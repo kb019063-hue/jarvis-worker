@@ -82,6 +82,14 @@ engine's for all five Body members and predates this pull request.
 - `make -j2 test`: all 1,297 suites passed, plus the 114 cross-origin checks.
 - `python3 tools/ci/check_suites.py`: `ok`.
 - `python3 tools/ci/check_docs.py --base origin/main`: `0 failure(s)`.
+- `make wpt`: **12,085 of 12,630 subtests pass in 476 files, 545 fail as
+  listed, 0 fail and are not listed** — three rows of
+  `tests/wpt/expected-failures.txt` went with it, since they were waiting for
+  this reader: `response-error-from-stream.any.js`'s `ReadableStream start()`
+  and `pull()` errors propagating to `Response.formData()`, and
+  `response-stream-bad-chunk.any.js`'s non-`Uint8Array` chunk. They had failed
+  as `no-body-form-data` and now pass, which is what the list's own rule asks
+  be recorded.
 
 ## What is still open
 

@@ -43,8 +43,16 @@ reads the dictionary's `signal` after that. A callback that is `null` stops the
 *registration*, never the *conversion*.
 
 So the conversion moved above the early return, and the `signal` check with it,
-so a bad `signal` throws whatever the callback turns out to be. Two details the
-same test pins down:
+so a bad `signal` throws whatever the callback turns out to be. **Not above the
+callback's own conversion, though**: WebIDL converts Argument 1 before Argument 2,
+so `addEventListener("x", 123, options)` throws for the primitive listener with
+not one getter read. `main` and Chromium 158.0.0 both answer `TypeError|opts=`
+there, and the first cut of this fix answered `TypeError|opts=capture,once,passive`
+— found on 27 December by Virel's holdout trial of this pull request (66
+`EventTarget` lines against Chromium), which is the only way a rule like this
+turns up, since no WPT page in the family asks it. The order in the binding is
+therefore: the callback's type, the dictionary, the `signal`, and only then the
+early return for a callback that is `null`. Two details the same tests pin down:
 
 - The dictionary is read member by member — `capture`, `once`, `passive` in
   `AddEventListenerOptions`' own order — and no other key. That is what the

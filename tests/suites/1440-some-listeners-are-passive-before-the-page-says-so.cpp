@@ -92,6 +92,16 @@ TEST(some_listeners_are_passive_before_the_page_says_so) {
         var threw = 'no';
         try { et.addEventListener('x', null, {signal: null}); } catch (e) { threw = e.name; }
         record('nullSignal', threw);
+        // A callback that is neither callable nor null is Argument 1, so its
+        // conversion throws before the dictionary is read: no getter runs.
+        reads = [];
+        threw = 'no';
+        try { et.addEventListener('x', 123, probe); } catch (e) { threw = e.name; }
+        record('primitiveCallback', threw + '/' + reads.join(','));
+        reads = [];
+        threw = 'no';
+        try { et.removeEventListener('x', 'abc', probe); } catch (e) { threw = e.name; }
+        record('primitiveCallbackRemoved', threw + '/' + reads.join(','));
         threw = 'no';
         try { et.addEventListener('x', function () {}, {signal: null}); } catch (e) { threw = e.name; }
         record('nullSignalWithCallback', threw);
@@ -133,5 +143,10 @@ TEST(some_listeners_are_passive_before_the_page_says_so) {
     assert(find("addNullCallback") == "capture,once,passive");
     assert(find("removeNullCallback") == "capture");
     assert(find("nullSignal") == "TypeError");
+    // The callback's conversion comes first and the dictionary's second, so a
+    // primitive throws with the getters untouched — and `null` is no primitive
+    // here: it is the callback the entry point accepts.
+    assert(find("primitiveCallback") == "TypeError/");
+    assert(find("primitiveCallbackRemoved") == "TypeError/");
     assert(find("nullSignalWithCallback") == "TypeError");
 }

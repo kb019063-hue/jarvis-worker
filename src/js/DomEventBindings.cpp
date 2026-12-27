@@ -1075,10 +1075,16 @@ void setup_event_target(Iface& I) {
         require_args(args, 2, "EventTarget.addEventListener");
         const std::string type = to_str(args[0]);
         const JsValue& callback = args[1];
-        // The third argument is converted before the algorithm looks at the
-        // callback: WebIDL converts arguments first, so a page's `passive`,
-        // `once` and `signal` getters run and a `signal` that is not an
-        // AbortSignal throws even for `addEventListener(type, null, options)`.
+        // The callback is Argument 1, so it is converted first: a listener that
+        // is neither callable nor null throws before the dictionary is read at
+        // all, which is what Chromium and `main` both do. The dictionary is
+        // converted next, and still before the algorithm looks at the callback —
+        // so a page's `passive`, `once` and `signal` getters run, and a `signal`
+        // that is not an AbortSignal throws, for
+        // `addEventListener(type, null, options)` too.
+        if (!callback.is_nullish() && !callback.is_object_like()) {
+            js_throw_type_error("Failed to execute 'addEventListener' on 'EventTarget': parameter 2 is not of type 'Object'.");
+        }
         ListenerOptions options = read_options(js_arg(args, 2), false);
         if (!options.passive_explicit) options.passive = default_passive_for(r, target, type);
         if (!options.signal.is_undefined()) {
@@ -1089,9 +1095,6 @@ void setup_event_target(Iface& I) {
             if (aborted) return undefined();
         }
         if (callback.is_nullish()) return undefined();
-        if (!callback.is_object_like()) {
-            js_throw_type_error("Failed to execute 'addEventListener' on 'EventTarget': parameter 2 is not of type 'Object'.");
-        }
         ListenerStore& store = *listeners_of(r, target, true);
         for (const auto& existing : store.items) {
             if (!existing->is_handler && existing->type == type && existing->capture == options.capture &&
@@ -1126,9 +1129,13 @@ void setup_event_target(Iface& I) {
         require_args(args, 2, "EventTarget.removeEventListener");
         const std::string type = to_str(args[0]);
         const JsValue& callback = args[1];
-        // Converted first, as above: the `capture` getter of the options runs
-        // whatever the callback turns out to be. `passive` and `once` are not
-        // members of EventListenerOptions, so removing reads neither.
+        // The same order: the callback's type first, then the dictionary, so the
+        // `capture` getter runs for a callback that is `null` and not for one
+        // that is a number. `passive` and `once` are not members of
+        // EventListenerOptions, so removing reads neither.
+        if (!callback.is_nullish() && !callback.is_object_like()) {
+            js_throw_type_error("Failed to execute 'removeEventListener' on 'EventTarget': parameter 2 is not of type 'Object'.");
+        }
         ListenerOptions options = read_options(js_arg(args, 2), true);
         if (callback.is_nullish()) return undefined();
         ListenerStore* store = listeners_of(r, target, false);

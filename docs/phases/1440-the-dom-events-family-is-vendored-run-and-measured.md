@@ -77,11 +77,14 @@ of the three is about passive behaviour at all.
   ordinary and the prefixed list. An untrusted `animationend` still does not
   reach the prefixed handler: DOM's listener filtering rewrites a prefixed type
   only for a trusted event, and the engine's dispatch keeps that distinction.
-- `addEventListener` converts the options dictionary and checks `signal` before
-  it looks at the callback, so a getter runs and a bad `signal` throws whatever
-  the callback turns out to be; `removeEventListener` reads only `capture`,
-  because `EventListenerOptions` has no other member and the "remove" algorithm
-  does not consult `passive` or `once`.
+- `addEventListener` converts the callback's type first — a primitive that is
+  neither callable nor null throws before the dictionary is read, which is what
+  Chromium 158.0.0 does and what Virel's holdout trial of this pull request found
+  the first cut did backwards — and then the options dictionary and `signal`, and
+  only then returns for a callback that is `null`. So a getter runs and a bad
+  `signal` throws for `addEventListener(type, null, options)` too.
+  `removeEventListener` reads only `capture`, because `EventListenerOptions` has
+  no other member and the "remove" algorithm does not consult `passive` or `once`.
 
 The unit suite is `tests/suites/1440-some-listeners-are-passive-before-the-page-says-so.cpp`:
 twenty answers about which of the four targets is passive for which type, the

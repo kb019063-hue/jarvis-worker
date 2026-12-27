@@ -66,21 +66,21 @@ against `buffer_of`, and a shared buffer is a buffer.
 python3 tools/conformance/run_test262.py --json /tmp/after_bin.json \
     built-ins/ArrayBuffer built-ins/DataView built-ins/TypedArray \
     built-ins/TypedArrayConstructors built-ins/SharedArrayBuffer
-        # 3,076 run, 2,851 pass before, 3,069 after: 218 gained, 0 lost
+        # 3,076 run, 2,852 pass before, 3,070 after: 218 gained, 0 lost
         # (SharedArrayBuffer 104, TypedArrayConstructors 56, DataView 39,
         #  ArrayBuffer 12, TypedArray 7)
 python3 tools/conformance/run_test262.py --json /tmp/after_bi.json built-ins
-        # 23,866 run, 18,250 pass before, 18,469 after: 219 gained, 0 lost
+        # 23,866 run, 18,286 pass before, 18,505 after: 219 gained, 0 lost
         # (the two hundred and nineteenth is Object/seal/seal-sharedarraybuffer.js)
 make -j2 build/test_suite && ./build/test_suite
         # All 1,241 engine test suites passed, tests/suites/1376-*.cpp among them
 ```
 
 Each side of the per-test diff was the same runner over the same test262
-commit (`2e58f87d8350`), both measured on this branch with `main` `451162f`
-merged into it (its twelve landings had moved the baseline): the before side is
-the same tree with `src/js/TypedArray.cpp` taken from `main` and the one file
-recompiled.
+commit (`2e58f87d8350`), both measured on this branch with `main` `7ecdc91`
+merged into it — the queue had moved the baseline twice while this stood: the
+before side is the same tree with `src/js/TypedArray.cpp` taken from `main` and
+the one file recompiled.
 
 ## What is still open
 

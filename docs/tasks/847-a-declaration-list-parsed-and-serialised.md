@@ -22,16 +22,19 @@ attribute, a `cssText` write, `setInlineCSSStyleDeclaration` and the cascade's r
 — so `--x: { a: b; c: d }` is one declaration whose value is the block, and an unmatched `}` in a
 written list drops the declaration it stands in instead of ending it. The same nest level was then
 turned on in `CssParser::parse_declaration`, the parser behind layout: a width written after a block
-computes (`25px`, as both references answer) and a width written inside one does not. The five block-valued lists
+computes (`25px`, as both references answer) and a width written inside one does not. And the mark of a
+nested item is now set only once the item is one, so `#r { top: {a; b}; color: red }` keeps
+`color: red` in the rule (as do `.9x`, `@nope` and a run written before the bad prelude), which is
+finding 1203's "the declaration written into a selector" closed from the object model's side.
+The five block-valued lists
 joined the corpus: 18 custom-boundary lists, 131 in all. The 200-case run grades 5,982 answers with
 143 excluded and 0 disagreements; 11,760 with 335 at 400 cases seed 3; 29,639 with 771 at 1,000 cases
 seed 2; the ledger holds no line, and the parent's engine fails 116 of the same answers.
 
 **Still open:** the `setProperty` value parser, which stores four lists both references refuse, and a
-semicolon inside a `var()` fallback (`--x: var(--y, 1px; 2px)`); the object model's rule door, which
-serialises `#r { top: {a; b}; color: red }` as empty where both references say `color: red;` —
-finding 1203's "the declaration written into a selector", though the layout read of that rule agrees
-with the references; and the broader
+semicolon inside a `var()` fallback (`--x: var(--y, 1px; 2px)`); the nested rules a style rule
+holds, which `cssRules` does not expose (`#e { a:hover { color: red }; width: 5px }` is two rules in
+both references, none here — row 10's ledger); and the broader
 [comment token-boundary follow-ups](1315-comment-token-boundaries.md), including nested-function
 comments, the closed-rule hex-escape boundary, other properties and pending token streams.
 The full fixture retains 27 existing differences; none are added to an expectation ledger.

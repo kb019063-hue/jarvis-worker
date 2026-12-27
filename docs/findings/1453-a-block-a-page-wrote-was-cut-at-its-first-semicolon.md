@@ -47,12 +47,9 @@ rather than a second meaning of the first.
 opening a non-custom property's value is a parse error whatever the nest
 level, so the declaration is dropped and `color: red` stands — `color: red;`
 and a length of one at every door a page writes through, measured to agree
-before and after. Inside a *sheet* rule the object model still differs: its rule door
-reads `#r { top: {a; b}; color: red }` as a nested rule whose prelude `top:` ends
-in a colon and serialises the rule as empty, where both references answer
-`color: red;`. The cascade behind layout, which is the same text read by
-`CssParser`, gets it right — the paragraph computes `rgb(255, 0, 0)`. That is
-finding 1203's "the declaration written into a selector", and it stays open.
+before and after. Inside a *sheet* rule the same list met a third reading, because the door that
+decides what a rule holds asks a different question first — is this item a
+nested rule? — and it answered yes before it knew. That is the next section.
 
 ## Two cascades read the same attribute
 
@@ -89,19 +86,57 @@ with the written door anyway — `--x: a} b; color: red` computes
 `rgb(255, 0, 0)`, `--x` empty, and `--x: a} b; margin-top: var(--x)` computes
 `0px`, as both references answer all three.
 
+## The nested rule that was never a rule
+
+A rule's block is read by a scanner that asks, at every item, whether a `{`
+opens a nested rule; when it does, everything after that item stops belonging
+to the rule and becomes CSS Nesting's nested-declarations rule of its own. The
+question was asked in the wrong order: the item was declared nested as soon as
+a brace was found, and the prelude was resolved afterwards — and a prelude is
+not always a selector.
+
+Both references answer the same for these four, and this engine answered an
+empty rule for the first three:
+
+| `#r { … }` | jsdom 31 and Chromium 158 | Litebird, before |
+|---|---|---|
+| `top: {a; b}; color: red` | `color: red;` | `` |
+| `.9x { color: red }; width: 5px` | `width: 5px;` | `` |
+| `@nope { color: red }; color: blue` | `color: blue;` | `` |
+| `color: green; .9x { color: red }; width: 5px` | `color: green; width: 5px;` | `color: green;` |
+| `a:hover { color: red }; width: 5px` | `` | `` |
+
+`top:` ends in a colon, and no selector ends in a colon: the item is a
+declaration whose value is a block, invalid for `top`, and it is dropped with
+its block. `.9x` is not a selector at all. An `@nope` is an at-rule this engine
+knows nothing of, dropped with its block. None of the three is a nested item,
+so the run that follows stays where it was written — and the fifth row is the
+control that says when it must not: a prelude that *is* a selector really does
+push the following run into a rule of its own.
+
+The mark of a nested item is now set only once the item is one — after the
+at-rule's name is known in `split_nested_style_rules`, and after
+`SelectorList::parse` succeeds, with the same reorder in
+`CssParser::parse_rule_body`, which is the second parser again reading the same
+sheet text. What had been hidden is that the layout read was already right:
+`#r { top: {a; b}; color: red }` computed `rgb(255, 0, 0)` before this, because
+the run that went into a rule of its own carried the rule's own selectors and
+matched anyway. The cascade was correct and the object model lied about what
+the rule held — which is why no painted test and no differential of painted
+answers ever caught it. Finding 1203's "the declaration written into a
+selector" is the same cause named from the other side.
+
 ## What this does not close
 
-Two doors still answer differently, both measured on jsdom 31.0.0 and
+Three doors still answer differently, all measured on jsdom 31.0.0 and
 Chromium 158.0.0 while this was written.
 
-*The object model's rule door.* `#r { top: {a; b}; color: red }` is a
-declaration whose value opens with a brace, and the scanner that splits a
-rule's block reads `top:` as a selector and the block as a nested rule: the
-rule's `cssText` comes back empty here, where jsdom 31 and Chromium 158 both
-answer `color: red;`. The layout read of that same rule agrees with both — the
-paragraph computes `rgb(255, 0, 0)` — so the divergence is in what the object
-model says the rule holds, and it is finding 1203's "the declaration written
-into a selector".
+*The nested rules a style rule holds.* `#e { a:hover { color: red }; width: 5px
+}` is two rules in both references — the nested one and the nested-declarations
+rule the trailing run became — and `cssRules.length` on the style rule answers
+2 there and 0 here. The engine resolves the cascade correctly and simply does
+not expose the objects; that is row 10's ledger, not this row's, and no answer
+in this phase's suite depends on it.
 
 *The value a `setProperty` is given.* `--x: a} b; color: red`,
 `--x: {a}; color: red`, `--x: [a; b] }` and `--x: red /*c*/ !important` are all

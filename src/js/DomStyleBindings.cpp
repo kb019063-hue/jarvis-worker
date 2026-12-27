@@ -8783,7 +8783,6 @@ void split_nested_style_rules(const std::string& body, const std::string& parent
             decl_start = end;
             continue;
         }
-        seen_nested = true;
         const std::size_t close = matching_close_brace(body, open);
         const std::size_t inner_end = close == std::string::npos ? body.size() : close;
         std::string prelude = body.substr(decl_start, open - decl_start);
@@ -8807,7 +8806,12 @@ void split_nested_style_rules(const std::string& body, const std::string& parent
             if (at_keyword == "media") kind = SheetRule::Kind::Media;
             else if (at_keyword == "supports") kind = SheetRule::Kind::Supports;
             else if (at_keyword == "container") kind = SheetRule::Kind::Container;
-            else continue;
+            else continue;  // an at-rule of no known name is dropped with its
+                            // block, and dropping it makes no nested item: the
+                            // run after it is still the rule's own, which is
+                            // what both references answer for
+                            // `#r { @nope { color: red }; color: blue }`.
+            seen_nested = true;
             auto group = std::make_shared<SheetRule>();
             group->kind = kind;
             if (kind == SheetRule::Kind::Media) group->media_text = at_rest;
@@ -8828,7 +8832,15 @@ void split_nested_style_rules(const std::string& body, const std::string& parent
 
         const std::string resolved = resolve_nested_selector_list(parent, prelude);
         auto rule = std::make_shared<SheetRule>();
+        // A prelude that is not a selector is not a nested item either: the
+        // item is a bad declaration, its block goes with it, and the run that
+        // follows stays in the rule's own list. Both references answer
+        // `color: red;` for `#r { top: {a; b}; color: red }` and
+        // `color: green; width: 5px;` for `#r { color: green; .9x { color: red };
+        // width: 5px }`; reading the colon-ending prelude as a rule instead is
+        // what left this rule's `style` empty (finding 1453, row 8).
         if (resolved.empty() || !SelectorList::parse(resolved, rule->selector, ns)) continue;
+        seen_nested = true;
         rule->selector_text = resolved;
         NestedBlock inner_block;
         split_nested_style_rules(inner, resolved, ns, block_shield, inner_block);

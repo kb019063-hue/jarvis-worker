@@ -2633,8 +2633,6 @@ void CssParser::parse_rule_body(Rule& rule) {
                 }
                 continue;
             }
-            flush_run();
-            seen_nested = true;
             const std::string resolved = resolve_nested_selectors(prelude);
             Rule nested;
             if (!resolved.empty()) {
@@ -2642,6 +2640,20 @@ void CssParser::parse_rule_body(Rule& rule) {
                 CssParser sub(probe);
                 nested = sub.parse_rule();
             }
+            if (nested.selectors.empty()) {
+                // The prelude is no selector, so this was never a nested rule:
+                // it is a bad declaration, its block goes with it, and the
+                // declarations before and after it are still the rule's own --
+                // which is how both references read
+                // `#r { top: {a; b}; color: red }` (finding 1453). Marking the
+                // item nested instead moved `color: red` into a rule of its
+                // own; it painted the same, and no sheet said so.
+                const std::size_t close = matching_close_brace(m_css, open);
+                m_cursor = close == std::string_view::npos ? m_css.size() : close + 1;
+                continue;
+            }
+            flush_run();
+            seen_nested = true;
             // The nested block's own rules see this rule as their parent. Its
             // slot is taken before its body is read, so it comes before them.
             const size_t slot = m_nested_rules.size();

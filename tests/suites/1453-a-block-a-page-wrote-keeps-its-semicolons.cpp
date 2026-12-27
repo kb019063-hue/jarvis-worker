@@ -189,4 +189,37 @@ TEST(a_block_a_page_wrote_keeps_its_semicolons) {
         assert(read("color", "s2") == "rgb(0, 0, 0)");
         assert(read("display", "b") == "block");
     }
+
+    // The rule door, where the same list is read from a `<style>` and the
+    // question is what the rule holds. A prelude that is no selector —
+    // `top:`, `.9x` — never made a nested rule in the two references, so the
+    // declarations around it stay in the rule's own `style`; the engine had
+    // marked the item nested before it knew, and answered an empty rule. A
+    // prelude that *is* a selector still takes the run after it out, which is
+    // CSS Nesting's nested-declarations rule, and that is unchanged here.
+    {
+        TestPage page;
+        page.load("<!doctype html><html><head><style>"
+                  "#a { top: {a; b}; color: red }"
+                  "#b { .9x { color: red }; width: 5px }"
+                  "#c { @nope { color: red }; color: blue }"
+                  "#d { color: green; .9x { color: red }; width: 5px }"
+                  "#e { a:hover { color: red }; width: 5px }"
+                  "</style></head><body><p id='p'>t</p></body></html>");
+        auto held = [&](const char* id) {
+            return page.js.eval("document.styleSheets[0].cssRules[" + std::string(id) + "].style.cssText")
+                .to_string();
+        };
+        assert(held("0") == "color: red;");
+        assert(held("1") == "width: 5px;");
+        assert(held("2") == "color: blue;");
+        assert(held("3") == "color: green; width: 5px;");
+        // The control: a real nested rule, and the run after it belongs to a
+        // rule of its own — the same answer in both references, and the same
+        // one this engine gives. (What the two references also answer here is
+        // `#e.cssRules.length === 2`, which the engine does not hold yet:
+        // finding 1453 records that door as open.)
+        assert(held("4") == "");
+        assert(page.js.eval("document.styleSheets[0].cssRules[1].style.length").to_string() == "1");
+    }
 }

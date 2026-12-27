@@ -44,6 +44,24 @@ wrapper that brace closes a rule — and measured, the answers for such a list a
 the references' anyway (`--x: a} b; color: red` computes `rgb(255, 0, 0)` with
 `--x` empty, and `--x: a} b; margin-top: var(--x)` computes `0px`).
 
+A third reading of the same text sat in the door that decides what a rule
+*holds*. `split_nested_style_rules` marked an item nested as soon as it found a
+`{` and resolved the prelude afterwards, so `#r { top: {a; b}; color: red }` —
+whose prelude ends in a colon, which no selector does — was taken for a nested
+rule and `color: red` went off into a rule of its own: the object model
+answered an empty `cssText` where jsdom 31 and Chromium 158 both answer
+`color: red;`. `#r { .9x { color: red }; width: 5px }` answered empty too, and
+`#r { @nope { color: red }; color: blue }`, and
+`#r { color: green; .9x { color: red }; width: 5px }` answered only
+`color: green;`. The mark is now set once the item is known to be a rule: after
+the at-rule's name is recognised, after `SelectorList::parse` succeeds, and with
+the same reorder in `CssParser::parse_rule_body`, which reads the same sheet for
+the cascade. Nothing painted changed, and that is the lesson in it — a run
+pushed out of a rule keeps the rule's own selectors and matches anyway, so the
+cascade had been right while the object model misreported what the rule held. A
+prelude that *is* a selector still takes the following run out of the rule, and
+`#r { a:hover { color: red }; width: 5px }` is the control that holds it.
+
 The five lists the corpus had been holding back for this reason —
 `--x: { a: b; c: d }`, `--x: {a; top: 7px}`, `--x: [a; b]`, `--x: {{a; b}}` and
 `--x: a} b; color: red` — joined `CUSTOM_BOUNDARIES` in
@@ -79,6 +97,9 @@ the engine goes through, which is why the suite and the three other lanes are
 run beside it: `make diff-values` 5,626 graded answers and 0 disagreements,
 unchanged; `make diff-style-api` 4,340 graded and 73 excluded and 0
 disagreements; `make diff-selectors` ok on its own shape checks.
+The rule door was measured the same way, four bodies against both references
+before and after, and the suite holds all four with the `a:hover` control
+beside them.
 `tests/suites/1453-a-block-a-page-wrote-keeps-its-semicolons.cpp`
 holds the row: the written list (a block, a bracket block, a block inside a
 block, a block holding a declaration, an empty block, a paren and a function as
@@ -101,9 +122,10 @@ the lane could grade; the suite holds it as the equality of two paragraphs, one
 styled only by such a block and one not styled at all. What the row does not
 close, and what the finding names: the `setProperty` value parser, a semicolon
 inside a `var()` fallback, a comment inside a custom value
-(`docs/tasks/1315-comment-token-boundaries.md`), the object model's rule
-door serialising `#r { top: {a; b}; color: red }` as empty where both references
-say `color: red;`, and the same list read through the cascade agreeing.
+(`docs/tasks/1315-comment-token-boundaries.md`), and the nested rules a style
+rule holds, which `cssRules` does not expose — `#e { a:hover { color: red };
+width: 5px }` is two rules in both references and none here, which is row 10's
+ledger rather than this row's.
 
 Finding: `docs/findings/1453-a-block-a-page-wrote-was-cut-at-its-first-semicolon.md`.
 Task: `docs/tasks/847-a-declaration-list-parsed-and-serialised.md`.

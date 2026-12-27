@@ -1,7 +1,7 @@
-# Finding 1492: a page that named its service worker got undefined
+# Finding 1516: a page that named its service worker got undefined
 
-- **Phase:** [1492](../phases/1492-service-workers-register-install-and-activate.md)
-- **Suite:** `tests/suites/1492-service-workers-register-install-and-activate.cpp`
+- **Phase:** [1516](../phases/1516-service-workers-register-install-and-activate.md)
+- **Suite:** `tests/suites/1516-service-workers-register-install-and-activate.cpp`
 - **Date:** 2026-12-27
 
 ## What a page saw
@@ -15,7 +15,7 @@ isSecureContext;   // on http://127.0.0.1:8080
 
 `navigator.serviceWorker`, `ServiceWorker` and
 `ServiceWorkerRegistration` were `undefined`, and the one secure-context
-answer a local page did get was wrong for loopback. Phase 1492 is step 2
+answer a local page did get was wrong for loopback. Phase 1516 is step 2
 of [the task](../tasks/1368-service-workers-do-not-exist.md):
 registration and the life of a worker.
 

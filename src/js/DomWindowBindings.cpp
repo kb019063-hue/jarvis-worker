@@ -1066,7 +1066,7 @@ void setup_navigator(Iface& I) {
     I.getter("onLine", [](Realm&) { return boolean(true); });
     I.getter("cookieEnabled", [](Realm&) { return boolean(true); });
     I.getter("webdriver", [](Realm&) { return boolean(false); });
-    // `navigator.serviceWorker` (Phase 1492): only in a potentially
+    // `navigator.serviceWorker` (Phase 1516): only in a potentially
     // trustworthy context, as the Secure Contexts attribute says; a
     // worker realm has no document here yet, so none there.
     I.getter("serviceWorker", [](Realm& r) {

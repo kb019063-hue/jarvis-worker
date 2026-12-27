@@ -1,6 +1,6 @@
-# Phase 1492: service workers register, install and activate
+# Phase 1516: service workers register, install and activate
 
-[Finding 1492](../findings/1492-a-page-that-named-its-service-worker-got-undefined.md).
+[Finding 1516](../findings/1516-a-page-that-named-its-service-worker-got-undefined.md).
 What is left is [its task](../tasks/1368-service-workers-do-not-exist.md).
 
 ## What was wrong
@@ -49,7 +49,7 @@ nothing here answers a fetch yet.
 
 ## Measured
 
-The new suite, `tests/suites/1492-service-workers-register-install-and-activate.cpp`,
+The new suite, `tests/suites/1516-service-workers-register-install-and-activate.cpp`,
 serves the page and the script from one in-process HTTP server on a
 loopback origin, in three blocks: the full life — register resolving
 with `installing` set, `ready` answering the same registration once

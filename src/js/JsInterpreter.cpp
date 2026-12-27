@@ -1323,7 +1323,7 @@ void JsInterpreter::init_builtins() {
         win_obj.set_property("Cache", cache_globals.cache_ctor);
         win_obj.set_property("caches", cache_globals.caches);
     }
-    // ServiceWorkerRegistration and ServiceWorker (Phase 1492): illegal
+    // ServiceWorkerRegistration and ServiceWorker (Phase 1516): illegal
     // constructors whose prototypes the container's objects are made with.
     {
         auto sw_globals = install_service_worker_builtins();

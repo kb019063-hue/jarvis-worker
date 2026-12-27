@@ -1,4 +1,4 @@
-// Phase 1492, finding 1492: `navigator.serviceWorker` registers a script
+// Phase 1516, finding 1516: `navigator.serviceWorker` registers a script
 // (step 2 of docs/tasks/1368-service-workers-do-not-exist.md). The script
 // runs on its own thread with its own `self`, `location` and `caches`, its
 // `install` and `activate` events are dispatched and waited on, and a

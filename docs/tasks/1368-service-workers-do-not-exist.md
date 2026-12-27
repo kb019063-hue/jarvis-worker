@@ -15,9 +15,9 @@ memory — `open`, `has`, `delete`, `keys`, `match`, `put`, `add`, `addAll`,
 `matchAll`, and `Vary`. The suite is
 `tests/suites/1491-caches-answer-in-a-page-and-in-a-worker.cpp`.
 
-**Registration and the life of a worker since Phase 1492**
-([phase](../phases/1492-service-workers-register-install-and-activate.md),
-[finding](../findings/1492-a-page-that-named-its-service-worker-got-undefined.md)):
+**Registration and the life of a worker since Phase 1516**
+([phase](../phases/1516-service-workers-register-install-and-activate.md),
+[finding](../findings/1516-a-page-that-named-its-service-worker-got-undefined.md)):
 `navigator.serviceWorker` exists in a potentially trustworthy context --
 `isSecureContext` now agrees about `http://127.0.0.1` too. `register` fetches
 the script, refuses a cross-origin URL and an over-wide scope (with
@@ -25,7 +25,7 @@ the script, refuses a cross-origin URL and an over-wide scope (with
 `activate` are dispatched and waited on, `skipWaiting` and `clients.claim`
 work, and `ready`, `getRegistration`, `getRegistrations` and `controller`
 answer. The suite is
-`tests/suites/1492-service-workers-register-install-and-activate.cpp`.
+`tests/suites/1516-service-workers-register-install-and-activate.cpp`.
 
 **Still open:** the rest, in an order where each can land alone:
 3. **`fetch` events**: a navigation, a subresource and a `fetch()` of a
@@ -43,7 +43,7 @@ Push and notifications are not part of this.
 ## Files
 
 `src/js/CacheStorage.cpp` for the cache (since Phase 1491),
-`src/js/ServiceWorker.cpp` for the registrations (since Phase 1492);
+`src/js/ServiceWorker.cpp` for the registrations (since Phase 1516);
 `src/js/Worker.cpp` for a worker with another global;
 `src/net/ResourceLoader.cpp` and `src/net/Fetch.cpp` for the fetch events;
 `src/js/DomWindowBindings.cpp` for `navigator`

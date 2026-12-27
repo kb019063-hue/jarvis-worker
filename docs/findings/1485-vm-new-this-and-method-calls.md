@@ -18,7 +18,7 @@ Added `OpCallMethod` and `OpConstruct`, per-frame `this`/`%new.target` local slo
 
 - `make -j2 verify-bytecode`: **`1172/1172` agree, `6/6` still refused**, `0` failures.
 - `tests/suites/1485-vm-new-this-and-method-calls.cpp` passes on the release build and when linked standalone against `build-asan` (`-fsanitize=address,undefined` with leak detection) (`0` extra cells across 1,500 constructor/closure churn iterations).
-- `make -j2 test` (`1281` unit suites + `114` cross-origin checks), `make -j2 js-conformance` (`1202/1203`), `make verify-bytecode-terminal-safety` (`10/10`), `make verify-promise-iterators` (`34/34`), and `make verify-collection-iterators` (`34/34`) pass (with the conformance/verifier targets also passing under `build-asan`).
+- `make -j2 test` (`1287` unit suites + `114` cross-origin checks), `make -j2 js-conformance` (`1202/1203`), `make dom-conformance` (`678/678`), `make url-conformance` (`1188/1188`), `make conformance` (`1973/1973`), `make wpt` (`12082/12630`, `0` unlisted), `make verify-gc-stress` (`31/31` JS, `678/678` DOM), `make gc-oracle`, `make verify-bytecode-terminal-safety` (`10/10`), `make verify-js-error-terminal-safety` (`6/6`), `make verify-promise-iterators` (`34/34`), and `make verify-collection-iterators` (`34/34`) pass (with `verify-bytecode`, JS conformance, terminal safety, and iterator verifiers also passing under `build-asan`).
 
 ## Remaining pre-existing VM gaps noted
 

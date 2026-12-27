@@ -1506,7 +1506,7 @@ if (!box->line_boxes.empty()) {
     // fragments on the line, and a box that wraps starts each line's picture
     // where the line before it ended, as the generated boxes' pictures do.
     std::unordered_map<const LayoutBox*, float> real_carried;
-    // The gradient strips of the block's real inline boxes, walked before any
+    // The gradient strips of the block's inline boxes, walked before any
     // line paints: an inline box's gradient is one background over the box's
     // whole strip — its lines stood one after another with no space between —
     // so a line paints the ramp of the whole strip, clipped to the band the
@@ -1661,10 +1661,17 @@ if (!box->line_boxes.empty()) {
                               entry.band.height + pad.top + pad.bottom);
         }
         std::vector<const ComputedStyle*> gradients_painted;
-        // The box's gradient layers, once, over its band: whichever fragment
-        // of the box is painted first (a word, or the space between words)
-        // emits them, and the rest see the guard.
+        // A real inline box's gradient layers, once, over its band: whichever
+        // fragment of the box is painted first (a word, or the space between
+        // words) emits them, and the rest see the guard. Generated boxes are
+        // owned by the generated-box painter below.
         auto paint_gradient_band = [&](const ComputedStyle& fs, const InlineFragment& frag) {
+            // A generated inline box's text fragments also receive its
+            // background through collect_items' fold. Its own painter below
+            // owns that box's layers; painting them here as well would put a
+            // second, per-line ramp over the strip painted by the generated
+            // painter.
+            if (frag.box && !frag.box->node && fs.has_background_image) return;
             bool has_grad = false;
             for (const auto& l : fs.background_layers) {
                 if (!l.empty() && (l.linear || l.radial || l.conic)) has_grad = true;
@@ -1704,7 +1711,7 @@ if (!box->line_boxes.empty()) {
                 }
             }
         };
-        std::vector<const LayoutBox*> generated_gradients_painted;
+        std::vector<std::pair<const LayoutBox*, std::size_t>> generated_gradients_painted;
         auto paint_generated_pictures = [&](const InlineFragment& frag) {
             if (generated_runs.empty() || !frag.box || !frag.style->is_visible()) return;
             const auto run = std::find_if(generated_runs.begin(), generated_runs.end(),
@@ -1722,6 +1729,32 @@ if (!box->line_boxes.empty()) {
                                    std::round(run->second.right()) - std::round(run->second.left()),
                                    run->second.height);
             const Rect part(frag.rect.x, run->second.y, frag.rect.width, run->second.height);
+            // A generated box's gradient uses the same strip as the real
+            // inline painter: the whole stacked width, with this line's
+            // carry, and this line's own content-band height. In particular,
+            // the height is not the sum of the lines' heights; Chromium
+            // restarts a vertical ramp on each fragment and uses the current
+            // band's height in an angled ramp. The band is also the clip for
+            // an ordinary generated gradient. A generated box without a
+            // merged gradient band keeps its picture rectangle and clip.
+            const auto gradient_band = std::find_if(
+                gradient_runs.begin(), gradient_runs.end(),
+                [&](const GradientBand& entry) { return entry.style == &s; });
+            const Rect gradient_clip = gradient_band != gradient_runs.end()
+                                           ? gradient_band->band
+                                           : run->second;
+            const float gradient_strip_width = gradient_band != gradient_runs.end()
+                                                   ? gradient_strip[&s]
+                                                   : 0.0f;
+            const Rect gradient_ramp(
+                gradient_band != gradient_runs.end()
+                    ? gradient_clip.x - gradient_band->carry
+                    : box_on_line.x,
+                gradient_band != gradient_runs.end() ? gradient_clip.y : box_on_line.y,
+                gradient_band != gradient_runs.end()
+                    ? (gradient_strip_width != 0.0f ? gradient_strip_width : gradient_clip.width)
+                    : box_on_line.width,
+                gradient_band != gradient_runs.end() ? gradient_clip.height : box_on_line.height);
             // The glyphs a `background-clip: text` layer is painted through:
             // the box's own text on this line, as `collect_text_clip_runs`
             // collects a box's. Asked for once, and only by a layer that names
@@ -1757,17 +1790,17 @@ if (!box->line_boxes.empty()) {
                 // docs/tasks/1106-an-inline-boxs-background-colour-is-painted-
                 // over-its-line-box.md). Once per box, as one background; one
                 // rectangle, as the block painter's un-tiled gradient does.
-                // The band as the box's own line holds it, carried across the
-                // box's earlier lines like its pictures are; a text-clipped
-                // layer lands through the glyph mask, and a plain one through
-                // the clip of the band this line holds.
+                // The shared gradient band carries the box's earlier lines;
+                // a text-clipped layer lands through the glyph mask, and a
+                // plain one through the clip of the band this line holds.
                 if (layer.linear || layer.radial || layer.conic) {
+                    const auto gradient_key = std::make_pair(run->first, idx);
                     if (std::find(generated_gradients_painted.begin(), generated_gradients_painted.end(),
-                                  run->first) == generated_gradients_painted.end()) {
-                        generated_gradients_painted.push_back(run->first);
+                                  gradient_key) == generated_gradients_painted.end()) {
+                        generated_gradients_painted.push_back(gradient_key);
                         DrawRectCommand g_cmd;
                         g_cmd.color = Color::transparent();
-                        g_cmd.rect = box_on_line;
+                        g_cmd.rect = gradient_ramp;
                         if (layer.linear) g_cmd.gradient = layer.linear;
                         else if (layer.radial) g_cmd.radial_gradient = layer.radial;
                         else g_cmd.conic_gradient = layer.conic;
@@ -1776,7 +1809,7 @@ if (!box->line_boxes.empty()) {
                             list.add(g_cmd);
                             list.add(PopTextClipCommand{});
                         } else {
-                            list.add(PushClipCommand{run->second});
+                            list.add(PushClipCommand{gradient_clip});
                             list.add(g_cmd);
                             list.add(PopClipCommand{});
                         }

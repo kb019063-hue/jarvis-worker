@@ -2093,7 +2093,9 @@ JsValue JsValue::get_property(const std::string& name) const {
         if (obj->exotic && obj->exotic->get_last(obj, name, found)) return found;
     }
 
-    if (canvas_context()) {
+    // HTML's four legacy fast-path attributes are prototype accessors now.
+    // Looking them up here would bypass an own or authored prototype property.
+    if (canvas_context() && !dom::slot(*this, "html2dCanvas")) {
         if (name == "fillStyle") {
             // The object that was set, not a description of it: §4.12.5.1's
             // getter answers what the setter took, and `ctx.fillStyle === g`
@@ -2731,14 +2733,11 @@ std::string JsValue::set_failure_message(const JsValue& named, const std::string
            set_refusal_object_name(named) + "'";
 }
 
-// Returns false when the write was refused — nothing was stored, and a
-// strict-mode assignment must throw a TypeError, as [[Set]]'s false requires.
-bool JsValue::set_property(const std::string& name, JsValue val) {
-    // What a colour attribute takes: Canvas 2D §4.12.5.1 gives `fillStyle` and
-    // `strokeStyle` a CSS colour, and the assignment is ignored when the string
-    // it is given is not one. `Color::parse` cannot fail — it answers black for
-    // anything — so validity is asked of the CSS parser, and the assignment
-    // returns before the colour, the paint or the object's own mirror changes.
+// Apply the native part of a Canvas 2D state assignment. True is the legacy
+// early-return case for an invalid value; false lets ordinary [[Set]] continue.
+bool JsValue::set_canvas_state_property(const std::string& name, JsValue& val) {
+    auto context = canvas_context();
+    if (!context) return false;
     const auto colour_parses = [](const std::string& text) {
         CssColor parsed;
         return CssColor::parse(text, parsed);
@@ -2748,63 +2747,84 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
         if (JsObject* object = property_cell(); object && object->exotic)
             line_width_is_author_shadow = object->exotic->is_author_defined_property(object, name);
     }
-    if (canvas_context() && !line_width_is_author_shadow) {
-        if (name == "fillStyle") {
-            // A style is exactly one of the three: a colour, a gradient or a
-            // pattern. Setting any one clears the other two, so a `fillStyle`
-            // left over from the previous drawing cannot paint under this one.
-            if (val.canvas_gradient_value()) {
-                canvas_context()->fill_gradient = val.canvas_gradient_value();
-                canvas_context()->fill_pattern = nullptr;
-                canvas_context()->fill_paint = val;
-            } else if (val.canvas_pattern_value()) {
-                canvas_context()->fill_pattern = val.canvas_pattern_value();
-                canvas_context()->fill_gradient = nullptr;
-                canvas_context()->fill_paint = val;
-            } else {
-                const std::string text = val.to_string();
-                if (!colour_parses(text)) return true;
-                canvas_context()->fill_gradient = nullptr;
-                canvas_context()->fill_pattern = nullptr;
-                canvas_context()->fill_paint = JsValue();
-                canvas_context()->fill_style = Color::parse(text);
-            }
-        } else if (name == "strokeStyle") {
-            if (val.canvas_gradient_value()) {
-                canvas_context()->stroke_gradient = val.canvas_gradient_value();
-                canvas_context()->stroke_pattern = nullptr;
-                canvas_context()->stroke_paint = val;
-            } else if (val.canvas_pattern_value()) {
-                canvas_context()->stroke_pattern = val.canvas_pattern_value();
-                canvas_context()->stroke_gradient = nullptr;
-                canvas_context()->stroke_paint = val;
-            } else {
-                const std::string text = val.to_string();
-                if (!colour_parses(text)) return true;
-                canvas_context()->stroke_pattern = nullptr;
-                canvas_context()->stroke_gradient = nullptr;
-                canvas_context()->stroke_paint = JsValue();
-                canvas_context()->stroke_style = Color::parse(text);
-            }
-        } else if (name == "lineWidth") {
-            // Web IDL converts the assigned value with ToNumber before the
-            // Canvas setter sees it. Invalid, nonpositive and nonfinite
-            // widths are ignored without changing the native state or mirror.
-            const double width = js_to_number(val);
-            if (!std::isfinite(width) || width <= 0) return true;
-            // The renderer stores a float. Match the browser's saturated
-            // graphics-scalar conversion, then keep that accepted native
-            // value in the own JS mirror rather than the original argument.
-            const double max_width = static_cast<double>(std::numeric_limits<float>::max());
-            const float native_width = static_cast<float>(std::min(width, max_width));
-            canvas_context()->line_width = native_width;
-            val = JsValue::make_number(native_width);
-        } else if (name == "globalCompositeOperation") {
-            const std::string operation = val.to_string();
-            if (!CanvasRenderingContext2D::is_composite_operation_name(operation)) return true;
-            canvas_context()->set_global_composite_operation(operation);
+    // An explicitly defined own lineWidth is ordinary JavaScript state. The
+    // legacy fast path used to skip its native update in this one case.
+    if (name == "lineWidth" && line_width_is_author_shadow) return false;
+
+    JsValue mirror;
+    if (name == "fillStyle") {
+        if (val.canvas_gradient_value()) {
+            context->fill_gradient = val.canvas_gradient_value();
+            context->fill_pattern = nullptr;
+            context->fill_paint = val;
+            mirror = val;
+        } else if (val.canvas_pattern_value()) {
+            context->fill_pattern = val.canvas_pattern_value();
+            context->fill_gradient = nullptr;
+            context->fill_paint = val;
+            mirror = val;
+        } else {
+            const std::string text = val.to_string();
+            if (!colour_parses(text)) return true;
+            context->fill_gradient = nullptr;
+            context->fill_pattern = nullptr;
+            context->fill_paint = JsValue();
+            context->fill_style = Color::parse(text);
+            mirror = JsValue::make_string(text);
         }
+    } else if (name == "strokeStyle") {
+        if (val.canvas_gradient_value()) {
+            context->stroke_gradient = val.canvas_gradient_value();
+            context->stroke_pattern = nullptr;
+            context->stroke_paint = val;
+            mirror = val;
+        } else if (val.canvas_pattern_value()) {
+            context->stroke_pattern = val.canvas_pattern_value();
+            context->stroke_gradient = nullptr;
+            context->stroke_paint = val;
+            mirror = val;
+        } else {
+            const std::string text = val.to_string();
+            if (!colour_parses(text)) return true;
+            context->stroke_pattern = nullptr;
+            context->stroke_gradient = nullptr;
+            context->stroke_paint = JsValue();
+            context->stroke_style = Color::parse(text);
+            mirror = JsValue::make_string(text);
+        }
+    } else if (name == "lineWidth") {
+        const double width = js_to_number(val);
+        if (!std::isfinite(width) || width <= 0) return true;
+        const double max_width = static_cast<double>(std::numeric_limits<float>::max());
+        const float native_width = static_cast<float>(std::min(width, max_width));
+        context->line_width = native_width;
+        val = JsValue::make_number(native_width);
+        mirror = val;
+    } else if (name == "globalCompositeOperation") {
+        const std::string operation = val.to_string();
+        if (!CanvasRenderingContext2D::is_composite_operation_name(operation)) return true;
+        context->set_global_composite_operation(operation);
+        mirror = JsValue::make_string(operation);
+    } else {
+        return false;
     }
+
+    // HTML's Web IDL attributes are prototype accessors. Their legacy
+    // readback values are internal state, never own JavaScript properties.
+    if (dom::slot(*this, "html2dCanvas"))
+        dom::set_slot(*this, dom::html_canvas_mirror_slot(name), mirror);
+    // A valid legacy assignment falls through to ordinary own-property
+    // storage; an invalid one returned above. The HTML accessor ignores this
+    // result because it is already the selected native setter.
+    return false;
+}
+
+bool JsValue::set_property(const std::string& name, JsValue val) {
+    // HTML canvas state attributes live on the interface prototype. Let
+    // ordinary [[Set]] select an own or authored prototype descriptor before
+    // touching native state; the prototype accessor calls the helper above.
+    const bool html_canvas_context = canvas_context() && dom::slot(*this, "html2dCanvas");
+    if (canvas_context() && !html_canvas_context && set_canvas_state_property(name, val)) return true;
 
     if (type == JsType::String || type == JsType::Number || type == JsType::Boolean || type == JsType::Symbol) {
         return false;     // assigning to a primitive's property is refused

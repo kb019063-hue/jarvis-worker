@@ -152,6 +152,30 @@ bool read_av1c(const Box& box, AvifContainer::DecoderConfig& out) {
 }
 
 /// `colr`: the colour type, then either `nclx`'s four fields or `prof`/`rICC`.
+/// `auxC`: a full box whose payload is a version/flags word and then the
+/// auxiliary-image URN, a NUL-terminated UTF-8 string (ISO/IEC 23008-12
+/// §6.5.3). A box too short to hold the word is not an `auxC` this parser can
+/// claim to have read, and the caller refuses rather than treat the item as
+/// having no auxiliary type.
+bool read_auxc(const Box& box, std::string& out) {
+    if (box.size < 4) return false;
+    const uint8_t* p = box.payload;
+    const size_t max = box.size - 4;
+    size_t len = 0;
+    while (len < max && p[4 + len] != 0) ++len;
+    out.assign(reinterpret_cast<const char*>(p + 4), len);
+    return true;
+}
+
+bool is_alpha_urn(const std::string& urn) {
+    // The MIAF URN, which libavif writes, and the AVC and HEVC ones, which
+    // older files carry. The three are what libavif's isAlphaURN and libheif's
+    // alpha auxC check accept between them.
+    return urn == "urn:mpeg:mpegB:cicp:systems:auxiliary:alpha" ||
+           urn == "urn:mpeg:avc:2015:auxid:1" ||
+           urn == "urn:mpeg:hevc:2015:auxid:1";
+}
+
 bool read_colr(const Box& box, AvifContainer::ColourInfo& out) {
     if (box.size < 4) return false;
     const std::string kind(reinterpret_cast<const char*>(box.payload), 4);
@@ -253,6 +277,9 @@ AvifContainer::File AvifContainer::parse(const uint8_t* data, size_t size) {
     const uint8_t* iprp = nullptr;
     size_t iprp_size = 0;
     bool have_iprp = false;
+    const uint8_t* iref = nullptr;   // points at the full-box word
+    size_t iref_size = 0;
+    bool have_iref = false;
     std::string hdlr;
 
     const Walk walk = walk_boxes(m, msize, [&](const Box& b) {
@@ -276,6 +303,8 @@ AvifContainer::File AvifContainer::parse(const uint8_t* data, size_t size) {
             iinf = b.payload; iinf_size = b.size; have_iinf = true;
         } else if (b.type == "iprp") {
             iprp = b.payload; iprp_size = b.size; have_iprp = true;
+        } else if (b.type == "iref") {
+            iref = b.payload; iref_size = b.size; have_iref = true;
         } else if (b.type == "hdlr") {
             if (b.size < 12) return false;
             hdlr.assign(reinterpret_cast<const char*>(b.payload + 8), 4);
@@ -579,6 +608,16 @@ AvifContainer::File AvifContainer::parse(const uint8_t* data, size_t size) {
                     item.has_av1c = read_av1c(prop, item.av1c);
                 } else if (prop.type == "colr") {
                     read_colr(prop, item.colour);
+                } else if (prop.type == "auxC") {
+                    // A malformed `auxC` is not "no auxiliary type": the item
+                    // may be the alpha this file is about, so refuse rather
+                    // than decode the primary as if it were alone.
+                    if (!read_auxc(prop, item.aux_type)) {
+                        file.status = Status::Malformed;
+                        file.error = "the auxC box of item " + std::to_string(loc.id) +
+                                     " is too short to hold its own header";
+                        return file;
+                    }
                 }
             }
         }
@@ -624,6 +663,83 @@ AvifContainer::File AvifContainer::parse(const uint8_t* data, size_t size) {
             file.error = "the primary item is '" + file.primary.type + "', not an AV1 image";
         }
         return file;
+    }
+
+    // --- the alpha auxiliary item -------------------------------------------
+    // An AVIF's alpha is an auxiliary image item of its own: an item whose
+    // `auxC` names an alpha URN and whose `iref` box of type `auxl` points at
+    // the primary (ISO/IEC 23000-22 §2.3.2.1, MIAF §7.3.6.3). Its payload is
+    // an AV1 still — usually monochrome — whose luma is the alpha, so it is
+    // decoded by the same path as the primary and nothing here codes samples.
+    if (have_iref) {
+        if (iref_size < 4) {
+            file.status = Status::Malformed;
+            file.error = "the iref box is too short to hold its own header";
+            return file;
+        }
+        const uint8_t version = static_cast<uint8_t>(iref[0]);
+        if (version > 1) {
+            file.status = Status::Unsupported;
+            file.error = "iref version " + std::to_string(version) + " is not read here";
+            return file;
+        }
+        const size_t id_bytes = (version == 0) ? 2 : 4;
+        bool iref_bad = false;
+        const Walk iref_walk = walk_boxes(iref + 4, iref_size - 4, [&](const Box& b) {
+            if (b.type != "auxl") return true;   // 'thmb', 'cdsc', 'prem', …
+            if (b.size < id_bytes + 2) { iref_bad = true; return false; }
+            const uint8_t* p = b.payload;
+            const uint64_t from = (id_bytes == 2) ? be16(p)
+                                                  : std::min<uint32_t>(be32(p), 0xffff);
+            const size_t count = be16(p + id_bytes);
+            if (b.size < id_bytes + 2 + count * id_bytes) { iref_bad = true; return false; }
+            for (size_t r = 0; r < count; ++r) {
+                const uint8_t* q = p + id_bytes + 2 + r * id_bytes;
+                const uint64_t to = (id_bytes == 2) ? be16(q)
+                                                    : std::min<uint32_t>(be32(q), 0xffff);
+                if (to != primary_id || from == primary_id) continue;
+                for (const auto& it : file.items) {
+                    if (it.id != from || !is_alpha_urn(it.aux_type)) continue;
+                    if (file.alpha_id == 0) file.alpha_id = it.id;   // the first alpha wins
+                    break;
+                }
+            }
+            return true;
+        });
+        if (iref_walk == Walk::Malformed || iref_bad) {
+            file.status = Status::Malformed;
+            file.error = "a reference in iref runs out of bytes";
+            return file;
+        }
+    }
+    if (file.alpha_id != 0) {
+        const Item* alpha = nullptr;
+        for (const auto& it : file.items) {
+            if (it.id == file.alpha_id) { alpha = &it; break; }
+        }
+        if (!alpha || alpha->payload.empty()) {
+            file.status = Status::Malformed;
+            file.error = "the alpha auxiliary item's bytes are nowhere";
+            return file;
+        }
+        if (alpha->type != "av01") {
+            file.status = Status::Unsupported;
+            file.error = "the alpha auxiliary item is '" + alpha->type + "', not an AV1 image";
+            return file;
+        }
+        if (!alpha->has_ispe) {
+            file.status = Status::Unsupported;
+            file.error = "the alpha auxiliary item declares no ispe, so its size is nowhere";
+            return file;
+        }
+        if (alpha->width != file.primary.width || alpha->height != file.primary.height) {
+            file.status = Status::Unsupported;
+            file.error = "the alpha auxiliary item's ispe (" + std::to_string(alpha->width) + "x" +
+                         std::to_string(alpha->height) + ") differs from the primary item's (" +
+                         std::to_string(file.primary.width) + "x" + std::to_string(file.primary.height) +
+                         "), and upsampling is not read here";
+            return file;
+        }
     }
     file.status = Status::Ok;
     return file;

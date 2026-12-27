@@ -8046,7 +8046,45 @@ std::string StyleResolver::resolve_calc_functions(const std::string& value, floa
         std::string_view expr_slice = (fn_len == 5 && (value[fn_pos] | 0x20) == 'c')
                                           ? std::string_view(value).substr(content_start, content_end - content_start)
                                           : std::string_view(value).substr(fn_pos, (closed ? i : value.size()) - fn_pos);
-        const float val = evaluate_calc_expression(expr_slice, reference_size, &valid);
+        // A calculation that divides one length-percentage by another makes a
+        // **number**, not a length (CSS Values 4 §10.9): what this substitution
+        // writes is a length in px, so a number is no length here and the
+        // declaration is invalid -- `width: calc(4px / 2px)` keeps its initial
+        // `auto` and `width: calc(1em / 1px)` is no declaration at all, as
+        // Chromium 158 answers (Phase 1463).
+        // A calculation that divides one length-percentage by another makes a
+        // **number**, not a length (CSS Values 4 §10.9) -- unless a dimension
+        // multiplies it back on, when it is a length again (`calc(2px / 1em *
+        // 1px)` is `0.125px` in Chromium 158). What this substitution writes is
+        // a length in px, so a value with no length part is no length here and
+        // the declaration is invalid: `width: calc(4px / 2px)` and `width:
+        // calc(1em / 1px)` keep their initial `auto` (Phase 1475).
+        const std::string_view whole(value);
+        const std::string call(whole.substr(fn_pos, (closed ? i : value.size()) - fn_pos));
+        if (valid) {
+            litebird::CalcNode node;
+            if (litebird::calc_parse(call, node) &&
+                (litebird::calc_detail::type_mask(node) &
+                 (litebird::calc_detail::kLength | litebird::calc_detail::kPercent)) == 0u) {
+                valid = false;
+            }
+        }
+        float val = valid ? evaluate_calc_expression(expr_slice, reference_size, &valid) : 0.0f;
+        if (!valid) {
+            // The lexer above predates the calculator in `Calc.hpp` and refuses
+            // shapes it can read -- a length multiplied by a length and divided
+            // by a third (`calc(2px * 1px / 1em)`, `0.125px` in Chromium 158).
+            // The typed evaluator is asked before the declaration is called no
+            // length at all (Phase 1475).
+            litebird::CalcContext ctx;
+            ctx.em = m_em_base;
+            ctx.rem = m_root_font_size;
+            litebird::CalcTriple triple;
+            if (litebird::calc_eval_text(call, ctx, triple) && triple.dimension && triple.percent == 0.0) {
+                val = static_cast<float>(triple.px);
+                valid = true;
+            }
+        }
         result += valid ? std::to_string(val) + "px" : std::string("invalid");
         at = closed ? i : value.size();
     }

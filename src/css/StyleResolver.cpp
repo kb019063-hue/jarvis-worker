@@ -1252,16 +1252,26 @@ bool parse_font_variant_caps(std::string_view val, FontVariantCaps& out) {
     return false;
 }
 
-bool parse_font_feature_ligatures(std::string_view val, uint8_t& out_enable, uint8_t& out_disable) {
+/// CSS Fonts 4 §6.5's `font-feature-settings`, as the two lanes it feeds: the
+/// ligature tags that `font-variant-ligatures` also names, and the caps tags
+/// that `font-variant-caps` also names. One walk, four outputs -- a tag is one
+/// or the other, and a tag that is neither (or is one this engine does not
+/// implement, `kern` among them) is a declaration of nothing here.
+bool parse_font_feature_settings(std::string_view val, uint8_t& out_enable, uint8_t& out_disable,
+                                 uint8_t& out_caps_enable, uint8_t& out_caps_disable) {
     std::string_view trimmed = css_trim_view(val);
     if (trimmed.empty()) return false;
     if (ascii_iequals(trimmed, "normal")) {
         out_enable = 0u;
         out_disable = 0u;
+        out_caps_enable = 0u;
+        out_caps_disable = 0u;
         return true;
     }
     uint8_t en = 0u;
     uint8_t dis = 0u;
+    uint8_t caps_en = 0u;
+    uint8_t caps_dis = 0u;
     std::size_t pos = 0;
     while (pos < trimmed.size()) {
         std::size_t comma = trimmed.find(',', pos);
@@ -1303,10 +1313,30 @@ bool parse_font_feature_ligatures(std::string_view val, uint8_t& out_enable, uin
                 dis |= bit;
                 en &= static_cast<uint8_t>(~bit);
             }
+            continue;
+        }
+        // §6.2's six caps tags. A tag names one lane or the other; `smcp`
+        // appears once in this list and once in `font-variant-caps`' table.
+        if (tag == "smcp") bit = CapsFeature::SmallCaps;
+        else if (tag == "c2sc") bit = CapsFeature::CapsToSmallCaps;
+        else if (tag == "pcap") bit = CapsFeature::PetiteCaps;
+        else if (tag == "c2pc") bit = CapsFeature::CapsToPetiteCaps;
+        else if (tag == "unic") bit = CapsFeature::Unicase;
+        else if (tag == "titl") bit = CapsFeature::TitlingCaps;
+        if (bit != 0u) {
+            if (enabled) {
+                caps_en |= bit;
+                caps_dis &= static_cast<uint8_t>(~bit);
+            } else {
+                caps_dis |= bit;
+                caps_en &= static_cast<uint8_t>(~bit);
+            }
         }
     }
     out_enable = en;
     out_disable = dis;
+    out_caps_enable = caps_en;
+    out_caps_disable = caps_dis;
     return true;
 }
 
@@ -1774,6 +1804,8 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
     s.font_variant_caps = key->font_variant_caps;
     s.font_feature_lig_enable = key->font_feature_lig_enable;
     s.font_feature_lig_disable = key->font_feature_lig_disable;
+    s.font_feature_caps_enable = key->font_feature_caps_enable;
+    s.font_feature_caps_disable = key->font_feature_caps_disable;
     s.line_height = key->line_height;
     s.line_height_number = key->line_height_number;
     s.text_align = key->text_align;
@@ -7083,14 +7115,20 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         if (val_lower == "inherit" || val_lower == "unset") {
             style.font_feature_lig_enable = m_inherit_parent ? m_inherit_parent->font_feature_lig_enable : 0u;
             style.font_feature_lig_disable = m_inherit_parent ? m_inherit_parent->font_feature_lig_disable : 0u;
+            style.font_feature_caps_enable = m_inherit_parent ? m_inherit_parent->font_feature_caps_enable : 0u;
+            style.font_feature_caps_disable = m_inherit_parent ? m_inherit_parent->font_feature_caps_disable : 0u;
         } else if (val_lower == "initial") {
             style.font_feature_lig_enable = 0u;
             style.font_feature_lig_disable = 0u;
+            style.font_feature_caps_enable = 0u;
+            style.font_feature_caps_disable = 0u;
         } else {
-            uint8_t en = 0u, dis = 0u;
-            if (parse_font_feature_ligatures(val_lower, en, dis)) {
+            uint8_t en = 0u, dis = 0u, caps_en = 0u, caps_dis = 0u;
+            if (parse_font_feature_settings(val_lower, en, dis, caps_en, caps_dis)) {
                 style.font_feature_lig_enable = en;
                 style.font_feature_lig_disable = dis;
+                style.font_feature_caps_enable = caps_en;
+                style.font_feature_caps_disable = caps_dis;
             }
         }
     } else if (prop == "font-stretch") {
@@ -8969,6 +9007,8 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.font_variant_caps = parent_style->font_variant_caps;
         style.font_feature_lig_enable = parent_style->font_feature_lig_enable;
         style.font_feature_lig_disable = parent_style->font_feature_lig_disable;
+        style.font_feature_caps_enable = parent_style->font_feature_caps_enable;
+        style.font_feature_caps_disable = parent_style->font_feature_caps_disable;
         if (!parent_style->font_family.empty()) style.font_family = parent_style->font_family;
         // Guarded like `font_family` above: a string assignment on every
         // resolution for the usual empty language is work nothing reads.
@@ -9342,6 +9382,8 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     const FontVariantCaps inherited_font_variant_caps = style.font_variant_caps;
     const uint8_t inherited_font_feature_lig_enable = style.font_feature_lig_enable;
     const uint8_t inherited_font_feature_lig_disable = style.font_feature_lig_disable;
+    const uint8_t inherited_font_feature_caps_enable = style.font_feature_caps_enable;
+    const uint8_t inherited_font_feature_caps_disable = style.font_feature_caps_disable;
     // Reverting an inherited font property with no UA declaration inherits
     // from the parent; `initial` would instead discard that inherited value.
     auto revert_font_longhand = [&](const char* name) {
@@ -9864,6 +9906,8 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                     else if (longhand == "font-feature-settings") {
                         style.font_feature_lig_enable = inherited_font_feature_lig_enable;
                         style.font_feature_lig_disable = inherited_font_feature_lig_disable;
+                        style.font_feature_caps_enable = inherited_font_feature_caps_enable;
+                        style.font_feature_caps_disable = inherited_font_feature_caps_disable;
                     }
                     else apply_longhand(style, longhand, value);
                     continue;

@@ -286,13 +286,13 @@ BigIntData from_twos(const std::vector<uint32_t>& twos, size_t n) {
     BigIntData out;
     bool negative = (twos[n] & 0x80000000u) != 0;
     if (!negative) {
-        out.limbs.assign(twos.begin(), twos.begin() + n);
+        out.limbs.assign(twos.begin(), twos.end());
         out.limbs = normalise(std::move(out.limbs));
         return out;
     }
-    std::vector<uint32_t> mag(twos.begin(), twos.begin() + n);
+    std::vector<uint32_t> mag(twos.begin(), twos.end());
     uint64_t carry = 1;
-    for (size_t i = 0; i < n; ++i) {
+    for (size_t i = 0; i < mag.size(); ++i) {
         uint64_t cur = (~static_cast<uint64_t>(mag[i]) & 0xFFFFFFFFull) + carry;
         mag[i] = static_cast<uint32_t>(cur);
         carry = cur >> 32;
@@ -491,7 +491,9 @@ BigIntData bigint_from_exact_double(double value) {
         out.limbs.assign(base + 3, 0);
         uint64_t placed = mantissa << off;
         out.limbs[base] |= static_cast<uint32_t>(placed);
-        if (off != 0) {
+        if (off == 0) {
+            out.limbs[base + 1] |= static_cast<uint32_t>(mantissa >> 32);
+        } else {
             uint64_t high = mantissa >> (32 - off);
             out.limbs[base + 1] |= static_cast<uint32_t>(high);
             out.limbs[base + 2] |= static_cast<uint32_t>(high >> 32);

@@ -189,8 +189,9 @@ ran a fraction of what they iterate; after it, the family went from 4,502 to
 6,272 passing. A family's `META: script=` references have to be vendored with
 it, or the tests silently shrink to less than they ask.
 
-The family runs 31 of its 35 files and **17,785 − 11,513 = 6,272 subtests pass**.
-Four files are not run, and that is the runner's edge, not the engine's:
+**31 of its 35 files report rows and 6,272 of their subtests pass** (17,785 − 11,513,
+the whole-suite difference). 29 of the 31 run subtests; the other two report a
+refusal row, and four files report nothing at all. None of that is the engine:
 `javascript-urls`, `percent-encoding`, `toascii` and `url-setters-a-area` are
 `.window.js`, which `is_test_file` does not treat as a test; `url-constructor`
 and `url-setters` carry `META: variant=` and are refused rather than run wrong.

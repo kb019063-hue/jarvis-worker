@@ -925,8 +925,21 @@ struct ComputedStyle {
     uint8_t font_feature_lig_disable{0u};
 
     uint8_t ligature_flags() const {
-        return static_cast<uint8_t>((font_variant_ligatures | font_feature_lig_enable) &
-                                    ~font_feature_lig_disable);
+        const uint8_t asked = static_cast<uint8_t>(
+            (font_variant_ligatures | font_feature_lig_enable) & ~font_feature_lig_disable);
+        // CSS Text 3 §3.1: "when the effective spacing between two characters
+        // is not zero ... user agents should not apply optional ligatures". A
+        // ligature glyph stands for two or more characters and takes one
+        // letter space where the browser puts one after each of them, so a
+        // non-zero `letter-spacing` drops the optional groups — common,
+        // contextual, discretionary and historical, which is what Chromium 158
+        // does. Required ligatures (`rlig`) are not in this mask and stay.
+        if (letter_spacing_px != 0.0f) {
+            return static_cast<uint8_t>(
+                asked & ~(TrueTypeFont::kLigCommon | TrueTypeFont::kLigContextual |
+                          TrueTypeFont::kLigDiscretionary | TrueTypeFont::kLigHistorical));
+        }
+        return asked;
     }
 
     /// CSS `font-variant-caps`. Inherited, like the rest of the font group: a

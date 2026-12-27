@@ -13,21 +13,9 @@ wasm/jsapi/memory/to-resizable-buffer.any.js	toResizableBuffer caching behavior	
 wasm/jsapi/memory/to-resizable-buffer.any.js	toResizableBuffer max size	no-resizable-memory
 wasm/jsapi/memory/to-resizable-buffer.any.js	Resizing a Memory's resizable buffer	no-resizable-memory
 wasm/jsapi/memory/to-resizable-buffer.any.js	Resizable buffers from Memory cannot be detached by JS	no-resizable-memory
-wasm/webapi/body.any.js	compileStreaming after consumption	no-response-body-state
-wasm/webapi/body.any.js	compileStreaming before consumption	no-response-body-state
-wasm/webapi/body.any.js	instantiateStreaming after consumption	no-response-body-state
-wasm/webapi/body.any.js	instantiateStreaming before consumption	no-response-body-state
 wasm/webapi/wasm_stream_compile_test.any.js	compileStreaming raise error if no mime type	needs-server
 wasm/webapi/wasm_stream_compile_test.any.js	compileStreaming check CORS	needs-server
 wasm/webapi/wasm_stream_compile_test.any.js	compileStreaming raise error if no-cors	needs-server
-wasm/webapi/wasm_stream_compile_test.any.js	compileStreaming using ReadableStream with Uint8Array chunks	no-streams
-wasm/webapi/wasm_stream_compile_test.any.js	compileStreaming using ReadableStream with ArrayBuffer chunk	no-streams
-wasm/webapi/wasm_stream_compile_test.any.js	compileStreaming using blob	no-response-blob
-wasm/webapi/wasm_stream_compile_test.any.js	compileStreaming using FormData	no-response-blob
 wasm/webapi/wasm_stream_instantiate_test.any.js	instantiateStreaming raise error if no mime type	needs-server
 wasm/webapi/wasm_stream_instantiate_test.any.js	instantiateStreaming check CORS	needs-server
 wasm/webapi/wasm_stream_instantiate_test.any.js	instantiateStreaming raise error if no-cors	needs-server
-wasm/webapi/wasm_stream_instantiate_test.any.js	instantiateStreaming using ReadableStream with Uint8Array chunks	no-streams
-wasm/webapi/wasm_stream_instantiate_test.any.js	instantiateStreaming using ReadableStream with ArrayBuffer chunk	no-streams
-wasm/webapi/wasm_stream_instantiate_test.any.js	instantiateStreaming using blob	no-response-blob
-wasm/webapi/wasm_stream_instantiate_test.any.js	instantiateStreaming using FormData	no-response-blob

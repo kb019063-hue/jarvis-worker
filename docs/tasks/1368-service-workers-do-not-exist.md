@@ -12,7 +12,6 @@ made it a goal (Wave 8).
 1. **`Cache` and `CacheStorage`** in a page and in a worker, in memory: `open`,
    `has`, `delete`, `keys`, `match`, `put`, `add`, `addAll`, and `Vary`. Useful
    without a service worker, and the piece with the fewest dependencies.
-   `Response.blob()` and `bodyUsed` are missing and are met here first.
 2. **Registration and the life of a worker**: `register`, `getRegistration`,
    `ready`, scopes, `Service-Worker-Allowed`, a secure context only; the states
    `installing`, `waiting`, `active`; `install` and `activate` with `waitUntil`,
@@ -45,5 +44,4 @@ Service Workers (W3C); Fetch, "HTTP fetch", for where the worker is asked
 web-platform-tests has `service-workers/cache-storage/` for step 1 and
 `service-workers/service-worker/` for the rest. The second needs a server that
 runs Python handlers, which `tools/conformance/run_wpt.py` does not have: say in
-the pull request what was asked instead. `ReadableStream` does not exist either,
-so a body is whole or not there.
+the pull request what was asked instead.

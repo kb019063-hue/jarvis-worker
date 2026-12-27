@@ -24,9 +24,9 @@ was no defect of a phase; it was a door that was not there.
    this alone. Fixed.
 2. **A `.wasm` file had the type `application/octet-stream`**, which the streaming
    functions must refuse. Fixed.
-3. **A `Response`'s body can be read any number of times**, and there is no
-   `bodyUsed`, `blob()` or `body`. Not fixed; it is in
-   [the task](../tasks/1368-webassembly-runs-since-phase-1368.md).
+3. **A `Response`'s body could be read any number of times**, and there was no
+   `bodyUsed`, `blob()` or `body`. Fixed by
+   [Phase 1389](../phases/1389-the-streams-api.md) while this was waiting to land.
 4. **A generator is a thread.** Anything a native call keeps in a `thread_local` for
    its own duration is not seen by a generator that a callback resumes, although
    both are one script. What has to be seen by both is kept for

@@ -24,9 +24,6 @@ change the same lines. What the instructions themselves do is
 | `no-resizable-memory` | 7 | `Memory.prototype.toFixedLengthBuffer` and `toResizableBuffer`, newer than WebAssembly 2.0 |
 | `needs-server` | 6 | the test wants web-platform-tests' own server: `?pipe=header(...)`, or the names of its hosts put into a `.sub.js` |
 | `no-shared-memory` | 5 | `shared: true`, from the threads proposal |
-| `no-streams` | 4 | there is no `ReadableStream` in the engine |
-| `no-response-blob` | 4 | `Response` has no `blob()` |
-| `no-response-body-state` | 4 | the body of a `Response` can be read any number of times; the second reading should be refused |
 
 ## What was left out
 

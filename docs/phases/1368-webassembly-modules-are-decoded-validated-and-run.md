@@ -49,7 +49,7 @@ that uses anything else is a `CompileError`, never something half done.
 ```text
 $ make wasm-conformance
 WebAssembly specification: 27284/27292 commands pass in 87 scripts; 0 fail and are not listed
-Web Platform Tests: 1206/1236 subtests pass in 46 files; 30 fail as listed, 0 fail and are not listed
+Web Platform Tests: 1218/1236 subtests pass in 46 files; 18 fail as listed, 0 fail and are not listed
 ```
 
 - **The specification's own scripts** (`tests/wasm-spec`), every module, call and
@@ -58,7 +58,7 @@ Web Platform Tests: 1206/1236 subtests pass in 46 files; 30 fail as listed, 0 fa
   harness was checked. The 8 left are a rule of 2.0 that the current specification
   has dropped; Node does not pass them either.
 - **web-platform-tests** (`tests/wpt-wasm`), `wasm/jsapi` and `wasm/webapi` without
-  the proposals. All 33 failures are listed with a reason; none is an instruction
+  the proposals. All 18 failures are listed with a reason; none is an instruction
   that answers wrong.
 - **Damaged modules against Node**: 24,000 modules made from the specification's by
   one to three random edits, `validate` asked of both. None was accepted here and
@@ -97,8 +97,7 @@ a benchmark; Node's times moved by a factor of two and three between runs.
 ## What is still open
 
 [The task](../tasks/1368-webassembly-runs-since-phase-1368.md): SIMD, threads, the
-proposals of 3.0, resizable memories, a `Response` whose body is read once,
-compiling while loading, a JIT.
+proposals of 3.0, resizable memories, compiling while loading, a JIT.
 
 Before `Proxy` (Phase 1323) was on `main` the web-platform-tests were 1095 of 1128:
 three listed subtests wanted one, and one of them was a file that then ran whole.

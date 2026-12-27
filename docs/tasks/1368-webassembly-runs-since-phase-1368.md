@@ -6,7 +6,7 @@
 a module is decoded, validated and turned into an internal code in one pass, and
 an interpreter runs it; the JavaScript interface and the streaming functions are
 there. `make wasm-conformance` passes 27,284 of 27,292 commands of the
-specification's own scripts and 1,206 of 1,236 subtests of web-platform-tests.
+specification's own scripts and 1,218 of 1,236 subtests of web-platform-tests.
 
 **Still open**, each a piece of work that can land alone:
 
@@ -20,9 +20,6 @@ specification's own scripts and 1,206 of 1,236 subtests of web-platform-tests.
   typed function references and garbage collection, several memories, 64-bit
   memories.
 - **`Memory.prototype.toResizableBuffer` and `toFixedLengthBuffer`** (7 subtests).
-- **A `Response` whose body is read once.** `text()`, `arrayBuffer()` and the
-  streaming functions answer as often as they are asked, there is no
-  `bodyUsed`, `blob()` or `body` (8 subtests here, and any page that checks).
 - **Compiling while it loads, and faster code.** The streaming functions read the
   whole body first. There is no JIT; the phase has the figures.
 
@@ -30,7 +27,7 @@ specification's own scripts and 1,206 of 1,236 subtests of web-platform-tests.
 
 `src/wasm/WasmModule.cpp`, `src/wasm/WasmInstance.cpp`,
 `include/litebird/wasm/Wasm.hpp`, `include/litebird/wasm/WasmOps.hpp`,
-`src/js/BuiltinsWebAssembly.cpp`; `src/net/Fetch.cpp` for the `Response`
+`src/js/BuiltinsWebAssembly.cpp`
 
 ## Described in
 

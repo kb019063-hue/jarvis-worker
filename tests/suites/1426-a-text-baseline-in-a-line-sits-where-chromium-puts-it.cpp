@@ -5,7 +5,7 @@
 // the engine put the baseline at 18 and Chromium at 19: the face's ascent is
 // 18.56 and its descent 4.72, so the unrounded content area is 23.28 and the
 // leading 0.36, where the rounded one is 19 and 5 and the leading none.
-// `css_baseline_offset` now rounds both before it takes the leading.
+// `css_baseline_offset` rounds both before it takes the leading (Phase 1422).
 //
 // The page measures the baseline of each of 142 line boxes, one font size
 // and line height each, from the top of its own block: a zero-height

@@ -26,6 +26,11 @@ One function, `FontRenderer::css_baseline_offset`, which layout and the painter
 both call, so their agreement is kept. No other formula changed. The full suite
 (1237 engine suites) passed without a change to any of them.
 
+Phase 1422 landed the same rounding on `main` first (`std::lround` of the two
+values, the same formula). When this phase was rebased onto `main`, its own
+change to that function was dropped in favour of Phase 1422's, so the finding
+stands as the measurement and the suite, not as the code change.
+
 ## What it did not fix
 
 The line box's own height for a line shorter than its strut's content area

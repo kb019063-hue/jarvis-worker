@@ -21,12 +21,18 @@ it: `d1 top=0 h=24 baseline=19` in Chromium, `baseline=18` here.
 
 ## What changed
 
-`src/render/FontRenderer.cpp`, `css_baseline_offset`: the ascent and the descent
-are rounded to whole pixels (`floor(x + 0.5)`, Chromium's
-`SkScalarRoundToScalar`) and the baseline is
-`floor(rounded_ascent + (line_height - (rounded_ascent + rounded_descent)) / 2)`.
-Layout and the painter both read this function, so they still agree about where
-the baseline is. No other line of the engine is changed.
+The engine change is Phase 1422's, and it is on `main` now. This phase first
+made the same change in `FontRenderer::css_baseline_offset`: the ascent and the
+descent are rounded to whole pixels before the leading is taken, and the baseline
+is `floor(rounded_ascent + (line_height - (rounded_ascent + rounded_descent)) / 2)`.
+Phase 1422 (`main` at `fcc949134`) made that change first, with `std::lround` on the
+same two values, which gives the same answer for every size here, since both are
+positive. Rebasing this phase onto `main` took Phase 1422's function, so this phase
+changes no line of the engine. What it adds is the grid of 142 cases below and the
+suite that pins them, which the change had not had.
+
+Layout and the painter both read `css_baseline_offset`, so they still agree about
+where the baseline is.
 
 ## What is measured, and by what
 
@@ -51,7 +57,13 @@ asserts the 142 Chromium answers in one string; it passes (`make suite`, and
 
 ## What the lanes said
 
-On the head of this phase, with the same build:
+On the merged head (`main` at `fcc949134` with this phase on it), the build of all
+engine code is `make -j2 all`, exit 0; `make suite` for this phase's suite, which
+asserts the 142 answers, passed, and so did Phase 1422's suite, which `main` already
+had. The lanes below were run before the merge, on this phase's own head, with the
+same engine change that `main` now has from Phase 1422.
+
+On the head of this phase, before the merge, with the same build:
 
 - `make -j2 test`: all 1237 engine suites passed (the new suite was added after
   that run, and was run on its own: `make suite`, passed; `make asan-suite`, passed).
@@ -67,4 +79,4 @@ On the head of this phase, with the same build:
 - A line box shorter than its strut's content area: at `font: 20px/10px` the
   baseline is now 12 in both engines, but the line is 10 tall here and 12 in
   Chromium. That is the line box's own height arithmetic, not the baseline's,
-  and it is the row #1422 (Morrow) claims.
+  and it was the row Phase 1422 (Morrow) claimed, not this phase's.

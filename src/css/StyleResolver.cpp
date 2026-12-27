@@ -1605,7 +1605,10 @@ std::size_t ComputedStyle::hash() const {
         hash_combine(h, static_cast<std::size_t>(transition_timing_function));
         hash_combine(h, hash_float(transition_delay));
     }
-    if (has_transform || !transform_str.empty() || !transform_origin.empty()) {
+    if (has_transform || !transform_str.empty() || !transform_origin.empty() || !translate_str.empty() || !rotate_str.empty() || !scale_str.empty()) {
+        hash_combine(h, std::hash<std::string>{}(translate_str));
+        hash_combine(h, std::hash<std::string>{}(rotate_str));
+        hash_combine(h, std::hash<std::string>{}(scale_str));
         hash_combine(h, has_transform ? 1u : 0u);
         hash_combine(h, hash_float(transform_matrix.a));
         hash_combine(h, hash_float(transform_matrix.b));
@@ -7411,6 +7414,11 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         style.has_transform = true;
     } else if (prop == "transform-origin") {
         style.transform_origin = val;
+    } else if (prop == "translate" || prop == "rotate" || prop == "scale") {
+        std::string& slot = prop == "translate" ? style.translate_str
+                          : prop == "rotate"    ? style.rotate_str : style.scale_str;
+        slot = val == "none" ? std::string() : val;
+        if (!slot.empty()) style.has_transform = true;
     } else if (prop == "filter") {
         if (val == "none") {
             style.filters.clear();
@@ -7635,6 +7643,35 @@ static TransformMatrix2D parse_transform_matrix(const std::string& str) {
         result = result.multiply(op);
     }
     return result;
+}
+
+// CSS Transforms 2 §3: the individual properties apply before `transform`,
+// translate, then rotate, then scale, then the transform list. Their values
+// are written as the functions they stand for and parsed by the same reader.
+// `translate: 10px 8px` and `scale: 2 3` write their arguments by space; the
+// function reader takes a comma-separated list, so the spaces become commas.
+static std::string space_args_as_commas(const std::string& v) {
+    std::istringstream in(v);
+    std::string out, t;
+    while (in >> t) out += out.empty() ? t : ", " + t;
+    return out;
+}
+
+static std::string transform_list_text(const ComputedStyle& s) {
+    std::string text;
+    if (!s.translate_str.empty()) text += "translate(" + space_args_as_commas(s.translate_str) + ") ";
+    if (!s.rotate_str.empty()) text += "rotate(" + s.rotate_str + ") ";
+    if (!s.scale_str.empty()) text += "scale(" + space_args_as_commas(s.scale_str) + ") ";
+    text += s.transform_str;
+    return text;
+}
+
+static void resolve_transform_matrix(ComputedStyle& style) {
+    if (!style.has_transform) return;
+    const std::string text = transform_list_text(style);
+    if (text.find_first_not_of(" \t\n\r\f") != std::string::npos) {
+        style.transform_matrix = parse_transform_matrix(text);
+    }
 }
 
 std::string StyleResolver::resolve_var_functions(
@@ -8726,9 +8763,7 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
     // identity matrix on every generated box, so the box was painted where it
     // would stand without a transform and a block-level one painted no picture
     // (docs/tasks/1106-a-generated-box-that-has-a-transform-paints-no-picture.md).
-    if (style.has_transform && !style.transform_str.empty()) {
-        style.transform_matrix = parse_transform_matrix(style.transform_str);
-    }
+    resolve_transform_matrix(style);
     resolve_currentcolor_borders(style);
     // Phase 1310: back to the originating element's painted pixels, with
     // this box's declarations scaled by them (the entry above divided).
@@ -9954,9 +9989,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.border_radius = ref * (style.border_radius_percent / 100.0f);
     }
 
-    if (style.has_transform && !style.transform_str.empty()) {
-        style.transform_matrix = parse_transform_matrix(style.transform_str);
-    }
+    resolve_transform_matrix(style);
 
     resolve_currentcolor_borders(style);
     // Phase 1310, CSS Viewport 1 §5.3: the cascade is over, so the style is

@@ -45,6 +45,16 @@ enum class ContainerType : uint8_t {
     Size
 };
 
+/// A sizing keyword a declaration may leave on a `width`, `height`,
+/// `min-width` or `max-width` (CSS Sizing 3 §5.1): a size the cascade cannot
+/// compute, recorded here for layout to measure — `fit-content` is its own
+/// boolean below, from the dialog UA rule that needed it first.
+enum class SizeKeyword : uint8_t {
+    None,
+    MinContent,
+    MaxContent
+};
+
 enum class Display : uint8_t {
     Inline,
     Block,
@@ -753,6 +763,15 @@ struct ComputedStyle {
     /// stretch between `top` and `bottom`. The two together are how the HTML
     /// rendering standard centres a modal dialog.
     bool height_fit_content{false};
+    /// The keyword a `width`, `height`, `min-width` or `max-width` was written
+    /// with (`min-content`, `max-content`): `width` itself stays auto and
+    /// layout measures the keyword's size, the measured-width path's own
+    /// bounds. Chromium 158 answers the used size for a keyword `width` and
+    /// `height`, and echoes the keyword for `min-width`/`max-width`.
+    SizeKeyword width_keyword{SizeKeyword::None};
+    SizeKeyword height_keyword{SizeKeyword::None};
+    SizeKeyword min_width_keyword{SizeKeyword::None};
+    SizeKeyword max_width_keyword{SizeKeyword::None};
     EdgeSizes margin{0.0f};
     EdgeSizes padding{0.0f};
     /// Which cascade origin the winning `margin-top` (or the top of a winning

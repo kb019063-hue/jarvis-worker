@@ -3321,6 +3321,70 @@ bool JsInterpreter::try_lookup_identifier(const std::string& name, const EnvPtr&
     return try_lookup_global_property(name, out_value);
 }
 
+bool JsInterpreter::try_lookup_identifier(const IdentifierExpr& id, const EnvPtr& env, JsValue& out_value,
+                                          JsValue* out_with_base) {
+    const std::string& name = id.name;
+    // The slot the frame already found: two compares where the walk compared
+    // the name against every binding of every scope it has. A hit is the same
+    // answer the walk's first hop gives — a running frame is never a `with`
+    // scope, so nothing stands between the walk and this environment's own
+    // bindings — and the flags are read live, so a TDZ binding throws exactly
+    // as the walk would throw. A miss (the environment was pooled and taken
+    // by another function, say) falls through to the walk, which recaptures.
+    if (id.slot_hint.valid) {
+        if (JsEnvironment::Binding* slot = env->frame_slot_hint(id.slot_hint.owner, id.slot_hint.slot)) {
+            if (!slot->is_initialized) throw_tdz_error(name);
+            out_value = slot->value;
+            return true;
+        }
+        id.slot_hint.valid = false;
+    }
+    if (env->has_with_ancestor()) {
+        for (JsEnvironment* cur = env.get(); cur; cur = cur->parent_raw()) {
+            if (cur->is_with_scope()) {
+                if (with_object_has_binding(cur->with_object(), name)) {
+                    if (out_with_base) {
+                        const JsObject* object = cur->with_object().property_cell();
+                        const bool module_imports =
+                            object && object->klass == ObjectClass::ModuleImportEnvironment;
+                        *out_with_base = module_imports ? JsValue::make_undefined() : cur->with_object();
+                    }
+                    out_value = cur->with_object().get_property(name);
+                    return true;
+                }
+                continue;
+            }
+            if (auto* binding = cur->find_own(name)) {
+                if (!binding->is_initialized) throw_tdz_error(name);
+                out_value = binding->value;
+                if (cur == env.get() && cur->m_frame_owner) {
+                    id.slot_hint.owner = cur->m_frame_owner;
+                    id.slot_hint.slot = cur->own_index(binding);
+                    id.slot_hint.valid = true;
+                }
+                return true;
+            }
+        }
+    } else if (JsEnvironment::Binding* own = env->find_own(name)) {
+        if (!own->is_initialized) throw_tdz_error(name);
+        out_value = own->value;
+        if (env->m_frame_owner) {
+            id.slot_hint.owner = env->m_frame_owner;
+            id.slot_hint.slot = env->own_index(own);
+            id.slot_hint.valid = true;
+        }
+        return true;
+    } else if (auto* binding = env->lookup(name)) {
+        if (!binding->is_initialized) throw_tdz_error(name);
+        out_value = binding->value;
+        return true;
+    }
+
+    // Properties of the global object are global variables too: `window.x = 1`
+    // makes `x` resolvable.
+    return try_lookup_global_property(name, out_value);
+}
+
 JsInterpreter::Reference JsInterpreter::resolve_identifier_reference(const std::string& name, const EnvPtr& env) {
     Reference ref;
     ref.name = name;
@@ -3350,10 +3414,73 @@ JsInterpreter::Reference JsInterpreter::resolve_identifier_reference(const std::
     return ref;
 }
 
+JsInterpreter::Reference JsInterpreter::resolve_identifier_reference(const IdentifierExpr& id, const EnvPtr& env) {
+    const std::string& name = id.name;
+    Reference ref;
+    ref.name = name;
+    // The slot the frame already found, honoured the way the walk's answer is
+    // honoured below: `resolved_env` with the slot carried beside it, so
+    // `read_reference` and `write_reference` answer without a second walk.
+    if (id.slot_hint.valid) {
+        if (env->frame_slot_hint(id.slot_hint.owner, id.slot_hint.slot)) {
+            ref.resolved_env = env.get();
+            ref.has_slot = true;
+            ref.slot_owner = id.slot_hint.owner;
+            ref.slot = id.slot_hint.slot;
+            return ref;
+        }
+        id.slot_hint.valid = false;
+    }
+    const bool check_with = env->has_with_ancestor();
+    for (JsEnvironment* cur = env.get(); cur; cur = cur->parent_raw()) {
+        if (check_with && cur->is_with_scope()) {
+            if (with_object_has_binding(cur->with_object(), name)) {
+                ref.is_property = true;
+                ref.is_with = true;
+                ref.base = cur->with_object();
+                return ref;
+            }
+            continue;
+        }
+        if (auto* binding = cur->find_own(name)) {
+            ref.resolved_env = cur;
+            if (cur == env.get() && cur->m_frame_owner) {
+                id.slot_hint.owner = cur->m_frame_owner;
+                id.slot_hint.slot = cur->own_index(binding);
+                id.slot_hint.valid = true;
+                ref.has_slot = true;
+                ref.slot_owner = cur->m_frame_owner;
+                ref.slot = id.slot_hint.slot;
+            }
+            return ref;
+        }
+    }
+    if (JsObject* global = m_global_object.object_val) {
+        if (global->properties.find(name) != global->properties.end()) {
+            ref.resolved_global = true;
+            return ref;
+        }
+    }
+    ref.is_unresolvable = true;
+    return ref;
+}
+
 JsValue JsInterpreter::lookup_identifier(const std::string& name, const EnvPtr& env) {
     JsValue value;
     if (try_lookup_identifier(name, env, value, nullptr)) return value;
     js_throw_error(JsErrorKind::ReferenceError, name + " is not defined");
+}
+
+JsValue JsInterpreter::lookup_identifier(const IdentifierExpr& id, const EnvPtr& env) {
+    JsValue value;
+    if (try_lookup_identifier(id, env, value, nullptr)) return value;
+    js_throw_error(JsErrorKind::ReferenceError, id.name + " is not defined");
+}
+
+void JsInterpreter::lookup_identifier_into(const IdentifierExpr& id, const EnvPtr& env, JsValue& out) {
+    if (!try_lookup_identifier(id, env, out, nullptr)) {
+        js_throw_error(JsErrorKind::ReferenceError, id.name + " is not defined");
+    }
 }
 
 void JsInterpreter::assign_identifier(const std::string& name, const JsValue& value, const EnvPtr& env) {
@@ -3473,8 +3600,7 @@ JsInterpreter::Reference JsInterpreter::resolve_reference(const Expr* target, co
     Reference ref;
     switch (target->kind) {
         case NodeKind::Identifier: {
-            const std::string& name = static_cast<const IdentifierExpr*>(target)->name;
-            return resolve_identifier_reference(name, env);
+            return resolve_identifier_reference(*static_cast<const IdentifierExpr*>(target), env);
         }
         case NodeKind::Member: {
             auto* member = static_cast<const MemberExpr*>(target);
@@ -3562,7 +3688,13 @@ JsValue JsInterpreter::read_reference(Reference& ref, const EnvPtr& env) {
         return ref.base.get_property(ref.name);
     }
     if (ref.resolved_env) {
-        if (auto* b = ref.resolved_env->find_own(ref.name)) {
+        JsEnvironment::Binding* b = nullptr;
+        if (ref.has_slot) {
+            b = ref.resolved_env->frame_slot_hint(ref.slot_owner, ref.slot);
+            if (!b) ref.has_slot = false;  // stale mid-life: the walk below answers, and is not a fault
+        }
+        if (!b) b = ref.resolved_env->find_own(ref.name);
+        if (b) {
             if (!b->is_initialized) throw_tdz_error(ref.name);
             return b->value;
         }
@@ -3626,7 +3758,13 @@ void JsInterpreter::write_reference(Reference& ref, const JsValue& value, const 
         return;
     }
     if (ref.resolved_env) {
-        if (auto* b = ref.resolved_env->find_own(ref.name)) {
+        JsEnvironment::Binding* b = nullptr;
+        if (ref.has_slot) {
+            b = ref.resolved_env->frame_slot_hint(ref.slot_owner, ref.slot);
+            if (!b) ref.has_slot = false;
+        }
+        if (!b) b = ref.resolved_env->find_own(ref.name);
+        if (b) {
             if (!b->is_initialized) throw_tdz_error(ref.name);
             if (b->is_const) js_throw_type_error("Assignment to constant variable.");
             if (b->is_readonly) {
@@ -5296,9 +5434,10 @@ JsValue JsInterpreter::eval_assign(const AssignExpr* expr, const EnvPtr& env) {
     const Expr* target = expr->target.get();
     if (expr->op == JsTokenType::Equal) {
         if (target->kind == NodeKind::Identifier) {
-            const std::string& name = static_cast<const IdentifierExpr*>(target)->name;
+            const auto* target_id = static_cast<const IdentifierExpr*>(target);
+            const std::string& name = target_id->name;
             // §13.15.2: ResolveBinding(name) runs before evaluating the RHS.
-            Reference ref = resolve_identifier_reference(name, env);
+            Reference ref = resolve_identifier_reference(*target_id, env);
             // `(f) = function () {}` leaves the function anonymous: the target
             // is a parenthesised expression, not an IdentifierReference, so
             // this is not a named evaluation (see evaluate_named).
@@ -5415,14 +5554,15 @@ JsValue JsInterpreter::eval_import_call(const ImportCallExpr* expr, const EnvPtr
 }
 
 void JsInterpreter::eval_call_identifier_into(const CallExpr* expr, const EnvPtr& env, JsValue& out) {
-    const std::string& name = static_cast<const IdentifierExpr*>(expr->callee.get())->name;
+    const auto* callee_id = static_cast<const IdentifierExpr*>(expr->callee.get());
+    const std::string& name = callee_id->name;
     if (name == "eval" || !eval_call_stack().empty()) {
         eval_call_general_into(expr, env, out);
         return;
     }
     {
         JsValue fn;
-        lookup_identifier_into(name, env, fn);
+        lookup_identifier_into(*callee_id, env, fn);
         struct ArgsGuard {
             JsInterpreter& interp;
             std::vector<JsValue> values;
@@ -5550,16 +5690,17 @@ void JsInterpreter::eval_call_general_into(const CallExpr* expr, const EnvPtr& e
                 callee_name = &computed_name;
                 break;
             case NodeKind::Identifier: {
-                const std::string& name = static_cast<const IdentifierExpr*>(callee)->name;
+                const auto* callee_id = static_cast<const IdentifierExpr*>(callee);
+                const std::string& name = callee_id->name;
                 callee_name = &name;
                 if (env->has_with_ancestor()) {
                     // ECMA-262 §13.3.6.1 step 4.b: calling a binding resolved on a
                     // `with` object environment record passes `WithBaseObject()` as `this`.
-                    if (!try_lookup_identifier(name, env, fn, &this_val)) {
+                    if (!try_lookup_identifier(*callee_id, env, fn, &this_val)) {
                         js_throw_error(JsErrorKind::ReferenceError, name + " is not defined");
                     }
                 } else {
-                    fn = lookup_identifier(name, env);
+                    fn = lookup_identifier(*callee_id, env);
                 }
                 break;
             }
@@ -6022,8 +6163,25 @@ JsValue JsInterpreter::eval_update(const UpdateExpr* update, const EnvPtr& env) 
     // properties, coercions that can call user code and unresolved names keep
     // the general reference path (and its refusal behavior).
     if (update->target->kind == NodeKind::Identifier && !env->has_with_ancestor()) {
-        const std::string& name = static_cast<const IdentifierExpr*>(update->target.get())->name;
-        if (JsEnvironment::Binding* binding = env->lookup(name)) {
+        const auto* target_id = static_cast<const IdentifierExpr*>(update->target.get());
+        const std::string& name = target_id->name;
+        // The slot the frame already found, before the chain walk: the counter
+        // of every loop resolves here once per iteration.
+        JsEnvironment::Binding* binding = nullptr;
+        if (target_id->slot_hint.valid) {
+            binding = env->frame_slot_hint(target_id->slot_hint.owner, target_id->slot_hint.slot);
+            if (!binding) target_id->slot_hint.valid = false;
+        }
+        if (!binding) {
+            binding = env->find_own(name);
+            if (!binding) binding = env->lookup(name);
+            else if (env->m_frame_owner) {
+                target_id->slot_hint.owner = env->m_frame_owner;
+                target_id->slot_hint.slot = env->own_index(binding);
+                target_id->slot_hint.valid = true;
+            }
+        }
+        if (binding) {
             if (binding->is_initialized && !binding->is_const && !binding->is_readonly) {
                 switch (binding->value.type) {
                     case JsType::Undefined:
@@ -6382,7 +6540,7 @@ void JsInterpreter::eval_into(const Expr* expr, const EnvPtr& env, JsValue& out)
                     out = undefined_value();
                     return;
                 }
-                lookup_identifier_into(id->name, env, out);
+                lookup_identifier_into(*id, env, out);
                 return;
             }
 

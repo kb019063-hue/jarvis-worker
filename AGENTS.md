@@ -950,3 +950,5 @@ was when the last watch ended.
 | | | | |
 | | | | |
 | **scrollIntoView: transformed geometry and asynchronous boundaries** ([task](docs/tasks/1373-scroll-into-view-boundaries.md)) | | | |
+| | | | |
+| **The `Error.prototype.stack` setter does not ask a proxy receiver, and compares against the wrong realm's prototype** ([task](docs/tasks/1448-the-error-stack-setter-does-not-ask-a-proxy-receiver.md)) | src/js/JsOps.cpp | [phase 1448](docs/phases/1448-the-stack-setter-asks-the-receiver-first.md), [finding 1448](docs/findings/1448-the-stack-setter-compared-against-the-wrong-realm-and-skipped-the-proxy.md) | 5 test262 tests in built-ins/Error gained (93/93); realm A's setter on realm B's Error.prototype recursed to a RangeError, and a proxy receiver's traps never fired |

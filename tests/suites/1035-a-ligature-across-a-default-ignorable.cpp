@@ -384,7 +384,7 @@ TEST(a_ligature_across_a_default_ignorable) {
             assert(std::fabs(layout_inline_block_width("aralig", "dir=\"rtl\"", ara)
                                  ->dimensions.content.width - 44.0f) < 0.01f);
         }
-        // `<bdo dir="rtl">` (`unicode-bidi: bidi-override`) Arabic with unmatched
+        // `<bdo dir="rtl">` (`unicode-bidi: isolate-override`) Arabic with unmatched
         // PDF (`202C`), unmatched PDI (`2069`), and same-dir RLO (`202E`):
         for (uint32_t cp : {0x202Cu, 0x2069u, 0x202Eu}) {
             const std::string ara = encode_utf8(0x0628u) + encode_utf8(cp) + encode_utf8(0x062Au);
@@ -582,7 +582,7 @@ TEST(a_ligature_across_a_default_ignorable) {
         assert(saw_on && saw_off && right_on >= 0 && right_off > right_on + 6);
     }
 
-    // ---- 6. `<bdo dir="rtl">` (`bidi-override`) & `isolate-override` break Latin
+    // ---- 6. `<bdo dir="rtl">` (`isolate-override`) & `isolate-override` break Latin
     //         ligatures by visual reversal while keeping combining marks attached ---
     {
         fr.clear_webfonts();
@@ -602,7 +602,7 @@ TEST(a_ligature_across_a_default_ignorable) {
                    "<bdo id=\"b\" dir=\"rtl\" style=\"display:inline-block;font-family:row97;font-size:20px\">AB</bdo>"
                    "<div id=\"io\" style=\"display:inline-block;direction:rtl;unicode-bidi:isolate-override;font-family:row97;font-size:20px\">AB</div>"
                    "</body></html>");
-            assert(p.js.eval("getComputedStyle(document.getElementById('b')).unicodeBidi").to_string() == "bidi-override");
+            assert(p.js.eval("getComputedStyle(document.getElementById('b')).unicodeBidi").to_string() == "isolate-override");
             assert(p.js.eval("Math.round(document.getElementById('b').getBoundingClientRect().width * 100) / 100").to_string() == "44");
             assert(p.js.eval("Math.round(document.getElementById('io').getBoundingClientRect().width * 100) / 100").to_string() == "44");
         }

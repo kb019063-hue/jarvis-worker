@@ -29,27 +29,41 @@ fill/stroke, three gradient factories, patterns, empty/nested/capped native
 stacks, reset/resize stack clearing and saved-paint GC retention are covered.
 The offscreen path is unchanged.
 
-**Still open:** HTML `save`/`restore` remain bound to their construction owner
-for foreign receivers. Calls with foreign receivers or authored prototype
-state properties deliberately delegate to the original wrapper and can still
-rewrite translucent paint or remove author shadows. Repair these together
-with context interface/live-property semantics, not by throwing alone: a
-wider Phase 1054 cut lost two prototype/invalid-receiver answers main got
-right by coincidence. The committed prototype and receiver controls must
-lose nothing. General colour readback/setter validation, wide-gamut
-serialization and reset/resize preservation of explicit own author shadows
-also remain open. This row is not finished.
+**Phase 1454 repaired the receiver and live-property path**
+([phase](../phases/1454-html-restore-uses-receiver.md),
+[finding](../findings/1454-html-restore-captured-owner.md)). HTML
+`save`/`restore` and the four state attributes now use shared prototype
+members and validate the actual receiver. Hidden readback slots are refreshed
+from native state without reentering script setters or capturing the
+construction owner. Own and authored prototype data properties/accessors keep
+ordinary JavaScript behavior. The new shadow-edge control matches Chromium on
+103/103 answers with zero LOST; the canonical Phase 1054 comparison has zero
+LOST on scripts and pixels.
+
+**Still open:** general colour readback/setter validation, named-colour and
+alpha-precision serialization, wide-gamut/OKLCH forms, remaining own-key and
+seal/freeze/prevent predicate differences, and other context interface members
+remain open. The offscreen path is unchanged. This row is not finished.
 
 ## Files
 
-`src/js/DomHtmlBindings.cpp`, `tests/canvas/1043-restored-paint.js` (reference
-questions), `tests/suites/1054-html-restore-keeps-paint-and-shadows.cpp`,
-`tests/canvas/1054-{html-restore,html-receivers,prototype-controls}.{html,js}`.
+`src/js/DomHtmlBindings.cpp`, `src/js/JsValue.cpp`,
+`include/litebird/js/DomBindings.hpp`, `include/litebird/js/JsValue.hpp`,
+`tests/canvas/1043-restored-paint.js` (reference questions),
+`tests/suites/1054-html-restore-keeps-paint-and-shadows.cpp`,
+`tests/suites/1454-html-restore-uses-receiver.cpp`,
+`tests/canvas/1054-{html-restore,html-receivers,prototype-controls}.{html,js}`,
+`tests/canvas/1454-html-shadow-edges.{html,js}`, and
+`tests/canvas/check_1054.py`.
 
 ## Described in
 
 [Phase 1043](../phases/1043-offscreen-restores-its-paint.md),
-[finding 1043](../findings/1043-offscreen-paint-mirrors-were-not-restored.md).
+[finding 1043](../findings/1043-offscreen-paint-mirrors-were-not-restored.md),
+[Phase 1054](../phases/1054-html-restore-keeps-paint-and-shadows.md),
+[finding 1054](../findings/1054-html-restore-reentered-paint-setters.md),
+[Phase 1454](../phases/1454-html-restore-uses-receiver.md), and
+[finding 1454](../findings/1454-html-restore-captured-owner.md).
 HTML Canvas 2D drawing-state stack and Web IDL property shadowing.
 
 ## Note

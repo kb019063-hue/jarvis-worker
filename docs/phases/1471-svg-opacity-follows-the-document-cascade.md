@@ -53,11 +53,13 @@ paint-opacity properties as inherited.
         Build complete: build/litebird
     make -j2 suite SUITE=tests/suites/1471-svg-opacity-follows-the-document-cascade.cpp
         1 suite passed, each alone
+    make -j2 test
+        All 1281 engine test suites passed; 114 cross-origin checks, 0 failures
 
-A Chromium 158 trial compared computed values on `main` and this branch:
-41 lines, 27 mended, 0 lost. It covers precedence, hints, inheritance, layers,
-rollback, variables, live style changes, percentage math and sibling math; the
-branch agreed with Chromium on every line.
+A Chromium 158 trial compared computed values on current `main` and this
+branch: 48 lines, 22 mended, 0 lost. It covers precedence, hints, inheritance,
+layers, rollback, variables, live style changes, percentage math, sibling math
+and dimension quotients; the branch agreed with Chromium on every line.
 
 ## Still open
 

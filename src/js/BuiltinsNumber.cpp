@@ -2,6 +2,7 @@
 
 #include "litebird/js/JsBuiltins.hpp"
 #include "litebird/js/BigInt.hpp"
+#include "litebird/js/BuiltinsIntl.hpp"
 #include "litebird/js/Heap.hpp"
 #include <algorithm>
 #include <array>
@@ -510,8 +511,9 @@ void install_number_builtins(JsIntrinsics& realm) {
         if (radix < 2 || radix > 36) js_throw_range_error("toString() radix must be between 2 and 36");
         return JsValue::make_string(js_number_to_string_radix(x, static_cast<int>(radix)));
     });
-    js_define_method(np, "toLocaleString", 0, [](Args) {
-        return JsValue::make_string(js_number_to_string(this_number("toLocaleString")));
+    js_define_method(np, "toLocaleString", 0, [](Args args) {
+        const double x = this_number("toLocaleString");
+        return intl_to_locale_string_number(JsValue::make_number(x), js_arg(args, 0), js_arg(args, 1));
     });
     js_define_method(np, "valueOf", 0, [](Args) { return JsValue::make_number(this_number("valueOf")); });
     js_define_method(np, "toFixed", 1, [](Args args) {

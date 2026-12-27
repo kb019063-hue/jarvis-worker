@@ -5,6 +5,7 @@
 // C library is only asked for the local time-zone offset.
 
 #include "litebird/js/JsBuiltins.hpp"
+#include "litebird/js/BuiltinsIntl.hpp"
 #include "litebird/js/EventLoop.hpp"
 #include "litebird/js/Heap.hpp"
 #include "litebird/js/ZoneNameTables.hpp"
@@ -936,31 +937,20 @@ void install_date_builtins(JsIntrinsics& realm) {
     js_define_hidden(dp, "toUTCString", utc_string);
     js_define_hidden(dp, "toGMTString", utc_string);
 
-    // No locale data: an en-US style rendering of local time.
-    auto locale_date = [](double t) {
-        Civil c = civil_from_time(to_local(t));
-        char buffer[48];
-        std::snprintf(buffer, sizeof(buffer), "%d/%d/%s", c.month + 1, c.day, js_number_to_string(c.year).c_str());
-        return std::string(buffer);
-    };
-    auto locale_time = [](double t) {
-        Civil c = civil_from_time(to_local(t));
-        char buffer[48];
-        int hour12 = c.hour % 12 == 0 ? 12 : c.hour % 12;
-        std::snprintf(buffer, sizeof(buffer), "%d:%02d:%02d %s", hour12, c.minute, c.second, c.hour < 12 ? "AM" : "PM");
-        return std::string(buffer);
-    };
-    js_define_method(dp, "toLocaleDateString", 0, [locale_date](Args) {
-        double t = *time_slot(self(), "toLocaleDateString");
-        return JsValue::make_string(std::isnan(t) ? "Invalid Date" : locale_date(t));
+    js_define_method(dp, "toLocaleDateString", 0, [](Args args) {
+        const double t = *time_slot(self(), "toLocaleDateString");
+        if (std::isnan(t)) return JsValue::make_string("Invalid Date");
+        return intl_to_locale_string_date(t, js_arg(args, 0), js_arg(args, 1), DateLocaleMode::DateOnly);
     });
-    js_define_method(dp, "toLocaleTimeString", 0, [locale_time](Args) {
-        double t = *time_slot(self(), "toLocaleTimeString");
-        return JsValue::make_string(std::isnan(t) ? "Invalid Date" : locale_time(t));
+    js_define_method(dp, "toLocaleTimeString", 0, [](Args args) {
+        const double t = *time_slot(self(), "toLocaleTimeString");
+        if (std::isnan(t)) return JsValue::make_string("Invalid Date");
+        return intl_to_locale_string_date(t, js_arg(args, 0), js_arg(args, 1), DateLocaleMode::TimeOnly);
     });
-    js_define_method(dp, "toLocaleString", 0, [locale_date, locale_time](Args) {
-        double t = *time_slot(self(), "toLocaleString");
-        return JsValue::make_string(std::isnan(t) ? "Invalid Date" : locale_date(t) + ", " + locale_time(t));
+    js_define_method(dp, "toLocaleString", 0, [](Args args) {
+        const double t = *time_slot(self(), "toLocaleString");
+        if (std::isnan(t)) return JsValue::make_string("Invalid Date");
+        return intl_to_locale_string_date(t, js_arg(args, 0), js_arg(args, 1), DateLocaleMode::AnyAll);
     });
 }
 

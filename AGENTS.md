@@ -660,6 +660,8 @@ was when the last watch ended.
 | | | | |
 | **Pixels are measured since Phase 120** ([task](docs/tasks/pixels-are-measured-since-phase-120.md)) | | | |
 | | | | |
+| ~~**The private JSON parser answers what `JSON.parse` answers**~~ **Done in Phase 1509** — the parser behind `fetch().json()`, a JSON module and an import map takes numbers by the grammar, refuses an unnamed escape and a raw control character, refuses content after the value, and defines `__proto__` as an own key ([phase](docs/phases/1509-the-private-json-parser-answers-what-json-parse-answers.md), [finding](docs/findings/1509-the-parser-had-a-language-of-its-own.md)) ([task](docs/tasks/1509-the-private-json-parser-answers-what-json-parse-answers.md)) | | | |
+| | | | |
 | ~~**A JSON escape above U+007F is the character it names**~~ **Done in Phase 1488** — the private parser behind `fetch().json()`, a JSON module and an import map read `\uXXXX` as `?` above U+007F and `??` for a pair; a code point now, with the pair joined ([phase](docs/phases/1488-a-json-escape-above-u007f-is-the-character-it-names.md), [finding](docs/findings/1488-the-parser-wrote-a-question-mark.md)) ([task](docs/tasks/1488-a-json-escape-above-u007f-is-the-character-it-names.md)) | | | |
 | | | | |
 | ~~**An RTL scroller scrolls leftward from zero**~~ **Done in Phase 1455** — a box whose own computed `direction` is `rtl` keeps its horizontal offsets on the negative side, and the page's side is its body's direction ([phase](docs/phases/1455-an-rtl-scroller-scrolls-leftward-from-zero.md), [finding](docs/findings/1455-the-offsets-had-only-one-side-of-zero.md)) ([task](docs/tasks/1455-an-rtl-scroller-scrolls-leftward-from-zero.md)) | | | |

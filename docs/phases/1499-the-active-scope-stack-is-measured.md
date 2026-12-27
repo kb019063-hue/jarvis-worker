@@ -83,6 +83,17 @@ keep is now pinned by
 
 - `make -j2 test`: 1287/1287 suites including the new one (cross-origin
   114/114).
+- The sanitizer run of the suite passes too (ASan+UBSan), with one
+  environmental note for whoever runs it next: at the current suite count
+  the unit-suite translation unit no longer fits the sandbox — `cc1plus`
+  was OOM-killed compiling it at `-O0 -g0` (the Makefile's
+  `SUITES_BINARY_WANTS` note anticipates the limit, written when the same
+  compiler held 1.8 GB). Compiling that one unit with GCC's own heap curbed
+  (`TEST_OPT="-O0 -g0 --param ggc-min-expand=1 --param ggc-min-heapsize=65536"`,
+  used for both the object and the run so the flags match) holds ~1.9 GB
+  and finishes; the suite then passes alone under
+  `ASAN_OPTIONS=detect_leaks=0` as `asan-suite` runs it. CI's sanitizer job
+  runs the ordinary way before the merge.
 - The unsound no-op mutant, run against the suite in full: **passed** — the
   recorded reason is the use-count comparison above, not suite weakness;
   the suite pins the *contract* (which both the stack and the comparison

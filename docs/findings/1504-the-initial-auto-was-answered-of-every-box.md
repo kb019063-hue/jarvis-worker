@@ -23,7 +23,8 @@ script asking a plain block, a float, a table cell or an `<img>` its
 | a flex or grid *container* | `0px/0px` | `auto/auto` |
 | the `::before` of a flex container / of a flex item | `auto/auto` / `0px/0px` | `auto/auto` both |
 
-22 of the 24 readings the phase took differed, and 24 agree now.
+22 of the 24 readings the phase took differed, and 24 agree now; the four
+`display: contents` readings of the send-back agree too.
 
 ## What closed it
 
@@ -40,6 +41,18 @@ jsdom answers the keyword, and jsdom lays nothing out. Those two were taken out
 of the case and its expectation re-recorded, and the browser's answer is
 asserted in the phase's suite; the corpus is 678 of 678 and its `--reference`
 check still agrees with jsdom.
+
+## The `display: contents` half
+
+The first push was sent back with both halves of one case wrong: a `<span>`
+inside a `display: contents` div inside a `flex` container read `0px` where
+Chromium keeps `auto` — a loss, because `main` answered `auto` — and the
+`contents` div itself read `auto` where Chromium answers `0px`. A `contents`
+element generates no box (CSS Display 3 §2.5) and is therefore no item; its
+children's boxes stand in the container it sits in, so they are items, and the
+walk to the parent goes past a `contents` ancestor rather than stopping at it.
+A generated box of a `contents` element stands there too. `own_display` is the
+shared way to ask, and the suite pins the four readings.
 
 ## What it leaves
 

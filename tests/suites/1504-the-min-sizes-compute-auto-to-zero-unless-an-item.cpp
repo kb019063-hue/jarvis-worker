@@ -18,6 +18,7 @@ TEST(min_width_and_min_height_compute_auto_to_zero_unless_an_item) {
     page.load(
         "<!doctype html><html><head><style>"
         "#fc::before { content: 'x' } #fi::before { content: 'x' }"
+        "#c3::before { content: 'x' }"
         ".mm { min-width: 5px }"
         "</style></head><body style='margin:0;font:10px/12px monospace'>"
         "<div id='wrap' style='width:300px'></div></body></html>");
@@ -85,6 +86,26 @@ TEST(min_width_and_min_height_compute_auto_to_zero_unless_an_item) {
                           " return [minOf('container-before', c, '::before'),"
                           " minOf('item-before', i, '::before')].join(' ');") ==
                "container-before=auto/auto item-before=0px/0px");
+    }
+    {
+        // A `display: contents` element generates no box of its own, so it is
+        // no item and its min sizes are the zero; its children's boxes stand
+        // where its own would have, so they *are* items of the container it
+        // sits in and keep `auto`, however many `contents` levels the chain
+        // has. The pseudo of a `contents` element stands there too. (Chromium's
+        // answers, and Virel's send-back of 27 December 2026, which found the
+        // child reading `0px` and the element `auto`.)
+        assert(ask(at + "var c = add('display: flex');"
+                          " c.innerHTML = '<div id=c1 style=\"display:contents\"><span id=c1s>b</span></div>'"
+                          " + '<div id=c2 style=\"display:contents\"><div style=\"display:contents\">'"
+                          " + '<span id=c2s>c</span></div></div>'"
+                          " + '<div id=c3 style=\"display:contents\">f</div>';"
+                          " return [minOf('contents-in-flex', document.getElementById('c1')),"
+                          " minOf('contents-child', document.getElementById('c1s')),"
+                          " minOf('deep-contents-child', document.getElementById('c2s')),"
+                          " minOf('before-of-contents', document.getElementById('c3'), '::before')].join(' ');") ==
+               "contents-in-flex=0px/0px contents-child=auto/auto "
+               "deep-contents-child=auto/auto before-of-contents=auto/auto");
     }
     {
         // Only the keyword moves: a written length, an intrinsic-size keyword,

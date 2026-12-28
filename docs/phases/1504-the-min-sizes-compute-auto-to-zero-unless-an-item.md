@@ -39,6 +39,27 @@ The generated box is the one that turns the rule round: a box is an item of the
 box its *originating* element made, so a container's `::before` is an item and a
 flex item's `::before` is not.
 
+**`display: contents` is the case that took a send-back.** Virel trialed the
+first push against Chromium (`tools/watch/try.sh`, 27 December 2026) and found
+both halves of it wrong: a `<span>` inside a `contents` div inside a `flex`
+container read `0px` here and `auto` in Chromium — a **loss**, since `main`
+answered `auto` — and the `contents` div itself read `auto` where Chromium
+answers `0px`. The element generates no box (CSS Display 3 §2.5), so it is no
+item; its children's boxes stand where its own would have, so they are items of
+the container it sits in, and the walk to the parent has to go *past* it:
+
+| box | Chromium | first push | now |
+| --- | --- | --- | --- |
+| the `contents` div in a `flex` container | `0px/0px` | `auto/auto` | `0px/0px` |
+| the `span` inside it | `auto/auto` | `0px/0px` | `auto/auto` |
+| a `span` two `contents` levels down | `auto/auto` | `0px/0px` | `auto/auto` |
+| the `contents` div in a `grid` container, and the `span` inside it | `0px/0px` / `auto/auto` | `auto/auto` / `0px/0px` | `0px/0px` / `auto/auto` |
+| the `::before` of a `contents` element | `auto/auto` | `0px/0px` | `auto/auto` |
+
+`element_is_flex_or_grid_item` and `generated_box_is_item` now share
+`own_display` and walk past every `contents` ancestor to the first box that is
+made; the suite pins the four readings above.
+
 ## The change
 
 `computed_longhand` in `src/js/DomStyleBindings.cpp`, just before the value is
@@ -79,6 +100,6 @@ jsdom on every expectation.
 ## Where it runs
 
 `tests/suites/1504-the-min-sizes-compute-auto-to-zero-unless-an-item.cpp`, whose
-four groups are the table's 24 readings: ten boxes that answer the zero, eight
-items and containers, the two generated boxes, and the four values that keep
-their own answer.
+five groups are the tables' readings: ten boxes that answer the zero, eight
+items and containers, the two generated boxes, the four `display: contents`
+boxes the send-back measured, and the four values that keep their own answer.

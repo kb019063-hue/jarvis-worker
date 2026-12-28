@@ -1013,6 +1013,40 @@ std::string Url::href(bool without_fragment) const {
     return out;
 }
 
+bool url_is_potentially_trustworthy(const Url& url) {
+    // Secure Contexts section 5.2: a data URL is potentially trustworthy, as
+    // are https/wss/file, and any scheme on a loopback host -- localhost and
+    // its subdomains, ::1, or an IPv4 address in 127.0.0.0/8.
+    if (url.scheme == "https" || url.scheme == "wss" || url.scheme == "file" ||
+        url.scheme == "data")
+        return true;
+    if (url.scheme != "http" && url.scheme != "ws") return false;
+    std::string host = url.host;
+    for (char& c : host) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (host == "localhost" || host == "[::1]" || host == "::1") return true;
+    if (host.size() > 10 && host.substr(host.size() - 10) == ".localhost") return true;
+    // 127.0.0.0/8, as written dotted-quad.
+    if (host.rfind("127.", 0) == 0) {
+        int parts = 0;
+        int octet = 0;
+        bool dotted_quad = true;
+        for (char c : host) {
+            if (c == '.') {
+                if (octet > 255) dotted_quad = false;
+                ++parts;
+                octet = 0;
+            } else if (c >= '0' && c <= '9') {
+                octet = octet * 10 + (c - '0');
+                if (octet > 2550) dotted_quad = false;
+            } else {
+                dotted_quad = false;
+            }
+        }
+        if (dotted_quad && parts == 3 && octet <= 255) return true;
+    }
+    return false;
+}
+
 std::string Url::origin() const {
     if (scheme == "blob") {
         // A blob: URL belongs to the page that made it.

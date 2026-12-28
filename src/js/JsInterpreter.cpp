@@ -938,7 +938,7 @@ JsValue JsInterpreter::eval_ast(std::string_view source) {
         // before the error.
         js_report_uncaught(error);
     } catch (const JsThrow& thrown) {
-        js_report_uncaught(thrown.value);
+        js_report_uncaught(thrown);
     } catch (const GeneratorAbortException&) {
         throw;
     } catch (const std::exception& ex) {

@@ -198,7 +198,8 @@ private:
 
 } // namespace
 
-JsThrow::JsThrow(JsValue thrown) : value(std::move(thrown)), m_description(js_describe_thrown(value)) {}
+JsThrow::JsThrow(JsValue thrown)
+    : value(std::move(thrown)), realm(&JsIntrinsics::get()), m_description(js_describe_thrown(value)) {}
 
 JsValue js_make_bare_error(JsErrorKind kind, JsIntrinsics* realm) {
     JsObject* cell = Heap::default_heap().allocate_object();
@@ -281,7 +282,24 @@ JsValue js_value_from_exception(const std::exception& ex) {
 
 bool (*js_uncaught_handler)(const JsValue& value) = nullptr;
 
+namespace {
+// The realm whose code raised the error being reported, for the handler that
+// picks the global to report it to. `JsThrow` knows it; anything else is
+// reported to whatever realm is current, as it was before.
+JsIntrinsics* t_thrown_realm = nullptr;
+JsIntrinsics*& reported_realm_slot() { return t_thrown_realm; }
+}  // namespace
+
+JsIntrinsics* js_reported_error_realm() { return t_thrown_realm; }
+
 void js_report_uncaught(const JsValue& value) {
+    js_report_uncaught(value, nullptr);
+}
+
+void js_report_uncaught(const JsValue& value, JsIntrinsics* realm) {
+    JsIntrinsics* outer = reported_realm_slot();
+    reported_realm_slot() = realm;
+    struct Restore { JsIntrinsics* p; ~Restore() { reported_realm_slot() = p; } } restore{outer};
     if (js_uncaught_handler && js_uncaught_handler(value)) return;
     g_uncaught_errors.fetch_add(1);
     std::cerr << "Uncaught " << terminal_diagnostic(js_output_text(js_describe_uncaught(value))) << std::endl;
@@ -289,7 +307,7 @@ void js_report_uncaught(const JsValue& value) {
 
 void js_report_uncaught(const std::exception& ex) {
     if (auto thrown = dynamic_cast<const JsThrow*>(&ex)) {
-        js_report_uncaught(thrown->value);
+        js_report_uncaught(thrown->value, thrown->realm);
         return;
     }
     if (dynamic_cast<const JsSyntaxError*>(&ex)) {

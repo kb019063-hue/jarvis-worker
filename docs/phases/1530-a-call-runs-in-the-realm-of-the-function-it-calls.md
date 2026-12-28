@@ -93,6 +93,17 @@ derived-this:       isOther: true  isMine: false  ->   isOther: false isMine: tr
   `js_caller_realm()` now, so `postMessage`'s `source` and a reaction's
   initiator still name the realm that called. The whole-run number is the
   proof that no other DOM path depended on the old answer.
+- **`make wpt`: 19,006 of 20,137 subtests, 1,131 listed, 0 not listed** — the
+  same numbers as the branch point. The second thing the guard broke was
+  here: an uncaught error's global is the one of the realm whose code raised
+  it (HTML's "report an exception"), and `handle_uncaught` asked
+  `JsIntrinsics::get()` — the realm the stack had already been unwound *to*,
+  the caller's, which before this phase was still the callee's. A listener of
+  a removed iframe that threw then reported itself to the page and made a
+  subtest of `dom/events/event-listener-not-fully-active-callback.html`,
+  which had none, a harness error. `JsThrow` carries the realm it was raised
+  in now, `js_capture_throw` hands it out, and the report names the realm that
+  threw: the file is 4 of 4 again, and nothing else moved.
 
 ## Not in this phase
 

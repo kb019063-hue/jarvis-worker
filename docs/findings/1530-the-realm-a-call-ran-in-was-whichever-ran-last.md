@@ -45,6 +45,16 @@ frame that returns `null` must throw the page's error.
   is before one exists: `get()` makes and installs the default realm, which
   is not something a call may do on the way in.
 
+## Where it is visible besides errors
+
+The realm an uncaught error is *reported* to is the same choice as the one it
+is made in, and it had the same fault in reverse: after a throwing listener
+unwound, the realm current at the host boundary was the caller's, so a
+removed iframe's listener reported to the page's `onerror`. HTML reports to
+the global of the code that raised the error, so `JsThrow` carries that realm
+and `js_report_uncaught` takes it; `dom/events/event-listener-not-fully-active-callback.html`
+is the subtest that says so.
+
 ## What it does not fix
 
 The same measurement in the other direction still fails: a page's built-in

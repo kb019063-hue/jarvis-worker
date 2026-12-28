@@ -45,6 +45,12 @@ public:
     explicit JsThrow(JsValue thrown);
     const char* what() const noexcept override { return m_description.c_str(); }
     JsValue value;
+    /// The realm whose code raised it. A call's realm guard gives the caller's
+    /// realm back as the stack unwinds, so by the time a host boundary reports
+    /// an uncaught error the current realm is the caller's and no longer the
+    /// one whose code threw — §9.4 leaves this as the record of it, and the
+    /// global an uncaught error is reported to is the throwing code's.
+    JsIntrinsics* realm = nullptr;
 private:
     std::string m_description;
 };
@@ -139,6 +145,15 @@ std::string js_describe_uncaught(const JsValue& value);
 /// Prints "Uncaught <description>" to stderr and counts it; the CLI uses the
 /// count to decide its exit status.
 void js_report_uncaught(const JsValue& value);
+/// As above, with the realm whose code raised it: the global an uncaught error
+/// is reported to is that realm's, and a value on its own does not say which
+/// (HTML's "report an exception", whose incumbent settings object is the
+/// throwing code's). Null means "the realm that is current".
+void js_report_uncaught(const JsValue& value, JsIntrinsics* realm);
+/// The realm whose code raised the error `js_report_uncaught` is handling, or
+/// null for one that came from somewhere that does not know (host code, an
+/// engine-internal exception): the realm to report it to.
+JsIntrinsics* js_reported_error_realm();
 void js_report_uncaught(const std::exception& ex);
 /// Asked first about every uncaught exception. True when the host dealt with
 /// it (a page's `error` listener cancelled the event): it is then neither
@@ -189,15 +204,17 @@ JsValue js_call_guarded(const JsValue& fn, const JsValue& this_val, const std::v
 /// into a value. Returns true when `body` completed normally. Engine-internal
 /// unwinds pass through untouched.
 template <typename Body>
-bool js_capture_throw(Body&& body, JsValue& thrown) {
+bool js_capture_throw(Body&& body, JsValue& thrown, JsIntrinsics** realm = nullptr) {
     try {
         body();
         return true;
     } catch (const JsThrow& error) {
         thrown = error.value;
+        if (realm) *realm = error.realm;
     } catch (const std::exception& ex) {
         if (js_is_internal_unwind(ex)) throw;
         thrown = js_value_from_exception(ex);
+        if (realm) *realm = nullptr;  // not a JavaScript throw: the current realm
     }
     return false;
 }

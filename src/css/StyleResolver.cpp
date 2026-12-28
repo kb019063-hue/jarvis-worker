@@ -1346,6 +1346,7 @@ std::size_t ComputedStyle::hash() const {
     std::size_t h = static_cast<std::size_t>(display);
     h = h * 7u + static_cast<std::size_t>(list_style_type);
     hash_combine(h, out_of_flow_was_inline_level ? 1u : 0u);
+    hash_combine(h, static_cast<std::size_t>(appearance));
     hash_color(h, color);
     hash_color(h, background_color);
     hash_combine(h, dark_color_scheme ? 1u : 0u);
@@ -2027,6 +2028,9 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
         button + button {
             margin-left: 5px;
         }
+        /* Native checkbox/radio appearance is a UA value, so author none or
+           initial wins while revert restores it. HTML folds the type value. */
+        input[type="checkbox"], input[type="radio"] { appearance: auto; }
         /* Match the 122px native select border box at this UI font size:
            114px content + 4px horizontal padding + 4px border. */
         select {
@@ -3900,6 +3904,149 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         return true;
     }
 
+    // CSS Backgrounds 3 §5.1: `border-image` is
+    // `<'border-image-source'> || <'border-image-slice'> [/ <'border-image-width'>
+    // [/ <'border-image-outset'>]] || <'border-image-repeat'>` — every part
+    // optional, any order. Chromium 158 refuses a width with no slice
+    // (`url(x) / 5px` reads back "" declared and computes `none`), a `fill`
+    // with no slice number, and a colour as the source (`red 30 round` is
+    // nothing); `none` alone sets the source and leaves the rest initial.
+    if (prop == "border-image") {
+        // A CSS-wide keyword is the shorthand whole, never a source that
+        // says `initial` (CSS Cascade 5 §2): the cascade keeps it under the
+        // shorthand's name, and the computed value composes from the
+        // longhands' initials, which is `none`.
+        {
+            std::string whole = val;
+            for (char& c : whole) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            // The same five words `is_global_keyword` takes in the bindings:
+            // initial, inherit, unset, revert, revert-layer.
+            if (whole == "initial" || whole == "inherit" || whole == "unset" ||
+                whole == "revert" || whole == "revert-layer") return false;
+        }
+        const auto tokens = split_tokens(val);
+        auto low_of = [](const std::string& t) {
+            std::string low = t;
+            for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return low;
+        };
+        auto starts_number = [](const std::string& t) {
+            return !t.empty() && (t[0] == '.' || t[0] == '+' || t[0] == '-' ||
+                                  (t[0] >= '0' && t[0] <= '9'));
+        };
+        auto is_repeat_word = [&](const std::string& t) {
+            const std::string low = low_of(t);
+            return low == "stretch" || low == "repeat" || low == "round" || low == "space";
+        };
+        auto is_dimension = [&](const std::string& t) {
+            // A number, optionally with a unit or a percent: `1`, `5px`, `30%`.
+            if (!starts_number(t)) return false;
+            std::size_t at = 1;
+            while (at < t.size() && (t[at] >= '0' && t[at] <= '9')) ++at;
+            if (at < t.size() && t[at] == '.') {
+                ++at;
+                while (at < t.size() && (t[at] >= '0' && t[at] <= '9')) ++at;
+            }
+            if (at < t.size() && t[at] == '%') ++at;
+            while (at < t.size() && std::isalpha(static_cast<unsigned char>(t[at]))) ++at;
+            return at == t.size();
+        };
+        std::size_t slash1 = tokens.size(), slash2 = tokens.size();
+        for (std::size_t i = 0; i < tokens.size(); ++i) {
+            if (tokens[i] == "/") {
+                if (slash1 < tokens.size() && slash2 < tokens.size()) return false;
+                if (slash1 == tokens.size()) slash1 = i;
+                else slash2 = i;
+            }
+        }
+        const std::size_t group_end = slash2 < tokens.size() ? slash2 : tokens.size();
+        std::vector<std::string> pre(tokens.begin(), tokens.begin() + (slash1 < tokens.size() ? slash1 : tokens.size()));
+        std::vector<std::string> width_group, outset_group, tail;
+        if (slash1 < tokens.size()) {
+            // The width group is the dimensions that follow the slash; the
+            // repeat words may come after them (Chromium: `url(x) 30 / 5px
+            // round` is `30 / 5px / 0 round`), and after the second slash the
+            // outset sits where the grammar puts it.
+            std::size_t at = slash1 + 1;
+            for (; at < group_end && starts_number(tokens[at]) &&
+                   (is_dimension(tokens[at]) || low_of(tokens[at]) == "auto");
+                 ++at) {
+                width_group.push_back(tokens[at]);
+            }
+            if (slash2 < tokens.size() && at != group_end) return false;
+            const std::size_t rest = slash2 < tokens.size() ? group_end + 1 : at;
+            for (std::size_t i = rest; i < tokens.size(); ++i) {
+                tail.push_back(tokens[i]);
+            }
+        }
+        // The pre-slash tokens carry the source, the slice (numbers,
+        // percentages, `fill`) and the repeat words, in any order.
+        std::string source, slice, repeat;
+        bool fill = false;
+        std::vector<std::string> slice_values;
+        int repeats = 0;
+        for (const std::string& t : pre) {
+            const std::string low = low_of(t);
+            if (t == "fill") {
+                fill = true;
+            } else if (is_repeat_word(t)) {
+                ++repeats;
+                if (repeats > 2 || (!repeat.empty() && low_of(repeat) == low)) return false;
+                repeat = repeat.empty() ? t : repeat + " " + t;
+            } else if (starts_number(t) && is_dimension(t)) {
+                slice_values.push_back(t);
+                if (slice_values.size() > 4) return false;
+            } else if (!source.empty()) {
+                return false;
+            } else if (low == "none") {
+                source = "none";
+            } else if (is_color_token(t)) {
+                return false;
+            } else {
+                source = t;
+            }
+        }
+        // The width group sits between the slashes; the tail after the second
+        // carries the outset values and may carry the repeat words.
+        std::string width, outset;
+        std::vector<std::string> width_values, outset_values;
+        for (const std::string& t : width_group) {
+            const std::string low = low_of(t);
+            if (starts_number(t) && (is_dimension(t) || low == "auto")) {
+                width_values.push_back(t);
+                if (width_values.size() > 4) return false;
+            } else {
+                return false;
+            }
+        }
+        const bool outset_allowed = slash2 < tokens.size();
+        for (const std::string& t : tail) {
+            if (is_repeat_word(t)) {
+                ++repeats;
+                if (repeats > 2 || (!repeat.empty() && low_of(repeat) == low_of(t))) return false;
+                repeat = repeat.empty() ? t : repeat + " " + t;
+            } else if (outset_allowed && starts_number(t) && is_dimension(t)) {
+                outset_values.push_back(t);
+                if (outset_values.size() > 4) return false;
+            } else {
+                return false;
+            }
+        }
+        // The slash group is the grammar's: a width needs a slice before it.
+        if (slash1 < tokens.size() && slice_values.empty()) return false;
+        if (fill && slice_values.empty()) return false;
+        for (std::size_t i = 0; i < slice_values.size(); ++i) slice = slice.empty() ? slice_values[i] : slice + " " + slice_values[i];
+        if (fill) slice = slice.empty() ? "fill" : slice + " fill";
+        for (std::size_t i = 0; i < width_values.size(); ++i) width = width.empty() ? width_values[i] : width + " " + width_values[i];
+        for (std::size_t i = 0; i < outset_values.size(); ++i) outset = outset.empty() ? outset_values[i] : outset + " " + outset_values[i];
+        out.emplace_back("border-image-source", source.empty() ? "none" : source);
+        out.emplace_back("border-image-slice", slice.empty() ? "100%" : slice);
+        out.emplace_back("border-image-width", width.empty() ? "1" : width);
+        out.emplace_back("border-image-outset", outset.empty() ? "0" : outset);
+        out.emplace_back("border-image-repeat", repeat.empty() ? "stretch" : repeat);
+        return true;
+    }
+
     // One-to-four value box shorthands: top, right, bottom, left.
     if (prop == "margin" || prop == "padding" || prop == "border-width" || prop == "border-color" ||
         prop == "border-style" || prop == "inset") {
@@ -5182,7 +5329,7 @@ const std::vector<std::string>& StyleResolver::all_longhands() {
         "table-layout", "caption-side", "empty-cells",
         "list-style-type", "list-style-position", "list-style-image",
         "content", "counter-reset", "counter-increment", "cursor",
-        "pointer-events", "user-select", "resize", "scroll-behavior",
+        "pointer-events", "user-select", "resize", "scroll-behavior", "appearance",
         "transition", "transform", "opacity", "filter", "backdrop-filter",
     };
     return names;
@@ -5203,10 +5350,17 @@ void StyleResolver::apply_declaration(ComputedStyle& style, const std::string& p
     // the `color: transparent` beside it made the headline unreadable.
     static const std::string kPrefixedBackgroundClip = "-webkit-background-clip";
     static const std::string kBackgroundClip = "background-clip";
-    const std::string& name = prop == kPrefixedBackgroundClip ? kBackgroundClip : prop;
+    static const std::string kAppearance = "appearance";
+    const std::string& name = prop == kPrefixedBackgroundClip ? kBackgroundClip :
+                               prop == "-webkit-appearance" ? kAppearance : prop;
     std::string resolved_val = raw_val;
     if (resolved_val.find("var(") != std::string::npos) {
-        resolved_val = resolve_var_functions(resolved_val, style.custom_properties);
+        bool invalid = false;
+        resolved_val = resolve_var_functions(resolved_val, style.custom_properties, 0,
+                                              name == "appearance" ? &invalid : nullptr);
+        if (name == "appearance" && (invalid || !css_keyword_value_is_valid(name, resolved_val))) {
+            resolved_val = "initial";
+        }
     }
     // CSS custom properties are not shorthands.
     std::vector<std::pair<std::string, std::string>> longhands;
@@ -5611,9 +5765,11 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     // `aspect-ratio`'s sides are numbers, not lengths: `resolve_calc_functions`
     // would write `calc(8 * 2)` as `16.000000px`, which no number parse takes,
     // and the ratio would never reach layout (Junco's `syn_calc`, row 155).
-    // The property's own branch evaluates the calculation instead.
+    // `z-index` also evaluates its own integer math: the length substitution
+    // would turn a number into px (and reject it when a quotient is typed),
+    // losing the exact value and half-up rounding before its branch sees it.
     if ((!deferred || deferred_keeps_viewport) && val.find('(') != std::string::npos &&
-        prop != "aspect-ratio") {
+        prop != "aspect-ratio" && prop != "z-index") {
         // A percentage inside a `calc()` is a share of whatever the property
         // is measured against, and only some properties have that in the
         // cascade. A `font-size` percentage is of the inherited font size and
@@ -7455,10 +7611,26 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         } else if (val_lower != "inherit") {
             parse_vertical_align(val_lower, style.vertical_align);
         }
+    } else if (prop == "appearance") {
+        if (val_lower == "initial" || val_lower == "unset" || val_lower == "none" || is_revert_value(val_lower)) {
+            style.appearance = Appearance::None;
+        } else if (val_lower == "inherit") {
+            style.appearance = m_inherit_parent ? m_inherit_parent->appearance : Appearance::None;
+        } else if (val_lower == "auto") style.appearance = Appearance::Auto;
+        else if (val_lower == "button") style.appearance = Appearance::Button;
+        else if (val_lower == "textfield") style.appearance = Appearance::Textfield;
+        else if (val_lower == "menulist") style.appearance = Appearance::Menulist;
+        else if (val_lower == "checkbox") style.appearance = Appearance::Checkbox;
+        else if (val_lower == "radio") style.appearance = Appearance::Radio;
+        else if (val_lower == "searchfield") style.appearance = Appearance::Searchfield;
+        else if (val_lower == "textarea") style.appearance = Appearance::Textarea;
+        else if (val_lower == "listbox") style.appearance = Appearance::Listbox;
     } else if (prop == "opacity") {
         if (val_lower == "initial" || val_lower == "unset") {
             style.opacity = 1.0f;
-        } else if (val_lower != "inherit") {
+        } else if (val_lower == "inherit") {
+            style.opacity = m_inherit_parent ? m_inherit_parent->opacity : 1.0f;
+        } else {
             try {
                 std::size_t consumed = 0;
                 const bool pct = !val.empty() && val.back() == '%';
@@ -8429,7 +8601,7 @@ ComputedStyle StyleResolver::resolve_backdrop(const std::shared_ptr<Element>& el
 
 
 bool StyleResolver::get_inline_property(const Element& el, const std::string& prop, std::string& out) const {
-    std::string style = el.get_attribute("style");
+    std::string style = el.style_attribute_for_cascade();
     if (style.empty()) return false;
     bool found = false;
     std::string want = prop;
@@ -9260,7 +9432,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
 
     // 3. Inline style attribute
     std::vector<Declaration> inline_declarations;
-    std::string inline_style = element->get_attribute("style");
+    std::string inline_style = element->style_attribute_for_cascade();
     if (!inline_style.empty()) {
         std::string dummy_css = "* { " + inline_style + " }";
         auto sheet = CssParser::parse(dummy_css);
@@ -9485,6 +9657,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     // the logical name back to a property of its own here, whose 0 was
     // then written over the side).
     auto side_name = [&](const std::string& name) {
+        if (name == "-webkit-appearance") return std::string("appearance");
         const bool logical = name.starts_with("margin-block") || name.starts_with("margin-inline") ||
                              name.starts_with("padding-block") || name.starts_with("padding-inline");
         if (!logical) return name;
@@ -10072,13 +10245,15 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         }
         std::string value = declaration->value;
         if (value.find("var(") != std::string::npos) {
+            const bool appearance = prop == "appearance";
             const bool cell_padding = cell_hint &&
                 (prop == "padding" || prop == "padding-top" || prop == "padding-right" ||
                  prop == "padding-bottom" || prop == "padding-left");
             bool invalid = false;
             const bool table_spacing = !table_hints.empty() && prop == "border-spacing";
             value = resolve_var_functions(value, style.custom_properties, 0,
-                                          (cell_padding || table_spacing) ? &invalid : nullptr);
+                                          (cell_padding || table_spacing || appearance) ? &invalid : nullptr);
+            if (appearance && (invalid || !css_keyword_value_is_valid(prop, value))) value = "initial";
             if (table_spacing && (invalid || css_trim_view(value).empty())) {
                 style.border_spacing_x = parent_style ? parent_style->border_spacing_x : 0.0f;
                 style.border_spacing_y = parent_style ? parent_style->border_spacing_y : 0.0f;

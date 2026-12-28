@@ -165,6 +165,23 @@ Viewport units, `ch`/`ex`/`lh` and `calc()` sizes, and other members
 remain open; native storage holds the serialised form, and
 `measureText` and rendering are unchanged.
 
+**Shared save/restore in Phase 1526**
+([phase](../phases/1526-both-contexts-save-restore.md),
+[finding](../findings/1526-save-and-restore-kept-their-own-closures.md))
+completes the pair's move to both branded context prototypes: HTML's
+already were prototype methods, and offscreen's move from
+per-context closures (keeping their paint-mirror stack, now keyed
+off the receiver verbatim — valid ordinary mirrors only, direct
+mirror writes on restore, deleted slots capturing the native value),
+with brand checks and `Illegal invocation` on both halves and no
+argument conversion. A discarded document's HTML pair is inert,
+like `font`; offscreen is unaffected — closing the
+"`save`/`restore` prototype placement" Phases 1359–1484 left open.
+The 99-reading browser trial mends 21 with zero LOST and zero wrong.
+Discarded-document state reads, offscreen paint accessors'
+placement and other members remain open; native stack behaviour and
+rendering are unchanged.
+
 **Path boundaries in Phase 1154**
 ([phase](../phases/1154-both-contexts-bound-paths.md),
 [finding](../findings/1154-path-boundaries-kept-a-captured-context.md))

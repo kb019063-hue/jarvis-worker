@@ -5627,6 +5627,10 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
             float extent_bottom = s.effective_line_height() - strut_baseline;
             float line_baseline = strut_baseline;
             bool baseline_only = true;
+            // Whether a picture (or another replaced box) stands on the line:
+            // the reach below is that box's, and a line of text keeps exactly
+            // the arithmetic it had.
+            bool line_has_replaced = false;
             bool has_text_baseline = false;
             for (const auto& f : line.fragments) {
                 // CSS 2.1, 10.8.1: the line box's height is at least the
@@ -5648,6 +5652,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
                     // text-extent path beside a sibling's font.
                     if (f.box && f.box->box_type == BoxType::ImageNode) {
                         baseline_only = false;
+                        line_has_replaced = true;
                     }
                 } else if (const auto above = replaced_image_ascent(f)) {
                     // Task 1425: the picture's part above the baseline, and
@@ -5678,7 +5683,14 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
                 // the clamped `ascent` alone put them a pixel high (the 20x4
                 // picture in a `16px/8px` line: the line was 9 tall and the
                 // picture's bottom at 8).
-                line.baseline = std::max(ascent, -extent_top);
+                // A zero `line-height` is a strut that reaches nowhere: its box
+                // is no box, and `body{line-height:0}` pages with a picture in
+                // them are what the animated-GIF oracle is made of. The reach
+                // is a replaced inline's only, so a line of text keeps exactly
+                // the arithmetic it had.
+                const bool replaced_reach =
+                    line_has_replaced && s.effective_line_height() > 0.0f;
+                line.baseline = replaced_reach ? std::max(ascent, -extent_top) : ascent;
                 // The line reaches from the highest edge above its baseline to
                 // the lowest below it, and a strut whose own line-height box
                 // sits entirely above the baseline still reaches there: with
@@ -5689,7 +5701,12 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
                 // right). Phase 1402's clamp still bounds what a fragment
                 // claims as its own ascent; it no longer bounds what the line
                 // reaches for a strut's sake.
-                line.rect.height = std::max(max_h, extent_bottom - extent_top);
+                // The sum stays a floor: a picture taller than the strut decides
+                // the line by its own box plus the descent below the baseline (a
+                // 20px picture in a 12px line is 21, not 20), while a picture
+                // shorter than the strut's reach is decided by the union above.
+                line.rect.height = std::max({max_h, height_ascent + descent,
+                                             replaced_reach ? extent_bottom - extent_top : 0.0f});
             }
             finished_height = line.rect.height;
             line_starts.push_back(line_top);

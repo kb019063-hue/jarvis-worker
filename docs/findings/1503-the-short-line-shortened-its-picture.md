@@ -13,7 +13,8 @@
 
 Chromium 158.0.8127.0: the block is **9** tall and the picture's top is 5 below
 it. The engine: **8**, the picture's top 4 below, and every box after the line a
-pixel high. With a 20px picture on the same 8px line both engines answer 20 —
+pixel high. The same page at `line-height` 1 and 4 was 4 and 4 where Chromium
+answers 6 and 7 — three rows of one fault, not one. With a 20px picture on the same 8px line both engines answer 20 —
 the picture decides the line when it is tall, and the strut decides it when the
 picture is short.
 
@@ -38,9 +39,10 @@ it.
 ## What is measured
 
 The ladder of `line-height` 0…24 with an 8×4 and an 8×20 picture, plus a line of
-text beside the short picture: 22 of 22 rows identical to Chromium, the single
-row that differed (`line-height: 8px`, 4px picture) now 9 with the picture's
-bottom on the line's bottom.
+text beside the short picture: 21 of the 22 rows identical to Chromium, the three
+short rows (1, 4 and 8) now 6, 7 and 9 with the picture's bottom on the line's
+bottom. `line-height: 0` is still 4 where Chromium answers 5 — a zero-height
+strut's descent is its own question and was left where it was.
 
 ## What stays open
 

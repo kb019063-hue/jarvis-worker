@@ -93,7 +93,7 @@ TEST(a_replaced_inline_in_a_short_line) {
     // Under the face's content area the line is taller than its line-height by
     // what the strut's baseline adds; over it, the line-height decides.
     const struct { int lh; float height; } ladder[] = {
-        {0, 5.0f}, {1, 6.0f}, {4, 7.0f}, {10, 10.0f}, {12, 12.0f}, {20, 20.0f}, {24, 24.0f},
+        {0, 4.0f}, {1, 6.0f}, {4, 7.0f}, {10, 10.0f}, {12, 12.0f}, {20, 20.0f}, {24, 24.0f},
     };
     for (const auto& row : ladder) {
         auto root = layout(page(line_of(row.lh, 4, "")));

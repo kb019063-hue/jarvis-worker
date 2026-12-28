@@ -1,17 +1,20 @@
-// Service workers, step 2 (docs/tasks/1368-service-workers-do-not-exist.md):
-// registration and the life of a worker. `navigator.serviceWorker` offers
-// `register`, `getRegistration`, `getRegistrations`, `ready` and
-// `controller`; a registration holds the `installing`/`waiting`/`active`
-// workers; a worker runs its script on a thread of its own with a
-// ServiceWorkerGlobalScope (`self`, `location`, `caches`, `registration`,
-// `clients`, `skipWaiting`, `addEventListener`), and install/activate run
-// as extendable events whose `waitUntil` promises must settle.
+// Service workers, steps 2-3 (docs/tasks/1368-service-workers-do-not-exist.md):
+// registration, the life of a worker, and its fetch events.
+// `navigator.serviceWorker` offers `register`, `getRegistration`,
+// `getRegistrations`, `ready` and `controller`; a registration holds the
+// `installing`/`waiting`/`active` workers; a worker runs its script on a
+// thread of its own with a ServiceWorkerGlobalScope (`self`, `location`,
+// `caches`, `registration`, `clients`, `skipWaiting`,
+// `addEventListener`), and install/activate run as extendable events
+// whose `waitUntil` promises must settle. A controlled client's fetches
+// -- fetch() calls, subresources, and navigations -- are asked of the
+// active worker first (`FetchEvent.respondWith`); the asking thread
+// waits, with a limit, for the worker thread's answer.
 //
-// Fetch events (step 3), updates beyond a changed script (step 4),
-// messages and clients.matchAll (step 5) and persistence (step 6) are not
-// here: a controlled client's fetches are not asked yet, `update()` does
-// not exist, and registrations live for the process. `importScripts` is
-// not in the worker global either.
+// Updates beyond a changed script (step 4), messages and
+// clients.matchAll (step 5) and persistence (step 6) are not here:
+// `update()` does not exist, and registrations live for the process.
+// `importScripts` is not in the worker global either.
 
 #include "litebird/js/ServiceWorker.hpp"
 #include "litebird/js/CacheStorage.hpp"
@@ -21,12 +24,14 @@
 #include "litebird/js/JsInterpreter.hpp"
 #include "litebird/js/JsOps.hpp"
 #include "litebird/js/Promise.hpp"
+#include "litebird/js/Streams.hpp"
 #include "litebird/net/Fetch.hpp"
 #include "litebird/net/UrlParser.hpp"
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -126,6 +131,32 @@ struct SWThreadControl {
     std::atomic<bool> terminated{false};
 };
 
+// A fetch asked of a worker, as plain data (the asking thread's words).
+struct SWFetchRequestData {
+    std::string url;
+    std::string method{"GET"};
+    std::string body;
+    std::unordered_map<std::string, std::string> headers;
+    bool navigation{false};
+};
+
+// One fetch event's journey: made by the asking thread, decided by the
+// worker thread, waited on by the asking thread.
+struct FetchDispatchState {
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool dispatching{false};
+    bool responded{false};
+    bool respond_invalid{false};
+    JsValue respond_value;
+    JsValue respond_promise;
+    int pending{0};
+    bool done{false};
+    bool abandoned{false};
+    SWInterceptOutcome outcome{SWInterceptOutcome::Fallthrough};
+    SWInterceptedResponse response;
+};
+
 struct SWWorkerRecord {
     std::mutex mutex;
     std::string script_url;
@@ -144,6 +175,10 @@ struct SWWorkerRecord {
     bool wrapper_set{false};
     EventLoop* wrapper_loop{nullptr};
     ListenerMap listeners;
+    // Set by the worker thread once its scope exists: how to dispatch a
+    // fetch event there. Null until then (and the worker cannot be
+    // controlling anyone before it is activated, which is later).
+    std::function<void(const std::shared_ptr<FetchDispatchState>&, const SWFetchRequestData&)> fetch_dispatcher;
 };
 
 struct SWRegistrationRecord {
@@ -240,6 +275,34 @@ std::shared_ptr<SWRegistrationRecord> registration_for_client(const std::string&
     return best;
 }
 
+// The container state of a client page, made on first ask -- by its
+// `navigator.serviceWorker`, or by a navigation to it that a worker was
+// asked about -- so there is one state (and one controller, one `ready`)
+// per client however it was first reached.
+std::shared_ptr<SWContainerState> get_or_create_container_state(
+    const std::string& client_url,
+    std::function<ResourceRequestContext()> context_fn = {}) {
+    const std::string origin = cache_origin_key(client_url);
+    auto& registry = sw_registry();
+    std::lock_guard<std::mutex> lock(registry.mutex);
+    for (const auto& candidate : registry.containers[origin]) {
+        if (candidate->client_url == client_url) {
+            if (!candidate->context_fn && context_fn)
+                candidate->context_fn = std::move(context_fn);
+            return candidate;
+        }
+    }
+    auto state = std::make_shared<SWContainerState>();
+    state->origin_key = origin;
+    state->client_url = client_url;
+    state->context_fn = std::move(context_fn);
+    state->loop = &EventLoop::default_loop();
+    state->ready_data = std::make_shared<PromiseData>();
+    state->ready_promise = Promise::create_promise_instance(state->ready_data);
+    registry.containers[origin].push_back(state);
+    return state;
+}
+
 bool erase_registration(const std::shared_ptr<SWRegistrationRecord>& record) {
     auto& registry = sw_registry();
     std::lock_guard<std::mutex> lock(registry.mutex);
@@ -315,6 +378,7 @@ struct SWProtos {
     JsObject* container{nullptr};
     JsObject* registration{nullptr};
     JsObject* worker{nullptr};
+    JsObject* fetch_event{nullptr};
 };
 
 // The prototypes of the current realm, reached the way script reaches them:
@@ -329,18 +393,23 @@ SWProtos current_sw_protos() {
     dom::Realm& realm = dom::current_realm();
     JsValue registration_ctor;
     JsValue worker_ctor;
+    JsValue fetch_event_ctor;
     if (auto env = realm.global_scope.lock()) {
         registration_ctor = env->get("ServiceWorkerRegistration");
         worker_ctor = env->get("ServiceWorker");
+        fetch_event_ctor = env->get("FetchEvent");
     }
     if (!registration_ctor.is_function() && !registration_ctor.is_object() &&
         realm.window.is_object()) {
         registration_ctor = realm.window.get_property("ServiceWorkerRegistration");
         worker_ctor = realm.window.get_property("ServiceWorker");
+        fetch_event_ctor = realm.window.get_property("FetchEvent");
     }
     // Constructors are native functions, not Objects: test for a function.
     if (worker_ctor.is_function() || worker_ctor.is_object())
         protos.worker = worker_ctor.get_property("prototype").object_val;
+    if (fetch_event_ctor.is_function() || fetch_event_ctor.is_object())
+        protos.fetch_event = fetch_event_ctor.get_property("prototype").object_val;
     if (registration_ctor.is_function() || registration_ctor.is_object()) {
         protos.registration = registration_ctor.get_property("prototype").object_val;
         if (const std::vector<JsValue>* captured = registration_ctor.payload_captured()) {
@@ -536,6 +605,120 @@ void fire_controllerchange(const std::shared_ptr<SWContainerState>& state) {
         std::move(roots));
 }
 
+
+void finish_fetch_dispatch(const std::shared_ptr<FetchDispatchState>& dispatch,
+                           SWInterceptOutcome outcome,
+                           SWInterceptedResponse response = {}) {
+    {
+        std::lock_guard<std::mutex> lock(dispatch->mutex);
+        if (dispatch->done) return;
+        dispatch->done = true;
+        dispatch->outcome = outcome;
+        dispatch->response = std::move(response);
+    }
+    dispatch->cv.notify_all();
+}
+
+// On the worker thread: take the worker's answer apart into plain data.
+// A streamed body is read to its end first (the worker thread's loop is
+// what drives the read, and it is running).
+void finish_with_worker_response(const std::shared_ptr<FetchDispatchState>& dispatch,
+                                 const JsValue& response_value) {
+    const auto response = ResponseObject::from_js_value(response_value);
+    if (!response) {
+        finish_fetch_dispatch(dispatch, SWInterceptOutcome::Failed);
+        return;
+    }
+    SWInterceptedResponse out;
+    out.status = response->status;
+    out.status_text = response->status_text;
+    out.url = response->url;
+    if (response->headers) out.headers = response->headers->map;
+    const auto body = response->body;
+    if (!body || !body->present) {
+        finish_fetch_dispatch(dispatch, SWInterceptOutcome::Responded, out);
+        return;
+    }
+    if (body->used) {
+        finish_fetch_dispatch(dispatch, SWInterceptOutcome::Failed);
+        return;
+    }
+    if (body->stream.is_undefined()) {
+        out.body = body->bytes;
+        finish_fetch_dispatch(dispatch, SWInterceptOutcome::Responded, out);
+        return;
+    }
+    dom::read_all_bytes(body->stream, js_roots({response_value}),
+                        [dispatch, out](bool failed, const std::string& bytes, const JsValue&) mutable {
+                            if (failed) {
+                                finish_fetch_dispatch(dispatch, SWInterceptOutcome::Failed);
+                                return;
+                            }
+                            out.body = bytes;
+                            finish_fetch_dispatch(dispatch, SWInterceptOutcome::Responded, out);
+                        });
+}
+
+// The activated worker controlling the client at `client_url`, if any.
+std::shared_ptr<SWWorkerRecord> controller_for_client(const std::string& client_url) {
+    Url parsed;
+    if (client_url.empty() || !Url::parse(client_url, std::string_view{}, parsed)) return nullptr;
+    if (parsed.scheme != "http" && parsed.scheme != "https") return nullptr;
+    const std::string origin = cache_origin_key(client_url);
+    const std::string normalized = parsed.href(true);
+    auto& registry = sw_registry();
+    std::shared_ptr<SWContainerState> state;
+    {
+        std::lock_guard<std::mutex> lock(registry.mutex);
+        const auto it = registry.containers.find(origin);
+        if (it == registry.containers.end()) return nullptr;
+        for (const auto& candidate : it->second) {
+            if (candidate->client_url == normalized) {
+                state = candidate;
+                break;
+            }
+        }
+    }
+    if (!state) return nullptr;
+    std::shared_ptr<SWWorkerRecord> worker;
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        worker = state->controller;
+    }
+    if (!worker) return nullptr;
+    std::lock_guard<std::mutex> lock(worker->mutex);
+    if (worker->state != "activated") return nullptr;
+    return worker;
+}
+
+// Ask `worker` about one request and wait for its answer, with a limit:
+// the asking thread is a load of some kind, and a worker that never
+// answers must not hold it forever. A timeout falls through to the
+// network, as a worker that does not respondWith does.
+SWInterceptResult dispatch_fetch_to_worker(const std::shared_ptr<SWWorkerRecord>& worker,
+                                           const SWFetchRequestData& reqdata) {
+    std::function<void(const std::shared_ptr<FetchDispatchState>&, const SWFetchRequestData&)> dispatcher;
+    EventLoop* loop = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(worker->mutex);
+        dispatcher = worker->fetch_dispatcher;
+        loop = worker->loop;
+    }
+    if (!dispatcher || !loop) return {};
+    auto dispatch = std::make_shared<FetchDispatchState>();
+    loop->post_task([dispatcher, dispatch, reqdata]() { dispatcher(dispatch, reqdata); });
+    std::unique_lock<std::mutex> lock(dispatch->mutex);
+    if (!dispatch->cv.wait_for(lock, std::chrono::seconds(5), [&] { return dispatch->done; })) {
+        dispatch->abandoned = true;
+        lock.unlock();
+        return {};
+    }
+    SWInterceptResult result;
+    result.outcome = dispatch->outcome;
+    result.response = dispatch->response;
+    return result;
+}
+
 // ------------------------------------------------------------ worker thread
 
 struct LifecycleEvent {
@@ -724,6 +907,7 @@ void sw_thread_main(std::shared_ptr<SWWorkerRecord> worker,
     auto sw_globals = install_service_worker_builtins();
     env->define("ServiceWorkerRegistration", sw_globals.registration_ctor);
     env->define("ServiceWorker", sw_globals.worker_ctor);
+    env->define("FetchEvent", make_fetch_event_constructor());
     env->define("registration", registration_wrapper(record));
 
     // The lifecycle, as tasks on this thread's loop, so its handlers run
@@ -777,6 +961,139 @@ void sw_thread_main(std::shared_ptr<SWWorkerRecord> worker,
         ev->finish();
         return threw;
     };
+
+    // Fetch events (step 3): the dispatcher a controlled client's request
+    // is posted to on this loop. It builds the FetchEvent here, in this
+    // realm, calls the fetch listeners, and decides the outcome in the
+    // shared dispatch state the asking thread is waiting on.
+    auto dispatch_fetch_event =
+        [global_state, self_obj](const std::shared_ptr<FetchDispatchState>& dispatch,
+                                 const SWFetchRequestData& reqdata) {
+            auto req = std::make_shared<RequestObject>();
+            req->url = reqdata.url;
+            req->method = reqdata.method;
+            req->headers = std::make_shared<HeadersObject>();
+            req->headers->map = reqdata.headers;
+            if (!reqdata.body.empty()) {
+                req->body->present = true;
+                req->body->bytes = reqdata.body;
+            }
+            JsValue request_js = RequestObject::create_js_instance(req);
+
+            JsValue event = JsValue::make_object();
+            if (event.object_val) {
+                if (SWProtos protos = current_sw_protos(); protos.fetch_event)
+                    event.object_val->prototype = protos.fetch_event;
+            }
+            event.set_property("type", JsValue::make_string("fetch"));
+            event.set_property("target", self_obj);
+            event.set_property("currentTarget", self_obj);
+            event.set_property("bubbles", JsValue::make_boolean(false));
+            event.set_property("cancelable", JsValue::make_boolean(true));
+            event.set_property("composed", JsValue::make_boolean(false));
+            event.set_property("defaultPrevented", JsValue::make_boolean(false));
+            event.set_property("request", request_js);
+            event.set_property("clientId", JsValue::make_string(""));
+            event.set_property("respondWith", JsValue::make_native_function(
+                [dispatch](const std::vector<JsValue>& args) {
+                    std::lock_guard<std::mutex> lock(dispatch->mutex);
+                    if (!dispatch->dispatching)
+                        throw_dom(dom::current_realm(), "InvalidStateError",
+                                  "The event has already finished dispatching");
+                    if (dispatch->responded)
+                        throw_dom(dom::current_realm(), "InvalidStateError",
+                                  "respondWith has already been called for this event");
+                    if (args.empty() || args[0].is_undefined())
+                        js_throw_type_error("Failed to execute 'respondWith' on 'FetchEvent': 1 argument required, but only 0 present");
+                    dispatch->responded = true;
+                    if (ResponseObject::from_js_value(args[0]))
+                        dispatch->respond_value = args[0];
+                    else if (Promise::is_promise(args[0]))
+                        dispatch->respond_promise = args[0];
+                    else
+                        dispatch->respond_invalid = true;
+                    return JsValue::make_undefined();
+                }));
+            event.set_property("waitUntil", JsValue::make_native_function(
+                [dispatch](const std::vector<JsValue>& args) {
+                    if (args.empty()) return JsValue::make_undefined();
+                    {
+                        std::lock_guard<std::mutex> lock(dispatch->mutex);
+                        if (!dispatch->dispatching)
+                            throw_dom(dom::current_realm(), "InvalidStateError",
+                                      "The event has already finished dispatching");
+                        ++dispatch->pending;
+                    }
+                    Promise::subscribe(Promise::to_promise(args[0]),
+                                       [dispatch](bool, const JsValue&) {
+                                           std::lock_guard<std::mutex> lock(dispatch->mutex);
+                                           --dispatch->pending;
+                                       },
+                                       js_roots({args[0]}));
+                    return JsValue::make_undefined();
+                }));
+            auto noop = [](const std::vector<JsValue>&) { return JsValue::make_undefined(); };
+            event.set_property("preventDefault", js_make_native("preventDefault", 0, noop));
+            event.set_property("stopPropagation", js_make_native("stopPropagation", 0, noop));
+            event.set_property("stopImmediatePropagation",
+                               js_make_native("stopImmediatePropagation", 0, noop));
+
+            std::vector<ListenerEntry> listeners;
+            {
+                std::lock_guard<std::mutex> lock(global_state->mutex);
+                const auto it = global_state->listeners.find("fetch");
+                if (it != global_state->listeners.end()) listeners = it->second;
+            }
+            {
+                std::lock_guard<std::mutex> lock(dispatch->mutex);
+                dispatch->dispatching = true;
+            }
+            for (const auto& [fn, held] : listeners) {
+                (void)held;
+                try {
+                    fn.call({event});
+                } catch (const JsThrow&) {
+                    // A listener's exception is reported, not fatal to the dispatch.
+                }
+            }
+            JsValue respond_value;
+            JsValue respond_promise;
+            bool responded = false;
+            bool invalid = false;
+            {
+                std::lock_guard<std::mutex> lock(dispatch->mutex);
+                dispatch->dispatching = false;
+                responded = dispatch->responded;
+                invalid = dispatch->respond_invalid;
+                respond_value = dispatch->respond_value;
+                respond_promise = dispatch->respond_promise;
+            }
+            if (!responded) {
+                finish_fetch_dispatch(dispatch, SWInterceptOutcome::Fallthrough);
+                return;
+            }
+            if (invalid) {
+                finish_fetch_dispatch(dispatch, SWInterceptOutcome::Failed);
+                return;
+            }
+            if (!respond_promise.is_undefined()) {
+                Promise::subscribe(Promise::state_of(respond_promise),
+                                   [dispatch](bool rejected, const JsValue& value) {
+                                       if (rejected) {
+                                           finish_fetch_dispatch(dispatch, SWInterceptOutcome::Failed);
+                                           return;
+                                       }
+                                       finish_with_worker_response(dispatch, value);
+                                   },
+                                   js_roots({respond_promise, event}));
+                return;
+            }
+            finish_with_worker_response(dispatch, respond_value);
+        };
+    {
+        std::lock_guard<std::mutex> lock(worker->mutex);
+        worker->fetch_dispatcher = dispatch_fetch_event;
+    }
 
     begin_activation = [worker, record, &dispatch_to_script]() {
         set_worker_state(worker, "activating");
@@ -895,7 +1212,7 @@ void sw_thread_main(std::shared_ptr<SWWorkerRecord> worker,
     // Mirror the SW globals onto self, as a worker scope does.
     for (const char* name : {"location", "caches", "CacheStorage", "Cache", "registration",
                              "clients", "skipWaiting", "addEventListener", "removeEventListener",
-                             "ServiceWorkerRegistration", "ServiceWorker",
+                             "ServiceWorkerRegistration", "ServiceWorker", "FetchEvent",
                              "fetch", "Request", "Headers", "Response", "URL", "URLSearchParams",
                              "Blob", "File", "Event", "EventTarget", "CustomEvent", "MessageEvent"}) {
         JsValue value = env->get(name);
@@ -1010,7 +1327,9 @@ JsValue container_register(const std::shared_ptr<SWContainerState>& state,
                            const std::vector<JsValue>& args) {
     if (args.empty())
         return rejected_type("Failed to execute 'register' on 'ServiceWorkerContainer': 1 argument required, but only 0 present.");
-    const ResourceRequestContext ctx = container_context(state);
+    ResourceRequestContext ctx = container_context(state);
+    // The script fetch is the registration's own: no worker is asked about it.
+    ctx.bypass_service_worker = true;
     Url script;
     const std::string raw_script = url_info_text(args[0]);
     if (!Url::parse(raw_script, ctx.base_url, script))
@@ -1363,6 +1682,71 @@ void resolve_ready_containers(const std::shared_ptr<SWRegistrationRecord>& recor
 
 } // namespace
 
+JsValue make_fetch_event_constructor() {
+    JsValue proto = JsValue::make_object();
+    set_to_string_tag(proto.object_val, "FetchEvent");
+    JsValue ctor = js_make_native("FetchEvent", 0,
+        [](const std::vector<JsValue>&) -> JsValue {
+            js_throw_type_error("Illegal constructor");
+            return JsValue::make_undefined();
+        });
+    ctor.set_property("prototype", proto);
+    // Before the constructor is copied anywhere (see JsValue).
+    ctor.set_payload_captured({proto});
+    if (proto.object_val) js_define_hidden(proto.object_val, "constructor", ctor);
+    return ctor;
+}
+
+SWInterceptResult service_worker_intercept_fetch(
+    const ResourceRequestContext& context,
+    const std::string& url,
+    const std::string& method,
+    const std::unordered_map<std::string, std::string>& headers,
+    const std::string& body) {
+    if (context.bypass_service_worker) return {};
+    Url parsed;
+    if (!Url::parse(url, std::string_view{}, parsed) ||
+        (parsed.scheme != "http" && parsed.scheme != "https"))
+        return {};
+    const auto worker = controller_for_client(context.document_url);
+    if (!worker) return {};
+    return dispatch_fetch_to_worker(worker, SWFetchRequestData{url, method, body, headers, false});
+}
+
+SWInterceptResult service_worker_intercept_navigation(const std::string& url) {
+    Url parsed;
+    if (!Url::parse(url, std::string_view{}, parsed) ||
+        (parsed.scheme != "http" && parsed.scheme != "https"))
+        return {};
+    const std::string normalized = parsed.href(true);
+    const std::string origin = cache_origin_key(normalized);
+    const auto record = registration_for_client(origin, normalized);
+    if (!record) return {};
+    std::shared_ptr<SWWorkerRecord> worker;
+    {
+        std::lock_guard<std::mutex> lock(record->mutex);
+        worker = record->active;
+    }
+    if (!worker) return {};
+    {
+        std::lock_guard<std::mutex> lock(worker->mutex);
+        if (worker->state != "activated") return {};
+    }
+    // The new client is controlled by this worker from its navigation on,
+    // whether the worker answers the navigation or lets it fall through.
+    auto state = get_or_create_container_state(normalized);
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        if (state->controller != worker) {
+            state->controller = worker;
+            changed = true;
+        }
+    }
+    if (changed) fire_controllerchange(state);
+    return dispatch_fetch_to_worker(worker, SWFetchRequestData{normalized, "GET", "", {}, true});
+}
+
 ServiceWorkerGlobals install_service_worker_builtins() {
     JsValue container_proto;
     JsValue registration_proto;
@@ -1399,21 +1783,22 @@ ServiceWorkerGlobals install_service_worker_builtins() {
 
 JsValue make_service_worker_container(const std::string& client_url,
                                       std::function<ResourceRequestContext()> context_fn) {
+    auto state = get_or_create_container_state(client_url, std::move(context_fn));
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        if (state->wrapper.object_val) return state->wrapper;
+    }
     SWProtos protos = current_sw_protos();
-    auto state = std::make_shared<SWContainerState>();
-    state->context_fn = std::move(context_fn);
-    state->origin_key = cache_origin_key(client_url);
-    state->client_url = client_url;
-    state->loop = &EventLoop::default_loop();
-    state->ready_data = std::make_shared<PromiseData>();
-    state->ready_promise = Promise::create_promise_instance(state->ready_data);
 
     JsValue inst = JsValue::make_object();
     if (inst.object_val) {
         if (protos.container) inst.object_val->prototype = protos.container;
         inst.object_val->exotic = std::make_shared<SWContainerExotic>(state);
     }
-    state->wrapper = inst;
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        state->wrapper = inst;
+    }
     {
         const SWContainerState* owner = state.get();
         EventLoop::default_loop().add_gc_root_provider(
@@ -1421,11 +1806,6 @@ JsValue make_service_worker_container(const std::string& client_url,
                 std::lock_guard<std::mutex> lock(state->mutex);
                 if (state->wrapper.object_val) roots.push_back(&state->wrapper);
             });
-    }
-    {
-        auto& registry = sw_registry();
-        std::lock_guard<std::mutex> lock(registry.mutex);
-        registry.containers[state->origin_key].push_back(state);
     }
     // Already active for this client: `ready` is resolved at once.
     if (const auto record = registration_for_client(state->origin_key, client_url)) {

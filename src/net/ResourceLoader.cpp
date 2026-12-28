@@ -1,6 +1,7 @@
 #include "litebird/net/ResourceLoader.hpp"
 #include "litebird/js/JsBuiltins.hpp"
 #include "litebird/js/StringUnicodeTables.hpp"
+#include "litebird/js/ServiceWorker.hpp"
 #include "litebird/js/Storage.hpp"
 #include "litebird/net/Brotli.hpp"
 #include "litebird/net/DataUrl.hpp"
@@ -3825,6 +3826,25 @@ bool ResourceLoader::has_nosniff(const ResourceResponse& response) {
     return value == "nosniff";
 }
 
+
+// A response a service worker answered with (Phase 1516 (step 3)), in the
+// loader's terms: plain data in, the usual shape out.
+ResourceResponse sw_synthetic_response(const SWInterceptedResponse& sw,
+                                       const std::string& fallback_url) {
+    ResourceResponse resp;
+    resp.network_ok = true;
+    resp.success = sw.status >= 200 && sw.status < 400;
+    resp.status_code = sw.status;
+    resp.status_text = sw.status_text;
+    resp.headers = sw.headers;
+    for (const auto& [name, value] : sw.headers) resp.header_list.emplace_back(name, value);
+    const auto ct = sw.headers.find("content-type");
+    if (ct != sw.headers.end()) resp.content_type = ct->second;
+    resp.body = sw.body;
+    resp.url = sw.url.empty() ? fallback_url : sw.url;
+    return resp;
+}
+
 ResourceResponse ResourceLoader::load_for_page(
     const std::string& url,
     const ResourceRequestContext& context,
@@ -3873,6 +3893,21 @@ ResourceResponse ResourceLoader::load_for_page(
         resp.headers["content-type"] = resp.content_type;
         resp.header_list.emplace_back("content-type", resp.content_type);
         return resp;
+    }
+
+    // A controlled client's request is asked of its service worker
+    // before the network (Phase 1516 (step 3)); a worker that does not answer
+    // lets the load proceed below.
+    {
+        const SWInterceptResult sw =
+            service_worker_intercept_fetch(context, address, method, headers, body);
+        if (sw.outcome == SWInterceptOutcome::Responded)
+            return sw_synthetic_response(sw.response, address);
+        if (sw.outcome == SWInterceptOutcome::Failed) {
+            ResourceResponse failed;
+            failed.error_message = "Network request failed";
+            return failed;
+        }
     }
 
     if (!have_document) {
@@ -4083,6 +4118,17 @@ ResourceResponse ResourceLoader::load_navigation(const std::string& url,
             return load_for_page(address, context);
         }
         if (target.scheme == "http" || target.scheme == "https") {
+            // An active worker covering this navigation is asked first,
+            // and the new client is controlled by it from here on
+            // (Phase 1516 (step 3)).
+            const SWInterceptResult sw = service_worker_intercept_navigation(address);
+            if (sw.outcome == SWInterceptOutcome::Responded)
+                return sw_synthetic_response(sw.response, address);
+            if (sw.outcome == SWInterceptOutcome::Failed) {
+                ResourceResponse failed;
+                failed.error_message = "Network request failed";
+                return failed;
+            }
             return load_http(address, "GET", {}, "", referrer_url, referrer_policy);
         }
         if (target.scheme == "file") {

@@ -27,11 +27,17 @@ work, and `ready`, `getRegistration`, `getRegistrations` and `controller`
 answer. The suite is
 `tests/suites/1516-service-workers-register-install-and-activate.cpp`.
 
+**Fetch events since Phase 1516 (step 3)**
+([phase](../phases/1516-service-workers-register-install-and-activate.md#step-3-fetch-events),
+[finding](../findings/1516-fetch-events-were-never-dispatched.md)):
+a navigation, a subresource and a `fetch()` of a controlled page ask
+the worker before the network; `respondWith` answers (a promise may),
+a rejection or a malformed answer is a network error, and no answer
+falls through. The worker has a thread of its own that a load waits for
+with a five-second limit. The suite is
+`tests/suites/1516-service-workers-answer-fetches.cpp`.
+
 **Still open:** the rest, in an order where each can land alone:
-3. **`fetch` events**: a navigation, a subresource and a `fetch()` of a
-   controlled page ask the worker before the network; `respondWith`, no answer,
-   and an error. The largest step: every load passes through it, and the worker
-   has a thread of its own that a load has to wait for with a limit.
 4. **Updates**: the byte comparison of the script, `update()`, `updatefound`,
    `controllerchange`.
 5. **Messages and clients**: `postMessage` both ways, `clients.matchAll`.

@@ -739,6 +739,55 @@ void Element::replace_attribute(const Attribute& attribute, const std::string& n
     attribute_changed(*renamed, &old_val);
 }
 
+std::shared_ptr<Element> Element::aria_active_descendant_element() const {
+    if (m_rare) {
+        if (auto target = m_rare->explicit_active_descendant.lock()) {
+            // A target is in scope if its ordinary root is a shadow-including
+            // inclusive ancestor of this element. Do not follow slots or
+            // descend into another shadow tree; closed roots obey the same rule.
+            std::shared_ptr<Node> target_root = target;
+            while (auto parent = target_root->parent()) target_root = std::move(parent);
+            auto scope = std::const_pointer_cast<Node>(shared_from_this());
+            while (scope) {
+                if (scope == target_root) return target;
+                if (auto parent = scope->parent()) scope = std::move(parent);
+                else if (auto shadow = std::dynamic_pointer_cast<ShadowRoot>(scope)) scope = shadow->host();
+                else break;
+            }
+            // Keep the weak assignment: moving either node back can reveal it.
+            return nullptr;
+        }
+    }
+    const Attribute* attribute = find_attribute_ns("", "aria-activedescendant");
+    if (!attribute || attribute->value.empty()) return nullptr;
+    const std::string id = attribute->value;
+    auto root = std::const_pointer_cast<Node>(shared_from_this());
+    while (auto parent = root->parent()) root = std::move(parent);
+    std::shared_ptr<Element> found;
+    for_each_descendant(*root, [&](Node& node) {
+        if (!node.is_element()) return true;
+        auto& candidate = static_cast<Element&>(node);
+        const Attribute* candidate_id = candidate.find_attribute_ns("", "id");
+        if (!candidate_id || candidate_id->value != id) return true;
+        found = std::static_pointer_cast<Element>(candidate.shared_from_this());
+        return false;
+    });
+    return found;
+}
+
+void Element::set_aria_active_descendant_element(const std::shared_ptr<Element>& target) {
+    if (!target) {
+        if (m_rare) m_rare->explicit_active_descendant.reset();
+        remove_attribute_ns("", "aria-activedescendant");
+        return;
+    }
+    // Attribute change steps reset the reference before it is installed.
+    // Script-facing CE reactions are delivered by the binding's ReactionScope
+    // after both steps, so a callback observes the newly assigned reference.
+    set_attribute_ns("", "aria-activedescendant", "");
+    rare().explicit_active_descendant = target;
+}
+
 void Element::attribute_changed(const Attribute& attribute, const std::string* old_value) {
     // Everything is read out of `attribute` before anything runs: the forms
     // code below can add an attribute to this element (an input's value is
@@ -753,6 +802,7 @@ void Element::attribute_changed(const Attribute& attribute, const std::string* o
     const bool had_old = old_value != nullptr;
     const std::string old_val = had_old ? *old_value : std::string();
     if (!ns && local == "style" && (!had_old || old_val != value)) clear_style_attribute_precision();
+    if (!ns && local == "aria-activedescendant" && m_rare) m_rare->explicit_active_descendant.reset();
     mark_needs_layout();
     bump_tree_version();
     if (!is_foreign() && !ns && local == "popover" && m_rare && m_rare->popover_open) {
@@ -792,6 +842,7 @@ void Element::attribute_removed(const Attribute& attribute, const std::string& o
     const std::string local = std::string(attribute.local_name());
     const std::string* ns = attribute.ns;
     if (!ns && local == "style") clear_style_attribute_precision();
+    if (!ns && local == "aria-activedescendant" && m_rare) m_rare->explicit_active_descendant.reset();
     mark_needs_layout();
     bump_tree_version();
     if (!is_foreign() && !ns && local == "popover") set_popover_open(false);

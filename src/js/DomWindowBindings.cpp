@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include "litebird/js/ImageBitmap.hpp"
+#include "litebird/js/ServiceWorker.hpp"
 #include "litebird/render/AnimatedImage.hpp"
 #include "litebird/render/Canvas2D.hpp"
 #include "litebird/render/ImageDecoder.hpp"
@@ -1065,6 +1066,28 @@ void setup_navigator(Iface& I) {
     I.getter("onLine", [](Realm&) { return boolean(true); });
     I.getter("cookieEnabled", [](Realm&) { return boolean(true); });
     I.getter("webdriver", [](Realm&) { return boolean(false); });
+    // `navigator.serviceWorker` (Phase 1516): only in a potentially
+    // trustworthy context, as the Secure Contexts attribute says; a
+    // worker realm has no document here yet, so none there.
+    I.getter("serviceWorker", [](Realm& r) {
+        require_brand("Navigator");
+        if (!r.document) return JsValue::make_undefined();
+        const std::string client_url = r.document->url();
+        Url parsed;
+        if (!Url::parse(client_url, std::string_view{}, parsed) ||
+            !url_is_potentially_trustworthy(parsed))
+            return JsValue::make_undefined();
+        return cached(JsValue::current_this(), "__serviceWorker", [&]() {
+            return make_service_worker_container(
+                parsed.href(true),
+                [client_url]() {
+                    ResourceRequestContext context;
+                    context.document_url = client_url;
+                    context.base_url = client_url;
+                    return context;
+                });
+        });
+    });
     I.getter("maxTouchPoints", [](Realm&) { return num(0); });
     I.getter("hardwareConcurrency", [](Realm&) {
         return num(std::max(1u, std::thread::hardware_concurrency()));
@@ -1981,7 +2004,7 @@ void setup_window(Iface& I) {
         Realm& wr = resolve_window_realm(r);
         Url url;
         return boolean(wr.document && effective_origin_url(*wr.document, url) &&
-                       (url.scheme == "https" || url.host == "localhost"));
+                       url_is_potentially_trustworthy(url));
     });
     I.getter("origin", [](Realm& r) {
         Realm& wr = resolve_window_realm(r);

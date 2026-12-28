@@ -700,6 +700,19 @@ void setup_element(Iface& I) {
                 else el.set_attribute_ns("", attr, to_str(value));
             });
     }
+    E.accessor("ariaActiveDescendantElement",
+        [](Realm& r, Element& el) { return wrap(r, el.aria_active_descendant_element()); },
+        [](Realm&, Element& el, const JsValue& value) {
+            if (value.is_nullish()) {
+                el.set_aria_active_descendant_element(nullptr);
+                return;
+            }
+            Node* target = node_ptr(value);
+            if (!target || !target->is_element()) {
+                js_throw_type_error("ariaActiveDescendantElement must be an Element or null.");
+            }
+            el.set_aria_active_descendant_element(std::static_pointer_cast<Element>(target->shared_from_this()));
+        });
     E.string("id");
     E.string("className", "class");
     E.string("slot");

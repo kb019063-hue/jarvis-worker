@@ -79,6 +79,23 @@ TEST(large_integer_calculations_keep_their_value) {
                "--probe: {a; z-index: 999}; z-index: calc(1.23457e+06);");
         auto nested = page.document().get_element_by_id("nested");
         assert(nested && StyleResolver().resolve_style(nested).z_index == 1234568);
+        // The ARIA reference and style precision are independent rare state:
+        // changing or removing either attribute must not clear the other.
+        assert(ask("var e = document.createElement('div'), target = document.createElement('span');"
+                   " target.id = 'target'; document.body.appendChild(e); e.appendChild(target);"
+                   " e.style.zIndex = 'calc(1234567)'; e.ariaActiveDescendantElement = target;"
+                   " var a = e.ariaActiveDescendantElement === target && getComputedStyle(e).zIndex === '1234567';"
+                   " e.setAttribute('style', e.getAttribute('style'));"
+                   " var b = e.ariaActiveDescendantElement === target && getComputedStyle(e).zIndex === '1234567';"
+                   " e.removeAttribute('aria-activedescendant');"
+                   " var c = e.ariaActiveDescendantElement === null && getComputedStyle(e).zIndex === '1234567';"
+                   " e.setAttribute('style', e.getAttribute('style') + ' '); var d = getComputedStyle(e).zIndex;"
+                   " e.style.zIndex = 'calc(1234567)'; e.ariaActiveDescendantElement = target;"
+                   " var publicText = e.getAttribute('style'); e.removeAttribute('style');"
+                   " var f = e.ariaActiveDescendantElement === target && getComputedStyle(e).zIndex === 'auto';"
+                   " e.setAttribute('style', publicText);"
+                   " return [a, b, c, d, f, getComputedStyle(e).zIndex].join('|');") ==
+               "true|true|true|1234570|true|1234570");
     }
     {
         assert(ask("var r = document.getElementById('sheet').sheet.cssRules[0];"

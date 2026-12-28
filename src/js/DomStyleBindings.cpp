@@ -17690,7 +17690,12 @@ bool parse_inserted_rule(const std::string& text, SheetRulePtr& out, const Selec
         }
     }
 
-    int depth = 0;
+    // The outer rule ends at the matching brace of its own block, not at a
+    // brace inside a component value. Media preludes can contain nested
+    // blocks (`(foo: {x:y})`), and nested at-rules can contain still more
+    // blocks. Keep all three component-value delimiters on one stack; a
+    // closing brace under `(` or `[` is a token, not the outer rule's end.
+    std::vector<char> open;
     bool opened = false;
     char quote = 0;
     std::size_t i = first;
@@ -17707,11 +17712,19 @@ bool parse_inserted_rule(const std::string& text, SheetRulePtr& out, const Selec
             i = end + 1;
         } else if (c == '"' || c == '\'') quote = c;
         else if (c == '\\' && i + 1 < trimmed.size()) ++i;
-        else if (c == ';' && depth == 0) return false;
-        else if (c == '{') { ++depth; opened = true; }
-        else if (c == '}') {
-            if (depth == 0) return false;
-            if (--depth == 0) { ++i; break; }
+        else if (c == ';' && open.empty()) return false;
+        else if (c == '(' || c == '[' || c == '{') {
+            open.push_back(c);
+            if (c == '{') opened = true;
+        } else if (c == ')' && !open.empty() && open.back() == '(') {
+            open.pop_back();
+        } else if (c == ']' && !open.empty() && open.back() == '[') {
+            open.pop_back();
+        } else if (c == '}') {
+            if (open.empty()) return false;
+            if (open.back() != '{') continue;
+            open.pop_back();
+            if (open.empty()) { ++i; break; }
         }
     }
     if (!opened) return false;

@@ -397,7 +397,7 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
             }
             const std::string source = script->text_content();
             if (source.empty()) return;
-            if (!document->csp().allows_inline("script-src-elem", script->get_attribute("nonce"))) {
+            if (!document->csp().allows_inline_content("script-src-elem", source, script->get_attribute("nonce"))) {
                 return;
             }
             if (script->has_attribute("async")) {
@@ -446,7 +446,7 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
 
         const std::string source = script->text_content();
         if (source.empty()) return;
-        if (!document->csp().allows_inline("script-src-elem", script->get_attribute("nonce"))) {
+        if (!document->csp().allows_inline_content("script-src-elem", source, script->get_attribute("nonce"))) {
             return;
         }
         ScriptOrModuleRecord inline_record = make_inline_script_record(*script);
@@ -756,7 +756,7 @@ bool JsInterpreter::load_xml_page(std::string_view xml_bytes, const std::string&
             }
             const std::string source = script->text_content();
             if (source.empty()) continue;
-            if (!document->csp().allows_inline("script-src-elem", script->get_attribute("nonce"))) {
+            if (!document->csp().allows_inline_content("script-src-elem", source, script->get_attribute("nonce"))) {
                 continue;
             }
             if (script->has_attribute("async")) {
@@ -802,7 +802,7 @@ bool JsInterpreter::load_xml_page(std::string_view xml_bytes, const std::string&
 
         const std::string source = script->text_content();
         if (source.empty()) continue;
-        if (!document->csp().allows_inline("script-src-elem", script->get_attribute("nonce"))) {
+        if (!document->csp().allows_inline_content("script-src-elem", source, script->get_attribute("nonce"))) {
             continue;
         }
         ScriptOrModuleRecord inline_record = make_inline_script_record(*script);

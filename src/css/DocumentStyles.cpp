@@ -841,7 +841,7 @@ StyleResolver DocumentStyles::build_resolver(
             std::string css_text = el.text_content();
             const auto* cssom = doc.cssom_sheet(el, css_text);
             if (cssom && cssom->disabled) return true;
-            if (!doc.csp().allows_inline("style-src-elem", el.get_attribute("nonce"))) return true;
+            if (!doc.csp().allows_inline_content("style-src-elem", css_text, el.get_attribute("nonce"))) return true;
             const std::string media = cssom && cssom->media_attribute == el.get_attribute("media")
                 ? cssom->media : el.get_attribute("media");
             std::string wrapped_media;
@@ -949,8 +949,9 @@ bool DocumentStyles::load_stylesheet_text(
     css_out.clear();
     base_out.clear();
     if (element.tag_name() == "style") {
-        if (!doc.csp().allows_inline("style-src-elem", element.get_attribute("nonce"))) return false;
-        css_out = element.text_content();
+        std::string text = element.text_content();
+        if (!doc.csp().allows_inline_content("style-src-elem", text, element.get_attribute("nonce"))) return false;
+        css_out = std::move(text);
         base_out = document_base(doc);
         return true;
     }

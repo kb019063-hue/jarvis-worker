@@ -270,30 +270,6 @@ css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAut
 #
 # dom/events (vendored and run in Phase 1440). 289 subtests of the family fail, each
 # with the word below. `make wpt` runs them; tests/wpt/README.md says what each means.
-dom/events/Body-FrameSet-Event-Handlers.html	Forward HTMLBodyElement.onblur to Window	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Forward HTMLBodyElement.onerror to Window	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Forward HTMLBodyElement.onfocus to Window	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Forward HTMLBodyElement.onload to Window	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Forward HTMLBodyElement.onresize to Window	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Forward HTMLBodyElement.onscroll to Window	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Forward HTMLFrameSetElement.onblur to Window	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Forward HTMLFrameSetElement.onerror to Window	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Forward HTMLFrameSetElement.onfocus to Window	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Forward HTMLFrameSetElement.onload to Window	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Forward HTMLFrameSetElement.onresize to Window	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Forward HTMLFrameSetElement.onscroll to Window	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Reflect HTMLBodyElement.onblur	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Reflect HTMLBodyElement.onerror	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Reflect HTMLBodyElement.onfocus	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Reflect HTMLBodyElement.onload	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Reflect HTMLBodyElement.onresize	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Reflect HTMLBodyElement.onscroll	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Reflect HTMLFrameSetElement.onblur	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Reflect HTMLFrameSetElement.onerror	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Reflect HTMLFrameSetElement.onfocus	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Reflect HTMLFrameSetElement.onload	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Reflect HTMLFrameSetElement.onresize	body-handler-own-attribute
-dom/events/Body-FrameSet-Event-Handlers.html	Reflect HTMLFrameSetElement.onscroll	body-handler-own-attribute
 dom/events/Event-dispatch-click.html	(harness)	form-activation-on-dispatched-click
 dom/events/Event-dispatch-click.html	disabled checkbox should be checked from dispatchEvent(new MouseEvent("click"))	form-activation-on-dispatched-click
 dom/events/Event-dispatch-click.html	disabled checkbox should get legacy-canceled-activation behavior	form-activation-on-dispatched-click

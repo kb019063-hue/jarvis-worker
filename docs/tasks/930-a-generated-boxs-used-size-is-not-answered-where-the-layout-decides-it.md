@@ -51,8 +51,8 @@ with `font: 10px/12px monospace`, the engine against Chromium 158.0.8127.0:
   19:56 UTC, wrong on `main` too) found `min-height` reading `auto` where
   Chromium gives `0px`. A probe of twenty boxes and eight elements on this
   head (20:01 UTC, and again on the merge of `main` `85011f7c` at 20:35 UTC)
-  agrees, and adds what that page showed: `min-width: auto`
-  reads `auto` where `0px`; `margin: 0 auto` on a block box reads `auto` on
+  agrees, and adds what that page showed: ~~`min-width: auto` reads `auto`
+  where `0px`~~; `margin: 0 auto` on a block box reads `auto` on
   both sides where Chromium gives `100px`, and `margin-left: auto` beside
   `margin-right: 20px` reads `auto` where `180px`; the `top`, `left`, `right`
   and `bottom` of an absolutely positioned box read `auto`, or the percentage
@@ -60,9 +60,20 @@ with `font: 10px/12px monospace`, the engine against Chromium 158.0.8127.0:
   `bottom` of a relatively positioned one read `auto` where Chromium gives
   `-10px` and `-5px` for `left: 10px; top: 5px`. The percentages of `margin`
   and `padding` are the used values on a box since this phase, and are still
-  as written on an element. An `auto` margin and `min-width: auto` follow
-  from the containing block and the used size the reader has; an `auto` inset
-  is the box's static position, which only the layout has.
+  as written on an element. An `auto` margin follows from the containing block
+  and the used size the reader has; an `auto` inset is the box's static
+  position, which only the layout has.
+
+**The min sizes are mended in Phase 1504**
+([phase](../phases/1504-the-min-sizes-compute-auto-to-zero-unless-an-item.md),
+[finding](../findings/1504-the-initial-auto-was-answered-of-every-box.md)):
+`min-width` and `min-height` answer `0px` for the initial `auto` on every box
+that is no flex or grid item, and keep `auto` on an item of one, a generated
+box taking the answer of the box its originating element made -- 22 of the 24
+readings the phase took differed on `main` and none differ now. What it leaves
+is the **logical** pair: `min-inline-size` and `min-block-size` read nothing
+when undeclared and do not reach their physical partners, which is row 781's
+question over the min sizes.
 
 ## Files
 

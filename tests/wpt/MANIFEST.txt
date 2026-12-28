@@ -1,12 +1,12 @@
-# web-platform-tests/wpt at 4ad746aa56904f76f7ae069c404c66de1e30564d:
+# web-platform-tests/wpt at 9af3c02fff5c848c059e5377c911b5480f4da2b1:
 # the Git blob id of each file copied here, as that commit has it.
 # tools/conformance/run_wpt.py checks every file against this before it runs,
 # and says how old the copy is: `# pin:` and `# later:` below are read by it,
 # and README.md says what an age means and what to do about one.
-# pin: 4ad746aa56904f76f7ae069c404c66de1e30564d 2026-12-27
-# Phase 1357 took two files ahead of the copy of 13 November, because the Encoding
-# Standard changed under it. This pin is that commit and later than it, so both files
-# are now simply at the pin, and the manifest records no exception for either.
+# pin: 9af3c02fff5c848c059e5377c911b5480f4da2b1 2026-12-28
+# Phase 1492 moved this pin for the first time since the copy of 14 November. Every
+# file here is the blob this commit has, and the two that Phase 1357 had taken ahead of
+# the old pin are at it, so the manifest records no exception for any file.
 39c46d03ac2988226f949ee7ab3c7347d5481bd8  LICENSE.md
 e69de29bb2d1d6434b8b29ae775ad8c2e48c5391  common/blank.html
 dba6945f4baf55d6f3ecdc7884499919f471c97c  common/dummy.xhtml
@@ -608,23 +608,23 @@ ff91aea8725290a2e66634ffd477cadcd6232c59  url/url-setters-stripping.any.js
 5a7376144d0637e52cd470491f88779220b43b99  url/urlsearchparams-append.any.js
 ecd341a431e43b4e93d521ad5203baf419f7ab10  url/urlsearchparams-constructor.any.js
 09a5dccb6487338bc69d6fb924472b1dc8b7899d  url/urlsearchparams-delete.any.js
-ff19643ac220d123be45f01af45fedde8d2d05c1  url/urlsearchparams-foreach.any.js
+2de9f15f86961465ea179625a9f5d26883300d09  url/urlsearchparams-foreach.any.js
 a2610fc933a772b36157e04e90877e48b632327e  url/urlsearchparams-get.any.js
 5d1a35352acf2c7c35f372a6c0462e98948c6569  url/urlsearchparams-getall.any.js
 2133a5da2f8b91cbb070436f74be9a2b84f32699  url/urlsearchparams-has.any.js
 eb24cac87b6dca1d3dd3bb2ed083745be3e1ca36  url/urlsearchparams-set.any.js
 7b3abc7c0b421cdb327921712a965aaaa03278b2  url/urlsearchparams-size.any.js
 4fd8cef69239d26eb6241df180453aedf00cc050  url/urlsearchparams-sort.any.js
-6187db64b1747d294a18cf0d2182b2f045d29a7b  url/urlsearchparams-stringifier.any.js
+96e54abce1ca28aa9e6e805caf73831c84a2cdae  url/urlsearchparams-stringifier.any.js
 523dac3bfa1fec68789c99a6dd78e20d9b246d53  url/resources/IdnaTestV2-removed.json
 be363124a6ad044e3f5594280d6037f62ea82554  url/resources/IdnaTestV2.json
 3e5e6cd0c76e43a5188277a26e279364ea02ed8d  url/resources/a-element-origin.js
 4a925d9d0e6b2fee9643fe249226914612a1fb83  url/resources/a-element.js
-cba59e4f6cd5499104b03f80dee907d0d99c9cd1  url/resources/percent-encoding.json
+67857cea3009b9995b01fc4eb1e39f48b7939c4f  url/resources/percent-encoding.json
 94d2dcd78d4a42eba442bbfd43378043b403bd34  url/resources/setters_tests.json
 14a48d0ad13fec1b461eb1a1c23c48e4fd6ced9b  url/resources/toascii.json
-01b37526b99e96c020e631c3ea7d33d53967e89e  url/resources/urltestdata-javascript-only.json
-950569a802479c5610c06b138f6ac9ab0510472c  url/resources/urltestdata.json
+367da42d12d2b3c7e123fd4279648a53b9de93a0  url/resources/urltestdata-javascript-only.json
+9ad1e77fa7706dbe233ad3796f9a78c250e601d4  url/resources/urltestdata.json
 # Phase 1457 vendored the url/ lines above at the pin (f2b7b7add0, 2026-11-14).
 # verify_copy() hashes the files on disk against this list and never asks upstream, so
 # it cannot see what upstream did later. Measured on 27 December against

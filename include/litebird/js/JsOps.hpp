@@ -70,6 +70,16 @@ JsValue js_make_error(JsErrorKind kind, const std::string& message);
 std::string js_error_stack_text(const JsValue& error);
 /// Installs the `get`/`set` accessor pair `Error.prototype.stack` is made of.
 void install_error_stack_accessor(JsIntrinsics& realm);
+/// Whether `intrinsics` still names a living realm. A realm's intrinsics
+/// are freed with their interpreter, and pointers to them are kept past
+/// that in more than one place (a function's recorded realm, a realm a
+/// step was handed). The set lives in `JsOps.cpp`, beside the constructor
+/// and destructor that maintain it; the pointer is only ever compared,
+/// never dereferenced, so asking is safe where reading `error_protos`
+/// would not be (Phase 1535, mending the fault #1530's call scopes made
+/// reachable in suite 1345).
+bool js_intrinsics_alive(const JsIntrinsics* intrinsics);
+
 [[noreturn]] void js_throw(JsValue value);
 [[noreturn]] void js_throw_error(JsErrorKind kind, const std::string& message);
 [[noreturn]] void js_throw_type_error(const std::string& message);

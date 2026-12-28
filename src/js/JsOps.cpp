@@ -16,6 +16,7 @@
 #include <iostream>
 #include <limits>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace litebird {
 
@@ -195,7 +196,12 @@ JsValue js_make_bare_error(JsErrorKind kind, JsIntrinsics* realm) {
     JsObject* cell = Heap::default_heap().allocate_object();
     // The prototype is a realm's intrinsic: the one the constructor asked
     // for (JsValue::default_proto_realm) when it makes an error as a value,
-    // the current realm when the engine itself throws one.
+    // the current realm when the engine itself throws one. A realm that is
+    // gone cannot answer — its intrinsics were freed with its interpreter
+    // and the pointer to them was kept past it — so the current one does,
+    // which is what a null asks for (Phase 1535's mend; #1530 guards the
+    // same read from its side and suite 1345's sanitizer run agreed).
+    if (realm && !js_intrinsics_alive(realm)) realm = nullptr;
     JsIntrinsics* intrinsics = realm ? realm : &JsIntrinsics::get();
     cell->prototype = intrinsics->error_protos[static_cast<int>(kind)];
     cell->klass = ObjectClass::Error;
@@ -2360,6 +2366,19 @@ bool js_transfer_list_of(const JsValue& iterable, const JsValue& method, std::ve
 namespace {
 thread_local JsIntrinsics* t_current_realm = nullptr;
 
+// Every realm the engine still holds. Workers make realms on their own
+// threads, so this is guarded. The set holds addresses only: asking
+// whether a realm is alive must never dereference the realm it asks
+// about, or the question is the fault (Phase 1535).
+struct LiveIntrinsics {
+    std::mutex mutex;
+    std::unordered_set<const JsIntrinsics*> set;
+};
+LiveIntrinsics& live_intrinsics() {
+    static LiveIntrinsics once;
+    return once;
+}
+
 JsIntrinsics& default_realm() {
     // Leaked on purpose: values created in it may be destroyed by static
     // destructors that run in an unknown order.
@@ -2367,6 +2386,13 @@ JsIntrinsics& default_realm() {
     return *realm;
 }
 }  // namespace
+
+bool js_intrinsics_alive(const JsIntrinsics* intrinsics) {
+    if (!intrinsics) return false;
+    LiveIntrinsics& live = live_intrinsics();
+    std::lock_guard<std::mutex> lock(live.mutex);
+    return live.set.count(intrinsics) != 0;
+}
 
 JsValue js_make_native(const char* name, int length, JsValue::NativeFn fn) {
     JsValue v = JsValue::make_native_function(std::move(fn));
@@ -2560,6 +2586,11 @@ JsValue js_object_value(JsObject* object) {
 // ---------------------------------------------------------------------------
 
 JsIntrinsics::JsIntrinsics() {
+    {
+        LiveIntrinsics& live = live_intrinsics();
+        std::lock_guard<std::mutex> lock(live.mutex);
+        live.set.insert(this);
+    }
     // Only allocation happens here. Built-in methods are added by install(),
     // because installing them creates objects, and creating an object needs
     // these prototypes to exist already.
@@ -2716,6 +2747,9 @@ JsIntrinsics::JsIntrinsics() {
 JsIntrinsics::~JsIntrinsics() {
     Heap::default_heap().remove_root_provider(this);
     if (t_current_realm == this) t_current_realm = nullptr;
+    LiveIntrinsics& live = live_intrinsics();
+    std::lock_guard<std::mutex> lock(live.mutex);
+    live.set.erase(this);
 }
 
 void JsIntrinsics::add_global(const std::string& name, JsValue value) {
@@ -2781,7 +2815,14 @@ void JsIntrinsics::set_current(JsIntrinsics* realm) {
 }
 
 JsIntrinsics& JsIntrinsics::get() {
-    if (t_current_realm) return *t_current_realm;
+    // A realm can be made current again after it died — a call scope
+    // restoring the realm it remembered, a saved native operation entered
+    // from C++ after its interpreter went (suite 1345) — and the
+    // destructor's clearing above cannot see a resurrection that happens
+    // after it ran. So current is asked, not trusted: a dead one is
+    // dropped and the default realm stands in, as a null has always meant.
+    if (t_current_realm && js_intrinsics_alive(t_current_realm)) return *t_current_realm;
+    t_current_realm = nullptr;
     JsIntrinsics& realm = default_realm();
     if (!realm.m_ready.load(std::memory_order_acquire)) realm.install();
     return realm;

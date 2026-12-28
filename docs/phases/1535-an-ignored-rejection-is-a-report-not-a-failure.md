@@ -47,6 +47,40 @@ matrix so the already-correct behaviour is measured, not assumed.
   the point of that verifier, is unchanged) — CI's "Build & unit tests"
   job caught the stale expectation on the first run.
 
+## Mended while landing: a realm can be made current again after it died
+
+The landing lot (this pull request with #1519 and #1530, Junco's watch
+of 28 December) stopped twice on the same sanitizer fault, and the
+control lot without those three passed: a `JsIntrinsics` freed with its
+interpreter was read in `js_make_bare_error` from the saved
+`setLineDash` operation throwing through its captured error prototype
+in suite 1345. #1530's own notes name the same fault and guard the
+*explicit* realm argument there; the hole is the other road into that
+read — `JsIntrinsics::get()` returning `t_current_realm` unasked, after
+a call scope or a saved native entered from C++ has made a dead realm
+current again past the destructor that cleared it. Reproduced locally
+with #1530's mechanism applied one TU at a time under AddressSanitizer
+(the sandbox cannot build the whole sanitizer suite): the same
+heap-use-after-free, freed by `~JsInterpreter`, read at
+`js_make_bare_error` ← the captured-prototype `js_throw_type_error` ←
+the canvas operation. The mend is in the shared code this phase already
+touches, so it lands ahead of the scopes that need it:
+
+- `src/js/JsOps.cpp`: every living realm is kept in a guarded set
+  (`live_intrinsics()`, maintained by the constructor and destructor,
+  addresses only — asking never dereferences); `js_intrinsics_alive`
+  answers from it.
+- `JsIntrinsics::get()` asks before trusting current and drops a dead
+  realm to the default, as a null has always meant.
+- `js_make_bare_error` asks about its explicit realm the same way.
+
+With the mend applied to the reproduced mechanism, suite 1345 passes
+under the sanitizer; the final code here passes 1345, 1535 and 1540
+instrumented the same way. When #1530 lands after this, its own set and
+guards meet this mend in `JsOps.cpp` and one of the two copies goes —
+the behaviour either way is that no read of `error_protos` can come
+from a realm that is gone.
+
 ## Verification
 
 - Pinned test262, `built-ins/Promise`, before/after binaries in one
@@ -62,3 +96,8 @@ matrix so the already-correct behaviour is measured, not assumed.
   `Uncaught (in promise) Error: dropped` on stderr, script output
   intact, exit 0; synchronous throw → exit 1; handled rejection →
   silent, exit 0.
+- The mend, after merging main: suites 1535, 269, 522, 816, 1345 and
+  1540 pass; `verify-js-error-terminal-safety` 6/6; and with only
+  `JsOps.cpp` sanitizer-instrumented, suites 1345/1535/1540 pass under
+  AddressSanitizer (the same instrumentation with #1530's call scopes
+  reproduced the lot's abort before the mend and passes after it).

@@ -17,23 +17,7 @@
 #include <limits>
 #include <unordered_map>
 
-
 namespace litebird {
-
-namespace {
-bool realm_debug() { static bool on = getenv("LITEBIRD_REALM_DEBUG") != nullptr; return on; }
-}  // namespace
-int js_realm_id(const void* p) {
-    static std::map<const void*, int> ids;
-    auto it = ids.find(p);
-    if (it != ids.end()) return it->second;
-    int id = static_cast<int>(ids.size()) + 1;
-    ids[p] = id;
-    return id;
-}
-namespace {
-int realm_id(void* p) { return js_realm_id(p); }
-}  // namespace
 
 const char* const kIteratorKey = "@@iterator";
 const char* const kAsyncIteratorKey = "@@asyncIterator";

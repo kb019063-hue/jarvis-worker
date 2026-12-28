@@ -1823,7 +1823,16 @@ std::shared_ptr<ClassNode> JsParser::parse_class(bool is_declaration) {
             is_async = true;
         }
         if (match(JsTokenType::Star)) is_generator = true;
-        if ((check_identifier("get") || check_identifier("set")) && can_follow_modifier()) {
+        // `get`/`set` are accessor modifiers only when a ClassElementName can
+        // follow them. `*` cannot start one, so in
+        //   class A { get
+        //             *a() {} }
+        // `get` is a field name and the generator method is the next element,
+        // the semicolon between them inserted by ASI where the line breaks.
+        // (On one line, `get *a() {}` is still an error: the field branch's
+        // consume_semicolon finds no line terminator to end the field at.)
+        if ((check_identifier("get") || check_identifier("set")) && can_follow_modifier() &&
+            peek(1).type != JsTokenType::Star) {
             member.kind = advance().text == "get" ? ClassMember::Kind::Getter : ClassMember::Kind::Setter;
         }
 

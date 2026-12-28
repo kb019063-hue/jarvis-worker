@@ -26,12 +26,17 @@ TEST(webassembly_memory_buffer_conversion) {
          "true,true,true,true,true");
     says("resized.maxByteLength", "262144");
     says("resized.byteLength", "0");
+    js.eval("var unlimited = new WebAssembly.Memory({initial: 0});"
+            "var unlimitedBuffer = unlimited.toResizableBuffer();");
+    says("unlimitedBuffer.maxByteLength", "4294967296");
 
     js.eval("resized.resize(2 * 65536);");
     says("[resized.byteLength, memory.buffer.byteLength].join()", "131072,131072");
     says("kind(function () { resized.resize(3 * 65536 - 1); })", "RangeError");
     says("kind(function () { resized.resize(65536); })", "RangeError");
     says("kind(function () { resized.transfer(); })", "TypeError");
+    says("kind(function () { resized.transferToFixedLength(); })", "TypeError");
+    says("kind(function () { resized.transferToImmutable(); })", "TypeError");
 
     // Growing the Wasm memory grows a resizable buffer in place. A zero-page
     // grow is still a successful grow for the fixed-buffer control below.

@@ -702,7 +702,7 @@ void detach_buffer(wasm::Memory& memory) {
 }
 
 /// ArrayBuffer.prototype.resize on a memory-backed resizable buffer is a
-/// memory growth operation, not a independent resize of the JavaScript vector.
+/// memory growth operation, not an independent resize of the JavaScript vector.
 /// WebAssembly memories grow in whole pages and cannot shrink through this API.
 void resize_memory_buffer(void* context, std::size_t new_byte_length) {
     wasm::Memory& memory = *static_cast<wasm::Memory*>(context);

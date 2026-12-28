@@ -1,6 +1,7 @@
 #include "litebird/js/JsInterpreter.hpp"
 #include "litebird/common/TerminalText.hpp"
 #include "litebird/js/BuiltinsIntl.hpp"
+#include "litebird/js/CacheStorage.hpp"
 #include "litebird/js/TypedArray.hpp"
 #include "litebird/wasm/Wasm.hpp"
 #include "litebird/dom/Element.hpp"
@@ -310,6 +311,12 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
             ctx.mode = RequestMode::NoCors;
         }
 
+        const std::string resolved_src = ResourceLoader::resolve_url(ctx.base_url, raw_src);
+        if (!resolved_src.empty() &&
+            !document->csp().allows_url("script-src-elem", resolved_src, document->url(),
+                                        script->get_attribute("nonce"))) {
+            return false;
+        }
         ResourceResponse resp = ResourceLoader::load_for_page(raw_src, ctx);
         if (!resp.success) return false;
         if (classic_script_refused(resp)) return false;
@@ -372,6 +379,13 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
             ResourceRequestContext mod_ctx = dom::make_module_request_context(realm, *document, *script);
             if (script->has_attribute("src")) {
                 const std::string raw_src = dom::strip_ascii_space(script->get_attribute("src"));
+                const std::string resolved_mod = ResourceLoader::resolve_url(mod_ctx.base_url, raw_src);
+                if (!resolved_mod.empty() &&
+                    !document->csp().allows_url("script-src-elem", resolved_mod, document->url(),
+                                                script->get_attribute("nonce"))) {
+                    fire_script_event_if_observed(script, "error");
+                    return;
+                }
                 if (script->has_attribute("async")) {
                     dom::schedule_async_module_script(realm, script, /*is_external=*/true, raw_src, std::move(mod_ctx));
                     return;
@@ -382,6 +396,9 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
             }
             const std::string source = script->text_content();
             if (source.empty()) return;
+            if (!document->csp().allows_inline("script-src-elem", script->get_attribute("nonce"))) {
+                return;
+            }
             if (script->has_attribute("async")) {
                 dom::schedule_async_module_script(realm, script, /*is_external=*/false, source, std::move(mod_ctx));
                 return;
@@ -428,6 +445,9 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
 
         const std::string source = script->text_content();
         if (source.empty()) return;
+        if (!document->csp().allows_inline("script-src-elem", script->get_attribute("nonce"))) {
+            return;
+        }
         ScriptOrModuleRecord inline_record = make_inline_script_record(*script);
         if (before) before(source);
         {
@@ -651,6 +671,12 @@ bool JsInterpreter::load_xml_page(std::string_view xml_bytes, const std::string&
             ctx.mode = RequestMode::NoCors;
         }
 
+        const std::string resolved_src = ResourceLoader::resolve_url(ctx.base_url, raw_src);
+        if (!resolved_src.empty() &&
+            !document->csp().allows_url("script-src-elem", resolved_src, document->url(),
+                                        script->get_attribute("nonce"))) {
+            return false;
+        }
         ResourceResponse resp = ResourceLoader::load_for_page(raw_src, ctx);
         if (!resp.success) return false;
         if (classic_script_refused(resp)) return false;
@@ -712,6 +738,13 @@ bool JsInterpreter::load_xml_page(std::string_view xml_bytes, const std::string&
             ResourceRequestContext mod_ctx = dom::make_module_request_context(realm, *document, *script);
             if (script->has_attribute("src")) {
                 const std::string raw_src = dom::strip_ascii_space(script->get_attribute("src"));
+                const std::string resolved_mod = ResourceLoader::resolve_url(mod_ctx.base_url, raw_src);
+                if (!resolved_mod.empty() &&
+                    !document->csp().allows_url("script-src-elem", resolved_mod, document->url(),
+                                                script->get_attribute("nonce"))) {
+                    fire_script_event_if_observed(script, "error");
+                    continue;
+                }
                 if (script->has_attribute("async")) {
                     dom::schedule_async_module_script(realm, script, /*is_external=*/true, raw_src, std::move(mod_ctx));
                     continue;
@@ -722,6 +755,9 @@ bool JsInterpreter::load_xml_page(std::string_view xml_bytes, const std::string&
             }
             const std::string source = script->text_content();
             if (source.empty()) continue;
+            if (!document->csp().allows_inline("script-src-elem", script->get_attribute("nonce"))) {
+                continue;
+            }
             if (script->has_attribute("async")) {
                 dom::schedule_async_module_script(realm, script, /*is_external=*/false, source, std::move(mod_ctx));
                 continue;
@@ -765,6 +801,9 @@ bool JsInterpreter::load_xml_page(std::string_view xml_bytes, const std::string&
 
         const std::string source = script->text_content();
         if (source.empty()) continue;
+        if (!document->csp().allows_inline("script-src-elem", script->get_attribute("nonce"))) {
+            continue;
+        }
         ScriptOrModuleRecord inline_record = make_inline_script_record(*script);
         if (before) before(source);
         {
@@ -807,9 +846,10 @@ bool JsInterpreter::load_xml_page(std::string_view xml_bytes, const std::string&
 }
 
 std::shared_ptr<BytecodeFunction> JsInterpreter::compile_to_bytecode(std::string_view source) {
-    JsLexer lexer(source);
+    auto text = std::make_shared<const std::string>(source);
+    JsLexer lexer(*text);
     auto tokens = lexer.tokenize_all();
-    JsParser parser(tokens);
+    JsParser parser(std::move(tokens), text);
     auto program = parser.parse_program();
     BytecodeCompiler compiler;
     return compiler.compile(program.get());
@@ -826,6 +866,15 @@ JsValue JsInterpreter::eval(std::string_view source) {
 }
 
 JsValue JsInterpreter::eval_bytecode(std::string_view source) {
+    JsIntrinsics* prev_intrinsics = &JsIntrinsics::get();
+    JsIntrinsics::set_current(m_realm.get());
+    struct RestoreIntrinsics {
+        JsIntrinsics* prev;
+        ~RestoreIntrinsics() { JsIntrinsics::set_current(prev); }
+    } restore_guard{prev_intrinsics};
+
+    m_vm.globals().clear();
+    m_vm.set_global_object(m_global_object);
     for (const auto& binding : m_global_env->bindings()) {
         m_vm.set_global(binding.name, binding.value);
     }
@@ -858,7 +907,17 @@ JsValue JsInterpreter::eval_bytecode(std::string_view source) {
         }
         // Microtasks can execute tree-walker functions, so publish VM globals
         // before the outermost script checkpoint, including after a throw.
+        for (const auto& [name, is_const] : fn->global_lexicals) {
+            auto it = m_vm.globals().find(name);
+            if (it != m_vm.globals().end()) {
+                m_global_env->initialize_lexical(name, it->second, is_const);
+            }
+        }
         for (const auto& [k, v] : m_vm.globals()) {
+            if (auto* existing = m_global_env->find_own(k); existing && existing->is_lexical) {
+                if (!existing->is_readonly) existing->value = v;
+                continue;
+            }
             m_global_env->define(k, v);
         }
     }
@@ -1216,10 +1275,11 @@ void JsInterpreter::init_builtins() {
 
     // Function values produced by the bytecode compiler have no native entry
     // point; this runs their body on the tree-walker.
-    JsValue::set_function_caller([this, timer_alive](const JsValue& fn, const std::vector<JsValue>& args, const JsValue* this_val) {
+    JsValue::set_function_caller([this, timer_alive](const JsValue& fn, const std::vector<JsValue>& args,
+                                                     const JsValue* this_val, const JsValue* new_target) {
         if (!timer_alive->load(std::memory_order_relaxed)) return JsValue::make_undefined();
-        if (m_vm.running() && fn.function_bytecode()) return m_vm.call_compiled(fn, args, this_val);
-        return call_legacy_function(fn, args, this_val);
+        if (m_vm.running() && fn.function_bytecode()) return m_vm.call_compiled(fn, args, this_val, new_target);
+        return call_legacy_function(fn, args, this_val, new_target);
     });
 
     // Promise built-in
@@ -1246,6 +1306,9 @@ void JsInterpreter::init_builtins() {
             // the meta of the parse. A request with no referrerPolicy of its
             // own uses it (Phase 896).
             context.document_referrer_policy = document->effective_referrer_policy();
+            if (!document->csp().empty()) {
+                context.csp = std::make_shared<ContentSecurityPolicy>(document->csp());
+            }
         }
         return context;
     };
@@ -1267,6 +1330,19 @@ void JsInterpreter::init_builtins() {
         [request_context](const std::vector<JsValue>& args) {
             return FetchAPI::fetch(args, request_context());
         }));
+    // The Cache Storage API (Phase 1491): caches, CacheStorage and Cache
+    // for this document's origin; a worker's are installed over these with
+    // the worker's own origin (Worker.cpp).
+    {
+        auto cache_globals = make_cache_storage_globals(
+            cache_origin_key(request_context().document_url), request_context);
+        m_global_env->define("CacheStorage", cache_globals.storage_ctor);
+        m_global_env->define("Cache", cache_globals.cache_ctor);
+        m_global_env->define("caches", cache_globals.caches);
+        win_obj.set_property("CacheStorage", cache_globals.storage_ctor);
+        win_obj.set_property("Cache", cache_globals.cache_ctor);
+        win_obj.set_property("caches", cache_globals.caches);
+    }
 
     // URL, URLSearchParams, Blob, and File. A window finds every interface by
     // its name (see dom::attach_window); a worker, or a script run on its own,
@@ -1766,22 +1842,40 @@ void JsInterpreter::init_language_builtins() {
     std::weak_ptr<JsEnvironment> global_scope = m_global_env;
     m_global_object.object_val->lookup_fallback =
         std::make_shared<std::function<bool(const std::string&, JsValue&)>>(
-            [global_scope](const std::string& name, JsValue& out) {
+            [this, alive = m_alive, global_scope](const std::string& name, JsValue& out) {
                 auto scope = global_scope.lock();
-                if (!scope) return false;
+                if (!scope || !alive->load()) return false;
                 auto* binding = scope->find_own(name);
-                if (!binding || binding->is_lexical) return false;
+                if (binding && binding->is_lexical) return false;
+                if (m_vm.running()) {
+                    if (m_vm.is_lexical_global(name)) return false;
+                    auto it = m_vm.globals().find(name);
+                    if (it != m_vm.globals().end()) {
+                        out = it->second;
+                        return true;
+                    }
+                }
+                if (!binding) return false;
                 out = binding->value;
                 return true;
             });
     m_global_object.object_val->assign_hook =
         std::make_shared<std::function<bool(const std::string&, const JsValue&)>>(
-            [global_scope](const std::string& name, const JsValue& value) {
+            [this, alive = m_alive, global_scope](const std::string& name, const JsValue& value) {
                 auto scope = global_scope.lock();
-                if (!scope) return false;
+                if (!scope || !alive->load()) return false;
                 auto* binding = scope->find_own(name);
-                if (!binding || binding->is_lexical) return false;
-                if (binding->is_const || binding->is_readonly) return false;
+                if (binding && binding->is_lexical) return false;
+                if (binding && (binding->is_const || binding->is_readonly)) return false;
+                if (m_vm.running()) {
+                    if (m_vm.is_lexical_global(name)) return false;
+                    auto it = m_vm.globals().find(name);
+                    if (it != m_vm.globals().end()) {
+                        it->second = value;
+                        return true;
+                    }
+                }
+                if (!binding) return false;
                 binding->value = value;
                 return true;
             });

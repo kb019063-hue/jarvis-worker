@@ -584,7 +584,16 @@ inline bool eval(const CalcNode& node, const CalcContext& ctx, CalcTriple& out) 
                 if (node.children.size() != 1) return false;
                 CalcTriple inner;
                 if (!eval(node.children.front(), ctx, inner)) return false;
-                if (inner.dimension && inner.px != 0.0 && inner.percent != 0.0) return false;
+                // A length beside a percentage is no magnitude until a basis
+                // makes the percentage one, and the sign waits on that; with a
+                // basis the answer is the pixels it makes, which is what lets
+                // `width: abs(50% - 10px)` be kept whole and answered against
+                // its block (Phase 1477).
+                if (inner.dimension && inner.px != 0.0 && inner.percent != 0.0) {
+                    if (ctx.percent_basis < 0.0) return false;
+                    inner.px += inner.percent * ctx.percent_basis / 100.0;
+                    inner.percent = 0.0;
+                }
                 out = inner;
                 out.px = std::fabs(out.px);
                 out.percent = std::fabs(out.percent);

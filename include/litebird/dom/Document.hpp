@@ -3,6 +3,7 @@
 #include "litebird/dom/Node.hpp"
 #include "litebird/dom/Element.hpp"
 #include "litebird/dom/ImportMap.hpp"
+#include "litebird/net/ContentSecurityPolicy.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -205,6 +206,19 @@ public:
     std::string effective_referrer_policy() const {
         return m_meta_referrer_policy.empty() ? m_header_referrer_policy : m_meta_referrer_policy;
     }
+
+    /// Content-Security-Policy (W3C CSP Level 3) policies collected from HTTP
+    /// `Content-Security-Policy` headers and `<meta http-equiv=...>` elements.
+    const ContentSecurityPolicy& csp() const { return m_csp; }
+    void add_csp_header(std::string_view value) { m_csp.add_header(value); }
+    void add_csp_report_only_header(std::string_view value) { m_csp.add_report_only_header(value); }
+    void add_csp_headers(const std::vector<std::pair<std::string, std::string>>& header_list,
+                         const std::unordered_map<std::string, std::string>& headers) {
+        m_csp.add_headers(header_list, headers);
+    }
+    void add_csp_meta(std::string_view content) { m_csp.add_meta(content); }
+    void set_csp(ContentSecurityPolicy policy) { m_csp = std::move(policy); }
+    void clear_csp() { m_csp.clear(); }
 
     /// Whether the element's `rel` list carries the `noreferrer` keyword
     /// (HTML §4.2.5.3): a whitespace-separated token list, matched
@@ -459,6 +473,7 @@ private:
     /// the response's `Referrer-Policy` header (Document's comment above).
     std::string m_meta_referrer_policy;
     std::string m_header_referrer_policy;
+    ContentSecurityPolicy m_csp;
     /// What the navigation to this document carried as its referrer, after
     /// the policy; `document.referrer` answers it.
     std::string m_referrer_url;

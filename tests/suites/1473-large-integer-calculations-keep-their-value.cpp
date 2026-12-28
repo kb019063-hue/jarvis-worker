@@ -68,6 +68,17 @@ TEST(large_integer_calculations_keep_their_value) {
                    " return [a, b, c, d, e.style.zIndex, e.style.removeProperty('z-index'),"
                    " getComputedStyle(e).zIndex].join('|');") ==
                "1234567|1234570|1234567|1234570|calc(1.23457e+06)|calc(1.23457e+06)|auto");
+        // The inline cascade must both keep a custom-property block whole and
+        // read the exact snapshot rather than the rounded public spelling.
+        assert(ask("var e = document.createElement('div'); e.id = 'nested';"
+                   " e.style.cssText = '--probe: {a; z-index: 999}; z-index: calc(1234567.6)';"
+                   " document.body.appendChild(e); var c = getComputedStyle(e);"
+                   " return [e.style.zIndex, c.zIndex, c.getPropertyValue('--probe'),"
+                   " e.getAttribute('style')].join('|');") ==
+               "calc(1.23457e+06)|1234568|{a; z-index: 999}|"
+               "--probe: {a; z-index: 999}; z-index: calc(1.23457e+06);");
+        auto nested = page.document().get_element_by_id("nested");
+        assert(nested && StyleResolver().resolve_style(nested).z_index == 1234568);
     }
     {
         assert(ask("var r = document.getElementById('sheet').sheet.cssRules[0];"

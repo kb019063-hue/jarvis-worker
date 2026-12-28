@@ -458,6 +458,7 @@ int main(int argc, char* argv[]) {
     // what the page's own fetch() and XMLHttpRequest work their Referer out
     // from when they carry no referrerPolicy of their own.
     std::string nav_referrer_policy;
+    litebird::ContentSecurityPolicy nav_csp;
     const bool is_remote_or_scheme =
         input_file.rfind("http://", 0) == 0 ||
         input_file.rfind("https://", 0) == 0 ||
@@ -478,6 +479,7 @@ int main(int argc, char* argv[]) {
         if (const auto it = nav.headers.find("referrer-policy"); it != nav.headers.end()) {
             nav_referrer_policy = litebird::Document::parse_referrer_policy(it->second);
         }
+        nav_csp.add_headers(nav.header_list, nav.headers);
     } else {
         if (!read_file(input_file, html_content)) return 1;
         effective_url = litebird::ResourceLoader::address_of(input_file);
@@ -554,6 +556,9 @@ int main(int argc, char* argv[]) {
     doc->set_viewport_size(viewport_w, viewport_h);
     if (!nav_referrer_policy.empty()) {
         doc->set_header_referrer_policy(nav_referrer_policy);
+    }
+    if (!nav_csp.empty()) {
+        doc->set_csp(std::move(nav_csp));
     }
 
     litebird::MimeType nav_mime;

@@ -52,8 +52,8 @@ the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
   language's default, and the Unicode extension keywords (`-u-nu-…`,
   `-u-ca-…`) that this phase carries as text. A fifth locale's pattern is a
   measurement against the reference, not a table entry.
-- **`Intl.Segmenter`**, **`Intl.DisplayNames`**,
-  **`Intl.RelativeTimeFormat`**, **`Intl.DurationFormat`**. (**`Intl.ListFormat`**
+- **`Intl.Segmenter`** (its `word` and `sentence` granularities; `grapheme`
+  is phase 1442's), **`Intl.RelativeTimeFormat`**, **`Intl.DurationFormat`**. (**`Intl.ListFormat`**
   landed in [phase 1384](../phases/1384-intl-listformat.md) over the same four
   locale patterns, and **`Intl.PluralRules`** in
   [phase 1391](../phases/1391-intl-pluralrules-answers-a-numbers-category.md):
@@ -64,7 +64,13 @@ the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
   over the UCA 17.0 root collation Phase 60 landed: the five options, the
   requested tag's `-u-kf-` and `-u-kn-` keywords, `compare` as the accessor
   ECMA-402 makes it, and a `-u-co-` keyword refused by name because the engine
-  carries no tailoring.)
+  carries no tailoring. **`Intl.DisplayNames`** landed in
+  [phase 1486](../phases/1486-intl-displaynames-answers-a-code-in-words.md):
+  the six types, the three styles (`narrow` as ICU redirects it), `fallback`
+  and `languageDisplay`, over a 544-row table of names read out of Node.
+  **`Intl.Segmenter`** landed in
+  [phase 1442](../phases/1442-intl-segmenter.md) for `granularity:
+  "grapheme"`; `"word"` and `"sentence"` still throw a RangeError.
 - **`Number.prototype.toLocaleString`, `BigInt.prototype.toLocaleString`,
   `Date.prototype.toLocale{,Date,Time}String`, and `Array` / `%TypedArray%`
   `toLocaleString` 2-arg forwarding** — done in

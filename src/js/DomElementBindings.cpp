@@ -307,17 +307,24 @@ ScrollArea scroll_area(const Element& element) {
     const Rect pad = element.padding_box();
     const Rect content = content_overflow(element);
     const bool scrolls = element.layout_clips();
-    auto axis = [scrolls](float pad_size, float content_size, float padding_sum, float trailing) {
+    // The root element is the viewport, and it scrolls on its block axis even
+    // though it clips nothing (Phase 1495): its bottom padding joins the overflow
+    // as a scroll container's does. Its inline-end padding does not, as Chromium
+    // 158 answers it.
+    const std::shared_ptr<Document> document = element.owner_document();
+    const bool is_root = document && document->document_element().get() == &element;
+    auto axis = [](float pad_size, float content_size, float padding_sum, float trailing) {
         const float content_box = std::max(0.0f, pad_size - padding_sum);
-        if (content_size > content_box) return std::lround(content_size + (scrolls ? trailing : 0.0f));
+        if (content_size > content_box) return std::lround(content_size + trailing);
         return std::lround(pad_size);
     };
     const float zoom = element.effective_zoom();
     return ScrollArea{
-        static_cast<float>(
-            std::round(axis(pad.width, content.width, padding.left + padding.right, padding.right) / zoom)),
-        static_cast<float>(
-            std::round(axis(pad.height, content.height, padding.top + padding.bottom, padding.bottom) / zoom))};
+        static_cast<float>(std::round(
+            axis(pad.width, content.width, padding.left + padding.right, scrolls ? padding.right : 0.0f) / zoom)),
+        static_cast<float>(std::round(
+            axis(pad.height, content.height, padding.top + padding.bottom,
+                 (scrolls || is_root) ? padding.bottom : 0.0f) / zoom))};
 }
 
 // CSSOM View §7, and the side of zero a scroller's horizontal offsets live on.
@@ -478,6 +485,16 @@ struct StickyShift {
     float y{0.0f};
 };
 
+// CSS Position 3 §3.4: a sticky box's containing block is the content box of its
+// parent, so the parent's padding is not travel for the box (Phase 1468). The
+// padding box, which this used to take, is one padding wider on each side.
+Rect content_box_of(const Element& element) {
+    const Rect pad = element.padding_box();
+    const EdgeSizes p = element.layout_padding();
+    return Rect(pad.x + p.left, pad.y + p.top, std::max(0.0f, pad.width - p.left - p.right),
+                std::max(0.0f, pad.height - p.top - p.bottom));
+}
+
 // CSS Position 3 §3.4: a `position: sticky` box is shifted towards its
 // scrollport's *sticky view rectangle* — the scrollport's padding box, inset by
 // the box's own `top`/`right`/`bottom`/`left` — by the smallest offset that
@@ -515,8 +532,8 @@ StickyShift sticky_shift(const Element& element) {
         // 300px section is released when the section's end reaches it, and the
         // page's own box is only the fallback.
         const Rect cb = block && block->has_layout_box()
-                            ? block->padding_box()
-                            : (root && root->has_layout_box() ? root->padding_box() : view);
+                            ? content_box_of(*block)
+                            : (root && root->has_layout_box() ? content_box_of(*root) : view);
         const Rect box = element.bounding_box();
         StickyShift shift;
         if (mask & 1) {
@@ -541,7 +558,7 @@ StickyShift sticky_shift(const Element& element) {
     }
     if (!port) return StickyShift();
     const Rect view = port->padding_box();
-    Rect cb = (block && block->has_layout_box()) ? block->padding_box() : view;
+    Rect cb = (block && block->has_layout_box()) ? content_box_of(*block) : view;
     if (block == port) {
         // When the containing block *is* the scrollport, the box travels the
         // port's whole scrollable content and not the height its `height` names

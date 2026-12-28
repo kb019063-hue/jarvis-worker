@@ -1,4 +1,5 @@
 #include "litebird/shell/BrowserShell.hpp"
+#include "litebird/render/PaintCommand.hpp"
 #include "litebird/common/StackLimit.hpp"
 #include "litebird/css/CssParser.hpp"
 #include "litebird/css/DocumentStyles.hpp"
@@ -329,6 +330,7 @@ void BrowserShell::set_viewport_size(float width, float height) {
 
 void BrowserShell::apply_response_referrer_policy(const ResourceResponse& response) {
     if (!m_document) return;
+    m_document->add_csp_headers(response.header_list, response.headers);
     const auto it = response.headers.find("referrer-policy");
     if (it == response.headers.end()) return;
     m_document->set_header_referrer_policy(Document::parse_referrer_policy(it->second));
@@ -729,7 +731,7 @@ std::shared_ptr<Element> BrowserShell::element_at(float x, float y) const {
         std::function<void(const std::shared_ptr<LayoutBox>&, Point, bool)> visit =
             [&](const std::shared_ptr<LayoutBox>& current, Point p, bool only_stacking) {
             if (!current || stack_is_exhausted()) return;
-            if (transformed(*current)) p = current->style->transform_matrix.inverse().map_point(p.x, p.y);
+            if (transformed(*current)) p = box_transform_matrix(*current).inverse().map_point(p.x, p.y);
             const Rect rect = current->dimensions.border_box();
             const bool inside = rect.contains(p.x, p.y);
             if (inside && !only_stacking) {

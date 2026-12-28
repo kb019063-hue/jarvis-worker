@@ -49,6 +49,9 @@ SRCS = src/common/Color.cpp \
        src/render/AnimatedImage.cpp \
        src/render/ImageDecoder.cpp \
        src/render/AvifContainer.cpp \
+       src/render/Mp4Container.cpp \
+       src/render/OggContainer.cpp \
+       src/render/WebmContainer.cpp \
        src/render/Av1CdfTables.cpp \
        src/render/Av1EntropyDecoder.cpp \
        src/render/Av1TileEntropyDecoder.cpp \
@@ -68,6 +71,8 @@ SRCS = src/common/Color.cpp \
        src/render/TerminalRenderer.cpp \
        src/render/TerminalWidthTables.cpp \
        src/render/TerminalGraphemeTables.cpp \
+       src/render/GraphemeBounds.cpp \
+       src/render/IndicConjunctTables.cpp \
        src/render/BitmapRenderer.cpp \
        src/render/ImageFilter.cpp \
        src/js/JsValue.cpp \
@@ -107,6 +112,7 @@ SRCS = src/common/Color.cpp \
        src/js/Promise.cpp \
        src/js/Storage.cpp \
        src/js/EventLoop.cpp \
+       src/js/CacheStorage.cpp \
        src/js/Worker.cpp \
        src/js/DomBindings.cpp \
        src/js/DomEventBindings.cpp \
@@ -138,6 +144,7 @@ SRCS = src/common/Color.cpp \
        src/net/Fetch.cpp \
        src/net/WebSocket.cpp \
        src/net/AbortController.cpp \
+       src/net/ContentSecurityPolicy.cpp \
        src/shell/BrowserShell.cpp \
        src/shell/WebBrowserServer.cpp \
        src/text/Bidi.cpp \
@@ -163,7 +170,34 @@ XML_FLOOR ?= 1718
 # Subtests of the web-platform-tests in tests/wpt that must pass. Each of the
 # others is listed with its reason in tests/wpt/expected-failures.txt; the
 # runner also fails on one that fails and is not listed.
-WPT_FLOOR ?= 11513
+WPT_FLOOR ?= 19001
+# The same corpus in the sanitizer build is a second measurement, the way
+# JS_ASAN_FLOOR is a second floor beside the JS one: under ASan the runner
+# reports 12,486 subtests rather than 12,630 — a page whose first `promise_test`
+# never settles names fewer of its neighbours at the sanitizer lane's 600 s wall
+# clock — and it passes 12,035 of them where Release passes 12,082, the
+# difference being the timing-sensitive tests a slower build was already
+# losing. Both figures are CI's, from the lots of 27 December 2026 (runs
+# 52070171230 and 52079506477, which read 12,036 and 12,035 against a floor of
+# 12,083 and 12,082); a sandbox is not run for `make asan-wpt`, as `make asan`
+# is not (AGENTS.md, "What done means"). Leave 35 subtests of runner headroom.
+WPT_ASAN_FLOOR ?= 12000
+# How many lines of `expected-failures.txt` the sanitizer lane may not name.
+# A listed line the run never reports is a stale line and `make wpt` fails on it,
+# because that is the run the listing is written from; the sanitizer lane reads
+# the same file at a 600 s file limit, and a page whose first `promise_test`
+# never settles spends that whole limit inside the one test, so it never reaches
+# the neighbours the sixty-second run names. Two states were measured at that
+# clock: CI's sanitizer lane lost 59 lines of `dom/events` (run 52094253278) and
+# a Release binary here lost 91 of them, across 23 files, with the very same
+# totals the lane reports (12,035 of 12,486, 451 listed) — it is the clock that
+# moves the set, not the sanitizer, and the score is measurable here in nine
+# minutes while the memory errors are not. The bound is above both figures with
+# room for a slower runner: it is a ceiling on a listing that rots, not a target,
+# and `make wpt` is still where a stale line is actually caught. Raise it only
+# with the two files beside it said: `python3 tools/conformance/run_wpt.py
+# --timeout 600 --max-absent-listing 0` prints them by name.
+WPT_ASAN_ABSENT ?= 120
 # Days a pinned copy of the tests may go unsaid before `make wpt` says so:
 # the head of tests/wpt/MANIFEST.txt carries the commit and its date, and
 # nothing else here notices a copy that is right and old at once (Phase
@@ -1360,7 +1394,7 @@ asan-xml:
 
 ## The web-platform-tests.
 asan-wpt:
-	ASAN_OPTIONS=detect_leaks=0 $(WPT) --binary build-asan/litebird --quiet --timeout 600 --min-pass $(WPT_FLOOR) --max-pin-age $(WPT_PIN_AGE)
+	ASAN_OPTIONS=detect_leaks=0 $(WPT) --binary build-asan/litebird --quiet --timeout 600 --min-pass $(WPT_ASAN_FLOOR) --max-absent-listing $(WPT_ASAN_ABSENT) --max-pin-age $(WPT_PIN_AGE)
 
 ## Generated XML against Expat, and the serializer's round trip.
 asan-xml-generated:

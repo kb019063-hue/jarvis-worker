@@ -335,6 +335,22 @@ public:
     /// `restore()`, which puts back the state that `save()` recorded: `reset()`
     /// ignores what was saved.
     void reset();
+
+    /// Parses and serialises a canvas `font` shorthand the way Chromium
+    /// accepts and stores it (Phase 1484): on success the stored `font` is
+    /// the serialised shorthand and true is returned; an invalid value
+    /// leaves the previous font untouched, as the `font` setter requires.
+    bool set_font(const std::string& value);
+
+    /// The reference sizes a `font` shorthand resolves against, for the
+    /// kinds named by `need` (1 em, 2 rem, 4 %, 8 parent weight): the owner
+    /// element's computed font-size (for em, %, larger and smaller) and the
+    /// root's (for rem) when the owner is connected; 10px for em/% and the
+    /// document root's size for rem when it is not; and 10px/10px/0px with
+    /// no owner (offscreen), where percentages and larger/smaller resolve
+    /// against zero. Unrequested kinds are left untouched, so a plain px
+    /// assignment resolves nothing (the caller asks lazily).
+    void font_references(int need, float& em_px, float& rem_px, float& pct_px, int& parent_weight) const;
     /// Resets the drawing state, current default path, transformation matrix,
     /// clip region, state stack and any active shadow/filter capture to their
     /// initial values without touching the output bitmap. Used by `reset()`
@@ -692,12 +708,16 @@ public:
     /// Called once by the binding that hands the context to script.
     void set_owner_element(const std::shared_ptr<const Node>& element) { m_owner_element = element; }
 private:
-    /// §4.12.5.1's letter/word spacing applied to one shaping result: every glyph
-    /// after a base advances by the letter spacing, and every U+0020 that is not
-    /// the first character by the word spacing as well. Kept in one place so
-    /// `measureText` and the painter cannot disagree about it.
-    static void apply_text_spacing(std::vector<FontRenderer::ShapedGlyph>& glyphs,
-                                   const std::string& text, float letter_px, float word_px);
+    /// §4.12.5.1's letter/word spacing applied to one shaping result: the gap
+    /// after **every** character is the letter spacing (the last one's too, which
+    /// Chromium 158 counts in `measureText`), and a U+0020's gap takes the word
+    /// spacing as well unless the string opens with one, which is Chromium's
+    /// answer. The inter-character gaps go on the glyphs so the ink moves; the
+    /// gap after the last character is returned, because it can move no ink and
+    /// belongs only in the advance. Kept in one place so `measureText` and the
+    /// painter cannot disagree about it.
+    static float apply_text_spacing(std::vector<FontRenderer::ShapedGlyph>& glyphs,
+                                    const std::string& text, float letter_px, float word_px);
     /// A primitive's coverage, or nothing. While one of these is alive
     /// `set_pixel_safe` records **what** the primitive covers instead of painting
     /// it, and the destructor paints the shadow first and the primitive second.

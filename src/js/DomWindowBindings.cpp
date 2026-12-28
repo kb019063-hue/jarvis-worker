@@ -1322,11 +1322,39 @@ bool header_exposed_by_cors(
     return false;
 }
 
+namespace {
+
+void dispatch_csp_violations(Realm& r, const std::vector<CspViolation>& violations) {
+    if (violations.empty() || !r.document) return;
+    JsValue doc_target = wrap(r, r.document);
+    if (!doc_target.is_object()) return;
+    for (const auto& v : violations) {
+        JsValue ev = make_event(r, "Event", "securitypolicyviolation",
+                                /*bubbles=*/true, /*cancelable=*/false, {});
+        ev.define_property("documentURI", str(v.document_uri), PropertyMap::Enumerable);
+        ev.define_property("blockedURI", str(v.blocked_uri), PropertyMap::Enumerable);
+        ev.define_property("violatedDirective", str(v.violated_directive), PropertyMap::Enumerable);
+        ev.define_property("effectiveDirective", str(v.effective_directive), PropertyMap::Enumerable);
+        ev.define_property("originalPolicy", str(v.original_policy), PropertyMap::Enumerable);
+        ev.define_property("disposition", str(v.disposition), PropertyMap::Enumerable);
+        dispatch(r, doc_target, ev, /*trusted=*/true);
+    }
+}
+
+}  // namespace
+
 // Performs an XMLHttpRequest load: `data:` URLs directly, and `http:` /
 // `https:` URLs through `ResourceLoader::load_for_page` with `RequestMode::Cors`
 // and `allow_local_files = false` (so XMLHttpRequest never reads local files).
 void perform(Realm& r, const RequestState& state, RequestResponse& out) {
     out = RequestResponse{};
+    if (r.document && !r.document->csp().empty()) {
+        std::vector<CspViolation> violations;
+        const bool allowed =
+            r.document->csp().allows_url("connect-src", state.url.href(true), r.document->url(), {}, &violations);
+        dispatch_csp_violations(r, violations);
+        if (!allowed) return;
+    }
     if (state.url.protocol() == "data:") {
         MimeType type;
         std::string body;
@@ -2723,6 +2751,13 @@ void navigate_to(Realm& r, const JsValue& value, bool replace) {
 void navigate_form(Realm& realm, const Url& target, const std::string& method, const std::string& body,
                    const std::string& content_type, bool replace) {
     if (!realm.document || !realm.window.is_object()) return;
+    if (!realm.document->csp().empty()) {
+        std::vector<CspViolation> violations;
+        const bool allowed = realm.document->csp().allows_url("form-action", target.href(), realm.document->url(),
+                                                              {}, &violations);
+        dispatch_csp_violations(realm, violations);
+        if (!allowed) return;
+    }
     // The referrer a form navigation carries is worked out from the
     // submitting document — captured before `location` moves to the
     // target (Phase 919).
@@ -3073,6 +3108,17 @@ void run_inserted_script(Realm& realm, Element& script) {
         const std::string attr_charset = script.get_attribute("charset");
         EventLoop::default_loop().post_task([r, object, script_ref, raw_src, context, attr_charset]() {
             if (!r->alive || !r->document) return;
+            const std::string resolved_src = ResourceLoader::resolve_url(context.base_url, raw_src);
+            if (!resolved_src.empty() && !r->document->csp().empty()) {
+                std::vector<CspViolation> violations;
+                const bool allowed = r->document->csp().allows_url("script-src-elem", resolved_src, r->document->url(),
+                                                                   script_ref->get_attribute("nonce"), &violations);
+                dispatch_csp_violations(*r, violations);
+                if (!allowed) {
+                    fire(*r, object, "error");
+                    return;
+                }
+            }
             ResourceResponse resp = ResourceLoader::load_for_page(raw_src, context);
             if (!resp.success) {
                 if (r->alive) fire(*r, object, "error");
@@ -3357,6 +3403,16 @@ void schedule_iframe_navigation(Realm& parent_realm, Element& iframe, bool initi
                 is_about_blank = true;
             } else if (target_url.scheme == "about" && target_url.pathname() == "blank") {
                 is_about_blank = true;
+            }
+        }
+        if (!is_about_blank && !pr->document->csp().empty()) {
+            std::vector<CspViolation> violations;
+            const bool allowed = pr->document->csp().allows_url("frame-src", target_url.href(), pr->document->url(),
+                                                                iframe_ptr->get_attribute("nonce"), &violations);
+            dispatch_csp_violations(*pr, violations);
+            if (!allowed) {
+                release_parent_load_delay(*pr, found->second);
+                return;
             }
         }
 
@@ -3913,6 +3969,7 @@ ImageSourceInfo compute_image_source_info(Realm& realm, const Document& doc, con
 std::shared_ptr<ImageData> decode_image_url_for_element(Document& doc, const Element& element, const std::string& raw) {
     if (doc.is_windowless() || raw.empty()) return nullptr;
     if (starts_with_data_scheme_ci(raw)) {
+        if (!doc.csp().allows_url("img-src", raw, doc.url())) return nullptr;
         MimeType mime;
         std::string body;
         if (!process_data_url(raw, mime, body)) return nullptr;
@@ -3931,6 +3988,7 @@ std::shared_ptr<ImageData> decode_image_url_for_element(Document& doc, const Ele
     ctx.referrer_policy = Document::element_referrer_policy(element, doc);
     const std::string resolved = ResourceLoader::resolve_url(ctx.base_url, raw);
     if (resolved.empty()) return nullptr;
+    if (!doc.csp().allows_url("img-src", resolved, doc.url())) return nullptr;
     bool in_cache = false;
     auto cached = doc.find_cached_image(resolved, in_cache);
     if (in_cache) return cached;

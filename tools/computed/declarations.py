@@ -109,15 +109,26 @@ BOUNDARIES = (
 )
 
 #: Custom properties preserve token streams that ordinary declarations reject.
-# Block-valued declarations and a repeated custom property after another name
-# are held back: the references agree but Litebird currently serializes them
-# differently. Keep each out until that engine behavior can be fixed and tested.
+# A repeated custom property after another name is held back: the references
+# agree but Litebird currently emits it in a different CSSOM order.
+# So is a comment inside a custom property's value, at any door: the token
+# stream is what the references keep and this engine strips, which is
+# docs/tasks/1315-comment-token-boundaries.md, and the `setProperty` door
+# refusing a value with a top-level semicolon (`--x: {a}; color: red`), which
+# is the value parser and not this list.
+#
+# The block-valued lists joined the corpus with the nest level of
+# `parse_declarations` turned on for the doors a page writes through:
+# `--x: { a: b; c: d }` is one declaration whose value is the block, and a `}`
+# with nothing open is the parse error that drops the declaration it sits in.
 CUSTOM_BOUNDARIES = (
     "--x: red; color: var(--x)", "--x: func(a;b)",
     '--x: "a;b:c"', "--x: !important", "--x: red !important",
     "--x: ;", "--x: {}", "--x: {", "--x: (a; b)",
     "--x: red; --x: blue", "--x: red; --X: blue",
     "--x: red!important", "--x: red ! important",
+    "--x: { a: b; c: d }", "--x: {a; top: 7px}", "--x: [a; b]",
+    "--x: {{a; b}}", "--x: a} b; color: red",
 )
 
 

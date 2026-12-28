@@ -1,0 +1,5 @@
+# Finding 1559: The newer WPT files reveal three defects now that they are vendored
+
+The DOM specification for `Node.normalize()` defines a strictly depth-first (tree-order) algorithm over Text node descendants. The previous implementation incorrectly gathered element parents and merged their child text nodes one level at a time. This produced mutation records in a parent-first sequence rather than true tree order, failing `normalize-descendants-after-siblings`. The fix evaluates all Text node descendants in tree order and replaces them in-place, generating correctly ordered character data mutations.
+
+For the `flex` shorthand (`[ <'flex-grow'> <'flex-shrink'>? || <'flex-basis'> ]`), the parser previously assigned `<number>` components sequentially to `grow` and `shrink`, and any `<length>` to `basis`, regardless of ordering. This violated the grouping `[ <'flex-grow'> <'flex-shrink'>? ]` which cannot be split by a `<flex-basis>`. It also failed to reject negative numbers for `flex-grow` and `flex-shrink`. The fix checks that `basis` does not split the group and rejects `< 0` numbers.

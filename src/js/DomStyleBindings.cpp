@@ -10765,7 +10765,10 @@ bool starts_like_a_number(const std::string& text) {
 // or a percentage — even when only its operands carry units, like
 // sign(20cqw - 10px) — is not a number and is refused.
 bool flex_number(const std::string& part, std::string& word) {
-    if (is_plain_number(part)) {
+    std::size_t at = 0;
+    double number = 0;
+    if (parse_css_number(part, at, number) && at == part.size()) {
+        if (number < 0) return false;
         word = part;
         return true;
     }
@@ -10871,19 +10874,23 @@ bool decompose(const std::string& name, const std::string& value, Parts& out) {
             grow = shrink = "0";
             basis = "auto";
         } else {
+            std::size_t index = 0;
             for (const auto& part : parts) {
                 if (ascii_lower(part) == "none") return false; // "none" stands alone or not at all
                 std::string number_word;
                 const bool is_number = flex_number(part, number_word);
                 if (is_number && grow.empty()) {
                     grow = number_word;
+                    ++index;
                     continue;
                 }
                 if (is_number && shrink.empty()) {
                     shrink = number_word;
+                    ++index;
                     continue;
                 }
                 if (basis.empty()) {
+                    if (parts.size() == 3 && index == 1) return false;
                     if (is_number) {
                         // Three numbers: the last one would be a unitless
                         // basis, where only a literal zero is a length.
@@ -10908,6 +10915,7 @@ bool decompose(const std::string& name, const std::string& value, Parts& out) {
                         continue;
                     }
                     basis = part; // auto, content, a length, a percentage, a non-static calc(...)
+                    ++index;
                     continue;
                 }
                 return false;

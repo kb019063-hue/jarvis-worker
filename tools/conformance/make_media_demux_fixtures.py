@@ -165,6 +165,79 @@ def mp4_pcm_file(codec: bytes, channels: int, bits: int, rate: int,
 
 # --- the fixtures ---------------------------------------------------------------
 
+
+
+# --- an independent EBML writer (the hand-built WebM fixtures) -------------------
+
+def ebml_id(value: int) -> bytes:
+    """The element ID as written: a Matroska ID already carries its own
+    length marker in the top bits of its first byte (0x4286 is a two-byte
+    ID, 0xD7 a one-byte one), so the bytes are the value itself, minimally."""
+    n = (value.bit_length() + 7) // 8
+    return value.to_bytes(n, "big")
+
+
+def ebml_size(value: int) -> bytes:
+    """The element size, minimal form, marker-stripped."""
+    for length in range(1, 9):
+        cap = (1 << (7 * length)) - 1
+        if value <= cap:
+            body = value | (1 << (7 * length)) if length == 1 else \
+                ((1 << (7 * length)) | value)
+            return body.to_bytes(length, "big")
+    raise AssertionError("size too large")
+
+
+def ebml_uint(value: int) -> bytes:
+    if value == 0:
+        return b"\x00"
+    n = (value.bit_length() + 7) // 8
+    return value.to_bytes(n, "big")
+
+
+def ebml_element(eid: int, payload: bytes) -> bytes:
+    return ebml_id(eid) + ebml_size(len(payload)) + payload
+
+
+def minimal_webm(frames: "list[tuple[int, int, bytes]]", codec_id: bytes = b"V_VP8",
+                 track_type: int = 1, width: int = 64, height: int = 64,
+                 rate: float = 48000.0, channels: int = 1,
+                 timecode_scale: int = 1000000, doc_type: bytes = b"webm") -> bytes:
+    """A hand-built WebM: header, Segment(unknown size), Info, one TrackEntry,
+    one Cluster with the given SimpleBlocks (track, rel_ms, frame bytes)."""
+    out = bytearray()
+    header = ebml_element(0x4286, ebml_uint(2))          # EBMLVersion
+    header += ebml_element(0x42F7, ebml_uint(2))         # EBMLReadVersion
+    header += ebml_element(0x42F2, ebml_uint(4))         # EBMLMaxIDLength
+    header += ebml_element(0x42F3, ebml_uint(8))         # EBMLMaxSizeLength
+    header += ebml_element(0x4282, doc_type)             # DocType
+    header += ebml_element(0x4287, ebml_uint(2))         # DocTypeVersion
+    header += ebml_element(0x4285, ebml_uint(2))         # DocTypeReadVersion
+    out += ebml_element(0x1A45DFA3, header)
+    info = ebml_element(0x2AD7B1, ebml_uint(timecode_scale))
+    info += ebml_element(0x4489, struct.pack(">d", 42.0))
+    entry = ebml_element(0xD7, ebml_uint(1))             # TrackNumber
+    entry += ebml_element(0x83, ebml_uint(track_type))   # TrackType
+    entry += ebml_element(0x86, codec_id)                # CodecID
+    if track_type == 1:
+        entry += ebml_element(0xE0, ebml_element(0xB0, ebml_uint(width)) +
+                              ebml_element(0xBA, ebml_uint(height)))
+    else:
+        entry += ebml_element(0xE1, ebml_element(0xB5, struct.pack(">d", rate)) +
+                              ebml_element(0x9F, ebml_uint(channels)))
+    tracks = ebml_element(0xAE, entry)
+    cluster_children = ebml_element(0xE7, ebml_uint(0))  # Timecode
+    for track, rel_ms, payload in frames:
+        block = ebml_id(track | 0x80) + struct.pack(">h", rel_ms) + bytes([0x80 if track_type == 1 else 0x00]) + payload
+        cluster_children += ebml_element(0xA3, block)
+    cluster = ebml_element(0x1F43B675, cluster_children)
+    segment_payload = ebml_element(0x1549A966, info) + ebml_element(0x1654AE6B, tracks) + cluster
+    # The Segment carries the unknown size: all data bits of an 8-byte VINT.
+    segment = ebml_id(0x18538067) + b"\x01\xff\xff\xff\xff\xff\xff\xff" + segment_payload
+    out += segment
+    return bytes(out)
+
+
 def count_stsz_samples(path: str) -> int:
     """The sample count the sample table declares (stsz), read by a small
     spec walk — the mux parameters are not the sample table's own answer."""
@@ -404,108 +477,402 @@ def build_two_stream_ogg(tmpdir: str) -> dict:
     }
 
 
-def build_refusals(tmpdir: str) -> list:
+
+
+def count_matroska_frames(path: str) -> int:
+    """The frame count the blocks carry, read by a small spec walk — the
+    mux parameters are not the container's own answer, and ffmpeg's demuxer
+    hands out alt-ref frames the file does not hold."""
+    data = open(path, "rb").read()
+
+    def id_len(b: int) -> int:
+        n = 0
+        for bit in range(7, -1, -1):
+            if b & (1 << bit):
+                n = 8 - bit
+                break
+        return n
+
+    def vint_value(pos: int) -> "tuple[int, int]":
+        length = id_len(data[pos])
+        raw = int.from_bytes(data[pos : pos + length], "big")
+        marker = (1 << (7 * length)) - 1
+        return raw & marker, length
+
+    frames = 0
+
+    def walk(start: int, end: int, in_cluster: bool) -> None:
+        nonlocal frames
+        p = start
+        while p + 2 <= end:
+            length = id_len(data[p])
+            if length == 0 or p + length > end:
+                return
+            eid = int.from_bytes(data[p : p + length], "big")
+            q = p + length
+            if q >= end:
+                return
+            size, slen = vint_value(q)
+            unknown = size == ((1 << (7 * slen)) - 1)
+            payload = q + slen
+            content = (end - payload) if unknown else size
+            if payload + content > end:
+                return
+            if eid == 0x1F43B675:                       # Cluster
+                walk(payload, payload + content, True)
+            elif eid in (0xA3, 0xA1) and in_cluster:    # SimpleBlock / Block
+                r = payload
+                tlen = id_len(data[r])
+                r += tlen + 2 + 1                       # track, timecode, flags
+                flags = data[payload + tlen + 2]
+                lacing = (flags >> 1) & 0x03
+                if lacing == 0:
+                    frames += 1
+                else:
+                    count = data[r] + 1                 # frame count byte
+                    frames += count
+            elif eid in (0x18538067, 0x1549A966, 0x1654AE6B, 0xAE, 0xA0):
+                walk(payload, payload + content, in_cluster)
+            p = payload + content
+
+    walk(0, len(data), False)
+    return frames
+
+def _pyav_webm(tmpdir: str, name: str, codec: str, kind: str) -> dict:
+    script = r'''
+import av, numpy as np, json, sys, math
+from fractions import Fraction
+out = av.open(sys.argv[1], 'w', format='webm')
+kind, codec = sys.argv[2], sys.argv[3]
+if kind == 'audio':
+    st = out.add_stream(codec, rate=48000); st.layout = 'mono'
+    pos = 0
+    while pos < 48000:
+        arr = (14000*np.sin(2*np.pi*440*(np.arange(960)+pos)/48000)).astype(np.int16)
+        f = av.AudioFrame.from_ndarray(arr.reshape(1,-1), format='s16', layout='mono')
+        f.sample_rate = 48000
+        for p in st.encode(f): out.mux(p)
+        pos += 960
+else:
+    st = out.add_stream(codec, rate=24)
+    st.width, st.height, st.pix_fmt = 64, 64, 'yuv420p'
+    st.time_base = Fraction(1, 24)
+    for i in range(10):
+        f = av.VideoFrame(64, 64, 'yuv420p')
+        f.planes[0].update(bytes([ (i*20) % 255 ]) * 4096)
+        f.planes[1].update(bytes([128]) * 1024)
+        f.planes[2].update(bytes([128]) * 1024)
+        f.pts = i
+        f.time_base = Fraction(1, 24)
+        for p in st.encode(f): out.mux(p)
+for p in st.encode(None): out.mux(p)
+out.close()
+r = av.open(sys.argv[1])
+if kind == 'audio':
+    n = sum(1 for _ in r.demux(audio=0))
+else:
+    n = sum(1 for _ in r.demux(video=0))
+s = r.streams[0]
+print(json.dumps({"packets": n, "codec": s.codec_context.name,
+                  "duration_ms": round((r.duration or 0)/1000.0)}))
+'''
+    path = os.path.join(tmpdir, name)
+    out = subprocess.run([VENV, "-c", script, path, kind, codec], capture_output=True, text=True)
+    if out.returncode != 0:
+        raise AssertionError(f"PyAV mux failed: {out.stderr[-400:]}")
+    truth = json.loads(out.stdout.strip().splitlines()[-1])
+    return path, truth
+
+
+def build_opus_webm(tmpdir: str) -> dict:
+    """PyAV-muxed: libopus into WebM, 1 s mono 48 kHz."""
+    path, truth = _pyav_webm(tmpdir, "opus_48000.webm", "libopus", "audio")
+    dest = os.path.join(OGG_DIR.replace("ogg", "webm"), "opus_48000.webm")
+    if os.path.exists(dest):
+        raise AssertionError("opus_48000.webm already exists; the generator never overwrites")
+    os.replace(path, dest)
+    return {
+        "name": "opus_48000.webm",
+        "path": "tests/media/webm/opus_48000.webm",
+        "kind": "webm",
+        "made_by": "PyAV (ffmpeg) mux of libopus into WebM; the decode is refused here (no Opus), the EBML layer is graded against ffmpeg's demux",
+        "pyav_opens": True,
+        "expect": {"container": "webm", "status": "Ok", "doc_type": "webm",
+                   "tracks": 1, "codec": "A_OPUS", "kind": "audio",
+                   "rate": 48000.0, "channels": 1,
+                   "frames": count_matroska_frames(dest),
+                   "pyav_packets": truth["packets"],
+                   "duration_ms_at_least": truth["duration_ms"] - 5},
+        "note": "the manifest's frames count is the blocks' own (the sample-table lesson again); "
+                "ffmpeg's demuxer may hand out alt-ref frames the file does not hold, which is "
+                "recorded as pyav_packets and graded against itself",
+    }
+
+
+def build_vp8_webm(tmpdir: str) -> dict:
+    path, truth = _pyav_webm(tmpdir, "vp8_64x64.webm", "libvpx", "video")
+    dest = os.path.join(OGG_DIR.replace("ogg", "webm"), "vp8_64x64.webm")
+    if os.path.exists(dest):
+        raise AssertionError("vp8_64x64.webm already exists; the generator never overwrites")
+    os.replace(path, dest)
+    return {
+        "name": "vp8_64x64.webm",
+        "path": "tests/media/webm/vp8_64x64.webm",
+        "kind": "webm",
+        "made_by": "PyAV (ffmpeg) mux of libvpx VP8 into WebM, 10 frames of 64x64; the decode is refused here (no VP8)",
+        "pyav_opens": True,
+        "expect": {"container": "webm", "status": "Ok", "doc_type": "webm",
+                   "tracks": 1, "codec": "V_VP8", "kind": "video",
+                   "width": 64, "height": 64,
+                   "frames": count_matroska_frames(dest),
+                   "pyav_packets": truth["packets"]},
+    }
+
+
+def build_vp9_webm(tmpdir: str) -> dict:
+    path, truth = _pyav_webm(tmpdir, "vp9_64x64.webm", "libvpx-vp9", "video")
+    dest = os.path.join(OGG_DIR.replace("ogg", "webm"), "vp9_64x64.webm")
+    if os.path.exists(dest):
+        raise AssertionError("vp9_64x64.webm already exists; the generator never overwrites")
+    os.replace(path, dest)
+    return {
+        "name": "vp9_64x64.webm",
+        "path": "tests/media/webm/vp9_64x64.webm",
+        "kind": "webm",
+        "made_by": "PyAV (ffmpeg) mux of libvpx-vp9 VP9 into WebM, 10 frames of 64x64; the decode is refused here (no VP9)",
+        "pyav_opens": True,
+        "expect": {"container": "webm", "status": "Ok", "doc_type": "webm",
+                   "tracks": 1, "codec": "V_VP9", "kind": "video",
+                   "width": 64, "height": 64,
+                   "frames": count_matroska_frames(dest),
+                   "pyav_packets": truth["packets"]},
+    }
+
+
+def build_minimal_webm(tmpdir: str) -> dict:
+    """Hand-built: the specification's own EBML — one VP8-named track and one
+    cluster whose blocks carry plain, Xiph-laced and fixed-laced frames."""
+    data = minimal_webm([
+        (1, 0, b"\x11" * 40),                       # plain block
+        (1, 40, b"\x22" * 255 + b"\x22" * 10),     # laced below
+        (1, 83, b"\x33" * 20),
+    ])
+    # Rebuild frame 2 as a Xiph-laced SimpleBlock: 3 frames of 8 bytes each,
+    # lengths 8, 8, 8 — the lacing table carries (3-1) length bytes of 8.
+    plain = b"\x11" * 40
+    laced_frames = [b"\x22" * 8, b"\x22" * 8, b"\x22" * 8]
+    laced_payload = ebml_id(1 | 0x80) + struct.pack(">h", 40) + bytes([0x02 | 0x80, 3 - 1, 8, 8]) + b"".join(laced_frames)
+    fixed_frames = [b"\x33" * 8, b"\x33" * 4]
+    fixed_payload = ebml_id(1 | 0x80) + struct.pack(">h", 83) + bytes([0x04, 2 - 1]) + b"".join(fixed_frames)
+    data = minimal_webm([(1, 0, plain)])  # header/info/tracks only
+    # Splice our own cluster in place of the generated one: simplest honest
+    # path — rebuild the whole file from the pieces.
+    header_end = data.find(ebml_id(0x18538067))
+    head = data[:header_end]
+    segment_children = ebml_element(0x1549A966, ebml_element(0x2AD7B1, ebml_uint(1000000)) +
+                                    ebml_element(0x4489, struct.pack(">d", 42.0)))
+    entry = (ebml_element(0xD7, ebml_uint(1)) + ebml_element(0x83, ebml_uint(1)) +
+             ebml_element(0x86, b"V_VP8") +
+             ebml_element(0xE0, ebml_element(0xB0, ebml_uint(64)) + ebml_element(0xBA, ebml_uint(64))))
+    segment_children += ebml_element(0x1654AE6B, ebml_element(0xAE, entry))
+    cluster_children = ebml_element(0xE7, ebml_uint(0))
+    for payload, flags in ((plain, 0x80), (laced_payload, None), (fixed_payload, None)):
+        if flags is None:
+            cluster_children += ebml_element(0xA3, payload)
+        else:
+            block = ebml_id(1 | 0x80) + struct.pack(">h", 0) + bytes([flags]) + payload
+            cluster_children += ebml_element(0xA3, block)
+    segment_children += ebml_element(0x1F43B675, cluster_children)
+    segment = ebml_id(0x18538067) + b"\x01\xff\xff\xff\xff\xff\xff\xff" + segment_children
+    data = head + segment
+    dest = os.path.join(OGG_DIR.replace("ogg", "webm"), "minimal_laced.webm")
+    if os.path.exists(dest):
+        raise AssertionError("minimal_laced.webm already exists; the generator never overwrites")
+    open(dest, "wb").write(data)
+    # The frame count the specification's own walk gives: 1 plain + 3 Xiph
+    # + 2 fixed = 6 frames, at 0, 40, and 83 ms.
+    return {
+        "name": "minimal_laced.webm",
+        "path": "tests/media/webm/minimal_laced.webm",
+        "kind": "webm",
+        "made_by": "hand-built EBML (RFC 8794 + Matroska): one VP8-named track, one cluster with a plain block, a Xiph-laced 3-frame block and a fixed-laced 2-frame block",
+        "pyav_opens": False,
+        "expect": {"container": "webm", "status": "Ok", "doc_type": "webm",
+                   "tracks": 1, "codec": "V_VP8", "kind": "video",
+                   "width": 64, "height": 64,
+                   "frames": 6,
+                   "frame0_ms": 0, "frame1_ms": 40, "frame2_ms": 40,
+                   "laced_frame_sizes": [8, 8, 8]},
+    }
+
+
+def build_refusals(tmpdir: str, only: "str | None" = None) -> list:
     """The refusal fixtures: structurally broken files the parsers must
     refuse, each broken in one named way."""
     out = []
-    good = bytearray(mp4_pcm_file(b"ipcm", 1, 16, 8000,
-                                  [struct.pack("<h", i % 97) for i in range(50)],
-                                  (0, 16)))
-    # 1. stco offset past the file: the mdat offset is moved up.
-    b = bytearray(good)
-    i = b.find(b"stco")
-    stco_data_at = i + 12             # size, type, version/flags, entry_count, then the first offset
-    struct.pack_into(">I", b, stco_data_at, len(b) + 64)
-    path = os.path.join(MP4_DIR, "refused_chunk_offset_past_file.mp4")
-    open(path, "wb").write(bytes(b))
-    out.append({"name": "refused_chunk_offset_past_file.mp4", "path": "tests/media/mp4/refused_chunk_offset_past_file.mp4",
-                "kind": "mp4", "made_by": "hand-built: stco's chunk offset points past the file",
-                "pyav_opens": False,
-                "expect": {"container": "mp4", "status": "Malformed",
-                           "reason_contains": "past the file"}})
-    # 2. no moov at all.
-    b = bytearray(good)
-    i = b.find(b"moov")
-    size = struct.unpack_from(">I", b, i - 4)[0]
-    del b[i - 4 : i - 4 + size]
-    struct.pack_into(">I", b, 0, len(b))   # nothing precedes moov here but ftyp: fix nothing
-    # ftyp already patched? ftyp came first; the deleted moov leaves mdat.
-    path = os.path.join(MP4_DIR, "refused_no_moov.mp4")
-    open(path, "wb").write(bytes(b))
-    out.append({"name": "refused_no_moov.mp4", "path": "tests/media/mp4/refused_no_moov.mp4",
-                "kind": "mp4", "made_by": "hand-built: the moov box is cut out",
-                "pyav_opens": False,
-                "expect": {"container": "mp4", "status": "NotMp4",
-                           "reason_contains": "no moov"}})
-    # 3. a truncated box: the last box's size runs past the file.
-    b = bytearray(good[:-10])
-    path = os.path.join(MP4_DIR, "refused_truncated_box.mp4")
-    open(path, "wb").write(bytes(b))
-    out.append({"name": "refused_truncated_box.mp4", "path": "tests/media/mp4/refused_truncated_box.mp4",
-                "kind": "mp4", "made_by": "hand-built: the last box is cut short",
-                "pyav_opens": False,
-                "expect": {"container": "mp4", "status": "Malformed",
-                           "reason_contains": "past the file"}})
-    # 4. Ogg: a page whose CRC is wrong.
-    ok = ogg_packet_stream([b"\x01vorbis" + bytes(range(20))], serial=7,
-                           granules=[0, 24])
-    bad = bytearray(ok)
-    bad[40] ^= 0xFF                        # somewhere in the payload
-    # The CRC is recomputed honestly over the corrupted page, so the file is
-    # self-consistent but the payload differs from what... no: a wrong CRC is
-    # the point. Keep the original CRC (of the uncorrupted page) over the
-    # corrupted bytes: the check must fail.
-    path = os.path.join(OGG_DIR, "refused_bad_crc.ogg")
-    open(path, "wb").write(bytes(bad))
-    out.append({"name": "refused_bad_crc.ogg", "path": "tests/media/ogg/refused_bad_crc.ogg",
-                "kind": "ogg", "made_by": "hand-built: one payload byte flipped under the original CRC",
-                "pyav_opens": False,
-                "expect": {"container": "ogg", "status": "Malformed",
-                           "reason_contains": "CRC"}})
-    # 5. Ogg: a page that claims continuation with no unfinished packet.
-    ident = b"\x01vorbis" + bytes(range(20))
-    p1 = ogg_page(ident[:10], 9, 0, 0x02, -1, bytes([10]))      # 10 bytes: no lacing<255... use lacing 255? none here
-    # Make the first page's segment table end at 255 so the packet stays open:
-    payload255 = ident + bytes(255 - len(ident))
-    p1 = ogg_page(payload255, 9, 0, 0x02, -1, bytes([255]))     # open packet
-    p2 = ogg_page(bytes([1]), 9, 1, 0x00, 24, bytes([1]))       # ends it
-    p3 = ogg_page(b"\x00" * 4, 9, 2, 0x04, 48, bytes([4]))
-    good_ogg = p1 + p2 + p3
-    cont = bytearray(good_ogg)
-    # Flip the first page's continued flag ON: it opens with bos|continued,
-    # which claims continuation of a packet no page opened.
-    cont[5] = 0x02 | 0x01
-    # Recompute the CRC so ONLY the structure is wrong, not the checksum.
-    import struct as _s
-    cont[22:26] = b"\x00\x00\x00\x00"
-    crc = ogg_crc(bytes(cont[:27 + cont[26] + 255]))
-    cont[22:26] = _s.pack("<I", crc)
-    path = os.path.join(OGG_DIR, "refused_continued_first.ogg")
-    open(path, "wb").write(bytes(cont))
-    out.append({"name": "refused_continued_first.ogg", "path": "tests/media/ogg/refused_continued_first.ogg",
-                "kind": "ogg", "made_by": "hand-built: the stream's first page claims packet continuation",
-                "pyav_opens": False,
-                "expect": {"container": "ogg", "status": "Malformed",
-                           "reason_contains": "continues a packet no previous page opened"}})
+    want_mp4 = only in (None, "mp4")
+    want_ogg = only in (None, "ogg")
+    want_webm = only in (None, "webm")
+    if want_mp4:
+        good = bytearray(mp4_pcm_file(b"ipcm", 1, 16, 8000,
+                                      [struct.pack("<h", i % 97) for i in range(50)],
+                                      (0, 16)))
+        # 1. stco offset past the file: the mdat offset is moved up.
+        b = bytearray(good)
+        i = b.find(b"stco")
+        stco_data_at = i + 12          # size, type, version/flags, entry_count, then the first offset
+        struct.pack_into(">I", b, stco_data_at, len(b) + 64)
+        path = os.path.join(MP4_DIR, "refused_chunk_offset_past_file.mp4")
+        open(path, "wb").write(bytes(b))
+        out.append({"name": "refused_chunk_offset_past_file.mp4", "path": "tests/media/mp4/refused_chunk_offset_past_file.mp4",
+                    "kind": "mp4", "made_by": "hand-built: stco's chunk offset points past the file",
+                    "pyav_opens": False,
+                    "expect": {"container": "mp4", "status": "Malformed",
+                               "reason_contains": "past the file"}})
+        # 2. no moov at all.
+        b = bytearray(good)
+        i = b.find(b"moov")
+        size = struct.unpack_from(">I", b, i - 4)[0]
+        del b[i - 4 : i - 4 + size]
+        path = os.path.join(MP4_DIR, "refused_no_moov.mp4")
+        open(path, "wb").write(bytes(b))
+        out.append({"name": "refused_no_moov.mp4", "path": "tests/media/mp4/refused_no_moov.mp4",
+                    "kind": "mp4", "made_by": "hand-built: the moov box is cut out",
+                    "pyav_opens": False,
+                    "expect": {"container": "mp4", "status": "NotMp4",
+                               "reason_contains": "no moov"}})
+        # 3. a truncated box: the last box's size runs past the file.
+        b = bytearray(good[:-10])
+        path = os.path.join(MP4_DIR, "refused_truncated_box.mp4")
+        open(path, "wb").write(bytes(b))
+        out.append({"name": "refused_truncated_box.mp4", "path": "tests/media/mp4/refused_truncated_box.mp4",
+                    "kind": "mp4", "made_by": "hand-built: the last box is cut short",
+                    "pyav_opens": False,
+                    "expect": {"container": "mp4", "status": "Malformed",
+                               "reason_contains": "past the file"}})
+    if want_ogg:
+        # 4. Ogg: a page whose CRC is wrong.
+        ok = ogg_packet_stream([b"\x01vorbis" + bytes(range(20))], serial=7,
+                               granules=[0, 24])
+        bad = bytearray(ok)
+        bad[40] ^= 0xFF                        # somewhere in the payload
+        # Keep the original CRC over the corrupted bytes: the check must fail.
+        path = os.path.join(OGG_DIR, "refused_bad_crc.ogg")
+        open(path, "wb").write(bytes(bad))
+        out.append({"name": "refused_bad_crc.ogg", "path": "tests/media/ogg/refused_bad_crc.ogg",
+                    "kind": "ogg", "made_by": "hand-built: one payload byte flipped under the original CRC",
+                    "pyav_opens": False,
+                    "expect": {"container": "ogg", "status": "Malformed",
+                               "reason_contains": "CRC"}})
+        # 5. Ogg: a page that claims continuation with no unfinished packet.
+        ident = b"\x01vorbis" + bytes(range(20))
+        payload255 = ident + bytes(255 - len(ident))
+        p1 = ogg_page(payload255, 9, 0, 0x02, -1, bytes([255]))     # open packet
+        p2 = ogg_page(bytes([1]), 9, 1, 0x00, 24, bytes([1]))       # ends it
+        p3 = ogg_page(b"\x00" * 4, 9, 2, 0x04, 48, bytes([4]))
+        good_ogg = p1 + p2 + p3
+        cont = bytearray(good_ogg)
+        # The stream's first page claims bos|continued: continuation of a
+        # packet no page opened. The CRC is recomputed so ONLY the structure
+        # is wrong.
+        cont[5] = 0x02 | 0x01
+        cont[22:26] = b"\x00\x00\x00\x00"
+        page_len = 27 + cont[26] + 255
+        crc = ogg_crc(bytes(cont[:page_len]))
+        cont[22:26] = struct.pack("<I", crc)
+        path = os.path.join(OGG_DIR, "refused_continued_first.ogg")
+        open(path, "wb").write(bytes(cont))
+        out.append({"name": "refused_continued_first.ogg", "path": "tests/media/ogg/refused_continued_first.ogg",
+                    "kind": "ogg", "made_by": "hand-built: the stream's first page claims packet continuation",
+                    "pyav_opens": False,
+                    "expect": {"container": "ogg", "status": "Malformed",
+                               "reason_contains": "continues a packet no previous page opened"}})
+    if want_webm:
+        # 6. WebM: not EBML at all.
+        path = os.path.join(OGG_DIR.replace("ogg", "webm"), "refused_not_ebml.webm")
+        open(path, "wb").write(b"this is not an ebml document at all, and it opens with plain text\n")
+        out.append({"name": "refused_not_ebml.webm", "path": "tests/media/webm/refused_not_ebml.webm",
+                    "kind": "webm", "made_by": "hand-built: no EBML header — no container recognises "
+                    "these bytes, so the probe answers container=none; the WebM parser's own NotWebm "
+                    "is graded by the unit suite",
+                    "pyav_opens": False,
+                    "expect": {"container": "none", "status": "NotMp4"}})
+        # 7. WebM: a Matroska DocType, which is not WebM.
+        # The same document, whose DocType says matroska: only the words
+        # are wrong, the structure is whole.
+        matroska = minimal_webm([(1, 0, b"\x11" * 8)], doc_type=b"matroska")
+        path = os.path.join(OGG_DIR.replace("ogg", "webm"), "refused_doctype_matroska.webm")
+        open(path, "wb").write(bytes(matroska))
+        out.append({"name": "refused_doctype_matroska.webm", "path": "tests/media/webm/refused_doctype_matroska.webm",
+                    "kind": "webm", "made_by": "hand-built: the EBML header's DocType says matroska",
+                    "pyav_opens": False,
+                    "expect": {"container": "webm", "status": "NotWebm",
+                               "reason_contains": "is not WebM"}})
+        # 8. WebM: a block names a track no entry declares.
+        bad_track = bytearray(minimal_webm([(1, 0, b"\x11" * 8)]))
+        cluster_at = bad_track.find(ebml_id(0x1F43B675))
+        block_at = bad_track.find(ebml_id(0xA3), cluster_at)    # the SimpleBlock
+        j = bad_track.find(ebml_id(1 | 0x80), block_at)         # its track byte
+        bad_track[j] = 0x89                      # track 9, undeclared
+        path = os.path.join(OGG_DIR.replace("ogg", "webm"), "refused_block_track_undeclared.webm")
+        open(path, "wb").write(bytes(bad_track))
+        out.append({"name": "refused_block_track_undeclared.webm", "path": "tests/media/webm/refused_block_track_undeclared.webm",
+                    "kind": "webm", "made_by": "hand-built: the cluster's block names track 9, which no track entry declares",
+                    "pyav_opens": False,
+                    "expect": {"container": "webm", "status": "Malformed",
+                               "reason_contains": "no track entry declares"}})
+        # 9. WebM: a truncated document (the file ends inside the cluster).
+        good = minimal_webm([(1, 0, b"\x11" * 40), (1, 40, b"\x22" * 30)])
+        path = os.path.join(OGG_DIR.replace("ogg", "webm"), "refused_truncated_cluster.webm")
+        open(path, "wb").write(good[: len(good) - 12])
+        out.append({"name": "refused_truncated_cluster.webm", "path": "tests/media/webm/refused_truncated_cluster.webm",
+                    "kind": "webm", "made_by": "hand-built: the file ends inside the cluster's last block",
+                    "pyav_opens": False,
+                    "expect": {"container": "webm", "status": "Malformed",
+                               "reason_contains": "runs past"}})
     return out
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Build the media demux fixtures and their manifest")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--only", choices=("mp4", "ogg", "webm"),
+                    help="build one container family only, and merge its manifest entries "
+                         "with the others' recorded ones; existing files of that family "
+                         "are removed first, the other families' bytes are never touched")
     args = ap.parse_args()
 
     os.makedirs(MP4_DIR, exist_ok=True)
     os.makedirs(OGG_DIR, exist_ok=True)
+    os.makedirs(OGG_DIR.replace("ogg", "webm"), exist_ok=True)
     import tempfile
+    import glob
+    only = args.only
+    webm_dir = OGG_DIR.replace("ogg", "webm")
+    if only == "mp4":
+        for f in glob.glob(os.path.join(MP4_DIR, "*")):
+            os.remove(f)
+    elif only == "ogg":
+        for f in glob.glob(os.path.join(OGG_DIR, "*")):
+            os.remove(f)
+    elif only == "webm":
+        for f in glob.glob(os.path.join(webm_dir, "*")):
+            os.remove(f)
     fixtures = []
     with tempfile.TemporaryDirectory(prefix="litebird_media_demux_") as tmpdir:
-        fixtures.append(build_pcm_sowt_mov(tmpdir))
-        fixtures.append(build_aac_mp4(tmpdir))
-        fixtures.append(build_opus_ogg(tmpdir))
-        fixtures.append(build_ipcm_mp4(tmpdir))
-        fixtures.append(build_two_stream_ogg(tmpdir))
-        fixtures.extend(build_refusals(tmpdir))
+        if only in (None, "mp4"):
+            fixtures.append(build_pcm_sowt_mov(tmpdir))
+            fixtures.append(build_aac_mp4(tmpdir))
+            fixtures.append(build_ipcm_mp4(tmpdir))
+        if only in (None, "ogg"):
+            fixtures.append(build_opus_ogg(tmpdir))
+            fixtures.append(build_two_stream_ogg(tmpdir))
+        if only in (None, "webm"):
+            fixtures.append(build_opus_webm(tmpdir))
+            fixtures.append(build_vp8_webm(tmpdir))
+            fixtures.append(build_vp9_webm(tmpdir))
+            fixtures.append(build_minimal_webm(tmpdir))
+        fixtures.extend(build_refusals(tmpdir, only))
 
     if args.dry_run:
         print(f"Dry run: {len(fixtures)} fixture(s) built, manifest not written.")

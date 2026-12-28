@@ -590,6 +590,7 @@ struct JsIntrinsics {
     JsObject* intl_listformat_proto{nullptr};
     JsObject* intl_pluralrules_proto{nullptr};
     JsObject* intl_collator_proto{nullptr};
+    JsObject* intl_displaynames_proto{nullptr};
     /// Intl objects that native closures reach by raw pointer and nothing in
     /// the script heap points to (the Segmenter prototypes). Traced with the
     /// realm, so the collector keeps them for as long as it exists.

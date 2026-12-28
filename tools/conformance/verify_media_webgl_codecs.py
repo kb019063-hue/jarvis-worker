@@ -500,6 +500,200 @@ def parse_ogg_independently(data: bytes) -> dict:
     return out
 
 
+
+def parse_matroska_independently(data: bytes) -> dict:
+    """An EBML/Matroska walk written from RFC 8794 and the Matroska spec:
+    variable-length IDs and sizes, the DocType, Info's scale and duration,
+    Tracks' entries, and Clusters' blocks with their lacing — the oracle's
+    own answer, not the engine's."""
+    out: dict = {"status": "Malformed", "tracks": [], "frames": []}
+
+    def id_len(b: int) -> int:
+        for bit in range(7, -1, -1):
+            if b & (1 << bit):
+                return 8 - bit
+        return 0
+
+    def elements(start: int, end: int):
+        p = start
+        while p < end:
+            length = id_len(data[p]) if p < end else 0
+            if length == 0 or p + length > end:
+                out["error"] = "an element ID runs past its parent"
+                return
+            eid = int.from_bytes(data[p : p + length], "big")
+            q = p + length
+            if q >= end:
+                out["error"] = "an element size runs past its parent"
+                return
+            slen = id_len(data[q])
+            if slen == 0 or q + slen > end:
+                out["error"] = "an element size runs past its parent"
+                return
+            raw = int.from_bytes(data[q : q + slen], "big")
+            marker = (1 << (7 * slen)) - 1
+            size = raw & marker
+            unknown = size == marker
+            payload = q + slen
+            content = (end - payload) if unknown else size
+            if payload + content > end:
+                out["error"] = "an element's payload runs past its parent"
+                return
+            yield eid, payload, content, unknown
+            if out.get("error"):
+                return
+            p = payload + content
+
+    scale = 1000000
+    duration = 0.0
+
+    def walk(start: int, end: int, in_cluster: bool, cluster_ticks: int) -> None:
+        nonlocal scale, duration
+        for eid, payload, content, unknown in elements(start, end):
+            if out.get("error"):
+                return
+            pend = payload + content
+            if eid == 0x1A45DFA3:                       # EBML header
+                for cid, cp, cc, _ in elements(payload, pend):
+                    if cid == 0x4282:
+                        out["doc_type"] = data[cp : cp + cc].decode("latin1")
+            elif eid == 0x18538067 or eid == 0xAE or eid == 0xA0:   # Segment/TrackEntry/BlockGroup
+                walk(payload, pend, in_cluster, cluster_ticks)
+            elif eid == 0x1549A966:                     # Info
+                for cid, cp, cc, _ in elements(payload, pend):
+                    if cid == 0x2AD7B1:
+                        scale = int.from_bytes(data[cp : cp + cc], "big") or 1000000
+                    elif cid == 0x4489:
+                        raw = data[cp : cp + cc]
+                        if len(raw) == 8:
+                            import struct as _s
+                            duration = _s.unpack(">d", raw)[0] * scale
+                        elif len(raw) == 4:
+                            import struct as _s
+                            duration = _s.unpack(">f", raw)[0] * scale
+            elif eid == 0x1654AE6B:                     # Tracks
+                for tid, tp, tc, _ in elements(payload, pend):
+                    if tid == 0xAE:
+                        track = {"codec": "", "kind": "other"}
+                        for fid, fp, fc, _ in elements(tp, tp + tc):
+                            if fid == 0xD7:
+                                track["number"] = int.from_bytes(data[fp : fp + fc], "big")
+                            elif fid == 0x83:
+                                ttype = int.from_bytes(data[fp : fp + fc], "big")
+                                track["kind"] = "video" if ttype == 1 else ("audio" if ttype == 2 else "other")
+                            elif fid == 0x86:
+                                track["codec"] = data[fp : fp + fc].decode("latin1")
+                            elif fid == 0xE0:
+                                for vid, vp, vc, _ in elements(fp, fp + fc):
+                                    if vid == 0xB0:
+                                        track["width"] = int.from_bytes(data[vp : vp + vc], "big")
+                                    elif vid == 0xBA:
+                                        track["height"] = int.from_bytes(data[vp : vp + vc], "big")
+                            elif fid == 0xE1:
+                                for aid, ap, ac, _ in elements(fp, fp + fc):
+                                    if aid == 0xB5:
+                                        import struct as _s
+                                        rawf = data[ap : ap + ac]
+                                        track["rate"] = (_s.unpack(">d", rawf)[0] if len(rawf) == 8
+                                                         else _s.unpack(">f", rawf)[0])
+                                    elif aid == 0x9F:
+                                        track["channels"] = int.from_bytes(data[ap : ap + ac], "big")
+                        out["tracks"].append(track)
+            elif eid == 0x1F43B675:                     # Cluster
+                ticks = cluster_ticks
+                # The timecode element comes first in honest files; a pass to
+                # find it, then a pass for the blocks, is what the spec orders.
+                for cid, cp, cc, _ in elements(payload, pend):
+                    if cid == 0xE7:
+                        ticks = int.from_bytes(data[cp : cp + cc], "big")
+                for bid, bp, bc, _ in elements(payload, pend):
+                    if bid == 0xA3:                     # SimpleBlock
+                        read_block_independently(bp, bc, ticks, scale)
+                    elif bid == 0xA0:                   # BlockGroup
+                        for gid, gp, gc, _ in elements(bp, bp + bc):
+                            if gid == 0xA1:
+                                read_block_independently(gp, gc, ticks, scale, keyframe=False)
+
+    def read_block_independently(payload: int, size: int, ticks: int, scale: int,
+                                 keyframe: "bool | None" = True) -> None:
+        p = payload
+        tlen = id_len(data[p])
+        track = int.from_bytes(data[p : p + tlen], "big") & ((1 << (7 * tlen)) - 1)
+        p += tlen
+        rel = int.from_bytes(data[p : p + 2], "big")
+        if rel >= 0x8000:
+            rel -= 0x10000
+        p += 2
+        flags = data[p]
+        p += 1
+        kf = (flags & 0x80) != 0 if keyframe else False
+        lacing = (flags >> 1) & 0x03
+        timestamp = ticks * scale + rel * scale
+        if lacing == 0:
+            out["frames"].append({"track": track, "timestamp": timestamp,
+                                  "offset": p, "size": size - (p - payload), "keyframe": kf})
+            return
+        count = data[p] + 1
+        p += 1
+        if lacing == 1:                                  # Xiph
+            sizes = []
+            acc = 0
+            for _ in range(count - 1):
+                s = data[p]
+                sizes.append(s)
+                acc += s
+                p += 1
+            sizes.append(size - (p - payload) - acc)
+            for s in sizes:
+                out["frames"].append({"track": track, "timestamp": timestamp,
+                                      "offset": p, "size": s, "keyframe": kf})
+                p += s
+        elif lacing == 2:                                # fixed
+            rest = size - (p - payload)
+            each = rest // count
+            for _ in range(count):
+                out["frames"].append({"track": track, "timestamp": timestamp,
+                                      "offset": p, "size": each, "keyframe": kf})
+                p += each
+        else:                                            # EBML lacing
+            slen = id_len(data[p])
+            first = int.from_bytes(data[p : p + slen], "big") & ((1 << (7 * slen)) - 1)
+            p += slen
+            sizes = [first]
+            prev = first
+            for _ in range(count - 2):
+                dlen = id_len(data[p])
+                raw = int.from_bytes(data[p : p + dlen], "big") & ((1 << (7 * dlen)) - 1)
+                modulus = 1 << (7 * dlen)
+                delta = raw if raw < modulus // 2 else raw - modulus
+                prev += delta
+                sizes.append(prev)
+                p += dlen
+            sizes.append(size - (p - payload) - sum(sizes))
+            for s in sizes:
+                out["frames"].append({"track": track, "timestamp": timestamp,
+                                      "offset": p, "size": s, "keyframe": kf})
+                p += s
+
+    if len(data) < 4 or data[:4] != bytes([0x1A, 0x45, 0xDF, 0xA3]):
+        out["status"] = "NotWebm"
+        out["error"] = "no EBML header"
+        return out
+    walk(0, len(data), False, 0)
+    if out.get("error"):
+        out["status"] = "Malformed"
+        return out
+    if out.get("doc_type") != "webm":
+        out["status"] = "NotWebm"
+        return out
+    out["duration"] = duration
+    out["scale"] = scale
+    for t in out["tracks"]:
+        t["frames"] = sum(1 for f in out["frames"] if f["track"] == t.get("number"))
+    out["status"] = "Ok"
+    return out
+
+
 def probe_media(binary: Path, media_path: str, pcm_out: "str | None" = None):
     cmd = [str(binary.parent / "media_check"), "--probe-media", media_path]
     if pcm_out is not None:
@@ -633,7 +827,7 @@ def verify_demux(binary: Path, corpus: dict, quiet: bool = False) -> tuple[int, 
                     )
                     check(f"{fx['name']} pcm bytes vs the sample table", as_int == expect_bytes,
                           f"the decode's {len(as_int)} bytes differ from the sample table's {len(expect_bytes)}")
-        else:
+        elif exp["container"] == "ogg":
             ind = parse_ogg_independently(data)
             check(f"{fx['name']} independent status", ind.get("status") == "Ok",
                   f"independent parser said {ind.get('status')}: {ind.get('error', '')}")
@@ -659,6 +853,65 @@ def verify_demux(binary: Path, corpus: dict, quiet: bool = False) -> tuple[int, 
                 pd = pyav_demux(str(root_path))
                 check(f"{fx['name']} pyav opens", pd is not None,
                       "ffmpeg refused a file the manifest says it opens")
+        elif exp["container"] == "webm":
+            ind = parse_matroska_independently(data)
+            check(f"{fx['name']} independent status", ind.get("status") == exp["status"],
+                  f"independent parser said {ind.get('status')}: {ind.get('error', '')}")
+            if exp["status"] != "Ok":
+                check(f"{fx['name']} probe status", kv.get("status") == exp["status"],
+                      f"probe said {kv.get('status')}, manifest says {exp['status']}")
+                if kv.get("container") == "webm" and exp.get("reason_contains"):
+                    reason = kv.get("reason", "")
+                    check(f"{fx['name']} reason", exp.get("reason_contains", "") in reason,
+                          f"probe said {reason!r}, manifest wants {exp.get('reason_contains')!r}")
+                continue
+            check(f"{fx['name']} doc_type", kv.get("doc_type") == exp.get("doc_type"),
+                  f"probe {kv.get('doc_type')!r} vs manifest {exp.get('doc_type')!r}")
+            check(f"{fx['name']} independent tracks", len(ind.get("tracks", [])) == exp.get("tracks"),
+                  f"independent parser saw {len(ind.get('tracks', []))}")
+            check(f"{fx['name']} engine tracks", kv.get("tracks") == str(exp.get("tracks")),
+                  f"probe said {kv.get('tracks')}, manifest says {exp.get('tracks')}")
+            check(f"{fx['name']} engine codec", kv.get("track0_codec") == exp.get("codec"),
+                  f"probe {kv.get('track0_codec')!r} vs manifest {exp.get('codec')!r}")
+            check(f"{fx['name']} independent codec",
+                  ind["tracks"][0]["codec"] == exp.get("codec"),
+                  f"independent parser {ind['tracks'][0]['codec']!r} vs manifest {exp.get('codec')!r}")
+            if "rate" in exp:
+                check(f"{fx['name']} engine rate",
+                      abs(float(kv.get("track0_rate") or 0) - exp["rate"]) < 0.5,
+                      f"probe {kv.get('track0_rate')} vs manifest {exp['rate']}")
+            if "channels" in exp:
+                check(f"{fx['name']} engine channels", kv.get("track0_channels") == str(exp["channels"]),
+                      f"probe {kv.get('track0_channels')} vs manifest {exp['channels']}")
+            if "width" in exp:
+                check(f"{fx['name']} engine width", kv.get("track0_width") == str(exp["width"]),
+                      f"probe {kv.get('track0_width')} vs manifest {exp['width']}")
+                check(f"{fx['name']} engine height", kv.get("track0_height") == str(exp["height"]),
+                      f"probe {kv.get('track0_height')} vs manifest {exp['height']}")
+            check(f"{fx['name']} engine frames", kv.get("track0_frames") == str(exp["frames"]),
+                  f"probe {kv.get('track0_frames')} vs manifest {exp['frames']}")
+            check(f"{fx['name']} independent frames", ind["tracks"][0].get("frames") == exp["frames"],
+                  f"independent parser {ind['tracks'][0].get('frames')} vs manifest {exp['frames']}")
+            if "duration_ms_at_least" in exp:
+                engine_ms = float(kv.get("duration_ns") or 0) / 1e6
+                check(f"{fx['name']} duration", engine_ms >= exp["duration_ms_at_least"],
+                      f"engine {engine_ms} ms vs ffmpeg's {exp['duration_ms_at_least']} ms floor")
+            if "frame0_ms" in exp:
+                for i, ms in enumerate((exp["frame0_ms"], exp["frame1_ms"], exp["frame2_ms"])):
+                    want_ns = ms * 1000000
+                    check(f"{fx['name']} frame{i} timestamp",
+                          kv.get(f"frame{i}_timestamp") == str(want_ns),
+                          f"probe {kv.get(f'frame{i}_timestamp')} vs manifest {want_ns}")
+                for i, s in enumerate(exp.get("laced_frame_sizes", [])):
+                    check(f"{fx['name']} laced frame{i} size",
+                          kv.get(f"frame{1 + i}_size") == str(s),
+                          f"probe {kv.get(f'frame{1 + i}_size')} vs manifest {s}")
+            if pyav is not None and fx.get("pyav_opens"):
+                pd = pyav_demux(str(root_path))
+                want = exp.get("pyav_packets", exp["frames"])
+                check(f"{fx['name']} pyav packets", pd is not None and pd["packets"] == want,
+                      f"ffmpeg demuxed {pd['packets'] if pd else None}, manifest says {want}")
+
 
     # The fuzz half: deterministic byte flips must never crash the parsers.
     import random

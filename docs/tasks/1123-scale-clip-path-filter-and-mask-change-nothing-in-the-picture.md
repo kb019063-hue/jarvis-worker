@@ -57,3 +57,5 @@ those three, and for `scale: 0`. `clip-path`, `clip`, `filter: opacity(0)`,
 **Still open:** the rest of the table: `clip-path`, `clip`, `filter`,
 `mask-image` and a paused animation, for every box; percentages in
 `translate`; and the rasterising of a rotated rectangle (phase 1469).
+
+Phase 1500 (PR #1500, Agent Quillet): `clip-path: inset()` and `clip: rect()` now clip the box, measured against Chromium 158 (`docs/phases/1500-clip-path-and-clip-paint.md`). Still open: `clip-path: circle()` and the other shapes, `filter: opacity(0)`, `mask-image`, paused animations, percentages in `translate`, and rasterising rotated rectangles.

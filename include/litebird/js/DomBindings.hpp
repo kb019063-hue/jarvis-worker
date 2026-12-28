@@ -1095,6 +1095,11 @@ bool image_element_complete(const Element& element);
 JsValue iframe_content_window(Realm& caller_realm, Element& iframe);
 JsValue iframe_content_document(Realm& caller_realm, Element& iframe);
 Realm* browsing_realm_of(const Document& document);
+/// True when `document` is the retained document of a removed frame: the
+/// realm made for it stands and is alive, but detached, so
+/// `browsing_realm_of` answers null for it. A document with no realm at all
+/// (DOMParser's, an XML tree) is not one. Phase 1498.
+bool document_is_detached_frame(const Document& document);
 bool same_effective_origin(const Realm& a, const Realm& b);
 void register_interpreter_for_realm(uint64_t realm_id, void* interp);
 void* find_interpreter_for_realm(uint64_t realm_id);

@@ -79,17 +79,21 @@ engine's for all five Body members and predates this pull request.
   source files reverted the same run aborts on the line count, because the
   script's chain stops at the first `formData` that is not there; restored, it
   passes.
-- `make -j2 test`: all 1,297 suites passed, plus the 114 cross-origin checks.
+- `make -j2 test`: all 1,320 suites passed, plus the 114 cross-origin checks.
 - `python3 tools/ci/check_suites.py`: `ok`.
 - `python3 tools/ci/check_docs.py --base origin/main`: `0 failure(s)`.
-- `make wpt`: **12,085 of 12,630 subtests pass in 476 files, 545 fail as
-  listed, 0 fail and are not listed** — three rows of
+- `make wpt`: **19,079 of 20,137 subtests pass in 507 files, 1,058 fail as
+  listed, 0 fail and are not listed** — 73 rows of
   `tests/wpt/expected-failures.txt` went with it, since they were waiting for
-  this reader: `response-error-from-stream.any.js`'s `ReadableStream start()`
-  and `pull()` errors propagating to `Response.formData()`, and
-  `response-stream-bad-chunk.any.js`'s non-`Uint8Array` chunk. They had failed
-  as `no-body-form-data` and now pass, which is what the list's own rule asks
-  be recorded.
+  this reader and now pass: the 3 of `fetch/api/response`
+  (`response-error-from-stream.any.js`'s `ReadableStream start()` and `pull()`
+  errors propagating to `Response.formData()`, and
+  `response-stream-bad-chunk.any.js`'s non-`Uint8Array` chunk) and the 70 of
+  `url/urlencoded-parser.any.js` (35 inputs, each read through a `Request` and
+  a `Response`), all listed as `no-body-form-data`. The corpus and the floor
+  are `main`'s at the merge (19,001 and 20,137 in 507 files after `url/` was
+  vendored); `WPT_FLOOR` and the ledger move from 19,001 to 19,079 with this
+  measurement.
 
 ## What is still open
 

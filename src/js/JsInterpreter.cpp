@@ -2,6 +2,7 @@
 #include "litebird/common/TerminalText.hpp"
 #include "litebird/js/BuiltinsIntl.hpp"
 #include "litebird/js/CacheStorage.hpp"
+#include "litebird/js/ServiceWorker.hpp"
 #include "litebird/js/TypedArray.hpp"
 #include "litebird/wasm/Wasm.hpp"
 #include "litebird/dom/Element.hpp"
@@ -846,9 +847,10 @@ bool JsInterpreter::load_xml_page(std::string_view xml_bytes, const std::string&
 }
 
 std::shared_ptr<BytecodeFunction> JsInterpreter::compile_to_bytecode(std::string_view source) {
-    JsLexer lexer(source);
+    auto text = std::make_shared<const std::string>(source);
+    JsLexer lexer(*text);
     auto tokens = lexer.tokenize_all();
-    JsParser parser(tokens);
+    JsParser parser(std::move(tokens), text);
     auto program = parser.parse_program();
     BytecodeCompiler compiler;
     return compiler.compile(program.get());
@@ -865,6 +867,15 @@ JsValue JsInterpreter::eval(std::string_view source) {
 }
 
 JsValue JsInterpreter::eval_bytecode(std::string_view source) {
+    JsIntrinsics* prev_intrinsics = &JsIntrinsics::get();
+    JsIntrinsics::set_current(m_realm.get());
+    struct RestoreIntrinsics {
+        JsIntrinsics* prev;
+        ~RestoreIntrinsics() { JsIntrinsics::set_current(prev); }
+    } restore_guard{prev_intrinsics};
+
+    m_vm.globals().clear();
+    m_vm.set_global_object(m_global_object);
     for (const auto& binding : m_global_env->bindings()) {
         m_vm.set_global(binding.name, binding.value);
     }
@@ -897,7 +908,17 @@ JsValue JsInterpreter::eval_bytecode(std::string_view source) {
         }
         // Microtasks can execute tree-walker functions, so publish VM globals
         // before the outermost script checkpoint, including after a throw.
+        for (const auto& [name, is_const] : fn->global_lexicals) {
+            auto it = m_vm.globals().find(name);
+            if (it != m_vm.globals().end()) {
+                m_global_env->initialize_lexical(name, it->second, is_const);
+            }
+        }
         for (const auto& [k, v] : m_vm.globals()) {
+            if (auto* existing = m_global_env->find_own(k); existing && existing->is_lexical) {
+                if (!existing->is_readonly) existing->value = v;
+                continue;
+            }
             m_global_env->define(k, v);
         }
     }
@@ -1255,10 +1276,11 @@ void JsInterpreter::init_builtins() {
 
     // Function values produced by the bytecode compiler have no native entry
     // point; this runs their body on the tree-walker.
-    JsValue::set_function_caller([this, timer_alive](const JsValue& fn, const std::vector<JsValue>& args, const JsValue* this_val) {
+    JsValue::set_function_caller([this, timer_alive](const JsValue& fn, const std::vector<JsValue>& args,
+                                                     const JsValue* this_val, const JsValue* new_target) {
         if (!timer_alive->load(std::memory_order_relaxed)) return JsValue::make_undefined();
-        if (m_vm.running() && fn.function_bytecode()) return m_vm.call_compiled(fn, args, this_val);
-        return call_legacy_function(fn, args, this_val);
+        if (m_vm.running() && fn.function_bytecode()) return m_vm.call_compiled(fn, args, this_val, new_target);
+        return call_legacy_function(fn, args, this_val, new_target);
     });
 
     // Promise built-in
@@ -1321,6 +1343,15 @@ void JsInterpreter::init_builtins() {
         win_obj.set_property("CacheStorage", cache_globals.storage_ctor);
         win_obj.set_property("Cache", cache_globals.cache_ctor);
         win_obj.set_property("caches", cache_globals.caches);
+    }
+    // ServiceWorkerRegistration and ServiceWorker (Phase 1516): illegal
+    // constructors whose prototypes the container's objects are made with.
+    {
+        auto sw_globals = install_service_worker_builtins();
+        m_global_env->define("ServiceWorkerRegistration", sw_globals.registration_ctor);
+        m_global_env->define("ServiceWorker", sw_globals.worker_ctor);
+        win_obj.set_property("ServiceWorkerRegistration", sw_globals.registration_ctor);
+        win_obj.set_property("ServiceWorker", sw_globals.worker_ctor);
     }
 
     // URL, URLSearchParams, Blob, and File. A window finds every interface by
@@ -1821,22 +1852,40 @@ void JsInterpreter::init_language_builtins() {
     std::weak_ptr<JsEnvironment> global_scope = m_global_env;
     m_global_object.object_val->lookup_fallback =
         std::make_shared<std::function<bool(const std::string&, JsValue&)>>(
-            [global_scope](const std::string& name, JsValue& out) {
+            [this, alive = m_alive, global_scope](const std::string& name, JsValue& out) {
                 auto scope = global_scope.lock();
-                if (!scope) return false;
+                if (!scope || !alive->load()) return false;
                 auto* binding = scope->find_own(name);
-                if (!binding || binding->is_lexical) return false;
+                if (binding && binding->is_lexical) return false;
+                if (m_vm.running()) {
+                    if (m_vm.is_lexical_global(name)) return false;
+                    auto it = m_vm.globals().find(name);
+                    if (it != m_vm.globals().end()) {
+                        out = it->second;
+                        return true;
+                    }
+                }
+                if (!binding) return false;
                 out = binding->value;
                 return true;
             });
     m_global_object.object_val->assign_hook =
         std::make_shared<std::function<bool(const std::string&, const JsValue&)>>(
-            [global_scope](const std::string& name, const JsValue& value) {
+            [this, alive = m_alive, global_scope](const std::string& name, const JsValue& value) {
                 auto scope = global_scope.lock();
-                if (!scope) return false;
+                if (!scope || !alive->load()) return false;
                 auto* binding = scope->find_own(name);
-                if (!binding || binding->is_lexical) return false;
-                if (binding->is_const || binding->is_readonly) return false;
+                if (binding && binding->is_lexical) return false;
+                if (binding && (binding->is_const || binding->is_readonly)) return false;
+                if (m_vm.running()) {
+                    if (m_vm.is_lexical_global(name)) return false;
+                    auto it = m_vm.globals().find(name);
+                    if (it != m_vm.globals().end()) {
+                        it->second = value;
+                        return true;
+                    }
+                }
+                if (!binding) return false;
                 binding->value = value;
                 return true;
             });

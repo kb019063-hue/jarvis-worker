@@ -4304,6 +4304,12 @@ struct InlineItem {
     // formatting context, out of the inline flow), so a word on either side of
     // it is one word and stays on its line beside the float.
     bool glue{false};
+    /// A piece the emergency break of `overflow-wrap: anywhere` or
+    /// `break-word` made (Phase 1216's per-code-point split, CSS Text 4
+    /// §5.5): the style it carries says the word is not breakable, but the
+    /// break it came from is a soft wrap opportunity, so the piece wraps
+    /// like a word of its own and is no unbroken run.
+    bool emergency_breakable{false};
     uint32_t script_context{0};
     SharedComputedStyle style;
     std::shared_ptr<LayoutBox> source_box;
@@ -4542,12 +4548,15 @@ static void collect_items(
         const bool has_bg = bs.is_visible() && (!bs.background_color.is_transparent() || bs.has_background_image);
         const bool has_rad = bs.border_radius > 0.0f;
         const bool has_dec = bs.is_visible() && bs.has_text_decoration();
-        const bool has_bdr = bs.is_visible() && (bs.border_width.left > 0.0f || bs.border_width.top > 0.0f ||
-                             bs.border_width.right > 0.0f || bs.border_width.bottom > 0.0f);
+        // The used border, as on a block (`used_border`): a width under a style that draws nothing
+        // takes no room, so the initial `medium` (3px) under a styleless edge is zero here.
+        const EdgeSizes bdr = used_border(bs.border_width, bs.border_style);
+        const bool has_bdr = bs.is_visible() && (bdr.left > 0.0f || bdr.top > 0.0f ||
+                             bdr.right > 0.0f || bdr.bottom > 0.0f);
 
         const float margin_left = bs.margin.left;
-        const float pad_bdr_left = bs.padding.left + bs.border_width.left;
-        const float pad_bdr_right = bs.padding.right + bs.border_width.right;
+        const float pad_bdr_left = bs.padding.left + bdr.left;
+        const float pad_bdr_right = bs.padding.right + bdr.right;
         const float margin_right = bs.margin.right;
 
         auto push_spacer = [&](float w, bool paint_box) {
@@ -5736,6 +5745,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
         auto is_unbroken_run_item = [&](const InlineItem& item) {
             const bool text = item.type == InlineItem::Type::Text && !item.text.empty() &&
                               item.source_box && item.source_box->box_type == BoxType::TextNode &&
+                              !item.emergency_breakable &&
                               (!item.style || (!item.style->word_break_all &&
                                                !item.style->overflow_wrap_anywhere));
             return text || is_inline_edge_item(item);
@@ -5859,6 +5869,7 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
                         return is_inline_edge(fragment) || is_atomic_image(fragment);
                     });
             const bool item_breakable = is_soft_wrap_space(item) || is_atomic_inline_item(item) ||
+                                        item.emergency_breakable ||
                                         (item.style && (item.style->word_break_all ||
                                                         item.style->overflow_wrap_anywhere));
             const float run_advance = is_unbroken_run_item(item)
@@ -5952,12 +5963,19 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
             // word at 80px is three, the word beginning its own line.
             if (allow_wrap && current_line.fragments.empty() &&
                 current_x + item_advance > line_capacity && item.style &&
-                item.style->overflow_wrap_anywhere &&
+                (item.style->overflow_wrap_anywhere ||
+                 item.style->overflow_wrap_break_word) &&
                 item.type == InlineItem::Type::Text && !item.text.empty() &&
                 item.source_box) {
                 std::vector<InlineItem> pieces;
                 split_text_at_code_points(pieces, item, s, /*glue_counts=*/false);
                 if (pieces.size() > 1) {
+                    // The break the emergency made is a soft wrap
+                    // opportunity, and the word may need it again on the
+                    // next line (`abcd efgh` in a 19.27px box is ab|cd|ef|gh,
+                    // four lines in Chromium 158): each piece wraps like a
+                    // word of its own.
+                    for (auto& piece : pieces) piece.emergency_breakable = true;
                     line_items.erase(line_items.begin() +
                                      static_cast<std::ptrdiff_t>(item_index));
                     line_items.insert(line_items.begin() +

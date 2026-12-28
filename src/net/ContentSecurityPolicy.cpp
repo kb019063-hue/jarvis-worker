@@ -241,6 +241,7 @@ bool parse_source(std::string_view raw, CspSource& out) {
 
 CspPolicy parse_single_policy(std::string_view serialized, bool from_meta) {
     CspPolicy policy;
+    policy.original_policy = std::string(trim_ws(serialized));
     std::size_t pos = 0;
     while (pos <= serialized.size()) {
         const std::size_t semi = serialized.find(';', pos);
@@ -276,30 +277,64 @@ CspPolicy parse_single_policy(std::string_view serialized, bool from_meta) {
     return policy;
 }
 
-const std::vector<CspSource>* effective_directive(const CspPolicy& policy, std::string_view directive) {
+struct EffectiveDirective {
+    std::string_view name;
+    const std::vector<CspSource>* sources{nullptr};
+};
+
+EffectiveDirective find_named(const CspPolicy& policy, std::string_view name) {
+    if (const auto* list = policy.find(name)) return {name, list};
+    return {};
+}
+
+EffectiveDirective effective_directive(const CspPolicy& policy, std::string_view directive) {
     const std::string name = to_lower_ascii(directive);
-    if (const auto* list = policy.find(name)) return list;
+    if (const auto* list = policy.find(name)) {
+        // Keep a stable view into the policy's stored directive name.
+        for (const auto& [dir_name, sources] : policy.directives) {
+            if (dir_name == name) return {dir_name, &sources};
+        }
+        return {directive, list};
+    }
 
     if (name == "script-src-elem" || name == "script-src-attr") {
-        if (const auto* list = policy.find("script-src")) return list;
-        return policy.find("default-src");
+        if (auto found = find_named(policy, "script-src"); found.sources) return found;
+        return find_named(policy, "default-src");
     }
     if (name == "style-src-elem" || name == "style-src-attr") {
-        if (const auto* list = policy.find("style-src")) return list;
-        return policy.find("default-src");
+        if (auto found = find_named(policy, "style-src"); found.sources) return found;
+        return find_named(policy, "default-src");
     }
     if (name == "frame-src") {
-        if (const auto* list = policy.find("child-src")) return list;
-        return policy.find("default-src");
+        if (auto found = find_named(policy, "child-src"); found.sources) return found;
+        return find_named(policy, "default-src");
     }
-    if (name == "base-uri") {
-        // Per CSP3 §6.1.1, base-uri does not fall back to default-src.
-        return nullptr;
+    if (name == "base-uri" || name == "form-action") {
+        // Per CSP3 §6.1.1, base-uri and form-action do not fall back to default-src.
+        return {};
     }
     if (name == "default-src") {
-        return nullptr;
+        return {};
     }
-    return policy.find("default-src");
+    return find_named(policy, "default-src");
+}
+
+void push_violation(std::vector<CspViolation>* out,
+                    std::string_view document_uri,
+                    std::string_view blocked_uri,
+                    std::string_view violated_directive,
+                    std::string_view effective_dir,
+                    const CspPolicy& policy,
+                    std::string_view disposition) {
+    if (!out) return;
+    CspViolation v;
+    v.document_uri = std::string(document_uri);
+    v.blocked_uri = std::string(blocked_uri);
+    v.violated_directive = std::string(violated_directive);
+    v.effective_directive = std::string(effective_dir);
+    v.original_policy = policy.original_policy;
+    v.disposition = std::string(disposition);
+    out->push_back(std::move(v));
 }
 
 bool has_nonce_or_hash(const std::vector<CspSource>& sources) {
@@ -416,20 +451,41 @@ void ContentSecurityPolicy::add_header(std::string_view header_value) {
     }
 }
 
+void ContentSecurityPolicy::add_report_only_header(std::string_view header_value) {
+    std::size_t pos = 0;
+    while (pos <= header_value.size()) {
+        const std::size_t comma = header_value.find(',', pos);
+        const std::string_view piece =
+            comma == std::string_view::npos ? header_value.substr(pos) : header_value.substr(pos, comma - pos);
+        CspPolicy policy = parse_single_policy(piece, /*from_meta=*/false);
+        if (!policy.directives.empty()) {
+            m_report_only_policies.push_back(std::move(policy));
+        }
+        if (comma == std::string_view::npos) break;
+        pos = comma + 1;
+    }
+}
+
 void ContentSecurityPolicy::add_headers(
     const std::vector<std::pair<std::string, std::string>>& header_list,
     const std::unordered_map<std::string, std::string>& headers) {
     if (!header_list.empty()) {
         for (const auto& [name, value] : header_list) {
-            if (to_lower_ascii(name) == "content-security-policy") {
+            const std::string lower = to_lower_ascii(name);
+            if (lower == "content-security-policy") {
                 add_header(value);
+            } else if (lower == "content-security-policy-report-only") {
+                add_report_only_header(value);
             }
         }
         return;
     }
     for (const auto& [name, value] : headers) {
-        if (to_lower_ascii(name) == "content-security-policy") {
+        const std::string lower = to_lower_ascii(name);
+        if (lower == "content-security-policy") {
             add_header(value);
+        } else if (lower == "content-security-policy-report-only") {
+            add_report_only_header(value);
         }
     }
 }
@@ -444,78 +500,120 @@ void ContentSecurityPolicy::add_meta(std::string_view content) {
 bool ContentSecurityPolicy::allows_url(std::string_view directive,
                                        std::string_view target_url,
                                        std::string_view document_url,
-                                       std::string_view nonce) const {
-    if (m_policies.empty()) return true;
+                                       std::string_view nonce,
+                                       std::vector<CspViolation>* violations) const {
+    if (m_policies.empty() && m_report_only_policies.empty()) return true;
 
     Url doc;
     const bool has_doc = !document_url.empty() && Url::parse(document_url, "", doc);
     Url target;
     if (!Url::parse(target_url, has_doc ? &doc : nullptr, target)) {
-        return false;
-    }
-
-    for (const auto& policy : m_policies) {
-        const auto* sources = effective_directive(policy, directive);
-        if (!sources) continue;
-        if (!source_list_allows_url(*sources, directive, target, has_doc, doc, nonce)) {
+        if (!m_policies.empty()) {
+            const auto eff = effective_directive(m_policies.front(), directive);
+            if (eff.sources) {
+                push_violation(violations, document_url, target_url, eff.name, directive, m_policies.front(),
+                               "enforce");
+            }
             return false;
         }
+        return true;
     }
-    return true;
+
+    const std::string blocked_uri = target.href();
+    bool allowed = true;
+    for (const auto& policy : m_policies) {
+        const auto eff = effective_directive(policy, directive);
+        if (!eff.sources) continue;
+        if (!source_list_allows_url(*eff.sources, directive, target, has_doc, doc, nonce)) {
+            allowed = false;
+            push_violation(violations, document_url, blocked_uri, eff.name, directive, policy, "enforce");
+        }
+    }
+    for (const auto& policy : m_report_only_policies) {
+        const auto eff = effective_directive(policy, directive);
+        if (!eff.sources) continue;
+        if (!source_list_allows_url(*eff.sources, directive, target, has_doc, doc, nonce)) {
+            push_violation(violations, document_url, blocked_uri, eff.name, directive, policy, "report");
+        }
+    }
+    return allowed;
 }
 
 bool ContentSecurityPolicy::allows_inline(std::string_view directive,
-                                          std::string_view nonce) const {
-    if (m_policies.empty()) return true;
+                                          std::string_view nonce,
+                                          std::vector<CspViolation>* violations) const {
+    if (m_policies.empty() && m_report_only_policies.empty()) return true;
 
-    for (const auto& policy : m_policies) {
-        const auto* sources = effective_directive(policy, directive);
-        if (!sources) continue;
+    auto check_policy = [&](const CspPolicy& policy) -> std::string_view {
+        const auto eff = effective_directive(policy, directive);
+        if (!eff.sources) return {};
 
-        if (has_nonce_or_hash(*sources)) {
+        if (has_nonce_or_hash(*eff.sources)) {
             // Per CSP3 §6.7.2.3, 'unsafe-inline' is ignored when a nonce or hash is present.
-            bool matched = false;
             if (!nonce.empty()) {
-                for (const auto& src : *sources) {
+                for (const auto& src : *eff.sources) {
                     if (src.kind == CspSource::Kind::Nonce && src.token == nonce) {
-                        matched = true;
-                        break;
+                        return {};
                     }
                 }
             }
-            if (!matched) return false;
-            continue;
+            return eff.name;
         }
 
-        bool allowed = false;
-        for (const auto& src : *sources) {
+        for (const auto& src : *eff.sources) {
             if (src.kind == CspSource::Kind::UnsafeInline) {
-                allowed = true;
-                break;
+                return {};
             }
         }
-        if (!allowed) return false;
+        return eff.name;
+    };
+
+    bool allowed = true;
+    for (const auto& policy : m_policies) {
+        const std::string_view violated = check_policy(policy);
+        if (!violated.empty()) {
+            allowed = false;
+            push_violation(violations, "", "inline", violated, directive, policy, "enforce");
+        }
     }
-    return true;
+    for (const auto& policy : m_report_only_policies) {
+        const std::string_view violated = check_policy(policy);
+        if (!violated.empty()) {
+            push_violation(violations, "", "inline", violated, directive, policy, "report");
+        }
+    }
+    return allowed;
 }
 
-bool ContentSecurityPolicy::allows_eval() const {
-    if (m_policies.empty()) return true;
+bool ContentSecurityPolicy::allows_eval(std::vector<CspViolation>* violations) const {
+    if (m_policies.empty() && m_report_only_policies.empty()) return true;
 
-    for (const auto& policy : m_policies) {
-        const auto* sources = effective_directive(policy, "script-src");
-        if (!sources) continue;
-
-        bool allowed = false;
-        for (const auto& src : *sources) {
+    auto check_policy = [&](const CspPolicy& policy) -> std::string_view {
+        const auto eff = effective_directive(policy, "script-src");
+        if (!eff.sources) return {};
+        for (const auto& src : *eff.sources) {
             if (src.kind == CspSource::Kind::UnsafeEval) {
-                allowed = true;
-                break;
+                return {};
             }
         }
-        if (!allowed) return false;
+        return eff.name;
+    };
+
+    bool allowed = true;
+    for (const auto& policy : m_policies) {
+        const std::string_view violated = check_policy(policy);
+        if (!violated.empty()) {
+            allowed = false;
+            push_violation(violations, "", "eval", violated, "script-src", policy, "enforce");
+        }
     }
-    return true;
+    for (const auto& policy : m_report_only_policies) {
+        const std::string_view violated = check_policy(policy);
+        if (!violated.empty()) {
+            push_violation(violations, "", "eval", violated, "script-src", policy, "report");
+        }
+    }
+    return allowed;
 }
 
 }  // namespace litebird

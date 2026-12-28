@@ -326,7 +326,15 @@ JsValue css_namespace(Realm& realm) {
             if (to_str(args[1]).empty()) return boolean(false);
             return boolean(CssParser::supports_declaration_text(to_str(args[0]) + ": " + to_str(args[1])));
         }
-        return boolean(CssParser::supports_condition(to_str(args[0])));
+        // CSS Conditional 3 §3: the one argument is read as a
+        // `<supports-condition>`, and when it is not one -- `color: red` is a
+        // declaration, not a condition -- as a `<declaration>`. Until Phase
+        // 1528 only the first half was read, so the bare form answered false
+        // for every declaration a page wrote, while `(color: red)` answered
+        // true; the two forms now agree on the declaration they name.
+        const std::string text = to_str(args[0]);
+        if (CssParser::supports_condition(text)) return boolean(true);
+        return boolean(CssParser::supports_declaration_text(text));
     }), kMemberFlags);
     css.define_property("@@toStringTag", str("CSS"), PropertyMap::Configurable);
     return css;

@@ -211,6 +211,7 @@ public:
     /// `Content-Security-Policy` headers and `<meta http-equiv=...>` elements.
     const ContentSecurityPolicy& csp() const { return m_csp; }
     void add_csp_header(std::string_view value) { m_csp.add_header(value); }
+    void add_csp_report_only_header(std::string_view value) { m_csp.add_report_only_header(value); }
     void add_csp_headers(const std::vector<std::pair<std::string, std::string>>& header_list,
                          const std::unordered_map<std::string, std::string>& headers) {
         m_csp.add_headers(header_list, headers);

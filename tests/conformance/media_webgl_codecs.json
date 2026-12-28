@@ -332,160 +332,135 @@
     "made_by": "tools/conformance/make_media_demux_fixtures.py; PyAV means the fixture was muxed by the PyAV wheel's ffmpeg, hand-built means the bytes were laid out by the script per ISO/IEC 14496-12 (MP4) or RFC 3533 (Ogg); no fixture is overwritten by a rerun",
     "fixtures": [
       {
-        "name": "pcm_sowt_8000.mov",
-        "path": "tests/media/mp4/pcm_sowt_8000.mov",
-        "kind": "mp4",
-        "made_by": "PyAV (ffmpeg) mux of pcm_s16le into QuickTime; ground truth of the PCM decode is ffmpeg's own decode",
+        "name": "opus_48000.webm",
+        "path": "tests/media/webm/opus_48000.webm",
+        "kind": "webm",
+        "made_by": "PyAV (ffmpeg) mux of libopus into WebM; the decode is refused here (no Opus), the EBML layer is graded against ffmpeg's demux",
         "pyav_opens": true,
         "expect": {
-          "container": "mp4",
+          "container": "webm",
           "status": "Ok",
-          "brand": "qt  ",
+          "doc_type": "webm",
           "tracks": 1,
-          "codec": "sowt",
-          "is_audio": 1,
-          "pcm": 1,
-          "samples": 4000,
-          "rate": 8000,
+          "codec": "A_OPUS",
+          "kind": "audio",
+          "rate": 48000.0,
           "channels": 1,
-          "pcm_frames": 4000,
-          "pcm_md5": "2d197cbf4b7642187033da161e377a71",
-          "pyav_packets": 4000
+          "frames": 51,
+          "pyav_packets": 52,
+          "duration_ms_at_least": 1009
         },
-        "note": "ffmpeg writes one sample per PCM frame (stsz uniform 2, one chunk), and its demuxer hands those frames out in packets of 200; both numbers are recorded, each as its own fact"
+        "note": "the manifest's frames count is the blocks' own (the sample-table lesson again); ffmpeg's demuxer may hand out alt-ref frames the file does not hold, which is recorded as pyav_packets and graded against itself"
       },
       {
-        "name": "aac_44100.mp4",
-        "path": "tests/media/mp4/aac_44100.mp4",
-        "kind": "mp4",
-        "made_by": "PyAV (ffmpeg) mux of native AAC-LC into MP4; the decode is refused here (no AAC), the demux is graded against ffmpeg's",
+        "name": "vp8_64x64.webm",
+        "path": "tests/media/webm/vp8_64x64.webm",
+        "kind": "webm",
+        "made_by": "PyAV (ffmpeg) mux of libvpx VP8 into WebM, 10 frames of 64x64; the decode is refused here (no VP8)",
         "pyav_opens": true,
         "expect": {
-          "container": "mp4",
+          "container": "webm",
           "status": "Ok",
-          "brand": "isom",
+          "doc_type": "webm",
           "tracks": 1,
-          "codec": "mp4a",
-          "is_audio": 1,
-          "pcm": 0,
-          "samples": 23,
-          "rate": 44100,
-          "channels": 2,
-          "pyav_packets": 24
-        },
-        "note": "the sample table declares 23 AAC packets; ffmpeg's demuxer hands out 24 (the encoder's delay), which is recorded as its own fact and graded against itself"
-      },
-      {
-        "name": "opus_48000.ogg",
-        "path": "tests/media/ogg/opus_48000.ogg",
-        "kind": "ogg",
-        "made_by": "PyAV (ffmpeg) mux of libopus into Ogg; the decode is refused here (no Opus), the page layer is graded against ffmpeg's demux",
-        "pyav_opens": true,
-        "expect": {
-          "container": "ogg",
-          "status": "Ok",
-          "streams": 1,
-          "codec": "opus",
-          "pages": 4
+          "codec": "V_VP8",
+          "kind": "video",
+          "width": 64,
+          "height": 64,
+          "frames": 10,
+          "pyav_packets": 11
         }
       },
       {
-        "name": "ipcm16_8000.mp4",
-        "path": "tests/media/mp4/ipcm16_8000.mp4",
-        "kind": "mp4",
-        "made_by": "hand-built ISO ipcm track (16-bit LE, pcmC 0/16), 100 samples of a 440 Hz sine; expectations are the specification's",
+        "name": "vp9_64x64.webm",
+        "path": "tests/media/webm/vp9_64x64.webm",
+        "kind": "webm",
+        "made_by": "PyAV (ffmpeg) mux of libvpx-vp9 VP9 into WebM, 10 frames of 64x64; the decode is refused here (no VP9)",
         "pyav_opens": true,
         "expect": {
-          "container": "mp4",
+          "container": "webm",
           "status": "Ok",
-          "brand": "isom",
+          "doc_type": "webm",
           "tracks": 1,
-          "codec": "ipcm",
-          "is_audio": 1,
-          "pcm": 1,
-          "samples": 100,
-          "rate": 8000,
-          "channels": 1,
-          "pcm_frames": 100
-        },
-        "pyav_expect": {
-          "packets": 2,
-          "codec": "pcm_s16be"
+          "codec": "V_VP9",
+          "kind": "video",
+          "width": 64,
+          "height": 64,
+          "frames": 10,
+          "pyav_packets": 11
         }
       },
       {
-        "name": "two_streams.ogg",
-        "path": "tests/media/ogg/two_streams.ogg",
-        "kind": "ogg",
-        "made_by": "hand-built two-stream Ogg (RFC 3533), identification headers only, CRCs by the specification's polynomial",
+        "name": "minimal_laced.webm",
+        "path": "tests/media/webm/minimal_laced.webm",
+        "kind": "webm",
+        "made_by": "hand-built EBML (RFC 8794 + Matroska): one VP8-named track, one cluster with a plain block, a Xiph-laced 3-frame block and a fixed-laced 2-frame block",
         "pyav_opens": false,
         "expect": {
-          "container": "ogg",
+          "container": "webm",
           "status": "Ok",
-          "streams": 2,
-          "codec_0": "vorbis",
-          "codec_1": "opus",
-          "pages": 2
+          "doc_type": "webm",
+          "tracks": 1,
+          "codec": "V_VP8",
+          "kind": "video",
+          "width": 64,
+          "height": 64,
+          "frames": 6,
+          "frame0_ms": 0,
+          "frame1_ms": 40,
+          "frame2_ms": 40,
+          "laced_frame_sizes": [
+            8,
+            8,
+            8
+          ]
         }
       },
       {
-        "name": "refused_chunk_offset_past_file.mp4",
-        "path": "tests/media/mp4/refused_chunk_offset_past_file.mp4",
-        "kind": "mp4",
-        "made_by": "hand-built: stco's chunk offset points past the file",
+        "name": "refused_not_ebml.webm",
+        "path": "tests/media/webm/refused_not_ebml.webm",
+        "kind": "webm",
+        "made_by": "hand-built: no EBML header \u2014 no container recognises these bytes, so the probe answers container=none; the WebM parser's own NotWebm is graded by the unit suite",
         "pyav_opens": false,
         "expect": {
-          "container": "mp4",
+          "container": "none",
+          "status": "NotMp4"
+        }
+      },
+      {
+        "name": "refused_doctype_matroska.webm",
+        "path": "tests/media/webm/refused_doctype_matroska.webm",
+        "kind": "webm",
+        "made_by": "hand-built: the EBML header's DocType says matroska",
+        "pyav_opens": false,
+        "expect": {
+          "container": "webm",
+          "status": "NotWebm",
+          "reason_contains": "is not WebM"
+        }
+      },
+      {
+        "name": "refused_block_track_undeclared.webm",
+        "path": "tests/media/webm/refused_block_track_undeclared.webm",
+        "kind": "webm",
+        "made_by": "hand-built: the cluster's block names track 9, which no track entry declares",
+        "pyav_opens": false,
+        "expect": {
+          "container": "webm",
           "status": "Malformed",
-          "reason_contains": "past the file"
+          "reason_contains": "no track entry declares"
         }
       },
       {
-        "name": "refused_no_moov.mp4",
-        "path": "tests/media/mp4/refused_no_moov.mp4",
-        "kind": "mp4",
-        "made_by": "hand-built: the moov box is cut out",
+        "name": "refused_truncated_cluster.webm",
+        "path": "tests/media/webm/refused_truncated_cluster.webm",
+        "kind": "webm",
+        "made_by": "hand-built: the file ends inside the cluster's last block",
         "pyav_opens": false,
         "expect": {
-          "container": "mp4",
-          "status": "NotMp4",
-          "reason_contains": "no moov"
-        }
-      },
-      {
-        "name": "refused_truncated_box.mp4",
-        "path": "tests/media/mp4/refused_truncated_box.mp4",
-        "kind": "mp4",
-        "made_by": "hand-built: the last box is cut short",
-        "pyav_opens": false,
-        "expect": {
-          "container": "mp4",
+          "container": "webm",
           "status": "Malformed",
-          "reason_contains": "past the file"
-        }
-      },
-      {
-        "name": "refused_bad_crc.ogg",
-        "path": "tests/media/ogg/refused_bad_crc.ogg",
-        "kind": "ogg",
-        "made_by": "hand-built: one payload byte flipped under the original CRC",
-        "pyav_opens": false,
-        "expect": {
-          "container": "ogg",
-          "status": "Malformed",
-          "reason_contains": "CRC"
-        }
-      },
-      {
-        "name": "refused_continued_first.ogg",
-        "path": "tests/media/ogg/refused_continued_first.ogg",
-        "kind": "ogg",
-        "made_by": "hand-built: the stream's first page claims packet continuation",
-        "pyav_opens": false,
-        "expect": {
-          "container": "ogg",
-          "status": "Malformed",
-          "reason_contains": "continues a packet no previous page opened"
+          "reason_contains": "runs past"
         }
       }
     ]

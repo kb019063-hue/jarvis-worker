@@ -15,6 +15,7 @@
 #include <cstring>
 #include <iostream>
 #include <limits>
+#include <atomic>
 #include <mutex>
 #include <unordered_map>
 #include <unordered_set>
@@ -284,23 +285,46 @@ JsIntrinsics*& reported_realm_slot() { return t_thrown_realm; }
 JsIntrinsics* js_reported_error_realm() { return t_thrown_realm; }
 
 namespace {
-// Every realm the engine still holds. Workers make realms on their own
-// threads, so this is guarded.
-struct LiveIntrinsics {
-    std::mutex mutex;
-    std::unordered_set<const JsIntrinsics*> set;
-};
-LiveIntrinsics& live_intrinsics() {
-    static LiveIntrinsics once;
-    return once;
+// Every realm the engine still holds. A slot per realm, and the answer is
+// asked on every call — `CallRealmScope` will not make a realm that is gone
+// current — so reading is a scan of plain atomics and takes no lock. Past the
+// slots (a page with more frames than any measurement has seen) a set behind a
+// mutex holds the rest, and readers consult it only when it has ever been used.
+constexpr std::size_t kLiveIntrinsicsSlots = 64;
+std::atomic<const JsIntrinsics*> g_live_slots[kLiveIntrinsicsSlots];
+std::atomic<bool> g_live_slots_overflowed{false};
+std::mutex g_live_overflow_mutex;
+std::unordered_set<const JsIntrinsics*> g_live_overflow;
+
+void note_intrinsics_alive(const JsIntrinsics* intrinsics) {
+    for (auto& slot : g_live_slots) {
+        const JsIntrinsics* empty = nullptr;
+        if (slot.compare_exchange_strong(empty, intrinsics)) return;
+    }
+    std::lock_guard<std::mutex> lock(g_live_overflow_mutex);
+    g_live_overflow.insert(intrinsics);
+    g_live_slots_overflowed.store(true, std::memory_order_release);
+}
+
+void note_intrinsics_gone(const JsIntrinsics* intrinsics) {
+    for (auto& slot : g_live_slots) {
+        const JsIntrinsics* expected = intrinsics;
+        slot.compare_exchange_strong(expected, nullptr);
+    }
+    if (!g_live_slots_overflowed.load(std::memory_order_acquire)) return;
+    std::lock_guard<std::mutex> lock(g_live_overflow_mutex);
+    g_live_overflow.erase(intrinsics);
 }
 }  // namespace
 
 bool js_intrinsics_alive(const JsIntrinsics* intrinsics) {
     if (!intrinsics) return false;
-    LiveIntrinsics& live = live_intrinsics();
-    std::lock_guard<std::mutex> lock(live.mutex);
-    return live.set.count(intrinsics) != 0;
+    for (auto& slot : g_live_slots) {
+        if (slot.load(std::memory_order_acquire) == intrinsics) return true;
+    }
+    if (!g_live_slots_overflowed.load(std::memory_order_acquire)) return false;
+    std::lock_guard<std::mutex> lock(g_live_overflow_mutex);
+    return g_live_overflow.count(intrinsics) != 0;
 }
 
 void js_report_uncaught(const JsValue& value) {
@@ -2597,11 +2621,7 @@ JsValue js_object_value(JsObject* object) {
 // ---------------------------------------------------------------------------
 
 JsIntrinsics::JsIntrinsics() {
-    {
-        LiveIntrinsics& live = live_intrinsics();
-        std::lock_guard<std::mutex> lock(live.mutex);
-        live.set.insert(this);
-    }
+    note_intrinsics_alive(this);
     // Only allocation happens here. Built-in methods are added by install(),
     // because installing them creates objects, and creating an object needs
     // these prototypes to exist already.
@@ -2758,9 +2778,7 @@ JsIntrinsics::JsIntrinsics() {
 JsIntrinsics::~JsIntrinsics() {
     Heap::default_heap().remove_root_provider(this);
     if (t_current_realm == this) t_current_realm = nullptr;
-    LiveIntrinsics& live = live_intrinsics();
-    std::lock_guard<std::mutex> lock(live.mutex);
-    live.set.erase(this);
+    note_intrinsics_gone(this);
 }
 
 void JsIntrinsics::add_global(const std::string& name, JsValue value) {
@@ -2832,7 +2850,12 @@ JsIntrinsics* JsIntrinsics::current() {
 CallRealmScope::CallRealmScope(JsIntrinsics* realm)
     : m_previous(t_current_realm), m_previous_caller(t_caller_realm) {
     t_caller_realm = m_previous;
-    if (realm && realm != m_previous) t_current_realm = realm;
+    // A function of a realm whose interpreter is gone is still a value — a
+    // method a page saved from a frame, a callback whose document was removed
+    // — and its realm is not one to make current: the errors the call throws
+    // are made in it, and reading its intrinsics after they were freed is a
+    // read of freed memory (suite 1,345's saved `setLineDash`).
+    if (realm && realm != m_previous && js_intrinsics_alive(realm)) t_current_realm = realm;
 }
 
 CallRealmScope::~CallRealmScope() {

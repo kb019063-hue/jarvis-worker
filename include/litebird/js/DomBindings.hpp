@@ -440,7 +440,7 @@ template <typename Fn> JsValue make_function(Realm& realm, const char* name, int
         if (!js_intrinsics_alive(prev_intrinsics)) prev_intrinsics = &JsIntrinsics::get();
         JsIntrinsics* prev_caller = caller_intrinsics_slot();
         caller_intrinsics_slot() = prev_intrinsics;
-        if (r->intrinsics) JsIntrinsics::set_current(r->intrinsics);
+        if (r->intrinsics && js_intrinsics_alive(r->intrinsics)) JsIntrinsics::set_current(r->intrinsics);
         struct RestoreIntrinsics {
             JsIntrinsics* prev;
             JsIntrinsics* caller;

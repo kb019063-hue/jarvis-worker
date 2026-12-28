@@ -28,9 +28,15 @@ order. Paint inheritance and `currentColor` reach descendants and use instances
 ([phase](../phases/1431-svg-fill-and-stroke-follow-the-document-cascade.md),
 [finding](../findings/1431-svg-fill-and-stroke-did-not-follow-the-document-cascade.md)).
 
-**Still open:** route the other SVG presentation properties (including
-`opacity`) through the same cascade, keeping SVG-only properties that
-`ComputedStyle` does not model.
+Phase 1471 routes **`opacity`, `fill-opacity` and `stroke-opacity`** through
+the document cascade. `opacity` is non-inherited and applied once to the whole
+element or group; the two paint opacities inherit. Presentation hints remain
+below author declarations, including rollback, and computed style exposes the
+same values ([phase](../phases/1471-svg-opacity-follows-the-document-cascade.md),
+[finding](../findings/1471-svg-opacity-did-not-follow-the-document-cascade.md)).
+
+**Still open:** route the remaining SVG presentation properties through the
+same cascade, keeping SVG-only properties that `ComputedStyle` does not model.
 
 ## Files
 
@@ -44,8 +50,9 @@ order. Paint inheritance and `currentColor` reach descendants and use instances
 `docs/phases/1352-letter-spacing-and-word-spacing-reach-svg-text.md`,
 `docs/phases/1366-svg-font-size-follows-the-document-cascade.md`,
 `docs/phases/1428-svg-text-spacing-follows-the-document-cascade.md`,
-`docs/phases/1431-svg-fill-and-stroke-follow-the-document-cascade.md`, SVG 2 §6.4
-(Styling), CSS Cascade 5 §6.1.
+`docs/phases/1431-svg-fill-and-stroke-follow-the-document-cascade.md`,
+`docs/phases/1471-svg-opacity-follows-the-document-cascade.md`, SVG 2 §6.4
+(Styling), §14.5 (opacity), CSS Cascade 5 §6.1.
 
 ## Note
 

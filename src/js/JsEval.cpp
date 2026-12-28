@@ -2610,7 +2610,7 @@ JsValue JsInterpreter::make_generator(const std::shared_ptr<const FunctionNode>&
 }
 
 JsValue JsInterpreter::call_legacy_function(const JsValue& fn, const std::vector<JsValue>& args,
-                                            const JsValue* this_val) {
+                                            const JsValue* this_val, const JsValue* new_target) {
     // Function values produced by the bytecode compiler: parameters by name
     // and a body block, no FunctionNode.
     const auto* fd = fn.function_data();
@@ -2621,7 +2621,14 @@ JsValue JsInterpreter::call_legacy_function(const JsValue& fn, const std::vector
     CallDepthGuard depth_guard(*this);
     ScriptOrModuleScope script_scope(*this, fd->script_or_module);
     auto env = std::make_shared<JsEnvironment>(fd->closure ? fd->closure : m_global_env);
-    env->define("this", this_val ? *this_val : JsValue::make_undefined());
+    if (!fd->is_arrow) {
+        JsValue raw_this = this_val ? *this_val : JsValue::make_undefined();
+        JsValue bound_this = (fd->is_strict || raw_this.is_object_like())
+            ? std::move(raw_this)
+            : (raw_this.is_nullish() ? m_global_object : js_to_object(raw_this));
+        env->define("this", std::move(bound_this));
+        env->define("%new.target", new_target ? *new_target : JsValue::make_undefined());
+    }
     for (size_t i = 0; i < fd->params.size(); ++i) {
         env->define(fd->params[i], i < args.size() ? args[i] : JsValue::make_undefined());
     }
@@ -3051,7 +3058,23 @@ void JsInterpreter::initialize_fields(const JsValue& ctor, const JsValue& instan
         // parent constructor closed — stop the construction with a TypeError
         // instead of taking the field silently. `create_data_property` is that
         // operation, and answers false exactly where §10.1.9.2 refuses.
-        if (!target.create_data_property(key, value)) {
+        //
+        // A proxy receiver is the one place the two operations part: §10.1.9.3
+        // CreateDataPropertyOrThrow is [[DefineOwnProperty]] with the full
+        // data descriptor, so the proxy's defineProperty trap is asked —
+        // and its throw propagates, its falsish answer is the proxy
+        // TypeError. `create_data_property` writes the proxy's own cell
+        // instead: no trap fires, and the field lands where a [[Get]]
+        // through the proxy, which answers from the target, cannot see it
+        // (Phase 1512).
+        if (js_value_is_proxy(target)) {
+            JsValue descriptor = JsValue::make_object();
+            descriptor.set_property("value", value);
+            descriptor.set_property("writable", JsValue::make_boolean(true));
+            descriptor.set_property("enumerable", JsValue::make_boolean(true));
+            descriptor.set_property("configurable", JsValue::make_boolean(true));
+            define_from_descriptor(target, key, descriptor, /*should_throw=*/true);
+        } else if (!target.create_data_property(key, value)) {
             js_throw_type_error("Cannot add a field, object is not extensible");
         }
     }
@@ -3122,7 +3145,7 @@ JsValue JsInterpreter::eval_super_call(const SuperCallExpr* expr, const EnvPtr& 
     const JsValue& receiver = spare.is_object() ? spare : this_val;
 
     JsValue made;       // an object the parent gave back in place of the one it was given
-    if ((parent_fd && parent_fd->node) || parent.forwards_construct()) {
+    if ((parent_fd && (parent_fd->node || parent_fd->bytecode_fn)) || parent.forwards_construct()) {
         // A script parent initialises the object it is given, unless its
         // constructor returns another: then that one is `this` from here on,
         // as it is, with the prototype it has. A bound function constructs
@@ -6130,6 +6153,11 @@ JsValue JsInterpreter::eval_tagged_template(const TaggedTemplateExpr* expr, cons
         auto* member = static_cast<const MemberExpr*>(tag);
         this_val = evaluate(member->object.get(), env);
         fn = get_member(this_val, member->property);
+    } else if (tag->kind == NodeKind::Index) {
+        auto* index = static_cast<const IndexExpr*>(tag);
+        this_val = evaluate(index->object.get(), env);
+        JsValue key = evaluate(index->index.get(), env);
+        fn = get_member(this_val, computed_read_key(this_val, key));
     } else if (tag->kind == NodeKind::Identifier && env->has_with_ancestor()) {
         const std::string& name = static_cast<const IdentifierExpr*>(tag)->name;
         if (!try_lookup_identifier(name, env, fn, &this_val)) {

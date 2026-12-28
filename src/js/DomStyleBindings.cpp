@@ -307,6 +307,95 @@ bool is_global_keyword(const std::string& lower) {
     return lower == "inherit" || lower == "initial" || lower == "unset" || lower == "revert" || lower == "revert-layer";
 }
 
+bool svg_opacity_property(const std::string& property) {
+    return property == "opacity" || property == "fill-opacity" || property == "stroke-opacity";
+}
+
+bool svg_hint_property(const std::string& property) {
+    return property == "letter-spacing" || property == "word-spacing" || svg_opacity_property(property);
+}
+
+bool svg_opacity_math(const std::string& lower) {
+    return !litebird::grid_calc_family(lower).empty() ||
+           ((lower.starts_with("sibling-index(") || lower.starts_with("sibling-count(")) && lower.back() == ')');
+}
+
+bool svg_opacity_operator_spacing(const std::string& text) {
+    // The shared spacing check treats every hyphen as an operator. These two
+    // identifiers are part of the math grammar, not binary subtraction.
+    if (text.find("sibling-") == std::string::npos) return litebird::calc_detail::operator_spacing_ok(text);
+    std::string masked = text;
+    for (const std::string name : {"sibling-index", "sibling-count"}) {
+        for (std::size_t at = 0; (at = masked.find(name, at)) != std::string::npos; at += name.size())
+            masked[at + name.find('-')] = '_';
+    }
+    return litebird::calc_detail::operator_spacing_ok(masked);
+}
+
+int svg_opacity_classify(const litebird::CalcNode& node) {
+    litebird::CalcNode copy = node;
+    const auto siblings = [](auto&& self, litebird::CalcNode& at) -> void {
+        if (at.kind == litebird::CalcNode::Function && (at.function == "sibling-index" || at.function == "sibling-count")) {
+            at = litebird::CalcNode{};
+            at.number = 1.0;
+            return;
+        }
+        for (auto& child : at.children) self(self, child);
+    };
+    siblings(siblings, copy);
+    return litebird::calc_classify(copy);
+}
+
+bool svg_opacity_calc_units(const litebird::CalcNode& node, bool length = false) {
+    if (svg_opacity_classify(node) == 2) return false;
+    if (node.kind == litebird::CalcNode::Dimension && node.unit != "%") {
+        std::string key;
+        double factor = 0.0;
+        if (!length || !litebird::calc_detail::folded_unit(node.unit, key, factor)) return false;
+        return key != "s" && key != "deg";
+    }
+    if (node.kind == litebird::CalcNode::Function) {
+        if (node.function == "sibling-index" || node.function == "sibling-count") return node.children.empty();
+        if (node.function == "calc" || node.function == "abs" || node.function == "sign") {
+            if (node.children.size() != 1) return false;
+            if (node.function == "sign") length = true; // sign() returns a number even for a length
+        } else if (node.function == "min" || node.function == "max") {
+            if (node.children.empty()) return false;
+        } else if (node.function == "clamp") {
+            if (node.children.size() != 3) return false;
+        } else return false;
+    }
+    if (node.kind == litebird::CalcNode::Product && svg_opacity_classify(node) == 0 &&
+        litebird::has_dimension_quotient(node)) length = true;
+    for (const auto& child : node.children) if (!svg_opacity_calc_units(child, length)) return false;
+    return true;
+}
+
+bool svg_opacity_eval(const std::string& text, double& number, const litebird::CalcContext& ctx = {}) {
+    litebird::CalcNode root;
+    if (!svg_opacity_operator_spacing(text) || !litebird::calc_parse(text, root) ||
+        svg_opacity_classify(root) == 2 || !svg_opacity_calc_units(root)) return false;
+    // Check types before making percentages a share of one: mixing `50%` and
+    // `.25` is invalid, but min()/max()/clamp()/sign() of percentages is valid.
+    const auto percentages = [](auto&& self, litebird::CalcNode& node) -> void {
+        if (node.kind == litebird::CalcNode::Product && svg_opacity_classify(node) == 0 &&
+            litebird::has_dimension_quotient(node)) return;
+        if (node.kind == litebird::CalcNode::Dimension && node.unit == "%") {
+            node.kind = litebird::CalcNode::Number;
+            node.number /= 100.0;
+            node.unit.clear();
+        }
+        for (auto& child : node.children) self(self, child);
+    };
+    percentages(percentages, root);
+    litebird::CalcContext opacity_ctx = ctx;
+    opacity_ctx.percent_basis = 100.0;
+    litebird::CalcTriple result;
+    if (!litebird::calc_eval(root, opacity_ctx, result) || result.dimension) return false;
+    number = result.number;
+    return true;
+}
+
 bool is_function_value(const std::string& lower, const char* name) {
     const std::size_t length = std::char_traits<char>::length(name);
     return lower.size() > length + 1 && lower.compare(0, length, name) == 0 && lower[length] == '(' && lower.back() == ')';
@@ -1464,7 +1553,8 @@ const std::unordered_map<std::string, PropertyRule>& property_rules() {
         rules["text-align"] = {ValueKind::Keyword, {}};
         rules["font-style"] = {ValueKind::FontStyle, {}};
         rules["text-transform"] = {ValueKind::Keyword, {}};
-        rules["opacity"] = {ValueKind::Number, {}};
+        for (const char* name : {"opacity", "fill-opacity", "stroke-opacity"})
+            rules[name] = {ValueKind::Number, {}};
         rules["flex-direction"] = {ValueKind::Keyword, {}};
         rules["flex-wrap"] = {ValueKind::Keyword, {}};
         rules["flex-grow"] = {ValueKind::Number, {}};
@@ -3761,7 +3851,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                 // §10.1), and a percentage is a hundredth of itself: Chromium
                 // 158 reads `opacity: 50%` back as `0.5`. A percentage is the
                 // only one a number property takes.
-                if (unit == "%" && property == "opacity") number /= 100.0;
+                if (unit == "%" && svg_opacity_property(property)) number /= 100.0;
                 else if (!unit.empty()) return false;
                 // A number the property's grammar refuses is no declaration:
                 // `font-weight: 0.4` and `1000.5` read back empty in Chromium
@@ -3773,12 +3863,18 @@ bool normalize_value(const std::string& property, const std::string& text, std::
             }
             // A calc() is a number: a static one folds into "calc(<n>)", the
             // rest is kept written the way a calculation serializes.
-            if (!litebird::grid_calc_family(lower).empty()) {
+            if (!litebird::grid_calc_family(lower).empty() ||
+                (svg_opacity_property(property) && svg_opacity_math(lower))) {
+                if (svg_opacity_property(property)) {
+                    litebird::CalcNode root;
+                    if (!svg_opacity_operator_spacing(lower) || !litebird::calc_parse(lower, root) ||
+                        !svg_opacity_calc_units(root)) return false;
+                }
                 if (keeps_quotient(lower, litebird::calc_detail::kNumber)) {
                     out = value;
                     return true;
                 }
-                {
+                if (!svg_opacity_property(property)) {
                     // A calculation that makes a length is no number: the slot
                     // refuses it, where the text used to be kept as written
                     // (`opacity: calc(2px / 1em * 1px)` is `""` and `1` in
@@ -10199,7 +10295,7 @@ bool is_inherited(const std::string& property) {
         "list-style-position", "list-style-type", "pointer-events", "quotes", "text-align", "text-indent",
         "text-transform", "white-space", "word-spacing", "word-break", "overflow-wrap", "border-collapse",
         "border-spacing", "caption-side", "tab-size", "writing-mode", "text-rendering", "caret-color",
-        "accent-color", "fill", "stroke", "text-shadow", "hyphens", "empty-cells", "orphans", "widows",
+        "accent-color", "fill", "stroke", "fill-opacity", "stroke-opacity", "text-shadow", "hyphens", "empty-cells", "orphans", "widows",
         "text-align-last", "font-feature-settings", "font-kerning", "font-language-override",
         "font-optical-sizing", "font-size-adjust", "font-stretch", "color-scheme",
         "-webkit-text-fill-color", "-webkit-tap-highlight-color",
@@ -11240,21 +11336,23 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         for (const auto& hint : table_hints) matched.push_back({1, -1, &hint});
     }
 
-    // SVG's text-spacing presentation attributes are a layer below author
-    // declarations, but a `revert-layer` can restore the element's own hint.
-    // Unitless nonzero numbers are SVG user units (pixels here); a bare
-    // number in a stylesheet is not a CSS length. Keep the hint raw for
-    // variables and CSS-wide keywords so the normal computed path answers it.
-    std::vector<RawDeclaration> svg_spacing_hints;
+    // SVG's text-spacing and opacity presentation attributes are a layer below
+    // author declarations, but a `revert-layer` can restore the element's hint.
+    // Unitless nonzero spacing numbers are SVG user units (pixels here); a bare
+    // number in a stylesheet is not a CSS length. Keep hints raw for variables
+    // and CSS-wide keywords so the normal computed path answers them.
+    std::vector<RawDeclaration> svg_hints;
     if (pseudo_element.empty() && element.element_namespace() == ElementNamespace::SVG) {
-        svg_spacing_hints.reserve(2);
-        for (const char* name : {"letter-spacing", "word-spacing"}) {
+        svg_hints.reserve(5);
+        for (const char* name : {"letter-spacing", "word-spacing", "opacity", "fill-opacity", "stroke-opacity"}) {
             const std::string* attr = element.attribute(name);
             if (!attr) continue;
             const std::string raw = trim(*attr);
             const std::string lower = ascii_lower(raw);
             std::string value;
-            if (lower == "normal" || is_global_keyword(lower) || css_holds_var_function(raw)) {
+            if (svg_opacity_property(name)) {
+                if (!normalize_value(name, raw, value)) continue;
+            } else if (lower == "normal" || is_global_keyword(lower) || css_holds_var_function(raw)) {
                 value = raw;
             } else if (!litebird::grid_calc_family(lower).empty() && litebird::calc_detail::operator_spacing_ok(lower)) {
                 litebird::CalcNode root;
@@ -11272,9 +11370,9 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                     else if (!normalize_value(name, raw, value)) continue;
                 } else if (!normalize_value(name, raw, value)) continue;
             }
-            if (!value.empty()) svg_spacing_hints.push_back({name, value, false});
+            if (!value.empty()) svg_hints.push_back({name, value, false});
         }
-        for (const auto& hint : svg_spacing_hints) matched.push_back({-1, 0, &hint});
+        for (const auto& hint : svg_hints) matched.push_back({-1, 0, &hint});
     }
 
     // The tree the element is in decides which style elements apply.
@@ -11553,12 +11651,11 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     // is in. An `!important` declaration rolls back among the important ones
     // only, so a normal value is not below it whatever its layer.
     const auto place_is_below = [&](const Placed& held, const Matched& entry) {
-        const bool svg_spacing = element.element_namespace() == ElementNamespace::SVG &&
-                                 (held.name == "letter-spacing" || held.name == "word-spacing");
-        if (svg_spacing && held.origin < 0) return true; // the element's presentation hint
+        const bool svg_hint = element.element_namespace() == ElementNamespace::SVG && svg_hint_property(held.name);
+        if (svg_hint && held.origin < 0) return true; // the element's presentation hint
         if (held.important != entry.declaration->important) {
-            if (!svg_spacing || held.important) return false;
-            // An important SVG spacing rollback can expose a normal value in
+            if (!svg_hint || held.important) return false;
+            // An important SVG hint rollback can expose a normal value in
             // another author layer (including inline vs sheet), not a normal
             // declaration of the very same unlayered group.
             const bool held_inline = held.origin == 2;
@@ -11567,7 +11664,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         }
         if (held.origin < entry.layer) return true;   // a lower origin
         if (held.origin != entry.layer) return false; // the same origin's group, nothing lower
-        if (svg_spacing && held.important) return layer_below(entry.css_layer, held.css_layer);
+        if (svg_hint && held.important) return layer_below(entry.css_layer, held.css_layer);
         return layer_below(held.css_layer, entry.css_layer);
     };
     // A stored declaration put back the way the loop below applies one.
@@ -11728,10 +11825,10 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                                 block.entries.end());
             block.set("all", keyword, declaration.important);
             if (keyword == "revert-layer" && element.element_namespace() == ElementNamespace::SVG) {
-                rolls_back_to_a_layer_below("letter-spacing", keyword, entry);
-                rolls_back_to_a_layer_below("word-spacing", keyword, entry);
+                for (const char* name : {"letter-spacing", "word-spacing", "opacity", "fill-opacity", "stroke-opacity"})
+                    rolls_back_to_a_layer_below(name, keyword, entry);
                 for (auto it = placed.begin(); it != placed.end();) {
-                    if (it->first != "letter-spacing" && it->first != "word-spacing") it = placed.erase(it);
+                    if (!svg_hint_property(it->first)) it = placed.erase(it);
                     else ++it;
                 }
             } else placed.clear();
@@ -13974,7 +14071,7 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         }
         return value;
     }
-    // `opacity` computes to its number (CSS Color 4 §10.1, CSS Values 4
+    // Opacity computes to its number (CSS Color 4 §10.1, CSS Values 4
     // §10.1): a percentage is a hundredth of itself, a calculation is the
     // number it makes, and the result is clamped to the [0, 1] the property
     // allows. Chromium 158 reads `opacity: 50%` and `calc(50%)` as `0.5`,
@@ -13982,7 +14079,7 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
     // `-0.5` as `0`. A calculation this cannot resolve (`env()`) is invalid at
     // computed-value time and takes the initial value, which the caller's
     // `value` is not -- so it is left alone here.
-    if (name == "opacity") {
+    if (svg_opacity_property(name)) {
         const auto clamp = [](double v) { return std::min(1.0, std::max(0.0, v)); };
         std::size_t at = 0;
         double number = 0;
@@ -13991,14 +14088,8 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
             if (at + 1 == lower.size() && lower[at] == '%') return format_number(clamp(number / 100.0));
             return value;
         }
-        if (!litebird::grid_calc_family(lower).empty()) {
-            litebird::CalcTriple triple;
-            if (litebird::calc_eval_text(lower, ensure_calc_ctx(), triple)) {
-                if (!triple.dimension) return format_number(clamp(triple.number));
-                if (triple.px == 0.0 && triple.percent != 0.0)
-                    return format_number(clamp(triple.percent / 100.0));
-            }
-        }
+        if (svg_opacity_math(lower) && svg_opacity_eval(lower, number, ensure_calc_ctx()))
+            return format_number(clamp(number));
         return value;
     }
     if (is_color_property(name)) {
@@ -17555,7 +17646,12 @@ bool parse_inserted_rule(const std::string& text, SheetRulePtr& out, const Selec
         }
     }
 
-    int depth = 0;
+    // The outer rule ends at the matching brace of its own block, not at a
+    // brace inside a component value. Media preludes can contain nested
+    // blocks (`(foo: {x:y})`), and nested at-rules can contain still more
+    // blocks. Keep all three component-value delimiters on one stack; a
+    // closing brace under `(` or `[` is a token, not the outer rule's end.
+    std::vector<char> open;
     bool opened = false;
     char quote = 0;
     std::size_t i = first;
@@ -17572,11 +17668,19 @@ bool parse_inserted_rule(const std::string& text, SheetRulePtr& out, const Selec
             i = end + 1;
         } else if (c == '"' || c == '\'') quote = c;
         else if (c == '\\' && i + 1 < trimmed.size()) ++i;
-        else if (c == ';' && depth == 0) return false;
-        else if (c == '{') { ++depth; opened = true; }
-        else if (c == '}') {
-            if (depth == 0) return false;
-            if (--depth == 0) { ++i; break; }
+        else if (c == ';' && open.empty()) return false;
+        else if (c == '(' || c == '[' || c == '{') {
+            open.push_back(c);
+            if (c == '{') opened = true;
+        } else if (c == ')' && !open.empty() && open.back() == '(') {
+            open.pop_back();
+        } else if (c == ']' && !open.empty() && open.back() == '[') {
+            open.pop_back();
+        } else if (c == '}') {
+            if (open.empty()) return false;
+            if (open.back() != '{') continue;
+            open.pop_back();
+            if (open.empty()) { ++i; break; }
         }
     }
     if (!opened) return false;

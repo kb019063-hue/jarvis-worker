@@ -478,7 +478,8 @@ public:
     std::string to_string() const;
     double to_number() const;
 
-    using FunctionCaller = std::function<JsValue(const JsValue& fn, const std::vector<JsValue>& args, const JsValue* this_val)>;
+    using FunctionCaller = std::function<JsValue(const JsValue& fn, const std::vector<JsValue>& args,
+                                                 const JsValue* this_val, const JsValue* new_target)>;
     static void set_function_caller(FunctionCaller caller);
 
     JsValue call(const std::vector<JsValue>& args = {}) const;

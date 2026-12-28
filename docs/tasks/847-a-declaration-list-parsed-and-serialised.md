@@ -65,13 +65,15 @@ the style-api corpus, which puts 191 `var()`- and escape-bearing operations amon
 disagreements; 11,796 with 299 at 400 cases seed 3; 29,722 with 688 at 1,000 cases seed 2; the
 style-api run grades 4,394 with 78 excluded; both ledgers hold no line. What remains
 open of it: `--x: var(--y, {a; b})`, `--x: var(--y, var(z; 1))` and `--x: var(a\; b)`, where jsdom
-31.0.0 and Chromium 158.0.0 do not agree with each other, and the comment token streams of
+31.0.0 and Chromium 158.0.0 do not agree with each other; the substitution scanner's substring read
+of `var(`, which answers nothing for the computed value of `--x: foo\2d var()` where both references
+answer the text (measured the same on the branch base, so not this row's doing, and the ten places
+that ask are named in the finding); and the comment token streams of
 [1315](1315-comment-token-boundaries.md).
 
 | Cause | Minimal input | References | Litebird |
 |---|---|---|---|
 | `var()` argument list | `--x: var(--y, 1px; 2px)` | Refuses the declaration, at every door | Fixed in Phase 1514 by one scan shared by the three readers of a value |
-| Substitution scanner reads the substring `var(` | `--x: foo\2d var()`, `--x: \76 ar(--y)` | Substitutes an escaped spelling, and none of `1var(`, `#var(`, `@var(`, `foo-var(` | Fixed in Phase 1555 by the one token scan of CSS Syntax 3 §4.3.7, at the 67 places that ask |
 | Empty `var()` call | `--x: var()` | Refuses the declaration, at every door | Fixed in Phase 1514, nested calls and `url()` included |
 | Value that is not a list | `setProperty('--x', '{a}; color: red')` | Refuses; the same text as a list is two declarations | Fixed in Phase 1514 in `StyleState::set_value` |
 | Comment-separated margin shorthand | `margin: 1px/**/2px/**/3px/**/4px` | Accepts four-value margin | Fixed in Phase 1315 for concrete components |

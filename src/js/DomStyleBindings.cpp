@@ -501,7 +501,7 @@ bool unclosed_calc_source(const std::string& source) {
 bool eof_existing_var_path(const std::string& source) {
     if (!unclosed_calc_source(source)) return false;
     const std::string decoded = ascii_lower(trim(css_decode_escapes(source)));
-    return decoded.starts_with("calc(") && decoded.ends_with(')') && css_holds_variable_call(decoded);
+    return decoded.starts_with("calc(") && decoded.ends_with(')') && decoded.find("var(") != std::string::npos;
 }
 
 // Locate the declaration separator in its original source, where a comment
@@ -625,7 +625,7 @@ std::string fold_math_functions(const std::string& property, const std::string& 
     // `margin: calc(10px + 2em) var(--m)` reads back as it was written in
     // Chromium 158 and in jsdom 31 (Virel's `p1211`, 6 LOST lines, sent back
     // on 19 December).
-    if (css_holds_variable_call(lower) || lower.find("env(") != std::string::npos) return value;
+    if (lower.find("var(") != std::string::npos || lower.find("env(") != std::string::npos) return value;
     if (lower.find("calc(") == std::string::npos && lower.find("min(") == std::string::npos &&
         lower.find("max(") == std::string::npos && lower.find("clamp(") == std::string::npos) {
         return value;
@@ -720,7 +720,7 @@ bool normalize_length(const std::string& text, std::string& out) {
             // number an exponent would write — the text is kept as it was
             // written. (Depth is not asked here: a calc() nested past the
             // parser's limit keeps its text.)
-            const bool unresolved = css_holds_variable_call(lower) || lower.find("env(") != std::string::npos;
+            const bool unresolved = lower.find("var(") != std::string::npos || lower.find("env(") != std::string::npos;
             if (!unresolved && litebird::calc_refused(lower)) return false;
             out = text;
         }
@@ -975,7 +975,7 @@ bool ratio_side(const std::string& text, std::string& declared, bool& known, dou
         // A calculation waiting on a `var()` or an `env()` is kept as it was
         // written, as Chromium 158 keeps it; what it makes is known at
         // computed-value time, not here.
-        if (css_holds_variable_call(lower) || lower.find("env(") != std::string::npos) {
+        if (lower.find("var(") != std::string::npos || lower.find("env(") != std::string::npos) {
             declared = text;
             known = false;
             return true;
@@ -2255,9 +2255,6 @@ bool normalize_mask_layer(const std::string& layer) {
 // `var()`, `env()`, `if()` or `light-dark()` — and so cannot be judged before
 // it is resolved. A string and the address of a `url()` hold no such token.
 bool has_unresolvable_token(const std::string& text) {
-    // A reference first, by the one scan that knows what a `var()` token is — an
-    // escaped name, a name that is only part of a longer one, a string, a url.
-    if (css_holds_variable_call(text)) return true;
     std::size_t at = 0;
     while (at < text.size()) {
         const char c = text[at];
@@ -2287,7 +2284,7 @@ bool has_unresolvable_token(const std::string& text) {
             at = end + 1;
             continue;
         }
-        for (const char* name : {"env(", "if(", "light-dark("}) {
+        for (const char* name : {"var(", "env(", "if(", "light-dark("}) {
             if (same_function(text, at, name) && (at == 0 || !continues_token(text[at - 1]))) return true;
         }
         ++at;
@@ -2906,7 +2903,7 @@ bool plain_negative_token(const std::string& token) {
 // commas that are not inside `rgb(...)` and friends.
 bool normalize_box_shadow(const std::string& value, std::string& out) {
     const std::string lower = ascii_lower(value);
-    if (css_holds_variable_call(lower)) {
+    if (lower.find("var(") != std::string::npos) {
         out = value;
         return true;
     }
@@ -2975,7 +2972,7 @@ bool normalize_box_shadow(const std::string& value, std::string& out) {
 // answer the accepted values as written (Phase 962, finding 962).
 bool normalize_text_size_adjust(const std::string& value, std::string& out) {
     const std::string lower = ascii_lower(value);
-    if (css_holds_variable_call(lower)) {
+    if (lower.find("var(") != std::string::npos) {
         out = value;
         return true;
     }
@@ -3000,7 +2997,7 @@ bool normalize_text_size_adjust(const std::string& value, std::string& out) {
 // serialised name.
 bool normalize_line_clamp(const std::string& value, std::string& out) {
     const std::string lower = ascii_lower(value);
-    if (css_holds_variable_call(lower)) {
+    if (lower.find("var(") != std::string::npos) {
         out = value;
         return true;
     }
@@ -3608,7 +3605,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     }
     auto found = property_rules().find(property);
     if (found == property_rules().end()) {
-        if (!inline_mode || css_holds_variable_call(lower)) {
+        if (!inline_mode || lower.find("var(") != std::string::npos) {
             out = value;
         } else {
             out = canonicalize_css_value(property, value);
@@ -3684,7 +3681,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     }
     switch (rule.kind) {
         case ValueKind::Any:
-            out = (inline_mode && !css_holds_variable_call(lower))
+            out = (inline_mode && lower.find("var(") == std::string::npos)
                       ? canonicalize_css_value(property, value)
                       : value;
             return true;
@@ -3940,7 +3937,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                     }
                     return false;
                 }
-                if (css_holds_variable_call(math) || math.find("env(") != std::string::npos) {
+                if (math.find("var(") != std::string::npos || math.find("env(") != std::string::npos) {
                     out = value;
                     return true;
                 }
@@ -4014,7 +4011,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                     out = "calc(" + litebird::calc_num_text(triple.percent == 0 ? 0.0 : triple.percent) + "%)";
                     return true;
                 }
-                if (css_holds_variable_call(math) || math.find("env(") != std::string::npos) {
+                if (math.find("var(") != std::string::npos || math.find("env(") != std::string::npos) {
                     out = value;
                     return true;
                 }
@@ -4087,7 +4084,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                 // it was written, as Chromium 158 keeps it: it is invalid at
                 // computed-value time, and the property then takes its initial
                 // value. Anything else that will not resolve is no integer.
-                if (css_holds_variable_call(math) || math.find("env(") != std::string::npos) {
+                if (math.find("var(") != std::string::npos || math.find("env(") != std::string::npos) {
                     out = value;
                     return true;
                 }
@@ -4249,7 +4246,7 @@ bool normalize_math_value(const std::string& text, std::string& out, bool time_u
         !is_function_value(lower, "max") && !is_function_value(lower, "clamp")) {
         return false;
     }
-    if (css_holds_variable_call(lower) || lower.find("env(") != std::string::npos) {
+    if (lower.find("var(") != std::string::npos || lower.find("env(") != std::string::npos) {
         out = trimmed;
         return true;
     }
@@ -4384,7 +4381,7 @@ bool canonical_easing_function(const std::string& text, std::string& out) {
             const std::string arg = trim(parts[i]);
             // Complex CSS math is taken on trust, like lengths are; this
             // narrow check does not claim to evaluate it.
-            if (ascii_lower(arg).rfind("calc(", 0) == 0 || css_begins_with_variable_call(arg)) {
+            if (ascii_lower(arg).rfind("calc(", 0) == 0 || ascii_lower(arg).rfind("var(", 0) == 0) {
                 canon.push_back(arg);
                 continue;
             }
@@ -4405,7 +4402,7 @@ bool canonical_easing_function(const std::string& text, std::string& out) {
         if (parts.empty() || parts.size() > 2) return false;
         const std::string count = trim(parts[0]);
         double value = 0;
-        if (ascii_lower(count).rfind("calc(", 0) != 0 && !css_begins_with_variable_call(count)) {
+        if (ascii_lower(count).rfind("calc(", 0) != 0 && ascii_lower(count).rfind("var(", 0) != 0) {
             std::size_t at = 0;
             if (!parse_css_number(count, at, value) || at != count.size()) return false;
             if (value < 1 || value != static_cast<long long>(value)) return false;
@@ -4688,7 +4685,7 @@ bool single_animation_valid(const std::string& text) {
 bool normalize_transform_value(const std::string& text, std::string& out) {
     const std::string trimmed = trim(text);
     const std::string lower = ascii_lower(trimmed);
-    if (css_holds_variable_call(lower)) {
+    if (lower.find("var(") != std::string::npos) {
         out = trimmed;
         return true;
     }
@@ -4712,7 +4709,7 @@ bool normalize_transform_value(const std::string& text, std::string& out) {
 // `transition`: the `<single-transition>` list (CSS Transitions 1 §2).
 bool normalize_transition_value(const std::string& text, std::string& out) {
     const std::string trimmed = trim(text);
-    if (css_holds_variable_call(trimmed)) {
+    if (ascii_lower(trimmed).find("var(") != std::string::npos) {
         out = trimmed;
         return true;
     }
@@ -4729,7 +4726,7 @@ bool normalize_transition_value(const std::string& text, std::string& out) {
 // `animation`: the `<single-animation>` list (CSS Animations 1 §3).
 bool normalize_animation_value(const std::string& text, std::string& out) {
     const std::string trimmed = trim(text);
-    if (css_holds_variable_call(trimmed)) {
+    if (ascii_lower(trimmed).find("var(") != std::string::npos) {
         out = trimmed;
         return true;
     }
@@ -4749,7 +4746,7 @@ bool normalize_animation_value(const std::string& text, std::string& out) {
 bool normalize_ident_list(const std::string& text, std::string& out, bool allow_all, bool preserve_case,
                           bool allow_string) {
     const std::string trimmed = trim(text);
-    if (css_holds_variable_call(trimmed)) {
+    if (ascii_lower(trimmed).find("var(") != std::string::npos) {
         out = trimmed;
         return true;
     }
@@ -4803,7 +4800,7 @@ bool normalize_ident_list(const std::string& text, std::string& out, bool allow_
 // which both references keep (CSS Animations 2's scroll-driven form).
 bool normalize_time_list(const std::string& text, std::string& out, bool non_negative, bool allow_auto) {
     const std::string trimmed = trim(text);
-    if (css_holds_variable_call(trimmed)) {
+    if (ascii_lower(trimmed).find("var(") != std::string::npos) {
         out = trimmed;
         return true;
     }
@@ -4945,7 +4942,7 @@ std::string computed_easing_function(const std::string& text) {
 // of easing functions.
 bool normalize_easing_list(const std::string& text, std::string& out) {
     const std::string trimmed = trim(text);
-    if (css_holds_variable_call(trimmed)) {
+    if (ascii_lower(trimmed).find("var(") != std::string::npos) {
         out = trimmed;
         return true;
     }
@@ -4966,7 +4963,7 @@ bool normalize_easing_list(const std::string& text, std::string& out) {
 // numbers (CSS Animations 1 §3.3).
 bool normalize_count_list(const std::string& text, std::string& out) {
     const std::string trimmed = trim(text);
-    if (css_holds_variable_call(trimmed)) {
+    if (ascii_lower(trimmed).find("var(") != std::string::npos) {
         out = trimmed;
         return true;
     }
@@ -4997,7 +4994,7 @@ bool normalize_count_list(const std::string& text, std::string& out) {
 bool normalize_keyword_list(const std::string& text, std::string& out,
                             std::initializer_list<const char*> options) {
     const std::string trimmed = trim(text);
-    if (css_holds_variable_call(trimmed)) {
+    if (ascii_lower(trimmed).find("var(") != std::string::npos) {
         out = trimmed;
         return true;
     }
@@ -6623,7 +6620,7 @@ public:
     // `''`, while cssText writes the shorthand.
     bool pending_transition(const Entry& entry) const {
         return entry.name == "transition" && !entry.implicit &&
-               css_holds_variable_call(entry.value);
+               ascii_lower(entry.value).find("var(") != std::string::npos;
     }
 
     std::size_t listed_count() const {
@@ -7365,7 +7362,7 @@ public:
             {
                 const std::string trimmed = trim(text);
                 if (trimmed.empty()) return false;
-                if (css_holds_variable_call(trimmed)) {
+                if (ascii_lower(trimmed).find("var(") != std::string::npos) {
                     entries.erase(std::remove_if(entries.begin(), entries.end(), [&](const Entry& e) {
                         return inline_covers(*def, e.name);
                     }), entries.end());
@@ -7419,7 +7416,7 @@ public:
                 // A var() the grammar cannot look through is kept as it came,
                 // like any longhand with a var() in it; its longhands are not
                 // known. Everything else is invalid.
-                if (!css_holds_variable_call(trim(text))) return false;
+                if (ascii_lower(trim(text)).find("var(") == std::string::npos) return false;
                 raw = trim(text);
                 kept_whole = true;
             }
@@ -7465,7 +7462,7 @@ public:
         if (parts_of(name)) {
             Parts decomposed;
             const bool understood = take_apart(name, trimmed, decomposed);
-            const bool kept_whole = !understood && css_holds_variable_call(trimmed);
+            const bool kept_whole = !understood && ascii_lower(trimmed).find("var(") != std::string::npos;
             if (!understood && !kept_whole) return false;
             entries.erase(std::remove_if(entries.begin(), entries.end(),
                                          [&](const Entry& kept) {
@@ -7737,7 +7734,7 @@ public:
                 if (block_has_var_known) return block_has_var;
                 block_has_var_known = true;
                 for (const auto& listed : entries) {
-                    if (css_holds_variable_call(listed.value)) { block_has_var = true; break; }
+                    if (listed.value.find("var(") != std::string::npos) { block_has_var = true; break; }
                 }
                 return block_has_var;
             };
@@ -7924,7 +7921,7 @@ public:
                             // A shorthand kept whole because its value is a
                             // `var()` the grammar cannot look through: its own
                             // text is the only true answer.
-                            if (css_holds_variable_call(entry.value)) {
+                            if (ascii_lower(entry.value).find("var(") != std::string::npos) {
                                 write(entry.name, entry.value, entry.important);
                                 emitted.insert(entry.name);
                             }
@@ -10734,7 +10731,7 @@ bool decompose(const std::string& name, const std::string& value, Parts& out) {
     const std::vector<std::string>* longhands = parts_of(name);
     if (!longhands) return false;
     const std::string lower = ascii_lower(trim(value));
-    if (lower.empty() || css_holds_variable_call(lower)) return false;
+    if (lower.empty() || lower.find("var(") != std::string::npos) return false;
     const std::vector<std::string> parts = split_components(trim(value));
     if (parts.empty()) return false;
     if (parts.size() == 1 && is_global_keyword(lower)) {
@@ -11843,7 +11840,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     const bool inline_may_revert_layer = (cell_padding_hint || !table_hints.empty()) &&
         std::any_of(inline_declarations.begin(), inline_declarations.end(), [](const RawDeclaration& d) {
             const std::string value = ascii_lower(d.value);
-            return value.find("revert-layer") != std::string::npos || css_holds_variable_call(value);
+            return value.find("revert-layer") != std::string::npos || value.find("var(") != std::string::npos;
         });
     std::optional<Block> before_normal_inline;
     std::optional<Block> before_important_inline;
@@ -12020,7 +12017,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
             // restores, a cycle -- leaves the property invalid at
             // computed-value time, which is `unset` (§3.1): inherited
             // properties take the parent's, the rest their initial value.
-            if (css_holds_variable_call(keyword)) {
+            if (keyword.find("var(") != std::string::npos) {
                 block.entries.erase(std::remove_if(block.entries.begin(), block.entries.end(),
                                                    [](const Entry& kept) {
                                                        return kept.name != "direction" &&
@@ -12449,7 +12446,7 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
             // (CSS Variables 1 §3), so `font-size: var(--s)` with `--s: 12px` is
             // a 12px step, not a missing one. A substitution that cannot be made
             // leaves the property unset, which the chain reads as nothing.
-            if (css_holds_variable_call(lower)) {
+            if (lower.find("var(") != std::string::npos) {
                 // Substituted, and then well formed: an empty custom property in
                 // a `calc()` leaves an operator with no operand, and the size is
                 // then unset rather than that smaller number.
@@ -12464,7 +12461,7 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
             // A `font` shorthand holding a `var()` was never taken apart, so the
             // size is only known once the reference is substituted.
             const Entry* font = source.find("font");
-            if (font && css_holds_variable_call(font->value)) {
+            if (font && ascii_lower(font->value).find("var(") != std::string::npos) {
                 std::string text;
                 if (declared_value(realm, at, source, "font-size", 0, text) == Found::Yes) {
                     lower = ascii_lower(trim(text));
@@ -12787,6 +12784,53 @@ bool same_function(const std::string& text, std::size_t at, const char* name) {
     return true;
 }
 
+/// The next `var(` in `text` at or after `from` that is the function token: not
+/// inside a string, not the tail of a name or a number, and not inside a `url()`.
+std::size_t find_var_function(const std::string& text, std::size_t from) {
+    std::size_t at = from;
+    while (at < text.size()) {
+        const char c = text[at];
+        // A string is one token and holds no function; skip it whole.
+        if (c == '"' || c == '\'') {
+            std::size_t end = at + 1;
+            while (end < text.size() && text[end] != c) {
+                if (text[end] == '\\' && end + 1 < text.size()) ++end;
+                ++end;
+            }
+            at = end + 1;
+            continue;
+        }
+        // A `url()` is an address, however it is written, and the letters in it
+        // are not a reference either.
+        if (same_function(text, at, "url(") && (at == 0 || !continues_token(text[at - 1]))) {
+            std::size_t end = at + 4;
+            int parens = 1;
+            char quote = '\0';
+            for (; end < text.size(); ++end) {
+                const char q = text[end];
+                if (quote) {
+                    if (q == quote) quote = '\0';
+                    continue;
+                }
+                if (q == '"' || q == '\'') quote = q;
+                else if (q == '(') ++parens;
+                else if (q == ')' && --parens == 0) break;
+            }
+            at = end + 1;
+            continue;
+        }
+        if (same_function(text, at, "var(")) {
+            if (at > 0 && continues_token(text[at - 1])) {
+                ++at;
+                continue;
+            }
+            return at;
+        }
+        ++at;
+    }
+    return std::string::npos;
+}
+
 /// Whether every math function in `text` is well formed. A substituted value can
 /// leave an operator with no operand — `calc(var(--a, 1px) + 1px)` with `--a`
 /// empty is `calc( + 1px)` — and the declaration is then invalid at
@@ -12940,18 +12984,11 @@ bool substitute_vars(Realm& realm, const Element& subject, const Block& block,
         return true;
     };
     while (at < text.size()) {
-        // The reference is the function token, and `next_variable_call` is the one
-        // scan that knows what a token is: a name character, an escape, a string, a
-        // comment and a url(`) all say whether the letters in front of a `(` name a
-        // function at all, and which one. It is the same rule the declaration is
-        // read by (`variable_call_invalid`), which is why the two doors cannot fall
-        // out of step with each other again.
-        std::size_t named = 0;
-        std::size_t open = 0;
-        if (!css_variable_call_at(text, at, named, open)) return app(text.substr(at));
-        if (!app(text.substr(at, named - at))) return false;
+        const std::size_t open = find_var_function(text, at);
+        if (open == std::string::npos) return app(text.substr(at));
+        if (!app(text.substr(at, open - at))) return false;
         // The matching `)` of this `var(`, parens and quotes respected.
-        std::size_t close = open + 1;
+        std::size_t close = open + 4;
         int parens = 1;
         char quote = '\0';
         for (; close < text.size(); ++close) {
@@ -12969,7 +13006,7 @@ bool substitute_vars(Realm& realm, const Element& subject, const Block& block,
             }
         }
         if (close >= text.size()) return false;          // an unclosed `var(`
-        const std::string inner = text.substr(open + 1, close - open - 1);
+        const std::string inner = text.substr(open + 4, close - open - 4);
         // The name, and the fallback from the first comma at this depth.
         std::size_t comma = std::string::npos;
         int inner_parens = 0;
@@ -12985,10 +13022,7 @@ bool substitute_vars(Realm& realm, const Element& subject, const Block& block,
             else if (c == ')') --inner_parens;
             else if (c == ',' && inner_parens == 0) { comma = i; break; }
         }
-        // The name is the identifier the text spells, escapes and all: a declaration
-        // is kept under its decoded name, so `var(--\79)` names the `--y` that
-        // `--\79: 5px` declares and nothing else.
-        const std::string name = css_decoded_ident(trim(inner.substr(0, comma)));
+        const std::string name = trim(inner.substr(0, comma));
         if (!is_custom_property(name)) return false;      // `var(x)` names no custom property
         // The custom property's computed value: its own declaration, or the one
         // it inherits. A custom property's value is a token stream, and may hold
@@ -13067,7 +13101,7 @@ Found declared_value(Realm& realm, const Element& subject, const Block& block,
                      const std::string& name, int depth, std::string& value) {
     const Found found = declared_in(block, name, value);
     if (found == Found::No) return Found::No;
-    if (found == Found::Yes && !css_holds_variable_call(value)) return found;
+    if (found == Found::Yes && ascii_lower(value).find("var(") == std::string::npos) return found;
     // A `var()` is substituted before the property's grammar is asked, so the
     // value the cascade handed over — a longhand's own text, or one token the
     // cascade took out of a shorthand — is not the value the property gets.
@@ -13112,7 +13146,7 @@ Found declared_value(Realm& realm, const Element& subject, const Block& block,
         if (entry.value.empty() || entry.name == name) continue;
         const InlineShorthandDef* def = find_inline_shorthand(entry.name);
         if (!def || !inline_covers(*def, name)) continue;
-        if (!css_holds_variable_call(entry.value)) continue;
+        if (ascii_lower(entry.value).find("var(") == std::string::npos) continue;
         std::string substituted;
         if (!substitute_vars(realm, subject, block, entry.value, depth, substituted)) return Found::No;
         if (!math_syntax_ok(substituted)) return Found::No;
@@ -13285,7 +13319,7 @@ struct ExpansionScope {
 bool expanded_longhand(const Entry& entry, const std::string& name, std::string& value) {
     const InlineShorthandDef* def = find_inline_shorthand(entry.name);
     if (!def || !inline_covers(*def, name)) return false;
-    if (css_holds_variable_call(entry.value)) return false;
+    if (ascii_lower(entry.value).find("var(") != std::string::npos) return false;
     const std::vector<std::pair<std::string, std::string>>* expanded_p = nullptr;
     std::vector<std::pair<std::string, std::string>> expanded;
     if (active_expansion_cache) {
@@ -13612,7 +13646,7 @@ std::string absolute_url_tokens(Realm& realm, const Element& subject, const std:
 // (font-size, font-weight) take an empty text as the parent's value, which is
 // what an inherited property with an invalid value takes.
 std::string substituted_declared_text(Realm& realm, const Element& at, const Block& source, const std::string& text) {
-    if (!css_holds_variable_call(text)) return text;
+    if (ascii_lower(text).find("var(") == std::string::npos) return text;
     std::string out;
     if (!substitute_vars(realm, at, source, text, 0, out)) return std::string();
     return trim(out).empty() ? std::string() : out;
@@ -13753,7 +13787,7 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         // reads as `--b`'s value. A reference that cannot be substituted leaves
         // the property invalid at computed-value time — the empty string, which
         // is what both references answer of a cycle.
-        if (!css_holds_variable_call(value)) return value;
+        if (ascii_lower(value).find("var(") == std::string::npos) return value;
         std::string substituted;
         if (!substitute_vars(realm, subject, block, value, depth, substituted, false, true)) return std::string();
         return substituted;
@@ -15077,7 +15111,7 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
     // it names there. A reference to a property that is not set, with no
     // fallback, makes the value invalid at computed-value time, and the
     // property takes its initial value.
-    if (css_holds_variable_call(value)) {
+    if (ascii_lower(value).find("var(") != std::string::npos) {
         std::string substituted;
         const bool valid = substitute_var_functions(realm, *from, *from_block, value, depth + 1, substituted,
                                                     !is_custom_property(name));
@@ -16008,7 +16042,7 @@ bool generated_used_size(Realm& realm, const Element& element, const Block& bloc
     {
         std::string declared;
         if (declared_in(block, "content", declared) == Found::Yes &&
-            css_holds_variable_call(declared)) {
+            ascii_lower(declared).find("var(") != std::string::npos) {
             content = declared;
         }
     }
@@ -16763,7 +16797,7 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
         const std::string value = computed_longhand(realm, element, block, name, depth);
         if (!value.empty()) return value;
         const Entry* kept = block.find("transition");
-        if (kept && !kept->value.empty() && css_holds_variable_call(kept->value)) {
+        if (kept && !kept->value.empty() && ascii_lower(kept->value).find("var(") != std::string::npos) {
             return name == "transition-property" ? "all" : "normal";
         }
         return value;
@@ -16773,14 +16807,14 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
         const std::string value = computed_longhand(realm, element, block, name, depth);
         if (!value.empty()) return computed_time_list(value);
         const Entry* kept = block.find("transition");
-        if (kept && !kept->value.empty() && css_holds_variable_call(kept->value)) return "0s";
+        if (kept && !kept->value.empty() && ascii_lower(kept->value).find("var(") != std::string::npos) return "0s";
         return value;
     }
     if (name == "transition-timing-function" || name == "animation-timing-function") {
         const std::string value = computed_longhand(realm, element, block, name, depth);
         if (value.empty()) {
             const Entry* kept = block.find("transition");
-            if (kept && !kept->value.empty() && css_holds_variable_call(kept->value)) return "ease";
+            if (kept && !kept->value.empty() && ascii_lower(kept->value).find("var(") != std::string::npos) return "ease";
             return value;
         }
         const auto items = split_top_level_commas(value);
@@ -17026,7 +17060,7 @@ bool font_face_value(const std::string& name, const std::string& text, std::stri
         if (lower != "normal" && lower != "italic" && lower != "oblique" && lower.rfind("oblique ", 0) != 0) return false;
         out = lower; return true;
     }
-    if (is_global_keyword(lower) || css_holds_variable_call(lower)) return false;
+    if (is_global_keyword(lower) || lower.find("var(") != std::string::npos) return false;
     out = value; return true;
 }
 

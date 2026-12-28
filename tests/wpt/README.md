@@ -186,7 +186,7 @@ with `--quiet`.
 The runner fails when a subtest fails that is not listed, and when a listed
 one passes, so the list stays what is true today.
 
-**19,030 of 20,137 subtests pass in 507 files. 1,107 are listed:** the 7 below from the DOM
+**19,038 of 20,137 subtests pass in 507 files. 1,099 are listed:** the 7 below from the DOM
 suites, 3 of `fetch/api/response` (`no-body-form-data`: `formData()` of a body does not exist,
 since the engine writes `multipart/form-data` and does not read it), these 247 from the CSS
 parsing suites, the 254 in the section on `dom/events` below, and the 588 in the section on

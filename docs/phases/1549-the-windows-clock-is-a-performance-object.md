@@ -75,8 +75,22 @@ listed and 0 fail unlisted; `WPT_FLOOR` moves 19,030 → 19,038. The eight rows 
 — and no other line moved, which is the shape a listing should have when a phase takes a rule:
 the count rises by eight and the list falls by eight.
 
+`dom/events` on its own — `python3 tools/conformance/run_wpt.py --filter dom/events` — reads
+**606 of 860** subtests in 179 tests, **254** failing as listed in 248 lines under eleven words,
+0 unlisted.
+
+The rest of the tree is where `main` left it, which for a change to the clock is the thing to
+check: **1,333 unit suites, 0 failures**; tree-construction conformance 1,973/1,973; DOM
+678/678; JS 1,202/1,203; URL 1,188/1,188; XML 1,718/1,718; `run_wpt.py --self-test` 39/39;
+`check_docs.py --base origin/main` and `check_numbers.py` 0 failures. The suites that busy-wait
+on `performance.now()` — 1049 and 1476, which spin until a millisecond target passes — are the
+ones a coarsened clock could have stalled, and both hold: their waits are 4 ms to 30 ms against
+a 5 µs grid.
+
 `tests/suites/1549-the-windows-clock-is-a-performance-object.cpp` holds the engine to it in
-twenty-one sentences: the brand and the `instanceof`s, `new Performance()` refused, one object
+twenty-one sentences — and it fails without the phase: put the four engine and header files back
+to `main` and the suite stops at its first sentence, `performance instanceof EventTarget`,
+which is the plain object's answer. The twenty-one hold: the brand and the `instanceof`s, `new Performance()` refused, one object
 per window, a `timeStamp` between two `performance.now()` samples for each of the five
 constructed types, `timeOrigin` stable across reads and agreeing with `Date.now()`,
 `JSON.stringify(performance)`, the grid itself (no sample off it, and the clock demonstrably

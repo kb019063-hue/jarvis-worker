@@ -14413,27 +14413,61 @@ std::string blockified_display(const std::string& display) {
 /// Flexbox 1 §4, CSS Grid 1 §4). A generated box has its own question
 /// (`generated_box_is_item`): a generated box is a child of its originating
 /// element, an element a child of its parent element.
-bool element_is_flex_or_grid_item(Realm& realm, const Element& element, int depth) {
-    const std::shared_ptr<Node> parent = element.parent();
-    if (!parent || !parent->is_element()) return false;
-    const Element& parent_element = static_cast<const Element&>(*parent);
-    const Node* root = tree_root_of(parent_element);
+/// The element's own computed `display`, worked out from its own block.
+std::string own_display(Realm& realm, const Element& element, int depth) {
     Block own;
-    compute_block(realm, parent_element, own, root);
-    const std::string display =
-        ascii_lower(trim(computed_value(realm, parent_element, own, "display", depth + 1)));
+    compute_block(realm, element, own, tree_root_of(element));
+    return ascii_lower(trim(computed_value(realm, element, own, "display", depth + 1)));
+}
+
+bool is_flex_or_grid_container_display(const std::string& display) {
     return display == "flex" || display == "inline-flex" || display == "grid" ||
            display == "inline-grid";
 }
 
+bool element_is_flex_or_grid_item(Realm& realm, const Element& element, int depth) {
+    // A `display: contents` element generates no box of its own (CSS Display 3
+    // §2.5), so it is no item of anything -- its min sizes compute to the zero,
+    // where Chromium 158 answers `0px` for a `contents` div inside a `flex`
+    // container. The boxes of its children stand where its own would have, so
+    // they are items of the container it sits in, and the walk to the parent
+    // goes *past* a `contents` ancestor rather than stopping at it: the `span`
+    // in `<div style="display:flex"><div style="display:contents"><span>` is a
+    // flex item and keeps `auto`, as Chromium 158 answers (Virel's send-back of
+    // 27 December 2026).
+    if (own_display(realm, element, depth) == "contents") return false;
+    std::shared_ptr<Node> parent = element.parent();
+    for (int level = 0; parent && parent->is_element() && level < 32; ++level) {
+        const Element& ancestor = static_cast<const Element&>(*parent);
+        const std::string display = own_display(realm, ancestor, depth);
+        if (display == "contents") {
+            parent = ancestor.parent();
+            continue;
+        }
+        return is_flex_or_grid_container_display(display);
+    }
+    return false;
+}
+
 /// Whether the originating element of a generated box is a flex or grid
-/// container, which makes the box an item of it.
+/// container, which makes the box an item of it. A `display: contents`
+/// originating element makes no box for the pseudo to stand in, so the pseudo
+/// stands in the one that element sits in: the `::before` of a `contents` div
+/// inside a `flex` container is a flex item, and Chromium 158 keeps its `auto`.
 bool generated_box_is_item(Realm& realm, const Element& element, int depth) {
-    const Node* root = tree_root_of(element);
-    Block own;
-    compute_block(realm, element, own, root);
-    const std::string display = ascii_lower(trim(computed_value(realm, element, own, "display", depth + 1)));
-    return display == "flex" || display == "inline-flex" || display == "grid" || display == "inline-grid";
+    std::string display = own_display(realm, element, depth);
+    if (display != "contents") return is_flex_or_grid_container_display(display);
+    std::shared_ptr<Node> parent = element.parent();
+    for (int level = 0; parent && parent->is_element() && level < 32; ++level) {
+        const Element& ancestor = static_cast<const Element&>(*parent);
+        display = own_display(realm, ancestor, depth);
+        if (display == "contents") {
+            parent = ancestor.parent();
+            continue;
+        }
+        return is_flex_or_grid_container_display(display);
+    }
+    return false;
 }
 
 // The computed value of `transition`, put together from the computed values of
@@ -14923,6 +14957,23 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         // It is then matched to the recipient's own mask-image list.
         if (from != &element) value = computed_value(realm, *from, *from_block, name, depth + 1);
         return resolved(realm, element, element, block, name, value, depth);
+    }
+    // CSS Sizing 3 §4.1: `auto` is the initial value of both min sizes and it
+    // computes to `0px` for every box but a flex or grid item, where it is the
+    // content-based minimum only the layout can find. Measured in Chromium
+    // 158.0.8127.0 over a block, an inline, an inline-block, a float, an
+    // absolutely positioned box, a table and its row, cell and column, a
+    // replaced box, a form control, an SVG element, `display: contents`, `br`
+    // and `option` -- `0px` on every one -- and over an item of a flex or grid
+    // container, `inline-flex` and `inline-grid` ones and a vertical writing
+    // mode's, which keep `auto`; a flex or grid *container* is no item and
+    // reads `0px`. A generated box is an item of the box its originating
+    // element made, so `::before` of a flex item is `0px` where the item
+    // itself is `auto` (task 930's first bullet, row 930).
+    if (one_of(name, {"min-width", "min-height"}) && ascii_lower(trim(value)) == "auto") {
+        const bool item = block.generated ? generated_box_is_item(realm, element, depth)
+                                          : element_is_flex_or_grid_item(realm, element, depth);
+        if (!item) return "0px";
     }
     // The inherited legacy text and tap colours retain currentcolor, including
     // inside color-mix() and relative colors; it resolves on the recipient.

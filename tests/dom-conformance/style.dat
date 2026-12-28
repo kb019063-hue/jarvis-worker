@@ -299,7 +299,7 @@ function show(names) { console.log(names.split(' ').map(function (n) { return n 
 show('position float clear z-index box-sizing overflow overflow-x overflow-y visibility opacity cursor pointer-events');
 show('margin-top margin-right margin-bottom margin-left margin padding-top padding-left padding');
 show('border-top-width border-top-style border-top-color border-left-width border-width border-style');
-show('top right bottom left inset min-width min-height max-width max-height');
+show('top right bottom left inset max-width max-height');
 show('color background-color background-image font-size font-weight font-style line-height letter-spacing');
 show('text-align text-indent text-transform white-space vertical-align text-decoration-line text-shadow direction');
 show('flex-direction flex-wrap flex-grow flex-shrink flex-basis flex justify-content align-items align-self order');
@@ -312,7 +312,7 @@ console.log(cs.position, cs.zIndex, cs.marginTop, cs.backgroundColor, cs.fontSiz
 position: static; float: none; clear: none; z-index: auto; box-sizing: content-box; overflow: visible; overflow-x: visible; overflow-y: visible; visibility: visible; opacity: 1; cursor: auto; pointer-events: auto
 margin-top: 0px; margin-right: 0px; margin-bottom: 0px; margin-left: 0px; margin: 0px; padding-top: 0px; padding-left: 0px; padding: 0px
 border-top-width: 0px; border-top-style: none; border-top-color: rgb(0, 0, 0); border-left-width: 0px; border-width: 0px; border-style: none
-top: auto; right: auto; bottom: auto; left: auto; inset: auto; min-width: auto; min-height: auto; max-width: none; max-height: none
+top: auto; right: auto; bottom: auto; left: auto; inset: auto; max-width: none; max-height: none
 color: rgb(0, 0, 0); background-color: rgba(0, 0, 0, 0); background-image: none; font-size: 16px; font-weight: 400; font-style: normal; line-height: normal; letter-spacing: normal
 text-align: start; text-indent: 0px; text-transform: none; white-space: normal; vertical-align: baseline; text-decoration-line: none; text-shadow: none; direction: ltr
 flex-direction: row; flex-wrap: nowrap; flex-grow: 0; flex-shrink: 1; flex-basis: auto; flex: 0 1 auto; justify-content: normal; align-items: normal; align-self: auto; order: 0

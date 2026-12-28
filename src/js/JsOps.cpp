@@ -1042,7 +1042,7 @@ bool js_is_constructor(const JsValue& value) {
         return js_is_constructor(value.bound_target());
     }
     const JsValue::FunctionData* fd = value.function_data();
-    if (fd && fd->node) return fd->is_constructor;
+    if (fd && (fd->node || fd->bytecode_fn)) return fd->is_constructor;
     // A built-in is taken to be a constructor unless it is marked otherwise.
     // The mark is on the payload, or on the cell once it has one: not a
     // property (a script could read a property, and every function would
@@ -1071,7 +1071,7 @@ JsValue js_construct(const JsValue& ctor, const std::vector<JsValue>& args, cons
         }
         if (new_target->identity() == ctor.identity()) new_target = nullptr;     // the ordinary case
     }
-    if (fd && fd->node) {
+    if (fd && (fd->node || fd->bytecode_fn)) {
         // A script function is given the object: it has the `prototype` of
         // new.target, and inside the function new.target is that function.
         // §10.1.14: before that property answers, the object hangs under the
@@ -2690,6 +2690,7 @@ JsIntrinsics::JsIntrinsics() {
     // these: they are roots for as long as the realm exists.
     heap.add_root_provider(this, [this](std::vector<JsValue*>& roots) {
         for (auto& value : m_roots) roots.push_back(&value);
+        for (auto& value : intl_roots) roots.push_back(&value);
         for (auto& entry : globals) roots.push_back(&entry.second);
         roots.push_back(&array_iterator_method);
         roots.push_back(&string_iterator_method);

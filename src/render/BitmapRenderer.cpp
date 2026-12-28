@@ -188,20 +188,32 @@ static Color sample_linear_gradient(const LinearGradient& grad, float px, float 
     if (grad.stops.size() == 1 || bounds.width <= 0.0f || bounds.height <= 0.0f) {
         return grad.stops.front().color;
     }
-    constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
-    const float rad = grad.angle_deg * kDegToRad;
+    constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
+    const double rad = static_cast<double>(grad.angle_deg) * kDegToRad;
     // CSS Images 3 §3.4.1: 0deg points upward (0, -1), 90deg rightward (+1, 0),
     // 180deg downward (0, +1).
-    const float dx = std::sin(rad);
-    const float dy = -std::cos(rad);
-    const float grad_len = std::abs(bounds.width * dx) + std::abs(bounds.height * dy);
-    if (grad_len <= 0.0f) return grad.stops.front().color;
+    double dx = std::sin(rad);
+    double dy = -std::cos(rad);
+    // sin(pi), cos(pi/2) and their multiples are not exactly zero in
+    // floating point. Leaving those tiny components in the projection makes
+    // an axis-aligned gradient's hard-stop sample depend on the other axis:
+    // Chromium paints the same row across a vertical ramp. Remove only the
+    // round-off at the cardinal directions; genuinely angled ramps keep both
+    // components. The projection stays in double precision so a sample that
+    // is mathematically on a diagonal hard stop does not fall to its earlier
+    // side through intermediate float rounding.
+    if (std::abs(dx) < 1.0e-12) dx = 0.0;
+    if (std::abs(dy) < 1.0e-12) dy = 0.0;
+    const double grad_len = std::abs(static_cast<double>(bounds.width) * dx) +
+                            std::abs(static_cast<double>(bounds.height) * dy);
+    if (grad_len <= 0.0) return grad.stops.front().color;
 
-    const float cx = bounds.x + bounds.width * 0.5f;
-    const float cy = bounds.y + bounds.height * 0.5f;
-    const float proj = (px - cx) * dx + (py - cy) * dy;
-    const float t = (proj / grad_len) + 0.5f;
-    return color_at_stops(grad.stops, t);
+    const double cx = static_cast<double>(bounds.x) + static_cast<double>(bounds.width) * 0.5;
+    const double cy = static_cast<double>(bounds.y) + static_cast<double>(bounds.height) * 0.5;
+    const double proj = (static_cast<double>(px) - cx) * dx +
+                        (static_cast<double>(py) - cy) * dy;
+    const double t = (proj / grad_len) + 0.5;
+    return color_at_stops(grad.stops, static_cast<float>(t));
 }
 
 /// The colour a stop list answers at position `t` on its line: clamped to the

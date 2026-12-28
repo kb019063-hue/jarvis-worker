@@ -1,5 +1,6 @@
 #include "litebird/js/Worker.hpp"
 #include "litebird/js/DomBindings.hpp"
+#include "litebird/js/CacheStorage.hpp"
 #include "litebird/js/EventLoop.hpp"
 #include "litebird/js/Heap.hpp"
 #include "litebird/js/JsInterpreter.hpp"
@@ -2911,6 +2912,17 @@ void WorkerObject::worker_thread_main(std::string script_source) {
     env->define("fetch", fetch_fn);
     env->define("Request", request_ctor);
     env->define("Worker", nested_worker_ctor);
+
+    // The worker's caches are its script origin's store, not the creator's
+    // document's (Phase 1491): installed over the interpreter's own here.
+    {
+        auto cache_globals = make_cache_storage_globals(
+            cache_origin_key(m_resolved_url),
+            [worker_context]() { return worker_context; });
+        env->define("CacheStorage", cache_globals.storage_ctor);
+        env->define("Cache", cache_globals.cache_ctor);
+        env->define("caches", cache_globals.caches);
+    }
 
     WebSocketContext ws_context;
     const bool is_opaque_worker =

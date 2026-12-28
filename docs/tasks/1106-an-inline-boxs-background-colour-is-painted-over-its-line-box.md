@@ -75,5 +75,7 @@ and the 78-page render diff loses none. Still open in this family: a real
 inline element's `url()` picture
 ([task 1106](1106-a-real-inline-elements-url-picture-is-not-painted.md));
 `repeating-linear-gradient` rasterizes no gradient pixels anywhere, on plain
-blocks too; the height of a wrapped strip's ramp (vertical and angled
-gradients on a wrapped box) is untested.
+blocks too. [Phase 1497](../phases/1497-wrapped-inline-gradient-strip-height.md)
+measured the remaining wrapped-strip height: vertical and angled ramps use
+the current line band's height and vertical origin, while the stacked width
+and horizontal carry continue across lines.

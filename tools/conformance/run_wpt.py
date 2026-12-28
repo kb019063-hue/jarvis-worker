@@ -23,13 +23,15 @@ the reason, or it is an error. A listed subtest that passes is an error too:
 the list says what is wrong today, and has to be kept true.
 
 A listed subtest that the run never names is a third thing, and which of the
-two it is depends on the clock: a page whose `promise_test` never settles gives
-up its later subtests earlier the shorter its file limit, so a listing written
-at 60 seconds names lines a 600-second lane never reports. `make wpt` keeps that
-an error, because that is the run the listing is written from; `make asan-wpt`
-says it and passes, under `--absent-listing-ok`, because the sanitizer lane
-measures the same copy at a different clock and cannot see the names (Phase 1440
-found the 59 lines that differ, and tests/wpt/README.md says why).
+two it is depends on the clock: a page whose `promise_test` never settles spends
+the whole of its limit inside that one test, so a listing written at 60 seconds
+names lines a 600-second lane never reports. `make wpt` keeps that an error,
+because that is the run the listing is written from; `make asan-wpt` is a lane
+that cannot see the names, and so runs with a bound — `--max-absent-listing N`,
+which says the lines and fails only when more of them are missing than that lane
+measured (Phase 1440 found 59 of `dom/events`' lines unnamed there, and
+`--absent-listing-ok` is still the spelling of "say them, do not fail";
+tests/wpt/README.md says which lines the bound covers and how to re-measure it).
 
 The tests are checked against tests/wpt/MANIFEST.txt first, which has the Git
 blob id of every file as upstream has it: a test that was edited, added or
@@ -65,17 +67,22 @@ Usage:
                          by SECONDS / 60, so a run that allows a slow build
                          ten times as long allows the harness that too
     --min-pass N         fail unless at least N subtests pass
-    --absent-listing-ok  a listed subtest this run never names is said, not
-                         failed (for a lane whose wall clock is not the one the
-                         listing was written at)
+    --max-absent-listing N
+                         fail when more than N listed lines were never named by
+                         this run (0: not one, which is what `make wpt` asks;
+                         -1: say them, do not fail)
+    --absent-listing-ok  `--max-absent-listing -1`, spelled out: for a lane
+                         whose wall clock is not the one the listing was
+                         written at
     --max-pin-age DAYS   fail when the copy is older than this; the head of
                          MANIFEST.txt says which commit it is and when, and a
                          `# later:` line each file taken at a newer one
     --json FILE          write the results there
     --quiet              the summary only, and what --show prints
 
-Exit status: 0 when every failure is a listed one, no listed subtest passes
-and the floor is met; 1 otherwise; 2 for a wrong invocation.
+Exit status: 0 when every failure is a listed one, no listed subtest passes,
+no listed line goes unnamed beyond the run's bound, and the floor is met; 1
+otherwise; 2 for a wrong invocation.
 """
 
 from __future__ import annotations
@@ -628,11 +635,58 @@ def self_test() -> int:
                        seen.unused("encoding/late") == [("encoding/late.any.js", "gone")],
                        str(seen.unused("encoding/late"))))
 
+        # And what the run makes of those lines at each bound. The lanes argue
+        # about this number, so it is the runner's own answer and not a shell's.
+        two = [("encoding/late.any.js", "gone"), ("encoding/probe.any.js", "glob:missing *")]
+        ok_zero, said_zero = absent_verdict(two, 0)
+        ok_two, said_two = absent_verdict(two, 2)
+        ok_one, _ = absent_verdict(two, 1)
+        ok_free, said_free = absent_verdict(two, -1)
+        ok_none, quiet = absent_verdict([], 0)
+        checks.append(("a bound of none fails on a line no clock names",
+                       not ok_zero and "the bound is 0" in said_zero[0], said_zero[0][:70]))
+        checks.append(("a bound the run is within stands, and says which",
+                       ok_two and "the bound being 2" in said_two[0]
+                       and "encoding/late.any.js" in said_two[1], " | ".join(said_two)[:70]))
+        checks.append(("one line over it fails", not ok_one, ""))
+        checks.append(("the spelled-out tolerance says the lines and stands",
+                       ok_free and "says them rather than failing" in said_free[0], said_free[0][:60]))
+        checks.append(("a run that lost nothing says nothing", ok_none and not quiet, str(quiet)))
+
     for name, ok, detail in checks:
         print(f"{'ok  ' if ok else 'FAIL'}  {name}{'' if ok or not detail else ': ' + detail}")
     failed = sum(1 for _, ok, _ in checks if not ok)
     print(f"run_wpt --self-test: {len(checks) - failed}/{len(checks)} checks pass")
     return 0 if failed == 0 else 1
+
+
+def absent_verdict(stale: list[tuple[str, str]], bound: int) -> tuple[bool, list[str]]:
+    """What a run makes of the listing lines its clock never named.
+
+    `bound` is how many of them a lane may not know. Zero is the answer for
+    `make wpt`, which is the run the listing is written from, so a line it
+    cannot name is a line that has to go. A negative bound is the plain "say it
+    and stand" for a lane exploring its own clock. A positive bound is the
+    sanitizer lane's: the clock does lose lines — `dom/events` loses 59 of them
+    at 600 s, run 52094253278 — and a listing that rots loses more than that, so
+    the lane holds a number rather than nothing. It returns whether the run
+    stands and the lines to say."""
+    if not stale:
+        return True, []
+    files: dict[str, int] = {}
+    for path, _ in stale:
+        files[path] = files.get(path, 0) + 1
+    widest = max(len(path) for path in files)
+    where = "\n".join(f"  {path:<{widest}}  {count}"
+                      for path, count in sorted(files.items(), key=lambda item: (-item[1], item[0])))
+    if bound < 0:
+        return True, [f"{len(stale)} listed lines are not named at this clock, and this run says them rather than failing:",
+                      where]
+    if len(stale) <= bound:
+        return True, [f"{len(stale)} listed lines are not named at this clock, the bound being {bound}:", where]
+    return False, [f"FAIL: {len(stale)} listed lines are not named at this clock and the bound is {bound}:", where,
+                   "either the listing moved and this clock cannot see it, or the clock is slower than the "
+                   "one the bound was measured at: re-measure with `--max-absent-listing 0 --timeout SECONDS`"]
 
 
 class Expectations:
@@ -684,8 +738,11 @@ def main() -> int:
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 2)
     parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT)
     parser.add_argument("--min-pass", type=int, default=0)
-    parser.add_argument("--absent-listing-ok", action="store_true",
-                        help="say a listed subtest this run never names instead of failing on it")
+    parser.add_argument("--max-absent-listing", dest="absent_bound", type=int, default=0,
+                        metavar="N",
+                        help="fail when more than N listed lines were not named by this run (0: not one)")
+    parser.add_argument("--absent-listing-ok", dest="absent_bound", action="store_const", const=-1,
+                        help="`--max-absent-listing -1`: say an unnamed listed line instead of failing on it")
     parser.add_argument("--max-pin-age", type=int, default=0,
                         help="fail when the copy is more days old than this; 0 leaves age alone")
     parser.add_argument("--json")
@@ -794,9 +851,9 @@ def main() -> int:
         print(f"listed as failing and passes (take it off the list): {path}: {name}")
     for path, name in stale:
         print(f"listed and not run (no such subtest): {path}: {name}")
-    if stale and args.absent_listing_ok:
-        print(f"{len(stale)} of them are lines this run's clock does not name, "
-              "which --absent-listing-ok allows")
+    absent_ok, absent_said = absent_verdict(stale, args.absent_bound)
+    for line in absent_said:
+        print(line)
 
     if by_reason and not args.quiet:
         print("Listed failures, by reason:")
@@ -822,7 +879,7 @@ def main() -> int:
             "results": [{"path": r.path, "subtests": [vars(s) for s in r.subtests]} for r in results],
         }, indent=1), encoding="utf-8")
 
-    ok = not unexpected and not unexpected_passes and (not stale or args.absent_listing_ok)
+    ok = not unexpected and not unexpected_passes and absent_ok
     if args.min_pass and passed < args.min_pass:
         print(f"FAIL: {passed} subtests pass, the floor is {args.min_pass}")
         ok = False

@@ -307,17 +307,24 @@ ScrollArea scroll_area(const Element& element) {
     const Rect pad = element.padding_box();
     const Rect content = content_overflow(element);
     const bool scrolls = element.layout_clips();
-    auto axis = [scrolls](float pad_size, float content_size, float padding_sum, float trailing) {
+    // The root element is the viewport, and it scrolls on its block axis even
+    // though it clips nothing (Phase 1495): its bottom padding joins the overflow
+    // as a scroll container's does. Its inline-end padding does not, as Chromium
+    // 158 answers it.
+    const std::shared_ptr<Document> document = element.owner_document();
+    const bool is_root = document && document->document_element().get() == &element;
+    auto axis = [](float pad_size, float content_size, float padding_sum, float trailing) {
         const float content_box = std::max(0.0f, pad_size - padding_sum);
-        if (content_size > content_box) return std::lround(content_size + (scrolls ? trailing : 0.0f));
+        if (content_size > content_box) return std::lround(content_size + trailing);
         return std::lround(pad_size);
     };
     const float zoom = element.effective_zoom();
     return ScrollArea{
-        static_cast<float>(
-            std::round(axis(pad.width, content.width, padding.left + padding.right, padding.right) / zoom)),
-        static_cast<float>(
-            std::round(axis(pad.height, content.height, padding.top + padding.bottom, padding.bottom) / zoom))};
+        static_cast<float>(std::round(
+            axis(pad.width, content.width, padding.left + padding.right, scrolls ? padding.right : 0.0f) / zoom)),
+        static_cast<float>(std::round(
+            axis(pad.height, content.height, padding.top + padding.bottom,
+                 (scrolls || is_root) ? padding.bottom : 0.0f) / zoom))};
 }
 
 // CSSOM View §7, and the side of zero a scroller's horizontal offsets live on.

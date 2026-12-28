@@ -658,7 +658,7 @@ was when the last watch ended.
 | | | | |
 | ~~**`ARCHITECTURE.md`'s Known gaps contradicts the tree in four clauses**~~ **Done in #1479** ([task](docs/tasks/1443-the-frozen-known-gaps-list-contradicts-the-tree.md)) | | | |
 | | | | |
-| **The newer WPT files reveal three defects now that they are vendored** ([task](docs/tasks/1492-what-the-newer-tests-reveal.md)) | | | |
+| ~~**The newer WPT files reveal three defects now that they are vendored**~~ **Done in Phase 1559** ([phase](docs/phases/1559-what-the-newer-tests-reveal.md)) ([task](docs/tasks/1492-what-the-newer-tests-reveal.md)) | | | |
 | | | | |
 | **Pixels are measured since Phase 120** ([task](docs/tasks/pixels-are-measured-since-phase-120.md)) | | | |
 | | | | |

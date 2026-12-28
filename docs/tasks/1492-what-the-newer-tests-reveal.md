@@ -69,3 +69,5 @@ current. Not markers — see above.
 `tests/wpt/README.md`, `tests/wpt/MANIFEST.txt`, `tests/wpt/expected-failures.txt`,
 `docs/phases/1492-the-pin-moved-to-the-present-upstream-commit.md`,
 `docs/findings/1492-the-pin-moved-to-the-present-upstream-commit.md`.
+
+**Done in Phase 1559** ([phase](../phases/1559-what-the-newer-tests-reveal.md)): Pieces 1 and 2 implemented. `flex-negative-number-accepted` and `flex-component-after-length-accepted` are fixed by checking for negative numbers and proper group order in `flex` shorthand parsing. `normalize-descendants-after-siblings` is fixed by processing Text node descendants in a single tree-order pass in `Node::normalize()`. Piece 3 (grid tracks) is deferred to future layout work.

@@ -81,7 +81,18 @@ derived-this:       isOther: true  isMine: false  ->   isOther: false isMine: tr
   built-ins/Function/internals/Construct built-ins/Function/prototype/apply`
   is **54 of 54**.
 - `tests/suites/1530-an-error-a-built-in-throws-is-its-own-realms.cpp` holds
-  the eight answers of the suite named below; `make test` runs it.
+  the six answers of that shape — the two built-in errors, the two
+  `[[Construct]]` errors, the realm a call leaves behind, and the same-realm
+  answers that must not move.
+- **`make test`: 1,313 suites, all pass.** The suite that made this phase
+  look again is the one it nearly broke: `iframe_sandbox_origin_isolation_and_postmessage`
+  (phase 42). A DOM operation asks *whose call this is* through
+  `caller_intrinsics_slot()`, and `make_function` filled that slot from
+  `JsIntrinsics::get()` — the realm current when the call entered, which
+  before this phase was the caller's and is now the callee's. It is
+  `js_caller_realm()` now, so `postMessage`'s `source` and a reaction's
+  initiator still name the realm that called. The whole-run number is the
+  proof that no other DOM path depended on the old answer.
 
 ## Not in this phase
 

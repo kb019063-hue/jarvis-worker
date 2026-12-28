@@ -678,7 +678,7 @@ was when the last watch ended.
 | | | | |
 | ~~**The page's scroll height keeps the root element's bottom padding when the page overflows**~~ **Done in Phase 1495** — the root scrolls on its block axis, so its bottom padding joins the page's overflow as a scroll container's does ([phase](docs/phases/1495-the-page-keeps-the-root-s-bottom-padding-in-its-scroll-height.md), [finding](docs/findings/1495-the-root-is-a-scroller-on-its-block-axis.md)) ([task](docs/tasks/1495-the-page-keeps-the-root-s-bottom-padding-in-its-scroll-height.md)) | | | |
 | | | | |
-| **The page's scroll area is never smaller than the viewport** ([task](docs/tasks/1518-the-page-s-scroll-area-is-never-smaller-than-the-viewport.md)) | | | |
+| ~~**The page's scroll area is never smaller than the viewport**~~ **Done in Phase 1518** — the root's `scrollWidth` and `scrollHeight` are at least the viewport's, as Chromium floors them ([phase](docs/phases/1518-the-page-s-scroll-area-is-never-smaller-than-the-viewport.md), [finding](docs/findings/1518-the-root-is-floored-at-the-viewport.md)) ([task](docs/tasks/1518-the-page-s-scroll-area-is-never-smaller-than-the-viewport.md)) | | | |
 | | | | |
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
 | | | | |

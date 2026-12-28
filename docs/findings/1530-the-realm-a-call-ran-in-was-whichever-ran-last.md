@@ -55,6 +55,19 @@ the global of the code that raised the error, so `JsThrow` carries that realm
 and `js_report_uncaught` takes it; `dom/events/event-listener-not-fully-active-callback.html`
 is the subtest that says so.
 
+## A realm can outlive itself
+
+Every mechanism here hands a `JsIntrinsics*` across a boundary: the caller an
+entry point remembers, the realm a `throw` was raised in, the realm a
+`[[Construct]]` finishes in. The intrinsics die with their interpreter and
+the pointer does not, and until this phase nothing asked whether it still
+named a realm — no flag on a raw pointer, and the compiler cannot tell. The
+sanitizer could: a freed `JsIntrinsics` read in `js_make_bare_error`, from a
+canvas method whose caller's frame had been removed. `js_intrinsics_alive`
+answers it now, at the error choke point and at the two places that remember
+a realm, and the current realm stands in where a dead one would have been
+used.
+
 ## What it does not fix
 
 The same measurement in the other direction still fails: a page's built-in

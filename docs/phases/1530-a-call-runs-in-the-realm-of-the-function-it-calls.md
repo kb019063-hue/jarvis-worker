@@ -105,6 +105,23 @@ derived-this:       isOther: true  isMine: false  ->   isOther: false isMine: tr
   in now, `js_capture_throw` hands it out, and the report names the realm that
   threw: the file is 4 of 4 again, and nothing else moved.
 
+## A realm pointer is not a realm
+
+Three things this phase added hold a `JsIntrinsics*` past the call that gave
+it to them: the caller an entry point remembers (`js_caller_realm()`), the
+realm an error was raised in (`JsThrow::realm`), and the realm
+`finalize_derived_constructor` makes its two errors in. A realm's intrinsics
+are freed with its interpreter, and a pointer to them outlives it — the
+sanitizer found it in 1,345 (`both_contexts_set_line_dashes`), a read of a
+freed `JsIntrinsics` in `js_make_bare_error` reached from a canvas method
+whose caller was a frame that had gone. A raw pointer has no `alive` flag, so
+there is one now, kept where the intrinsics are made and freed:
+`js_intrinsics_alive`. It is asked at the three places that could hand a dead
+realm on — `js_make_bare_error` (every error passes it, and a dead realm's
+`error_protos` cannot be read), `make_function`'s remembered caller, and
+`handle_uncaught` — and the current realm stands in, which is what a null
+realm has always meant.
+
 ## Not in this phase
 
 - **The mirror: a native called *from* another realm.** The page's

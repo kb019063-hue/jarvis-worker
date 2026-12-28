@@ -1,5 +1,8 @@
 // Phase 1523: OffscreenCanvas's context type is a case-sensitive Web IDL enum.
 TEST(offscreen_canvas_context_type_is_an_enum) {
+    const uint32_t previous_agent = Heap::current_agent();
+    Heap::enter_new_agent();
+    {
     TestPage page;
     JsInterpreter& js = page.js;
     js.eval(R"JS(
@@ -32,12 +35,13 @@ TEST(offscreen_canvas_context_type_is_an_enum) {
         }
         return interpreter.eval(expression).is_truthy();
     };
-    const std::string source = R"JS(
+    std::string source = R"JS(
       var c=new OffscreenCanvas(3,2), rejected=false;
       try { c.getContext('2D'); } catch(e) { rejected=e.name==='TypeError'; }
       var x=c.getContext('2d');
       postMessage(String(rejected && x && c.getContext('2d')===x && c.getContext('webgl')===null));
     )JS";
+    for (char& c : source) if (c == '\n' || c == '\r') c = ' ';
     js.eval("var workerSource1523=" + js_quote_for_suite(source) + ";");
     for (const char* opts : {"", ",{type:'module'}"}) {
         js.eval(std::string("var reply1523='',error1523='';var worker1523=new Worker('data:text/javascript,'+encodeURIComponent(workerSource1523)") + opts + ");worker1523.onmessage=function(e){reply1523=e.data};worker1523.onerror=function(e){error1523=e.message};");
@@ -47,4 +51,8 @@ TEST(offscreen_canvas_context_type_is_an_enum) {
         WorkerObject::shutdown_all_workers();
         EventLoop::default_loop().run_until_idle(std::chrono::seconds(1));
     }
+    }
+    EventLoop::default_loop().run_until_idle(std::chrono::seconds(1));
+    Heap::default_heap().collect_garbage();
+    Heap::join_agent(previous_agent);
 }

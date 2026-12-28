@@ -195,8 +195,8 @@ JsValue js_make_bare_error(JsErrorKind kind, JsIntrinsics* realm) {
     return JsValue::make_object(cell);
 }
 
-JsValue js_make_error(JsErrorKind kind, const std::string& message) {
-    JsValue error = js_make_bare_error(kind);
+JsValue js_make_error(JsErrorKind kind, const std::string& message, JsIntrinsics* realm) {
+    JsValue error = js_make_bare_error(kind, realm);
     error.define_property("message", JsValue::make_string(message), PropertyMap::Hidden);
     // No own `stack`. `ObjectClass::Error` is the [[ErrorData]] slot, and the
     // accessor `Error.prototype.stack` (install_error_stack_accessor) reports
@@ -225,6 +225,10 @@ void js_throw(JsValue value) {
 
 void js_throw_error(JsErrorKind kind, const std::string& message) {
     throw JsThrow(js_make_error(kind, message));
+}
+
+void js_throw_error_in_realm(JsErrorKind kind, const std::string& message, JsIntrinsics* realm) {
+    throw JsThrow(js_make_error(kind, message, realm));
 }
 
 void js_throw_type_error(const std::string& message) {
@@ -2343,6 +2347,10 @@ bool js_transfer_list_of(const JsValue& iterable, const JsValue& method, std::ve
 
 namespace {
 thread_local JsIntrinsics* t_current_realm = nullptr;
+/// The realm the innermost call will give back (CallRealmScope), so a step
+/// that belongs to the caller's realm can name it while the callee's is
+/// current. Restored with the scope, so a nested call sees its own caller.
+thread_local JsIntrinsics* t_caller_realm = nullptr;
 
 JsIntrinsics& default_realm() {
     // Leaked on purpose: values created in it may be destroyed by static
@@ -2762,6 +2770,25 @@ void JsIntrinsics::install() {
 
 void JsIntrinsics::set_current(JsIntrinsics* realm) {
     t_current_realm = realm;
+}
+
+JsIntrinsics* JsIntrinsics::current() {
+    return t_current_realm;
+}
+
+CallRealmScope::CallRealmScope(JsIntrinsics* realm)
+    : m_previous(t_current_realm), m_previous_caller(t_caller_realm) {
+    t_caller_realm = m_previous;
+    if (realm && realm != m_previous) t_current_realm = realm;
+}
+
+CallRealmScope::~CallRealmScope() {
+    t_current_realm = m_previous;
+    t_caller_realm = m_previous_caller;
+}
+
+JsIntrinsics* js_caller_realm() {
+    return t_caller_realm;
 }
 
 JsIntrinsics& JsIntrinsics::get() {

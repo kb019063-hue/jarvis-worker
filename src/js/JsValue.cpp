@@ -771,6 +771,7 @@ JsValue JsValue::call_with_this(const JsValue& this_val, const std::vector<JsVal
     // toString calling join, with no script function in between for the
     // evaluator's own guard to see.
     if (stack_is_exhausted()) throw JsStackOverflow();
+    CallRealmScope realm_scope(function_realm());
     const NativeFn& fn = native_function();
     if (fn) {
         CallContextScope scope(this_val, false, this);
@@ -787,6 +788,7 @@ JsValue JsValue::construct(const std::vector<JsValue>& args, const JsValue* this
                            const JsValue* new_target) const {
     static const JsValue undefined_this;
     if (stack_is_exhausted()) throw JsStackOverflow();
+    CallRealmScope realm_scope(function_realm());
     const NativeFn& fn = native_function();
     if (fn) {
         CallContextScope scope(this_val ? *this_val : undefined_this, true, this);
@@ -803,6 +805,7 @@ JsValue JsValue::construct_as_super(const std::vector<JsValue>& args, const JsVa
                                     const JsValue* new_target, JsValue* in_place) const {
     static const JsValue undefined_this;
     if (stack_is_exhausted()) throw JsStackOverflow();
+    CallRealmScope realm_scope(function_realm());
     const NativeFn& fn = native_function();
     if (fn) {
         JsValue taken;      // what the native built on, when that was not derived_this
@@ -820,6 +823,7 @@ JsValue JsValue::construct_as_super(const std::vector<JsValue>& args, const JsVa
 JsValue JsValue::construct_for(const std::vector<JsValue>& args, const JsValue& new_target, JsValue& made) const {
     static const JsValue undefined_this;
     if (stack_is_exhausted()) throw JsStackOverflow();
+    CallRealmScope realm_scope(function_realm());
     const NativeFn& fn = native_function();
     if (!fn) return construct(args, nullptr, &new_target);
     CallContextScope scope(undefined_this, true, this);

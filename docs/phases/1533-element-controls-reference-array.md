@@ -13,8 +13,9 @@ remain open; this is not an accessible-role/name/tree implementation.
 ## Independent contract
 
 The oracle `tests/computed/1533-aria-controls.{html,js}` asks Chromium 158.0.0
-114 questions, prepared before implementation. The baseline at `0998aa3a`
-differs on 108. It covers absent versus present-empty attributes, ASCII-only
+an initial 114 questions prepared before implementation, expanded to 120
+with GC/snapshot and authored-call-throw probes. The baseline at `0998aa3a`
+differs on 113. It covers absent versus present-empty attributes, ASCII-only
 ID token splitting, duplicate IDs, order, frozen descriptors and mutation
 refusals, same-content identity, immutable historical snapshots, explicit
 assignment/copying, conversion and failure atomicity, iterator access/step
@@ -44,9 +45,25 @@ are independent browser observations, not assumptions about language iteration.
 
 ## Implementation and verification
 
-In progress. The 114 reference snapshots and pre-implementation baseline
-comparison are complete; implementation, native suite, regressions, sanitizer,
-exclusive fuzz and added-work timings are not yet claimed complete.
+The native Element stores an optional vector of weak references in Rare
+storage. Null-namespace native attribute changes/removals clear it; other
+attributes do not. Content ID lookup splits on ASCII whitespace, resolves only
+requested IDs in a single ordinary-tree walk (first matching element), then
+emits the token order including repetitions. Explicit assignments collapse
+duplicates and filter scope on every read without deleting hidden references.
+
+The binding converts the entire input before mutation. Native values read
+while script can run are rooted through the collector, including the current
+iterator/next/result and entries converted so far. The private slot on the
+source wrapper stores the cached frozen array; it is GC-traced, not an exposed
+own property or native strong pointer. The cache compares the resolved native
+element sequence, not attribute text or tree-version counters. Historical
+snapshots are never mutated. Missing and present-empty relationships stay
+distinct. The existing single-reference scope walk is shared without changing
+its semantics and remains covered by suite 1511.
+
+Validation is in progress: native suite, regressions, sanitizer, exclusive fuzz
+and added-work timings are not yet claimed complete.
 
 ## Still open
 

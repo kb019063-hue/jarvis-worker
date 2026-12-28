@@ -68,9 +68,12 @@ function controls1533() {
   var sparse=[]; sparse.length=1; source[prop]=[b]; line('array hole invalid',attempt(function(){source[prop]=sparse;return 'accepted';})); read('array hole atomic',source);
   var sentinel={}; var throwing={}; Object.defineProperty(throwing,Symbol.iterator,{get:function(){throw sentinel;}});
   source[prop]=[b]; line('iterator getter throw identity',attempt(function(){try{source[prop]=throwing;}catch(e){return e===sentinel;}return false;})); read('getter throw atomic',source);
-  var errors=[function(){return 1;},function(){return {next:3};},function(){return {next:function(){return 1;}};},function(){return {next:function(){return {get done(){throw sentinel;}};}};},function(){return {next:function(){return {done:false,get value(){throw sentinel;}};}};}];
+  var errors=[function(){return 1;},function(){return {next:3};},function(){return {next:function(){return 1;}};},function(){return {next:function(){return {get done(){throw sentinel;}};}};},function(){return {next:function(){return {done:false,get value(){throw sentinel;}};}};},function(){throw sentinel;},function(){return {next:function(){throw sentinel;}};}];
   errors.forEach(function(f,i){var v={};v[Symbol.iterator]=f;source[prop]=[b];line('iterator failure '+i,attempt(function(){try{source[prop]=v;}catch(e){return e===sentinel?'sentinel':'THROW:'+e.name;}return 'accepted';}));read('iterator failure atomic '+i,source);});
   var gcIterable={}; gcIterable[Symbol.iterator]=function(){var list=[a,c],index=0;return {next:function(){if(typeof gc==='function')gc();return index<list.length?{done:false,value:list[index++]}:{done:true};}};}; source[prop]=gcIterable; read('gc while converting iterable',source);
+  var ephemeral={};ephemeral[Symbol.iterator]=function(){var turn=0;return {next:function(){if(turn++===0){var fresh=make('fresh',box);fresh.saved=37;return {done:false,value:fresh};}if(typeof gc==='function')gc();return {done:true};}};};
+  source[prop]=ephemeral;line('converted wrapper survives gc',[names(source[prop]),source[prop]&&source[prop][0]&&source[prop][0].saved]);
+  var held=source[prop];if(typeof gc==='function')gc();line('cached identity survives gc',held===source[prop]);
   source[prop] = [a, b]; var snapshot = source[prop]; a.remove(); read('target removed filters', source); line('old snapshot retained', names(snapshot)); box.appendChild(a); read('target restored', source);
   var host = make('host', box), shadow = host.attachShadow({mode:'closed'}), inner = make('inner', shadow), innerTarget = make('inner-target', shadow); innerTarget.id='inner';
   inner[prop] = [a, innerTarget, b]; read('shadow explicit outer and own', inner);

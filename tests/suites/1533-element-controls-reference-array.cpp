@@ -1,4 +1,4 @@
-// Phase 1533: 114 independent Chromium 158 reference snapshots.
+// Phase 1533: 120 independent Chromium 158 reference snapshots.
 TEST(element_reflects_its_controls_as_a_frozen_array) {
     TestPage page;
     page.load(R"HTML(<!doctype html><meta charset="utf-8"><title>Element controls reference arrays</title><body></body>
@@ -73,9 +73,12 @@ function controls1533() {
   var sparse=[]; sparse.length=1; source[prop]=[b]; line('array hole invalid',attempt(function(){source[prop]=sparse;return 'accepted';})); read('array hole atomic',source);
   var sentinel={}; var throwing={}; Object.defineProperty(throwing,Symbol.iterator,{get:function(){throw sentinel;}});
   source[prop]=[b]; line('iterator getter throw identity',attempt(function(){try{source[prop]=throwing;}catch(e){return e===sentinel;}return false;})); read('getter throw atomic',source);
-  var errors=[function(){return 1;},function(){return {next:3};},function(){return {next:function(){return 1;}};},function(){return {next:function(){return {get done(){throw sentinel;}};}};},function(){return {next:function(){return {done:false,get value(){throw sentinel;}};}};}];
+  var errors=[function(){return 1;},function(){return {next:3};},function(){return {next:function(){return 1;}};},function(){return {next:function(){return {get done(){throw sentinel;}};}};},function(){return {next:function(){return {done:false,get value(){throw sentinel;}};}};},function(){throw sentinel;},function(){return {next:function(){throw sentinel;}};}];
   errors.forEach(function(f,i){var v={};v[Symbol.iterator]=f;source[prop]=[b];line('iterator failure '+i,attempt(function(){try{source[prop]=v;}catch(e){return e===sentinel?'sentinel':'THROW:'+e.name;}return 'accepted';}));read('iterator failure atomic '+i,source);});
   var gcIterable={}; gcIterable[Symbol.iterator]=function(){var list=[a,c],index=0;return {next:function(){if(typeof gc==='function')gc();return index<list.length?{done:false,value:list[index++]}:{done:true};}};}; source[prop]=gcIterable; read('gc while converting iterable',source);
+  var ephemeral={};ephemeral[Symbol.iterator]=function(){var turn=0;return {next:function(){if(turn++===0){var fresh=make('fresh',box);fresh.saved=37;return {done:false,value:fresh};}if(typeof gc==='function')gc();return {done:true};}};};
+  source[prop]=ephemeral;line('converted wrapper survives gc',[names(source[prop]),source[prop]&&source[prop][0]&&source[prop][0].saved]);
+  var held=source[prop];if(typeof gc==='function')gc();line('cached identity survives gc',held===source[prop]);
   source[prop] = [a, b]; var snapshot = source[prop]; a.remove(); read('target removed filters', source); line('old snapshot retained', names(snapshot)); box.appendChild(a); read('target restored', source);
   var host = make('host', box), shadow = host.attachShadow({mode:'closed'}), inner = make('inner', shadow), innerTarget = make('inner-target', shadow); innerTarget.id='inner';
   inner[prop] = [a, innerTarget, b]; read('shadow explicit outer and own', inner);
@@ -195,7 +198,13 @@ iterator failure 3 => "sentinel"
 iterator failure atomic 3 => [["b"],"",false,true,true]
 iterator failure 4 => "sentinel"
 iterator failure atomic 4 => [["b"],"",false,true,true]
+iterator failure 5 => "sentinel"
+iterator failure atomic 5 => [["b"],"",false,true,true]
+iterator failure 6 => "sentinel"
+iterator failure atomic 6 => [["b"],"",false,true,true]
 gc while converting iterable => [["a","c"],"",false,true,true]
+converted wrapper survives gc => [["fresh"],37]
+cached identity survives gc => true
 target removed filters => [["b"],"",false,true,true]
 old snapshot retained => ["a","b"]
 target restored => [["a","b"],"",false,true,true]
@@ -225,4 +234,34 @@ custom reactions => [[null,"",["b","c"]],["","",[]],["",null,null]]
 mutation records => [["aria-controls",null,null],["aria-controls","",null],["aria-controls","",null]])EXPECTED";
     if (actual != expected) std::cerr << "controls snapshots:\n" << actual << "\n";
     assert(actual == expected);
+
+    // Explicit native lists are weak, including a self-reference. Caching a
+    // JS result is a separate, GC-traced operation owned by the binding.
+    auto source = std::make_shared<Element>("div");
+    std::weak_ptr<Element> weak_target;
+    {
+        auto target = std::make_shared<Element>("p");
+        weak_target = target;
+        std::vector<std::shared_ptr<Element>> input{target};
+        source->set_aria_controls_elements(&input);
+    }
+    assert(weak_target.expired());
+    std::vector<std::shared_ptr<Element>> out;
+    assert(source->aria_controls_elements(out) && out.empty());
+    source->set_aria_controls_elements(nullptr);
+    assert(!source->aria_controls_elements(out) && out.empty());
+    std::weak_ptr<Element> weak_self;
+    {
+        auto self = std::make_shared<Element>("div");
+        weak_self = self;
+        std::vector<std::shared_ptr<Element>> input{self, self};
+        self->set_aria_controls_elements(&input);
+        self->set_aria_active_descendant_element(self);
+        assert(self->aria_controls_elements(out) && out.size() == 1 && out[0] == self);
+        assert(self->aria_active_descendant_element() == self);
+        self->set_attribute_ns("", "aria-controls", "");
+        assert(self->aria_controls_elements(out) && out.empty());
+        assert(self->aria_active_descendant_element() == self);
+    }
+    assert(weak_self.expired());
 }

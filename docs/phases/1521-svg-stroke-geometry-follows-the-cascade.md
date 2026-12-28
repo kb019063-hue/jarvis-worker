@@ -70,6 +70,34 @@ pin `stroke-width:6` after the `all:` (their subject is the opacities).
 - `make test`: **1,307 engine suites + 114 cross-origin checks**, all
   passing (suite 1471 mended as above).
 
+## Sent back from the lot, and mended
+
+The first landing lot (run 52275209005) sent this phase back: the deep
+dumps job's `svg g` and `svg inside svg` pages timed out alone at 90s
+(the table dump passes alone at 63.6s), and the control lot without
+this change was green. Measured locally against the claim base:
+unmended, the 200,000-deep `svg g` dumps run took 221.8s against the
+base's 6.1s, and `svg inside svg` passed 120s. The cause was the calc
+context the lengths canonicalise in: `geometry_context` called
+`opacity_context` unconditionally for every element, and that context
+scans the parent's children to fill in `sibling-index()` /
+`sibling-count()`. Past the parser's depth cap
+(`HtmlTreeBuilder::kMaxTreeDepth`, 512) the rest of a deep nest is
+~200k siblings under one parent, so the scan made style resolution
+quadratic in the nest size. The opacity family never paid it: it
+builds its context only for values containing math functions that
+name `em` or the sibling functions.
+
+The mend keeps the context lazy in fact as well as in name: a plain
+number, px length or percentage (the diagonal alone) evaluates with
+no context at all; other values build a light context (font em, root
+rem, diagonal) and run the sibling scan only when the value names
+`sibling-index()` / `sibling-count()`. Measured after the mend, same
+local runs: `svg g` 8.2s and `svg inside svg` 8.1s at 200,000 deep,
+against 6.1s/6.0s on the base — the honest linear cost of six more
+cascaded properties. Suite 1521 gains a `sibling-index()` case so the
+gated scan has a witness.
+
 ## Still open
 
 - `stroke-dasharray` stays attribute-and-inline only: its list grammar

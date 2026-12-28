@@ -33,6 +33,19 @@ unmoved; `make test` 1,307 suites + 114 cross-origin checks. Suite
 1471's two `all:` cases needed `stroke-width:6` pinned after the `all:`
 — the honest consequence of `all:` now reaching stroke-width.
 
+The first form of the fix made the deep dumps time out (lot run
+52275209005; `svg g` and `svg inside svg` alone past the 90s limit,
+the control lot green). The lengths' calc context called
+`opacity_context` for every element, whose sibling scan is
+O(siblings) — and past the parser's 512 depth cap a 200,000-deep nest
+is ~200k siblings under one parent, so resolving paints went
+quadratic where the base was linear (221.8s against 6.1s locally,
+bisected to the block). The mend evaluates plain numbers, px lengths
+and percentages without a context and scans siblings only for values
+naming `sibling-index()` / `sibling-count()`; both deep pages run at
+~8s against the base's ~6s. The opacity family's own lazy gating kept
+it out of this trap; the geometry block now gates the same way.
+
 Left open: `stroke-dasharray` (list canonicalisation), `display` and
 `visibility` on SVG elements, and percentage stroke lengths under a
 nested `<svg>` (resolved against the root viewport's diagonal).

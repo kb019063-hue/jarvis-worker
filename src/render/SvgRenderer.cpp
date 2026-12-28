@@ -585,7 +585,11 @@ bool svg_geometry_syntax(std::string_view raw, bool length) {
         name != "abs" && name != "sign" && name != "sibling-index" && name != "sibling-count") return false;
     CalcNode root;
     if (!calc_parse(value, root)) return false;
-    const int kind = calc_classify(root);
+    // svg_opacity_classify, not calc_classify: the shared type_mask gives
+    // the zero-argument sibling functions no type (mask 0), so a product
+    // through sibling-index() classifies as nothing there. The opacity
+    // family's classify substitutes a number for them first.
+    const int kind = svg_opacity_classify(root);
     if (length) return kind == 1 && svg_geometry_units_known(root);
     return kind == 0;
 }
@@ -622,7 +626,7 @@ std::optional<float> svg_geometry_length_value(std::string_view raw, const CalcC
         return std::nullopt;
     }
     CalcNode root;
-    if (!calc_parse(value, root) || calc_classify(root) != 1 || !svg_geometry_units_known(root))
+    if (!calc_parse(value, root) || svg_opacity_classify(root) != 1 || !svg_geometry_units_known(root))
         return std::nullopt;
     CalcTriple result;
     if (!calc_eval(root, ctx, result) || !result.dimension) return std::nullopt;
@@ -2172,11 +2176,37 @@ private:
         // miterlimit to a plain number, the three keywords stay keywords.
         // All six inherit, so an unwon property takes the parent's computed
         // string, exactly as fill does above.
+        // The calc context for the lengths, built lazily and without the
+        // sibling scan opacity_context does: that scan is O(siblings) per
+        // element, and past the parser's depth cap (HtmlTreeBuilder::
+        // kMaxTreeDepth) a deep nest's remaining elements are ~200k siblings
+        // under one parent, so scanning per element is quadratic and the
+        // deep dumps time out (measured: 221.8s locally at 200k against
+        // 6.1s before this phase; finding 1521). The scan runs only when a
+        // value actually names sibling-index()/sibling-count().
         std::optional<CalcContext> geometry_math;
-        const auto geometry_context = [&]() -> CalcContext& {
+        bool geometry_siblings = false;
+        const auto geometry_context = [&](const std::string& value) -> CalcContext& {
             if (!geometry_math) {
-                geometry_math = opacity_context(el, style);
+                geometry_math = CalcContext{};
+                geometry_math->em = style.font_size;
+                geometry_math->rem = m_resolver.length_value("1rem", 16.0f);
                 geometry_math->percent_basis = m_diagonal;
+            }
+            if (!geometry_siblings) {
+                const std::string lower = to_lower_ascii(value);
+                if (lower.find("sibling-index") != std::string::npos ||
+                    lower.find("sibling-count") != std::string::npos) {
+                    geometry_siblings = true;
+                    if (const auto parent = el ? el->parent() : nullptr) {
+                        for (const auto& child : parent->children()) {
+                            if (!child->is_element()) continue;
+                            ++geometry_math->sibling_count;
+                            if (child.get() == el.get())
+                                geometry_math->sibling_index = geometry_math->sibling_count;
+                        }
+                    }
+                }
             }
             return *geometry_math;
         };
@@ -2192,7 +2222,22 @@ private:
             const std::string inherited = inherited_of(property);
             const float inherited_px = std::strtof(inherited.c_str(), nullptr);
             const std::string value = paint_value(property, el, style, inherited, inherited);
-            auto resolved = svg_geometry_length_value(value, geometry_context(), m_viewport_w, m_viewport_h);
+            // A plain number, px length or percentage needs no calc context
+            // (the percentage basis is the diagonal alone); anything else --
+            // units against font or viewport, math functions -- goes through
+            // the evaluator with the lazily built context above.
+            std::optional<float> resolved;
+            {
+                const std::string trimmed = to_lower_ascii(trim_wsp(value));
+                double number = 0.0;
+                std::string unit;
+                if (svg_spacing_number(trimmed, number, unit) && (unit.empty() || unit == "px"))
+                    resolved = static_cast<float>(number);
+                else if (svg_spacing_number(trimmed, number, unit) && unit == "%")
+                    resolved = static_cast<float>(number * m_diagonal / 100.0);
+                else
+                    resolved = svg_geometry_length_value(value, geometry_context(value), m_viewport_w, m_viewport_h);
+            }
             if (!resolved || (std::string_view(property) == "stroke-width" && *resolved < 0.0f))
                 resolved = inherited_px;
             style.custom_properties[svg_paint_computed(property)] = std::to_string(*resolved);
@@ -2201,7 +2246,16 @@ private:
             const std::string inherited = inherited_of("stroke-miterlimit");
             const float inherited_number = std::strtof(inherited.c_str(), nullptr);
             const std::string value = paint_value("stroke-miterlimit", el, style, inherited, inherited);
-            auto resolved = svg_geometry_number_value(value, geometry_context());
+            std::optional<float> resolved;
+            {
+                const std::string trimmed = to_lower_ascii(trim_wsp(value));
+                double number = 0.0;
+                std::string unit;
+                if (svg_spacing_number(trimmed, number, unit) && unit.empty())
+                    resolved = static_cast<float>(number);
+                else
+                    resolved = svg_geometry_number_value(value, geometry_context(value));
+            }
             if (!resolved || *resolved < 1.0f) resolved = inherited_number;
             style.custom_properties[svg_paint_computed("stroke-miterlimit")] = std::to_string(*resolved);
         }

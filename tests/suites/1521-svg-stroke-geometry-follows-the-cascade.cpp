@@ -53,6 +53,14 @@ TEST(svg_stroke_geometry_follows_the_document_cascade) {
     assert(ink(render(sheet("rect{font-size:9px;stroke-width:2em}"), rect2), 18, 32));
     const auto pct = render(sheet("rect{stroke-width:20%}"), rect2);
     assert(ink(pct, 18, 32) && blank(pct, 24, 32));
+    // sibling-index() still resolves (the calc context scans siblings only
+    // when a value names it -- the deep-dump mend, finding 1521): indices
+    // 1 and 2 over a 9px unit, so the second rect's stroke is 18px.
+    const std::string pair = std::string("<rect x=\"12\" y=\"12\" width=\"60\" height=\"40\" fill=\"none\" stroke=\"black\"/>") +
+                             "<rect x=\"12\" y=\"54\" width=\"60\" height=\"24\" fill=\"none\" stroke=\"black\"/>";
+    const auto sib = render(sheet("svg rect{stroke-width:calc(sibling-index() * 9px)}"), pair);
+    assert(ink(sib, 15, 32) && blank(sib, 18, 32));
+    assert(ink(sib, 19, 66) && blank(sib, 22, 66));
 
     // Inheritance: all six inherit. A group rule reaches the shape, unset
     // is inherit, initial is the property's own initial.

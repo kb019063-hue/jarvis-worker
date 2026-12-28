@@ -70,12 +70,20 @@ unreachable from both sides.
 
 ## Measured
 
-| | before, on `main` `87cac35` | after |
+| | before, on `main` `9142b3247` | after, on this head |
 | :--- | ---: | ---: |
-| `make wpt` | 12,087 / 12,630, 543 listed | **12,111 / 12,630, 519 listed, 0 unexpected** |
+| `make wpt` | 19,006 / 20,137, 1,131 listed | **19,030 / 20,137 in 507 files, 1,107 listed, 0 unexpected** |
 | `dom/events` alone | 574 / 860, 286 listed | **598 / 860, 262 listed** in 179 tests |
 | listing rows for the family | 280 under fourteen words | **256 under thirteen words** |
 | `Body-FrameSet-Event-Handlers.html` | 24 / 48 | **48 / 48** |
+| the sanitizer lane's clock, `--timeout 600` | not measured | **18,983 / 19,993, 1,010 listed, 91 lines unnamed** |
+
+The "before" column is `main` with this fix absent. It follows arithmetically from the after
+column and the twenty-four rows (20,137 − 1,131 = 19,006), and it is worth saying that
+`main`'s own `tests/wpt/README.md` still reads 19,001 and 1,136 there: five of
+`not-fully-active-listeners`' rows left the list in Phase 1498's mend without the paragraph
+following them. This head's figures are measured, and the last row is why
+`WPT_ASAN_FLOOR` moves.
 | `--timeout 600` on a Release binary, the sanitizer lane's clock | 12,052 / 12,486, 91 lines unnamed | **12,064 / 12,486, 422 listed, 91 lines unnamed** |
 
 The last row is the one `WPT_ASAN_FLOOR` and `WPT_ASAN_ABSENT` are set from
@@ -93,7 +101,20 @@ with 0 differ, `make diff-xml` 3000/3000 round trips, `run_wpt.py --self-test` 3
 `make deep`, `make asan` and `make fuzz` are CI's and were not run (AGENTS.md, "What done
 means"); the sanitizer lane is what the row above measures instead, from the plain binary.
 
-`WPT_FLOOR` goes 12,082 → **12,111**. The twenty-four rows leave
+`WPT_FLOOR` goes 19,001 → **19,030**, measured with `make wpt` exactly as `ci.yml` runs it.
+
+The two sanitizer numbers are **not** moved here, and one of them should be.
+`WPT_ASAN_ABSENT ?= 120` still holds and this head checked it: at that lane's 600 s clock the
+copy names 19,993 subtests and still leaves exactly the same **91** listing lines unnamed, all
+91 of them `dom/events`, so `url/`'s seven thousand subtests added nothing to the bound.
+`WPT_ASAN_FLOOR ?= 12000` does not: it was set when the copy was twelve thousand subtests in
+all, `url/` has landed since, and a floor seven thousand under the score catches nothing. The
+plain binary at that clock reaches 18,983 here — but the sanitizer's own figure is a person's
+number, written by `make asan`, which a sandbox is told not to run (AGENTS.md, "What done
+means"), and a local Release measure is not that number. It is recorded in
+`tests/wpt/README.md` for whoever runs the lane next, and left alone.
+
+The twenty-four rows leave
 `tests/wpt/expected-failures.txt` and `body-handler-own-attribute` leaves
 `tests/wpt/README.md`'s table with them; the word was the fifth-largest of the family's
 fourteen and the largest that was a rule rather than a missing subsystem.

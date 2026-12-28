@@ -72,7 +72,7 @@ tests in it fail.
   `make asan-wpt` asks for
 - `tests/wpt/**`, `tests/wpt/MANIFEST.txt`, `tests/wpt/expected-failures.txt`,
   `tests/wpt/README.md` — the copy, its hashes, its rows, its words
-- `Makefile` (`WPT_FLOOR` 12,111 since Phase 1525, `WPT_ASAN_FLOOR` 12,000 and `WPT_ASAN_ABSENT` 120 since Phases 1440 and 1493: the plain run's count, the sanitizer lane's, and how many listing lines that lane's clock may not name), `README.md`'s scoreboard row,
+- `Makefile` (`WPT_FLOOR` 19,030 since Phase 1525, `WPT_ASAN_FLOOR` 12,000 and `WPT_ASAN_ABSENT` 120 since Phases 1440 and 1493: the plain run's count, the sanitizer lane's, and how many listing lines that lane's clock may not name), `README.md`'s scoreboard row,
   `docs/metrics.json`'s `wpt` entry
 - `src/**` — whatever a family's first real defect turns out to be
 

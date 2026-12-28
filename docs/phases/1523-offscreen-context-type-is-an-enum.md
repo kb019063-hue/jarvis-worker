@@ -31,3 +31,10 @@ and classic and module worker controls.
 This phase does not implement bitmaprenderer (already tracked in the canvas
 interface task) or WebGPU (a roadmap non-goal). It does not alter HTML canvas's
 own context-type handling.
+
+The full local run passed: `make -j2 test` (1,307 suites and 114 cross-origin
+checks), render conformance, HTML, JS, DOM, URL, XML and WPT conformance,
+tree and XML differentials, and serial `make -j1 fuzz`. WPT reported
+12,087/12,630 with no unlisted failures. The targeted sanitizer suite passed
+with `make -j1 asan-suite 'CXX=g++ --param=ggc-min-expand=5 --param=ggc-min-heapsize=16384' SUITE=tests/suites/1523-offscreen-context-type-is-an-enum.cpp`;
+the compiler parameters keep the test-runner build within sandbox memory.

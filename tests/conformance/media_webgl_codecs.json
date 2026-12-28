@@ -242,13 +242,13 @@
       ]
     },
     {
-      "name": "canvas_get_context_unknown_returns_null",
+      "name": "canvas_get_context_unknown_distinguishes_offscreen",
       "domain": "webgl",
-      "spec": "WHATWG HTML \u00a74.12.5.1 (getContext returns null for unrecognized contextId on Canvas and OffscreenCanvas)",
-      "script": "var c = document.createElement('canvas'); var oc = new OffscreenCanvas(16, 16); return [c.getContext('not-a-real-context-id'), oc.getContext('not-a-real-context-id')];",
+      "spec": "WHATWG HTML (HTMLCanvasElement contextId is a string; OffscreenCanvas contextId is an enum)",
+      "script": "var c = document.createElement('canvas'); var oc = new OffscreenCanvas(16, 16); var result; try { oc.getContext('not-a-real-context-id'); result = 'no error'; } catch (e) { result = e.name; } return [c.getContext('not-a-real-context-id'), result];",
       "expected": [
         null,
-        null
+        "TypeError"
       ]
     },
     {

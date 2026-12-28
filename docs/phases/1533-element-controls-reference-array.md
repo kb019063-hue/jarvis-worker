@@ -164,7 +164,11 @@ Integrated tree `a23aae751` passes the repeated plain verification:
 - Four 1,500-page corrected-parse5 differentials agree; XML 4,000 generated documents have 0 disagreements where the references agree, and 3,000 round trips have 0 losses.
 - The original ARIA string page remains 238/238 against jsdom 31.0.0; suite/doc shape and whitespace checks pass.
 
-The repeated focused sanitizer and exclusive fuzz checks are still in progress.
+The repeated focused sanitizer and exclusive fuzz checks completed successfully:
+
+- After push, `make -j1 asan-suite SUITE=tests/suites/1533-element-controls-reference-array.cpp SUITE_FILES=tests/suites/1533-element-controls-reference-array.cpp` rebuilt the merged engine serially and passed the 130-snapshot/native-lifetime suite under ASan/UBSan, exit 0. No full local sanitizer-unit/deep run.
+- With no other heavy process running, `make -j1 fuzz` passed all seven lanes, exit 0: parser 400 mutations; pipeline 400 runs; XML 1,927 originals and 600 mutations; media 2,400 cases; CSS color 5,009; Brotli 53 valid, 49 cap, 6 invalid and 2,000 mutations; network 57 curated and 150 mutations. Zero findings, 4/4 planted controls caught.
+- Suite/doc shape and whitespace checks pass on the integrated head. Short PR CI and the landing session's full-lot CI remain the remote gates.
 
 The same 3-by-2,000-operation cost script was repeated without another check
 running: two copies of `main` `deec6231c` versus integrated code `a23aae751`.

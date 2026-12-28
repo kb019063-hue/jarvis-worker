@@ -10,10 +10,14 @@ null-namespace mutation invalidation, IDREFS lookup in one ordinary-tree walk,
 and GC-traced private frozen-array caching. Conversion completes before native
 mutation, and true Arrays are distinguished from array-backed arguments.
 
-The independent Chromium oracle asks 124 questions: baseline differs on 117,
-fixed differs on 0, 117 mended and 0 lost. The native suite, weak-lifetime and
-GC probes, 1,320 plain suites, required corpora/differentials, focused
-ASan/UBSan suite and exclusive seven-lane mutation fuzzing pass. Commands,
+After merging main `deec6231c` and preserving both style-precision and ARIA
+mutation hooks, the independent Chromium oracle asks 130 questions: main
+differs on 118, fixed differs on 0, 118 mended and 0 lost. The native suite,
+weak-lifetime/GC probes, 1,341 plain suites, required corpora/differentials,
+focused ASan/UBSan suite and exclusive seven-lane mutation fuzzing pass.
+A separate 13-question style-only control retains the same 3 disagreements
+on main and with this PR (0 lost); its existing CSSOM rewrite fault is tracked
+in a new task, not fixed or excluded by this phase. Commands,
 counts, noisy added-work timings and the measured browser-specific explicit
 duplicate/conversion semantics are recorded in
 [the phase](../phases/1533-element-controls-reference-array.md).

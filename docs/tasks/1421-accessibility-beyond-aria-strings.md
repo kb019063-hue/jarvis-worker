@@ -13,7 +13,8 @@ tree or a claim that assistive technology can read the page.
   identity. `ariaControlsElements` is implemented in
   [Phase 1533](../phases/1533-element-controls-reference-array.md): ordered
   IDREFS, explicit weak references, tree-scope filtering and cached frozen
-  snapshots, measured by 124 Chromium snapshots (117 mended, 0 lost). The
+  snapshots, measured by 130 Chromium snapshots (118 mended, 0 lost),
+  including style/ARIA mutation-hook integration after merging main. The
   phase records the browser's explicit-duplicate and conversion semantics
   rather than claiming literal specification coverage for those details. The single-element
   `ariaActiveDescendantElement` is implemented in

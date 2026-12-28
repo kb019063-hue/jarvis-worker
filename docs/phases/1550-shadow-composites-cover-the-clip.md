@@ -45,3 +45,10 @@ whole-clip behavior with active filters are not repaired here. Blur rounding and
 fractional clip coverage differ from Chromium, including the pre-existing
 unshadowed path. The memory and time cost of bitmap snapshots on large canvases
 also remains unmeasured.
+
+The full local run passed: `make -j2 test` (1,333 engine suites and 114
+cross-origin checks), render, HTML, JavaScript, DOM, URL, XML and WPT
+conformance, tree and XML differentials, media/WebGL (25/25 plus 60/60 demux),
+and serial `make -j1 fuzz`. WPT reports 19,030/20,137 with no unlisted
+failures. The focused suite passed under address and undefined-behavior
+sanitizers with `make -j1 asan-suite 'CXX=g++ --param=ggc-min-expand=5 --param=ggc-min-heapsize=16384' SUITE=tests/suites/1550-shadow-composite-covers-the-clip.cpp`.

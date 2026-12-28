@@ -3900,6 +3900,149 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         return true;
     }
 
+    // CSS Backgrounds 3 §5.1: `border-image` is
+    // `<'border-image-source'> || <'border-image-slice'> [/ <'border-image-width'>
+    // [/ <'border-image-outset'>]] || <'border-image-repeat'>` — every part
+    // optional, any order. Chromium 158 refuses a width with no slice
+    // (`url(x) / 5px` reads back "" declared and computes `none`), a `fill`
+    // with no slice number, and a colour as the source (`red 30 round` is
+    // nothing); `none` alone sets the source and leaves the rest initial.
+    if (prop == "border-image") {
+        // A CSS-wide keyword is the shorthand whole, never a source that
+        // says `initial` (CSS Cascade 5 §2): the cascade keeps it under the
+        // shorthand's name, and the computed value composes from the
+        // longhands' initials, which is `none`.
+        {
+            std::string whole = val;
+            for (char& c : whole) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            // The same five words `is_global_keyword` takes in the bindings:
+            // initial, inherit, unset, revert, revert-layer.
+            if (whole == "initial" || whole == "inherit" || whole == "unset" ||
+                whole == "revert" || whole == "revert-layer") return false;
+        }
+        const auto tokens = split_tokens(val);
+        auto low_of = [](const std::string& t) {
+            std::string low = t;
+            for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return low;
+        };
+        auto starts_number = [](const std::string& t) {
+            return !t.empty() && (t[0] == '.' || t[0] == '+' || t[0] == '-' ||
+                                  (t[0] >= '0' && t[0] <= '9'));
+        };
+        auto is_repeat_word = [&](const std::string& t) {
+            const std::string low = low_of(t);
+            return low == "stretch" || low == "repeat" || low == "round" || low == "space";
+        };
+        auto is_dimension = [&](const std::string& t) {
+            // A number, optionally with a unit or a percent: `1`, `5px`, `30%`.
+            if (!starts_number(t)) return false;
+            std::size_t at = 1;
+            while (at < t.size() && (t[at] >= '0' && t[at] <= '9')) ++at;
+            if (at < t.size() && t[at] == '.') {
+                ++at;
+                while (at < t.size() && (t[at] >= '0' && t[at] <= '9')) ++at;
+            }
+            if (at < t.size() && t[at] == '%') ++at;
+            while (at < t.size() && std::isalpha(static_cast<unsigned char>(t[at]))) ++at;
+            return at == t.size();
+        };
+        std::size_t slash1 = tokens.size(), slash2 = tokens.size();
+        for (std::size_t i = 0; i < tokens.size(); ++i) {
+            if (tokens[i] == "/") {
+                if (slash1 < tokens.size() && slash2 < tokens.size()) return false;
+                if (slash1 == tokens.size()) slash1 = i;
+                else slash2 = i;
+            }
+        }
+        const std::size_t group_end = slash2 < tokens.size() ? slash2 : tokens.size();
+        std::vector<std::string> pre(tokens.begin(), tokens.begin() + (slash1 < tokens.size() ? slash1 : tokens.size()));
+        std::vector<std::string> width_group, outset_group, tail;
+        if (slash1 < tokens.size()) {
+            // The width group is the dimensions that follow the slash; the
+            // repeat words may come after them (Chromium: `url(x) 30 / 5px
+            // round` is `30 / 5px / 0 round`), and after the second slash the
+            // outset sits where the grammar puts it.
+            std::size_t at = slash1 + 1;
+            for (; at < group_end && starts_number(tokens[at]) &&
+                   (is_dimension(tokens[at]) || low_of(tokens[at]) == "auto");
+                 ++at) {
+                width_group.push_back(tokens[at]);
+            }
+            if (slash2 < tokens.size() && at != group_end) return false;
+            const std::size_t rest = slash2 < tokens.size() ? group_end + 1 : at;
+            for (std::size_t i = rest; i < tokens.size(); ++i) {
+                tail.push_back(tokens[i]);
+            }
+        }
+        // The pre-slash tokens carry the source, the slice (numbers,
+        // percentages, `fill`) and the repeat words, in any order.
+        std::string source, slice, repeat;
+        bool fill = false;
+        std::vector<std::string> slice_values;
+        int repeats = 0;
+        for (const std::string& t : pre) {
+            const std::string low = low_of(t);
+            if (t == "fill") {
+                fill = true;
+            } else if (is_repeat_word(t)) {
+                ++repeats;
+                if (repeats > 2 || (!repeat.empty() && low_of(repeat) == low)) return false;
+                repeat = repeat.empty() ? t : repeat + " " + t;
+            } else if (starts_number(t) && is_dimension(t)) {
+                slice_values.push_back(t);
+                if (slice_values.size() > 4) return false;
+            } else if (!source.empty()) {
+                return false;
+            } else if (low == "none") {
+                source = "none";
+            } else if (is_color_token(t)) {
+                return false;
+            } else {
+                source = t;
+            }
+        }
+        // The width group sits between the slashes; the tail after the second
+        // carries the outset values and may carry the repeat words.
+        std::string width, outset;
+        std::vector<std::string> width_values, outset_values;
+        for (const std::string& t : width_group) {
+            const std::string low = low_of(t);
+            if (starts_number(t) && (is_dimension(t) || low == "auto")) {
+                width_values.push_back(t);
+                if (width_values.size() > 4) return false;
+            } else {
+                return false;
+            }
+        }
+        const bool outset_allowed = slash2 < tokens.size();
+        for (const std::string& t : tail) {
+            if (is_repeat_word(t)) {
+                ++repeats;
+                if (repeats > 2 || (!repeat.empty() && low_of(repeat) == low_of(t))) return false;
+                repeat = repeat.empty() ? t : repeat + " " + t;
+            } else if (outset_allowed && starts_number(t) && is_dimension(t)) {
+                outset_values.push_back(t);
+                if (outset_values.size() > 4) return false;
+            } else {
+                return false;
+            }
+        }
+        // The slash group is the grammar's: a width needs a slice before it.
+        if (slash1 < tokens.size() && slice_values.empty()) return false;
+        if (fill && slice_values.empty()) return false;
+        for (std::size_t i = 0; i < slice_values.size(); ++i) slice = slice.empty() ? slice_values[i] : slice + " " + slice_values[i];
+        if (fill) slice = slice.empty() ? "fill" : slice + " fill";
+        for (std::size_t i = 0; i < width_values.size(); ++i) width = width.empty() ? width_values[i] : width + " " + width_values[i];
+        for (std::size_t i = 0; i < outset_values.size(); ++i) outset = outset.empty() ? outset_values[i] : outset + " " + outset_values[i];
+        out.emplace_back("border-image-source", source.empty() ? "none" : source);
+        out.emplace_back("border-image-slice", slice.empty() ? "100%" : slice);
+        out.emplace_back("border-image-width", width.empty() ? "1" : width);
+        out.emplace_back("border-image-outset", outset.empty() ? "0" : outset);
+        out.emplace_back("border-image-repeat", repeat.empty() ? "stretch" : repeat);
+        return true;
+    }
+
     // One-to-four value box shorthands: top, right, bottom, left.
     if (prop == "margin" || prop == "padding" || prop == "border-width" || prop == "border-color" ||
         prop == "border-style" || prop == "inset") {

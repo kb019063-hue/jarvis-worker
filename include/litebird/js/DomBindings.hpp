@@ -429,7 +429,15 @@ template <typename Fn> JsValue make_function(Realm& realm, const char* name, int
     Realm* r = &realm;
     return js_make_native(name, length, [r, fn](Args args) -> JsValue {
         if (!r->alive) return JsValue::make_undefined();
-        JsIntrinsics* prev_intrinsics = &JsIntrinsics::get();
+        // Whose call this is: the realm that was current before the call, not
+        // the realm the built-in belongs to. Since Phase 1530 a call makes the
+        // callee's realm current (CallRealmScope), so `get()` here would
+        // answer with this interface's own realm and every operation that
+        // asks who called it -- `postMessage`'s source, a reaction's
+        // initiator -- would name the wrong one. `js_caller_realm()` is that
+        // earlier realm, and is null outside any call.
+        JsIntrinsics* prev_intrinsics = js_caller_realm();
+        if (!prev_intrinsics) prev_intrinsics = &JsIntrinsics::get();
         JsIntrinsics* prev_caller = caller_intrinsics_slot();
         caller_intrinsics_slot() = prev_intrinsics;
         if (r->intrinsics) JsIntrinsics::set_current(r->intrinsics);

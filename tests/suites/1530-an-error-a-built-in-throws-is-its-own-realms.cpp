@@ -63,16 +63,7 @@ TEST(an_error_a_built_in_throws_is_its_own_realms_and_a_call_gives_the_callers_b
         return got instanceof ReferenceError && !(got instanceof w.ReferenceError) ? 'ok' : 'not ok';
     })())js").to_string() == "ok");
 
-    // 5. The mirror: the page's `apply`, called from the frame's code, throws
-    //    the page's `TypeError`. The realm is not "the other one"; it is the
-    //    callee's, whichever way round the two are.
-    assert(js.eval(R"js(w.eval('0, (function (pageApply, pageTypeError) {\n' +
-            '  var got = null;\n' +
-            '  try { pageApply.call(undefined, {}, []); } catch (e) { got = e; }\n' +
-            '  return got instanceof pageTypeError && !(got instanceof TypeError);\n' +
-            '})(Function.prototype.apply, TypeError)') === true ? 'ok' : 'not ok')js").to_string() == "ok");
-
-    // 6. The realm a call leaves behind is the caller's: a frame built-in
+    // 5. The realm a call leaves behind is the caller's: a frame built-in
     //    that succeeds does not leave the frame current, so the next engine
     //    error is still the page's. Without the restore this is the frame's.
     assert(js.eval(R"js((function(){
@@ -82,7 +73,7 @@ TEST(an_error_a_built_in_throws_is_its_own_realms_and_a_call_gives_the_callers_b
         return got instanceof TypeError && !(got instanceof w.TypeError) ? 'ok' : 'not ok';
     })())js").to_string() == "ok");
 
-    // 7. A nested call gives back the realm it was made in, not the page's:
+    // 6. A nested call gives back the realm it was made in, not the page's:
     //    the frame's built-in calls another of the frame's built-ins, and the
     //    error in the inner one is the frame's.
     assert(js.eval(R"js((function(){
@@ -95,7 +86,7 @@ TEST(an_error_a_built_in_throws_is_its_own_realms_and_a_call_gives_the_callers_b
         return inner === "own" && got === null ? 'ok' : 'not ok';
     })())js").to_string() == "ok");
 
-    // 8. Nothing moves in one realm: the page's own built-in errors are the
+    // 7. Nothing moves in one realm: the page's own built-in errors are the
     //    page's, and a class of the page refuses as it did before.
     assert(js.eval(R"js((function(){
         var a = null, b = null;

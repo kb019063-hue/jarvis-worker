@@ -85,6 +85,15 @@ derived-this:       isOther: true  isMine: false  ->   isOther: false isMine: tr
 
 ## Not in this phase
 
+- **The mirror: a native called *from* another realm.** The page's
+  `JSON.parse`, `Object.assign` and `Array.prototype.push` throw the frame's
+  error when a frame's code calls them, where the standard names the page's.
+  It is older than this phase and the same on the branch point and here,
+  measured with the same iframe; the probe that rules out a wrapper (a `Map`
+  keyed by the page's `Function.prototype.apply` finds it from inside the
+  frame) and what to print next are in
+  [its task](../tasks/1530-a-native-called-from-another-realm-runs-in-the-callers.md).
+  What this phase fixed is the direction the four test262 tests ask for.
 - **The realm a *job* runs in.** A promise reaction, a timeout and a frame
   callback run outside any call, and `JsIntrinsics::get()` is whatever the
   last call left — which this phase has made the caller's realm, but a

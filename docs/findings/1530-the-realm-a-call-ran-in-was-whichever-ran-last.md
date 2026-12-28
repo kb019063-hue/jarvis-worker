@@ -47,6 +47,12 @@ frame that returns `null` must throw the page's error.
 
 ## What it does not fix
 
+The same measurement in the other direction still fails: a page's built-in
+called *from* a frame's code throws the frame's error (the page's
+`JSON.parse` on `'{oops}'` gives the frame's `SyntaxError`), on `main` and
+here alike. That is a different fault — the callee's recorded realm is the
+page's, so the scope should already have switched — and it has its own row.
+
 The realm of a *job* (a reaction, a timer, a frame callback) and of a
 resumed *generator* is still whatever is current when it runs: those paths do
 not go through a call, and neither has a record of the realm it was queued

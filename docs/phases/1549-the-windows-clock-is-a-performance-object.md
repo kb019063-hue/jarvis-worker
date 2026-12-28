@@ -60,8 +60,8 @@ clock gave 3 µs, 4 µs and 7 µs, whose divisor is 1.
 
 ## Measured
 
-`make wpt` on this head: **19,038 of 20,137** subtests pass in 507 files, **1,099** fail as
-listed and 0 fail unlisted; `WPT_FLOOR` moves 19,030 → 19,038. The eight rows that leave
+`make wpt` on this head: **19,620 of 20,800** subtests pass in 507 files, **1,180** fail as
+listed and 0 fail unlisted; `WPT_FLOOR` moves 19,612 → 19,620. The eight rows that leave
 `tests/wpt/expected-failures.txt` are all of both words —
 
 | file | rows |
@@ -76,8 +76,8 @@ listed and 0 fail unlisted; `WPT_FLOOR` moves 19,030 → 19,038. The eight rows 
 the count rises by eight and the list falls by eight.
 
 `dom/events` on its own — `python3 tools/conformance/run_wpt.py --filter dom/events` — reads
-**606 of 860** subtests in 179 tests, **254** failing as listed in 248 lines under eleven words,
-0 unlisted.
+**615 of 869** subtests in 179 tests, **254** failing as listed in 248 lines under eleven words,
+0 unlisted (the family reports 869 at the copy re-pinned in December where Phase 1440 measured 860).
 
 The rest of the tree is where `main` left it, which for a change to the clock is the thing to
 check: **1,333 unit suites, 0 failures**; tree-construction conformance 1,973/1,973; DOM

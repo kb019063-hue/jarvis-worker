@@ -35,6 +35,7 @@ import hashlib
 import json
 import math
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -43,6 +44,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 MP4_DIR = os.path.join(ROOT, "tests", "media", "mp4")
 OGG_DIR = os.path.join(ROOT, "tests", "media", "ogg")
 ORACLE_JSON = os.path.join(ROOT, "tests", "conformance", "media_webgl_codecs.json")
+MP3_JSON = os.path.join(ROOT, "tests", "conformance", "media_demux_mp3.json")
 
 VENV = "/tmp/venv/bin/python"
 
@@ -706,6 +708,263 @@ def build_minimal_webm(tmpdir: str) -> dict:
     }
 
 
+
+# --- an independent MPEG audio frame writer (the hand-built MP3 fixtures) --------
+
+def mpeg1_l3_header(bitrate_index: int, samplerate_index: int, padding: int,
+                    mode_bits: int = 3) -> bytes:
+    """A four-byte MPEG-1 Layer III header: sync, version MPEG-1, layer III,
+    no CRC, the table indexes given, the mode given (3 = mono)."""
+    b0 = 0xFF
+    b1 = 0xFB                                   # sync | MPEG-1 | L3 | no CRC
+    b2 = (bitrate_index << 4) | (samplerate_index << 2) | (padding << 1)
+    b3 = mode_bits << 6
+    return bytes([b0, b1, b2, b3])
+
+
+def mpeg1_l3_frame_size(bitrate_kbps: int, sample_rate: int, padding: int) -> int:
+    return 144 * bitrate_kbps * 1000 // sample_rate + padding
+
+
+def hand_mp3(frames: "list[tuple[int, bytes]]", id3: "bytes | None" = None,
+             xing: "tuple[int, int] | None" = None) -> bytes:
+    """An MP3 laid out by hand: ID3v2 preamble, then whole frames — each
+    (padding, payload) — with a Xing header in the first when `xing` gives
+    (frames, bytes). The payloads are the tables' own frame sizes minus the
+    header and the side info, which is what the specification's walk counts."""
+    out = bytearray()
+    if id3 is not None:
+        # The tag header declares its payload's size as a syncsafe count;
+        # the payload here satisfies it exactly.
+        size = len(id3)
+        syncsafe = bytes([size >> 21 & 0x7F, size >> 14 & 0x7F, size >> 7 & 0x7F, size & 0x7F])
+        out += b"ID3\x04\x00\x00" + syncsafe + id3
+    bitrate_index, bitrate_kbps, samplerate_index, sample_rate = 9, 128, 0, 44100
+    first = True
+    for padding, payload in frames:
+        header = mpeg1_l3_header(bitrate_index, samplerate_index, padding)
+        body = bytes(mpeg1_l3_frame_size(bitrate_kbps, sample_rate, padding) - 4)
+        if first and xing is not None:
+            # The side info is 17 bytes mono MPEG-1 Layer III; the Xing tag
+            # sits behind it: magic, flags (frames|bytes), the two counts.
+            tag = b"Xing" + struct.pack(">I", 0x03)
+            tag += struct.pack(">I", xing[0]) + struct.pack(">I", xing[1])
+            body = bytes(17) + tag + bytes(mpeg1_l3_frame_size(bitrate_kbps, sample_rate, padding) - 4 - 17 - len(tag))
+        out += header + body[:mpeg1_l3_frame_size(bitrate_kbps, sample_rate, padding) - 4]
+        first = False
+    return bytes(out)
+
+
+
+def scan_xing(data: bytes) -> "tuple[int, int] | None":
+    """The Xing/Info header's own counts, read straight from the file bytes:
+    (frames, bytes), or None when no tag is there."""
+    for magic in (b"Xing", b"Info"):
+        i = data.find(magic)
+        if i >= 0 and i + 16 <= len(data):
+            flags = int.from_bytes(data[i + 4:i + 8], "big")
+            frames = count = 0
+            p = i + 8
+            if flags & 1:
+                frames = int.from_bytes(data[p:p + 4], "big")
+                p += 4
+            if flags & 2:
+                count = int.from_bytes(data[p:p + 4], "big")
+            return frames, count
+    return None
+
+
+def build_cbr_mp3(tmpdir: str) -> dict:
+    script = r'''
+import av, numpy as np, json, sys
+out = av.open(sys.argv[1], 'w', format='mp3')
+st = out.add_stream('libmp3lame', rate=44100)
+st.bit_rate = 128000
+st.layout = 'mono'
+pos = 0
+while pos < 44100:
+    arr = (14000*np.sin(2*np.pi*440*(np.arange(1152)+pos)/44100)).astype(np.int16)
+    f = av.AudioFrame.from_ndarray(arr.reshape(1,-1), format='s16', layout='mono')
+    f.sample_rate = 44100
+    for p in st.encode(f): out.mux(p)
+    pos += 1152
+for p in st.encode(None): out.mux(p)
+out.close()
+r = av.open(sys.argv[1])
+n = sum(1 for _ in r.demux(audio=0))
+print(json.dumps({"packets": n, "rate": int(r.streams[0].codec_context.sample_rate),
+                  "duration_us": int(r.duration or 0)}))
+'''
+    path = os.path.join(tmpdir, "cbr_44100.mp3")
+    out = subprocess.run([VENV, "-c", script, path], capture_output=True, text=True)
+    if out.returncode != 0:
+        raise AssertionError(f"PyAV mux failed: {out.stderr[-400:]}")
+    truth = json.loads(out.stdout.strip().splitlines()[-1])
+    dest = os.path.join(ROOT, "tests", "media", "mp3", "cbr_44100.mp3")
+    if os.path.exists(dest):
+        raise AssertionError("cbr_44100.mp3 already exists; the generator never overwrites")
+    os.replace(path, dest)
+    data = open(dest, "rb").read()
+    xing = scan_xing(data)
+    expect = {"container": "mp3", "status": "Ok", "version": "MPEG1", "layer": 3,
+              "bitrate": 128, "rate": 44100, "channels": 1,
+              "frames": truth["packets"],
+              "pyav_packets": truth["packets"],
+              "samples_per_frame": 1152,
+              "has_xing": xing is not None,
+              "duration_ns_at_least": 40000000,
+              "pyav_duration_us": truth["duration_us"]}
+    if xing is not None:
+        expect["xing_frames"] = xing[0]
+        expect["xing_bytes"] = xing[1]
+    return {
+        "name": "cbr_44100.mp3",
+        "path": "tests/media/mp3/cbr_44100.mp3",
+        "kind": "mp3",
+        "made_by": "PyAV (ffmpeg) mux of libmp3lame CBR 128 kbps mono 44.1 kHz, 1 s; the decode is refused here (no MP3 decoder), the frame walk is graded against ffmpeg's demux",
+        "pyav_opens": True,
+        "expect": expect,
+        "note": "the container's duration is frames times samples per frame; ffmpeg's "
+                "is shorter by the encoder's delay, which is its own fact",
+    }
+
+
+def build_vbr_mp3(tmpdir: str) -> dict:
+    script = r'''
+import av, numpy as np, json, sys
+out = av.open(sys.argv[1], 'w', format='mp3')
+st = out.add_stream('libmp3lame', rate=44100, options={'qscale': '4'})
+st.layout = 'stereo'
+pos = 0
+while pos < 44100:
+    arrL = (12000*np.sin(2*np.pi*440*(np.arange(1152)+pos)/44100)).astype(np.int16)
+    arrR = (12000*np.sin(2*np.pi*554*(np.arange(1152)+pos)/44100)).astype(np.int16)
+    packed = np.empty((1, 1152*2), dtype=np.int16)
+    packed[0, 0::2] = arrL; packed[0, 1::2] = arrR
+    f = av.AudioFrame.from_ndarray(packed, format='s16', layout='stereo')
+    f.sample_rate = 44100
+    for p in st.encode(f): out.mux(p)
+    pos += 1152
+for p in st.encode(None): out.mux(p)
+out.close()
+r = av.open(sys.argv[1])
+n = sum(1 for _ in r.demux(audio=0))
+print(json.dumps({"packets": n, "rate": int(r.streams[0].codec_context.sample_rate)}))
+'''
+    path = os.path.join(tmpdir, "vbr_44100.mp3")
+    out = subprocess.run([VENV, "-c", script, path], capture_output=True, text=True)
+    if out.returncode != 0:
+        raise AssertionError(f"PyAV mux failed: {out.stderr[-400:]}")
+    truth = json.loads(out.stdout.strip().splitlines()[-1])
+    dest = os.path.join(ROOT, "tests", "media", "mp3", "vbr_44100.mp3")
+    if os.path.exists(dest):
+        raise AssertionError("vbr_44100.mp3 already exists; the generator never overwrites")
+    os.replace(path, dest)
+    data = open(dest, "rb").read()
+    xing = scan_xing(data)
+    expect = {"container": "mp3", "status": "Ok", "version": "MPEG1", "layer": 3,
+              "rate": 44100, "channels": 2, "frames": truth["packets"],
+              "pyav_packets": truth["packets"],
+              "samples_per_frame": 1152,
+              "has_xing": xing is not None}
+    if xing is not None:
+        expect["xing_frames"] = xing[0]
+        expect["xing_bytes"] = xing[1]
+    return {
+        "name": "vbr_44100.mp3",
+        "path": "tests/media/mp3/vbr_44100.mp3",
+        "kind": "mp3",
+        "made_by": "PyAV (ffmpeg) mux of libmp3lame VBR (qscale 4) stereo 44.1 kHz, 1 s; lame's Xing header counts its own frames",
+        "pyav_opens": True,
+        "expect": expect,
+        "note": "the Xing count is lame's own (its delay frame is outside it), the "
+                "frame walk's count is the file's; both are graded as recorded facts",
+    }
+
+
+def build_xing_hand_mp3(tmpdir: str) -> dict:
+    """Hand-built: ID3v2.4 preamble, ten MPEG-1 Layer III frames by the
+    tables (128 kbps, 44.1 kHz, one padded), a Xing header in the first.
+    The expected values are the specification's own arithmetic."""
+    payload = bytes(417 - 4 - 17 - 16)          # header + side info + Xing tag
+    frames = [(0, payload)] + [((i % 2), bytes(417 - 4)) for i in range(1, 10)]
+    data = hand_mp3(frames, id3=b"\x00" * 24, xing=(10, 10 * 418))
+    dest = os.path.join(ROOT, "tests", "media", "mp3", "xing_hand_44100.mp3")
+    if os.path.exists(dest):
+        raise AssertionError("xing_hand_44100.mp3 already exists; the generator never overwrites")
+    open(dest, "wb").write(data)
+    return {
+        "name": "xing_hand_44100.mp3",
+        "path": "tests/media/mp3/xing_hand_44100.mp3",
+        "kind": "mp3",
+        "made_by": "hand-built (ISO/IEC 11172-3 §2.4.2.3): ID3v2.4 preamble of 34 bytes, ten MPEG-1 Layer III 128 kbps 44.1 kHz mono frames, one padded every second, a Xing header in the first frame",
+        "pyav_opens": False,
+        "expect": {"container": "mp3", "status": "Ok", "version": "MPEG1", "layer": 3,
+                   "bitrate": 128, "rate": 44100, "channels": 1,
+                   "samples_per_frame": 1152,
+                   "frames": 10,
+                   "frame0_size": 417, "frame1_size": 418,
+                   "frame1_sample": 1152, "frameN_sample": 10368,
+                   "has_xing": True, "xing_frames": 10, "xing_bytes": 10 * 418,
+                   "duration_ns": 11520 * 1_000_000_000 // 44100},
+    }
+
+
+def build_mp3_refusals() -> list:
+    """The MP3 refusals, each broken one named way."""
+    out = []
+    # 1. free-format bitrate as the second frame: Unsupported.
+    data = hand_mp3([(0, bytes(413))])
+    i = data.find(mpeg1_l3_header(9, 0, 0)) + 417
+    data = data[:i] + mpeg1_l3_header(0, 0, 0) + bytes(200)   # bitrate index 0
+    dest = os.path.join(ROOT, "tests", "media", "mp3", "refused_free_format.mp3")
+    open(dest, "wb").write(data)
+    out.append({"name": "refused_free_format.mp3", "path": "tests/media/mp3/refused_free_format.mp3",
+                "kind": "mp3", "made_by": "hand-built: the second frame names the free-format bitrate",
+                "pyav_opens": False,
+                "expect": {"container": "mp3", "status": "Unsupported",
+                           "reason_contains": "free-format"}})
+    # 2. reserved samplerate as the second frame: Malformed.
+    data = hand_mp3([(0, bytes(413))])
+    i = data.find(mpeg1_l3_header(9, 0, 0)) + 417
+    data = data[:i] + bytes([0xFF, 0xFB, 0x9C, 0xC4]) + bytes(200)   # samplerate index 3 (0x9C's bits 2-3 are 11)
+    dest = os.path.join(ROOT, "tests", "media", "mp3", "refused_reserved_samplerate.mp3")
+    open(dest, "wb").write(data)
+    out.append({"name": "refused_reserved_samplerate.mp3", "path": "tests/media/mp3/refused_reserved_samplerate.mp3",
+                "kind": "mp3", "made_by": "hand-built: the second frame names the reserved samplerate",
+                "pyav_opens": False,
+                "expect": {"container": "mp3", "status": "Malformed",
+                           "reason_contains": "reserved samplerate"}})
+    # 3. an ID3 tag whose size runs past the file: Malformed.
+    out2 = bytearray(b"ID3\x04\x00\x00" + bytes([0x7F, 0x7F, 0x7F, 0x7F]) + b"\x00" * 40)
+    dest = os.path.join(ROOT, "tests", "media", "mp3", "refused_id3_size_past_file.mp3")
+    open(dest, "wb").write(bytes(out2))
+    out.append({"name": "refused_id3_size_past_file.mp3", "path": "tests/media/mp3/refused_id3_size_past_file.mp3",
+                "kind": "mp3", "made_by": "hand-built: the ID3v2.4 tag claims 1 GiB and the file holds 50",
+                "pyav_opens": False,
+                "expect": {"container": "mp3", "status": "Malformed",
+                           "reason_contains": "ID3 tag's size runs past the file"}})
+    # 4. a frame that runs past the file: Malformed. The file is cut
+    # inside the last frame's declared size.
+    data = bytearray(hand_mp3([(0, bytes(413))]))
+    data = data[: len(data) - 100]
+    dest = os.path.join(ROOT, "tests", "media", "mp3", "refused_frame_past_file.mp3")
+    open(dest, "wb").write(bytes(data))
+    out.append({"name": "refused_frame_past_file.mp3", "path": "tests/media/mp3/refused_frame_past_file.mp3",
+                "kind": "mp3", "made_by": "hand-built: the file ends inside the last frame's declared size",
+                "pyav_opens": False,
+                "expect": {"container": "mp3", "status": "Malformed",
+                           "reason_contains": "run past the file"}})
+    # 5. not MP3 at all: no container recognises these bytes.
+    dest = os.path.join(ROOT, "tests", "media", "mp3", "refused_not_mp3.mp3")
+    open(dest, "wb").write(b"plainly not an mpeg audio stream\n")
+    out.append({"name": "refused_not_mp3.mp3", "path": "tests/media/mp3/refused_not_mp3.mp3",
+                "kind": "mp3", "made_by": "hand-built: no ID3 tag and no frame sync",
+                "pyav_opens": False,
+                "expect": {"container": "none", "status": "NotMp4"}})
+    return out
+
+
 def build_refusals(tmpdir: str, only: "str | None" = None) -> list:
     """The refusal fixtures: structurally broken files the parsers must
     refuse, each broken in one named way."""
@@ -836,7 +1095,7 @@ def build_refusals(tmpdir: str, only: "str | None" = None) -> list:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Build the media demux fixtures and their manifest")
     ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("--only", choices=("mp4", "ogg", "webm"),
+    ap.add_argument("--only", choices=("mp4", "ogg", "webm", "mp3"),
                     help="build one container family only, and merge its manifest entries "
                          "with the others' recorded ones; existing files of that family "
                          "are removed first, the other families' bytes are never touched")
@@ -858,6 +1117,29 @@ def main() -> int:
     elif only == "webm":
         for f in glob.glob(os.path.join(webm_dir, "*")):
             os.remove(f)
+    fixtures = []
+    if only == "mp3":
+        mp3_dir = os.path.join(ROOT, "tests", "media", "mp3")
+        if os.path.isdir(mp3_dir):
+            shutil.rmtree(mp3_dir)
+        os.makedirs(mp3_dir, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="litebird_media_demux_") as tmpdir:
+            fixtures.append(build_cbr_mp3(tmpdir))
+            fixtures.append(build_vbr_mp3(tmpdir))
+            fixtures.append(build_xing_hand_mp3(tmpdir))
+            fixtures.extend(build_mp3_refusals())
+        with open(MP3_JSON, "w") as f:
+            json.dump({
+                "schema": "litebird.mp3_demux_fixtures.v1",
+                "made_by": "tools/conformance/make_media_demux_fixtures.py --only mp3; PyAV means the fixture "
+                           "was muxed by the PyAV wheel's ffmpeg, hand-built means the bytes were laid out "
+                           "by the script per ISO/IEC 11172-3 and the ID3v2 tag specification; no fixture "
+                           "is overwritten by a rerun",
+                "fixtures": fixtures,
+            }, f, indent=2)
+            f.write("\n")
+        print(f"Wrote {len(fixtures)} MP3 fixture(s) and the manifest into tests/conformance/media_demux_mp3.json.")
+        return 0
     fixtures = []
     with tempfile.TemporaryDirectory(prefix="litebird_media_demux_") as tmpdir:
         if only in (None, "mp4"):

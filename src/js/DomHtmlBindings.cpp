@@ -5860,8 +5860,18 @@ void setup_offscreen_canvas(Iface& I) {
     I.method("getContext", 1, [](Realm& r, Args args) {
         require_args(args, 1, "OffscreenCanvas.getContext");
         auto& st = this_state<OffscreenCanvasState>("OffscreenCanvas");
-        const std::string type = normalize_canvas_context_type(to_str(args[0]));
-        if (type.empty()) return null();
+        // OffscreenRenderingContextType is a Web IDL enum, unlike the
+        // DOMString accepted by HTMLCanvasElement.getContext. Conversion is
+        // case-sensitive and happens even after a context has been selected.
+        const std::string type = to_str(args[0]);
+        if (type != "2d" && type != "webgl" && type != "webgl2" &&
+            type != "bitmaprenderer" && type != "webgpu") {
+            js_throw_type_error("Failed to execute 'getContext' on 'OffscreenCanvas': The provided value '" +
+                                type + "' is not a valid enum value of type OffscreenRenderingContextType.");
+        }
+        // These enum members are valid but their interfaces are not provided;
+        // refusing one must not reserve a rendering context for the canvas.
+        if (type == "bitmaprenderer" || type == "webgpu") return null();
         if (!st.context_kind.empty() && st.context_kind != type) return null();
         if (!st.context) {
             using CtxPtr = decltype(st.context);

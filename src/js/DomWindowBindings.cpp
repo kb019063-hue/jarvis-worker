@@ -3647,7 +3647,9 @@ bool handle_uncaught(const JsValue& value) {
     // is the throwing code's), and since Phase 1530 a call's realm guard has
     // already given the caller's realm back by the time this runs: the realm
     // the stack was unwound to is not it. `JsThrow` carries it.
-    JsIntrinsics& intrinsics = js_reported_error_realm() ? *js_reported_error_realm() : JsIntrinsics::get();
+    JsIntrinsics* raised_in = js_reported_error_realm();
+    if (!js_intrinsics_alive(raised_in)) raised_in = nullptr;
+    JsIntrinsics& intrinsics = raised_in ? *raised_in : JsIntrinsics::get();
     if (!intrinsics.dom_realm) return false;
     Realm& realm = *static_cast<Realm*>(intrinsics.dom_realm);
     return report_exception(realm, value);

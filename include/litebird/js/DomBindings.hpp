@@ -437,7 +437,7 @@ template <typename Fn> JsValue make_function(Realm& realm, const char* name, int
         // initiator -- would name the wrong one. `js_caller_realm()` is that
         // earlier realm, and is null outside any call.
         JsIntrinsics* prev_intrinsics = js_caller_realm();
-        if (!prev_intrinsics) prev_intrinsics = &JsIntrinsics::get();
+        if (!js_intrinsics_alive(prev_intrinsics)) prev_intrinsics = &JsIntrinsics::get();
         JsIntrinsics* prev_caller = caller_intrinsics_slot();
         caller_intrinsics_slot() = prev_intrinsics;
         if (r->intrinsics) JsIntrinsics::set_current(r->intrinsics);

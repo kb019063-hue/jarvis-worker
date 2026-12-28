@@ -15,7 +15,9 @@
 #include <cstring>
 #include <iostream>
 #include <limits>
+#include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace litebird {
 
@@ -189,7 +191,12 @@ JsValue js_make_bare_error(JsErrorKind kind, JsIntrinsics* realm) {
     JsObject* cell = Heap::default_heap().allocate_object();
     // The prototype is a realm's intrinsic: the one the constructor asked
     // for (JsValue::default_proto_realm) when it makes an error as a value,
-    // the current realm when the engine itself throws one.
+    // the current realm when the engine itself throws one. A realm that is
+    // gone cannot answer — its intrinsics were freed with its interpreter and
+    // the pointer to them outlived it (a remembered caller, the realm an
+    // error was raised in, a half-built derived object's `[[Construct]]`) —
+    // so the current one does, which is what a null asks for.
+    if (realm && !js_intrinsics_alive(realm)) realm = nullptr;
     JsIntrinsics* intrinsics = realm ? realm : &JsIntrinsics::get();
     cell->prototype = intrinsics->error_protos[static_cast<int>(kind)];
     cell->klass = ObjectClass::Error;
@@ -275,6 +282,26 @@ JsIntrinsics*& reported_realm_slot() { return t_thrown_realm; }
 }  // namespace
 
 JsIntrinsics* js_reported_error_realm() { return t_thrown_realm; }
+
+namespace {
+// Every realm the engine still holds. Workers make realms on their own
+// threads, so this is guarded.
+struct LiveIntrinsics {
+    std::mutex mutex;
+    std::unordered_set<const JsIntrinsics*> set;
+};
+LiveIntrinsics& live_intrinsics() {
+    static LiveIntrinsics once;
+    return once;
+}
+}  // namespace
+
+bool js_intrinsics_alive(const JsIntrinsics* intrinsics) {
+    if (!intrinsics) return false;
+    LiveIntrinsics& live = live_intrinsics();
+    std::lock_guard<std::mutex> lock(live.mutex);
+    return live.set.count(intrinsics) != 0;
+}
 
 void js_report_uncaught(const JsValue& value) {
     js_report_uncaught(value, nullptr);
@@ -2570,6 +2597,11 @@ JsValue js_object_value(JsObject* object) {
 // ---------------------------------------------------------------------------
 
 JsIntrinsics::JsIntrinsics() {
+    {
+        LiveIntrinsics& live = live_intrinsics();
+        std::lock_guard<std::mutex> lock(live.mutex);
+        live.set.insert(this);
+    }
     // Only allocation happens here. Built-in methods are added by install(),
     // because installing them creates objects, and creating an object needs
     // these prototypes to exist already.
@@ -2726,6 +2758,9 @@ JsIntrinsics::JsIntrinsics() {
 JsIntrinsics::~JsIntrinsics() {
     Heap::default_heap().remove_root_provider(this);
     if (t_current_realm == this) t_current_realm = nullptr;
+    LiveIntrinsics& live = live_intrinsics();
+    std::lock_guard<std::mutex> lock(live.mutex);
+    live.set.erase(this);
 }
 
 void JsIntrinsics::add_global(const std::string& name, JsValue value) {

@@ -154,6 +154,14 @@ void js_report_uncaught(const JsValue& value, JsIntrinsics* realm);
 /// null for one that came from somewhere that does not know (host code, an
 /// engine-internal exception): the realm to report it to.
 JsIntrinsics* js_reported_error_realm();
+
+/// Whether `intrinsics` is still one of the engine's. A realm that is gone
+/// leaves pointers to its intrinsics behind — a call's remembered caller, the
+/// realm an error was raised in — and a stale one is not a realm: a pointer
+/// that outlives its interpreter reads freed memory. Nothing that holds a
+/// realm for later needs this check (the collectable realms have `alive`), but
+/// a raw `JsIntrinsics*` has no such flag.
+bool js_intrinsics_alive(const JsIntrinsics* intrinsics);
 void js_report_uncaught(const std::exception& ex);
 /// Asked first about every uncaught exception. True when the host dealt with
 /// it (a page's `error` listener cancelled the event): it is then neither

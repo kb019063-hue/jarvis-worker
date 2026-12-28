@@ -79,10 +79,10 @@ engine's for all five Body members and predates this pull request.
   source files reverted the same run aborts on the line count, because the
   script's chain stops at the first `formData` that is not there; restored, it
   passes.
-- `make -j2 test`: all 1,333 suites passed, plus the 114 cross-origin checks.
+- `make -j2 test`: all 1,341 suites passed, plus the 114 cross-origin checks.
 - `python3 tools/ci/check_suites.py`: `ok`.
 - `python3 tools/ci/check_docs.py --base origin/main`: `0 failure(s)`.
-- `make wpt`: **19,103 of 20,137 subtests pass in 507 files, 1,034 fail as
+- `make wpt`: **19,685 of 20,800 subtests pass in 507 files, 1,115 fail as
   listed, 0 fail and are not listed** — 73 rows of
   `tests/wpt/expected-failures.txt` went with it, since they were waiting for
   this reader and now pass: the 3 of `fetch/api/response`
@@ -91,9 +91,9 @@ engine's for all five Body members and predates this pull request.
   `response-stream-bad-chunk.any.js`'s non-`Uint8Array` chunk) and the 70 of
   `url/urlencoded-parser.any.js` (35 inputs, each read through a `Request` and
   a `Response`), all listed as `no-body-form-data`. The corpus and the floor
-  are `main`'s at the merge (19,001 and 20,137 in 507 files after `url/` was
-  vendored); `WPT_FLOOR` and the ledger move from 19,001 to 19,079 with this
-  measurement.
+  are `main`'s at the merge (19,612 and 20,800 in 507 files at the pin of
+  28 December); `WPT_FLOOR` and the ledger move from 19,612 to 19,685 with
+  this measurement.
 
 ## What is still open
 

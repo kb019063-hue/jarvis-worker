@@ -66,12 +66,23 @@ web-platform-tests row of `README.md`, which `tools/ci/check_numbers.py --write`
 from the ledger, and which is marked; this row is not marked, and is the measure of its own
 day.
 
-## Follow-up: done
+## Follow-up: done in #1557
 
 An amendment pull request naming `ARCHITECTURE.md` and this task file: item 9's seven
 directories become nine (`dom/events` since Phase 1440, `url/` since Phase 1457), and its
 figure is the ledger's row with its date, with the live figure's home named. Not markers — see
 above.
+
+**#1557** did it: `ARCHITECTURE.md`'s item 9 now names the nine suites that run and quotes
+`docs/metrics.json`'s row as it stands — **19,612 of 20,800 subtests across 507 files**,
+measured 28 December 2026, the measure Phase 1492's re-vendor took — and says that the live
+figure is the web-platform-tests row of `README.md`, which `tools/ci/check_numbers.py --write`
+refreshes from the ledger. That pull request takes no phase and no finding: it moves no
+scoreboard, and the only scoreboard figure it quotes is the ledger's own row, already
+refreshed by the re-vendor. Nothing else in the document was touched — the jsdom corpus count
+(678, which `check_numbers.py` confirms), what Phases 36, 37, 42 and 47 added, the "still
+missing" list, and the sentence that the rest of web-platform-tests has not been run, which is
+still true of a suite of 507 files.
 
 ## Files
 

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <sstream>
 #include <cctype>
+#include <cstdlib>
 #include <stdexcept>
 #include <iomanip>
 
@@ -19,7 +20,10 @@ public:
             throw std::runtime_error("Unexpected end of JSON input");
         }
         JsValue res = parse_value();
+        // The grammar admits one value and nothing after it: `1 2`, `[1]x` and
+        // `nulll` are not JSON, and `JSON.parse` refuses them.
         skip_whitespace();
+        if (m_pos < m_src.size()) throw std::runtime_error("Unexpected content after the JSON value");
         return res;
     }
 
@@ -111,36 +115,54 @@ private:
                         js_append_code_point(s, cp);
                         break;
                     }
-                    default: s += esc; break;
+                    default:
+                    // An escape the grammar does not name is a syntax error,
+                    // not the character after the backslash.
+                    throw std::runtime_error("Invalid escape in JSON string");
                 }
             } else {
+                // A raw control character cannot appear in a JSON string; it
+                // has to be written as an escape.
+                if (static_cast<unsigned char>(c) < 0x20)
+                    throw std::runtime_error("Control character in JSON string");
                 s += c;
             }
         }
         throw std::runtime_error("Unterminated JSON string");
     }
 
+    // JSON's number: `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?`. No
+    // leading zero, no bare `.`, no exponent without its digits — `01`, `1.`
+    // and `1e` are not numbers, and `JSON.parse` refuses all three. A value
+    // too large for a double is the infinity it names, not a refusal: `1e400`
+    // is `Infinity` in Chromium, which a JSON string then writes as `null`.
     JsValue parse_number() {
-        size_t start = m_pos;
+        const size_t start = m_pos;
         if (peek() == '-') advance();
-        while (std::isdigit(static_cast<unsigned char>(peek()))) advance();
+        if (peek() == '0') {
+            advance();
+        } else if (peek() >= '1' && peek() <= '9') {
+            while (std::isdigit(static_cast<unsigned char>(peek()))) advance();
+        } else {
+            throw std::runtime_error("Invalid number in JSON");
+        }
         if (peek() == '.') {
             advance();
+            if (!std::isdigit(static_cast<unsigned char>(peek())))
+                throw std::runtime_error("Invalid number in JSON");
             while (std::isdigit(static_cast<unsigned char>(peek()))) advance();
         }
         if (peek() == 'e' || peek() == 'E') {
             advance();
             if (peek() == '+' || peek() == '-') advance();
+            if (!std::isdigit(static_cast<unsigned char>(peek())))
+                throw std::runtime_error("Invalid number in JSON");
             while (std::isdigit(static_cast<unsigned char>(peek()))) advance();
         }
-
-        std::string num_str(m_src.substr(start, m_pos - start));
-        try {
-            double val = std::stod(num_str);
-            return JsValue::make_number(val);
-        } catch (...) {
-            throw std::runtime_error("Invalid number in JSON: " + num_str);
-        }
+        const std::string num_str(m_src.substr(start, m_pos - start));
+        // `strtod` puts the infinity of an out-of-range exponent in the value
+        // and ERANGE in `errno`; that is the number, not a failure.
+        return JsValue::make_number(std::strtod(num_str.c_str(), nullptr));
     }
 
     JsValue parse_boolean() {
@@ -209,7 +231,9 @@ private:
             advance(); // skip ':'
 
             JsValue val = parse_value();
-            obj.set_property(key, val);
+            // Define, not set: `__proto__` is a key like any other in JSON,
+            // and setting it would make the object's prototype instead.
+            obj.define_property(key, val, PropertyMap::Default);
 
             skip_whitespace();
             if (peek() == '}') {

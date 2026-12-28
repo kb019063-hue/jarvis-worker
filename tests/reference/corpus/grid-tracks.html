@@ -1,0 +1,7 @@
+<!doctype html><title>grid tracks, gap and an item that spans two columns</title><style>
+html,body{margin:0;padding:0}
+#g{display:grid;width:400px;height:120px;gap:8px;background:#eee;
+grid-template-columns:100px 1fr 2fr;grid-template-rows:40px 1fr}
+.c{background:#333}
+</style>
+<div id="g"><div id="c1" class="c"></div><div id="c2" class="c"></div><div id="c3" class="c"></div><div id="c4" class="c" style="grid-column:1 / span 2"></div><div id="c5" class="c"></div></div>

@@ -1,0 +1,666 @@
+{
+  "fonttools": "4.69.1",
+  "uharfbuzz": "0.52.0",
+  "harfbuzz": "12.1.0",
+  "unicode": "14.0.0",
+  "source_sha256": "b719ecb31c5b21fc573c03f6421c74ac63c271a5a3ff841e34f9705fb94b8448",
+  "fonts": {
+    "base": {
+      "sha256": "bd84052d1fd1f9fa7147bca4195cf5cc731e512a4a1570eed667644e06b81117",
+      "bytes": 15320,
+      "cmap": {
+        "58": 58,
+        "51": 58,
+        "20": 3,
+        "41": 58,
+        "42": 58,
+        "3B1": 58,
+        "5D0": 58,
+        "1F600": 58
+      },
+      "sentinel": 20.0
+    },
+    "whole": {
+      "sha256": "0b92d034ae6466d4ac7a838cdcd957ed1bb8c94bb37e1b67b11b1a56b5583f3d",
+      "bytes": 16068,
+      "cmap": {
+        "58": 58,
+        "51": 59,
+        "20": 3,
+        "41": 59,
+        "42": 59,
+        "3B1": 59,
+        "5D0": 59,
+        "1F600": 59,
+        "30A": 278,
+        "301": 278,
+        "5B0": 278,
+        "1D165": 278,
+        "C5": 59
+      },
+      "sentinel": 40.0
+    },
+    "composite": {
+      "sha256": "f9a5d8be78b25373efc9f7ea184d30e17441e0d5119167a2a56e077a405291c4",
+      "bytes": 15308,
+      "cmap": {
+        "58": 58,
+        "51": 60,
+        "20": 3,
+        "C5": 60,
+        "1FA": 60,
+        "3AC": 60
+      },
+      "sentinel": 60.0
+    }
+  },
+  "cases": [
+    {
+      "name": "ordinary",
+      "families": [
+        "base",
+        "whole",
+        "composite"
+      ],
+      "text": "XXX",
+      "nfc": [
+        88,
+        88
+      ],
+      "rows": [
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 1
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 2
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60.0,
+      "black_area": 1200
+    },
+    {
+      "name": "later-whole",
+      "families": [
+        "base",
+        "whole"
+      ],
+      "text": "ÅXX",
+      "nfc": [
+        197
+      ],
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80.0,
+      "black_area": 1200
+    },
+    {
+      "name": "later-composite",
+      "families": [
+        "base",
+        "composite"
+      ],
+      "text": "ÅXX",
+      "nfc": [
+        197
+      ],
+      "rows": [
+        {
+          "font": "composite",
+          "glyph": 60,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        }
+      ],
+      "advance": 100.0,
+      "ink_extent": 100.0,
+      "black_area": 1200
+    },
+    {
+      "name": "first-whole",
+      "families": [
+        "whole",
+        "composite"
+      ],
+      "text": "ÅXX",
+      "nfc": [
+        197
+      ],
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "whole",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80.0,
+      "black_area": 1200
+    },
+    {
+      "name": "first-composite",
+      "families": [
+        "composite",
+        "whole"
+      ],
+      "text": "ÅXX",
+      "nfc": [
+        197
+      ],
+      "rows": [
+        {
+          "font": "composite",
+          "glyph": 60,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "composite",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "composite",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        }
+      ],
+      "advance": 100.0,
+      "ink_extent": 100.0,
+      "black_area": 1200
+    },
+    {
+      "name": "composite-before-whole",
+      "families": [
+        "base",
+        "composite",
+        "whole"
+      ],
+      "text": "ÅXX",
+      "nfc": [
+        197
+      ],
+      "rows": [
+        {
+          "font": "composite",
+          "glyph": 60,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        }
+      ],
+      "advance": 100.0,
+      "ink_extent": 100.0,
+      "black_area": 1200
+    },
+    {
+      "name": "whole-before-composite",
+      "families": [
+        "base",
+        "whole",
+        "composite"
+      ],
+      "text": "ÅXX",
+      "nfc": [
+        197
+      ],
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80.0,
+      "black_area": 1200
+    },
+    {
+      "name": "acute-whole",
+      "families": [
+        "base",
+        "whole"
+      ],
+      "text": "ÁXX",
+      "nfc": [
+        193
+      ],
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 3
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80.0,
+      "black_area": 1216
+    },
+    {
+      "name": "nested-canonical",
+      "families": [
+        "base",
+        "composite"
+      ],
+      "text": "ǺXX",
+      "nfc": [
+        506
+      ],
+      "rows": [
+        {
+          "font": "composite",
+          "glyph": 60,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 5
+        }
+      ],
+      "advance": 100.0,
+      "ink_extent": 100.0,
+      "black_area": 1200
+    },
+    {
+      "name": "greek-composite",
+      "families": [
+        "base",
+        "composite"
+      ],
+      "text": "άXX",
+      "nfc": [
+        940
+      ],
+      "rows": [
+        {
+          "font": "composite",
+          "glyph": 60,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 5
+        }
+      ],
+      "advance": 100.0,
+      "ink_extent": 100.0,
+      "black_area": 1200
+    },
+    {
+      "name": "greek-whole",
+      "families": [
+        "base",
+        "whole"
+      ],
+      "text": "άXX",
+      "nfc": [
+        940
+      ],
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 5
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80.0,
+      "black_area": 1216
+    },
+    {
+      "name": "supplementary-base",
+      "families": [
+        "base",
+        "whole"
+      ],
+      "text": "😀́XX",
+      "nfc": [
+        128512,
+        769
+      ],
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80.0,
+      "black_area": 1216
+    },
+    {
+      "name": "supplementary-mark",
+      "families": [
+        "base",
+        "whole"
+      ],
+      "text": "A𝅥XX",
+      "nfc": [
+        65,
+        119141
+      ],
+      "rows": [
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": -30.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 5
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80.0,
+      "black_area": 1216
+    },
+    {
+      "name": "rtl-mark",
+      "families": [
+        "base",
+        "whole"
+      ],
+      "text": "אְאא",
+      "nfc": [
+        1488,
+        1456
+      ],
+      "rows": [
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        },
+        {
+          "font": "base",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        },
+        {
+          "font": "whole",
+          "glyph": 278,
+          "advance": 0.0,
+          "x_offset": 10.0,
+          "y_offset": 20.0,
+          "cluster": 0
+        },
+        {
+          "font": "whole",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 60.0,
+      "black_area": 1216
+    }
+  ]
+}

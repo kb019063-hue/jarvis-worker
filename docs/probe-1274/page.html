@@ -1,0 +1,18 @@
+<!doctype html><html><head><meta charset="utf-8"><title>x</title>
+<style>
+#r1::before { content: "a"/"alt" }
+#r2::before { content: "a" b }
+#r3::before { content: counter(x) / "alt" }
+#r4::before { content: url(a/b) }
+#r5::before { content: "a" open-quote }
+#r6::before { content: "a" / }
+</style></head><body title="T">
+<div id=s1 style='content:"a"/"alt"'></div>
+<div id=s2 style='content:"a" b'></div>
+<div id=s3 style='content:a'></div>
+<div id=s4 style='content:"q" "r"'></div>
+<div id=s5 style='content:attr(title)'></div>
+<div id=s6 style='content:counter(x)/"alt"'></div>
+<div id=r1></div><div id=r2></div><div id=r3></div><div id=r4></div><div id=r5></div><div id=r6></div>
+<div id=p></div>
+</body></html>

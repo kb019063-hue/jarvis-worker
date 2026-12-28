@@ -1,0 +1,21 @@
+function OUT(s) { console.log(s); }
+var el=document.getElementById('s'), sheet=el.sheet, group=sheet.cssRules[0], inner=group.cssRules[0], media=sheet.media, list=sheet.cssRules;
+sheet.marker='old sheet';group.marker='group';inner.marker='inner';media.marker='media';
+el.textContent='.new{color:green}';
+OUT('new sheet => '+(el.sheet!==sheet));
+OUT('old rule returns old sheet => '+(inner.parentStyleSheet===sheet));
+OUT('old rule returns parent => '+(inner.parentRule===group));
+OUT('old sheet retains group => '+(sheet.cssRules[0]===group));
+OUT('old group retains rule => '+(group.cssRules[0]===inner));
+OUT('old list returns group => '+(list[0]===group));
+OUT('old media identity => '+(sheet.media===media));
+OUT('old markers => '+[sheet.marker,group.marker,inner.marker,media.marker].join(','));
+inner.style.color='blue';
+OUT('old rule remains writable => '+inner.style.color);
+OUT('new sheet unaffected => '+el.sheet.cssRules[0].cssText);
+var d=document.getElementById('f').contentDocument, s=d.createElement('style');s.textContent='.x{color:red}';d.head.appendChild(s);
+var foreign=s.sheet, rule=foreign.cssRules[0], getter=Object.getOwnPropertyDescriptor(CSSRule.prototype,'parentStyleSheet').get;
+OUT('borrowed getter => '+(getter.call(rule)===foreign));
+s.textContent='.y{color:blue}';
+OUT('borrowed getter after replacement => '+(getter.call(rule)===foreign));
+OUT('end => reached');

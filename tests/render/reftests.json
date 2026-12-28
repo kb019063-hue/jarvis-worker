@@ -1,0 +1,4391 @@
+{
+  "_what_this_is": [
+    "Pixel reftests: a page, and assertions about what it must look like.",
+    "Run by `make render-conformance` (tools/conformance/render_check.py),",
+    "which reads the PNG with its own decoder so the engine is not asked to",
+    "grade its own writer.",
+    "",
+    "An assertion is one of:",
+    "  pixel      a point is a colour (tolerance optional, 0 by default)",
+    "  rect       a rectangle is uniformly a colour",
+    "  uniform    a rectangle is one colour, whichever it is",
+    "  not-colour a point is anything but a colour",
+    "  differs    two points are not the same colour (something was painted)",
+    "",
+    "Coordinates are CSS pixels from the top left of the 800x600 viewport.",
+    "Exact equality is the default on purpose: box edges here are not",
+    "anti-aliased, so an off-by-one is a bug rather than a rounding.",
+    "",
+    "A test may carry `known_failure`: a sentence saying what the spec requires",
+    "and the engine does not do yet. The run prints KNOWN with the reason, and",
+    "counts it as neither a pass nor a failure. The entry is a debt, not a",
+    "silence: if the page starts passing, the run prints FIXED and exits 1, so",
+    "the reason has to come out in the same commit that fixes the bug.",
+    "Phase 180 cleared the earlier known failures; Phase 193 added one for",
+    "inline white-space:nowrap failing to prevent replaced-element wrapping."
+  ],
+  "tests": [
+    {
+      "name": "svg_nested_viewport_transform_does_not_move_its_children",
+      "html": "<!doctype html><style>body{margin:0}</style><svg width=\"120\" height=\"60\"><defs><svg id=\"s\" x=\"3\" y=\"4\" width=\"20\" height=\"20\" transform=\"translate(10 10)\"><g transform=\"translate(6 7)\"><rect width=\"10\" height=\"10\" fill=\"#00ff00\"/></g></svg><rect id=\"r\" width=\"10\" height=\"10\" transform=\"translate(10 10)\" fill=\"#00ff00\"/></defs><use href=\"#s\" x=\"20\" y=\"10\"/><use href=\"#r\" x=\"60\"/><svg x=\"90\" y=\"10\" width=\"20\" height=\"20\" transform=\"translate(10 10)\"><rect width=\"10\" height=\"10\" fill=\"#00ff00\"/></svg></svg>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 29,
+          "y": 21,
+          "width": 10,
+          "height": 10,
+          "colour": "#00ff00",
+          "describe": "target SVG transform ignored, child transform retained"
+        },
+        {
+          "kind": "pixel",
+          "x": 39,
+          "y": 31,
+          "colour": "#ffffff",
+          "describe": "no second translation by the target SVG"
+        },
+        {
+          "kind": "rect",
+          "x": 70,
+          "y": 10,
+          "width": 10,
+          "height": 10,
+          "colour": "#00ff00",
+          "describe": "a referenced rectangle transform is retained"
+        },
+        {
+          "kind": "rect",
+          "x": 90,
+          "y": 10,
+          "width": 10,
+          "height": 10,
+          "colour": "#00ff00",
+          "describe": "ordinary nested SVG also ignores its own transform"
+        },
+        {
+          "kind": "pixel",
+          "x": 105,
+          "y": 25,
+          "colour": "#ffffff",
+          "describe": "ordinary nested SVG was not translated"
+        }
+      ]
+    },
+    {
+      "name": "svg_use_svg_viewport_respects_instance_size",
+      "html": "<!doctype html><style>body{margin:0}</style><svg width=\"120\" height=\"60\" viewBox=\"0 0 120 60\"><defs><svg id=\"s\" width=\"20\" height=\"10\" viewBox=\"0 0 10 10\" preserveAspectRatio=\"none\"><rect width=\"10\" height=\"10\" fill=\"#00ff00\"/></svg></defs><use href=\"#s\" width=\"40\" height=\"20\"/><use href=\"#s\" x=\"50\" width=\"10\" height=\"10\"/><use href=\"#s\" x=\"70\" width=\"0\" height=\"20\"/></svg>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 40,
+          "height": 20,
+          "colour": "#00ff00",
+          "describe": "the first instance fills its 40 by 20 viewport"
+        },
+        {
+          "kind": "rect",
+          "x": 40,
+          "y": 0,
+          "width": 10,
+          "height": 20,
+          "colour": "#ffffff",
+          "describe": "the resized instance stops at its right edge"
+        },
+        {
+          "kind": "rect",
+          "x": 50,
+          "y": 0,
+          "width": 10,
+          "height": 10,
+          "colour": "#00ff00",
+          "describe": "the second instance has independent dimensions"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 5,
+          "colour": "#ffffff",
+          "describe": "the second instance stops at ten pixels"
+        },
+        {
+          "kind": "pixel",
+          "x": 75,
+          "y": 5,
+          "colour": "#ffffff",
+          "describe": "zero-width instance does not paint"
+        }
+      ]
+    },
+    {
+      "name": "a_block_paints_its_background_exactly",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n  .box { width: 50px; height: 50px; background: #ff0000 }\n</style></head><body><div class=\"box\"></div></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 50,
+          "height": 50,
+          "colour": "#ff0000",
+          "describe": "the 50x50 block is red throughout"
+        },
+        {
+          "kind": "pixel",
+          "x": 0,
+          "y": 0,
+          "colour": "#ff0000",
+          "describe": "its top-left corner is inside it"
+        },
+        {
+          "kind": "pixel",
+          "x": 49,
+          "y": 49,
+          "colour": "#ff0000",
+          "describe": "its bottom-right corner is inside it"
+        },
+        {
+          "kind": "pixel",
+          "x": 50,
+          "y": 0,
+          "colour": "#ffffff",
+          "describe": "one pixel to its right is not (no overflow)"
+        },
+        {
+          "kind": "pixel",
+          "x": 0,
+          "y": 50,
+          "colour": "#ffffff",
+          "describe": "one pixel below it is not"
+        }
+      ]
+    },
+    {
+      "name": "stacked_blocks_stack_in_document_order",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n  .a { width: 40px; height: 30px; background: #0000ff }\n  .b { width: 40px; height: 30px; background: #00ff00 }\n</style></head><body><div class=\"a\"></div><div class=\"b\"></div></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 40,
+          "height": 30,
+          "colour": "#0000ff",
+          "describe": "the first block is blue"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 30,
+          "width": 40,
+          "height": 30,
+          "colour": "#00ff00",
+          "describe": "the second starts where the first ended"
+        },
+        {
+          "kind": "pixel",
+          "x": 0,
+          "y": 60,
+          "colour": "#ffffff",
+          "describe": "and nothing is painted below the second"
+        }
+      ]
+    },
+    {
+      "name": "margin_left_moves_the_box_and_leaves_its_margin_blank",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n  .box { margin-left: 80px; width: 25px; height: 20px; background: #00ff00 }\n</style></head><body><div class=\"box\"></div></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 80,
+          "y": 0,
+          "width": 25,
+          "height": 20,
+          "colour": "#00ff00",
+          "describe": "the box begins at its margin-left"
+        },
+        {
+          "kind": "pixel",
+          "x": 79,
+          "y": 5,
+          "colour": "#ffffff",
+          "describe": "the margin to its left is unpainted"
+        },
+        {
+          "kind": "pixel",
+          "x": 105,
+          "y": 5,
+          "colour": "#ffffff",
+          "describe": "and nothing overflows to its right"
+        }
+      ]
+    },
+    {
+      "name": "borders_paint_around_the_content_and_the_content_stays_inside",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n  .box { border: 4px solid #008000; width: 30px; height: 20px; background: #0000ff }\n</style></head><body><div class=\"box\"></div></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 38,
+          "height": 4,
+          "colour": "#008000",
+          "describe": "the top border is 4px of the border colour, across the padding box"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 4,
+          "height": 28,
+          "colour": "#008000",
+          "describe": "the left border is 4px down the full border box"
+        },
+        {
+          "kind": "rect",
+          "x": 4,
+          "y": 4,
+          "width": 30,
+          "height": 20,
+          "colour": "#0000ff",
+          "describe": "the content is inside the border, not under it"
+        },
+        {
+          "kind": "pixel",
+          "x": 38,
+          "y": 10,
+          "colour": "#ffffff",
+          "describe": "nothing is painted past the border box"
+        }
+      ]
+    },
+    {
+      "name": "padding_moves_the_content_without_painting",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n  .outer { padding: 20px; width: 40px; height: 40px; background: #ff00ff }\n  .inner { width: 10px; height: 10px; background: #000000 }\n</style></head><body><div class=\"outer\"><div class=\"inner\"></div></div></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 60,
+          "height": 20,
+          "colour": "#ff00ff",
+          "describe": "the padding band above the content is the outer background"
+        },
+        {
+          "kind": "rect",
+          "x": 20,
+          "y": 20,
+          "width": 10,
+          "height": 10,
+          "colour": "#000000",
+          "describe": "the content box begins after 20px of padding"
+        },
+        {
+          "kind": "pixel",
+          "x": 19,
+          "y": 25,
+          "colour": "#ff00ff",
+          "describe": "and the padding to its left is still the outer background"
+        }
+      ]
+    },
+    {
+      "name": "text_is_painted_where_its_line_box_starts",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0; font-size: 32px }\n</style></head><body>x</body></html>",
+      "assert": [
+        {
+          "kind": "differs",
+          "ax": 8,
+          "ay": 20,
+          "bx": 200,
+          "by": 300,
+          "a-besides": "#ffffff",
+          "describe": "the glyph's stem is painted in the line box and is not the page colour, while the page below is blank"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 60,
+          "width": 200,
+          "height": 60,
+          "colour": "#ffffff",
+          "describe": "nothing is painted below the single line of text"
+        }
+      ],
+      "note": "The glyph's exact grey is font-dependent, so this asserts where the ink is and that the page below it is untouched, rather than a colour."
+    },
+    {
+      "name": "a_later_block_covers_an_earlier_one",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0; position: relative }\n  .under { width: 60px; height: 60px; background: #ff0000 }\n  .over  { position: absolute; left: 10px; top: 10px; width: 20px; height: 20px; background: #0000ff }\n</style></head><body><div class=\"under\"></div><div class=\"over\"></div></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 10,
+          "y": 10,
+          "width": 20,
+          "height": 20,
+          "colour": "#0000ff",
+          "describe": "the absolutely positioned box paints over the one before it"
+        },
+        {
+          "kind": "pixel",
+          "x": 5,
+          "y": 5,
+          "colour": "#ff0000",
+          "describe": "and the box underneath still shows where it is not covered"
+        },
+        {
+          "kind": "pixel",
+          "x": 30,
+          "y": 30,
+          "colour": "#ff0000",
+          "describe": "including one pixel past the covering box"
+        }
+      ]
+    },
+    {
+      "name": "display_none_paints_nothing",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n  .shown { width: 30px; height: 30px; background: #0000ff }\n  .hidden { display: none; width: 100px; height: 100px; background: #ff0000 }\n</style></head><body><div class=\"shown\"></div><div class=\"hidden\"></div></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 30,
+          "height": 30,
+          "colour": "#0000ff",
+          "describe": "the shown box is painted"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 30,
+          "width": 200,
+          "height": 100,
+          "colour": "#ffffff",
+          "describe": "and the display:none box occupies no pixels at all"
+        }
+      ]
+    },
+    {
+      "name": "a_percentage_width_is_resolved_against_the_viewport",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n  .half { width: 50%; height: 20px; background: #008000 }\n</style></head><body><div class=\"half\"></div></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 0,
+          "y": 10,
+          "colour": "#008000",
+          "describe": "the half-width box starts at the left edge"
+        },
+        {
+          "kind": "pixel",
+          "x": 399,
+          "y": 10,
+          "colour": "#008000",
+          "describe": "50% of an 800px viewport still covers x=399"
+        },
+        {
+          "kind": "pixel",
+          "x": 400,
+          "y": 10,
+          "colour": "#ffffff",
+          "describe": "and stops at x=400"
+        }
+      ]
+    },
+    {
+      "name": "an_offscreen_box_paints_inside_the_image_only",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n  .a { width: 700px; height: 10px; background: #ff0000 }\n  .b { width: 400px; height: 10px; background: #0000ff }\n</style></head><body><div class=\"a\"></div><div class=\"b\"></div></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 699,
+          "y": 5,
+          "colour": "#ff0000",
+          "describe": "the wide box reaches the last pixel it should"
+        },
+        {
+          "kind": "pixel",
+          "x": 799,
+          "y": 5,
+          "colour": "#ffffff",
+          "describe": "and no further"
+        },
+        {
+          "kind": "pixel",
+          "x": 399,
+          "y": 15,
+          "colour": "#0000ff",
+          "describe": "the second box is clipped at the viewport edge, not scrolled into view"
+        }
+      ]
+    },
+    {
+      "name": "flex_space_between_puts_the_outer_items_at_the_edges",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.c { display: flex; width: 200px; height: 60px; justify-content: space-between }.i { width: 40px; height: 60px }\n</style></head><body><div class=\"c\"><div class=\"i\" style=\"background:#ff0000\"></div><div class=\"i\" style=\"background:#00ff00\"></div><div class=\"i\" style=\"background:#0000ff\"></div></div></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 40,
+          "height": 60,
+          "colour": "#ff0000",
+          "describe": "the first item is flush with the left edge"
+        },
+        {
+          "kind": "pixel",
+          "x": 79,
+          "y": 30,
+          "colour": "#ffffff",
+          "describe": "the first gap is empty"
+        },
+        {
+          "kind": "pixel",
+          "x": 80,
+          "y": 30,
+          "colour": "#00ff00",
+          "describe": "the second starts at 80"
+        },
+        {
+          "kind": "pixel",
+          "x": 119,
+          "y": 30,
+          "colour": "#00ff00",
+          "describe": "and ends at 119"
+        },
+        {
+          "kind": "pixel",
+          "x": 120,
+          "y": 30,
+          "colour": "#ffffff",
+          "describe": "the second gap is empty"
+        },
+        {
+          "kind": "pixel",
+          "x": 160,
+          "y": 30,
+          "colour": "#0000ff",
+          "describe": "the third starts at 160"
+        },
+        {
+          "kind": "rect",
+          "x": 160,
+          "y": 0,
+          "width": 40,
+          "height": 60,
+          "colour": "#0000ff",
+          "describe": "and is flush with the right edge"
+        },
+        {
+          "kind": "pixel",
+          "x": 200,
+          "y": 30,
+          "colour": "#ffffff",
+          "describe": "nothing is painted past 200"
+        }
+      ]
+    },
+    {
+      "name": "flex_column_stacks_items_downward",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.c { display: flex; flex-direction: column; width: 100px; height: 100px }.a { height: 30px; background: #ff0000 } .b { height: 20px; background: #0000ff }\n</style></head><body><div class=\"c\"><div class=\"a\"></div><div class=\"b\"></div></div></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 100,
+          "height": 30,
+          "colour": "#ff0000",
+          "describe": "the first item is 30 tall"
+        },
+        {
+          "kind": "pixel",
+          "x": 0,
+          "y": 30,
+          "colour": "#0000ff",
+          "describe": "the second begins at y=30"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 30,
+          "width": 100,
+          "height": 20,
+          "colour": "#0000ff",
+          "describe": "and is 20 tall"
+        },
+        {
+          "kind": "pixel",
+          "x": 0,
+          "y": 50,
+          "colour": "#ffffff",
+          "describe": "nothing is painted below it"
+        }
+      ]
+    },
+    {
+      "name": "flex_wrap_puts_an_overflowing_item_on_the_next_line",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.c { display: flex; flex-wrap: wrap; align-content: flex-start; width: 100px; height: 100px }.i { width: 60px; height: 20px }\n</style></head><body><div class=\"c\"><div class=\"i\" style=\"background:#ff0000\"></div><div class=\"i\" style=\"background:#00ff00\"></div><div class=\"i\" style=\"background:#0000ff\"></div></div></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 60,
+          "height": 20,
+          "colour": "#ff0000",
+          "describe": "the first line holds one item"
+        },
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 30,
+          "colour": "#00ff00",
+          "describe": "the second wrapped to y=20"
+        },
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 50,
+          "colour": "#0000ff",
+          "describe": "the third wrapped to y=40"
+        },
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 70,
+          "colour": "#ffffff",
+          "describe": "and the container is not filled"
+        }
+      ]
+    },
+    {
+      "name": "flex_justify_content_flex_end_packs_to_the_end",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.c { display: flex; justify-content: flex-end; width: 200px; height: 20px }.a { width: 50px; height: 20px; background: #ff0000 }\n</style></head><body><div class=\"c\"><div class=\"a\"></div></div></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 149,
+          "y": 10,
+          "colour": "#ffffff",
+          "describe": "nothing is painted before the packed item"
+        },
+        {
+          "kind": "rect",
+          "x": 150,
+          "y": 0,
+          "width": 50,
+          "height": 20,
+          "colour": "#ff0000",
+          "describe": "the item sits at 200-50 = 150"
+        }
+      ]
+    },
+    {
+      "name": "flex_justify_content_center_centres_the_line",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.c { display: flex; justify-content: center; width: 200px; height: 20px }.a { width: 60px; height: 20px; background: #0000ff }\n</style></head><body><div class=\"c\"><div class=\"a\"></div></div></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 69,
+          "y": 10,
+          "colour": "#ffffff",
+          "describe": "nothing before the centred item"
+        },
+        {
+          "kind": "rect",
+          "x": 70,
+          "y": 0,
+          "width": 60,
+          "height": 20,
+          "colour": "#0000ff",
+          "describe": "the line sits at (200-60)/2 = 70"
+        },
+        {
+          "kind": "pixel",
+          "x": 130,
+          "y": 10,
+          "colour": "#ffffff",
+          "describe": "and nothing after it"
+        }
+      ]
+    },
+    {
+      "name": "flex_items_stretch_to_the_container_height",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.c { display: flex; width: 100px; height: 40px; background: #eeeeee }.a { width: 40px; background: #ff0000 }\n</style></head><body><div class=\"c\"><div class=\"a\"></div></div></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 40,
+          "height": 40,
+          "colour": "#ff0000",
+          "describe": "align-items: stretch (the default) makes the item 40 tall"
+        },
+        {
+          "kind": "pixel",
+          "x": 40,
+          "y": 0,
+          "colour": "#eeeeee",
+          "describe": "and no wider than its 40px"
+        }
+      ]
+    },
+    {
+      "name": "flex_align_items_center_centres_a_shorter_item",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.c { display: flex; align-items: center; width: 100px; height: 100px; background: #eeeeee }.a { width: 50px; height: 20px; background: #ff0000 }\n</style></head><body><div class=\"c\"><div class=\"a\"></div></div></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 0,
+          "y": 39,
+          "colour": "#eeeeee",
+          "describe": "above the item the container shows through"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 40,
+          "width": 50,
+          "height": 20,
+          "colour": "#ff0000",
+          "describe": "the item sits at (100-20)/2 = 40"
+        },
+        {
+          "kind": "pixel",
+          "x": 0,
+          "y": 60,
+          "colour": "#eeeeee",
+          "describe": "and below it the container shows through"
+        }
+      ]
+    },
+    {
+      "name": "grid_items_stretch_to_their_area",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.g { display: grid; grid-template-columns: 60px 40px; grid-template-rows: 30px 20px }.a { background: #ff0000 } .b { background: #0000ff }\n</style></head><body><div class=\"g\"><div class=\"a\"></div><div class=\"b\"></div></div></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 60,
+          "height": 30,
+          "colour": "#ff0000",
+          "describe": "the first cell is 60x30 and its item fills it"
+        },
+        {
+          "kind": "rect",
+          "x": 60,
+          "y": 0,
+          "width": 40,
+          "height": 30,
+          "colour": "#0000ff",
+          "describe": "the second cell is 40x30"
+        }
+      ]
+    },
+    {
+      "name": "grid_places_cells_on_its_tracks_and_honours_the_gap",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.g { display: grid; grid-template-columns: 60px 40px; grid-template-rows: 30px 20px; gap: 10px }.a { height: 30px; background: #ff0000 } .b { height: 30px; background: #00ff00 }\n  .c { height: 20px; background: #0000ff } .d { height: 20px; background: #ff00ff }\n</style></head><body><div class=\"g\"><div class=\"a\"></div><div class=\"b\"></div><div class=\"c\"></div><div class=\"d\"></div></div></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 60,
+          "height": 30,
+          "colour": "#ff0000",
+          "describe": "cell 1: first column, first row"
+        },
+        {
+          "kind": "pixel",
+          "x": 59,
+          "y": 29,
+          "colour": "#ff0000",
+          "describe": "up to its last pixel"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 0,
+          "colour": "#ffffff",
+          "describe": "the column gap is 10 wide and unpainted"
+        },
+        {
+          "kind": "rect",
+          "x": 70,
+          "y": 0,
+          "width": 40,
+          "height": 30,
+          "colour": "#00ff00",
+          "describe": "cell 2 starts after the gap"
+        },
+        {
+          "kind": "pixel",
+          "x": 110,
+          "y": 0,
+          "colour": "#ffffff",
+          "describe": "nothing is painted past the tracks"
+        },
+        {
+          "kind": "pixel",
+          "x": 0,
+          "y": 39,
+          "colour": "#ffffff",
+          "describe": "the row gap is 10 tall"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 40,
+          "width": 60,
+          "height": 20,
+          "colour": "#0000ff",
+          "describe": "cell 3: first column, second row"
+        },
+        {
+          "kind": "rect",
+          "x": 70,
+          "y": 40,
+          "width": 40,
+          "height": 20,
+          "colour": "#ff00ff",
+          "describe": "cell 4: second column, second row"
+        }
+      ]
+    },
+    {
+      "name": "a_float_is_painted_above_the_block_that_follows_it",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.f { float: left; width: 50px; height: 50px; background: #ff0000 }.b { width: 100px; height: 40px; background: #0000ff }.k { clear: both; width: 100px; height: 10px; background: #00ff00 }\n</style></head><body><div class=\"f\"></div><div class=\"b\"></div><div class=\"k\"></div></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 10,
+          "colour": "#ff0000",
+          "describe": "CSS 2.1 Appendix E paints floats above in-flow block backgrounds"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 10,
+          "colour": "#0000ff",
+          "describe": "the block's background shows where the float is not"
+        },
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 45,
+          "colour": "#ff0000",
+          "describe": "the float is 50 tall and the block 40, so its last 10 rows are the float's"
+        },
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 45,
+          "colour": "#ff0000",
+          "describe": "the float is 50 tall and the block 40, so its last 10 rows are the float's"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 45,
+          "colour": "#ffffff",
+          "describe": "and the block has ended by then, so nothing of it shows to the right of the float"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 50,
+          "width": 100,
+          "height": 10,
+          "colour": "#00ff00",
+          "describe": "clear: both puts the next block below the float"
+        }
+      ]
+    },
+    {
+      "name": "an_absolutely_positioned_child_is_placed_against_its_containing_block",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.rel { position: relative; width: 200px; height: 100px; background: #eeeeee }.abs { position: absolute; left: 40px; top: 20px; width: 30px; height: 30px; background: #ff0000 }\n</style></head><body><div class=\"rel\"><div class=\"abs\"></div></div></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 39,
+          "y": 20,
+          "colour": "#eeeeee",
+          "describe": "nothing one pixel left of it"
+        },
+        {
+          "kind": "rect",
+          "x": 40,
+          "y": 20,
+          "width": 30,
+          "height": 30,
+          "colour": "#ff0000",
+          "describe": "the child is at (40, 20)"
+        },
+        {
+          "kind": "pixel",
+          "x": 70,
+          "y": 20,
+          "colour": "#eeeeee",
+          "describe": "and ends at x=69"
+        },
+        {
+          "kind": "pixel",
+          "x": 40,
+          "y": 50,
+          "colour": "#eeeeee",
+          "describe": "and at y=49"
+        }
+      ]
+    },
+    {
+      "name": "overflow_hidden_clips_a_child_to_the_parent",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.p { width: 100px; height: 50px; overflow: hidden; background: #eeeeee }.c { width: 300px; height: 300px; background: #ff0000 }\n</style></head><body><div class=\"p\"><div class=\"c\"></div></div></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 100,
+          "height": 50,
+          "colour": "#ff0000",
+          "describe": "the child fills the parent's content box"
+        },
+        {
+          "kind": "pixel",
+          "x": 100,
+          "y": 0,
+          "colour": "#ffffff",
+          "describe": "and is clipped at its right edge"
+        },
+        {
+          "kind": "pixel",
+          "x": 0,
+          "y": 50,
+          "colour": "#ffffff",
+          "describe": "and at its bottom edge"
+        }
+      ]
+    },
+    {
+      "name": "a_solid_image_paints_across_the_box_it_is_given",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\nimg { width: 40px; height: 40px; display: block }\n</style></head><body><img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==\"></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 40,
+          "height": 40,
+          "colour": "#ff0000",
+          "describe": "a 1x1 red image scaled to 40x40 is red throughout"
+        },
+        {
+          "kind": "pixel",
+          "x": 40,
+          "y": 0,
+          "colour": "#ffffff",
+          "describe": "and no wider than the box"
+        }
+      ]
+    },
+    {
+      "name": "border_radius_rounds_the_corner",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.b { width: 40px; height: 40px; border-radius: 12px; background: #ff0000 }\n</style></head><body><div class=\"b\"></div></body></html>",
+      "assert": [
+        {
+          "kind": "not-colour",
+          "x": 0,
+          "y": 0,
+          "colour": "#ff0000",
+          "describe": "the corner pixel is not the box's colour: the radius removed it"
+        },
+        {
+          "kind": "not-colour",
+          "x": 39,
+          "y": 0,
+          "colour": "#ff0000",
+          "describe": "the second corner"
+        },
+        {
+          "kind": "not-colour",
+          "x": 0,
+          "y": 39,
+          "colour": "#ff0000",
+          "describe": "the third"
+        },
+        {
+          "kind": "not-colour",
+          "x": 39,
+          "y": 39,
+          "colour": "#ff0000",
+          "describe": "the fourth"
+        },
+        {
+          "kind": "pixel",
+          "x": 19,
+          "y": 19,
+          "colour": "#ff0000",
+          "describe": "the middle is"
+        },
+        {
+          "kind": "pixel",
+          "x": 19,
+          "y": 0,
+          "colour": "#ff0000",
+          "describe": "and the straight part of the top edge, between the two 12px arcs, is"
+        },
+        {
+          "kind": "pixel",
+          "x": 0,
+          "y": 19,
+          "colour": "#ff0000",
+          "describe": "as is the straight part of the left edge"
+        }
+      ]
+    },
+    {
+          "name": "a_rounded_box_has_a_rounded_ring",
+          "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.b { position: absolute; left: 30px; top: 30px; width: 40px; height: 40px; border-radius: 12px; outline: 6px solid #ff0000 }\n</style></head><body><div class=\"b\"></div></body></html>",
+          "assert": [
+            {
+              "kind": "pixel",
+              "x": 30,
+              "y": 30,
+              "colour": "#ff0000",
+              "describe": "the ring's straight run along the top is painted (the box's own top edge, six pixels outside it)"
+            },
+            {
+              "kind": "pixel",
+              "x": 50,
+              "y": 27,
+              "colour": "#ff0000",
+              "describe": "and the middle of the band above it"
+            },
+            {
+              "kind": "not-colour",
+              "x": 25,
+              "y": 25,
+              "colour": "#ff0000",
+              "describe": "the ring's square corner is not: its outer curve is the box radius grown by the ring, so the corner pixel is outside it"
+            },
+            {
+              "kind": "not-colour",
+              "x": 26,
+              "y": 26,
+              "colour": "#ff0000",
+              "describe": "nor the next one in"
+            },
+            {
+              "kind": "pixel",
+              "x": 68,
+              "y": 68,
+              "colour": "#ff0000",
+              "describe": "the opposite diagonal of the band is painted"
+            },
+            {
+              "kind": "not-colour",
+              "x": 75,
+              "y": 75,
+              "colour": "#ff0000",
+              "describe": "and the far corner of the ring's rectangle is not"
+            },
+            {
+              "kind": "not-colour",
+              "x": 50,
+              "y": 50,
+              "colour": "#ff0000",
+              "describe": "the box's inside is not painted over: the ring takes no layout space"
+            }
+          ]
+      },
+    {
+      "name": "a_shaded_border_splits_its_tones_along_the_arc",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.g { position: absolute; left: 30px; top: 30px; width: 40px; height: 40px; border-radius: 20px; border: 6px groove #ff0000 }\n.i { position: absolute; left: 110px; top: 30px; width: 40px; height: 40px; border-radius: 20px; border: 6px inset #ff0000 }\n</style></head><body><div class=\"g\"></div><div class=\"i\"></div></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 50,
+          "y": 31,
+          "colour": "#7f0000",
+          "describe": "the groove's straight run: the top edge's outer half is dark, as a groove is carved in"
+        },
+        {
+          "kind": "pixel",
+          "x": 50,
+          "y": 34,
+          "colour": "#ff7f7f",
+          "describe": "and its inner half is light"
+        },
+        {
+          "kind": "pixel",
+          "x": 36,
+          "y": 36,
+          "colour": "#7f0000",
+          "describe": "the top-left arc divides the same way: dark outside the middle of the band"
+        },
+        {
+          "kind": "pixel",
+          "x": 38,
+          "y": 38,
+          "colour": "#ff7f7f",
+          "describe": "and light inside it"
+        },
+        {
+          "kind": "pixel",
+          "x": 152,
+          "y": 36,
+          "colour": "#7f0000",
+          "describe": "the inset's top-right arc, on the top edge's side of the diagonal, is dark"
+        },
+        {
+          "kind": "pixel",
+          "x": 154,
+          "y": 40,
+          "colour": "#ff7f7f",
+          "describe": "and on the right edge's side it is light: the corner is divided between the two edges that meet there"
+        },
+        {
+          "kind": "not-colour",
+          "x": 30,
+          "y": 30,
+          "colour": "#7f0000",
+          "describe": "the groove's square corner is outside the outer curve, so neither tone is painted there"
+        },
+        {
+          "kind": "not-colour",
+          "x": 50,
+          "y": 50,
+          "colour": "#ff7f7f",
+          "describe": "the box's inside is not painted over"
+        }
+      ]
+    },
+    {
+      "name": "transform_translate_moves_the_ink_and_not_the_layout",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.t { width: 40px; height: 40px; background: #ff0000; transform: translate(20px, 10px) }.n { width: 100px; height: 10px; background: #0000ff }\n</style></head><body><div class=\"t\"></div><div class=\"n\"></div></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 0,
+          "y": 0,
+          "colour": "#ffffff",
+          "describe": "the box's layout place is empty: a transform is painted, not laid out"
+        },
+        {
+          "kind": "pixel",
+          "x": 19,
+          "y": 10,
+          "colour": "#ffffff",
+          "describe": "nothing one pixel left of the moved ink"
+        },
+        {
+          "kind": "pixel",
+          "x": 20,
+          "y": 10,
+          "colour": "#ff0000",
+          "describe": "the ink is moved by (20, 10)"
+        },
+        {
+          "kind": "pixel",
+          "x": 59,
+          "y": 49,
+          "colour": "#ff0000",
+          "describe": "and its far corner is at 20+40-1, 10+40-1"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 10,
+          "colour": "#ffffff",
+          "describe": "one pixel past its right edge"
+        },
+        {
+          "kind": "pixel",
+          "x": 5,
+          "y": 39,
+          "colour": "#ffffff",
+          "describe": "nothing is painted above the next block"
+        },
+        {
+          "kind": "pixel",
+          "x": 5,
+          "y": 40,
+          "colour": "#0000ff",
+          "describe": "the next block still starts at y=40: layout did not move"
+        },
+        {
+          "kind": "pixel",
+          "x": 5,
+          "y": 49,
+          "colour": "#0000ff",
+          "describe": "and is 10 tall"
+        },
+        {
+          "kind": "pixel",
+          "x": 99,
+          "y": 40,
+          "colour": "#0000ff",
+          "describe": "and 100 wide"
+        },
+        {
+          "kind": "pixel",
+          "x": 20,
+          "y": 45,
+          "colour": "#ff0000",
+          "describe": "where the two overlap the transformed box is on top: it is a stacking context"
+        }
+      ]
+    },
+    {
+      "name": "overflow_hidden_clips_to_the_rounded_corner",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.p { width: 40px; height: 40px; overflow: hidden; border-radius: 16px }\n  .c { width: 40px; height: 40px; background: #ff0000 }\n</style></head><body><div class=\"p\"><div class=\"c\"></div></div></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 0,
+          "y": 0,
+          "colour": "#ffffff",
+          "describe": "a 16px radius on a 40px box takes (0, 0) out of the clip"
+        },
+        {
+          "kind": "pixel",
+          "x": 39,
+          "y": 0,
+          "colour": "#ffffff",
+          "describe": "and the second corner"
+        },
+        {
+          "kind": "pixel",
+          "x": 0,
+          "y": 39,
+          "colour": "#ffffff",
+          "describe": "and the third"
+        },
+        {
+          "kind": "pixel",
+          "x": 39,
+          "y": 39,
+          "colour": "#ffffff",
+          "describe": "and the fourth"
+        },
+        {
+          "kind": "rect",
+          "x": 10,
+          "y": 10,
+          "width": 20,
+          "height": 20,
+          "colour": "#ff0000",
+          "describe": "the middle of the child shows through"
+        },
+        {
+          "kind": "pixel",
+          "x": 20,
+          "y": 0,
+          "colour": "#ff0000",
+          "describe": "and so does the straight part of the top edge"
+        }
+      ]
+    },
+    {
+      "name": "flex_align_items_flex_end_puts_the_item_at_the_cross_end",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.c { display: flex; align-items: flex-end; width: 100px; height: 100px; background: #eeeeee }.a { width: 50px; height: 20px; background: #ff0000 }\n</style></head><body><div class=\"c\"><div class=\"a\"></div></div></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 0,
+          "y": 79,
+          "colour": "#eeeeee",
+          "describe": "above it the container shows through"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 80,
+          "width": 50,
+          "height": 20,
+          "colour": "#ff0000",
+          "describe": "`flex-end` puts the item's margin box at the cross end: 100-20 = 80"
+        }
+      ]
+    },
+    {
+      "name": "flex_align_items_stretch_leaves_a_definite_height_alone",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.c { display: flex; align-items: stretch; width: 100px; height: 100px; background: #eeeeee }.a { width: 50px; height: 20px; background: #ff0000 }\n</style></head><body><div class=\"c\"><div class=\"a\"></div></div></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 50,
+          "height": 20,
+          "colour": "#ff0000",
+          "describe": "an item that states a height keeps it under `stretch`"
+        },
+        {
+          "kind": "pixel",
+          "x": 0,
+          "y": 20,
+          "colour": "#eeeeee",
+          "describe": "so the container shows through below it"
+        },
+        {
+          "kind": "pixel",
+          "x": 0,
+          "y": 99,
+          "colour": "#eeeeee",
+          "describe": "all the way down"
+        }
+      ]
+    },
+    {
+      "name": "flex_column_align_items_center_centres_the_item_across",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.c { display: flex; flex-direction: column; align-items: center; width: 100px; height: 100px; background: #eeeeee }.a { width: 40px; height: 20px; background: #ff0000 }\n</style></head><body><div class=\"c\"><div class=\"a\"></div></div></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 29,
+          "y": 10,
+          "colour": "#eeeeee",
+          "describe": "left of the item the container shows through"
+        },
+        {
+          "kind": "rect",
+          "x": 30,
+          "y": 0,
+          "width": 40,
+          "height": 20,
+          "colour": "#ff0000",
+          "describe": "the cross axis of a column container is the width: (100-40)/2 = 30"
+        },
+        {
+          "kind": "pixel",
+          "x": 70,
+          "y": 10,
+          "colour": "#eeeeee",
+          "describe": "and right of it the container shows through"
+        }
+      ]
+    },
+    {
+      "name": "flex_column_align_items_flex_end_pushes_the_item_to_the_right",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.c { display: flex; flex-direction: column; align-items: flex-end; width: 100px; height: 60px; background: #eeeeee }.a { width: 40px; height: 20px; background: #ff0000 }\n</style></head><body><div class=\"c\"><div class=\"a\"></div></div></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 59,
+          "y": 10,
+          "colour": "#eeeeee",
+          "describe": "the item does not start at the block start"
+        },
+        {
+          "kind": "rect",
+          "x": 60,
+          "y": 0,
+          "width": 40,
+          "height": 20,
+          "colour": "#ff0000",
+          "describe": "`flex-end` across a column: 100-40 = 60"
+        }
+      ]
+    },
+    {
+      "name": "grid_align_items_center_centres_an_item_in_its_row",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.g { display: grid; align-items: center; grid-template-columns: 60px; grid-template-rows: 40px; height: 40px }.a { height: 20px; background: #ff0000 }\n</style></head><body><div class=\"g\"><div class=\"a\"></div></div></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 0,
+          "y": 9,
+          "colour": "#ffffff",
+          "describe": "above the item nothing is painted"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 10,
+          "width": 60,
+          "height": 20,
+          "colour": "#ff0000",
+          "describe": "`align-items: center` in a grid is the block axis: (40-20)/2 = 10"
+        },
+        {
+          "kind": "pixel",
+          "x": 0,
+          "y": 30,
+          "colour": "#ffffff",
+          "describe": "and the rest of the row is empty"
+        }
+      ]
+    },
+    {
+      "name": "flex_stretch_subtracts_the_padding_and_the_border",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.c { display: flex; width: 100px; height: 40px; background: #eeeeee }.a { width: 40px; border-top: 3px solid #0000ff; padding-top: 5px; background: #ff0000 }\n</style></head><body><div class=\"c\"><div class=\"a\"></div></div></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 40,
+          "height": 3,
+          "colour": "#0000ff",
+          "describe": "the border is at the top and is not red"
+        },
+        {
+          "kind": "pixel",
+          "x": 0,
+          "y": 3,
+          "colour": "#ff0000",
+          "describe": "the background starts under the border"
+        },
+        {
+          "kind": "pixel",
+          "x": 0,
+          "y": 8,
+          "colour": "#ff0000",
+          "describe": "padding is part of the box the background paints"
+        },
+        {
+          "kind": "pixel",
+          "x": 0,
+          "y": 39,
+          "colour": "#ff0000",
+          "describe": "and the stretch reached the container's 40px: 3 border + 5 padding + 32 content"
+        },
+        {
+          "kind": "pixel",
+          "x": 40,
+          "y": 39,
+          "colour": "#eeeeee",
+          "describe": "without growing wider"
+        }
+      ]
+    },
+    {
+      "name": "flex_column_justify_content_flex_end",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.c { display: flex; flex-direction: column; justify-content: flex-end; width: 100px; height: 100px; background: #eeeeee }.a { width: 40px; height: 20px; background: #ff0000 }\n</style></head><body><div class=\"c\"><div class=\"a\"></div></div></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 10,
+          "colour": "#eeeeee",
+          "describe": "above the item the container shows through"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 80,
+          "width": 40,
+          "height": 20,
+          "colour": "#ff0000",
+          "describe": "`justify-content: flex-end` packs the main axis: 100-20 = 80"
+        }
+      ]
+    },
+    {
+      "name": "flex_align_self_overrides_align_items",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.c { display: flex; align-items: flex-start; width: 100px; height: 100px; background: #eeeeee }.a { width: 50px; height: 20px; align-self: flex-end; background: #ff0000 }\n</style></head><body><div class=\"c\"><div class=\"a\"></div></div></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 80,
+          "width": 50,
+          "height": 20,
+          "colour": "#ff0000",
+          "describe": "`align-self` overrides the container's `align-items`: 100-20 = 80"
+        }
+      ]
+    },
+    {
+      "name": "a_blocks_background_does_not_cover_earlier_inline_ink",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n  .p { width: 100px; height: 40px }\n  img { width: 40px; height: 40px }\n  .b { width: 100px; height: 20px; background: #0000ff; margin-top: -20px }\n</style></head><body><div class=\"p\"><img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==\"></div><div class=\"b\"></div></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 5,
+          "colour": "#ff0000",
+          "describe": "the image is inline ink and paints at the line start"
+        },
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 25,
+          "colour": "#ff0000",
+          "describe": "and stays above the background of a later block pulled up over it (step 7 over step 3)"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 25,
+          "colour": "#0000ff",
+          "describe": "outside the image that background shows"
+        },
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 45,
+          "colour": "#ffffff",
+          "describe": "and nothing is painted past it"
+        }
+      ]
+    },
+    {
+      "name": "a_clip_does_not_leak_past_the_block_that_set_it",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n  .p { width: 100px; height: 30px; overflow: hidden }\n  .q { width: 100px; height: 30px; background: #ff0000 }\n</style></head><body><div class=\"p\">text</div><div class=\"q\"></div></body></html>\n",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 5,
+          "y": 10,
+          "colour": "#ffffff",
+          "describe": "the clipped block shows the page colour, no background set"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 30,
+          "width": 100,
+          "height": 30,
+          "colour": "#ff0000",
+          "describe": "the next block is not clipped: its background fills it (a clip left pushed by an inline formatting context would swallow it)"
+        },
+        {
+          "kind": "pixel",
+          "x": 0,
+          "y": 60,
+          "colour": "#ffffff",
+          "describe": "and nothing is painted below it"
+        }
+      ]
+    },
+    {
+      "name": "a_rounded_clip_stops_where_a_rounded_background_does",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.bg { position: absolute; left: 0; top: 0; width: 40px; height: 40px; background: #ff0000; border-radius: 16px }\n.p { position: absolute; left: 50px; top: 0; width: 40px; height: 40px; overflow: hidden; border-radius: 16px }\n.c { width: 40px; height: 40px; background: #ff0000 }\n</style></head><body><div class=\"bg\"></div><div class=\"p\"><div class=\"c\"></div></div></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 0,
+          "y": 0,
+          "colour": "#ffffff",
+          "describe": "the background's own corner is blank"
+        },
+        {
+          "kind": "pixel",
+          "x": 50,
+          "y": 0,
+          "colour": "#ffffff",
+          "describe": "and the clip takes the child's ink out of the corner of the clipped box"
+        },
+        {
+          "kind": "pixel",
+          "x": 2,
+          "y": 2,
+          "colour": "#ffffff",
+          "describe": "two pixels in, both are still blank"
+        },
+        {
+          "kind": "pixel",
+          "x": 52,
+          "y": 2,
+          "colour": "#ffffff",
+          "describe": "for the clip as well"
+        },
+        {
+          "kind": "pixel",
+          "x": 4,
+          "y": 4,
+          "colour": "#ffc3c3",
+          "describe": "four in, the curve has started: the pixel is a quarter painted, and the same shade"
+        },
+        {
+          "kind": "pixel",
+          "x": 54,
+          "y": 4,
+          "colour": "#ffc3c3",
+          "describe": "on the clipped side too -- the clip is anti-aliased, not a stencil"
+        },
+        {
+          "kind": "pixel",
+          "x": 5,
+          "y": 5,
+          "colour": "#ff0000",
+          "describe": "past the curve the background is solid"
+        },
+        {
+          "kind": "pixel",
+          "x": 55,
+          "y": 5,
+          "colour": "#ff0000",
+          "describe": "and the child shows through the clip solid"
+        },
+        {
+          "kind": "pixel",
+          "x": 20,
+          "y": 20,
+          "colour": "#ff0000",
+          "describe": "the middle is untouched"
+        },
+        {
+          "kind": "pixel",
+          "x": 70,
+          "y": 20,
+          "colour": "#ff0000",
+          "describe": "and the middle of the clipped box"
+        },
+        {
+          "kind": "pixel",
+          "x": 20,
+          "y": 0,
+          "colour": "#ff0000",
+          "describe": "the straight part of the top edge still paints"
+        },
+        {
+          "kind": "pixel",
+          "x": 70,
+          "y": 0,
+          "colour": "#ff0000",
+          "describe": "on the clipped box as well"
+        }
+      ]
+    },
+    {
+      "name": "a_scaled_rounded_clip_scales_its_corner",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n.p { position: absolute; left: 0; top: 0; width: 40px; height: 40px; overflow: hidden; border-radius: 16px; transform: scale(2); transform-origin: 0 0 }\n.c { width: 40px; height: 40px; background: #ff0000 }\n</style></head><body><div class=\"p\"><div class=\"c\"></div></div></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 0,
+          "y": 0,
+          "colour": "#ffffff",
+          "describe": "the box is drawn 80x80, so a 16px corner is a 32px one"
+        },
+        {
+          "kind": "pixel",
+          "x": 8,
+          "y": 8,
+          "colour": "#ffffff",
+          "describe": "a pixel that was inside the 16px curve is outside the 32px one"
+        },
+        {
+          "kind": "pixel",
+          "x": 9,
+          "y": 9,
+          "colour": "#ff5252",
+          "describe": "on the curve: a fraction of the child shows (Chromium 153)"
+        },
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 10,
+          "colour": "#ff0000",
+          "describe": "past it the child is solid"
+        },
+        {
+          "kind": "pixel",
+          "x": 40,
+          "y": 40,
+          "colour": "#ff0000",
+          "describe": "the middle is untouched"
+        },
+        {
+          "kind": "pixel",
+          "x": 79,
+          "y": 0,
+          "colour": "#ffffff",
+          "describe": "the far corner curves too, as the scaled radius says"
+        },
+        {
+          "kind": "pixel",
+          "x": 40,
+          "y": 0,
+          "colour": "#ff0000",
+          "describe": "the straight part of the scaled top edge paints"
+        }
+      ]
+    },
+    {
+      "name": "flex_align_content_stretch_distributes_free_cross_space",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n  .c { display: flex; flex-wrap: wrap; width: 100px; height: 100px; background: #eeeeee }\n  .a { width: 60px; background: #ff0000 }\n  .b { width: 60px; height: 20px; background: #0000ff }\n</style></head><body><div class=\"c\"><div class=\"a\"></div><div class=\"b\"></div></div></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 60,
+          "height": 40,
+          "colour": "#ff0000",
+          "describe": "line 0 grows from 0 to (100-20)/2 = 40px and its auto-height item stretches to fill it"
+        },
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 39,
+          "colour": "#ff0000",
+          "describe": "line 0 ends at y=40"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 40,
+          "width": 60,
+          "height": 20,
+          "colour": "#0000ff",
+          "describe": "line 1 starts at y=40 and its 20px item keeps its definite height"
+        },
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 60,
+          "colour": "#eeeeee",
+          "describe": "below the 20px item in line 1 the container shows through"
+        }
+      ]
+    },
+    {
+      "name": "flex_align_content_flex_end_packs_wrapped_lines",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n  .c { display: flex; flex-wrap: wrap; align-content: flex-end; width: 100px; height: 100px; background: #eeeeee }\n  .a { width: 60px; height: 20px; background: #ff0000 }\n  .b { width: 60px; height: 20px; background: #0000ff }\n</style></head><body><div class=\"c\"><div class=\"a\"></div><div class=\"b\"></div></div></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 59,
+          "colour": "#eeeeee",
+          "describe": "free cross space (100-40 = 60) sits above the packed lines"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 60,
+          "width": 60,
+          "height": 20,
+          "colour": "#ff0000",
+          "describe": "first wrapped line starts at y=60"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 80,
+          "width": 60,
+          "height": 20,
+          "colour": "#0000ff",
+          "describe": "second wrapped line sits at y=80..100"
+        }
+      ]
+    },
+    {
+      "name": "flex_align_content_space_between_spreads_wrapped_lines",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n  .c { display: flex; flex-wrap: wrap; align-content: space-between; width: 100px; height: 100px; background: #eeeeee }\n  .a { width: 60px; height: 20px; background: #ff0000 }\n  .b { width: 60px; height: 20px; background: #0000ff }\n</style></head><body><div class=\"c\"><div class=\"a\"></div><div class=\"b\"></div></div></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 60,
+          "height": 20,
+          "colour": "#ff0000",
+          "describe": "first line stays at y=0"
+        },
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 50,
+          "colour": "#eeeeee",
+          "describe": "the 60px free space sits between the two lines"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 80,
+          "width": 60,
+          "height": 20,
+          "colour": "#0000ff",
+          "describe": "second line is pushed to y=80"
+        }
+      ]
+    },
+    {
+      "name": "flex_column_justify_content_space_between_spreads_items",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n  .c { display: flex; flex-direction: column; justify-content: space-between; width: 100px; height: 100px; background: #eeeeee }\n  .a { width: 40px; height: 20px; background: #ff0000 }\n  .b { width: 40px; height: 20px; background: #0000ff }\n</style></head><body><div class=\"c\"><div class=\"a\"></div><div class=\"b\"></div></div></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 40,
+          "height": 20,
+          "colour": "#ff0000",
+          "describe": "first item sits at the top edge"
+        },
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 50,
+          "colour": "#eeeeee",
+          "describe": "the 60px free height sits between them"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 80,
+          "width": 40,
+          "height": 20,
+          "colour": "#0000ff",
+          "describe": "second item sits at y=80"
+        }
+      ]
+    },
+    {
+      "name": "flex_column_align_self_overrides_align_items",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n  .c { display: flex; flex-direction: column; align-items: flex-start; width: 100px; height: 60px; background: #eeeeee }\n  .a { width: 40px; height: 20px; align-self: center; background: #ff0000 }\n  .b { width: 40px; height: 20px; align-self: flex-end; background: #0000ff }\n</style></head><body><div class=\"c\"><div class=\"a\"></div><div class=\"b\"></div></div></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 29,
+          "y": 10,
+          "colour": "#eeeeee",
+          "describe": "left of centered item is container background"
+        },
+        {
+          "kind": "rect",
+          "x": 30,
+          "y": 0,
+          "width": 40,
+          "height": 20,
+          "colour": "#ff0000",
+          "describe": "align-self: center puts item at x=(100-40)/2 = 30"
+        },
+        {
+          "kind": "pixel",
+          "x": 59,
+          "y": 30,
+          "colour": "#eeeeee",
+          "describe": "left of flex-end item is container background"
+        },
+        {
+          "kind": "rect",
+          "x": 60,
+          "y": 20,
+          "width": 40,
+          "height": 20,
+          "colour": "#0000ff",
+          "describe": "align-self: flex-end puts item at x=100-40 = 60"
+        }
+      ]
+    },
+    {
+      "name": "grid_align_self_and_justify_self_override_container",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n  .g { display: grid; grid-template-columns: 100px 100px; grid-template-rows: 60px; width: 200px; height: 60px; align-items: flex-start; justify-items: flex-start; background: #eeeeee }\n  .a { width: 40px; height: 20px; align-self: flex-end; justify-self: center; background: #ff0000 }\n  .b { width: 40px; height: 20px; place-self: center flex-end; background: #0000ff }\n</style></head><body><div class=\"g\"><div class=\"a\"></div><div class=\"b\"></div></div></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 29,
+          "y": 50,
+          "colour": "#eeeeee",
+          "describe": "cell 1 left margin of centered item is container background"
+        },
+        {
+          "kind": "rect",
+          "x": 30,
+          "y": 40,
+          "width": 40,
+          "height": 20,
+          "colour": "#ff0000",
+          "describe": "cell 1: justify-self: center (x=30) and align-self: flex-end (y=40)"
+        },
+        {
+          "kind": "pixel",
+          "x": 159,
+          "y": 30,
+          "colour": "#eeeeee",
+          "describe": "cell 2 left of end-aligned item is container background"
+        },
+        {
+          "kind": "rect",
+          "x": 160,
+          "y": 20,
+          "width": 40,
+          "height": 20,
+          "colour": "#0000ff",
+          "describe": "cell 2: place-self: center flex-end puts item at x=160, y=20"
+        }
+      ]
+    },
+    {
+      "name": "grid_justify_content_and_align_content_distribute_tracks",
+      "html": "<!doctype html><html><head><style>\n  body { margin: 0 }\n  .g { display: grid; grid-template-columns: 30px 30px; grid-template-rows: 20px 20px; width: 100px; height: 100px; justify-content: space-between; align-content: flex-end; background: #eeeeee }\n  .a { background: #ff0000 } .b { background: #00ff00 } .c { background: #0000ff } .d { background: #ff00ff }\n</style></head><body><div class=\"g\"><div class=\"a\"></div><div class=\"b\"></div><div class=\"c\"></div><div class=\"d\"></div></div></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 59,
+          "colour": "#eeeeee",
+          "describe": "align-content: flex-end leaves y=0..60 empty"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 60,
+          "width": 30,
+          "height": 20,
+          "colour": "#ff0000",
+          "describe": "cell (0,0) starts at (0, 60)"
+        },
+        {
+          "kind": "pixel",
+          "x": 50,
+          "y": 70,
+          "colour": "#eeeeee",
+          "describe": "justify-content: space-between opens a 40px gap between the two 30px columns"
+        },
+        {
+          "kind": "rect",
+          "x": 70,
+          "y": 60,
+          "width": 30,
+          "height": 20,
+          "colour": "#00ff00",
+          "describe": "cell (1,0) sits at (70, 60)"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 80,
+          "width": 30,
+          "height": 20,
+          "colour": "#0000ff",
+          "describe": "cell (0,1) sits at (0, 80)"
+        },
+        {
+          "kind": "rect",
+          "x": 70,
+          "y": 80,
+          "width": 30,
+          "height": 20,
+          "colour": "#ff00ff",
+          "describe": "cell (1,1) sits at (70, 80)"
+        }
+      ]
+    },
+    {
+      "name": "inline_br_starts_a_second_line_of_replaced_elements",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}.line{width:45px;font-size:0;line-height:20px}img{width:20px;height:20px;vertical-align:top}</style></head><body><div class=\"line\"><img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==\"><br><img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==\"></div></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 20,
+          "height": 20,
+          "colour": "#ff0000",
+          "describe": "first inline image occupies the first line"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 20,
+          "width": 20,
+          "height": 20,
+          "colour": "#ff0000",
+          "describe": "br starts the second image at the next 20px line"
+        },
+        {
+          "kind": "rect",
+          "x": 20,
+          "y": 0,
+          "width": 25,
+          "height": 40,
+          "colour": "#ffffff",
+          "describe": "the right of both lines stays blank"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 40,
+          "width": 45,
+          "height": 5,
+          "colour": "#ffffff",
+          "describe": "there is no third line"
+        }
+      ],
+      "note": "The images are solid 20px squares and the line height is 20px; no glyph shape or system font is needed."
+    },
+    {
+      "name": "inline_replaced_elements_wrap_to_the_next_line",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}.line{width:45px;font-size:0;line-height:20px}img{width:20px;height:20px;vertical-align:top}</style></head><body><div class=\"line\"><img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==\"> <img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==\"> <img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==\"></div></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 40,
+          "height": 20,
+          "colour": "#ff0000",
+          "describe": "two 20px images fit on the 45px first line"
+        },
+        {
+          "kind": "rect",
+          "x": 40,
+          "y": 0,
+          "width": 5,
+          "height": 20,
+          "colour": "#ffffff",
+          "describe": "the last 5px of the first line is blank"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 20,
+          "width": 20,
+          "height": 20,
+          "colour": "#ff0000",
+          "describe": "the third image wraps to the start of the second line"
+        },
+        {
+          "kind": "rect",
+          "x": 20,
+          "y": 20,
+          "width": 25,
+          "height": 20,
+          "colour": "#ffffff",
+          "describe": "the rest of the second line is blank"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 40,
+          "width": 45,
+          "height": 5,
+          "colour": "#ffffff",
+          "describe": "there is no third line"
+        }
+      ],
+      "note": "font-size zero removes the advance of the separating spaces without removing their line-break opportunities."
+    },
+    {
+      "name": "inline_nowrap_keeps_replaced_elements_on_one_line",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}.line{width:45px;font-size:0;line-height:20px}img{width:20px;height:20px;vertical-align:top}</style></head><body><div class=\"line\"><span style=\"white-space:nowrap\"><img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==\"> <img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==\"> <img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==\"></span></div></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 60,
+          "height": 20,
+          "colour": "#ff0000",
+          "describe": "all three images remain on one line, overflowing the 45px container"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 20,
+          "width": 60,
+          "height": 20,
+          "colour": "#ffffff",
+          "describe": "nowrap does not create a second line"
+        }
+      ],
+      "note": "The span inherits nowrap to the images; the viewport is wide enough for the overflow."
+    },
+    {
+      "name": "table_cell_backgrounds_fill_their_border_box",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}table{border-collapse:collapse;border-spacing:0}td{width:50px;height:40px;padding:0;border:0}.a{background:#ff0000}.b{background:#00ff00}.c{background:#0000ff}.d{background:#ffff00}</style></head><body><table><tr><td class='a'></td><td class='b'></td></tr><tr><td class='c'></td><td class='d'></td></tr></table></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 50,
+          "height": 40,
+          "colour": "#ff0000",
+          "describe": "row 0 col 0 cell background fills [0..50, 0..40]"
+        },
+        {
+          "kind": "rect",
+          "x": 50,
+          "y": 0,
+          "width": 50,
+          "height": 40,
+          "colour": "#00ff00",
+          "describe": "row 0 col 1 cell background fills [50..100, 0..40]"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 40,
+          "width": 50,
+          "height": 40,
+          "colour": "#0000ff",
+          "describe": "row 1 col 0 cell background fills [0..50, 40..80]"
+        },
+        {
+          "kind": "rect",
+          "x": 50,
+          "y": 40,
+          "width": 50,
+          "height": 40,
+          "colour": "#ffff00",
+          "describe": "row 1 col 1 cell background fills [50..100, 40..80]"
+        },
+        {
+          "kind": "pixel",
+          "x": 105,
+          "y": 10,
+          "colour": "#ffffff",
+          "describe": "right of the 100px table remains white"
+        },
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 85,
+          "colour": "#ffffff",
+          "describe": "below the 80px table remains white"
+        }
+      ],
+      "note": "CSS 2.1 \u00a717.5.1: each table cell paints its own background over its border box."
+    },
+    {
+      "name": "table_layers_cell_over_row_over_tbody_over_table",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}table{border-collapse:collapse;border-spacing:0;background:#ff0000}tbody{background:#00ff00}tr.r1{background:#0000ff}td{width:50px;height:40px;padding:0;border:0}td.c1{background:#ffff00}td.c4{background:#ff00ff}</style></head><body><table><tbody><tr class='r1'><td class='c1'></td><td></td></tr><tr><td></td><td class='c4'></td></tr></tbody></table></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 50,
+          "height": 40,
+          "colour": "#ffff00",
+          "describe": "cell background paints above row, tbody, and table"
+        },
+        {
+          "kind": "rect",
+          "x": 50,
+          "y": 0,
+          "width": 50,
+          "height": 40,
+          "colour": "#0000ff",
+          "describe": "transparent cell exposes row background above tbody and table"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 40,
+          "width": 50,
+          "height": 40,
+          "colour": "#00ff00",
+          "describe": "transparent cell and row expose tbody background above table"
+        },
+        {
+          "kind": "rect",
+          "x": 50,
+          "y": 40,
+          "width": 50,
+          "height": 40,
+          "colour": "#ff00ff",
+          "describe": "second row opaque cell paints above tbody and table"
+        }
+      ],
+      "note": "CSS 2.1 \u00a717.5.1 six-layer table background stack: cell > row > row-group (tbody) > column > column-group > table."
+    },
+    {
+      "name": "table_colgroup_col_background_shows_through_transparent_cells",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}table{border-collapse:collapse;border-spacing:0;background:#ff0000}col.c1{background:#00ff00}td{width:50px;height:40px;padding:0;border:0}td.o{background:#0000ff}</style></head><body><table><colgroup><col class='c1'><col></colgroup><tr><td></td><td class='o'></td></tr><tr><td></td><td></td></tr></table></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 50,
+          "height": 80,
+          "colour": "#00ff00",
+          "describe": "transparent cells in column 0 expose the green col background above the red table"
+        },
+        {
+          "kind": "rect",
+          "x": 50,
+          "y": 0,
+          "width": 50,
+          "height": 40,
+          "colour": "#0000ff",
+          "describe": "opaque cell paints above column and table"
+        },
+        {
+          "kind": "rect",
+          "x": 50,
+          "y": 40,
+          "width": 50,
+          "height": 40,
+          "colour": "#ff0000",
+          "describe": "transparent cell in an unstyled column exposes the red table background"
+        }
+      ],
+      "note": "CSS 2.1 \u00a717.5.1: column backgrounds sit above the table background and below row/cell backgrounds."
+    },
+    {
+      "name": "table_border_spacing_exposes_table_background_between_cells",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}table{border-collapse:separate;border-spacing:10px;background:#0000ff}td{width:40px;height:30px;padding:0;border:0}.a{background:#ff0000}.b{background:#00ff00}</style></head><body><table><tr><td class='a'></td><td class='b'></td></tr></table></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 110,
+          "height": 10,
+          "colour": "#0000ff",
+          "describe": "top border-spacing gutter shows the table background"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 40,
+          "width": 110,
+          "height": 10,
+          "colour": "#0000ff",
+          "describe": "bottom border-spacing gutter shows the table background"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 10,
+          "width": 10,
+          "height": 30,
+          "colour": "#0000ff",
+          "describe": "left border-spacing gutter shows the table background"
+        },
+        {
+          "kind": "rect",
+          "x": 10,
+          "y": 10,
+          "width": 40,
+          "height": 30,
+          "colour": "#ff0000",
+          "describe": "first cell sits at [10..50, 10..40]"
+        },
+        {
+          "kind": "rect",
+          "x": 50,
+          "y": 10,
+          "width": 10,
+          "height": 30,
+          "colour": "#0000ff",
+          "describe": "inter-cell border-spacing gutter shows the table background"
+        },
+        {
+          "kind": "rect",
+          "x": 60,
+          "y": 10,
+          "width": 40,
+          "height": 30,
+          "colour": "#00ff00",
+          "describe": "second cell sits at [60..100, 10..40]"
+        },
+        {
+          "kind": "rect",
+          "x": 100,
+          "y": 10,
+          "width": 10,
+          "height": 30,
+          "colour": "#0000ff",
+          "describe": "right border-spacing gutter shows the table background"
+        }
+      ],
+      "note": "CSS 2.1 \u00a717.6.1 separated borders model: border-spacing gutters around and between cells are filled with the table background."
+    },
+    {
+      "name": "collapsed_table_wider_cell_border_wins_shared_edge",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}table{border-collapse:collapse;border-spacing:0}td{padding:0;height:20px}.left{width:30px;background:#ff0000;border-style:solid;border-width:0 6px 0 0;border-color:#0000ff}.right{width:30px;background:#00ff00;border-style:solid;border-width:0 0 0 2px;border-color:#ffff00}</style></head><body><table><tr><td class=\"left\"></td><td class=\"right\"></td></tr></table></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 30,
+          "height": 20,
+          "colour": "#ff0000",
+          "describe": "the first cell background ends before the shared border"
+        },
+        {
+          "kind": "rect",
+          "x": 30,
+          "y": 0,
+          "width": 6,
+          "height": 20,
+          "colour": "#0000ff",
+          "describe": "the 6px blue border wins over the adjacent 2px yellow border"
+        },
+        {
+          "kind": "rect",
+          "x": 36,
+          "y": 0,
+          "width": 30,
+          "height": 20,
+          "colour": "#00ff00",
+          "describe": "the second cell begins after the complete winning border"
+        },
+        {
+          "kind": "pixel",
+          "x": 66,
+          "y": 10,
+          "colour": "#ffffff",
+          "describe": "nothing is painted past the second cell"
+        },
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 20,
+          "colour": "#ffffff",
+          "describe": "nothing is painted below the row"
+        }
+      ],
+      "note": "CSS 2.1 \u00a717.6.2.1: where adjacent collapsed cell borders conflict, the wider border wins and supplies the shared edge color."
+    },
+    {
+      "name": "table_cell_background_fills_row_height_of_taller_sibling",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}table{border-collapse:collapse;border-spacing:0}td{width:50px;padding:0;border:0;vertical-align:top}.a{background:#ff0000}.b{background:#00ff00}.short{width:20px;height:20px;background:#ff0000}.tall{width:20px;height:60px;background:#00ff00}</style></head><body><table><tr><td class='a'><div class='short'></div></td><td class='b'><div class='tall'></div></td></tr></table></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 50,
+          "height": 60,
+          "colour": "#ff0000",
+          "describe": "shorter cell background stretches to the 60px row height"
+        },
+        {
+          "kind": "rect",
+          "x": 50,
+          "y": 0,
+          "width": 50,
+          "height": 60,
+          "colour": "#00ff00",
+          "describe": "taller cell fills [50..100, 0..60]"
+        },
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 65,
+          "colour": "#ffffff",
+          "describe": "below the 60px row remains white"
+        }
+      ],
+      "note": "CSS 2.1 \u00a717.5.3: every cell in a row takes the full height of the row."
+    },
+    {
+      "name": "table_cell_padding_and_border_paint_around_content",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}table{border-collapse:separate;border-spacing:0}td{box-sizing:content-box;width:40px;height:20px;padding:10px;border:5px solid #0000ff;background:#ff0000;vertical-align:top}.inner{width:40px;height:20px;background:#00ff00}</style></head><body><table><tr><td><div class='inner'></div></td></tr></table></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 70,
+          "height": 5,
+          "colour": "#0000ff",
+          "describe": "top 5px cell border"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 45,
+          "width": 70,
+          "height": 5,
+          "colour": "#0000ff",
+          "describe": "bottom 5px cell border"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 5,
+          "width": 5,
+          "height": 40,
+          "colour": "#0000ff",
+          "describe": "left 5px cell border"
+        },
+        {
+          "kind": "rect",
+          "x": 65,
+          "y": 5,
+          "width": 5,
+          "height": 40,
+          "colour": "#0000ff",
+          "describe": "right 5px cell border"
+        },
+        {
+          "kind": "rect",
+          "x": 5,
+          "y": 5,
+          "width": 60,
+          "height": 10,
+          "colour": "#ff0000",
+          "describe": "top 10px cell padding paints the cell background"
+        },
+        {
+          "kind": "rect",
+          "x": 5,
+          "y": 35,
+          "width": 60,
+          "height": 10,
+          "colour": "#ff0000",
+          "describe": "bottom 10px cell padding paints the cell background"
+        },
+        {
+          "kind": "rect",
+          "x": 15,
+          "y": 15,
+          "width": 40,
+          "height": 20,
+          "colour": "#00ff00",
+          "describe": "40x20 content sits inside border + padding"
+        }
+      ],
+      "note": "CSS 2.1 \u00a717.6.1: under box-sizing:content-box, cell border and padding wrap the content area and padding paints the cell background."
+    },
+    {
+      "name": "table_colspan_cell_background_spans_two_columns",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}table{border-collapse:collapse;border-spacing:0}td{padding:0;border:0}.span{height:30px;background:#ff0000}.l{width:50px;height:30px;background:#00ff00}.r{width:50px;height:30px;background:#0000ff}</style></head><body><table><tr><td colspan='2' class='span'></td></tr><tr><td class='l'></td><td class='r'></td></tr></table></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 100,
+          "height": 30,
+          "colour": "#ff0000",
+          "describe": "colspan=2 cell background spans both 50px columns"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 30,
+          "width": 50,
+          "height": 30,
+          "colour": "#00ff00",
+          "describe": "second row first column"
+        },
+        {
+          "kind": "rect",
+          "x": 50,
+          "y": 30,
+          "width": 50,
+          "height": 30,
+          "colour": "#0000ff",
+          "describe": "second row second column"
+        }
+      ],
+      "note": "A colspan=2 cell paints its background across the combined width of both spanned columns."
+    },
+    {
+      "name": "table_rowspan_cell_background_spans_two_rows",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}table{border-collapse:collapse;border-spacing:0}td{padding:0;border:0}.span{width:40px;background:#ff0000}.t{width:60px;height:30px;background:#00ff00}.b{width:60px;height:30px;background:#0000ff}</style></head><body><table><tr><td rowspan='2' class='span'></td><td class='t'></td></tr><tr><td class='b'></td></tr></table></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 40,
+          "height": 60,
+          "colour": "#ff0000",
+          "describe": "rowspan=2 cell background covers both 30px rows"
+        },
+        {
+          "kind": "rect",
+          "x": 40,
+          "y": 0,
+          "width": 60,
+          "height": 30,
+          "colour": "#00ff00",
+          "describe": "first row second column sits at [40..100, 0..30]"
+        },
+        {
+          "kind": "rect",
+          "x": 40,
+          "y": 30,
+          "width": 60,
+          "height": 30,
+          "colour": "#0000ff",
+          "describe": "second row second column sits at [40..100, 30..60]"
+        }
+      ],
+      "note": "A rowspan=2 cell paints its background continuously across both spanned rows."
+    },
+    {
+      "name": "css_display_table_cell_backgrounds_match_html_table",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}.tbl{display:table;border-collapse:collapse;border-spacing:0}.row{display:table-row}.cell{display:table-cell;width:50px;height:40px}.a{background:#ff0000}.b{background:#0000ff}.c{background:#00ff00}.d{background:#ffff00}</style></head><body><div class='tbl'><div class='row'><div class='cell a'></div><div class='cell b'></div></div><div class='row'><div class='cell c'></div><div class='cell d'></div></div></div></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 50,
+          "height": 40,
+          "colour": "#ff0000",
+          "describe": "CSS table-cell (0,0) red"
+        },
+        {
+          "kind": "rect",
+          "x": 50,
+          "y": 0,
+          "width": 50,
+          "height": 40,
+          "colour": "#0000ff",
+          "describe": "CSS table-cell (0,1) blue"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 40,
+          "width": 50,
+          "height": 40,
+          "colour": "#00ff00",
+          "describe": "CSS table-cell (1,0) green"
+        },
+        {
+          "kind": "rect",
+          "x": 50,
+          "y": 40,
+          "width": 50,
+          "height": 40,
+          "colour": "#ffff00",
+          "describe": "CSS table-cell (1,1) yellow"
+        }
+      ],
+      "note": "CSS display:table / table-row / table-cell elements follow the same cell-background painting rules as HTML tables."
+    },
+    {
+      "name": "inline_text_align_center_and_right_position_replaced_elements",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}.row{width:100px;font-size:0;line-height:20px;background:#eeeeee}.c{text-align:center}.r{text-align:right}img{width:20px;height:20px;vertical-align:top}</style></head><body><div class='row c'><img src='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=='></div><div class='row r'><img src='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=='></div></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 40,
+          "height": 20,
+          "colour": "#eeeeee",
+          "describe": "left margin of centered 20px item in 100px line is 40px"
+        },
+        {
+          "kind": "rect",
+          "x": 40,
+          "y": 0,
+          "width": 20,
+          "height": 20,
+          "colour": "#ff0000",
+          "describe": "centered item sits at x=40..60"
+        },
+        {
+          "kind": "rect",
+          "x": 60,
+          "y": 0,
+          "width": 40,
+          "height": 20,
+          "colour": "#eeeeee",
+          "describe": "right margin of centered 20px item is 40px"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 20,
+          "width": 80,
+          "height": 20,
+          "colour": "#eeeeee",
+          "describe": "left of right-aligned 20px item in 100px line is 80px"
+        },
+        {
+          "kind": "rect",
+          "x": 80,
+          "y": 20,
+          "width": 20,
+          "height": 20,
+          "colour": "#ff0000",
+          "describe": "right-aligned item sits at x=80..100"
+        }
+      ],
+      "note": "CSS 2.1 \u00a716.2: text-align:center and text-align:right align inline-level boxes horizontally within their line box without depending on glyph metrics."
+    },
+    {
+      "name": "inline_line_height_expands_line_box_and_container_height",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}.line{width:60px;font-size:0;line-height:30px;background:#eeeeee}img{width:20px;height:10px;vertical-align:top}</style></head><body><div class='line'><img src='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=='><br><img src='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=='></div></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 20,
+          "y": 0,
+          "width": 40,
+          "height": 60,
+          "colour": "#eeeeee",
+          "describe": "two 30px line boxes expand the container background to 60px tall"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 20,
+          "width": 20,
+          "height": 10,
+          "colour": "#eeeeee",
+          "describe": "y=20..30 between the two 30px lines remains container background"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 60,
+          "width": 60,
+          "height": 5,
+          "colour": "#ffffff",
+          "describe": "below the 60px container remains white"
+        }
+      ],
+      "note": "CSS 2.1 \u00a710.8: line-height:30px establishes two 30px-tall line boxes (60px total) even when the inline replaced elements are only 10px tall."
+    },
+    {
+      "name": "inline_block_boxes_flow_horizontally_and_wrap",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}.c{width:50px;font-size:0;line-height:20px}.b{display:inline-block;width:20px;height:20px;vertical-align:top}.r{background:#ff0000}.g{background:#00ff00}.bl{background:#0000ff}</style></head><body><div class='c'><span class='b r'></span> <span class='b g'></span> <span class='b bl'></span></div></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 20,
+          "height": 20,
+          "colour": "#ff0000",
+          "describe": "first inline-block starts at x=0, y=0"
+        },
+        {
+          "kind": "rect",
+          "x": 20,
+          "y": 0,
+          "width": 20,
+          "height": 20,
+          "colour": "#00ff00",
+          "describe": "second inline-block sits beside the first on line 1"
+        },
+        {
+          "kind": "rect",
+          "x": 40,
+          "y": 0,
+          "width": 10,
+          "height": 20,
+          "colour": "#ffffff",
+          "describe": "remaining 10px of line 1 is blank"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 20,
+          "width": 20,
+          "height": 20,
+          "colour": "#0000ff",
+          "describe": "third inline-block wraps onto line 2 at y=20"
+        },
+        {
+          "kind": "rect",
+          "x": 20,
+          "y": 20,
+          "width": 30,
+          "height": 20,
+          "colour": "#ffffff",
+          "describe": "rest of line 2 is blank"
+        }
+      ],
+      "note": "CSS 2.1 \u00a79.2.4 and \u00a79.4.2: inline-block generates an inline-level block container that flows horizontally on lines and wraps at the container width."
+    },
+    {
+      "name": "inline_vertical_align_top_and_bottom_on_replaced_elements",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}.line{width:100px;font-size:0;line-height:40px;background:#eeeeee}.tall{width:20px;height:40px;vertical-align:top}.top{width:20px;height:10px;vertical-align:top}.bot{width:20px;height:10px;vertical-align:bottom}</style></head><body><div class='line'><img class='tall' src='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=='><img class='top' src='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNg+M8AAAICAQB7CYF4AAAAAElFTkSuQmCC'><img class='bot' src='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC'></div></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 20,
+          "height": 40,
+          "colour": "#ff0000",
+          "describe": "40px tall inline image establishes the 40px line box"
+        },
+        {
+          "kind": "rect",
+          "x": 20,
+          "y": 0,
+          "width": 20,
+          "height": 10,
+          "colour": "#00ff00",
+          "describe": "vertical-align:top places the 10px image at y=0..10"
+        },
+        {
+          "kind": "rect",
+          "x": 20,
+          "y": 10,
+          "width": 20,
+          "height": 30,
+          "colour": "#eeeeee",
+          "describe": "below the top-aligned image is container background"
+        },
+        {
+          "kind": "rect",
+          "x": 40,
+          "y": 0,
+          "width": 20,
+          "height": 30,
+          "colour": "#eeeeee",
+          "describe": "above the bottom-aligned image is container background"
+        },
+        {
+          "kind": "rect",
+          "x": 40,
+          "y": 30,
+          "width": 20,
+          "height": 10,
+          "colour": "#0000ff",
+          "describe": "vertical-align:bottom places the 10px image at y=30..40"
+        }
+      ],
+      "note": "CSS 2.1 \u00a710.8.1: vertical-align:top and vertical-align:bottom align boxes to the line box edges independently of font metrics."
+    },
+    {
+      "name": "inline_white_space_pre_breaks_on_source_newlines",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}.line{width:100px;font-size:0;line-height:20px;white-space:pre}img{width:20px;height:20px;vertical-align:top}</style></head><body><div class='line'><img src='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=='>\n<img src='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=='></div></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 20,
+          "height": 20,
+          "colour": "#ff0000",
+          "describe": "first image sits on line 1"
+        },
+        {
+          "kind": "rect",
+          "x": 20,
+          "y": 0,
+          "width": 80,
+          "height": 20,
+          "colour": "#ffffff",
+          "describe": "newline under white-space:pre forces a break after image 1"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 20,
+          "width": 20,
+          "height": 20,
+          "colour": "#ff0000",
+          "describe": "second image starts on line 2 at y=20"
+        },
+        {
+          "kind": "rect",
+          "x": 20,
+          "y": 20,
+          "width": 80,
+          "height": 20,
+          "colour": "#ffffff",
+          "describe": "rest of line 2 is blank"
+        }
+      ],
+      "note": "CSS 2.1 \u00a716.6.1: under white-space:pre, source newlines are preserved as forced line breaks."
+    },
+    {
+      "name": "inline_span_horizontal_margin_and_padding_offset_child",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}.line{width:100px;font-size:0;line-height:20px;background:#eeeeee}span{margin-left:10px;padding-left:10px}img{width:20px;height:20px;vertical-align:top}</style></head><body><div class='line'><span><img src='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=='></span></div></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 20,
+          "height": 20,
+          "colour": "#eeeeee",
+          "describe": "10px inline margin-left + 10px padding-left offset child to x=20"
+        },
+        {
+          "kind": "rect",
+          "x": 20,
+          "y": 0,
+          "width": 20,
+          "height": 20,
+          "colour": "#ff0000",
+          "describe": "inline image sits at x=20..40"
+        },
+        {
+          "kind": "rect",
+          "x": 40,
+          "y": 0,
+          "width": 60,
+          "height": 20,
+          "colour": "#eeeeee",
+          "describe": "right of the image stays background"
+        }
+      ],
+      "note": "CSS 2.1 \u00a78.3, \u00a78.4, and \u00a79.4.2: horizontal margin and padding on an inline box advance the inline cursor before its child content."
+    },
+    {
+      "name": "a_data_uri_avif_image_scales_to_its_box",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}img{display:block;width:40px;height:40px}</style></head><body><img src=\"data:image/avif;base64,AAAAHGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZgAAAOptZXRhAAAAAAAAACFoZGxyAAAAAAAAAABwaWN0AAAAAAAAAAAAAAAAAAAAAA5waXRtAAAAAAABAAAAImlsb2MAAAAAREAAAQABAAAAAAEOAAEAAAAAAAAAFAAAACNpaW5mAAAAAAABAAAAFWluZmUCAAAAAAEAAGF2MDEAAAAAamlwcnAAAABLaXBjbwAAABNjb2xybmNseAACAAIABoAAAAAMYXYxQ4EADAAAAAAUaXNwZQAAAAAAAAAEAAAABAAAABBwaXhpAAAAAAMICAgAAAAXaXBtYQAAAAAAAAABAAEEgYIDhAAAABxtZGF0EgAKBRgEfYEIMgkQAAAAB8gkxmI=\"></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 40,
+          "height": 40,
+          "colour": "#000000",
+          "describe": "4x4 solid black AVIF (Y=0, Cb=128, Cr=128) scaled to 40x40 fills [0..40, 0..40] with #000000"
+        },
+        {
+          "kind": "pixel",
+          "x": 41,
+          "y": 10,
+          "colour": "#ffffff",
+          "describe": "right of the 40px AVIF image remains white"
+        },
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 41,
+          "colour": "#ffffff",
+          "describe": "below the 40px AVIF image remains white"
+        }
+      ],
+      "note": "Uses the libheif-verified solid #000000 4x4 AVIF from tests/media/avif/corpus.json; Y=0, Cb=128, Cr=128 maps to exact (0,0,0) across every YCbCr-to-RGB matrix."
+    },
+    {
+      "name": "canvas_2d_script_paints_canvas_green",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}canvas{display:block}</style></head><body><canvas id=\"c\" width=\"40\" height=\"40\"></canvas><script>var ctx = document.getElementById('c').getContext('2d'); ctx.fillStyle = '#00ff00'; ctx.fillRect(0, 0, 40, 40);</script></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 40,
+          "height": 40,
+          "colour": "#00ff00",
+          "describe": "2D canvas filled by inline script composites #00ff00 over [0..40, 0..40]"
+        },
+        {
+          "kind": "pixel",
+          "x": 41,
+          "y": 10,
+          "colour": "#ffffff",
+          "describe": "right of the 40px canvas remains white"
+        },
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 41,
+          "colour": "#ffffff",
+          "describe": "below the 40px canvas remains white"
+        }
+      ],
+      "note": "Paired positive control for webgl_clear_paints_canvas_green: proves inline <script> executes during --render-png and composites <canvas> pixels."
+    },
+    {
+      "name": "webgl_clear_paints_canvas_green",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}canvas{display:block}</style></head><body><canvas id=\"c\" width=\"40\" height=\"40\"></canvas><script>var gl = document.getElementById('c').getContext('webgl'); if (gl) { gl.clearColor(0, 1, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); }</script></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 40,
+          "height": 40,
+          "colour": "#00ff00",
+          "describe": "WebGL clearColor(0,1,0,1) + clear(COLOR_BUFFER_BIT) composites #00ff00 over [0..40, 0..40]"
+        },
+        {
+          "kind": "pixel",
+          "x": 41,
+          "y": 10,
+          "colour": "#ffffff",
+          "describe": "right of the 40px canvas remains white"
+        },
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 41,
+          "colour": "#ffffff",
+          "describe": "below the 40px canvas remains white"
+        }
+      ],
+      "note": "Khronos WebGL 1.0 \u00a7\u00a72.2, 5.14.3: paired with canvas_2d_script_paints_canvas_green so the only variable under test is WebGL context creation and compositing."
+    },
+    {
+      "name": "svg_shapes_paint_where_getbbox_says",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}svg{display:block}</style></head><body><svg width=\"200\" height=\"120\"><rect x=\"10\" y=\"10\" width=\"40\" height=\"30\" fill=\"#ff0000\"/><circle cx=\"100\" cy=\"25\" r=\"15\" fill=\"#0000ff\"/><path d=\"M20 100 A40 40 0 0 1 100 100\" fill=\"#00ff00\"/></svg></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 30,
+          "y": 25,
+          "colour": "#ff0000",
+          "describe": "the rect's fill is where its x/y/width/height put it"
+        },
+        {
+          "kind": "pixel",
+          "x": 100,
+          "y": 25,
+          "colour": "#0000ff",
+          "describe": "the circle's centre is its cx/cy"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 60,
+          "colour": "#00ff00",
+          "describe": "the arc M20 100 A40 40 0 0 1 100 100 rises exactly 40 user units from its chord -- the rim of the circle the sweep follows, which is the curve bound getBBox() reports"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 59,
+          "colour": "#ffffff",
+          "describe": "and not one pixel higher: a box built from the command's own points, or an arc flattened without its extremes, comes up short of the rim"
+        },
+        {
+          "kind": "pixel",
+          "x": 5,
+          "y": 5,
+          "colour": "#ffffff",
+          "describe": "nothing is painted outside the shapes"
+        }
+      ]
+    },
+{
+      "name": "collapsed_table_cell_border_precedes_equal_row_border",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}table{border-collapse:collapse;border-spacing:0}tr:first-child{border-bottom:4px solid #00ff00}td{width:40px;height:20px;padding:0}tr:first-child td{border-bottom:4px solid #ff0000}</style></head><body><table><tr><td></td></tr><tr><td></td></tr></table></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 40,
+          "height": 20,
+          "colour": "#ffffff",
+          "describe": "first row content before the collapsed edge"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 20,
+          "width": 40,
+          "height": 4,
+          "colour": "#ff0000",
+          "describe": "equal-width, equal-style conflict uses the higher-priority cell origin"
+        },
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 24,
+          "colour": "#ffffff",
+          "describe": "the losing row border is not painted as a second band"
+        }
+      ],
+      "note": "The cell origin outranks the row origin after width and style tie; the assertion checks that the loser does not create a second collapsed-edge band."
+    },
+    {
+      "name": "collapsed_table_wider_row_border_wins_shared_edge",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}table{border-collapse:collapse;border-spacing:0}tr:first-child{border-bottom:4px solid #00ff00}td{width:40px;height:20px;padding:0}tr:first-child td{border-bottom:2px solid #ff0000}</style></head><body><table><tr><td></td></tr><tr><td></td></tr></table></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 20,
+          "width": 40,
+          "height": 4,
+          "colour": "#00ff00",
+          "describe": "the wider row-origin border wins over the narrower cell border"
+        },
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 24,
+          "colour": "#ffffff",
+          "describe": "the losing cell border is not painted as a second band"
+        }
+      ],
+      "note": "Width takes precedence before origin; this exact-pixel check also prevents either border from being painted as an extra band."
+    },
+    {
+      "name": "collapsed_table_wider_row_group_border_wins_shared_edge",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}table{border-collapse:collapse;border-spacing:0}tbody.group{border-bottom:4px solid #00ff00}td{width:40px;height:20px;padding:0}#first{border-bottom:2px solid #ff0000}</style></head><body><table><tbody class=\"group\"><tr><td id=\"first\"></td></tr></tbody><tbody><tr><td id=\"second\"></td></tr></tbody></table></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 20,
+          "width": 40,
+          "height": 4,
+          "colour": "#00ff00",
+          "describe": "the wider row-group border wins and is painted as one shared band"
+        },
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 24,
+          "colour": "#ffffff",
+          "describe": "neither the cell nor the group paints a second border band"
+        }
+      ],
+      "note": "A four-pixel row-group border outranks the two-pixel cell border; exact pixels check both winner propagation and single painting."
+    },
+    {
+      "name": "collapsed_table_hidden_row_border_suppresses_wider_cell_border",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}table{border-collapse:collapse;border-spacing:0}td{width:40px;height:20px;padding:0}tr:first-child{border-bottom:2px hidden #00ff00}tr:first-child td{border-bottom:6px solid #ff0000}</style></head><body><table><tr><td></td></tr><tr><td></td></tr></table></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 20,
+          "width": 40,
+          "height": 6,
+          "colour": "#ffffff",
+          "describe": "the narrower hidden row border suppresses the wider red cell border"
+        },
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 26,
+          "colour": "#ffffff",
+          "describe": "the hidden conflict paints no border band"
+        }
+      ],
+      "note": "CSS hidden-border precedence suppresses every competing border before width or origin is compared."
+    },
+    {
+      "name": "collapsed_table_wider_table_border_wins_outer_cell_edge",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}table{border-collapse:collapse;border-spacing:0;border:4px solid #00ff00}td{width:40px;height:20px;padding:0;background:#fff;border:2px solid #ff0000}</style></head><body><table><tr><td></td></tr></table></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 48,
+          "height": 4,
+          "colour": "#00ff00",
+          "describe": "the wider table-origin border supplies one 4px top edge"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 4,
+          "height": 28,
+          "colour": "#00ff00",
+          "describe": "the wider table-origin border supplies one 4px left edge"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 24,
+          "width": 48,
+          "height": 4,
+          "colour": "#00ff00",
+          "describe": "the wider table-origin border supplies one 4px bottom edge"
+        },
+        {
+          "kind": "rect",
+          "x": 44,
+          "y": 0,
+          "width": 4,
+          "height": 28,
+          "colour": "#00ff00",
+          "describe": "the wider table-origin border supplies one 4px right edge"
+        },
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 4,
+          "colour": "#ffffff",
+          "describe": "the losing red cell border does not add a band inside the table"
+        },
+        {
+          "kind": "pixel",
+          "x": 4,
+          "y": 10,
+          "colour": "#ffffff",
+          "describe": "the losing red cell border does not add a band inside the left edge"
+        },
+        {
+          "kind": "pixel",
+          "x": 10,
+          "y": 28,
+          "colour": "#ffffff",
+          "describe": "nothing is painted beyond the collapsed table edge"
+        }
+      ],
+      "note": "The table-origin border is wider than each outer cell edge. The exact pixels check winner propagation to the perimeter cells, a single centred 4px border band, and suppression of the separately painted table edge."
+    },
+    {
+      "name": "bidi_rtl_reorders_inline_atomic_boxes",
+      "html": "<!doctype html><html><head><style>html{background:#fff}body{margin:0}.line{width:60px;height:20px;direction:rtl;unicode-bidi:embed;font-size:0;line-height:20px;background:#eeeeee}.box{display:inline-block;width:10px;height:10px;vertical-align:top}.red{background:#ff0000}.green{background:#00ff00}.blue{background:#0000ff}</style></head><body><div class=\"line\"><i class=\"box red\"></i><i class=\"box green\"></i><i class=\"box blue\"></i></div></body></html>",
+      "assert": [
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 0,
+          "width": 30,
+          "height": 10,
+          "colour": "#eeeeee",
+          "describe": "the unused inline space is on the left of an RTL line"
+        },
+        {
+          "kind": "rect",
+          "x": 30,
+          "y": 0,
+          "width": 10,
+          "height": 10,
+          "colour": "#0000ff",
+          "describe": "the last logical inline atomic box is visually first in the RTL run"
+        },
+        {
+          "kind": "rect",
+          "x": 40,
+          "y": 0,
+          "width": 10,
+          "height": 10,
+          "colour": "#00ff00",
+          "describe": "the middle inline box remains in the middle"
+        },
+        {
+          "kind": "rect",
+          "x": 50,
+          "y": 0,
+          "width": 10,
+          "height": 10,
+          "colour": "#ff0000",
+          "describe": "the first logical inline atomic box is visually last in the RTL run"
+        },
+        {
+          "kind": "rect",
+          "x": 0,
+          "y": 10,
+          "width": 60,
+          "height": 10,
+          "colour": "#eeeeee",
+          "describe": "all three boxes fit on exactly one 20px line"
+        }
+      ],
+      "note": "Colored inline-blocks make visual run order exactly measurable without relying on font glyph shapes or system font metrics. The independent PNG reader checks the complete box positions with exact equality."
+    },
+    {
+      "name": "collapsed_table_cell_corner_band_survives_the_row_top_band",
+      "html": "<!doctype html><style>html{background:#fff}body{margin:0}table{border-collapse:collapse;border-spacing:0;width:200px;table-layout:fixed}col{width:100px}tr{border-top:6px solid #008000}td{height:60px}td:first-child{border-left:6px solid #ff0000}</style><table><colgroup><col><col></colgroup><tr><td></td><td></td></tr></table>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 0,
+          "y": 2,
+          "colour": "#ff0000",
+          "describe": "the cell's left band keeps the corner square where it crosses the row's top band"
+        },
+        {
+          "kind": "pixel",
+          "x": 2,
+          "y": 2,
+          "colour": "#ff0000",
+          "describe": "the corner square is the cell's red, not the row's green"
+        },
+        {
+          "kind": "pixel",
+          "x": 6,
+          "y": 2,
+          "colour": "#008000",
+          "describe": "the row's top band starts at the crossing band's edge"
+        },
+        {
+          "kind": "pixel",
+          "x": 150,
+          "y": 2,
+          "colour": "#008000",
+          "describe": "the row's top band spans both columns"
+        },
+        {
+          "kind": "rect",
+          "x": 6,
+          "y": 0,
+          "width": 194,
+          "height": 6,
+          "colour": "#008000",
+          "describe": "the row's top band is one 6px band across the table"
+        },
+        {
+          "kind": "pixel",
+          "x": 2,
+          "y": 30,
+          "colour": "#ff0000",
+          "describe": "the cell's left band runs down the side"
+        },
+        {
+          "kind": "pixel",
+          "x": 30,
+          "y": 30,
+          "colour": "#ffffff",
+          "describe": "the interior stays unpainted"
+        }
+      ],
+      "note": "Phase 1210: a descendant's band paints after its ancestor's, so the cell's red left band keeps the corner square [0,6]x[0,6] over the row's green top band (Chromium identical, probe p17)."
+    },
+    {
+      "name": "collapsed_table_corner_ties_follow_the_edge_grid_order",
+      "html": "<!doctype html><style>html{background:#fff}body{margin:0}table{border-collapse:collapse;border-spacing:0;width:204px;table-layout:fixed}col{width:100px}td{height:40px;border-top:4px solid #ff0000}td:first-child{border-left:4px solid #000000}td:last-child{border-right:4px solid #000000}</style><table><colgroup><col><col></colgroup><tr><td></td><td></td></tr></table>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 2,
+          "y": 2,
+          "colour": "#ff0000",
+          "describe": "the leading corner square is the horizontal band: at the table's first edge the grid paints the vertical band first, so the top band covers the tie"
+        },
+        {
+          "kind": "pixel",
+          "x": 201,
+          "y": 2,
+          "colour": "#000000",
+          "describe": "the trailing corner square is the vertical band: at the table's last edge the grid paints the vertical band last, so the side band covers the tie"
+        },
+        {
+          "kind": "pixel",
+          "x": 0,
+          "y": 6,
+          "colour": "#000000",
+          "describe": "the left band runs below the corner it lost"
+        },
+        {
+          "kind": "pixel",
+          "x": 203,
+          "y": 6,
+          "colour": "#000000",
+          "describe": "the right band runs below the corner it won"
+        },
+        {
+          "kind": "pixel",
+          "x": 150,
+          "y": 2,
+          "colour": "#ff0000",
+          "describe": "the top band spans both columns"
+        },
+        {
+          "kind": "pixel",
+          "x": 150,
+          "y": 8,
+          "colour": "#ffffff",
+          "describe": "the interior stays unpainted"
+        }
+      ],
+      "note": "Phase 1407: both corners are the same box's two edges meeting, so Chromium's TableCollapsedEdge finds a tie and the edge grid's paint order decides — the horizontal band at the table's leading edge, the vertical at the trailing one. Two cells, both tops red, the outer sides black; Chromium identical."
+    },
+    {
+      "name": "collapsed_table_vertical_band_runs_through_the_row_top_at_the_crossing",
+      "html": "<!doctype html><style>html{background:#fff}body{margin:0}table{border-collapse:collapse;border-spacing:0;width:200px;table-layout:fixed}col{width:100px}tr{border-top:6px solid #008000}td{height:40px}td:last-child{border-left:6px solid #ff0000}</style><table><colgroup><col><col></colgroup><tr><td></td><td></td></tr><tr><td></td><td></td></tr></table>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 99,
+          "y": 50,
+          "colour": "#ff0000",
+          "describe": "the vertical band runs through the row's top line at the interior crossing: it wins both joints by box order (the row precedes its cell), so it reaches across the line"
+        },
+        {
+          "kind": "pixel",
+          "x": 96,
+          "y": 50,
+          "colour": "#008000",
+          "describe": "the row's top band stops at the vertical band's edge"
+        },
+        {
+          "kind": "pixel",
+          "x": 104,
+          "y": 50,
+          "colour": "#008000",
+          "describe": "the next row's top band starts at the vertical band's other edge"
+        },
+        {
+          "kind": "pixel",
+          "x": 99,
+          "y": 44,
+          "colour": "#ff0000",
+          "describe": "the vertical band is continuous above the line"
+        },
+        {
+          "kind": "rect",
+          "x": 104,
+          "y": 48,
+          "width": 96,
+          "height": 6,
+          "colour": "#008000",
+          "describe": "the row's top band runs to the table's right edge past the crossing"
+        }
+      ],
+      "note": "Phase 1407: the interior crossing where the vertical band wins by box order rather than by grid tie — Chromium keeps it running through the line while the row's top stops at its edges. Before the fix the top band reached across and painted over it (Chromium identical)."
+    },
+    {
+      "name": "collapsed_table_adjacent_top_bands_meet_at_the_crossing_band",
+      "html": "<!doctype html><style>html{background:#fff}body{margin:0}table{border-collapse:collapse;border-spacing:0;width:200px;table-layout:fixed}td{height:60px}td:first-child{border:6px solid #ff0000}td:last-child{border:6px solid #0000ff}</style><table><tr><td></td><td></td></tr></table>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 50,
+          "y": 2,
+          "colour": "#ff0000",
+          "describe": "the first cell's top band over its segment"
+        },
+        {
+          "kind": "pixel",
+          "x": 102,
+          "y": 2,
+          "colour": "#ff0000",
+          "describe": "the red top band runs to x=102"
+        },
+        {
+          "kind": "pixel",
+          "x": 103,
+          "y": 2,
+          "colour": "#0000ff",
+          "describe": "the next segment's band starts at the crossing band's far edge, x=103"
+        },
+        {
+          "kind": "pixel",
+          "x": 150,
+          "y": 2,
+          "colour": "#0000ff",
+          "describe": "the second cell's top band over its segment"
+        },
+        {
+          "kind": "pixel",
+          "x": 2,
+          "y": 40,
+          "colour": "#ff0000",
+          "describe": "the left band is the first cell's red"
+        },
+        {
+          "kind": "pixel",
+          "x": 100,
+          "y": 40,
+          "colour": "#ff0000",
+          "describe": "the internal line's band: equal width falls to the first cell in tree order"
+        },
+        {
+          "kind": "pixel",
+          "x": 197,
+          "y": 40,
+          "colour": "#0000ff",
+          "describe": "the right band is the second cell's blue"
+        },
+        {
+          "kind": "pixel",
+          "x": 50,
+          "y": 40,
+          "colour": "#ffffff",
+          "describe": "the interior stays unpainted"
+        }
+      ],
+      "note": "Phase 1210: adjacent segments on one line share their boundary at the crossing band's far edge (Chromium: red to 103, blue from 103; probe p6)."
+    },
+    {
+      "name": "collapsed_table_uncovered_perimeter_segment_takes_the_table_band",
+      "html": "<!doctype html><style>html{background:#fff}body{margin:0}table{border-collapse:collapse;border-spacing:0;width:200px;table-layout:fixed;border:6px solid #000000}col{width:100px}col{border-right:6px solid #ff0000}td{height:60px}</style><table><colgroup><col><col></colgroup><tr><td></td></tr></table>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 50,
+          "y": 2,
+          "colour": "#000000",
+          "describe": "the top over the covered segment is the table's band"
+        },
+        {
+          "kind": "pixel",
+          "x": 150,
+          "y": 2,
+          "colour": "#000000",
+          "describe": "the top over the segment no cell touches is the table's band, not a gap"
+        },
+        {
+          "kind": "pixel",
+          "x": 102,
+          "y": 2,
+          "colour": "#ff0000",
+          "describe": "the column's band crosses the top edge"
+        },
+        {
+          "kind": "pixel",
+          "x": 202,
+          "y": 2,
+          "colour": "#ff0000",
+          "describe": "the last column's right band crosses the top edge"
+        },
+        {
+          "kind": "pixel",
+          "x": 2,
+          "y": 40,
+          "colour": "#000000",
+          "describe": "the left band is the table's black"
+        },
+        {
+          "kind": "pixel",
+          "x": 102,
+          "y": 40,
+          "colour": "#ff0000",
+          "describe": "the column boundary band is the column's red"
+        },
+        {
+          "kind": "pixel",
+          "x": 202,
+          "y": 40,
+          "colour": "#ff0000",
+          "describe": "the right band: the column's red outranks the table's black at equal width"
+        },
+        {
+          "kind": "pixel",
+          "x": 50,
+          "y": 40,
+          "colour": "#ffffff",
+          "describe": "the interior stays unpainted"
+        }
+      ],
+      "note": "Phase 1210: an uncovered perimeter segment resolves to the candidate standing there — here the table — and its band paints across; the columns rank over the table on the vertical sides (Chromium identical, probe p5)."
+    },
+    {
+      "name": "collapsed_table_row_top_band_covers_the_column_corner",
+      "html": "<!doctype html><style>html{background:#fff}body{margin:0}table{border-collapse:collapse;border-spacing:0;width:200px;table-layout:fixed}col{width:100px}col:first-child{border-left:6px solid #ff0000}tr{border-top:6px solid #008000}td{height:60px}</style><table><colgroup><col><col></colgroup><tr><td></td><td></td></tr></table>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 2,
+          "y": 2,
+          "colour": "#008000",
+          "describe": "the row's top band covers the corner: columns paint before rows (CSS 2.1 E.2)"
+        },
+        {
+          "kind": "pixel",
+          "x": 150,
+          "y": 2,
+          "colour": "#008000",
+          "describe": "the row's top band spans the table"
+        },
+        {
+          "kind": "pixel",
+          "x": 2,
+          "y": 6,
+          "colour": "#ff0000",
+          "describe": "the column's left band starts below the row's band"
+        },
+        {
+          "kind": "pixel",
+          "x": 2,
+          "y": 30,
+          "colour": "#ff0000",
+          "describe": "the column's left band runs down the side"
+        },
+        {
+          "kind": "pixel",
+          "x": 30,
+          "y": 6,
+          "colour": "#ffffff",
+          "describe": "the interior stays unpainted"
+        }
+      ],
+      "note": "Phase 1210: on the corner between a column's band and a row's band the row paints later (columns before rows in the painting order), so the green keeps the square and the column's red begins at y=6 (Chromium identical, probe p9)."
+    },
+    {
+      "name": "collapsed_table_narrow_row_band_is_clipped_at_the_wider_table_side",
+      "title": "A 2px interior row border meets the 6px table side: the wider side runs whole through the T-junction and the narrower line is clipped at it",
+      "html": "<!doctype html><html><head><style>\n  html, body { margin: 0; background: #ffffff; }\n  table { border-collapse: collapse; margin: 16px; border: 6px solid #2244aa; }\n  td { width: 40px; height: 24px; padding: 0; border: 2px solid #cc2222; background: #ffee88; }\n</style></head>\n<body>\n<table><tr><td></td><td></td></tr><tr><td></td><td></td></tr></table>\n</body></html>\n",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 18,
+          "y": 47,
+          "colour": "#2244aa",
+          "describe": "the table's side runs whole through the T-junction on the left"
+        },
+        {
+          "kind": "pixel",
+          "x": 106,
+          "y": 47,
+          "colour": "#2244aa",
+          "describe": "the table's side runs whole through the T-junction on the right"
+        },
+        {
+          "kind": "pixel",
+          "x": 24,
+          "y": 47,
+          "colour": "#cc2222",
+          "describe": "the interior row band starts where the table's side ends"
+        },
+        {
+          "kind": "pixel",
+          "x": 103,
+          "y": 47,
+          "colour": "#cc2222",
+          "describe": "the interior row band ends where the table's side begins"
+        },
+        {
+          "kind": "pixel",
+          "x": 50,
+          "y": 47,
+          "colour": "#cc2222",
+          "describe": "the interior row band runs between the junctions"
+        },
+        {
+          "kind": "pixel",
+          "x": 16,
+          "y": 30,
+          "colour": "#2244aa",
+          "describe": "the table's side below the junction keeps its own 2px of the interior band's line"
+        }
+      ],
+      "note": "Phase 1210: Chromium keeps the 6px table side whole where the 2px interior row border meets it (2x2x6 = 24 pixels the border used to take); the narrower band is clipped at the wider one, and the landing session measured this on its own browser."
+    },
+    {
+      "name": "per_edge_border_colours_paint_their_own_edge",
+      "title": "Four border colours on one box each paint their own edge, and a longhand colours its edge only",
+      "html": "<!doctype html><html><head><style>\n  html, body { margin: 0; background: #ffffff; }\n  #a { position: absolute; left: 20px; top: 20px; width: 80px; height: 60px;\n       border-top: 6px solid #cc2222; border-left: 6px solid #2244aa;\n       border-bottom: 6px solid #00aa00; border-right: 6px solid #ffcc00;\n       background: #ffee88; }\n  #b { position: absolute; left: 140px; top: 20px; width: 80px; height: 60px;\n       border: 6px solid #cc2222; border-left-color: #2244aa;\n       background: #ffee88; }\n</style></head>\n<body><div id=\"a\"></div><div id=\"b\"></div></body></html>\n",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 22,
+          "colour": "#cc2222",
+          "describe": "the top edge keeps the colour its own declaration gave"
+        },
+        {
+          "kind": "pixel",
+          "x": 22,
+          "y": 50,
+          "colour": "#2244aa",
+          "describe": "the left edge keeps its own colour down the side"
+        },
+        {
+          "kind": "pixel",
+          "x": 108,
+          "y": 50,
+          "colour": "#ffcc00",
+          "describe": "the right edge keeps its own colour down the side"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 88,
+          "colour": "#00aa00",
+          "describe": "the bottom edge keeps the colour its own declaration gave"
+        },
+        {
+          "kind": "pixel",
+          "x": 180,
+          "y": 22,
+          "colour": "#cc2222",
+          "describe": "the shorthand's colour paints the top"
+        },
+        {
+          "kind": "pixel",
+          "x": 142,
+          "y": 50,
+          "colour": "#2244aa",
+          "describe": "the left longhand colours the left edge only"
+        }
+      ],
+      "note": "Phase 1262: one colour field let the last declaration written paint all four edges (the whole box yellow, then blue); Chromium keeps the four apart. The corner squares where two colours meet are a separate open question: the bitmap rasterizer splits them squarely where Chromium draws the diagonal, so no corner pixel is asserted here."
+    }
+  ,
+{
+      "name": "collapsed_table_row_corner_and_local_segment_ends",
+      "title": "A row's four perimeter bands: the top keeps the corner at equal width, and each end meets the crossing band local to its own segment",
+      "html": "<!doctype html>\n<html><head><style>\n  html, body { margin: 0; background: #ffffff; }\n  table { border-collapse: collapse; margin: 16px; border: 3px solid #000000; }\n  td { width: 40px; height: 24px; padding: 0; border: 2px solid #888888; background: #ffee88; }\n  tr.r0 { border-top: 6px solid #cc2222; border-left: 6px solid #2244aa; }\n  tr.r1 { border-bottom: 6px solid #00aa00; border-right: 6px solid #ffcc00; }\n</style></head>\n<body>\n<table>\n  <tr class=\"r0\"><td></td><td></td></tr>\n  <tr class=\"r1\"><td></td><td></td></tr>\n</table>\n</body></html>\n",
+      "assert": [
+            {
+                  "kind": "pixel",
+                  "x": 18,
+                  "y": 18,
+                  "colour": "#cc2222",
+                  "describe": "the red top band keeps the top-left corner over the blue left band (equal width, equal origin, the horizontal runs through)"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 18,
+                  "y": 24,
+                  "colour": "#2244aa",
+                  "describe": "the blue left band begins below the top band"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 108,
+                  "y": 18,
+                  "colour": "#cc2222",
+                  "describe": "the red top band ends at the right line's 3px local band, painted through x=108"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 109,
+                  "y": 18,
+                  "colour": "#ffffff",
+                  "describe": "x=109 stays unpainted: the top band did not extend over the 6px band further down the line"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 106,
+                  "y": 45,
+                  "colour": "#000000",
+                  "describe": "row 0's black side runs above the interior line"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 106,
+                  "y": 46,
+                  "colour": "#ffcc00",
+                  "describe": "the yellow right band starts at y=46, running through the grey interior line"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 103,
+                  "y": 46,
+                  "colour": "#888888",
+                  "describe": "the grey interior band survives to x=103, clipped at the yellow"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 104,
+                  "y": 46,
+                  "colour": "#ffcc00",
+                  "describe": "the yellow owns x=104 onward on the interior line"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 16,
+                  "y": 72,
+                  "colour": "#ffffff",
+                  "describe": "the green bottom band does not reach x=16: the left line's band at this row is 3px"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 18,
+                  "y": 72,
+                  "colour": "#00aa00",
+                  "describe": "the green bottom band starts at x=18"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 16,
+                  "y": 46,
+                  "colour": "#2244aa",
+                  "describe": "the blue left band runs through the interior line to y=47"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 18,
+                  "y": 48,
+                  "colour": "#000000",
+                  "describe": "row 1's black side begins at y=48"
+            }
+      ],
+      "note": "Phase 1283: Chromium measures each band end over the perpendicular band standing at that segment, not over the widest band on the line, and at an equal-width equal-origin corner the horizontal band runs through. Measured on Chromium 158.0.0 through the shot probe."
+},
+{
+      "name": "collapsed_table_interior_column_top_segment_meets_the_line",
+      "title": "An interior column's 6px top segment starts at the crossing band's far edge and the 3px interior band begins under it",
+      "html": "<!doctype html>\n<html><head><style>\n  html, body { margin: 0; background: #ffffff; }\n  table { border-collapse: collapse; margin: 20px; }\n  td { width: 40px; height: 30px; padding: 0; background: #ffee88; }\n  .a { border-top: 2px solid #cc2222; border-bottom: 2px solid #cc2222; }\n  .b { border-top: 6px solid #0000ff; border-bottom: 6px solid #0000ff;\n       border-left: 3px solid #00aa00; }\n  .c { border-top: 6px solid #0000ff; border-bottom: 6px solid #0000ff;\n       border-left: 3px solid #00aa00; }\n</style></head>\n<body>\n<table>\n  <tr><td class=\"a\"></td><td class=\"b\"></td></tr>\n  <tr><td class=\"a\"></td><td class=\"c\"></td></tr>\n</table>\n</body></html>\n",
+      "assert": [
+            {
+                  "kind": "pixel",
+                  "x": 59,
+                  "y": 20,
+                  "colour": "#ffffff",
+                  "describe": "nothing left of the interior line at the top: the 2px red segment paints only y=22..23"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 60,
+                  "y": 20,
+                  "colour": "#0000ff",
+                  "describe": "the blue top segment starts at x=60, the interior band's far edge from its own side"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 30,
+                  "y": 23,
+                  "colour": "#cc2222",
+                  "describe": "the first column's 2px red top segment"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 30,
+                  "y": 24,
+                  "colour": "#ffee88",
+                  "describe": "the cell background below it"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 61,
+                  "y": 25,
+                  "colour": "#0000ff",
+                  "describe": "the blue covers the interior line's rows above y=26"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 61,
+                  "y": 26,
+                  "colour": "#00aa00",
+                  "describe": "the green interior band begins at y=26, under the blue it crosses"
+            }
+      ],
+      "note": "Phase 1283: the band's start reaches over the crossing only where it is the wider one; the wider crossing trims it back through the clip pass. Measured on Chromium 158.0.0."
+},
+{
+      "name": "collapsed_table_adjacent_top_segments_divide_at_the_crossing",
+      "title": "Two adjacent 6px top segments divide at the 2px crossing band's far edge",
+      "html": "<!doctype html>\n<html><head><style>\n  html, body { margin: 0; background: #ffffff; }\n  table { border-collapse: collapse; margin: 20px; }\n  td { width: 40px; height: 30px; padding: 0; background: #ffee88;\n       border-top: 6px solid #cc2222; }\n  td:last-child { border-top: 6px solid #0000ff; border-left: 2px solid #00aa00; }\n</style></head>\n<body>\n<table>\n  <tr><td></td><td></td></tr>\n  <tr><td></td><td></td></tr>\n</table>\n</body></html>\n",
+      "assert": [
+            {
+                  "kind": "pixel",
+                  "x": 50,
+                  "y": 20,
+                  "colour": "#cc2222",
+                  "describe": "the red top segment runs from the left edge"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 61,
+                  "y": 20,
+                  "colour": "#cc2222",
+                  "describe": "the red segment paints through x=61"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 62,
+                  "y": 20,
+                  "colour": "#0000ff",
+                  "describe": "the blue segment begins at x=62, where the red one ends"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 61,
+                  "y": 26,
+                  "colour": "#00aa00",
+                  "describe": "the 2px green interior line below the segments"
+            }
+      ],
+      "note": "Phase 1283: the segments of one line meet at the crossing band's far edge from the left segment's side, so no overlap and no gap. Measured on Chromium 158.0.0."
+},
+{
+      "name": "border_currentcolor_resolves_to_the_used_color",
+      "html": "<!doctype html><html><head><style>\n  html, body { margin: 0; background: #ffffff; }\n  /* the initial value: no declaration colours the edge */\n  #a { position: absolute; left: 20px; top: 20px; width: 80px; height: 60px;\n       color: #cc0000; border: 6px solid; background: #ffee88; }\n  /* the keyword read before the colour that answers it */\n  #b { position: absolute; left: 140px; top: 20px; width: 80px; height: 60px;\n       border: 6px solid; border-color: currentcolor; color: #0044cc;\n       background: #ffee88; }\n  /* one edge coloured by its own declaration, the rest the used colour */\n  #c { position: absolute; left: 260px; top: 20px; width: 80px; height: 60px;\n       color: #8800aa; border-top: 6px solid; border-right: 6px solid #ff8800;\n       border-bottom: 6px solid; border-left: 6px solid; background: #ffee88; }\n  /* `initial` is the same value: `currentcolor` */\n  #d { position: absolute; left: 20px; top: 120px; width: 80px; height: 60px;\n       color: #0044cc; border: 6px solid; border-color: initial;\n       background: #ffee88; }\n</style></head>\n<body><div id=\"a\"></div><div id=\"b\"></div><div id=\"c\"></div><div id=\"d\"></div></body></html>\n",
+      "assert": [
+            {
+                  "kind": "pixel",
+                  "x": 60,
+                  "y": 22,
+                  "colour": "#cc0000",
+                  "describe": "the initial border-color paints the used colour on the top edge"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 22,
+                  "y": 50,
+                  "colour": "#cc0000",
+                  "describe": "the left edge is the used colour too"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 60,
+                  "y": 88,
+                  "colour": "#cc0000",
+                  "describe": "and the bottom edge"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 108,
+                  "y": 50,
+                  "colour": "#cc0000",
+                  "describe": "and the right edge, where no declaration named a colour"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 180,
+                  "y": 22,
+                  "colour": "#0044cc",
+                  "describe": "border-color: currentcolor resolves to the colour a later declaration sets"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 142,
+                  "y": 50,
+                  "colour": "#0044cc",
+                  "describe": "the same resolution on the left edge"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 300,
+                  "y": 22,
+                  "colour": "#8800aa",
+                  "describe": "an edge no declaration coloured takes the used colour beside a coloured one"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 348,
+                  "y": 50,
+                  "colour": "#ff8800",
+                  "describe": "the edge with its own declaration keeps it"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 300,
+                  "y": 88,
+                  "colour": "#8800aa",
+                  "describe": "the bottom edge under the coloured right one"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 60,
+                  "y": 122,
+                  "colour": "#0044cc",
+                  "describe": "border-color: initial is the same value: currentcolor"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 22,
+                  "y": 150,
+                  "colour": "#0044cc",
+                  "describe": "on the left edge of the same box"
+            }
+      ]
+},
+{
+      "name": "border_corner_split_diagonal",
+      "title": "Where two border colours meet at a corner the square splits along the inner-to-outer diagonal",
+      "html": "<!doctype html>\n<html><head><style>\n  html, body { margin: 0; background: #ffffff; }\n  /* four colours, four corners (the probe of Finding 1262) */\n  #a { position: absolute; left: 20px; top: 20px; width: 80px; height: 60px;\n       border-top: 6px solid #cc2222; border-left: 6px solid #2244aa;\n       border-bottom: 6px solid #00aa00; border-right: 6px solid #ffcc00;\n       background: #ffee88; }\n  /* right thinner than top: the diagonal leans with the widths */\n  #b { position: absolute; left: 140px; top: 20px; width: 80px; height: 60px;\n       border-top: 6px solid #cc2222; border-right: 4px solid #2244aa;\n       border-bottom: 6px solid #cc2222; border-left: 6px solid #cc2222;\n       background: #ffee88; }\n  /* only top and right draw */\n  #e { position: absolute; left: 500px; top: 20px; width: 80px; height: 60px;\n       border-top: 6px solid #cc2222; border-right: 6px solid #2244aa;\n       border-bottom-style: none; border-left-style: none;\n       background: #ffee88; }\n  /* #b and #e are measured as border boxes: their corners are where the\n     widths say they are, not 6px further out */\n  #b, #e { box-sizing: border-box; }\n</style></head>\n<body><div id=\"a\"></div><div id=\"b\"></div><div id=\"e\"></div></body></html>",
+      "assert": [
+            {
+                  "kind": "pixel",
+                  "x": 20,
+                  "y": 20,
+                  "colour": "#773366",
+                  "tolerance": 4,
+                  "describe": "the top-left corner square splits on the diagonal: this pixel is half top red and half left blue"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 25,
+                  "y": 25,
+                  "colour": "#773366",
+                  "tolerance": 4,
+                  "describe": "the split runs to the inner corner where the two 6px bands end"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 21,
+                  "y": 20,
+                  "colour": "#cc2222",
+                  "describe": "above the diagonal the square is the top edge's colour"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 20,
+                  "y": 21,
+                  "colour": "#2244aa",
+                  "describe": "below it it is the left edge's"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 111,
+                  "y": 20,
+                  "colour": "#e67711",
+                  "tolerance": 4,
+                  "describe": "the top-right corner splits the same way, red against yellow"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 106,
+                  "y": 25,
+                  "colour": "#e67711",
+                  "tolerance": 4,
+                  "describe": "down the diagonal to the inner corner"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 106,
+                  "y": 20,
+                  "colour": "#cc2222",
+                  "describe": "the top edge keeps its colour on its side of the line"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 111,
+                  "y": 25,
+                  "colour": "#ffcc00",
+                  "describe": "the right edge keeps yellow on its own"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 20,
+                  "y": 91,
+                  "colour": "#117755",
+                  "tolerance": 4,
+                  "describe": "the bottom-left corner splits green against blue"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 25,
+                  "y": 86,
+                  "colour": "#117755",
+                  "tolerance": 4,
+                  "describe": "the diagonal from the outer corner (20,92) to the inner (26,86)"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 20,
+                  "y": 90,
+                  "colour": "#2244aa",
+                  "describe": "the left edge's colour above-left of the line"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 21,
+                  "y": 91,
+                  "colour": "#00aa00",
+                  "describe": "the bottom edge's green below-right of it"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 219,
+                  "y": 20,
+                  "colour": "#8f2e53",
+                  "tolerance": 6,
+                  "describe": "with a 6px top and 4px right the diagonal leans with the width ratio, and this pixel carries the area each colour covers, not half"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 216,
+                  "y": 20,
+                  "colour": "#cc2222",
+                  "describe": "the top edge owns the pixels on its side of that line"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 219,
+                  "y": 25,
+                  "colour": "#2244aa",
+                  "describe": "and the right edge the ones on its side"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 579,
+                  "y": 20,
+                  "colour": "#773366",
+                  "tolerance": 4,
+                  "describe": "a corner whose bottom and left edges draw nothing still splits top against right"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 574,
+                  "y": 25,
+                  "colour": "#773366",
+                  "tolerance": 4,
+                  "describe": "down that diagonal to the inner corner"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 574,
+                  "y": 20,
+                  "colour": "#cc2222",
+                  "describe": "the top edge's colour above the line"
+            },
+            {
+                  "kind": "pixel",
+                  "x": 579,
+                  "y": 25,
+                  "colour": "#2244aa",
+                  "describe": "the right edge's below it"
+            }
+      ],
+      "note": "Phase 1326: CSS Backgrounds 3 \u00a75.1 divides a corner square where two borders of different colours meet along the diagonal from the inner corner to the outer corner, each side taking the colour of the edge it continues with the area it covers. Measured on Chromium 158.0.0: the four-colour probe's 126 corner pixels (72 after Phase 1302) are gone, the equal-width blends are exact, and the fractional pixels carry a tolerance of 4-6/255 for the two rasterizers rounding the same area differently."
+},
+    {
+      "name": "border_multi_value_parse_invalidates_the_declaration",
+      "title": "An invalid value in a multi-value border-color colours no edge",
+      "html": "<!doctype html>\n<html><head><style>\n  html, body { margin: 0; background: #ffffff; }\n  div { position: absolute; box-sizing: border-box; width: 80px; height: 60px;\n        border-width: 5px; border-style: solid; color: #336699; }\n  #v4 { left: 20px; top: 20px; border-color: red green blue yellow; }\n  #i1 { left: 20px; top: 105px; border-color: red 5px; }\n  #i2 { left: 20px; top: 190px; border-color: red green blue yellow black; }\n  #i5 { left: 20px; top: 275px; border-color: blue; border-color: red 5px; }\n  #v5 { left: 20px; top: 360px; border-color: red currentcolor blue green; }\n  #i4 { left: 20px; top: 445px; border-color: red green notacolor; }\n  #i3 { left: 20px; top: 530px; border-color: red inherit; }\n</style></head><body>\n<div id=\"v4\"></div><div id=\"i1\"></div><div id=\"i2\"></div>\n<div id=\"i5\"></div><div id=\"v5\"></div><div id=\"i4\"></div><div id=\"i3\"></div>\n</body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 22,
+          "colour": "#ff0000",
+          "describe": "the valid four-value declaration colours the top edge red"
+        },
+        {
+          "kind": "pixel",
+          "x": 97,
+          "y": 50,
+          "colour": "#008000",
+          "describe": "its right edge green"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 77,
+          "colour": "#0000ff",
+          "describe": "its bottom edge blue"
+        },
+        {
+          "kind": "pixel",
+          "x": 22,
+          "y": 50,
+          "colour": "#ffff00",
+          "describe": "its left edge yellow"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 107,
+          "colour": "#336699",
+          "describe": "a width beside a colour: red 5px colours no edge, the top is currentcolor"
+        },
+        {
+          "kind": "pixel",
+          "x": 97,
+          "y": 135,
+          "colour": "#336699",
+          "describe": "the right too"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 162,
+          "colour": "#336699",
+          "describe": "and the bottom"
+        },
+        {
+          "kind": "pixel",
+          "x": 22,
+          "y": 135,
+          "colour": "#336699",
+          "describe": "and the left"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 192,
+          "colour": "#336699",
+          "describe": "a fifth value is not four: the whole declaration is invalid"
+        },
+        {
+          "kind": "pixel",
+          "x": 22,
+          "y": 220,
+          "colour": "#336699",
+          "describe": "so no edge takes one of the four colours"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 277,
+          "colour": "#0000ff",
+          "describe": "an invalid later declaration applies nothing: the blue written before it stands"
+        },
+        {
+          "kind": "pixel",
+          "x": 97,
+          "y": 305,
+          "colour": "#0000ff",
+          "describe": "on the right as well"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 332,
+          "colour": "#0000ff",
+          "describe": "and the bottom"
+        },
+        {
+          "kind": "pixel",
+          "x": 22,
+          "y": 305,
+          "colour": "#0000ff",
+          "describe": "and the left"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 362,
+          "colour": "#ff0000",
+          "describe": "currentcolor among colours is a colour: the valid mixed declaration still splits"
+        },
+        {
+          "kind": "pixel",
+          "x": 97,
+          "y": 390,
+          "colour": "#336699",
+          "describe": "the currentcolor edge resolves to the element's color"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 417,
+          "colour": "#0000ff",
+          "describe": "the bottom is blue"
+        },
+        {
+          "kind": "pixel",
+          "x": 22,
+          "y": 390,
+          "colour": "#008000",
+          "describe": "the left green"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 447,
+          "colour": "#336699",
+          "describe": "one token that is not a colour invalidates the declaration beside two that are"
+        },
+        {
+          "kind": "pixel",
+          "x": 22,
+          "y": 475,
+          "colour": "#336699",
+          "describe": "no edge takes the valid colours either"
+        },
+        {
+          "kind": "pixel",
+          "x": 60,
+          "y": 532,
+          "colour": "#336699",
+          "describe": "a CSS-wide keyword beside a colour is not a value: the declaration is invalid"
+        },
+        {
+          "kind": "pixel",
+          "x": 22,
+          "y": 560,
+          "colour": "#336699",
+          "describe": "the left is currentcolor too"
+        }
+      ],
+      "note": "border-color is <color>{1,4} (CSS Backgrounds 3 \u00a72.1) and is one declaration, so an invalid value invalidates it whole (CSS Syntax 3 \u00a74.1.4): Chromium 158.0.0 paints currentcolor on all four edges of i1, i2, i3 and i4, keeps the earlier blue under i5, and colours v4 and v5 per edge; measured against that browser on 22 December 2026."
+    },
+  {
+    "name": "border_lone_css_wide_keyword_reaches_the_cascade",
+    "title": "A lone CSS-wide keyword answers the cascade, not only getComputedStyle",
+    "html": "<!doctype html>\n<html><head><style>\n  html, body { margin: 0; background: #ffffff; }\n  div { position: absolute; box-sizing: border-box; }\n  #pa { left: 20px; top: 20px; width: 200px; height: 40px; margin: 11px; background: #eeeeee; }\n  #ca { left: auto; top: auto; position: static; margin: inherit; width: 60px; height: 20px; background: #000000; }\n  #pb { left: 20px; top: 110px; width: 120px; height: 60px; border: 7px solid black; }\n  #cb { border-width: inherit; border-style: solid; border-color: black; width: 50px; height: 26px; background: #dddddd; }\n  #cc { left: 220px; top: 110px; border-width: initial; border-style: solid; border-color: black; width: 80px; height: 30px; background: #eeeeee; }\n  #pd { left: 20px; top: 220px; width: 150px; height: 60px; }\n  #cd { border-style: inherit; border-width: 3px; border-color: black; width: 60px; height: 26px; background: #dddddd; }\n  #pe { left: 220px; top: 220px; width: 150px; height: 60px; border: 3px solid green; }\n  #ce { border-style: inherit; border-width: 3px; border-color: black; width: 60px; height: 26px; background: #dddddd; }\n  #pf { left: 20px; top: 330px; width: 150px; height: 60px; border: 7px solid red; }\n  #cf { border-color: inherit; border-style: solid; border-width: 7px; width: 60px; height: 26px; background: #dddddd; }\n  #cg { left: 220px; top: 330px; border-color: initial; border-style: solid; border-width: 5px; color: #336699; width: 80px; height: 30px; background: #eeeeee; }\n  #ph { left: 20px; top: 440px; width: 150px; height: 60px; border: 3px solid green; }\n  #ch { border: inherit; width: 60px; height: 26px; background: #dddddd; }\n  #pi { left: 250px; top: 250px; width: 150px; height: 100px; }\n  #ci { inset: inherit; width: 40px; height: 12px; background: #000000; }\n  #pc { left: 420px; top: 20px; width: 150px; height: 60px; }\n  #cc2 { padding: inherit; width: 80px; height: 30px; background: #336699; }\n  #pcp { left: 420px; top: 130px; width: 150px; height: 80px; padding: 9px; background: #eeeeee; }\n  #cp { padding: inherit; width: 80px; height: 30px; background: #000000; }\n</style></head><body>\n<div id=\"pa\"><div id=\"ca\"></div></div><div id=\"pb\"><div id=\"cb\"></div></div><div id=\"cc\"></div>\n<div id=\"pd\"><div id=\"cd\"></div></div><div id=\"pe\"><div id=\"ce\"></div></div><div id=\"pf\"><div id=\"cf\"></div></div>\n<div id=\"cg\"></div><div id=\"ph\"><div id=\"ch\"></div></div><div id=\"pi\"><div id=\"ci\"></div></div>\n<div id=\"pc\"><div id=\"cc2\"></div></div><div id=\"pcp\"><div id=\"cp\"></div></div>\n</body></html>",
+    "assert": [
+      {
+        "kind": "pixel",
+        "x": 70,
+        "y": 52,
+        "colour": "#000000",
+        "describe": "margin: inherit under a parent with margin: 11px lays the child 11px into the content"
+      },
+      {
+        "kind": "pixel",
+        "x": 35,
+        "y": 35,
+        "colour": "#eeeeee",
+        "describe": "the gap pixel is the parent background only while the inherited margin holds"
+      },
+      {
+        "kind": "pixel",
+        "x": 30,
+        "y": 130,
+        "colour": "#000000",
+        "describe": "border-width: inherit under a 7px parent ring paints the child ring"
+      },
+      {
+        "kind": "pixel",
+        "x": 45,
+        "y": 130,
+        "colour": "#dddddd",
+        "describe": "with the child background inside it"
+      },
+      {
+        "kind": "pixel",
+        "x": 221,
+        "y": 125,
+        "colour": "#000000",
+        "describe": "border-width: initial is medium, 3px: the ring paints where the style draws one"
+      },
+      {
+        "kind": "pixel",
+        "x": 250,
+        "y": 111,
+        "colour": "#000000",
+        "describe": "its top band too"
+      },
+      {
+        "kind": "pixel",
+        "x": 240,
+        "y": 125,
+        "colour": "#eeeeee",
+        "describe": "and the background inside the medium ring"
+      },
+      {
+        "kind": "pixel",
+        "x": 21,
+        "y": 233,
+        "colour": "#dddddd",
+        "describe": "border-style: inherit under a borderless parent is none: no ring paints over the background"
+      },
+      {
+        "kind": "pixel",
+        "x": 224,
+        "y": 236,
+        "colour": "#000000",
+        "describe": "border-style: inherit under a solid parent draws the ring"
+      },
+      {
+        "kind": "pixel",
+        "x": 240,
+        "y": 236,
+        "colour": "#dddddd",
+        "describe": "with the background inside it"
+      },
+      {
+        "kind": "pixel",
+        "x": 221,
+        "y": 236,
+        "colour": "#008000",
+        "describe": "the parent own green ring beside it"
+      },
+      {
+        "kind": "pixel",
+        "x": 30,
+        "y": 350,
+        "colour": "#ff0000",
+        "describe": "border-color: inherit under a red ring paints red, not currentcolor"
+      },
+      {
+        "kind": "pixel",
+        "x": 45,
+        "y": 350,
+        "colour": "#dddddd",
+        "describe": "with the background inside it"
+      },
+      {
+        "kind": "pixel",
+        "x": 222,
+        "y": 345,
+        "colour": "#336699",
+        "describe": "border-color: initial is currentcolor against the final color"
+      },
+      {
+        "kind": "pixel",
+        "x": 240,
+        "y": 345,
+        "colour": "#eeeeee",
+        "describe": "with the background inside it"
+      },
+      {
+        "kind": "pixel",
+        "x": 24,
+        "y": 456,
+        "colour": "#008000",
+        "describe": "border: inherit copies every side: the width, the style and the colour"
+      },
+      {
+        "kind": "pixel",
+        "x": 40,
+        "y": 456,
+        "colour": "#dddddd",
+        "describe": "with the background inside it"
+      },
+      {
+        "kind": "pixel",
+        "x": 21,
+        "y": 456,
+        "colour": "#008000",
+        "describe": "the parent own ring beside it"
+      },
+      {
+        "kind": "pixel",
+        "x": 510,
+        "y": 506,
+        "colour": "#000000",
+        "describe": "inset: inherit under left: 250px top: 250px lays the child at the parent offsets"
+      },
+      {
+        "kind": "pixel",
+        "x": 260,
+        "y": 256,
+        "colour": "#ffffff",
+        "describe": "and not at its static position"
+      },
+      {
+        "kind": "pixel",
+        "x": 430,
+        "y": 25,
+        "colour": "#336699",
+        "describe": "padding: inherit under a parent with none is 0"
+      },
+      {
+        "kind": "pixel",
+        "x": 435,
+        "y": 145,
+        "colour": "#000000",
+        "describe": "padding: inherit under padding: 9px is 9px"
+      },
+      {
+        "kind": "pixel",
+        "x": 425,
+        "y": 135,
+        "colour": "#eeeeee",
+        "describe": "the parent padding band around it"
+      }
+    ]
+  },
+{
+    "name": "box_shorthand_invalid_token_applies_nothing",
+    "title": "An invalid token in a box shorthand leaves the others applied",
+    "html": "<!doctype html>\n<html><head><style>\n  html, body { margin: 0; background: #ffffff; }\n  div { position: absolute; box-sizing: border-box; width: 80px; height: 60px;\n        background: #008000; }\n  #m1 { left: 20px; top: 20px; margin-left: 50px; margin: 1px red; }\n  #m2 { left: 20px; top: 105px; margin-left: 50px; margin: 1px inherit; }\n  #m3 { left: 20px; top: 190px; margin-left: 50px; margin: 1px 2px 3px 4px 5px; }\n  #b1 { left: 20px; top: 275px; border-style: solid; border-color: #000000;\n        border-width: 5px; border-width: 1px nonsense; }\n  #i1 { left: 60px; top: 360px; inset: 1px red; }\n  #r1 { left: 20px; top: 445px; border: 1px solid red 2px; }\n  #r2 { left: 20px; top: 530px; border: 1px 2px solid red; }\n</style></head><body>\n<div id=\"m1\"></div><div id=\"m2\"></div><div id=\"m3\"></div>\n<div id=\"b1\"></div><div id=\"i1\"></div><div id=\"r1\"></div><div id=\"r2\"></div>\n</body></html>",
+    "assert": [
+        {
+            "kind": "pixel",
+            "x": 71,
+            "y": 50,
+            "colour": "#008000",
+            "describe": "margin: 1px red applies nothing: the margin-left written before it stands"
+        },
+        {
+            "kind": "pixel",
+            "x": 40,
+            "y": 50,
+            "colour": "#ffffff",
+            "describe": "and the box did not move by the invalid 1px either"
+        },
+        {
+            "kind": "pixel",
+            "x": 71,
+            "y": 135,
+            "colour": "#008000",
+            "describe": "a CSS-wide keyword beside a component invalidates the whole margin"
+        },
+        {
+            "kind": "pixel",
+            "x": 40,
+            "y": 135,
+            "colour": "#ffffff",
+            "describe": "so the 50px beneath it still stands"
+        },
+        {
+            "kind": "pixel",
+            "x": 71,
+            "y": 220,
+            "colour": "#008000",
+            "describe": "a fifth value is not four: the whole margin is invalid"
+        },
+        {
+            "kind": "pixel",
+            "x": 40,
+            "y": 220,
+            "colour": "#ffffff",
+            "describe": "and the 50px stands under it too"
+        },
+        {
+            "kind": "pixel",
+            "x": 21,
+            "y": 305,
+            "colour": "#000000",
+            "describe": "border-width: 1px nonsense invalidates the width: the 5px written before it stands"
+        },
+        {
+            "kind": "pixel",
+            "x": 60,
+            "y": 276,
+            "colour": "#000000",
+            "describe": "the top edge is five pixels of it as well"
+        },
+        {
+            "kind": "pixel",
+            "x": 60,
+            "y": 305,
+            "colour": "#008000",
+            "describe": "the inside of the box is untouched"
+        },
+        {
+            "kind": "pixel",
+            "x": 61,
+            "y": 390,
+            "colour": "#008000",
+            "describe": "inset: 1px red applies nothing: the left written before it stands"
+        },
+        {
+            "kind": "pixel",
+            "x": 40,
+            "y": 390,
+            "colour": "#ffffff",
+            "describe": "the box did not slide to the red-as-zero left"
+        },
+        {
+            "kind": "pixel",
+            "x": 20,
+            "y": 475,
+            "colour": "#008000",
+            "describe": "border: 1px solid red 2px has two widths and paints no border"
+        },
+        {
+            "kind": "pixel",
+            "x": 99,
+            "y": 475,
+            "colour": "#008000",
+            "describe": "green to the right edge too"
+        },
+        {
+            "kind": "pixel",
+            "x": 20,
+            "y": 560,
+            "colour": "#008000",
+            "describe": "border: 1px 2px solid red has two widths in the other order and paints none"
+        }
+    ]
+},
+    {
+      "name": "hr_uses_the_user_agent_inset_border",
+      "title": "An hr without author border declarations paints its standard inset border",
+      "html": "<!doctype html><html><head><style>html,body{margin:0;background:#fff}hr{position:absolute;left:20px;top:20px;width:40px;margin:0}</style></head><body><hr></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 40,
+          "y": 20,
+          "colour": "#404040",
+          "describe": "the middle of the standard gray inset top edge shades toward black"
+        },
+        {
+          "kind": "pixel",
+          "x": 40,
+          "y": 21,
+          "colour": "#bfbfbf",
+          "describe": "the middle of its bottom edge shades the same gray toward white"
+        },
+        {
+          "kind": "pixel",
+          "x": 19,
+          "y": 21,
+          "colour": "#ffffff",
+          "describe": "the border does not extend to the left of its 42px border box"
+        },
+        {
+          "kind": "pixel",
+          "x": 62,
+          "y": 21,
+          "colour": "#ffffff",
+          "describe": "the border does not extend to the right of its 42px border box"
+        },
+        {
+          "kind": "pixel",
+          "x": 40,
+          "y": 22,
+          "colour": "#ffffff",
+          "describe": "the zero-content hr ends after its two 1px border rows"
+        }
+      ],
+      "note": "Phase 1399: the layout user-agent sheet now carries the standard hr border; the separate script-facing defaults already answered with it. For gray, the inset painter's dark and light tones are #404040 and #bfbfbf (Phase 512)."
+    }
+]
+}

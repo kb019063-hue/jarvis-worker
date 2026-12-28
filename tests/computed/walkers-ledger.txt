@@ -1,0 +1,8 @@
+# The walker answers this engine gives that its two references, agreeing with
+# each other, do not. One `case :: subject:question` per line.
+# A debt, not a scoreboard: it may only fall; a line whose answer has started
+# agreeing fails the run until it is deleted, and a disagreement that is not
+# here fails as a REGRESSION. `make diff-walkers-write` writes it from a
+# run, and a person reads what it wrote.
+# 200 cases, 4387 graded answers, 0 excluded, 0 disagreements, 0 unanswered, 0 refusals
+#

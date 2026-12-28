@@ -1,0 +1,159 @@
+[
+  {
+    "id": "H1",
+    "pass": true,
+    "trace": [
+      {
+        "check": "source heading",
+        "want": "Getting Started",
+        "got": "Getting Started"
+      },
+      {
+        "hit": "a[aria-label='Next chapter'] @ 735,342.5 -> i#"
+      },
+      {
+        "check": "destination",
+        "want": "/ch01-01-installation.html",
+        "got": "/ch01-01-installation.html"
+      },
+      {
+        "check": "visible heading",
+        "want": "Installation",
+        "got": "Installation"
+      }
+    ],
+    "exit": 0,
+    "seconds": 3.43,
+    "failures": []
+  },
+  {
+    "id": "H2",
+    "pass": true,
+    "trace": [
+      {
+        "check": "initial selection",
+        "want": "true",
+        "got": "true"
+      },
+      {
+        "hit": "#tab-1 @ 101.903,300 -> button#tab-1"
+      },
+      {
+        "check": "focused tab",
+        "want": "tab-2",
+        "got": "tab-2"
+      },
+      {
+        "check": "new selection",
+        "want": "true",
+        "got": "true"
+      },
+      {
+        "check": "old panel hidden",
+        "want": "true",
+        "got": "true"
+      },
+      {
+        "check": "visible biography",
+        "want": "true",
+        "got": "true"
+      }
+    ],
+    "exit": 0,
+    "seconds": 0.56,
+    "failures": []
+  },
+  {
+    "id": "H3",
+    "pass": true,
+    "trace": [
+      {
+        "check": "initially closed and hidden",
+        "want": "true",
+        "got": "true"
+      },
+      {
+        "hit": "#updateDetails @ 64.4732,18.5 -> button#updateDetails"
+      },
+      {
+        "check": "modal open",
+        "want": "true",
+        "got": "true"
+      },
+      {
+        "check": "form visible",
+        "want": "Favorite animal:",
+        "got": "Favorite animal:"
+      },
+      {
+        "hit": "#cancel @ 300.221,326.5 -> button#cancel"
+      },
+      {
+        "check": "closed and hidden",
+        "want": "true",
+        "got": "true"
+      },
+      {
+        "check": "return value",
+        "want": "animalNotChosen",
+        "got": "animalNotChosen"
+      },
+      {
+        "check": "restored focus",
+        "want": "updateDetails",
+        "got": "updateDetails"
+      }
+    ],
+    "exit": 0,
+    "seconds": 0.08,
+    "failures": []
+  },
+  {
+    "id": "H4",
+    "pass": false,
+    "trace": [
+      {
+        "check": "empty list",
+        "want": "0",
+        "got": "0"
+      },
+      {
+        "hit": ".new-todo @ 400,162.5 -> input#"
+      },
+      {
+        "check": "input focused",
+        "want": "true",
+        "got": "true"
+      },
+      {
+        "check": "typed value",
+        "want": "Buy mangoes",
+        "got": "Buy mangoes"
+      },
+      {
+        "check": "one item",
+        "want": "1",
+        "got": "1"
+      },
+      {
+        "check": "visible item",
+        "want": "Buy mangoes",
+        "got": "Buy mangoes"
+      },
+      {
+        "check": "input cleared",
+        "want": "",
+        "got": ""
+      },
+      {
+        "hit": ".todo-list .toggle @ 145,225.4 -> label#"
+      }
+    ],
+    "exit": 0,
+    "seconds": 0.21,
+    "failures": [
+      "no clickable target: .todo-list .toggle",
+      "incomplete trace"
+    ]
+  }
+]

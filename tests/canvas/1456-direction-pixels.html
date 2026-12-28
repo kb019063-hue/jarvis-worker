@@ -1,0 +1,11 @@
+<!doctype html><meta charset="utf-8"><style>html,body{margin:0;background:white}canvas{display:block}</style><canvas id="c" width="800" height="600"></canvas><script>
+var out=document.getElementById('c').getContext('2d');out.fillStyle='white';out.fillRect(0,0,800,600);
+function paint(x){
+ x.fillStyle='white';x.fillRect(0,0,800,300);x.fillStyle='#000000';
+ x.direction='ltr';x.fillRect(0,0,10,10);
+ try{x.direction={[Symbol.toPrimitive]:function(){x.fillRect(500,0,60,60);return {};}};}catch(e){}
+ x.direction='rtl';x.fillRect(0,100,10,10);
+}
+var b=new OffscreenCanvas(800,300),x=b.getContext('2d');paint(x);out.putImageData(x.getImageData(0,0,800,300),0,0);
+var a=document.createElement('canvas');a.width=800;a.height=300;paint(a.getContext('2d'));out.drawImage(a,0,300);
+</script>

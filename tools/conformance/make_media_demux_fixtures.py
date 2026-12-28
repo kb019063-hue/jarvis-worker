@@ -1,0 +1,1179 @@
+#!/usr/bin/env python3
+"""Generates the MP4 and Ogg demux fixtures Phase 1464 adds, and writes their
+expected values into tests/conformance/media_webgl_codecs.json.
+
+Two provenances, both recorded in the manifest:
+
+- `made by PyAV` — the fixture was muxed by the PyAV wheel's ffmpeg (the
+  libav-class reference this row's oracle grades against): `pcm_twos_8000.mov`
+  (PCM in QuickTime), `aac_44100.mp4` (AAC-LC in MP4), `opus_48000.ogg`
+  (libopus in Ogg). Their expected sample tables come from the mux parameters
+  themselves, and the PCM decode's ground truth is ffmpeg's own decode of the
+  same bytes.
+- `hand-built` — the fixture is bytes this script lays out box by box or page
+  by page, valid by ISO/IEC 14496-12 or RFC 3533: the ISO `ipcm` PCM track,
+  the two-stream Ogg, and every refusal (a bad CRC, a chunk offset past the
+  file, a moov-less file, a page that continues a packet no page opened).
+  Where PyAV also opens a hand-built file, its read is cross-checked; where
+  it does not, the manifest says `pyav_opens: false` and the expectation is
+  the specification's alone.
+
+Usage:
+
+    python3 tools/conformance/make_media_demux_fixtures.py            # build all
+    python3 tools/conformance/make_media_demux_fixtures.py --dry-run  # no writes
+
+The script never overwrites a fixture it did not make, and it never touches
+the manifest's non-demux parts.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import math
+import os
+import shutil
+import struct
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+MP4_DIR = os.path.join(ROOT, "tests", "media", "mp4")
+OGG_DIR = os.path.join(ROOT, "tests", "media", "ogg")
+ORACLE_JSON = os.path.join(ROOT, "tests", "conformance", "media_webgl_codecs.json")
+MP3_JSON = os.path.join(ROOT, "tests", "conformance", "media_demux_mp3.json")
+
+VENV = "/tmp/venv/bin/python"
+
+
+# --- an independent Ogg CRC, written bit by bit so it is visibly not the
+# C++ decoder's table-driven one ------------------------------------------------
+
+def ogg_crc(data: bytes) -> int:
+    crc = 0
+    for byte in data:
+        crc ^= byte << 24
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x04C11DB7) & 0xFFFFFFFF if crc & 0x80000000 else (crc << 1) & 0xFFFFFFFF
+    return crc
+
+
+def ogg_page(payload: bytes, serial: int, sequence: int, header_type: int,
+             granule: int, segments: bytes) -> bytes:
+    header = bytearray()
+    header += b"OggS"
+    header.append(0)                       # version
+    header.append(header_type)
+    header += struct.pack("<q", granule)
+    header += struct.pack("<I", serial)
+    header += struct.pack("<I", sequence)
+    header += struct.pack("<I", 0)         # CRC field, zeroed for the check
+    header.append(len(segments))
+    header += segments
+    page = bytes(header) + payload
+    crc = ogg_crc(page)
+    return page[:22] + struct.pack("<I", crc) + page[26:]
+
+
+def ogg_lacing(payload: bytes) -> bytes:
+    """The segment table that carries `payload` as packets of 255-byte
+    segments with the last one short."""
+    full, rem = divmod(len(payload), 255)
+    values = [255] * full + ([rem] if rem or full == 0 else [])
+    return bytes(values)
+
+
+def ogg_packet_stream(packets: list, serial: int, start_sequence: int = 0,
+                      bos: bool = True, eos: bool = True, granules=None) -> bytes:
+    """Whole pages for whole packets: one packet per page (the references do
+    exactly this for identification headers and small audio pages)."""
+    out = b""
+    for i, packet in enumerate(packets):
+        g = granules[i] if granules else 0
+        flags = 0
+        if i == 0 and bos:
+            flags |= 0x02
+        if i == len(packets) - 1 and eos:
+            flags |= 0x04
+        out += ogg_page(packet, serial, start_sequence + i, flags, g, ogg_lacing(packet))
+    return out
+
+
+# --- an independent ISOBMFF box builder -----------------------------------------
+
+def box(fourcc: bytes, payload: bytes) -> bytes:
+    return struct.pack(">I", 8 + len(payload)) + fourcc + payload
+
+
+def fullbox(fourcc: bytes, version: int, flags: int, payload: bytes) -> bytes:
+    return box(fourcc, bytes([version]) + flags.to_bytes(3, "big") + payload)
+
+
+def mp4_pcm_file(codec: bytes, channels: int, bits: int, rate: int,
+                 samples: list, pcm_c: "tuple | None", endianness: int = 0) -> bytes:
+    """An MP4 with one PCM audio track: the samples are the sample table, the
+    audio is the raw sample bytes. `codec` is the stsd entry's fourcc."""
+    sd = bytearray()
+    sd += struct.pack(">HH", 0, 0)          # version 0, revision 0
+    sd += struct.pack(">I", 0)              # vendor
+    sd += struct.pack(">HH", channels, bits)
+    sd += struct.pack(">hH", 0, 0)          # compression id, packet size
+    sd += struct.pack(">I", rate << 16)     # 16.16 rate
+    if pcm_c is not None:
+        endianness_flag, pcm_bits = pcm_c
+        sd += box(b"pcmC", bytes([0]) + b"\x00\x00\x00" + bytes([endianness_flag, pcm_bits]))
+    # The reserved 6 bytes and the data reference index come *before* the
+    # version fields; the layout follows ISO/IEC 14496-12 §8.5.2.
+    entry = box(codec, b"\x00" * 6 + struct.pack(">H", 1) + bytes(sd))
+    stsd = fullbox(b"stsd", 0, 0, struct.pack(">I", 1) + entry)
+    stts = fullbox(b"stts", 0, 0, struct.pack(">I", 1) + struct.pack(">II", len(samples), 1))
+    stsc = fullbox(b"stsc", 0, 0, struct.pack(">I", 1) + struct.pack(">III", 1, len(samples), 1))
+    sample_size = (bits // 8) * channels
+    stsz = fullbox(b"stsz", 0, 0, struct.pack(">II", sample_size, len(samples)))
+    smhd = fullbox(b"smhd", 0, 0, b"\x00\x00\x00\x00")
+    dinf = box(b"dinf", fullbox(b"dref", 0, 0, struct.pack(">I", 1) + fullbox(b"url ", 0, 1, b"")))
+    hdlr = fullbox(b"hdlr", 0, 0, struct.pack(">I", 0) + b"soun" + b"\x00" * 12 + b"dum\x00")
+    mdhd = fullbox(b"mdhd", 0, 0, struct.pack(">IIII", 0, 0, rate, len(samples)) + struct.pack(">HH", 0x55C4, 0))
+    tkhd = fullbox(b"tkhd", 0, 7,
+                   struct.pack(">IIIII", 0, 0, 1, 0, len(samples)) +
+                   struct.pack(">II", 0, 0) + struct.pack(">hhhh", 0, 0, 0, 0) +
+                   struct.pack(">IIh", 0x00010000, 0x00010000, 0))
+    mvhd = fullbox(b"mvhd", 0, 0, struct.pack(">IIII", 0, 0, rate, len(samples)) +
+                   struct.pack(">iI", 0x00010000, 0) + struct.pack(">h", 0x0100) +
+                   struct.pack(">hh", 0, 0) +
+                   b"\x00" * 36 + struct.pack(">I", 2))
+    ftyp = box(b"ftyp", b"isom" + struct.pack(">I", 0x200) + b"isomiso2mp41")
+    # The chunk offset: mdat's payload starts after ftyp and moov, whose
+    # sizes do not move when stco is laid out once more below.
+    stco_probe = fullbox(b"stco", 0, 0, struct.pack(">I", 1) + struct.pack(">I", 0))
+    stbl_probe = box(b"stbl", stsd + stts + stsc + stsz + stco_probe)
+    minf_probe = box(b"minf", smhd + dinf + stbl_probe)
+    mdia_probe = box(b"mdia", mdhd + hdlr + minf_probe)
+    trak_probe = box(b"trak", tkhd + mdia_probe)
+    moov_probe = box(b"moov", mvhd + trak_probe)
+    mdat_offset = len(ftyp) + len(moov_probe) + 8
+    stco = fullbox(b"stco", 0, 0, struct.pack(">I", 1) + struct.pack(">I", mdat_offset))
+    stbl = box(b"stbl", stsd + stts + stsc + stsz + stco)
+    minf = box(b"minf", smhd + dinf + stbl)
+    mdia = box(b"mdia", mdhd + hdlr + minf)
+    trak = box(b"trak", tkhd + mdia)
+    moov = box(b"moov", mvhd + trak)
+    mdat = box(b"mdat", b"".join(samples))
+    return ftyp + moov + mdat
+
+
+# --- the fixtures ---------------------------------------------------------------
+
+
+
+# --- an independent EBML writer (the hand-built WebM fixtures) -------------------
+
+def ebml_id(value: int) -> bytes:
+    """The element ID as written: a Matroska ID already carries its own
+    length marker in the top bits of its first byte (0x4286 is a two-byte
+    ID, 0xD7 a one-byte one), so the bytes are the value itself, minimally."""
+    n = (value.bit_length() + 7) // 8
+    return value.to_bytes(n, "big")
+
+
+def ebml_size(value: int) -> bytes:
+    """The element size, minimal form, marker-stripped."""
+    for length in range(1, 9):
+        cap = (1 << (7 * length)) - 1
+        if value <= cap:
+            body = value | (1 << (7 * length)) if length == 1 else \
+                ((1 << (7 * length)) | value)
+            return body.to_bytes(length, "big")
+    raise AssertionError("size too large")
+
+
+def ebml_uint(value: int) -> bytes:
+    if value == 0:
+        return b"\x00"
+    n = (value.bit_length() + 7) // 8
+    return value.to_bytes(n, "big")
+
+
+def ebml_element(eid: int, payload: bytes) -> bytes:
+    return ebml_id(eid) + ebml_size(len(payload)) + payload
+
+
+def minimal_webm(frames: "list[tuple[int, int, bytes]]", codec_id: bytes = b"V_VP8",
+                 track_type: int = 1, width: int = 64, height: int = 64,
+                 rate: float = 48000.0, channels: int = 1,
+                 timecode_scale: int = 1000000, doc_type: bytes = b"webm") -> bytes:
+    """A hand-built WebM: header, Segment(unknown size), Info, one TrackEntry,
+    one Cluster with the given SimpleBlocks (track, rel_ms, frame bytes)."""
+    out = bytearray()
+    header = ebml_element(0x4286, ebml_uint(2))          # EBMLVersion
+    header += ebml_element(0x42F7, ebml_uint(2))         # EBMLReadVersion
+    header += ebml_element(0x42F2, ebml_uint(4))         # EBMLMaxIDLength
+    header += ebml_element(0x42F3, ebml_uint(8))         # EBMLMaxSizeLength
+    header += ebml_element(0x4282, doc_type)             # DocType
+    header += ebml_element(0x4287, ebml_uint(2))         # DocTypeVersion
+    header += ebml_element(0x4285, ebml_uint(2))         # DocTypeReadVersion
+    out += ebml_element(0x1A45DFA3, header)
+    info = ebml_element(0x2AD7B1, ebml_uint(timecode_scale))
+    info += ebml_element(0x4489, struct.pack(">d", 42.0))
+    entry = ebml_element(0xD7, ebml_uint(1))             # TrackNumber
+    entry += ebml_element(0x83, ebml_uint(track_type))   # TrackType
+    entry += ebml_element(0x86, codec_id)                # CodecID
+    if track_type == 1:
+        entry += ebml_element(0xE0, ebml_element(0xB0, ebml_uint(width)) +
+                              ebml_element(0xBA, ebml_uint(height)))
+    else:
+        entry += ebml_element(0xE1, ebml_element(0xB5, struct.pack(">d", rate)) +
+                              ebml_element(0x9F, ebml_uint(channels)))
+    tracks = ebml_element(0xAE, entry)
+    cluster_children = ebml_element(0xE7, ebml_uint(0))  # Timecode
+    for track, rel_ms, payload in frames:
+        block = ebml_id(track | 0x80) + struct.pack(">h", rel_ms) + bytes([0x80 if track_type == 1 else 0x00]) + payload
+        cluster_children += ebml_element(0xA3, block)
+    cluster = ebml_element(0x1F43B675, cluster_children)
+    segment_payload = ebml_element(0x1549A966, info) + ebml_element(0x1654AE6B, tracks) + cluster
+    # The Segment carries the unknown size: all data bits of an 8-byte VINT.
+    segment = ebml_id(0x18538067) + b"\x01\xff\xff\xff\xff\xff\xff\xff" + segment_payload
+    out += segment
+    return bytes(out)
+
+
+def count_stsz_samples(path: str) -> int:
+    """The sample count the sample table declares (stsz), read by a small
+    spec walk — the mux parameters are not the sample table's own answer."""
+    import struct as _s
+    data = open(path, "rb").read()
+
+    def scan(start: int, end: int, want: bytes) -> "int | None":
+        q = start
+        while q + 8 <= end:
+            size = _s.unpack_from(">I", data, q)[0]
+            t = data[q + 4 : q + 8]
+            if size < 8 or q + size > end:
+                return None
+            if t == want:
+                return _s.unpack_from(">I", data, q + 16)[0]   # payload+8+8: uniform, then count
+            if t in (b"moov", b"trak", b"mdia", b"minf", b"stbl"):
+                r = scan(q + 8, q + size, want)
+                if r is not None:
+                    return r
+            q += size
+        return None
+
+    return scan(0, len(data), b"stsz") or 0
+
+
+def build_pcm_sowt_mov(tmpdir: str) -> dict:
+    """PyAV-muxed: QuickTime PCM (ffmpeg writes pcm_s16le as the `sowt`
+    fourcc, its little-endian signed-16 kind), 0.5 s, 8 kHz, mono, a 440 Hz
+    sine. The decode ground truth is ffmpeg's own decode."""
+    script = r'''
+import av, numpy as np, hashlib, json, sys
+c = av.open(sys.argv[1], 'w', format='mov')
+st = c.add_stream('pcm_s16le', rate=8000); st.layout = 'mono'
+vals = []
+pos = 0
+while pos < 4000:
+    arr = (15000*np.sin(2*np.pi*440*(np.arange(200)+pos)/8000)).astype(np.int16)
+    f = av.AudioFrame.from_ndarray(arr.reshape(1,-1), format='s16', layout='mono')
+    f.sample_rate = 8000
+    for p in st.encode(f): c.mux(p)
+    pos += 200
+for p in st.encode(None): c.mux(p)
+c.close()
+# The decode ground truth: ffmpeg's own read of the file back.
+r = av.open(sys.argv[1])
+s = r.streams.audio[0]
+decoded = []
+total = 0
+for frame in r.decode(audio=0):
+    a = frame.to_ndarray()[0]
+    decoded.append(a); total += a.size
+allv = np.concatenate(decoded)
+md5 = hashlib.md5(allv.astype('<i2').tobytes()).hexdigest()
+print(json.dumps({"packets": s.duration, "frames": int(allv.size),
+                  "rate": int(s.codec_context.sample_rate),
+                  "codec": s.codec_context.name, "md5": md5,
+                  "first": [int(x) for x in allv[:8]],
+                  "duration_s": float(allv.size)/float(s.codec_context.sample_rate)}))
+'''
+    path = os.path.join(MP4_DIR, "pcm_sowt_8000.mov")
+    tmp = os.path.join(tmpdir, "pcm_sowt_8000.mov")
+    import tempfile
+    out = subprocess.run([VENV, "-c", script, tmp], capture_output=True, text=True)
+    if out.returncode != 0:
+        raise AssertionError(f"PyAV mux failed: {out.stderr[-400:]}")
+    if os.path.exists(path):
+        raise AssertionError("pcm_sowt_8000.mov already exists; the generator never overwrites")
+    os.replace(tmp, path)
+    truth = json.loads(out.stdout.strip().splitlines()[-1])
+    return {
+        "name": "pcm_sowt_8000.mov",
+        "path": "tests/media/mp4/pcm_sowt_8000.mov",
+        "kind": "mp4",
+        "made_by": "PyAV (ffmpeg) mux of pcm_s16le into QuickTime; ground truth of the PCM decode is ffmpeg's own decode",
+        "pyav_opens": True,
+        "expect": {"container": "mp4", "status": "Ok", "brand": "qt  ",
+                   "tracks": 1, "codec": "sowt", "is_audio": 1, "pcm": 1,
+                   "samples": count_stsz_samples(path), "rate": 8000, "channels": 1,
+                   "pcm_frames": truth["frames"], "pcm_md5": truth["md5"],
+                   "pyav_packets": truth["packets"]},
+        "note": "ffmpeg writes one sample per PCM frame (stsz uniform 2, one "
+                "chunk), and its demuxer hands those frames out in packets of "
+                "200; both numbers are recorded, each as its own fact",
+    }
+
+
+def build_aac_mp4(tmpdir: str) -> dict:
+    script = r'''
+import av, numpy as np, json, sys
+c = av.open(sys.argv[1], 'w', format='mp4')
+st = c.add_stream('aac', rate=44100); st.layout = 'stereo'
+pos = 0; packets = 0
+while pos < 22050:
+    mono = (12000*np.sin(2*np.pi*880*(np.arange(1024)+pos)/44100)).astype(np.int16)
+    packed = np.repeat(mono, 2).reshape(1, -1)
+    f = av.AudioFrame.from_ndarray(packed, format='s16', layout='stereo')
+    f.sample_rate = 44100
+    for p in st.encode(f): c.mux(p)
+    pos += 1024
+for p in st.encode(None): c.mux(p)
+c.close()
+r = av.open(sys.argv[1])
+n = sum(1 for _ in r.demux(audio=0))
+s = r.streams.audio[0]
+print(json.dumps({"packets": n, "codec": s.codec_context.name,
+                  "rate": int(s.codec_context.sample_rate),
+                  "duration": int(s.duration)}))
+'''
+    path = os.path.join(MP4_DIR, "aac_44100.mp4")
+    tmp = os.path.join(tmpdir, "aac_44100.mp4")
+    out = subprocess.run([VENV, "-c", script, tmp], capture_output=True, text=True)
+    if out.returncode != 0:
+        raise AssertionError(f"PyAV mux failed: {out.stderr[-400:]}")
+    if os.path.exists(path):
+        raise AssertionError("aac_44100.mp4 already exists; the generator never overwrites")
+    os.replace(tmp, path)
+    truth = json.loads(out.stdout.strip().splitlines()[-1])
+    return {
+        "name": "aac_44100.mp4",
+        "path": "tests/media/mp4/aac_44100.mp4",
+        "kind": "mp4",
+        "made_by": "PyAV (ffmpeg) mux of native AAC-LC into MP4; the decode is refused here (no AAC), the demux is graded against ffmpeg's",
+        "pyav_opens": True,
+        "expect": {"container": "mp4", "status": "Ok", "brand": "isom",
+                   "tracks": 1, "codec": "mp4a", "is_audio": 1, "pcm": 0,
+                   "samples": count_stsz_samples(path), "rate": truth["rate"],
+                   "channels": 2, "pyav_packets": truth["packets"]},
+        "note": "the sample table declares 23 AAC packets; ffmpeg's demuxer "
+                "hands out 24 (the encoder's delay), which is recorded as its "
+                "own fact and graded against itself",
+    }
+
+
+def build_opus_ogg(tmpdir: str) -> dict:
+    script = r'''
+import av, numpy as np, json, sys
+c = av.open(sys.argv[1], 'w', format='ogg')
+st = c.add_stream('libopus', rate=48000); st.layout = 'mono'
+pos = 0
+while pos < 48000:
+    arr = (14000*np.sin(2*np.pi*440*(np.arange(960)+pos)/48000)).astype(np.int16)
+    f = av.AudioFrame.from_ndarray(arr.reshape(1,-1), format='s16', layout='mono')
+    f.sample_rate = 48000
+    for p in st.encode(f): c.mux(p)
+    pos += 960
+for p in st.encode(None): c.mux(p)
+c.close()
+r = av.open(sys.argv[1])
+n = sum(1 for _ in r.demux(audio=0))
+s = r.streams.audio[0]
+print(json.dumps({"packets": n, "codec": s.codec_context.name,
+                  "rate": int(s.codec_context.sample_rate),
+                  "granule": int(s.duration)}))
+'''
+    path = os.path.join(OGG_DIR, "opus_48000.ogg")
+    tmp = os.path.join(tmpdir, "opus_48000.ogg")
+    out = subprocess.run([VENV, "-c", script, tmp], capture_output=True, text=True)
+    if out.returncode != 0:
+        raise AssertionError(f"PyAV mux failed: {out.stderr[-400:]}")
+    if os.path.exists(path):
+        raise AssertionError("opus_48000.ogg already exists; the generator never overwrites")
+    os.replace(tmp, path)
+    truth = json.loads(out.stdout.strip().splitlines()[-1])
+    pages = open(path, "rb").read().count(b"OggS")
+    return {
+        "name": "opus_48000.ogg",
+        "path": "tests/media/ogg/opus_48000.ogg",
+        "kind": "ogg",
+        "made_by": "PyAV (ffmpeg) mux of libopus into Ogg; the decode is refused here (no Opus), the page layer is graded against ffmpeg's demux",
+        "pyav_opens": True,
+        "expect": {"container": "ogg", "status": "Ok", "streams": 1,
+                   "codec": "opus", "pages": pages},
+    }
+
+
+def build_ipcm_mp4(tmpdir: str) -> dict:
+    """Hand-built: an ISO `ipcm` track, 16-bit little-endian, 100 samples of
+    a known pattern. The expected values are the specification's; PyAV is
+    cross-checked only if its ffmpeg opens the file."""
+    samples = [struct.pack("<h", int(12000 * math.sin(2 * math.pi * 440 * i / 8000)))
+               for i in range(100)]
+    data = mp4_pcm_file(b"ipcm", 1, 16, 8000, samples, (0, 16), endianness=0)
+    path = os.path.join(MP4_DIR, "ipcm16_8000.mp4")
+    if os.path.exists(path):
+        raise AssertionError("ipcm16_8000.mp4 already exists; the generator never overwrites")
+    open(path, "wb").write(data)
+    truth = {"pyav_opens": False, "codec": "ipcm", "rate": 8000, "packets": 100}
+    try:
+        out = subprocess.run([VENV, "-c",
+            "import av,sys; r=av.open(sys.argv[1]); s=r.streams.audio[0]; "
+            "print(s.codec_context.name, int(s.duration), sum(1 for _ in r.demux(audio=0)))",
+            path], capture_output=True, text=True)
+        if out.returncode == 0:
+            name, dur, n = out.stdout.split()
+            truth = {"pyav_opens": True, "codec": name, "rate": 8000,
+                     "packets": int(n), "duration_ts": int(dur)}
+    except Exception:
+        pass
+    fx = {
+        "name": "ipcm16_8000.mp4",
+        "path": "tests/media/mp4/ipcm16_8000.mp4",
+        "kind": "mp4",
+        "made_by": "hand-built ISO ipcm track (16-bit LE, pcmC 0/16), 100 samples of a 440 Hz sine; expectations are the specification's",
+        "pyav_opens": truth["pyav_opens"],
+        "expect": {"container": "mp4", "status": "Ok", "brand": "isom",
+                   "tracks": 1, "codec": "ipcm", "is_audio": 1, "pcm": 1,
+                   "samples": 100, "rate": 8000, "channels": 1,
+                   "pcm_frames": 100},
+    }
+    if truth["pyav_opens"]:
+        fx["pyav_expect"] = {"packets": truth["packets"], "codec": truth["codec"]}
+    return fx
+
+
+def build_two_stream_ogg(tmpdir: str) -> dict:
+    """Hand-built: two logical bitstreams, one Vorbis-identified and one
+    Opus-identified (identification headers only, the codecs are refused),
+    proper BOS/EOS flags and page sequences, CRCs per RFC 3533."""
+    vorbis_ident = b"\x01vorbis" + bytes(range(20))     # magic + (not a real header)
+    opus_ident = b"OpusHead" + bytes(range(12))
+    data = (ogg_packet_stream([vorbis_ident], serial=0x11111111, granules=[0, 64])
+            + ogg_packet_stream([opus_ident], serial=0x22222222, granules=[0, 312]))
+    path = os.path.join(OGG_DIR, "two_streams.ogg")
+    if os.path.exists(path):
+        raise AssertionError("two_streams.ogg already exists; the generator never overwrites")
+    open(path, "wb").write(data)
+    pages = data.count(b"OggS")
+    return {
+        "name": "two_streams.ogg",
+        "path": "tests/media/ogg/two_streams.ogg",
+        "kind": "ogg",
+        "made_by": "hand-built two-stream Ogg (RFC 3533), identification headers only, CRCs by the specification's polynomial",
+        "pyav_opens": False,
+        "expect": {"container": "ogg", "status": "Ok", "streams": 2,
+                   "codec_0": "vorbis", "codec_1": "opus",
+                   "pages": pages},
+    }
+
+
+
+
+def count_matroska_frames(path: str) -> int:
+    """The frame count the blocks carry, read by a small spec walk — the
+    mux parameters are not the container's own answer, and ffmpeg's demuxer
+    hands out alt-ref frames the file does not hold."""
+    data = open(path, "rb").read()
+
+    def id_len(b: int) -> int:
+        n = 0
+        for bit in range(7, -1, -1):
+            if b & (1 << bit):
+                n = 8 - bit
+                break
+        return n
+
+    def vint_value(pos: int) -> "tuple[int, int]":
+        length = id_len(data[pos])
+        raw = int.from_bytes(data[pos : pos + length], "big")
+        marker = (1 << (7 * length)) - 1
+        return raw & marker, length
+
+    frames = 0
+
+    def walk(start: int, end: int, in_cluster: bool) -> None:
+        nonlocal frames
+        p = start
+        while p + 2 <= end:
+            length = id_len(data[p])
+            if length == 0 or p + length > end:
+                return
+            eid = int.from_bytes(data[p : p + length], "big")
+            q = p + length
+            if q >= end:
+                return
+            size, slen = vint_value(q)
+            unknown = size == ((1 << (7 * slen)) - 1)
+            payload = q + slen
+            content = (end - payload) if unknown else size
+            if payload + content > end:
+                return
+            if eid == 0x1F43B675:                       # Cluster
+                walk(payload, payload + content, True)
+            elif eid in (0xA3, 0xA1) and in_cluster:    # SimpleBlock / Block
+                r = payload
+                tlen = id_len(data[r])
+                r += tlen + 2 + 1                       # track, timecode, flags
+                flags = data[payload + tlen + 2]
+                lacing = (flags >> 1) & 0x03
+                if lacing == 0:
+                    frames += 1
+                else:
+                    count = data[r] + 1                 # frame count byte
+                    frames += count
+            elif eid in (0x18538067, 0x1549A966, 0x1654AE6B, 0xAE, 0xA0):
+                walk(payload, payload + content, in_cluster)
+            p = payload + content
+
+    walk(0, len(data), False)
+    return frames
+
+def _pyav_webm(tmpdir: str, name: str, codec: str, kind: str) -> dict:
+    script = r'''
+import av, numpy as np, json, sys, math
+from fractions import Fraction
+out = av.open(sys.argv[1], 'w', format='webm')
+kind, codec = sys.argv[2], sys.argv[3]
+if kind == 'audio':
+    st = out.add_stream(codec, rate=48000); st.layout = 'mono'
+    pos = 0
+    while pos < 48000:
+        arr = (14000*np.sin(2*np.pi*440*(np.arange(960)+pos)/48000)).astype(np.int16)
+        f = av.AudioFrame.from_ndarray(arr.reshape(1,-1), format='s16', layout='mono')
+        f.sample_rate = 48000
+        for p in st.encode(f): out.mux(p)
+        pos += 960
+else:
+    st = out.add_stream(codec, rate=24)
+    st.width, st.height, st.pix_fmt = 64, 64, 'yuv420p'
+    st.time_base = Fraction(1, 24)
+    for i in range(10):
+        f = av.VideoFrame(64, 64, 'yuv420p')
+        f.planes[0].update(bytes([ (i*20) % 255 ]) * 4096)
+        f.planes[1].update(bytes([128]) * 1024)
+        f.planes[2].update(bytes([128]) * 1024)
+        f.pts = i
+        f.time_base = Fraction(1, 24)
+        for p in st.encode(f): out.mux(p)
+for p in st.encode(None): out.mux(p)
+out.close()
+r = av.open(sys.argv[1])
+if kind == 'audio':
+    n = sum(1 for _ in r.demux(audio=0))
+else:
+    n = sum(1 for _ in r.demux(video=0))
+s = r.streams[0]
+print(json.dumps({"packets": n, "codec": s.codec_context.name,
+                  "duration_ms": round((r.duration or 0)/1000.0)}))
+'''
+    path = os.path.join(tmpdir, name)
+    out = subprocess.run([VENV, "-c", script, path, kind, codec], capture_output=True, text=True)
+    if out.returncode != 0:
+        raise AssertionError(f"PyAV mux failed: {out.stderr[-400:]}")
+    truth = json.loads(out.stdout.strip().splitlines()[-1])
+    return path, truth
+
+
+def build_opus_webm(tmpdir: str) -> dict:
+    """PyAV-muxed: libopus into WebM, 1 s mono 48 kHz."""
+    path, truth = _pyav_webm(tmpdir, "opus_48000.webm", "libopus", "audio")
+    dest = os.path.join(OGG_DIR.replace("ogg", "webm"), "opus_48000.webm")
+    if os.path.exists(dest):
+        raise AssertionError("opus_48000.webm already exists; the generator never overwrites")
+    os.replace(path, dest)
+    return {
+        "name": "opus_48000.webm",
+        "path": "tests/media/webm/opus_48000.webm",
+        "kind": "webm",
+        "made_by": "PyAV (ffmpeg) mux of libopus into WebM; the decode is refused here (no Opus), the EBML layer is graded against ffmpeg's demux",
+        "pyav_opens": True,
+        "expect": {"container": "webm", "status": "Ok", "doc_type": "webm",
+                   "tracks": 1, "codec": "A_OPUS", "kind": "audio",
+                   "rate": 48000.0, "channels": 1,
+                   "frames": count_matroska_frames(dest),
+                   "pyav_packets": truth["packets"],
+                   "duration_ms_at_least": truth["duration_ms"] - 5},
+        "note": "the manifest's frames count is the blocks' own (the sample-table lesson again); "
+                "ffmpeg's demuxer may hand out alt-ref frames the file does not hold, which is "
+                "recorded as pyav_packets and graded against itself",
+    }
+
+
+def build_vp8_webm(tmpdir: str) -> dict:
+    path, truth = _pyav_webm(tmpdir, "vp8_64x64.webm", "libvpx", "video")
+    dest = os.path.join(OGG_DIR.replace("ogg", "webm"), "vp8_64x64.webm")
+    if os.path.exists(dest):
+        raise AssertionError("vp8_64x64.webm already exists; the generator never overwrites")
+    os.replace(path, dest)
+    return {
+        "name": "vp8_64x64.webm",
+        "path": "tests/media/webm/vp8_64x64.webm",
+        "kind": "webm",
+        "made_by": "PyAV (ffmpeg) mux of libvpx VP8 into WebM, 10 frames of 64x64; the decode is refused here (no VP8)",
+        "pyav_opens": True,
+        "expect": {"container": "webm", "status": "Ok", "doc_type": "webm",
+                   "tracks": 1, "codec": "V_VP8", "kind": "video",
+                   "width": 64, "height": 64,
+                   "frames": count_matroska_frames(dest),
+                   "pyav_packets": truth["packets"]},
+    }
+
+
+def build_vp9_webm(tmpdir: str) -> dict:
+    path, truth = _pyav_webm(tmpdir, "vp9_64x64.webm", "libvpx-vp9", "video")
+    dest = os.path.join(OGG_DIR.replace("ogg", "webm"), "vp9_64x64.webm")
+    if os.path.exists(dest):
+        raise AssertionError("vp9_64x64.webm already exists; the generator never overwrites")
+    os.replace(path, dest)
+    return {
+        "name": "vp9_64x64.webm",
+        "path": "tests/media/webm/vp9_64x64.webm",
+        "kind": "webm",
+        "made_by": "PyAV (ffmpeg) mux of libvpx-vp9 VP9 into WebM, 10 frames of 64x64; the decode is refused here (no VP9)",
+        "pyav_opens": True,
+        "expect": {"container": "webm", "status": "Ok", "doc_type": "webm",
+                   "tracks": 1, "codec": "V_VP9", "kind": "video",
+                   "width": 64, "height": 64,
+                   "frames": count_matroska_frames(dest),
+                   "pyav_packets": truth["packets"]},
+    }
+
+
+def build_minimal_webm(tmpdir: str) -> dict:
+    """Hand-built: the specification's own EBML — one VP8-named track and one
+    cluster whose blocks carry plain, Xiph-laced and fixed-laced frames."""
+    data = minimal_webm([
+        (1, 0, b"\x11" * 40),                       # plain block
+        (1, 40, b"\x22" * 255 + b"\x22" * 10),     # laced below
+        (1, 83, b"\x33" * 20),
+    ])
+    # Rebuild frame 2 as a Xiph-laced SimpleBlock: 3 frames of 8 bytes each,
+    # lengths 8, 8, 8 — the lacing table carries (3-1) length bytes of 8.
+    plain = b"\x11" * 40
+    laced_frames = [b"\x22" * 8, b"\x22" * 8, b"\x22" * 8]
+    laced_payload = ebml_id(1 | 0x80) + struct.pack(">h", 40) + bytes([0x02 | 0x80, 3 - 1, 8, 8]) + b"".join(laced_frames)
+    fixed_frames = [b"\x33" * 8, b"\x33" * 4]
+    fixed_payload = ebml_id(1 | 0x80) + struct.pack(">h", 83) + bytes([0x04, 2 - 1]) + b"".join(fixed_frames)
+    data = minimal_webm([(1, 0, plain)])  # header/info/tracks only
+    # Splice our own cluster in place of the generated one: simplest honest
+    # path — rebuild the whole file from the pieces.
+    header_end = data.find(ebml_id(0x18538067))
+    head = data[:header_end]
+    segment_children = ebml_element(0x1549A966, ebml_element(0x2AD7B1, ebml_uint(1000000)) +
+                                    ebml_element(0x4489, struct.pack(">d", 42.0)))
+    entry = (ebml_element(0xD7, ebml_uint(1)) + ebml_element(0x83, ebml_uint(1)) +
+             ebml_element(0x86, b"V_VP8") +
+             ebml_element(0xE0, ebml_element(0xB0, ebml_uint(64)) + ebml_element(0xBA, ebml_uint(64))))
+    segment_children += ebml_element(0x1654AE6B, ebml_element(0xAE, entry))
+    cluster_children = ebml_element(0xE7, ebml_uint(0))
+    for payload, flags in ((plain, 0x80), (laced_payload, None), (fixed_payload, None)):
+        if flags is None:
+            cluster_children += ebml_element(0xA3, payload)
+        else:
+            block = ebml_id(1 | 0x80) + struct.pack(">h", 0) + bytes([flags]) + payload
+            cluster_children += ebml_element(0xA3, block)
+    segment_children += ebml_element(0x1F43B675, cluster_children)
+    segment = ebml_id(0x18538067) + b"\x01\xff\xff\xff\xff\xff\xff\xff" + segment_children
+    data = head + segment
+    dest = os.path.join(OGG_DIR.replace("ogg", "webm"), "minimal_laced.webm")
+    if os.path.exists(dest):
+        raise AssertionError("minimal_laced.webm already exists; the generator never overwrites")
+    open(dest, "wb").write(data)
+    # The frame count the specification's own walk gives: 1 plain + 3 Xiph
+    # + 2 fixed = 6 frames, at 0, 40, and 83 ms.
+    return {
+        "name": "minimal_laced.webm",
+        "path": "tests/media/webm/minimal_laced.webm",
+        "kind": "webm",
+        "made_by": "hand-built EBML (RFC 8794 + Matroska): one VP8-named track, one cluster with a plain block, a Xiph-laced 3-frame block and a fixed-laced 2-frame block",
+        "pyav_opens": False,
+        "expect": {"container": "webm", "status": "Ok", "doc_type": "webm",
+                   "tracks": 1, "codec": "V_VP8", "kind": "video",
+                   "width": 64, "height": 64,
+                   "frames": 6,
+                   "frame0_ms": 0, "frame1_ms": 40, "frame2_ms": 40,
+                   "laced_frame_sizes": [8, 8, 8]},
+    }
+
+
+
+# --- an independent MPEG audio frame writer (the hand-built MP3 fixtures) --------
+
+def mpeg1_l3_header(bitrate_index: int, samplerate_index: int, padding: int,
+                    mode_bits: int = 3) -> bytes:
+    """A four-byte MPEG-1 Layer III header: sync, version MPEG-1, layer III,
+    no CRC, the table indexes given, the mode given (3 = mono)."""
+    b0 = 0xFF
+    b1 = 0xFB                                   # sync | MPEG-1 | L3 | no CRC
+    b2 = (bitrate_index << 4) | (samplerate_index << 2) | (padding << 1)
+    b3 = mode_bits << 6
+    return bytes([b0, b1, b2, b3])
+
+
+def mpeg1_l3_frame_size(bitrate_kbps: int, sample_rate: int, padding: int) -> int:
+    return 144 * bitrate_kbps * 1000 // sample_rate + padding
+
+
+def hand_mp3(frames: "list[tuple[int, bytes]]", id3: "bytes | None" = None,
+             xing: "tuple[int, int] | None" = None) -> bytes:
+    """An MP3 laid out by hand: ID3v2 preamble, then whole frames — each
+    (padding, payload) — with a Xing header in the first when `xing` gives
+    (frames, bytes). The payloads are the tables' own frame sizes minus the
+    header and the side info, which is what the specification's walk counts."""
+    out = bytearray()
+    if id3 is not None:
+        # The tag header declares its payload's size as a syncsafe count;
+        # the payload here satisfies it exactly.
+        size = len(id3)
+        syncsafe = bytes([size >> 21 & 0x7F, size >> 14 & 0x7F, size >> 7 & 0x7F, size & 0x7F])
+        out += b"ID3\x04\x00\x00" + syncsafe + id3
+    bitrate_index, bitrate_kbps, samplerate_index, sample_rate = 9, 128, 0, 44100
+    first = True
+    for padding, payload in frames:
+        header = mpeg1_l3_header(bitrate_index, samplerate_index, padding)
+        body = bytes(mpeg1_l3_frame_size(bitrate_kbps, sample_rate, padding) - 4)
+        if first and xing is not None:
+            # The side info is 17 bytes mono MPEG-1 Layer III; the Xing tag
+            # sits behind it: magic, flags (frames|bytes), the two counts.
+            tag = b"Xing" + struct.pack(">I", 0x03)
+            tag += struct.pack(">I", xing[0]) + struct.pack(">I", xing[1])
+            body = bytes(17) + tag + bytes(mpeg1_l3_frame_size(bitrate_kbps, sample_rate, padding) - 4 - 17 - len(tag))
+        out += header + body[:mpeg1_l3_frame_size(bitrate_kbps, sample_rate, padding) - 4]
+        first = False
+    return bytes(out)
+
+
+
+def scan_xing(data: bytes) -> "tuple[int, int] | None":
+    """The Xing/Info header's own counts, read straight from the file bytes:
+    (frames, bytes), or None when no tag is there."""
+    for magic in (b"Xing", b"Info"):
+        i = data.find(magic)
+        if i >= 0 and i + 16 <= len(data):
+            flags = int.from_bytes(data[i + 4:i + 8], "big")
+            frames = count = 0
+            p = i + 8
+            if flags & 1:
+                frames = int.from_bytes(data[p:p + 4], "big")
+                p += 4
+            if flags & 2:
+                count = int.from_bytes(data[p:p + 4], "big")
+            return frames, count
+    return None
+
+
+def build_cbr_mp3(tmpdir: str) -> dict:
+    script = r'''
+import av, numpy as np, json, sys
+out = av.open(sys.argv[1], 'w', format='mp3')
+st = out.add_stream('libmp3lame', rate=44100)
+st.bit_rate = 128000
+st.layout = 'mono'
+pos = 0
+while pos < 44100:
+    arr = (14000*np.sin(2*np.pi*440*(np.arange(1152)+pos)/44100)).astype(np.int16)
+    f = av.AudioFrame.from_ndarray(arr.reshape(1,-1), format='s16', layout='mono')
+    f.sample_rate = 44100
+    for p in st.encode(f): out.mux(p)
+    pos += 1152
+for p in st.encode(None): out.mux(p)
+out.close()
+r = av.open(sys.argv[1])
+n = sum(1 for _ in r.demux(audio=0))
+print(json.dumps({"packets": n, "rate": int(r.streams[0].codec_context.sample_rate),
+                  "duration_us": int(r.duration or 0)}))
+'''
+    path = os.path.join(tmpdir, "cbr_44100.mp3")
+    out = subprocess.run([VENV, "-c", script, path], capture_output=True, text=True)
+    if out.returncode != 0:
+        raise AssertionError(f"PyAV mux failed: {out.stderr[-400:]}")
+    truth = json.loads(out.stdout.strip().splitlines()[-1])
+    dest = os.path.join(ROOT, "tests", "media", "mp3", "cbr_44100.mp3")
+    if os.path.exists(dest):
+        raise AssertionError("cbr_44100.mp3 already exists; the generator never overwrites")
+    os.replace(path, dest)
+    data = open(dest, "rb").read()
+    xing = scan_xing(data)
+    expect = {"container": "mp3", "status": "Ok", "version": "MPEG1", "layer": 3,
+              "bitrate": 128, "rate": 44100, "channels": 1,
+              "frames": truth["packets"],
+              "pyav_packets": truth["packets"],
+              "samples_per_frame": 1152,
+              "has_xing": xing is not None,
+              "duration_ns_at_least": 40000000,
+              "pyav_duration_us": truth["duration_us"]}
+    if xing is not None:
+        expect["xing_frames"] = xing[0]
+        expect["xing_bytes"] = xing[1]
+    return {
+        "name": "cbr_44100.mp3",
+        "path": "tests/media/mp3/cbr_44100.mp3",
+        "kind": "mp3",
+        "made_by": "PyAV (ffmpeg) mux of libmp3lame CBR 128 kbps mono 44.1 kHz, 1 s; the decode is refused here (no MP3 decoder), the frame walk is graded against ffmpeg's demux",
+        "pyav_opens": True,
+        "expect": expect,
+        "note": "the container's duration is frames times samples per frame; ffmpeg's "
+                "is shorter by the encoder's delay, which is its own fact",
+    }
+
+
+def build_vbr_mp3(tmpdir: str) -> dict:
+    script = r'''
+import av, numpy as np, json, sys
+out = av.open(sys.argv[1], 'w', format='mp3')
+st = out.add_stream('libmp3lame', rate=44100, options={'qscale': '4'})
+st.layout = 'stereo'
+pos = 0
+while pos < 44100:
+    arrL = (12000*np.sin(2*np.pi*440*(np.arange(1152)+pos)/44100)).astype(np.int16)
+    arrR = (12000*np.sin(2*np.pi*554*(np.arange(1152)+pos)/44100)).astype(np.int16)
+    packed = np.empty((1, 1152*2), dtype=np.int16)
+    packed[0, 0::2] = arrL; packed[0, 1::2] = arrR
+    f = av.AudioFrame.from_ndarray(packed, format='s16', layout='stereo')
+    f.sample_rate = 44100
+    for p in st.encode(f): out.mux(p)
+    pos += 1152
+for p in st.encode(None): out.mux(p)
+out.close()
+r = av.open(sys.argv[1])
+n = sum(1 for _ in r.demux(audio=0))
+print(json.dumps({"packets": n, "rate": int(r.streams[0].codec_context.sample_rate)}))
+'''
+    path = os.path.join(tmpdir, "vbr_44100.mp3")
+    out = subprocess.run([VENV, "-c", script, path], capture_output=True, text=True)
+    if out.returncode != 0:
+        raise AssertionError(f"PyAV mux failed: {out.stderr[-400:]}")
+    truth = json.loads(out.stdout.strip().splitlines()[-1])
+    dest = os.path.join(ROOT, "tests", "media", "mp3", "vbr_44100.mp3")
+    if os.path.exists(dest):
+        raise AssertionError("vbr_44100.mp3 already exists; the generator never overwrites")
+    os.replace(path, dest)
+    data = open(dest, "rb").read()
+    xing = scan_xing(data)
+    expect = {"container": "mp3", "status": "Ok", "version": "MPEG1", "layer": 3,
+              "rate": 44100, "channels": 2, "frames": truth["packets"],
+              "pyav_packets": truth["packets"],
+              "samples_per_frame": 1152,
+              "has_xing": xing is not None}
+    if xing is not None:
+        expect["xing_frames"] = xing[0]
+        expect["xing_bytes"] = xing[1]
+    return {
+        "name": "vbr_44100.mp3",
+        "path": "tests/media/mp3/vbr_44100.mp3",
+        "kind": "mp3",
+        "made_by": "PyAV (ffmpeg) mux of libmp3lame VBR (qscale 4) stereo 44.1 kHz, 1 s; lame's Xing header counts its own frames",
+        "pyav_opens": True,
+        "expect": expect,
+        "note": "the Xing count is lame's own (its delay frame is outside it), the "
+                "frame walk's count is the file's; both are graded as recorded facts",
+    }
+
+
+def build_xing_hand_mp3(tmpdir: str) -> dict:
+    """Hand-built: ID3v2.4 preamble, ten MPEG-1 Layer III frames by the
+    tables (128 kbps, 44.1 kHz, one padded), a Xing header in the first.
+    The expected values are the specification's own arithmetic."""
+    payload = bytes(417 - 4 - 17 - 16)          # header + side info + Xing tag
+    frames = [(0, payload)] + [((i % 2), bytes(417 - 4)) for i in range(1, 10)]
+    data = hand_mp3(frames, id3=b"\x00" * 24, xing=(10, 10 * 418))
+    dest = os.path.join(ROOT, "tests", "media", "mp3", "xing_hand_44100.mp3")
+    if os.path.exists(dest):
+        raise AssertionError("xing_hand_44100.mp3 already exists; the generator never overwrites")
+    open(dest, "wb").write(data)
+    return {
+        "name": "xing_hand_44100.mp3",
+        "path": "tests/media/mp3/xing_hand_44100.mp3",
+        "kind": "mp3",
+        "made_by": "hand-built (ISO/IEC 11172-3 §2.4.2.3): ID3v2.4 preamble of 34 bytes, ten MPEG-1 Layer III 128 kbps 44.1 kHz mono frames, one padded every second, a Xing header in the first frame",
+        "pyav_opens": False,
+        "expect": {"container": "mp3", "status": "Ok", "version": "MPEG1", "layer": 3,
+                   "bitrate": 128, "rate": 44100, "channels": 1,
+                   "samples_per_frame": 1152,
+                   "frames": 10,
+                   "frame0_size": 417, "frame1_size": 418,
+                   "frame1_sample": 1152, "frameN_sample": 10368,
+                   "has_xing": True, "xing_frames": 10, "xing_bytes": 10 * 418,
+                   "duration_ns": 11520 * 1_000_000_000 // 44100},
+    }
+
+
+def build_mp3_refusals() -> list:
+    """The MP3 refusals, each broken one named way."""
+    out = []
+    # 1. free-format bitrate as the second frame: Unsupported.
+    data = hand_mp3([(0, bytes(413))])
+    i = data.find(mpeg1_l3_header(9, 0, 0)) + 417
+    data = data[:i] + mpeg1_l3_header(0, 0, 0) + bytes(200)   # bitrate index 0
+    dest = os.path.join(ROOT, "tests", "media", "mp3", "refused_free_format.mp3")
+    open(dest, "wb").write(data)
+    out.append({"name": "refused_free_format.mp3", "path": "tests/media/mp3/refused_free_format.mp3",
+                "kind": "mp3", "made_by": "hand-built: the second frame names the free-format bitrate",
+                "pyav_opens": False,
+                "expect": {"container": "mp3", "status": "Unsupported",
+                           "reason_contains": "free-format"}})
+    # 2. reserved samplerate as the second frame: Malformed.
+    data = hand_mp3([(0, bytes(413))])
+    i = data.find(mpeg1_l3_header(9, 0, 0)) + 417
+    data = data[:i] + bytes([0xFF, 0xFB, 0x9C, 0xC4]) + bytes(200)   # samplerate index 3 (0x9C's bits 2-3 are 11)
+    dest = os.path.join(ROOT, "tests", "media", "mp3", "refused_reserved_samplerate.mp3")
+    open(dest, "wb").write(data)
+    out.append({"name": "refused_reserved_samplerate.mp3", "path": "tests/media/mp3/refused_reserved_samplerate.mp3",
+                "kind": "mp3", "made_by": "hand-built: the second frame names the reserved samplerate",
+                "pyav_opens": False,
+                "expect": {"container": "mp3", "status": "Malformed",
+                           "reason_contains": "reserved samplerate"}})
+    # 3. an ID3 tag whose size runs past the file: Malformed.
+    out2 = bytearray(b"ID3\x04\x00\x00" + bytes([0x7F, 0x7F, 0x7F, 0x7F]) + b"\x00" * 40)
+    dest = os.path.join(ROOT, "tests", "media", "mp3", "refused_id3_size_past_file.mp3")
+    open(dest, "wb").write(bytes(out2))
+    out.append({"name": "refused_id3_size_past_file.mp3", "path": "tests/media/mp3/refused_id3_size_past_file.mp3",
+                "kind": "mp3", "made_by": "hand-built: the ID3v2.4 tag claims 1 GiB and the file holds 50",
+                "pyav_opens": False,
+                "expect": {"container": "mp3", "status": "Malformed",
+                           "reason_contains": "ID3 tag's size runs past the file"}})
+    # 4. a frame that runs past the file: Malformed. The file is cut
+    # inside the last frame's declared size.
+    data = bytearray(hand_mp3([(0, bytes(413))]))
+    data = data[: len(data) - 100]
+    dest = os.path.join(ROOT, "tests", "media", "mp3", "refused_frame_past_file.mp3")
+    open(dest, "wb").write(bytes(data))
+    out.append({"name": "refused_frame_past_file.mp3", "path": "tests/media/mp3/refused_frame_past_file.mp3",
+                "kind": "mp3", "made_by": "hand-built: the file ends inside the last frame's declared size",
+                "pyav_opens": False,
+                "expect": {"container": "mp3", "status": "Malformed",
+                           "reason_contains": "run past the file"}})
+    # 5. not MP3 at all: no container recognises these bytes.
+    dest = os.path.join(ROOT, "tests", "media", "mp3", "refused_not_mp3.mp3")
+    open(dest, "wb").write(b"plainly not an mpeg audio stream\n")
+    out.append({"name": "refused_not_mp3.mp3", "path": "tests/media/mp3/refused_not_mp3.mp3",
+                "kind": "mp3", "made_by": "hand-built: no ID3 tag and no frame sync",
+                "pyav_opens": False,
+                "expect": {"container": "none", "status": "NotMp4"}})
+    return out
+
+
+def build_refusals(tmpdir: str, only: "str | None" = None) -> list:
+    """The refusal fixtures: structurally broken files the parsers must
+    refuse, each broken in one named way."""
+    out = []
+    want_mp4 = only in (None, "mp4")
+    want_ogg = only in (None, "ogg")
+    want_webm = only in (None, "webm")
+    if want_mp4:
+        good = bytearray(mp4_pcm_file(b"ipcm", 1, 16, 8000,
+                                      [struct.pack("<h", i % 97) for i in range(50)],
+                                      (0, 16)))
+        # 1. stco offset past the file: the mdat offset is moved up.
+        b = bytearray(good)
+        i = b.find(b"stco")
+        stco_data_at = i + 12          # size, type, version/flags, entry_count, then the first offset
+        struct.pack_into(">I", b, stco_data_at, len(b) + 64)
+        path = os.path.join(MP4_DIR, "refused_chunk_offset_past_file.mp4")
+        open(path, "wb").write(bytes(b))
+        out.append({"name": "refused_chunk_offset_past_file.mp4", "path": "tests/media/mp4/refused_chunk_offset_past_file.mp4",
+                    "kind": "mp4", "made_by": "hand-built: stco's chunk offset points past the file",
+                    "pyav_opens": False,
+                    "expect": {"container": "mp4", "status": "Malformed",
+                               "reason_contains": "past the file"}})
+        # 2. no moov at all.
+        b = bytearray(good)
+        i = b.find(b"moov")
+        size = struct.unpack_from(">I", b, i - 4)[0]
+        del b[i - 4 : i - 4 + size]
+        path = os.path.join(MP4_DIR, "refused_no_moov.mp4")
+        open(path, "wb").write(bytes(b))
+        out.append({"name": "refused_no_moov.mp4", "path": "tests/media/mp4/refused_no_moov.mp4",
+                    "kind": "mp4", "made_by": "hand-built: the moov box is cut out",
+                    "pyav_opens": False,
+                    "expect": {"container": "mp4", "status": "NotMp4",
+                               "reason_contains": "no moov"}})
+        # 3. a truncated box: the last box's size runs past the file.
+        b = bytearray(good[:-10])
+        path = os.path.join(MP4_DIR, "refused_truncated_box.mp4")
+        open(path, "wb").write(bytes(b))
+        out.append({"name": "refused_truncated_box.mp4", "path": "tests/media/mp4/refused_truncated_box.mp4",
+                    "kind": "mp4", "made_by": "hand-built: the last box is cut short",
+                    "pyav_opens": False,
+                    "expect": {"container": "mp4", "status": "Malformed",
+                               "reason_contains": "past the file"}})
+    if want_ogg:
+        # 4. Ogg: a page whose CRC is wrong.
+        ok = ogg_packet_stream([b"\x01vorbis" + bytes(range(20))], serial=7,
+                               granules=[0, 24])
+        bad = bytearray(ok)
+        bad[40] ^= 0xFF                        # somewhere in the payload
+        # Keep the original CRC over the corrupted bytes: the check must fail.
+        path = os.path.join(OGG_DIR, "refused_bad_crc.ogg")
+        open(path, "wb").write(bytes(bad))
+        out.append({"name": "refused_bad_crc.ogg", "path": "tests/media/ogg/refused_bad_crc.ogg",
+                    "kind": "ogg", "made_by": "hand-built: one payload byte flipped under the original CRC",
+                    "pyav_opens": False,
+                    "expect": {"container": "ogg", "status": "Malformed",
+                               "reason_contains": "CRC"}})
+        # 5. Ogg: a page that claims continuation with no unfinished packet.
+        ident = b"\x01vorbis" + bytes(range(20))
+        payload255 = ident + bytes(255 - len(ident))
+        p1 = ogg_page(payload255, 9, 0, 0x02, -1, bytes([255]))     # open packet
+        p2 = ogg_page(bytes([1]), 9, 1, 0x00, 24, bytes([1]))       # ends it
+        p3 = ogg_page(b"\x00" * 4, 9, 2, 0x04, 48, bytes([4]))
+        good_ogg = p1 + p2 + p3
+        cont = bytearray(good_ogg)
+        # The stream's first page claims bos|continued: continuation of a
+        # packet no page opened. The CRC is recomputed so ONLY the structure
+        # is wrong.
+        cont[5] = 0x02 | 0x01
+        cont[22:26] = b"\x00\x00\x00\x00"
+        page_len = 27 + cont[26] + 255
+        crc = ogg_crc(bytes(cont[:page_len]))
+        cont[22:26] = struct.pack("<I", crc)
+        path = os.path.join(OGG_DIR, "refused_continued_first.ogg")
+        open(path, "wb").write(bytes(cont))
+        out.append({"name": "refused_continued_first.ogg", "path": "tests/media/ogg/refused_continued_first.ogg",
+                    "kind": "ogg", "made_by": "hand-built: the stream's first page claims packet continuation",
+                    "pyav_opens": False,
+                    "expect": {"container": "ogg", "status": "Malformed",
+                               "reason_contains": "continues a packet no previous page opened"}})
+    if want_webm:
+        # 6. WebM: not EBML at all.
+        path = os.path.join(OGG_DIR.replace("ogg", "webm"), "refused_not_ebml.webm")
+        open(path, "wb").write(b"this is not an ebml document at all, and it opens with plain text\n")
+        out.append({"name": "refused_not_ebml.webm", "path": "tests/media/webm/refused_not_ebml.webm",
+                    "kind": "webm", "made_by": "hand-built: no EBML header — no container recognises "
+                    "these bytes, so the probe answers container=none; the WebM parser's own NotWebm "
+                    "is graded by the unit suite",
+                    "pyav_opens": False,
+                    "expect": {"container": "none", "status": "NotMp4"}})
+        # 7. WebM: a Matroska DocType, which is not WebM.
+        # The same document, whose DocType says matroska: only the words
+        # are wrong, the structure is whole.
+        matroska = minimal_webm([(1, 0, b"\x11" * 8)], doc_type=b"matroska")
+        path = os.path.join(OGG_DIR.replace("ogg", "webm"), "refused_doctype_matroska.webm")
+        open(path, "wb").write(bytes(matroska))
+        out.append({"name": "refused_doctype_matroska.webm", "path": "tests/media/webm/refused_doctype_matroska.webm",
+                    "kind": "webm", "made_by": "hand-built: the EBML header's DocType says matroska",
+                    "pyav_opens": False,
+                    "expect": {"container": "webm", "status": "NotWebm",
+                               "reason_contains": "is not WebM"}})
+        # 8. WebM: a block names a track no entry declares.
+        bad_track = bytearray(minimal_webm([(1, 0, b"\x11" * 8)]))
+        cluster_at = bad_track.find(ebml_id(0x1F43B675))
+        block_at = bad_track.find(ebml_id(0xA3), cluster_at)    # the SimpleBlock
+        j = bad_track.find(ebml_id(1 | 0x80), block_at)         # its track byte
+        bad_track[j] = 0x89                      # track 9, undeclared
+        path = os.path.join(OGG_DIR.replace("ogg", "webm"), "refused_block_track_undeclared.webm")
+        open(path, "wb").write(bytes(bad_track))
+        out.append({"name": "refused_block_track_undeclared.webm", "path": "tests/media/webm/refused_block_track_undeclared.webm",
+                    "kind": "webm", "made_by": "hand-built: the cluster's block names track 9, which no track entry declares",
+                    "pyav_opens": False,
+                    "expect": {"container": "webm", "status": "Malformed",
+                               "reason_contains": "no track entry declares"}})
+        # 9. WebM: a truncated document (the file ends inside the cluster).
+        good = minimal_webm([(1, 0, b"\x11" * 40), (1, 40, b"\x22" * 30)])
+        path = os.path.join(OGG_DIR.replace("ogg", "webm"), "refused_truncated_cluster.webm")
+        open(path, "wb").write(good[: len(good) - 12])
+        out.append({"name": "refused_truncated_cluster.webm", "path": "tests/media/webm/refused_truncated_cluster.webm",
+                    "kind": "webm", "made_by": "hand-built: the file ends inside the cluster's last block",
+                    "pyav_opens": False,
+                    "expect": {"container": "webm", "status": "Malformed",
+                               "reason_contains": "runs past"}})
+    return out
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Build the media demux fixtures and their manifest")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--only", choices=("mp4", "ogg", "webm", "mp3"),
+                    help="build one container family only, and merge its manifest entries "
+                         "with the others' recorded ones; existing files of that family "
+                         "are removed first, the other families' bytes are never touched")
+    args = ap.parse_args()
+
+    os.makedirs(MP4_DIR, exist_ok=True)
+    os.makedirs(OGG_DIR, exist_ok=True)
+    os.makedirs(OGG_DIR.replace("ogg", "webm"), exist_ok=True)
+    import tempfile
+    import glob
+    only = args.only
+    webm_dir = OGG_DIR.replace("ogg", "webm")
+    if only == "mp4":
+        for f in glob.glob(os.path.join(MP4_DIR, "*")):
+            os.remove(f)
+    elif only == "ogg":
+        for f in glob.glob(os.path.join(OGG_DIR, "*")):
+            os.remove(f)
+    elif only == "webm":
+        for f in glob.glob(os.path.join(webm_dir, "*")):
+            os.remove(f)
+    fixtures = []
+    if only == "mp3":
+        mp3_dir = os.path.join(ROOT, "tests", "media", "mp3")
+        if os.path.isdir(mp3_dir):
+            shutil.rmtree(mp3_dir)
+        os.makedirs(mp3_dir, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="litebird_media_demux_") as tmpdir:
+            fixtures.append(build_cbr_mp3(tmpdir))
+            fixtures.append(build_vbr_mp3(tmpdir))
+            fixtures.append(build_xing_hand_mp3(tmpdir))
+            fixtures.extend(build_mp3_refusals())
+        with open(MP3_JSON, "w") as f:
+            json.dump({
+                "schema": "litebird.mp3_demux_fixtures.v1",
+                "made_by": "tools/conformance/make_media_demux_fixtures.py --only mp3; PyAV means the fixture "
+                           "was muxed by the PyAV wheel's ffmpeg, hand-built means the bytes were laid out "
+                           "by the script per ISO/IEC 11172-3 and the ID3v2 tag specification; no fixture "
+                           "is overwritten by a rerun",
+                "fixtures": fixtures,
+            }, f, indent=2)
+            f.write("\n")
+        print(f"Wrote {len(fixtures)} MP3 fixture(s) and the manifest into tests/conformance/media_demux_mp3.json.")
+        return 0
+    fixtures = []
+    with tempfile.TemporaryDirectory(prefix="litebird_media_demux_") as tmpdir:
+        if only in (None, "mp4"):
+            fixtures.append(build_pcm_sowt_mov(tmpdir))
+            fixtures.append(build_aac_mp4(tmpdir))
+            fixtures.append(build_ipcm_mp4(tmpdir))
+        if only in (None, "ogg"):
+            fixtures.append(build_opus_ogg(tmpdir))
+            fixtures.append(build_two_stream_ogg(tmpdir))
+        if only in (None, "webm"):
+            fixtures.append(build_opus_webm(tmpdir))
+            fixtures.append(build_vp8_webm(tmpdir))
+            fixtures.append(build_vp9_webm(tmpdir))
+            fixtures.append(build_minimal_webm(tmpdir))
+        fixtures.extend(build_refusals(tmpdir, only))
+
+    if args.dry_run:
+        print(f"Dry run: {len(fixtures)} fixture(s) built, manifest not written.")
+        return 0
+
+    doc = json.load(open(ORACLE_JSON))
+    doc["demux_fixtures"] = {
+        "schema": "litebird.media_demux_fixtures.v1",
+        "made_by": "tools/conformance/make_media_demux_fixtures.py; PyAV means the fixture was muxed by the "
+                   "PyAV wheel's ffmpeg, hand-built means the bytes were laid out by the script per "
+                   "ISO/IEC 14496-12 (MP4) or RFC 3533 (Ogg); no fixture is overwritten by a rerun",
+        "fixtures": fixtures,
+    }
+    with open(ORACLE_JSON, "w") as f:
+        json.dump(doc, f, indent=2)
+        f.write("\n")
+    print(f"Wrote {len(fixtures)} fixture(s) and the manifest into {os.path.relpath(ORACLE_JSON, ROOT)}.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

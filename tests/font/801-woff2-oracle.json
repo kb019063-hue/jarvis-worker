@@ -1,0 +1,223 @@
+{
+  "w3c_reference_fonts": "w3c/woff2-tests generators/resources",
+  "fontTools": "4.69.1",
+  "fixtures": [
+    {
+      "file": "801-rt-ttf-transformed.woff2",
+      "expect": "accept",
+      "note": "W3C reference font, transform_tables=default",
+      "golden": "801-rt-ttf-transformed.sfnt"
+    },
+    {
+      "file": "801-rt-ttf-null-transforms.woff2",
+      "expect": "accept",
+      "note": "W3C reference font, transform_tables=[]",
+      "golden": "801-rt-ttf-null-transforms.sfnt"
+    },
+    {
+      "file": "801-rt-ttf-hmtx-transform.woff2",
+      "expect": "accept",
+      "note": "W3C reference font, transform_tables=['glyf', 'hmtx', 'loca']",
+      "golden": "801-rt-ttf-hmtx-transform.sfnt"
+    },
+    {
+      "file": "801-rt-composite-transformed.woff2",
+      "expect": "accept",
+      "note": "W3C reference font, transform_tables=default",
+      "golden": "801-rt-composite-transformed.sfnt"
+    },
+    {
+      "file": "801-crafted-basic.woff2",
+      "expect": "accept",
+      "note": "empty + simple square, transformed glyf, hmtx flags 3",
+      "golden": "801-crafted-basic.sfnt"
+    },
+    {
+      "file": "801-crafted-long-loca.woff2",
+      "expect": "accept",
+      "note": "indexFormat 1: four-byte loca offsets",
+      "golden": "801-crafted-long-loca.sfnt"
+    },
+    {
+      "file": "801-crafted-explicit-bbox.woff2",
+      "expect": "accept",
+      "note": "explicit bbox that differs from the computed one is kept",
+      "golden": "801-crafted-explicit-bbox.sfnt"
+    },
+    {
+      "file": "801-crafted-triplet-alternates.woff2",
+      "expect": "accept",
+      "note": "nPoints=506 in all three 255UInt16 encodings, 4-byte triplets",
+      "golden": "801-crafted-triplet-alternates.sfnt"
+    },
+    {
+      "file": "801-crafted-custom-tag.woff2",
+      "expect": "accept",
+      "note": "unknown table tag ZZZZ (flag code 63)",
+      "golden": "801-crafted-custom-tag.sfnt"
+    },
+    {
+      "file": "801-crafted-loca-first.woff2",
+      "expect": "accept",
+      "note": "directory lists loca before glyf (#conform-tableOrdering)",
+      "google_divergence": "the reference decoder writes a wrong loca directory offset for this input; the W3C contract only asks that the file be accepted, and the golden follows the oracle",
+      "golden": "801-crafted-loca-first.sfnt"
+    },
+    {
+      "file": "801-crafted-hmtx-flags3.woff2",
+      "expect": "accept",
+      "note": "transformed hmtx with both arrays omitted (flags 3)",
+      "golden": "801-crafted-hmtx-flags3.sfnt"
+    },
+    {
+      "file": "801-crafted-hmtx-flags2.woff2",
+      "expect": "accept",
+      "note": "transformed hmtx omitting only the trailing array (flags 2)",
+      "golden": "801-crafted-hmtx-flags2.sfnt"
+    },
+    {
+      "file": "801-crafted-meta-unpadded.woff2",
+      "expect": "accept",
+      "note": "metadata block, no private data, file ends at metaLength",
+      "golden": "801-crafted-meta-unpadded.sfnt"
+    },
+    {
+      "file": "801-refuse-badsig.woff2",
+      "expect": "refuse",
+      "note": "wrong signature",
+      "rule": "#conform-magicNumber"
+    },
+    {
+      "file": "801-refuse-length.woff2",
+      "expect": "refuse",
+      "note": "header length does not match the file size",
+      "rule": "#conform-mustMatchUncompressedSize"
+    },
+    {
+      "file": "801-refuse-reserved.woff2",
+      "expect": "refuse",
+      "note": "the reserved field is not zero",
+      "rule": "#conform-mustMatchUncompressedSize"
+    },
+    {
+      "file": "801-refuse-numtables0.woff2",
+      "expect": "refuse",
+      "note": "numTables is zero",
+      "rule": "#conform-mustMatchUncompressedSize"
+    },
+    {
+      "file": "801-refuse-missing-tlen.woff2",
+      "expect": "refuse",
+      "note": "transformed tables without transformLength",
+      "rule": "#conform-transformedLocaMustAccompanyGlyf"
+    },
+    {
+      "file": "801-refuse-base128-lead.woff2",
+      "expect": "refuse",
+      "note": "UIntBase128 with a leading 0x80",
+      "rule": "#conform-mustMatchUncompressedSize"
+    },
+    {
+      "file": "801-refuse-base128-overflow.woff2",
+      "expect": "refuse",
+      "note": "UIntBase128 above 2^32-1",
+      "rule": "#conform-mustMatchUncompressedSize"
+    },
+    {
+      "file": "801-refuse-dup-tag.woff2",
+      "expect": "refuse",
+      "note": "the same table tag twice",
+      "rule": "#conform-mustMatchUncompressedSize"
+    },
+    {
+      "file": "801-refuse-extraneous.woff2",
+      "expect": "refuse",
+      "note": "the file is longer than the declared length",
+      "rule": "#conform-mustMatchUncompressedSize"
+    },
+    {
+      "file": "801-refuse-ttcf.woff2",
+      "expect": "refuse",
+      "note": "TrueType collections are out of scope",
+      "rule": "#conform-mustMatchUncompressedSize"
+    },
+    {
+      "file": "801-refuse-flavor-ttf-without-glyf.woff2",
+      "expect": "refuse",
+      "note": "TrueType flavor carrying CFF, no glyf",
+      "rule": "#conform-mustMatchUncompressedSize"
+    },
+    {
+      "file": "801-refuse-otto-without-cff.woff2",
+      "expect": "refuse",
+      "note": "OTTO flavor carrying glyf, no CFF",
+      "rule": "#conform-mustMatchUncompressedSize"
+    },
+    {
+      "file": "801-refuse-hmtx-flags0.woff2",
+      "expect": "refuse",
+      "note": "transformed hmtx that omits nothing (flags 0)",
+      "rule": "#conform-transformFlagsMustBeSet"
+    },
+    {
+      "file": "801-refuse-hmtx-flags255.woff2",
+      "expect": "refuse",
+      "note": "transformed hmtx flags with reserved bits set",
+      "rule": "#conform-reservedFlagsMustBeZero"
+    },
+    {
+      "file": "801-refuse-hmtx-trailing.woff2",
+      "expect": "refuse",
+      "note": "trailing bytes in the transformed hmtx data",
+      "rule": "#conform-mustMatchUncompressedSize"
+    },
+    {
+      "file": "801-refuse-loca-tlen4.woff2",
+      "expect": "refuse",
+      "note": "transformed loca with a nonzero transformLength",
+      "rule": "#conform-transformedLocaMustBeZero"
+    },
+    {
+      "file": "801-refuse-glyf-loca-mismatch.woff2",
+      "expect": "refuse",
+      "note": "glyf transformed while loca is not",
+      "rule": "#conform-transformedLocaMustAccompanyGlyf"
+    },
+    {
+      "file": "801-refuse-empty-bbox.woff2",
+      "expect": "refuse",
+      "note": "empty glyph carrying an explicit bbox",
+      "rule": "#conform-mustMatchUncompressedSize"
+    },
+    {
+      "file": "801-refuse-composite-no-bbox.woff2",
+      "expect": "refuse",
+      "note": "composite glyph without an explicit bbox",
+      "rule": "#conform-mustHaveCompositeBBox"
+    },
+    {
+      "file": "801-refuse-meta-padded.woff2",
+      "expect": "refuse",
+      "note": "metadata padded without private data (#conform-metadata-noprivatepad)",
+      "rule": "#conform-mustMatchUncompressedSize"
+    },
+    {
+      "file": "801-refuse-brotli-garbage.woff2",
+      "expect": "refuse",
+      "note": "compressed field is not a Brotli stream",
+      "rule": "#conform-mustMatchUncompressedSize"
+    },
+    {
+      "file": "801-refuse-ratio-bomb.woff2",
+      "expect": "refuse",
+      "note": "implausible compression ratio",
+      "rule": "#conform-mustMatchUncompressedSize"
+    },
+    {
+      "file": "801-refuse-glyf-truncated.woff2",
+      "expect": "refuse",
+      "note": "transformed glyf stream sizes do not fill the block",
+      "rule": "#conform-mustMatchUncompressedSize"
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+<!doctype html><html><body><script>
+var n = document.createElement('iframe');
+n.srcdoc = '<div id="n1">one</div>';
+document.body.appendChild(n);
+var nd = n.contentDocument, nw = n.contentWindow;
+var nel = nd.createElement('em');
+nd.body.appendChild(nel);
+var fired = false;
+function check() {
+  if (fired) return;
+  fired = true;
+  function ask(k, f) { try { console.log(k + ' => ' + String(f())); } catch (e) { console.log(k + ' => throw ' + e.name); } }
+  ask('srcdoc initDoc !== new doc', function() { return n.contentDocument !== nd; });
+  ask('srcdoc initDoc.defaultView', function() { return nd.defaultView === null ? 'null' : typeof nd.defaultView; });
+  ask('srcdoc initDoc.location', function() { return nd.location === null ? 'null' : typeof nd.location; });
+  ask('srcdoc initEl.ownerDocument === initDoc', function() { return nel.ownerDocument === nd; });
+  ask('srcdoc contentWindow === nw', function() { return n.contentWindow === nw; });
+  ask('srcdoc nw.document is contentDocument', function() { return nw.document === n.contentDocument; });
+  ask('srcdoc nw.closed', function() { return nw.closed; });
+  ask('srcdoc new body tag', function() { return n.contentDocument.body && n.contentDocument.body.tagName; });
+  ask('srcdoc n1 text', function() { var e = n.contentDocument.getElementById('n1'); return e && e.textContent; });
+}
+n.onload = check;
+</script></body></html>

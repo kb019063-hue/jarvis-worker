@@ -1,0 +1,37 @@
+<!doctype html><html><body><script>
+window.__asyncLog = [];
+function rec(k, v) { window.__asyncLog.push(k + ' => ' + JSON.stringify(v)); }
+
+var tf = document.createElement('iframe');
+document.body.appendChild(tf);
+var tw = tf.contentWindow;
+var beforeTimer = false, afterTimer = false, beforeRaf = false, afterRaf = false, micro = false, prom = false;
+tw.setTimeout(function() { beforeTimer = true; }, 0);
+tw.requestAnimationFrame(function() { beforeRaf = true; });
+tf.remove();
+tw.setTimeout(function() { afterTimer = true; }, 0);
+tw.requestAnimationFrame(function() { afterRaf = true; });
+tw.queueMicrotask(function() { micro = true; });
+tw.Promise.resolve().then(function() { prom = true; });
+
+// Navigation probe
+var nf = document.createElement('iframe');
+nf.srcdoc = '<div id="n1">one</div>';
+document.body.appendChild(nf);
+var initDoc = nf.contentDocument;
+var initEl = initDoc.createElement('em');
+initDoc.body.appendChild(initEl);
+var nw = nf.contentWindow;
+
+// Delay window load slightly using a blob/data image or do check in script? Wait: window.load waits for iframe load!
+nf.onload = function() {
+  var doc1 = nf.contentDocument;
+  var el1 = doc1.getElementById('n1');
+  rec('nav1 initDoc !== doc1', initDoc !== doc1);
+  rec('nav1 initDoc.defaultView', initDoc.defaultView);
+  rec('nav1 initDoc.location', initDoc.location);
+  rec('nav1 initDoc.body tag', initDoc.body && initDoc.body.tagName);
+  rec('nav1 initEl.ownerDocument === initDoc', initEl.ownerDocument === initDoc);
+  rec('nav1 contentWindow === nw', nf.contentWindow === nw);
+};
+</script></body></html>

@@ -1,0 +1,254 @@
+#name test and exec basics
+#code
+var re = /(\d+)-(\d+)/; var m = re.exec("tel 555-1234 x"); console.log(re.test("1-2"), m[0], m[1], m[2], m.index)
+#expect
+true 555-1234 555 1234 4
+
+#name exec returns null when no match
+#code
+console.log(/x/.exec("abc"), /x/.test("abc"))
+#expect
+null false
+
+#name case-insensitive flag
+#code
+console.log(/hello/i.test("HeLLo"), "ABC".replace(/b/i, "x"))
+#expect
+true AxC
+
+#name global flag with lastIndex loop
+#code
+var re = /a(\d)/g; var out = []; var m; while ((m = re.exec("a1 a2 a3")) !== null) out.push(m[1] + "@" + m.index); console.log(out.join())
+#expect
+1@0,2@3,3@6
+
+#name multiline flag anchors
+#code
+var s = "one\ntwo"; console.log(s.match(/^t\w+$/m)[0], /^two$/.test(s), s.match(/^\w+$/gm).length)
+#expect
+two false 2
+
+#name dotAll flag
+#code
+console.log(/a.b/.test("a\nb"), /a.b/s.test("a\nb"))
+#expect
+false true
+
+#name character classes
+#code
+console.log("a1 b_2!".replace(/\w/g, "w").replace(/\s/g, "s"), /^\d{3}$/.test("123"), /[^a-c]/.test("abc"), /[a-c]+/.exec("xxbcaz")[0])
+#expect
+wwswww! true false bca
+
+#name quantifiers greedy and lazy
+#code
+console.log("<a><b>".match(/<.+>/)[0], "<a><b>".match(/<.+?>/)[0], "aaa".match(/a{2}/)[0], "ab".match(/ab?c*/)[0])
+#expect
+<a><b> <a> aa ab
+
+#name alternation and groups
+#code
+console.log(/^(cat|dog)s?$/.test("dogs"), "gray grey".match(/gr(a|e)y/g).join(), /(?:ab)+/.exec("ababx")[0])
+#expect
+true gray,grey abab
+
+#name word boundary
+#code
+console.log("cat concat cat".replace(/\bcat\b/g, "X"), /\Bcat/.test("concat"))
+#expect
+X concat X true
+
+#name backreference
+#code
+console.log(/(\w)\1/.test("hello"), /(\w)\1/.exec("hello")[0], /^(a+)b\1$/.test("aabaa"))
+#expect
+true ll true
+
+#name named groups
+#code
+var m = /(?<y>\d{4})-(?<m>\d{2})/.exec("2024-05"); console.log(m.groups.y, m.groups.m, "2024-05".replace(/(?<y>\d+)-(?<m>\d+)/, "$<m>/$<y>"))
+#expect
+2024 05 05/2024
+
+#name lookahead and lookbehind
+#code
+console.log("a1b2".replace(/\d(?=b)/, "#"), /q(?!u)/.test("qa"), "$5 and 6".match(/(?<=\$)\d/)[0], "$5 6".match(/(?<!\$)\b\d/)[0])
+#expect
+a#b2 true 5 6
+
+#name replace special patterns
+#code
+console.log("abc".replace(/b/, "[$&]"), "abc".replace(/b/, "$`|$'"), "a.b".replace(".", "$$"))
+#expect
+a[b]c aa|cc a$b
+
+#name replace with function arguments
+#code
+console.log("3 + 4".replace(/(\d) \+ (\d)/, function(m, a, b, off){ return (+a + +b) + "@" + off; }))
+#expect
+7@0
+
+#name split with regex and limit
+#code
+console.log("a1b2c3".split(/\d/).join("|"), "a, b;c".split(/[,;]\s*/).join("|"), "abc".split(/b/, 1).length)
+#expect
+a|b|c| a|b|c 1
+
+#name matchAll
+#code
+var out = []; for (var m of "a1b22".matchAll(/[a-z](\d+)/g)) out.push(m[1] + ":" + m.index); console.log(out.join())
+#expect
+1:0,22:2
+
+#name RegExp constructor and flags
+#code
+var re = new RegExp("a+", "gi"); console.log(re.source, re.flags, re.global, re.ignoreCase, re.multiline, "AaA".match(re)[0], String(re))
+#expect
+a+ gi true true false AaA /a+/gi
+
+#name RegExp constructor with escaping
+#code
+var re = new RegExp("\\d+\\.\\d+"); console.log(re.test("3.14"), re.test("3x14"))
+#expect
+true false
+
+#name escaping user input
+#code
+function esc(s){ return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); } console.log(new RegExp("^" + esc("a.b*c") + "$").test("a.b*c"), new RegExp(esc("a.b")).test("axb"))
+#expect
+true false
+
+#name sticky flag
+#code
+var re = /foo/y; re.lastIndex = 3; console.log(re.test("barfoo"), re.lastIndex, re.test("barfoo"))
+#expect
+true 6 false
+
+#name lastIndex resets after failed global test
+#code
+var re = /a/g; console.log(re.test("ba"), re.lastIndex, re.test("ba"), re.lastIndex)
+#expect
+true 2 false 0
+
+#name unicode flag and code points
+#code
+console.log(/^.$/.test("😀"), /^.$/u.test("😀"), /\u{1F600}/u.test("😀"), "é".match(/\w/), /[à-ÿ]/.test("é"))
+#expect
+false true true null true
+
+#name validation patterns
+#code
+var email = /^[^\s@]+@[^\s@]+\.[^\s@]+$/; var hex = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i; console.log(email.test("a@b.co"), email.test("a@b"), hex.exec("#FFaa00").slice(1).map(function(h){ return parseInt(h, 16); }).join())
+#expect
+true false 255,170,0
+
+#name trim implementation with regex
+#code
+console.log("[" + "  x y  ".replace(/^\s+|\s+$/g, "") + "]")
+#expect
+[x y]
+
+#name camelCase to kebab-case
+#code
+console.log("backgroundColorTop".replace(/[A-Z]/g, function(c){ return "-" + c.toLowerCase(); }), "a-b-c".replace(/-(\w)/g, function(m, c){ return c.toUpperCase(); }))
+#expect
+background-color-top aBC
+
+#name simple template substitution
+#code
+var data = {name: "Ada", n: 3}; console.log("Hi {{name}}, {{n}} new, {{x}}".replace(/\{\{(\w+)\}\}/g, function(m, k){ return k in data ? data[k] : "?"; }))
+#expect
+Hi Ada, 3 new, ?
+
+#name query string parsing
+#code
+var q = {}; "a=1&b=two&c=".split("&").forEach(function(p){ var kv = p.split("="); q[kv[0]] = kv[1]; }); var m = /[?&]id=(\d+)/.exec("/p?x=1&id=42"); console.log(q.a, q.b, q.c === "", m[1])
+#expect
+1 two true 42
+
+#name regex literal with slash in class and escaped slash
+#code
+console.log("a/b".split(/[/]/).length, "a/b".replace(/\//g, "-"))
+#expect
+2 a-b
+
+#name search and string match with regex string
+#code
+console.log("abc".search("c"), "a.c".match(".").index, "x1".match(/\d/).input)
+#expect
+2 0 x1
+
+#name greedy backtracking
+#code
+console.log(/^(a+)+b$/.test("aaaab"), "aaa".replace(/a*?/g, "-"), /(a|ab)(c|bcd)(d*)/.exec("abcd").slice(1).join("|"))
+#expect
+true -a-a-a- a|bcd|
+
+#name toString and source of special patterns
+#code
+console.log(/a\/b/.source, new RegExp("/").source, /[\]]/.test("]"))
+#expect
+a\/b \/ true
+
+#name lookbehind matches right to left
+#code
+var m = /(?<=(\d+)(\d+))$/.exec("1053"), n = /(?<=(\d+?)(\d+))$/.exec("1053"), k = /(?<=(\d{1,2})(\d{1,2}))$/.exec("1053");
+console.log(m[1], m[2], n[1], n[2], k[1], k[2], /(?<=([abc])+)d/.exec("abcd")[1], "abcdef".match(/(?<!abc)\w\w\w/)[0]);
+#expect
+1 053 1 053 10 53 a abc
+
+#name back reference inside a lookbehind
+#code
+console.log(/(?<=\1(a))b/.exec("aab").join("|"), /(?<=(a)\1)b/.exec("aab").join("|"), /(?<=(\w)(\w))\2/.exec("xyy") === null,
+  "abab abab".replace(/(?<=(\w)(\w))\1/g, "<$&>"), /(?<=\k<c>(?<c>\w))\w/.exec("xxy").index, "aXbXc".replace(/(?<=(.)).\1/g, "_"));
+#expect
+b|a b|a false ab<a><b> ab<a><b> 2 aX_c
+
+#name lookarounds inside a lookbehind
+#code
+console.log("abc abd".replace(/(?<=(?<=a)b)c/g, "C"), "abc xbc".replace(/(?<=(?<!a)b)\w/g, "#"), "x1y22z333".replace(/(?<=x(?=1))\d/g, "!"),
+  "abc bc".replace(/(?<=(?=b)\w)c/g, "C"), "abc cbc".replace(/(?<!(?<=a)b)c/g, "C"), /(?<=x)(?<=y)z/.test("xyz"), /(?<=(?:a|ab|abc)+)d/.exec("abcd").index);
+#expect
+abC abd abc xb# x!y22z333 abC bC abc CbC false 3
+
+#name lookbehind with alternatives, anchors and classes
+#code
+console.log("one two  three".match(/(?<=^|\s)\w+/g).join(), "$10 \u20ac20 \u00a330".match(/(?<=[$\u20ac\u00a3])\d+/g).join(),
+  "line1\nline2\nline3".match(/(?<=\n)line\d/g).join(), "AbCabc".replace(/(?<=AB)c/gi, "_"), "hello world".replace(/(?<=l{2,})o/g, "0"),
+  "aaa".replace(/(?<=a{2})a/g, "b"), "aaa".replace(/(?<!^)a/g, "b"), "foo.bar baz".split(/(?<=\.)/).join("|"), "abcd".replace(/(?<=^.*)b/g, "B"));
+#expect
+one,two,three 10,20,30 line2,line3 Ab_ab_ hell0 world aab abb foo.|bar baz aBcd
+
+#name unicode mode never matches half a pair
+#code
+var f = "\uD83D\uDE00", s = "a" + f + "b" + f + "c";
+console.log([/\uDE00/u.test(s), /\uDE00/.test(s), /\uD83D/u.test(s), s.search(/\uDE00/u), s.search(/\uDE00/), s.match(/\uDE00/gu) === null,
+  s.replace(/\uDE00/gu, "x") === s, s.replace(/\uDE00/g, "x").length, /\uDE00/u.test("x\uDE00"), (f + "\uDE00").search(/\uDE00/u),
+  ("\uDE00" + f).match(/\uDE00/gu).length, ("\uD83D" + f).match(/\uD83D/gu).length, /(?<=\uDE00)b/u.test(s), /(?<=\uDE00)b/.test(s),
+  /(?<=\uD83D\uDE00)b/u.test(s), /(?<=.)b/u.exec(s).index, s.split(/\uDE00/u).length, s.split(/\uDE00/).length, s.replace(/(?<=.)/gu, "-").length].join());
+#expect
+false,true,false,-1,2,true,true,7,true,2,1,1,false,true,true,3,1,3,12
+
+#name unicode mode sticky and lastIndex inside a pair
+#code
+var f = "\uD83D\uDE00";
+var y = /\uDE00/y; y.lastIndex = 1; var a = y.test(f);
+var yu = /\uDE00/yu; yu.lastIndex = 1; var b = yu.test(f), c = yu.lastIndex;
+var d = /./yu; d.lastIndex = 1; var m = d.exec(f);
+var g = /(?:)/gu, at = []; var str = "a" + f + "b", r;
+while ((r = g.exec(str)) && at.length < 9) { at.push(r.index); g.lastIndex = r.index + 1; }
+console.log(a, b, c, m.index, m[0].length, d.lastIndex, at.join("/"), [...str.matchAll(/(?:)/gu)].length, [...str.matchAll(/(?:)/g)].length);
+#expect
+true false 0 0 2 2 0/1/1/1/1/1/1/1/1 4 5
+
+#name deep alternation, groups and long-input RegExp VM
+#code
+var r1 = /^(?:a|b)+$/;
+var r2 = /(?:a|b)*c/;
+var s = "ab".repeat(50000);
+var m3 = /^(?<head>a+)-(?<tail>\k<head>)$/.exec("aaa-aaa");
+var m4 = /(?<=(a+)b)\1c/.exec("aabaac");
+var m5 = new RegExp("(".repeat(120) + "x" + ")".repeat(120)).exec("x");
+console.log(r1.test(s), r2.exec(s + "c")[0].length, m3.groups.head, m3.groups.tail, m4 && m4[0], m4 && m4[1], m5 && m5.length);
+#expect
+true 100001 aaa aaa aac aa 121

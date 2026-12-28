@@ -1,0 +1,73 @@
+{
+  "fonts": {
+    "1395-nocaps.ttf": {
+      "advances": {
+        " ": {
+          "advance": 500,
+          "glyph": "space"
+        },
+        "-": {
+          "advance": 250,
+          "glyph": "hyphen"
+        },
+        "1": {
+          "advance": 600,
+          "glyph": "one"
+        },
+        "2": {
+          "advance": 620,
+          "glyph": "two"
+        },
+        "A": {
+          "advance": 1000,
+          "glyph": "A"
+        },
+        "B": {
+          "advance": 800,
+          "glyph": "B"
+        },
+        "C": {
+          "advance": 850,
+          "glyph": "C"
+        },
+        "D": {
+          "advance": 820,
+          "glyph": "D"
+        },
+        "F": {
+          "advance": 900,
+          "glyph": "F"
+        },
+        "a": {
+          "advance": 400,
+          "glyph": "a"
+        },
+        "b": {
+          "advance": 300,
+          "glyph": "b"
+        },
+        "c": {
+          "advance": 350,
+          "glyph": "c"
+        },
+        "d": {
+          "advance": 320,
+          "glyph": "d"
+        },
+        "f": {
+          "advance": 500,
+          "glyph": "f"
+        }
+      },
+      "bytes": 16268,
+      "family": "NoCaps1395",
+      "glyphs": 278,
+      "gsub": false,
+      "sha256": "38e32e202195f8da8384f87553e1ef552443d1a4a8bea9daa7c2de84be739a06",
+      "units_per_em": 1000
+    }
+  },
+  "fonttools": "4.69.1",
+  "source": "tests/wpt/fonts/Ahem.ttf",
+  "source_sha256": "b719ecb31c5b21fc573c03f6421c74ac63c271a5a3ff841e34f9705fb94b8448"
+}

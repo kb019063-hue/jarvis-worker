@@ -1,0 +1,17 @@
+<!DOCTYPE html><html><head><style>
+html,body{margin:0;padding:0}
+body{width:800px}
+.w{position:relative;display:flow-root}
+</style></head><body>
+<div class=w><div id=f3 style="display:flow-root"><div style="float:left;width:50px;height:300px"></div></div></div>
+<div class=w><div id=f4><div style="float:left;width:50px;height:300px"></div></div></div>
+<pre id=o style="margin:0"></pre>
+<script>
+var out = [];
+['f3','f4'].forEach(function (id) {
+  var r = document.getElementById(id).getBoundingClientRect();
+  out.push(id + ' ' + Math.round(r.width*1000)/1000 + 'x' + Math.round(r.height*1000)/1000);
+});
+document.getElementById('o').textContent = 'F3 ' + out.join(' | ');
+</script>
+</body></html>

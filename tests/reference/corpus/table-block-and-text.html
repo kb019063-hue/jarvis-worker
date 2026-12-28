@@ -1,0 +1,36 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>A table's block-level child and the raw text beside it</title>
+<!--
+  One concern: the anonymous cell a CSS table makes for an improper child.
+
+  `<div style="display: table"><i style="display: block">x</i>one</div>` is a
+  table whose first child is block-level and whose second is a text run. The
+  reference engine makes one anonymous cell around both and one anonymous row
+  around that cell: the block is as wide as the table, the text is an anonymous
+  block under it, and the table is 24px high and not 39px, which is what two
+  anonymous rows would be with `border-spacing: 5px` (5 + 12 + 5 + 12 + 5).
+
+  `border-spacing: 5px` is the second half of the page because it is the only
+  thing a table's outside can see of the difference between one cell and two:
+  the numbers of the plain case are the same either way. The block is 18.0625px
+  wide in both cases only if it stands in a cell as wide as the table; a cell of
+  its own beside the text's would make it 6.03125px wide and the table 24.09px.
+
+  Text is the point here, so this page asks about the reference's own advances:
+  the engine's letter is 6.02051px against Chromium's 6.03125px, and the widths
+  below are three letters (18.0615px against 18.0625px) and two (12.041px
+  against 12.0625px).
+-->
+<style>
+  html, body { margin: 0; }
+  body { font: 10px/12px monospace; }
+  .t { display: table; }
+  .b { display: block; }
+</style>
+<div id="t1" class="t"><i id="a1" class="b">x</i>one</div>
+<div id="t2" class="t">one<i id="a2" class="b">x</i></div>
+<div id="t3" class="t"><i id="a3" class="b">x</i><i id="a4" class="b">y</i></div>
+<div id="t4" class="t">one</div>
+<div id="t5" class="t" style="border-spacing: 5px"><i id="a5" class="b">x</i>one</div>
+<div id="t6" class="t" style="border-spacing: 5px"><i id="a6" class="b">x</i><i id="a7" class="b">y</i></div>

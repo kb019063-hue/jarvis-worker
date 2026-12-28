@@ -1,0 +1,9 @@
+stage: open
+READ	1
+HIT	a[href='?firstName=Ayse&food=rice%20pudding'] @ 240.574,168.5 -> code#
+READ	3
+READ	firstName
+READ	rice pudding
+READ	food
+READ	true
+END

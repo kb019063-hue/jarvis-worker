@@ -1,0 +1,30 @@
+<!doctype html><body style="margin:0;font:16px monospace">
+<div id="rtl_he_text" dir="rtl" style="position:relative;width:200px;padding:10px;border:2px solid #000">אבג <span id="rtl_he_text_abs" class="abs-s"></span> דה</div>
+<div id="rtl_he_before_ib" dir="rtl" style="position:relative;width:200px;padding:10px;border:2px solid #000">אבג <span class="ib"></span><span id="rtl_he_before_ib_abs" class="abs-s"></span></div>
+<div id="rtl_he_first" dir="rtl" style="position:relative;width:200px;padding:10px;border:2px solid #000"><span id="rtl_he_first_abs" class="abs-s"></span> אבג</div>
+<!-- 1420: the static position of an out-of-flow box in a line: the side it is
+     read from. Latin text beside the box keeps the line's left, Hebrew takes its
+     right, an atomic inline or no line at all takes the paragraph's edge
+     (Chromium 158.0.0, tools/watch/chrome.sh --files). -->
+<div id="ltr_in_empty" style="position:relative;width:200px;padding:10px;border:2px solid #000"><span id="ltr_in_empty_abs" class="abs-s"></span></div>
+<div id="ltr_in_before_ib" style="position:relative;width:200px;padding:10px;border:2px solid #000"><span id="ltr_in_before_ib_abs" class="abs-s"></span><span class="ib"></span></div>
+<div id="ltr_in_after_ib" style="position:relative;width:200px;padding:10px;border:2px solid #000"><span class="ib"></span><span id="ltr_in_after_ib_abs" class="abs-s"></span></div>
+<div id="ltr_in_text" style="position:relative;width:200px;padding:10px;border:2px solid #000">abc <span id="ltr_in_text_abs" class="abs-s"></span> def</div>
+<div id="ltr_in_wrap" style="position:relative;width:60px;padding:10px;border:2px solid #000">aa bb <span id="ltr_in_wrap_abs" class="abs-s"></span> cc dd</div>
+<div id="ltr_in_center" style="position:relative;width:200px;padding:10px;border:2px solid #000;text-align:center">abc <span id="ltr_in_center_abs" class="abs-s"></span> def</div>
+<div id="ltr_in_right" style="position:relative;width:200px;padding:10px;border:2px solid #000;text-align:right">abc <span id="ltr_in_right_abs" class="abs-s"></span> def</div>
+<div id="ltr_in_nested" style="position:relative;width:200px;padding:10px;border:2px solid #000">outer <span style="padding:0 20px">inside <span id="ltr_in_nested_abs" class="abs-s"></span> tail</span></div>
+<div id="ltr_in_margin" style="position:relative;width:200px;padding:10px;border:2px solid #000">abc <span id="ltr_in_margin_abs" class="abs-s" style="margin:0 5px"></span> def</div>
+<div id="ltr_blk_inline" style="position:relative;width:200px;padding:10px;border:2px solid #000">abc <div id="ltr_blk_inline_abs" class="abs-s"></div> def</div>
+<div id="ltr_blk_blocks" style="position:relative;width:200px;padding:10px;border:2px solid #000"><div style="height:14px">one</div><div id="ltr_blk_blocks_abs" class="abs-s"></div><div style="height:14px">two</div></div>
+<div id="ltr_float" style="position:relative;width:200px;padding:10px;border:2px solid #000"><span style="float:left;width:40px;height:30px"></span>abc <span id="ltr_float_abs" class="abs-s"></span> def</div>
+<div id="ltr_ancestor" style="position:relative;width:200px;padding:10px;border:2px solid #000"><div style="position:static;padding-left:30px">abc <span id="ltr_ancestor_abs" class="abs-s"></span> def</div></div>
+<div id="rtl_in_empty" dir="rtl" style="position:relative;width:200px;padding:10px;border:2px solid #000"><span id="rtl_in_empty_abs" class="abs-s"></span></div>
+<div id="rtl_in_before_ib" dir="rtl" style="position:relative;width:200px;padding:10px;border:2px solid #000"><span id="rtl_in_before_ib_abs" class="abs-s"></span><span class="ib"></span></div>
+<div id="rtl_in_after_ib" dir="rtl" style="position:relative;width:200px;padding:10px;border:2px solid #000"><span class="ib"></span><span id="rtl_in_after_ib_abs" class="abs-s"></span></div>
+<div id="rtl_in_text" dir="rtl" style="position:relative;width:200px;padding:10px;border:2px solid #000">abc <span id="rtl_in_text_abs" class="abs-s"></span> def</div>
+<div id="rtl_in_wrap" dir="rtl" style="position:relative;width:60px;padding:10px;border:2px solid #000">aa bb <span id="rtl_in_wrap_abs" class="abs-s"></span> cc dd</div>
+<div id="rtl_in_center" dir="rtl" style="position:relative;width:200px;padding:10px;border:2px solid #000;text-align:center">abc <span id="rtl_in_center_abs" class="abs-s"></span> def</div>
+<div id="rtl_blk" dir="rtl" style="position:relative;width:200px;padding:10px;border:2px solid #000"><div style="height:14px">one</div><div id="rtl_blk_abs" class="abs-s"></div><div style="height:14px">two</div></div>
+<style>.abs-s{position:absolute;width:24px;height:10px;background:#c00}.ib{display:inline-block;width:40px;height:10px}</style>
+</body>

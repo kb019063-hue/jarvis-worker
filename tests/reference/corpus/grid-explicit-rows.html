@@ -1,0 +1,12 @@
+<!doctype html><title>grid rows no item reaches are part of the grid's height</title><style>
+html,body{margin:0;padding:0}
+.g{display:grid;width:300px;grid-template-columns:100px 100px 100px}
+.c{background:#333}
+</style>
+<div id="g1" class="g" style="grid-template-rows:20px 20px"><div id="a1" class="c" style="height:20px"></div></div>
+<div id="g2" class="g" style="grid-template-rows:20px 20px 30px;gap:4px"><div id="a2" class="c" style="height:10px"></div></div>
+<div id="g3" class="g" style="grid-template-columns:100px 100px;grid-template-rows:20px 20px;grid-auto-rows:10px"><div id="a3" class="c" style="height:20px"></div><div id="b3" class="c" style="height:20px"></div><div id="c3" class="c" style="height:20px"></div></div>
+<div id="g4" class="g" style="grid-template-columns:100px 100px;grid-template-rows:20px 20px"></div>
+<div id="g5" class="g" style="grid-template-rows:10px 10px 10px"><div id="a5" class="c" style="height:10px"></div><div id="b5" class="c" style="height:10px"></div></div>
+<div id="g6" class="g" style="grid-template-columns:100px 100px;grid-template-rows:20px 20px 20px;row-gap:6px"><div id="a6" class="c" style="grid-row:1 / span 2;height:20px"></div></div>
+</body>

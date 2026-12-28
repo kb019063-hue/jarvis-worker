@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  body { margin: 8px; }
+  table { border-collapse: separate; border-spacing: 2px; margin: 0; padding: 0; }
+  caption, td { margin: 0; padding: 0; border: 0; }
+  td { height: 10px; }
+</style>
+<table id="rtl-table" dir="rtl">
+  <caption id="rtl-caption" style="width:200px;height:10px"></caption>
+  <tr>
+    <td id="rtl-first" style="width:50px"></td>
+    <td id="rtl-second" style="width:50px"></td>
+  </tr>
+  <tr><td id="rtl-span" colspan="2" style="height:10px"></td></tr>
+</table>
+<table id="ltr-table" dir="ltr">
+  <caption id="ltr-caption" style="caption-side:bottom;width:200px;height:10px"></caption>
+  <tr>
+    <td id="ltr-first" style="width:50px"></td>
+    <td id="ltr-second" style="width:50px"></td>
+  </tr>
+  <tr><td id="ltr-span" colspan="2" style="height:10px"></td></tr>
+</table>
+<table id="unequal-table" dir="rtl">
+  <caption id="unequal-caption" style="width:200px;height:10px"></caption>
+  <tr>
+    <td id="unequal-first" style="width:20px"></td>
+    <td id="unequal-second" style="width:60px"></td>
+    <td id="unequal-third" style="width:60px"></td>
+  </tr>
+</table>

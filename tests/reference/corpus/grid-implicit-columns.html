@@ -1,0 +1,72 @@
+<!doctype html><title>implicit columns, grid-auto-columns and a span wider than the grid</title><style>
+html,body{margin:0;padding:0}
+.g{display:grid;gap:8px;background:#eee}
+.c{background:#333;height:20px}
+</style>
+<!-- An item past the last explicit column makes an implicit one: 100 + 8 + 60 -->
+<div id="p1" class="g" style="width:400px;grid-template-columns:100px 100px;grid-auto-columns:60px">
+  <div id="p1a" class="c"></div>
+  <div id="p1b" class="c" style="grid-column:3"></div>
+</div>
+<!-- No grid-auto-columns: the implicit column is auto, a share of the free space -->
+<div id="p2" class="g" style="width:400px;grid-template-columns:100px 100px">
+  <div id="p2a" class="c" style="width:45px"></div>
+  <div id="p2b" class="c" style="grid-column:3;width:45px"></div>
+</div>
+<!-- The implicit column is there before the automatic items are placed, so they
+     flow into it instead of wrapping: 100, 100, then 60 on the same row -->
+<div id="p3" class="g" style="width:400px;grid-template-columns:100px 100px;grid-auto-columns:60px">
+  <div id="p3a" class="c"></div>
+  <div id="p3b" class="c"></div>
+  <div id="p3c" class="c"></div>
+  <div id="p3d" class="c" style="grid-column:4"></div>
+  <div id="p3e" class="c"></div>
+</div>
+<!-- A span wider than the grid makes the columns it needs -->
+<div id="p4" class="g" style="width:400px;grid-template-columns:100px 100px;grid-auto-columns:30px">
+  <div id="p4a" class="c" style="grid-column:2 / span 3"></div>
+</div>
+<!-- grid-auto-columns cycles: 40, 20, then 40 again -->
+<div id="p5" class="g" style="grid-template-columns:80px 80px;grid-auto-columns:40px 20px;grid-template-rows:30px">
+  <div id="p5a" class="c" style="grid-column:3"></div>
+  <div id="p5b" class="c" style="grid-column:4"></div>
+  <div id="p5c" class="c" style="grid-column:5"></div>
+</div>
+<!-- A fixed track keeps its length when the tracks do not fit (CSS Grid 11.3) -->
+<div id="p6" class="g" style="width:120px;grid-template-columns:100px 100px;grid-auto-columns:60px">
+  <div id="p6a" class="c" style="grid-column:2"></div>
+</div>
+<!-- An fr track and an implicit one share what is left -->
+<div id="p7" class="g" style="width:300px;grid-template-columns:1fr 1fr;grid-auto-columns:60px">
+  <div id="p7a" class="c" style="grid-column:1"></div>
+  <div id="p7b" class="c" style="grid-column:3"></div>
+</div>
+<!-- A grid with no column template is all implicit and holds one item per row,
+     each as wide as the grid's content box -->
+<div id="p8" class="g" style="width:400px;gap:8px">
+  <div id="p8a" class="c"></div>
+  <div id="p8b" class="c"></div>
+  <div id="p8c" class="c"></div>
+</div>
+<!-- Two definite-width items share an implicit column start -->
+<div id="p9" class="g" style="grid-template-columns:100px">
+  <div id="p9a" class="c" style="width:30px"></div>
+  <div id="p9b" class="c" style="grid-column:2;width:70px"></div>
+  <div id="p9c" class="c" style="grid-column:2;width:40px"></div>
+</div>
+<!-- An implicit column with no item in it is still a track of the grid -->
+<div id="p10" class="g" style="width:400px;grid-template-columns:100px 100px;grid-auto-columns:60px">
+  <div id="p10a" class="c" style="grid-column:4"></div>
+</div>
+<!-- An implicit auto column's item contributes 50px before the fr tracks expand -->
+<div id="p11" class="g" style="grid-template-columns:1fr 1fr">
+  <div id="p11a" class="c" style="width:50px;grid-column:1"></div>
+  <div id="p11b" class="c" style="width:50px;grid-column:3"></div>
+</div>
+
+<!-- Row-locked items can add columns before auto-placement begins. -->
+<div id="p12" class="g" style="width:400px;grid-template-columns:100px;grid-auto-columns:60px">
+  <div id="p12a" class="c" style="grid-row:1"></div>
+  <div id="p12b" class="c" style="grid-row:1"></div>
+  <div id="p12c" class="c"></div>
+</div>

@@ -1,0 +1,19 @@
+<!DOCTYPE html><html><head><style>
+html,body{margin:0;padding:0}
+body{width:800px}
+.w{position:relative;display:flow-root}
+</style></head><body>
+<div class=w><div id=c1 style="width:200px;aspect-ratio:calc(16/9)"></div></div>
+<div class=w><div id=f1 style="width:200px;aspect-ratio:16/9;display:flow-root"><div style="float:left;width:50px;height:300px"></div></div></div>
+<div class=w><div id=w50 style="width:50%;aspect-ratio:2/1"></div></div>
+<pre id=o style="margin:0"></pre>
+<script>
+var out = [];
+['c1','f1','w50'].forEach(function (id) {
+  var r = document.getElementById(id).getBoundingClientRect();
+  out.push(id + ' ' + Math.round(r.width*1000)/1000 + 'x' + Math.round(r.height*1000)/1000);
+});
+out.push('computed ' + getComputedStyle(document.getElementById('b1') || document.body).aspectRatio);
+document.getElementById('o').textContent = 'AR2 ' + out.join(' | ');
+</script>
+</body></html>

@@ -1,0 +1,13 @@
+<!doctype html><meta charset="utf-8"><title>OffscreenCanvas conversion</title>
+<script>
+var fresh1489 = 'pending', zero1489 = 'pending', resized1489 = 'pending', zeroContext1489 = 'pending';
+function outcome1489(key, promise) {
+  promise.then(function(b){window[key] = 'resolved:' + b.type}, function(e){window[key] = 'rejected:' + e.name});
+}
+outcome1489('fresh1489', new OffscreenCanvas(3,2).convertToBlob());
+outcome1489('zero1489', new OffscreenCanvas(0,2).convertToBlob());
+var r1489 = new OffscreenCanvas(0,2); r1489.width=3;
+outcome1489('resized1489', r1489.convertToBlob());
+var z1489 = new OffscreenCanvas(0,2); z1489.getContext('2d');
+outcome1489('zeroContext1489', z1489.convertToBlob());
+</script>

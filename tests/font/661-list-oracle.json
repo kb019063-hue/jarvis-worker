@@ -1,0 +1,43 @@
+{
+  "fonttools": "4.69.1",
+  "source_sha256": "b719ecb31c5b21fc573c03f6421c74ac63c271a5a3ff841e34f9705fb94b8448",
+  "fonts": {
+    "661-first.ttf": {
+      "family": "ListFirst661",
+      "sha256": "86a35de02a3eeefe55f67f19b4411e59f9538264414da4d2b71e1fd5374696fb",
+      "bytes": 15112,
+      "units_per_em": 1000,
+      "advance_at_20px": {
+        "U+0020": 20.0,
+        "U+0058": 20.0,
+        "U+05D0": 20.0,
+        "U+1F600": 20.0
+      }
+    },
+    "661-second.ttf": {
+      "family": "ListSecond661",
+      "sha256": "42d187e936c38c1b5f9f029821d6e13682a429f87dc06cbd0bf9aa4c7dedb7bc",
+      "bytes": 15104,
+      "units_per_em": 1000,
+      "advance_at_20px": {
+        "U+0020": 40.0,
+        "U+0059": 40.0,
+        "U+05D1": 40.0
+      }
+    },
+    "661-third.ttf": {
+      "family": "ListThird661",
+      "sha256": "8fe9ae337297294f870e9dfe23628c26b998a9fcf3956c6b70f2f37893fc76ea",
+      "bytes": 15100,
+      "units_per_em": 1000,
+      "advance_at_20px": {
+        "U+0020": 60.0,
+        "U+0058": 60.0,
+        "U+0059": 60.0,
+        "U+005A": 60.0,
+        "U+05D0": 60.0,
+        "U+05D1": 60.0
+      }
+    }
+  }
+}

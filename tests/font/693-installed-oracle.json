@@ -1,0 +1,687 @@
+{
+  "fonttools": "4.69.1",
+  "uharfbuzz": "0.52.0",
+  "harfbuzz": "12.1.0",
+  "fonts": {
+    "plain": {
+      "path": "686-plain.ttf",
+      "sha256": "6441fc6210001d48c10017ae614e8b6098449cbbccfb57929986e19b02ca5419",
+      "sentinel": 20.0,
+      "uvs": {}
+    },
+    "variant": {
+      "path": "686-variant.ttf",
+      "sha256": "35fe5e3ebb2f7546ef7fbeec2cd8760370d968dca8cc33567e9dbec755fef7ef",
+      "sentinel": 40.0,
+      "uvs": {
+        "FE0E": [
+          [
+            "58",
+            "Y"
+          ],
+          [
+            "5D0",
+            "Y"
+          ],
+          [
+            "2603",
+            "Y"
+          ],
+          [
+            "2764",
+            "Y"
+          ],
+          [
+            "1F600",
+            "Y"
+          ]
+        ],
+        "FE0F": [
+          [
+            "58",
+            "Y"
+          ],
+          [
+            "5D0",
+            "Y"
+          ],
+          [
+            "2603",
+            "Y"
+          ],
+          [
+            "2764",
+            "Y"
+          ],
+          [
+            "1F600",
+            "Y"
+          ]
+        ],
+        "E0100": [
+          [
+            "58",
+            "Y"
+          ]
+        ]
+      }
+    },
+    "default": {
+      "path": "686-default.ttf",
+      "sha256": "565d725d5e06dde6e8ad4088bb486e5d589558135b1b40f84dad59ab302b4cf9",
+      "sentinel": 60.0,
+      "uvs": {
+        "FE0E": [
+          [
+            "58",
+            null
+          ],
+          [
+            "5D0",
+            null
+          ],
+          [
+            "2764",
+            null
+          ],
+          [
+            "1F600",
+            null
+          ],
+          [
+            "2603",
+            "Z"
+          ]
+        ],
+        "FE0F": [
+          [
+            "58",
+            null
+          ],
+          [
+            "5D0",
+            null
+          ],
+          [
+            "2764",
+            null
+          ],
+          [
+            "1F600",
+            null
+          ],
+          [
+            "2603",
+            "Z"
+          ]
+        ],
+        "E0100": [
+          [
+            "58",
+            null
+          ]
+        ]
+      }
+    },
+    "second": {
+      "path": "693-second.ttf",
+      "sha256": "b0d4df689d60f65d25b6a986fc59540d7ed697b3bfb1896616abad54f836d714",
+      "sentinel": 80.0,
+      "uvs": {
+        "FE0F": [
+          [
+            "E001",
+            "Q"
+          ]
+        ]
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "ordinary",
+      "text": "XXX",
+      "fallbacks": [
+        "variant"
+      ],
+      "named_default": false,
+      "rows": [
+        {
+          "font": "plain",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "plain",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 1
+        },
+        {
+          "font": "plain",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 2
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60.0,
+      "black_area": 1200
+    },
+    {
+      "name": "installed-variant",
+      "text": "X️XX",
+      "fallbacks": [
+        "variant"
+      ],
+      "named_default": false,
+      "rows": [
+        {
+          "font": "variant",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "plain",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        },
+        {
+          "font": "plain",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 5
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80.0,
+      "black_area": 1200
+    },
+    {
+      "name": "text-selector",
+      "text": "X︎XX",
+      "fallbacks": [
+        "variant"
+      ],
+      "named_default": false,
+      "rows": [
+        {
+          "font": "variant",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "plain",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        },
+        {
+          "font": "plain",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 5
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80.0,
+      "black_area": 1200
+    },
+    {
+      "name": "loaded-miss-then-variant",
+      "text": "X️XX",
+      "fallbacks": [
+        "plain",
+        "variant"
+      ],
+      "named_default": false,
+      "rows": [
+        {
+          "font": "variant",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "plain",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        },
+        {
+          "font": "plain",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 5
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80.0,
+      "black_area": 1200
+    },
+    {
+      "name": "installed-default",
+      "text": "X️XX",
+      "fallbacks": [
+        "default",
+        "variant"
+      ],
+      "named_default": false,
+      "rows": [
+        {
+          "font": "default",
+          "glyph": 58,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "plain",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        },
+        {
+          "font": "plain",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 5
+        }
+      ],
+      "advance": 100.0,
+      "ink_extent": 100.0,
+      "black_area": 1200
+    },
+    {
+      "name": "named-before-installed",
+      "text": "X️XX",
+      "fallbacks": [
+        "variant"
+      ],
+      "named_default": true,
+      "rows": [
+        {
+          "font": "default",
+          "glyph": 58,
+          "advance": 60.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "plain",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        },
+        {
+          "font": "plain",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 5
+        }
+      ],
+      "advance": 100.0,
+      "ink_extent": 100.0,
+      "black_area": 1200
+    },
+    {
+      "name": "heart",
+      "text": "❤️XX",
+      "fallbacks": [
+        "variant"
+      ],
+      "named_default": false,
+      "rows": [
+        {
+          "font": "variant",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "plain",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        },
+        {
+          "font": "plain",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80.0,
+      "black_area": 1200
+    },
+    {
+      "name": "supplementary-base",
+      "text": "😀️XX",
+      "fallbacks": [
+        "variant"
+      ],
+      "named_default": false,
+      "rows": [
+        {
+          "font": "variant",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "plain",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        },
+        {
+          "font": "plain",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 8
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80.0,
+      "black_area": 1200
+    },
+    {
+      "name": "uvs-only-base",
+      "text": "☃️XX",
+      "fallbacks": [
+        "variant"
+      ],
+      "named_default": false,
+      "rows": [
+        {
+          "font": "variant",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "plain",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        },
+        {
+          "font": "plain",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80.0,
+      "black_area": 1200
+    },
+    {
+      "name": "missing-sequence",
+      "text": "Z️XX",
+      "fallbacks": [
+        "variant"
+      ],
+      "named_default": false,
+      "rows": [
+        {
+          "font": "plain",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "plain",
+          "glyph": 3,
+          "advance": 0.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "plain",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        },
+        {
+          "font": "plain",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 5
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60.0,
+      "black_area": 1200
+    },
+    {
+      "name": "other-selector",
+      "text": "X󠄀XX",
+      "fallbacks": [
+        "variant"
+      ],
+      "named_default": false,
+      "rows": [
+        {
+          "font": "plain",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "plain",
+          "glyph": 3,
+          "advance": 0.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "plain",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 5
+        },
+        {
+          "font": "plain",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 6
+        }
+      ],
+      "advance": 60.0,
+      "ink_extent": 60.0,
+      "black_area": 1200
+    },
+    {
+      "name": "repeated-selector",
+      "text": "X️️XX",
+      "fallbacks": [
+        "variant"
+      ],
+      "named_default": false,
+      "rows": [
+        {
+          "font": "variant",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "variant",
+          "glyph": 3,
+          "advance": 0.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "plain",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        },
+        {
+          "font": "plain",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 8
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80.0,
+      "black_area": 1200
+    },
+    {
+      "name": "rtl",
+      "text": "אא️ב",
+      "fallbacks": [
+        "variant"
+      ],
+      "named_default": false,
+      "rows": [
+        {
+          "font": "plain",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 7
+        },
+        {
+          "font": "variant",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 2
+        },
+        {
+          "font": "plain",
+          "glyph": 58,
+          "advance": 20.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        }
+      ],
+      "advance": 80.0,
+      "ink_extent": 80.0,
+      "black_area": 1200
+    },
+    {
+      "name": "growth",
+      "text": "X️️X️",
+      "fallbacks": [
+        "variant",
+        "second"
+      ],
+      "named_default": false,
+      "rows": [
+        {
+          "font": "variant",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 0
+        },
+        {
+          "font": "second",
+          "glyph": 51,
+          "advance": 80.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 4
+        },
+        {
+          "font": "variant",
+          "glyph": 59,
+          "advance": 40.0,
+          "x_offset": 0.0,
+          "y_offset": 0.0,
+          "cluster": 10
+        }
+      ],
+      "advance": 160.0,
+      "ink_extent": 140.0,
+      "black_area": 1200
+    }
+  ]
+}

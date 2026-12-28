@@ -1,0 +1,28 @@
+<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:white}canvas{display:block}</style></head><body><canvas id="screen" width="400" height="120"></canvas><script>
+var output=document.getElementById('screen').getContext('2d');
+for(var cell=0;cell<20;cell++){
+ var ok=false;
+ try{
+  var canvas=cell<10?document.createElement('canvas'):new OffscreenCanvas(8,8),ctx=canvas.getContext('2d'),g=ctx.createLinearGradient(0,0,8,0);
+  switch(cell%10){
+   case 0:ok=g instanceof CanvasGradient;break;
+   case 1:ok=Object.getPrototypeOf(g)===CanvasGradient.prototype;break;
+   case 2:ok=Object.prototype.toString.call(g)==='[object CanvasGradient]';break;
+   case 3:ok=Object.keys(g).length===0;break;
+   case 4:ok=g.addColorStop===CanvasGradient.prototype.addColorStop;break;
+   case 5:try{g.addColorStop.call({},0,'red');}catch(e){ok=e.name==='TypeError';}break;
+   case 6:try{g.addColorStop(-.1,'red');}catch(e){ok=e.name==='IndexSizeError';}break;
+   case 7:try{g.addColorStop(0,'not-a-color');}catch(e){ok=e.name==='SyntaxError';}break;
+   case 8:try{g.addColorStop();}catch(e){ok=e.name==='TypeError';}break;
+   case 9:g.addColorStop(0,'red');ctx.fillStyle=g;ctx.save();ctx.fillStyle='white';ctx.restore();ok=ctx.fillStyle===g;break;
+  }
+ }catch(e){}
+ output.fillStyle=ok?'#00cc66':'red';output.fillRect((cell%10)*40,Math.floor(cell/10)*40,40,40);
+}
+// Real paints, not only an interface answer painted by script. Shared opaque
+// stop colours exercise each existing renderer without interpolation noise.
+for(var p=0;p<3;p++){
+ var ramp=p===0?output.createLinearGradient(0,80,120,80):p===1?output.createRadialGradient(180,100,0,180,100,80):output.createConicGradient(0,300,100);
+ ramp.addColorStop(0,'#00cc66');ramp.addColorStop(1,'#00cc66');output.fillStyle=ramp;output.fillRect(p*120,80,120,40);
+}
+</script></body></html>

@@ -1,0 +1,76 @@
+{
+  "fonts": {
+    "1349-caps.ttf": {
+      "bytes": 17128,
+      "family": "Caps1349",
+      "features": [
+        "c2pc",
+        "c2sc",
+        "pcap",
+        "smcp",
+        "titl",
+        "unic"
+      ],
+      "glyphs": 291,
+      "sha256": "60af569cd037eb4c45a8aa635f860554446aa181baefb290328cf7c913c2d7d1",
+      "substitutions": {
+        "A": {
+          "advance": 620,
+          "glyph": "A.c2sc"
+        },
+        "B": {
+          "advance": 620,
+          "glyph": "B.c2sc"
+        },
+        "C": {
+          "advance": 540,
+          "glyph": "C.c2pc"
+        },
+        "D": {
+          "advance": 540,
+          "glyph": "D.c2pc"
+        },
+        "E": {
+          "advance": 560,
+          "glyph": "E.unic"
+        },
+        "F": {
+          "advance": 580,
+          "glyph": "F.titl"
+        },
+        "a": {
+          "advance": 600,
+          "glyph": "a.smcp"
+        },
+        "b": {
+          "advance": 600,
+          "glyph": "b.smcp"
+        },
+        "c": {
+          "advance": 520,
+          "glyph": "c.pcap"
+        },
+        "d": {
+          "advance": 520,
+          "glyph": "d.pcap"
+        },
+        "e": {
+          "advance": 560,
+          "glyph": "e.unic"
+        },
+        "f": {
+          "advance": 600,
+          "glyph": "f.smcp"
+        },
+        "i": {
+          "advance": 600,
+          "glyph": "i.smcp"
+        }
+      },
+      "units_per_em": 1000
+    }
+  },
+  "fonttools": "4.69.1",
+  "source": "tests/wpt/fonts/Ahem.ttf",
+  "source_sha256": "b719ecb31c5b21fc573c03f6421c74ac63c271a5a3ff841e34f9705fb94b8448"
+}

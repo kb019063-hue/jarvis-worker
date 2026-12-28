@@ -1,0 +1,245 @@
+#pragma once
+
+#include <cstdint>
+#include <string_view>
+
+namespace litebird {
+
+enum class OpCode : uint8_t {
+    OpConstant,
+    OpNull,
+    OpUndefined,
+    OpTrue,
+    OpFalse,
+    OpPop,
+    OpDup,          // push a copy of the top of stack (postfix ++/--)
+
+    // Variables & Scope
+    OpGetLocal,
+    OpSetLocal,
+    OpGetLocalChecked,  // read local slot, throwing ReferenceError if in TDZ
+    OpSetLocalChecked,  // write local slot, enforcing TDZ and const immutability
+    OpMarkTDZ,          // mark local slot uninitialized (TDZ) and mutable
+    /// Store a constant into a local slot without touching the stack: the
+    /// compiler's way of writing the script's empty completion (`undefined`)
+    /// at a construct's exit, where the VM's stack is already as it must be.
+    OpSetLiteralSlot,   // operand: slot, then a tag byte (0 undefined, 1 null, 2 true, 3 false)
+    OpInitLocal,        // clear TDZ on local slot and mark mutable (`let`)
+    OpInitConstLocal,   // clear TDZ on local slot and mark immutable (`const`)
+    OpGetGlobal,
+    // The same read, but a name that is not a global of the frame throws a
+    // `ReferenceError` instead of pushing `undefined` (ECMA-262 §6.2.5.5,
+    // GetValue on an unresolvable Reference). `OpGetGlobal` is kept for the
+    // one place the quiet answer is right: an unresolvable identifier as
+    // the operand of `typeof` (§13.5.3).
+    OpGetGlobalChecked,
+    OpSetGlobal,
+
+    // Object properties & indexing
+    OpGetProperty,
+    OpSetProperty,
+    OpGetIndex,
+    OpSetIndex,
+    OpNewArray,
+    // The array literal with a hole or spread, built left to right on the stack:
+    // one empty array is pushed first, and each element, elision or spread
+    // appends to it in source order.
+    OpArrayPush,    // append the top value onto the array below it
+    OpArrayHole,    // append an elision (hole) onto the array on top of the stack
+    OpArraySpread,  // iterate the top value and append each yielded element onto the array below it
+    OpNewObject,
+    // The object literal with a spread, built left to right on the stack:
+    // one empty object is pushed first, and every property defines onto it.
+    OpObjectDefine, // define a `key: value` pair on the object below the operands
+    OpObjectSpread, // Object.keys-order copy of a source's own enumerable properties
+    OpDefineTemplateRaw, // the tagged template's strings.raw, hidden as the tree-walker makes it
+
+    // Array destructuring: values come one at a time from a cursor the VM
+    // holds on a stack of its own, so defaults never see the next pull and
+    // `[a, ...rest]` drains exactly the remainder.
+    OpIteratorInit,     // pop the source, push it as the open cursor
+    OpIteratorNext,     // pull one value (undefined once exhausted)
+    OpIteratorSkip,     // step for a binding elision without reading result.value
+    OpIteratorStep,     // for-of: push the value and whether it was yielded
+    OpIteratorDrain,    // drain the rest into a new array and push it
+    OpIteratorClose,    // the normal way out: report a broken `return`, pop it
+    OpIsUndefined,      // push whether the top of stack is undefined
+    OpIsNullish,        // push whether the top of stack is null or undefined
+
+    // Object destructuring: source and excluded property keys stay off the
+    // operand stack so local slot allocation remains aligned with m_locals.
+    OpObjectPatternInit,     // pop source, RequireObjectCoercible, push state
+    OpObjectPatternInitRest, // pop source, RequireObjectCoercible, push state tracking used keys
+    OpObjectPropGet,         // ToPropertyKey(peek(0)), record if tracking, read source.get_property, replace top
+    OpObjectRest,            // copy remaining own enumerable properties of source into fresh object, push it
+    OpObjectPatternClose,    // pop current object-destructuring state
+
+    // Arithmetic & Bitwise
+    OpAdd,
+    OpSubtract,
+    OpMultiply,
+    OpDivide,
+    OpModulo,
+    OpPower,
+    OpBitAnd,
+    OpBitOr,
+    OpBitXor,
+    OpShiftLeft,
+    OpShiftRight,
+    OpShiftRightUnsigned,
+    OpIncrement,
+    OpDecrement,
+
+    // Logic & Comparison
+    OpEqual,
+    OpNotEqual,
+    OpStrictEqual,
+    OpStrictNotEqual,
+    OpGreater,
+    OpGreaterEqual,
+    OpLess,
+    OpLessEqual,
+    OpNot,
+    OpBitNot,
+    OpNegate,
+    OpTypeOf,
+
+    // Control Flow
+    OpJump,
+    OpJumpIfFalse,
+    OpLoop,
+    OpTry,          // forward offset to catch; save frame, stack and iterator depths
+    OpEndTry,       // leave the protected block normally
+    OpThrow,        // throw the top value
+
+    // Functions
+    OpCall,
+    OpCallMethod,   // operands: arg_count; stack: [receiver, callee, arg0..arg_{N-1}]
+    OpConstruct,    // operands: arg_count; stack: [ctor, arg0..arg_{N-1}]
+    OpReturn,
+
+    // Swap the top two values, e.g. [base, value] -> [value, base] for
+    // OpSetProperty while keeping the base rooted across RHS evaluation.
+    OpSwap,
+    // [base, old, new] -> [old, new, base] for a postfix property store.
+    OpRotate3,
+    // ToNumber / ToNumeric the top value, retaining it as a GC root during coercion.
+    OpToNumber,
+    OpToNumeric,
+    // Duplicate the top pair: [base, key] -> [base, key, base, key].
+    OpDup2,
+    // [base, key, old, new] -> [old, new, base, key].
+    OpRotate4,
+    // `delete super.x` / `delete super[k]`: throws ReferenceError. The
+    // compiler evaluates a computed key expression first, without converting
+    // it to a property key. This opcode has no operands.
+    OpDeleteSuper,
+
+    // Closures & upvalues
+    OpClosure,           // operands: fn_const_idx, upvalue_count, (is_local, index)*
+    OpGetUpvalue,        // operand: upval_idx
+    OpGetUpvalueChecked, // operands: upval_idx, name_const_idx (TDZ check)
+    OpSetUpvalue,        // operand: upval_idx
+    OpSetUpvalueChecked, // operands: upval_idx, name_const_idx (TDZ/const check)
+    OpCloseUpvalues      // operand: from_slot (close open upvalues >= slots_offset + from_slot)
+};
+
+inline std::string_view opcode_name(OpCode op) {
+    switch (op) {
+        case OpCode::OpConstant:     return "OP_CONSTANT";
+        case OpCode::OpNull:         return "OP_NULL";
+        case OpCode::OpUndefined:    return "OP_UNDEFINED";
+        case OpCode::OpTrue:         return "OP_TRUE";
+        case OpCode::OpFalse:        return "OP_FALSE";
+        case OpCode::OpPop:          return "OP_POP";
+        case OpCode::OpDup:          return "OP_DUP";
+        case OpCode::OpGetLocal:     return "OP_GET_LOCAL";
+        case OpCode::OpSetLocal:     return "OP_SET_LOCAL";
+        case OpCode::OpGetLocalChecked: return "OP_GET_LOCAL_CHECKED";
+        case OpCode::OpSetLocalChecked: return "OP_SET_LOCAL_CHECKED";
+        case OpCode::OpMarkTDZ:      return "OP_MARK_TDZ";
+        case OpCode::OpInitLocal:    return "OP_INIT_LOCAL";
+        case OpCode::OpInitConstLocal: return "OP_INIT_CONST_LOCAL";
+        case OpCode::OpGetGlobal:        return "OP_GET_GLOBAL";
+        case OpCode::OpGetGlobalChecked: return "OP_GET_GLOBAL_CHECKED";
+        case OpCode::OpSetGlobal:    return "OP_SET_GLOBAL";
+        case OpCode::OpGetProperty:  return "OP_GET_PROPERTY";
+        case OpCode::OpSetProperty:  return "OP_SET_PROPERTY";
+        case OpCode::OpGetIndex:     return "OP_GET_INDEX";
+        case OpCode::OpSetIndex:     return "OP_SET_INDEX";
+        case OpCode::OpNewArray:     return "OP_NEW_ARRAY";
+    case OpCode::OpArrayPush:    return "OP_ARRAY_PUSH";
+    case OpCode::OpArrayHole:    return "OP_ARRAY_HOLE";
+    case OpCode::OpArraySpread:  return "OP_ARRAY_SPREAD";
+        case OpCode::OpNewObject:    return "OP_NEW_OBJECT";
+    case OpCode::OpObjectDefine: return "OP_OBJECT_DEFINE";
+    case OpCode::OpObjectSpread: return "OP_OBJECT_SPREAD";
+    case OpCode::OpDefineTemplateRaw: return "OP_DEFINE_TEMPLATE_RAW";
+    case OpCode::OpSetLiteralSlot: return "OP_SET_LITERAL_SLOT";
+    case OpCode::OpIteratorInit:     return "OP_ITERATOR_INIT";
+    case OpCode::OpIteratorNext:     return "OP_ITERATOR_NEXT";
+    case OpCode::OpIteratorSkip:     return "OP_ITERATOR_SKIP";
+    case OpCode::OpIteratorStep:     return "OP_ITERATOR_STEP";
+    case OpCode::OpIteratorDrain:    return "OP_ITERATOR_DRAIN";
+    case OpCode::OpIteratorClose:    return "OP_ITERATOR_CLOSE";
+    case OpCode::OpIsUndefined:      return "OP_IS_UNDEFINED";
+    case OpCode::OpIsNullish:        return "OP_IS_NULLISH";
+    case OpCode::OpObjectPatternInit:     return "OP_OBJECT_PATTERN_INIT";
+    case OpCode::OpObjectPatternInitRest: return "OP_OBJECT_PATTERN_INIT_REST";
+    case OpCode::OpObjectPropGet:         return "OP_OBJECT_PROP_GET";
+    case OpCode::OpObjectRest:            return "OP_OBJECT_REST";
+    case OpCode::OpObjectPatternClose:    return "OP_OBJECT_PATTERN_CLOSE";
+        case OpCode::OpAdd:          return "OP_ADD";
+        case OpCode::OpSubtract:     return "OP_SUBTRACT";
+        case OpCode::OpMultiply:     return "OP_MULTIPLY";
+        case OpCode::OpDivide:       return "OP_DIVIDE";
+        case OpCode::OpModulo:       return "OP_MODULO";
+        case OpCode::OpPower:        return "OP_POWER";
+        case OpCode::OpBitAnd:       return "OP_BIT_AND";
+        case OpCode::OpBitOr:        return "OP_BIT_OR";
+        case OpCode::OpBitXor:       return "OP_BIT_XOR";
+        case OpCode::OpShiftLeft:    return "OP_SHIFT_LEFT";
+        case OpCode::OpShiftRight:   return "OP_SHIFT_RIGHT";
+        case OpCode::OpShiftRightUnsigned: return "OP_SHIFT_RIGHT_UNSIGNED";
+        case OpCode::OpIncrement:    return "OP_INCREMENT";
+        case OpCode::OpDecrement:    return "OP_DECREMENT";
+        case OpCode::OpEqual:        return "OP_EQUAL";
+        case OpCode::OpNotEqual:     return "OP_NOT_EQUAL";
+        case OpCode::OpStrictEqual:  return "OP_STRICT_EQUAL";
+        case OpCode::OpStrictNotEqual: return "OP_STRICT_NOT_EQUAL";
+        case OpCode::OpGreater:      return "OP_GREATER";
+        case OpCode::OpGreaterEqual: return "OP_GREATER_EQUAL";
+        case OpCode::OpLess:         return "OP_LESS";
+        case OpCode::OpLessEqual:    return "OP_LESS_EQUAL";
+        case OpCode::OpNot:          return "OP_NOT";
+        case OpCode::OpBitNot:       return "OP_BIT_NOT";
+        case OpCode::OpNegate:       return "OP_NEGATE";
+        case OpCode::OpTypeOf:       return "OP_TYPE_OF";
+        case OpCode::OpJump:         return "OP_JUMP";
+        case OpCode::OpJumpIfFalse:  return "OP_JUMP_IF_FALSE";
+        case OpCode::OpTry:          return "OP_TRY";
+        case OpCode::OpEndTry:       return "OP_END_TRY";
+        case OpCode::OpThrow:        return "OP_THROW";
+        case OpCode::OpLoop:         return "OP_LOOP";
+        case OpCode::OpCall:         return "OP_CALL";
+        case OpCode::OpCallMethod:   return "OP_CALL_METHOD";
+        case OpCode::OpConstruct:    return "OP_CONSTRUCT";
+        case OpCode::OpReturn:       return "OP_RETURN";
+        case OpCode::OpSwap:         return "OP_SWAP";
+        case OpCode::OpRotate3:      return "OP_ROTATE3";
+        case OpCode::OpToNumber:     return "OP_TO_NUMBER";
+        case OpCode::OpToNumeric:    return "OP_TO_NUMERIC";
+        case OpCode::OpDup2:         return "OP_DUP2";
+        case OpCode::OpRotate4:      return "OP_ROTATE4";
+        case OpCode::OpDeleteSuper:  return "OP_DELETE_SUPER";
+        case OpCode::OpClosure:           return "OP_CLOSURE";
+        case OpCode::OpGetUpvalue:        return "OP_GET_UPVALUE";
+        case OpCode::OpGetUpvalueChecked: return "OP_GET_UPVALUE_CHECKED";
+        case OpCode::OpSetUpvalue:        return "OP_SET_UPVALUE";
+        case OpCode::OpSetUpvalueChecked: return "OP_SET_UPVALUE_CHECKED";
+        case OpCode::OpCloseUpvalues:     return "OP_CLOSE_UPVALUES";
+    }
+    return "UNKNOWN_OPCODE";
+}
+
+} // namespace litebird

@@ -1,0 +1,7 @@
+stage: open
+READ	false
+HIT	[popovertargetaction=show] @ 63.5162,18.5 -> button#
+READ	true
+HIT	[popovertargetaction=hide] @ 181.845,18.5 -> button#
+READ	false
+END

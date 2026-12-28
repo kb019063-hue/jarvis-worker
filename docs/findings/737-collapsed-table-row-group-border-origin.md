@@ -1,0 +1,9 @@
+# Finding 737: Row-group borders painted outside collapsed-edge resolution
+
+A `tbody` bottom border and the bottom border of its last cell occupy the same horizontal table edge. The renderer used to paint them independently: in the measured case, the cell's narrower red border appeared at y=20–21 and the row group's green border followed at y=22–24. The table resolver compared cell and row borders but did not include row-group borders, so it could not select one winner or keep the group from painting again.
+
+The resolver now considers the top/bottom edge of a row group only where its recorded row span begins/ends. At each internal horizontal boundary it applies the existing width-then-style comparison and extends origin precedence to cell over row over row-group. The winning width, style and colour are handed to the touching cells, while the row and row-group container edges are suppressed after participating. Initializing container paint overrides once per table layout preserves suppression when one box has both an internal top and bottom edge.
+
+The exact-pixel reftest `collapsed_table_wider_row_group_border_wins_shared_edge` now sees a single four-pixel green band and white immediately after it. The focused engine suite checks group top/bottom participation, the width win, and equal-width/style ties against row and cell origins. `make -j2 test` passes **758/758** engine suites plus **114/114** cross-origin checks; `make -j2 render-conformance` passes **74/76** pages, with the two unrelated recorded known failures; the focused ASan/UBSan suite passes **1/1**.
+
+Still open: row-group edges at the outer table boundary, vertical collapsed edges, column/column-group/table origins, hidden-border suppression, side/direction ties, and general collapsed-border geometry. The change only resolves row-group origins at internal shared horizontal edges.

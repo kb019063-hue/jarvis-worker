@@ -1,0 +1,32 @@
+<!doctype html><meta charset="utf-8"><title>Shared dash snapshot and native stroke controls</title>
+<style>html,body{margin:0;background:white}canvas{display:block}</style>
+<canvas id="screen" width="320" height="100"></canvas>
+<script>
+(function(){
+ var out=document.getElementById('screen').getContext('2d');
+ for(var kind=0;kind<2;kind++){
+  var owner=kind===0?document.createElement('canvas'):new OffscreenCanvas(160,20);owner.width=160;owner.height=20;
+  var control=owner.getContext('2d');control.strokeStyle='#0000ff';control.lineWidth=2;control.setLineDash([4,4]);control.lineDashOffset=kind;
+  control.beginPath();control.moveTo(0,10);control.lineTo(160,10);control.stroke();
+  out.putImageData(control.getImageData(0,0,160,20),kind*160,0);
+  for(var i=0;i<8;i++){
+   var x=kind===0?document.createElement('canvas').getContext('2d'):new OffscreenCanvas(8,8).getContext('2d');
+   var p=kind===0?CanvasRenderingContext2D.prototype:OffscreenCanvasRenderingContext2D.prototype,fn=x.getLineDash,ok=false;
+   x.setLineDash([2,3]);
+   try{
+    switch(i){
+     case 0:ok=Array.isArray(x.getLineDash())&&Object.getPrototypeOf(x.getLineDash())===Array.prototype;break;
+     case 1:ok=x.getLineDash()!==x.getLineDash();break;
+     case 2:var a=x.getLineDash();a[0]=99;ok=x.getLineDash()[0]===2;break;
+     case 3:ok=structuredClone(x.getLineDash()).join(',')==='2,3';break;
+     case 4:ok=p.getLineDash.call(x).join(',')==='2,3';break;
+     case 5:var other=kind===0?document.createElement('canvas').getContext('2d'):new OffscreenCanvas(8,8).getContext('2d');other.setLineDash([4,5]);ok=fn.call(other).join(',')==='4,5';break;
+     case 6:try{fn.call({});}catch(e){ok=e.name==='TypeError';}break;
+     case 7:var d=Object.getOwnPropertyDescriptor(p,'getLineDash');try{p.getLineDash=function(){return 7;};ok=x.getLineDash()===7;}finally{if(d)Object.defineProperty(p,'getLineDash',d);else delete p.getLineDash;}break;
+    }
+   }catch(e){}
+   out.fillStyle=ok?'#00cc66':'#ff0000';out.fillRect(i*40,20+kind*40,40,40);
+  }
+ }
+})();
+</script>

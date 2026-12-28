@@ -1,0 +1,1975 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    # `unlabeled` is here for one label, `lot` (below): taking it off a pull
+    # request starts the whole of CI on its head.
+    types: [opened, synchronize, reopened, unlabeled]
+  # Lets anyone with a token that can read the repository start this workflow
+  # by hand (Actions UI or `gh workflow run ci.yml --ref main`), e.g. to
+  # re-check main after a flaky job, instead of pushing an empty commit.
+  # Runs the same jobs as a push to main; nothing about the checks changes.
+  workflow_dispatch:
+
+# A newer run of the same pull request stops the older one. Until 22 November
+# 2026 nothing did: every push started twelve jobs that ran to their end, and on
+# 21 November 16 of the 98 runs of pull requests were overtaken by a newer push
+# to the same pull request while they were still going. Nobody reads the result
+# of a run on a commit that is no longer the head, and the jobs it holds are jobs
+# another pull request waits for.
+# A run that is not a pull request's (a push to `main`, one started by hand) is
+# alone in its group, which is its own run id: nothing stops it, and each commit
+# of `main` still gets its whole run.
+#
+# Every job starts at once. Until 24 November 2026 ten of the twelve waited for
+# "Build & unit tests" (`needs:`), five minutes in which a run did nothing
+# else: a run was those five minutes and then its longest job, 17.6 minutes
+# on `main` that night (run 45293924439) where the longest job took 12.5. The
+# wait saved runner time only when the build or a unit suite failed, and the
+# agents run both before they push.
+#
+# Two kinds of run leave jobs out, since 24 November 2026. A run was twelve
+# jobs then, and no more than twenty were seen running at once: at 04:57 that
+# night 19 were running and 25 were waiting for a runner, in six runs, and
+# the lot every finished pull request was waiting for had eight jobs that
+# had not started 4.7 minutes after its push. A pull request was being tested
+# three times over: by its own run, by the lot's, and by the run on `main`
+# after the lot.
+#
+# - **The short run, which is every run of a pull request that nobody asked
+#   more of**: the jobs
+#   of the plain build that take a minute or two ("Build & unit tests",
+#   "Documentation shape", the reftests, and the four corpus jobs: html5lib,
+#   JavaScript, script DOM and URLs, XML and web-platform-tests). The
+#   sanitizer jobs and the deep pages, which are the long ones, are skipped.
+#   While a watch is on, the whole of CI runs on the lot the pull request
+#   lands in, on `main` as it will be, which its own run never saw. A
+#   watch's own pull request (`WATCH:`) always gets every job. With no
+#   watch, `python3 tools/ci/check_pr.py merge N` asks for every job before
+#   it says "ready": it puts the label `lot` on the pull request and takes
+#   it off, and a run that taking a label off started (`unlabeled`, above)
+#   is every job, unless the title begins with `WIP:`. Nothing is merged
+#   by its own agent on a short run.
+#
+#   Until 25 November 2026 a run was short only for a pull request that had
+#   the label `lot` (the landing session put it on at its next look) or a
+#   title that began with `WIP:` (below), and every other push was every
+#   job. A pull request opened without `WIP:` therefore started all of
+#   them: #431 was opened finished at 06:53 UTC that morning and began
+#   sixteen jobs (a run of `main`'s workflow was sixteen then), the lot it
+#   went into was pushed four minutes later, and at 06:58 twenty jobs had
+#   a machine and eleven waited, five of them the lot's (no more than
+#   twenty run at once). In the lot before it, eleven of eighteen jobs
+#   had waited 37 to 95 seconds. Nobody reads the long
+#   jobs of a pull request's own run: the lot's run is the one that lands
+#   it, and `merge N` starts its own.
+#
+#   `WIP:` in the title was put here on 24 November because the label came
+#   too late for the run that needed it least (it still decides one thing:
+#   a run started by taking a label off stays short under it). The
+#   landing session looks every few minutes, and a
+#   pull request's first push is before any look: at 18:10 UTC on 24
+#   November three pull requests that had just been opened each started all
+#   fourteen jobs, and the lot of 18:12, which one finished pull request was
+#   waiting for, had ten jobs without a runner two and a half minutes after
+#   its push (no more than twenty run at once). Work in progress is not
+#   merged on any run; when the `WIP:` is off, every job runs before a merge:
+#   in the lot while a watch is on, and with no watch because `merge N`
+#   starts them (it puts the label on and takes it off when there is none).
+#
+#   For its first four hours the short run was the first two of those jobs
+#   and no more. On 24 November two lots in a row failed for it (pushed
+#   08:38 and 08:44 UTC): #368 failed one case of the html5lib corpus and
+#   #366 was in both, their own runs were green because those jobs were not
+#   in them, and the lot's run names the job that failed and not the pull
+#   request. Three others waited sixteen minutes more, and which of the two
+#   it was had to be found by building each alone. The corpus jobs take 12
+#   to 70 seconds each when the objects are in ccache; with them in its own
+#   run, a pull request that breaks a corpus fails by itself, within two
+#   minutes of its push, and `watch.sh lot` says which one it was.
+# - **The run on `main` after the last merge of a lot** (`[objects only]` in
+#   that merge's message, written by `tools/watch/watch.sh land`): the lot's
+#   run passed every job on that very tree minutes before. What this run is
+#   for is the compiled objects every pull request's runs start from, so it
+#   builds twice, keeps them, and runs the unit suites of the plain build.
+#
+# Every other run is every job: a push to `main` that is not that merge, a
+# run started by hand, a watch's own pull request, and the run `merge N`
+# starts on a pull request.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build & unit tests
+    runs-on: ubuntu-latest
+    # No job runs longer than this (the same line in every job below).
+    # Without it GitHub ends a job after six hours and nothing else does:
+    # one suite that never returned would hold a pull request, and the lot
+    # it is in, for that long. Of the last 437 runs that ended (23 to 28
+    # November 2026) the longest took 27.5 minutes from its start to its
+    # end, every job and the wait for machines included; in the slowest lot
+    # of 28 November the longest job took 8.5.
+    # At the limit GitHub cancels the job. Whether its last step, `if:
+    # failure()`, still runs then has not been tried here, so a step that
+    # runs through tools/ci/logged.sh is stopped by that first, after 30
+    # minutes, as a failure, with the end of what it printed in the
+    # annotations. The steps of the deep-pages and sanitizer jobs do not
+    # run through it: for them this line is the only limit.
+    timeout-minutes: 45
+    defaults:
+      run:
+        # A step that fails keeps what it printed, for the last step of the
+        # job to say as annotations (tools/ci/logged.sh says why).
+        shell: bash tools/ci/logged.sh {0}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile through ccache, with the objects of main's last run
+        uses: ./.github/actions/ccache
+        with:
+          objects: plain
+      - name: The published numbers are still true
+        # README.md said 1124 / 1150 (97.6%) while the two integers divide to
+        # 97.7, and ROADMAP.md's baseline quoted a corpus two phases old. This
+        # derives what can be derived — the arithmetic, the two corpus totals,
+        # the suite count — instead of trusting a sentence. Seconds, not
+        # minutes: it runs before the build so a wrong number fails first.
+        # The suite count is the one it only reports: README.md is allowed to
+        # be behind, because no pull request edits that count any more.
+        run: make check-numbers
+      - name: Every part of the sanitizer run has a job
+        # `make asan-core` is nine parts in the Makefile, and the jobs at the
+        # end of this file run them side by side. A part that is in
+        # the Makefile and in no job would fail nothing: the run would be
+        # green and the check not made. This step fails instead. It reads the
+        # two files and needs no build.
+        run: |
+          python3 tools/ci/check_ci_parts.py --self-test
+          python3 tools/ci/check_ci_parts.py
+      - name: Build
+        run: make -j"$(nproc)"
+      - name: What ccache had for it, as a notice on the run
+        if: always()
+        run: |
+          if command -v ccache >/dev/null 2>&1; then
+            echo "::notice title=ccache, plain build::$(ccache -s 2>/dev/null | grep -E 'Cacheable calls|Hits|Misses|Cache size' | tr -s ' ' | tr '\n' ';') ccache itself: ${CCACHE_FROM:-?}"
+          fi
+      - name: Keep the objects for the runs that follow
+        # A run on main saves them: every pull request can read what
+        # such a run saved, and nobody else what a pull request's run
+        # did. A watch's own pull request saves them too, for itself:
+        # its next lot is pushed a minute after this one has landed,
+        # before main's run has saved anything, and holds the same
+        # carried pull requests again (.github/actions/ccache/action.yml).
+        if: github.event_name != 'pull_request' || startsWith(github.event.pull_request.title, 'WATCH:')
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.ccache
+          key: ccache-plain-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Engine test suites
+        run: make test
+      - name: The bytecode VM answers as the tree-walker does, and refuses what its list says it refuses
+        # `make verify-bytecode` was in the Makefile since Phase 259 and in no
+        # job. On 4 December 2026 #747 made a duplicate declaration the
+        # SyntaxError it is. Eight of the programs that the list in
+        # tools/conformance/verify_bytecode_agreement.py holds because the
+        # bytecode compiler refuses them declare a name twice: the parser
+        # refused them first from then on, and the check counts a program on
+        # that list that is no longer refused as a failure. No run said so.
+        # The landing session's sandbox ran the target, the pull request
+        # went back for it, and it was merged all the same at the head it
+        # went back at: the rule on `main` asks for this job, and this job
+        # did not ask the question. `main` failed the target for 35
+        # minutes, on every branch that had `main` in it, until #772 took
+        # the eight out.
+        # It is here, and not in a job of its own, because this is one of
+        # the two jobs that rule asks for, and every push gets it: a head
+        # that fails it cannot be merged. It compiles one more file, links
+        # it with the objects of the build above and runs some 850 short
+        # programs: six seconds in the landing session's sandbox.
+        run: make verify-bytecode
+      - name: Shell labels cannot inject terminal controls
+        run: make verify-terminal-shell-safety
+      - name: Worker error diagnostics cannot inject terminal controls
+        run: make verify-worker-terminal-safety
+      - name: Uncaught JavaScript diagnostics cannot inject terminal controls
+        run: make verify-js-error-terminal-safety
+      - name: CLI file and navigation errors cannot inject terminal controls
+        run: make verify-cli-error-terminal-safety
+      - name: A page's own text cannot inject terminal controls through a dump
+        run: make verify-page-text-terminal-safety
+      - name: CSS and paint dumps filter UTF-8 terminal controls
+        run: make verify-css-paint-terminal-safety
+      - name: Console output filters UTF-8 terminal controls
+        run: make verify-console-terminal-safety
+      - name: Bytecode dumps filter UTF-8 terminal controls
+        run: make verify-bytecode-terminal-safety
+      - name: CLI and REPL echoes filter UTF-8 terminal controls
+        run: make verify-cli-echo-terminal-safety
+      - name: Layout dumps filter UTF-8 terminal controls
+        run: make verify-layout-terminal-safety
+      - name: Pathless URL references agree with Node
+        run: make verify-relative-navigation
+      - name: Path-bearing URL references agree with Node
+        run: make verify-path-resolution
+      - name: GC invariants hold through the shell
+        # Unreachable cycles and closure captures must be reclaimed, churn
+        # must not grow the live set, what a global names must stay intact.
+        # `make test` checks the same in-process; this checks the path the
+        # shell takes. Seconds.
+        run: make gc-oracle
+      - name: Shaping comparator negative controls (not engine conformance)
+        run: make shaping-oracle-self-test
+      - name: Bidi conformance (Unicode's own two suites)
+        run: make bidi-conformance
+      - name: Encoding tables match whatwg/encoding's own index files
+        # The tool behind `verify-encoding-tables` asks each decoder whether it
+        # agrees with the table it reads, and a decoder and its table can be
+        # wrong together. This fetches the standard's index files at a pinned
+        # digest and compares all 91,441 positions. Shown to fail on three
+        # injected defects (a single-byte entry, a Big5 pointer, a gb18030
+        # range), each reported as one mismatch. Seconds once cached.
+        run: make verify-encoding-index
+      - name: Sized-float index keeps placements fast
+        # Full CLI parse + layout + dump of packed, mixed-side, and cleared
+        # 1k/10k floats. The old repeated band sweep takes 5-12 seconds at
+        # 10k locally; indexed placement takes ~0.1 seconds.
+        run: make bench-floats
+      - name: Map and Set iterators preserve cursor semantics
+        # Node-recorded Map/Set cases retain two live cursors through
+        # compaction, insertion, clear, and a terminal next() result.
+        run: make verify-collection-iterators
+      - name: Map and Set completed iterators stay flat without gc
+        # Two equal 8,192-loop batches run in one VM process. The later batch
+        # may take at most 2.25 times the earlier one plus 40 ms; a cursor
+        # registry that rescans every old iterator grows far beyond that.
+        run: make bench-collections
+      - name: Style-heavy inline pages share ComputedStyle
+        # 100k repetitions of `word <b>bold</b>`, links, and styled spans.
+        # Copying ComputedStyle inline per box/fragment took 602-1382 MiB RSS;
+        # deduplicated SharedComputedStyle keeps peak RSS well under 500 MiB.
+        run: make bench-styles
+      - name: Smoke-test the CLI
+        run: ./build/litebird examples/hello.html --dump-dom-webplatform
+      - name: CSS whitespace stays linear and keeps the same paint
+        # Ten parser/resolver paths, each at 30,000 and 300,000 spaces. Every
+        # padded page is compared with its compact form; the old front-erasure
+        # loops took over 20 s on the large cases. The limit is generous for
+        # a shared runner but far below the quadratic cost.
+        run: make bench-css
+      - name: Attribute-list end removals stay linear
+        # Six DOM cases at 50,000 attributes: front/back/alternating drains,
+        # front-half update/reinsert, namespaces, and short-list churn. Each
+        # must print the expected checksum; the old front erase took seconds.
+        run: make bench-attributes
+      - name: Tokenizer attribute names stay linear
+        # Seven page shapes at 50,000 attribute occurrences: distinct names,
+        # every name twice, uppercase repeats, long names, the four value
+        # spellings, many small tags, and an end tag. Each dump must equal the
+        # tree the markup means; the old per-name scan took 3.5 s on the wide
+        # cases and the limit is 1 s.
+        run: make bench-tokenizer-attributes
+      - name: Page fetch cannot read arbitrary local files
+        # A web document must not read a marker file by path, file: URL, or
+        # relative reference; a file: document keeps local access.
+        run: make security-fetch
+      - name: HTTPS rejects untrusted and wrong-identity certificates
+        run: make security-https
+      - name: Worker MIME/static-module policy, EventTarget dispatch, and startup/exit stability
+        # Verifies WHATWG JavaScript MIME enforcement over HTTP/data:, a static
+        # module-worker graph, classic importScripts origin/MIME checks, error
+        # listener dispatch, and 60x concurrent 4-worker startup/exit runs (0 crashes).
+        run: make security-worker
+      - name: WebSocket wss:// TLS, Fetch Origin/mixed-content policy, API validation, and teardown stability
+        # Verifies wss:// TLS verification (CA, DNS SAN + SNI, IPv4 SAN, expired/wrong-SAN/untrusted/plaintext rejection),
+        # Fetch Origin & mixed-content rules across https:/http:/file:/sandbox, relative URLs,
+        # WHATWG DOMException validation/close semantics, and 60x concurrent wss:// exit stability.
+        run: make security-websocket
+      - name: JPEG, GIF, and SVG differential verification and mutation fuzzing
+        # Verifies Baseline/Progressive JPEG and GIF87a/89a decoding pixel-by-pixel
+        # against ImageMagick/libjpeg when available, real-world SVG rendering,
+        # animated-GIF playback at frozen instants against the corpus oracle,
+        # and runs 1,800 mutated JPEG/GIF/SVG inputs through media_check.
+        run: |
+          make verify-media
+          make verify-avif
+          make verify-gif-animation
+          make fuzz-media
+      - name: Audio/Video, WebCodecs, and WebGL spec conformance oracle
+        # Runs 25 spec-backed cases across HTMLMediaElement (<audio>/<video>),
+        # MediaSource/Web Audio, WebCodecs, and WebGL 1/2 with KNOWN/FIXED gating
+        # and 5 built-in negative controls.
+        run: make verify-media-webgl-codecs
+      - name: CSS Color 4/5 rational oracle, WPT vectors, and fuzzing
+        # Cross-checks all 15 color spaces against an independent exact-rational
+        # Python W3C CSS Color 4 oracle, verifies §13.2 OKLCH gamut mapping,
+        # WPT valid/invalid computed vectors, and 5,000 adversarial fuzz inputs.
+        run: |
+          make verify-color
+          make fuzz-color
+      - name: RFC 7932 Brotli vector, bomb-cap, and mutation fuzz verification
+        # Verifies pure C++20 RFC 7932 Brotli decoding across built-in edge
+        # vectors, exact bomb-cap boundaries, invalid headers, and 2,000
+        # truncation/bit-flip/random fuzz inputs (live Node differential checks
+        # also run in js-conformance where Node 22 is provisioned).
+        run: |
+          make verify-brotli BROTLI_VERIFY_FLAGS=--skip-node
+          make fuzz-brotli BROTLI_VERIFY_FLAGS=--skip-node
+      - name: Mock-server network fuzzing
+        # Serves 57 curated + 150 seeded-mutated hostile responses — status
+        # lines, headers, chunked framing, encodings, redirects, drips — from a
+        # loopback mock server to the real CLI (tools/fuzz/fuzz_network.py),
+        # grading the exit code, the stated reason, the rendered body, and
+        # every request the engine sends against finding 17's well-formedness.
+        # Four planted faults must be caught failing before the corpus runs;
+        # KNOWN cases are rows of docs/tasks/ and report without failing.
+        # The make target (`make fuzz-network`, a part of `make fuzz` and of
+        # `make asan-fuzz`) is the one place the invocation lives: this step
+        # gives it to the target, so the two halves say one thing.
+        run: make fuzz-network
+      - name: Collection at a safe point changes nothing a program can see
+        # The negative control first (three cases the harness must be caught
+        # failing on), then 28 corpus cases at three seeds, then the 678 DOM
+        # pages at interval 2. The oracle is each program's own un-stressed
+        # output; a case whose stress run served no collection fails, so this
+        # cannot go green by not collecting. `make verify-gc-stress-full` runs
+        # interval 1 over the whole JS corpus and is not in CI.
+        run: make verify-gc-stress
+      - name: What failed, as annotations
+        # The failed step's output, cut to what matters, where the log
+        # cannot be fetched (tools/ci/logged.sh kept it). `shell: bash`: this
+        # step is not itself run through logged.sh.
+        if: failure()
+        shell: bash
+        run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"
+
+
+  docs:
+    name: Documentation shape
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Not after the last merge of a lot (the top of this file). It is part of
+    # the short run.
+    if: ${{ !(github.event_name == 'push' && contains(github.event.head_commit.message, '[objects only]')) }}
+    defaults:
+      run:
+        # A step that fails keeps what it printed, for the last step of the
+        # job to say as annotations (tools/ci/logged.sh says why).
+        shell: bash tools/ci/logged.sh {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The check diffs against the base branch, so it needs that ref and
+          # not only the pull request's merge commit.
+          fetch-depth: 0
+      - name: Fetch the base branch
+        run: git fetch --no-tags --depth=1 origin "${{ github.base_ref || 'main' }}"
+      - name: next_ids parses what it is trusted for
+        # The allocator reads phase and finding numbers out of prose that was
+        # not written for it. These are the cases it is trusted for, and the
+        # claim protocol is only as good as they are.
+        run: python3 tools/next_ids.py --self-test
+      - name: check_pr reads a claim the way AGENTS.md writes one
+        # The lines a pull request opens with are read by the tool that says
+        # "ready" before a merge. These are the forms it is trusted for, and
+        # it asks GitHub nothing here.
+        run: python3 tools/ci/check_pr.py --self-test
+      - name: check_suites reads a suite's opening the way a merge does
+        # Two branches that each add a suite sharing the six-line page prologue
+        # merge into two conflict regions with the prologue outside both, so
+        # "take ours" and "take theirs" each produce a function with the other's
+        # body. These are the shapes it is trusted for, and it builds nothing.
+        run: python3 tools/ci/check_suites.py --self-test
+      - name: Where the suites are, and how each begins
+        # A suite is a file of its own in tests/suites/, in the form its README
+        # gives; a new one written into tests/test_suite.cpp fails here (26
+        # were, from 23 to 28 November 2026, and nothing said so). A suite of
+        # that file that writes its own page is counted, not failed, while they
+        # are being converted. One that uses TestPage *and* sets its own URL is
+        # a failure, because that is the helper's page used for another document.
+        run: python3 tools/ci/check_suites.py
+      - name: check_numbers reads a marked figure the way the documents write one
+        # `make metrics` rewrites the text in front of every marker, and the
+        # wrong shape there is a document rewritten and still plausible. These
+        # are the figures and shapes it is trusted for, and it asks the tree
+        # nothing here.
+        run: python3 tools/ci/check_numbers.py --self-test
+      - name: check_rows reads the table "Open tasks" the way a merge does
+        # Two rows of that table that touch are two changes git cannot
+        # merge. The tool that keeps an empty row between them is tested
+        # here on small tables of its own; the table itself is only
+        # reported on, by check_docs.py below.
+        run: python3 tools/ci/check_rows.py --self-test
+      - name: The watch's own tools read what they are given the way they say
+        # carry_rows.py carries a pull request whose only conflict is a row
+        # of "Open tasks"; run_stretches.py decides whether the unit suites,
+        # run as several processes, were every suite. Both are tested on
+        # fixed texts, and every script of tools/watch/ must at least be one.
+        # logged.sh is the shell these very steps run in: it is tested on
+        # small scripts for the exit status it gives and the file it keeps.
+        # run_report.py says what a run did from what the API answers: it
+        # is tested on answers written down, and asks GitHub nothing here.
+        # rule.py reads back the rule the person sets on main and says what
+        # in it would stop a merge: tested on rulesets written down, the
+        # person's own among them. takeable_test.sh asks watch.sh's
+        # `takeable` what it takes into a lot, with and without that rule.
+        # land_test.sh runs watch.sh's `build` and `land` in a repository
+        # it makes, against a `gh` that answers what each case says: what
+        # is merged, in which order, and that nothing is when one of the
+        # lot cannot be; and `hour`, which moves a watch's hour once.
+        # takeup_test.sh runs takeup.sh the same way: what is put back of
+        # a watch that was cut off, and what is left alone when the files
+        # are not the ones it expects. tasks.py reads the table "Open tasks" for an
+        # agent, so that nobody has to read 277 KB to choose a row.
+        # enough_memory.sh tells a machine as small as an agent's sandbox
+        # that `make asan` and `make deep` are not run there, and
+        # one_suite.py runs the one suite that is: both are tested on
+        # machines and binaries written down.
+        run: |
+          python3 tools/tasks.py --self-test
+          python3 tools/watch/carry_rows.py --self-test
+          python3 tools/watch/rule.py --self-test
+          python3 tools/ci/gate.py --self-test
+          python3 tools/ci/run_stretches.py --self-test
+          python3 tools/ci/run_report.py --self-test
+          for f in tools/watch/*.sh; do bash -n "$f" || exit 1; done
+          bash tools/watch/takeable_test.sh
+          bash tools/watch/land_test.sh
+          bash tools/watch/takeup_test.sh
+          bash tools/ci/logged.sh --self-test
+          sh tools/ci/enough_memory.sh --self-test
+          python3 tools/ci/one_suite.py --self-test
+          python3 tools/ci/annotate_failure.py --self-test
+          python3 tools/watch/carry_ledger.py --self-test
+          # record.py counts, agent by agent, the lines of the board that say
+          # something was wrong with a pull request (6 December 2026).
+          python3 tools/watch/record.py --self-test
+          # carry_lines.py carries a conflict in neighbouring lines of README.md
+          # that each side changed in place (#838, 6 December 2026).
+          python3 tools/watch/carry_lines.py --self-test
+          # compare.py holds a trial's page against the reference browser:
+          # what main has as the browser has it and a pull request has not
+          # is lost, and is why it goes back (8 December 2026).
+          python3 tools/watch/compare.py --self-test
+          # paint_lines.py reads what a page is painted with, for the same
+          # comparison: what is drawn, not what the engine tells of it.
+          python3 tools/watch/paint_lines.py --self-test
+      - name: The same tests of the tools, 400 days from now
+        # A test with a date written into it passes until the clock has gone
+        # far enough, and then fails in every run at once: on 6 December
+        # 2026, from 03:04 UTC, tools/watch/takeup_test.sh did (its board was
+        # dated 4 December, and the tool reads the board "since two days
+        # ago"), this job failed with it on every head commit, and nothing
+        # could be merged for 33 minutes. clock_test.sh runs every tool's own
+        # test that this file runs and that needs no build, with the clock
+        # moved by 400 days and 13 hours (libfaketime, built by pip). Where
+        # the library cannot be had it says so in a notice and passes: a
+        # download that failed is not a test that failed.
+        run: |
+          bash tools/ci/clock_test.sh --self-test
+          bash tools/ci/clock_test.sh
+      - name: The documents keep their shape and stay under their budgets
+        # ARCHITECTURE.md is 84% phase write-ups and AUDIT.md is 53 resolved
+        # findings of 61. Both are frozen as append targets; new write-ups go
+        # in docs/ (AGENTS.md, "Notice — read this first"). The budgets come
+        # down as the migration proceeds, never up to let a pull request pass.
+        run: python3 tools/ci/check_docs.py
+      - name: What failed, as annotations
+        # The failed step's output, cut to what matters, where the log
+        # cannot be fetched (tools/ci/logged.sh kept it). `shell: bash`: this
+        # step is not itself run through logged.sh.
+        if: failure()
+        shell: bash
+        run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"
+
+  render-conformance:
+    name: Render reftests (pixels)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Not after the last merge of a lot (the top of this file). It is part of
+    # the short run.
+    if: ${{ !(github.event_name == 'push' && contains(github.event.head_commit.message, '[objects only]')) }}
+    defaults:
+      run:
+        # A step that fails keeps what it printed, for the last step of the
+        # job to say as annotations (tools/ci/logged.sh says why).
+        shell: bash tools/ci/logged.sh {0}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile through ccache, with the objects of main's last run
+        uses: ./.github/actions/ccache
+        with:
+          objects: plain
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Build
+        run: make -j"$(nproc)"
+      - name: Two-build pixel comparator negative controls
+        run: make diff-render-self-test
+      - name: Reftests
+        # `ROADMAP.md` Tier 1 row 8: "Nothing measures a pixel." This measures
+        # them. Every page in tests/render/reftests.json is rendered, and the
+        # PNG is read back by tools/conformance/render_check.py's own decoder —
+        # the engine is not asked to grade its own writer — then compared with
+        # what the reftest asserts, exactly, with no tolerance.
+        run: make render-conformance
+      - name: Compare a real build with itself
+        run: make diff-render BEFORE=build/litebird AFTER=build/litebird DIFF_RENDER_ARGS="--filter inline_"
+      - name: What failed, as annotations
+        # The failed step's output, cut to what matters, where the log
+        # cannot be fetched (tools/ci/logged.sh kept it). `shell: bash`: this
+        # step is not itself run through logged.sh.
+        if: failure()
+        shell: bash
+        run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"
+  conformance:
+    name: DOM conformance (html5lib corpus)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Not after the last merge of a lot (the top of this file). It is part of
+    # the short run.
+    if: ${{ !(github.event_name == 'push' && contains(github.event.head_commit.message, '[objects only]')) }}
+    defaults:
+      run:
+        # A step that fails keeps what it printed, for the last step of the
+        # job to say as annotations (tools/ci/logged.sh says why).
+        shell: bash tools/ci/logged.sh {0}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile through ccache, with the objects of main's last run
+        uses: ./.github/actions/ccache
+        with:
+          objects: plain
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build
+        run: make -j"$(nproc)"
+      - name: Tree-construction scoreboard
+        run: make conformance
+      - name: Enforce the conformance floor
+        # The corpus is fixed, so the score is deterministic. Raise this floor as
+        # the parser improves; it exists to catch regressions.
+        #
+        # NOTE: this used to be a bare multi-line `run:` value whose second line
+        # started at column 1, which is not valid YAML. The whole workflow file
+        # failed to parse, so every run reported "workflow file issue" and no job
+        # ever executed. Keep it as a block scalar.
+        #
+        # The floor is 1,973 of the 1,973 cases of the corpus Phase 76 vendored
+        # from web-platform-tests. Since Phase 95 the dump path runs the page's
+        # scripts as the parser reaches them, and since Phase 101 Noah's Ark
+        # compares the attributes on the tokens, so all six `scripted_*.dat`
+        # cases pass. Any case that stops passing is a regression.
+        run: |
+          set -euo pipefail
+          python3 tools/conformance/run_tree_construction.py --quiet --json build/conformance.json
+          python3 -c "import json,sys; r=json.load(open('build/conformance.json')); print(f\"conformance: {r['passed']}/{r['total']} = {r['rate']:.1f}%\"); sys.exit(0 if r['passed'] >= 1973 else 1)"
+      - name: Random pages against parse5
+        # The corpus is the inputs somebody wrote. This is 6,000 pages and
+        # fragments nobody wrote, a few dozen misnested tags each, parsed here
+        # and by parse5: no tree may differ. It is what found that <br/> closed
+        # the paragraph it stood in, which no corpus case writes. parse5 8.1.1
+        # is fetched from the npm registry into build/parse5 and compared in a
+        # copy with nine rules corrected to the standard's
+        # (tools/conformance/diff_trees.py says which and why).
+        run: make diff-trees
+      - uses: actions/upload-artifact@v4
+        with:
+          name: conformance-report
+          path: build/conformance.json
+      - name: What failed, as annotations
+        # The failed step's output, cut to what matters, where the log
+        # cannot be fetched (tools/ci/logged.sh kept it). `shell: bash`: this
+        # step is not itself run through logged.sh.
+        if: failure()
+        shell: bash
+        run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"
+
+  js-conformance:
+    name: JavaScript conformance (Node-verified corpus)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Not after the last merge of a lot (the top of this file). It is part of
+    # the short run.
+    if: ${{ !(github.event_name == 'push' && contains(github.event.head_commit.message, '[objects only]')) }}
+    defaults:
+      run:
+        # A step that fails keeps what it printed, for the last step of the
+        # job to say as annotations (tools/ci/logged.sh says why).
+        shell: bash tools/ci/logged.sh {0}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile through ccache, with the objects of main's last run
+        uses: ./.github/actions/ccache
+        with:
+          objects: plain
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          # The expectations in tests/js-conformance were recorded with Node 22.
+          node-version: "22"
+      - name: Build
+        run: make -j"$(nproc)"
+      - name: Check the corpus against Node.js
+        # Every expected output must be what a real engine prints. If this step
+        # fails, an expectation is wrong; it says nothing about Litebird.
+        run: python3 tools/conformance/run_js_conformance.py --reference "node -e" --quiet
+      - name: The test262 runner reads a file as it stands
+        # Two tests in built-ins/Function/prototype/toString/ are written with
+        # CR alone, because Function.prototype.toString must answer a source
+        # text unchanged. The runner read them with universal newlines, so it
+        # reported two failures the engine does not have (15,442 against the
+        # real 15,444). No engine and no suite: seconds.
+        run: make test262-runner-self-test
+      - name: JavaScript scoreboard
+        run: make js-conformance
+      - name: Enforce the JavaScript floor
+        # The corpus is fixed and timers run on a virtual clock, so the score
+        # does not vary: 1085 of 1112 pass (raised by 65 in finding 69 with
+        # tests/js-conformance/iteration.dat, 17 in finding 66 with
+        # string_unicode.dat, 4 in finding 65 across construct.dat and
+        # lexical.dat, and 25 in finding 61 with regexp_unicode.dat, on top
+        # of finding 50/51/42/49).
+        # 1128 of 1152 on 18 November: Phases 65 and 68 added 40 cases, and
+        # 43 more pass than when the floor was last raised. It stayed at 1085
+        # meanwhile, where 43 cases could have stopped passing without this
+        # step saying so.
+        # Raise the floor as the engine improves; it exists to catch regressions.
+        run: |
+          set -euo pipefail
+          python3 tools/conformance/run_js_conformance.py --quiet --json build/js-conformance.json --min-pass 1202
+      - name: String-heavy scripts against Node.js
+        # Each script does work in step with its input (read a long string once,
+        # append to one many times). The limit is 3 s and the slowest takes a
+        # fifth of a second, so this fails on a cost that grows with the square
+        # of the length, not on a slow runner. It also compares results.
+        run: make bench
+      - name: Surrogate halves appended one at a time stay linear
+        # Six scripts (20k, 40k, kept prefixes, read between halves, indexOf
+        # between halves, and substring slice read then completed), best of
+        # three, with a limit of one second against Node.js.
+        run: make bench-surrogates
+      - name: Promise combinators resolve before advancing the iterator
+        # Four reference-checked adversarial cases in async.dat: an unbounded
+        # iterator must be closed when resolve/then throws; the old walk
+        # advanced forever before it looked at the first yielded value.
+        run: make verify-promise-iterators
+      - name: Generator delegation against Node.js
+        run: python3 tools/conformance/verify_async_generator.py
+      - name: Eval context, declaration instantiation, and early errors against Node.js
+        run: python3 tools/conformance/verify_eval_context.py
+      - name: With statements and object environment records against Node.js
+        run: python3 tools/conformance/verify_with_statement.py
+      - name: Promise subclass capabilities and chains against Node.js
+        # 22 programs answering questions about NewPromiseCapability, species,
+        # chain value propagation, thenable adoption and rejecting through a
+        # `then` with no handler: each run through the engine and Node.js, and
+        # the two outputs required to be equal, line for line (Phase 196).
+        run: python3 tools/conformance/verify_promise_subclass.py
+      - name: Garbage-collector residue is flat across loop sizes
+        # 15 churn shapes -- promise reactions, chained reactions, bind, timers,
+        # intervals and listeners -- each run at 200 and at 2,000 iterations,
+        # requiring the residue after the queue drains to be the same at both
+        # sizes. A leak grows with the loop; a backlog does not. The row this
+        # replaces counted `alive_cells` mid-loop and read the queue's depth as
+        # garbage (Phase 227, finding 231).
+        run: python3 tools/conformance/verify_gc_residue.py
+      - name: String results against Node.js
+        # 36 subject strings through every string method and 51 regular
+        # expressions: 50,580 results, each compared with what Node computes on
+        # the spot. Phase 55 dropped the ceiling from 95 to 71; Phase 60 landed
+        # Unicode 17.0 normalization, full/locale case mapping, and CLDR 48 root
+        # collation, bringing the ceiling to 0 (50,580/50,580 equal to Node).
+        run: make diff-strings
+      - name: RegExp Unicode 17.0, v-mode, d-mode, and ES2025 differential & spec verification
+        # Cross-checks 88 curated + 500 seeded fuzz Unicode/v-mode/d-mode
+        # RegExp patterns against Node.js (0 discrepancies) plus 112 direct
+        # ES2025 assertions (modifiers, duplicate named groups, RegExp.escape).
+        run: make verify-regexp
+      - name: String Unicode 17.0 normalization, case mapping, and CLDR 48 collation verification
+        # Exhaustively sweeps all 1,114,112 code points x 11 ops (12.25M checks),
+        # 1,112 curated+fuzz multi-char strings, 1,038 collation pairs, and 25
+        # ECMA-262/ECMA-402 validation checks against Node.js (0 discrepancies).
+        run: make verify-string-unicode
+      - name: RFC 7932 Brotli differential verification against Node.js zlib
+        # Differential-tests quality 0..11, window bits 10..24, all modes,
+        # >1 MiB streams, dictionary transforms, bomb caps, and 2,000 fuzzed
+        # inputs against Node 22 zlib.brotliCompressSync.
+        run: |
+          make verify-brotli
+          make fuzz-brotli
+      - uses: actions/upload-artifact@v4
+        with:
+          name: js-conformance-report
+          path: build/js-conformance.json
+      - name: What failed, as annotations
+        # The failed step's output, cut to what matters, where the log
+        # cannot be fetched (tools/ci/logged.sh kept it). `shell: bash`: this
+        # step is not itself run through logged.sh.
+        if: failure()
+        shell: bash
+        run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"
+
+  dom-conformance:
+    name: Script DOM conformance (jsdom-verified corpus) and URLs (web-platform-tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Not after the last merge of a lot (the top of this file). It is part of
+    # the short run.
+    if: ${{ !(github.event_name == 'push' && contains(github.event.head_commit.message, '[objects only]')) }}
+    defaults:
+      run:
+        # A step that fails keeps what it printed, for the last step of the
+        # job to say as annotations (tools/ci/logged.sh says why).
+        shell: bash tools/ci/logged.sh {0}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile through ccache, with the objects of main's last run
+        uses: ./.github/actions/ccache
+        with:
+          objects: plain
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          # jsdom 31, which recorded the expectations, needs Node 20 or later.
+          node-version: "22"
+      - name: Build
+        run: make -j"$(nproc)"
+      - name: Check the corpus against jsdom
+        # Every expected output must be what jsdom prints. If this step fails,
+        # an expectation is wrong; it says nothing about Litebird. jsdom
+        # 31.0.0 is fetched from the npm registry into build/jsdom.
+        run: python3 tools/conformance/run_dom_conformance.py --reference --quiet
+      - name: DOM scoreboard
+        run: make dom-conformance
+      - name: Enforce the DOM floor
+        # The corpus is fixed and timers run on a virtual clock, so the score
+        # is deterministic. Every case passes today; one that stops passing is
+        # a regression.
+        run: |
+          set -euo pipefail
+          python3 tools/conformance/run_dom_conformance.py --quiet --json build/dom-conformance.json --min-pass 678
+      - name: URL scoreboard (web-platform-tests data)
+        # tests/url holds the URL parsing and setter cases browsers are tested
+        # with. The floor in the Makefile is the number that pass today; the
+        # rest are host names outside ASCII (see tests/url/README.md).
+        run: make url-conformance
+      - name: WebAssembly (the specification's scripts, web-platform-tests)
+        run: make wasm-conformance
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dom-conformance-report
+          path: build/dom-conformance.json
+      - name: What failed, as annotations
+        # The failed step's output, cut to what matters, where the log
+        # cannot be fetched (tools/ci/logged.sh kept it). `shell: bash`: this
+        # step is not itself run through logged.sh.
+        if: failure()
+        shell: bash
+        run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"
+
+  xml-and-wpt:
+    name: XML (W3C suite, Expat and libxml2) and web-platform-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Not after the last merge of a lot (the top of this file). It is part of
+    # the short run.
+    if: ${{ !(github.event_name == 'push' && contains(github.event.head_commit.message, '[objects only]')) }}
+    defaults:
+      run:
+        # A step that fails keeps what it printed, for the last step of the
+        # job to say as annotations (tools/ci/logged.sh says why).
+        shell: bash tools/ci/logged.sh {0}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile through ccache, with the objects of main's last run
+        uses: ./.github/actions/ccache
+        with:
+          objects: plain
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Build
+        run: make -j"$(nproc)"
+      - name: The XML suite archive
+        # The W3C XML Conformance Test Suite is not in the repository
+        # (tests/xml/README.md says why). The runner downloads it from the
+        # W3C or, failing that, from a public copy on GitHub, and uses it
+        # only if its SHA-256 is the one pinned in the runner. This cache
+        # saves the download; a cached file with another hash is thrown away.
+        uses: actions/cache@v4
+        with:
+          path: build/xml-conformance/xmlts20130923.zip
+          key: xmlts20130923-f9510b3532926e1b4c2e54855b021e4b8a66ec98a5337dcf4ff07e8a41968deb
+      - name: XML scoreboard (W3C XML Conformance Test Suite)
+        # 1,718 documents apply to a parser that does not validate, knows
+        # namespaces, reads no external entity and follows XML 1.0 Fifth
+        # Edition. Each must be accepted or refused as the suite says, 261
+        # with the canonical form the suite gives. All of them pass; the
+        # floor in the Makefile is that number. All 2,585 documents are run:
+        # none may crash the parser or run out of time.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: make xml-conformance
+      - name: Generated XML against Expat and libxml2, and the serializer's round trip
+        # 4,000 documents nobody wrote, half of them damaged, read by
+        # Litebird, by Expat (Firefox's parser) and by libxml2 (Chrome's and
+        # Safari's): no document the two read alike may be read otherwise.
+        # Then 3,000 trees with colliding prefixes, written by XMLSerializer
+        # and read back by Litebird and by Expat: each must be the same tree.
+        run: |
+          python3 -m pip install --quiet lxml
+          make diff-xml
+      - name: Web Platform Tests (dom/nodes, domparsing, encoding)
+        # The tests browsers are tested with, 103 files run with their own
+        # testharness.js (the encoding/ ones say what a byte means in each
+        # legacy encoding, so this is where the WHATWG tables are checked).
+        # The floor in the Makefile is the number of subtests that pass today;
+        # each that does not is listed with its reason in
+        # tests/wpt/expected-failures.txt. The step also fails on a failure
+        # that is not listed and on a listed subtest that has begun to pass.
+        run: make wpt
+      - name: What failed, as annotations
+        # The failed step's output, cut to what matters, where the log
+        # cannot be fetched (tools/ci/logged.sh kept it). `shell: bash`: this
+        # step is not itself run through logged.sh.
+        if: failure()
+        shell: bash
+        run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"
+
+  deep-pages:
+    name: "Deep and oversized pages: the dumps (stack, memory and time limits)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Not in the short run of a pull request, nor after the last merge of a lot
+    # (the top of this file).
+    if: ${{ !(github.event_name == 'pull_request' && (github.event.action != 'unlabeled' || startsWith(github.event.pull_request.title, 'WIP:')) && !startsWith(github.event.pull_request.title, 'WATCH:')) && !(github.event_name == 'push' && contains(github.event.head_commit.message, '[objects only]')) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile through ccache, with the objects of main's last run
+        uses: ./.github/actions/ccache
+        with:
+          objects: plain
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Build
+        run: make -j"$(nproc)"
+      - name: Pages nested 200,000 deep, oversized bitmaps, long runs of one thing
+        # 165 generated pages, each nesting or repeating one construct far past
+        # what a recursive walk or a quadratic loop survives, then 300 random
+        # pages that keep the parser at its nesting limit. Every run is a child
+        # process with an 8 MB stack, 2 GB of memory and 60 seconds. The
+        # slowest takes 20 to 33 seconds on a quiet two-core machine; what
+        # this is here to catch does not finish at all. The machines this job
+        # gets differ by a factor of two, so a run that goes over the limit
+        # beside the others is run once more by itself before it counts
+        # (tools/fuzz/deep_pages.py).
+        run: |
+          set -o pipefail
+          make deep DEEP_KINDS="--runs dumps" 2>&1 | tee "$RUNNER_TEMP/part-deep.log"
+      - name: What failed, as annotations
+        # Without this a failure here said `exit code 2` and nothing else
+        # where the log could not be fetched (#317, 24 November).
+        if: failure()
+        run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"
+
+  # The same pages as the job above, given to the engine as the terminal
+  # is (the Makefile, above `deep:`, says why they are three jobs).
+  deep-pages-terminal:
+    name: "Deep and oversized pages: the terminal (stack, memory and time limits)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Not in the short run of a pull request, nor after the last merge of a lot
+    # (the top of this file).
+    if: ${{ !(github.event_name == 'pull_request' && (github.event.action != 'unlabeled' || startsWith(github.event.pull_request.title, 'WIP:')) && !startsWith(github.event.pull_request.title, 'WATCH:')) && !(github.event_name == 'push' && contains(github.event.head_commit.message, '[objects only]')) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile through ccache, with the objects of main's last run
+        uses: ./.github/actions/ccache
+        with:
+          objects: plain
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Build
+        run: make -j"$(nproc)"
+      - name: Pages nested 200,000 deep, oversized bitmaps, long runs of one thing
+        # 165 generated pages, each nesting or repeating one construct far past
+        # what a recursive walk or a quadratic loop survives, then 300 random
+        # pages that keep the parser at its nesting limit. Every run is a child
+        # process with an 8 MB stack, 2 GB of memory and 60 seconds. The
+        # slowest takes 20 to 33 seconds on a quiet two-core machine; what
+        # this is here to catch does not finish at all. The machines this job
+        # gets differ by a factor of two, so a run that goes over the limit
+        # beside the others is run once more by itself before it counts
+        # (tools/fuzz/deep_pages.py).
+        run: |
+          set -o pipefail
+          make deep DEEP_KINDS="--runs terminal" 2>&1 | tee "$RUNNER_TEMP/part-deep.log"
+      - name: What failed, as annotations
+        # Without this a failure here said `exit code 2` and nothing else
+        # where the log could not be fetched (#317, 24 November).
+        if: failure()
+        run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"
+
+  # The same pages again, given to the engine every other way there is:
+  # today that is html5lib's tree. "Every kind but those two" and not its
+  # name, so that a kind of run added to tools/fuzz/deep_pages.py is run.
+  deep-pages-rest:
+    name: "Deep and oversized pages: html5lib (stack, memory and time limits)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Not in the short run of a pull request, nor after the last merge of a lot
+    # (the top of this file).
+    if: ${{ !(github.event_name == 'pull_request' && (github.event.action != 'unlabeled' || startsWith(github.event.pull_request.title, 'WIP:')) && !startsWith(github.event.pull_request.title, 'WATCH:')) && !(github.event_name == 'push' && contains(github.event.head_commit.message, '[objects only]')) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile through ccache, with the objects of main's last run
+        uses: ./.github/actions/ccache
+        with:
+          objects: plain
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Build
+        run: make -j"$(nproc)"
+      - name: Pages nested 200,000 deep, oversized bitmaps, long runs of one thing
+        # 165 generated pages, each nesting or repeating one construct far past
+        # what a recursive walk or a quadratic loop survives, then 300 random
+        # pages that keep the parser at its nesting limit. Every run is a child
+        # process with an 8 MB stack, 2 GB of memory and 60 seconds. The
+        # slowest takes 20 to 33 seconds on a quiet two-core machine; what
+        # this is here to catch does not finish at all. The machines this job
+        # gets differ by a factor of two, so a run that goes over the limit
+        # beside the others is run once more by itself before it counts
+        # (tools/fuzz/deep_pages.py).
+        run: |
+          set -o pipefail
+          make deep DEEP_KINDS="--not-runs dumps,terminal" 2>&1 | tee "$RUNNER_TEMP/part-deep.log"
+      - name: What failed, as annotations
+        # Without this a failure here said `exit code 2` and nothing else
+        # where the log could not be fetched (#317, 24 November).
+        if: failure()
+        run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"
+
+  # The sanitizer run, as jobs side by side.
+  #
+  # Until 20 November this was one job, "Address/UB sanitizers + parser
+  # fuzzing": `make tsan`, then `make asan-core` as one step, then `make
+  # asan-deep`. It took 21 to 28 minutes while every other job of a run was
+  # done in six, so a run was as long as that one job, and everything after a
+  # push waited for it.
+  #
+  # Nothing was taken out to make it shorter. `asan-core` is nine parts in the
+  # Makefile (it still runs all nine, in the old order, for `make asan`), and
+  # the jobs below run those nine parts, `asan-deep` and `tsan` between them,
+  # each part once, with the options, counts, floors and timeouts they had.
+  # tools/ci/check_ci_parts.py, a step of "Build & unit tests", fails the run
+  # if a part of `asan-core` is in no job or in two.
+  #
+  # Which part is in which job is decided by how long the parts take and by
+  # nothing else (AGENTS.md has the times): each job is the build and four
+  # to five minutes of checks. To add a check, put it in the part of the
+  # Makefile it belongs with. To move a part to another job, move its step;
+  # `asan-fuzz` needs the documents of the XML suite unpacked before it (the
+  # step of its job says why).
+  sanitizers-unit:
+    name: "Sanitizers: unit suites"
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Not in the short run of a pull request. After the last merge of a lot it
+    # builds and keeps the objects, and leaves the suites out (the top of this
+    # file).
+    if: ${{ !(github.event_name == 'pull_request' && (github.event.action != 'unlabeled' || startsWith(github.event.pull_request.title, 'WIP:')) && !startsWith(github.event.pull_request.title, 'WATCH:')) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile through ccache, with the objects of main's last run
+        uses: ./.github/actions/ccache
+        with:
+          objects: asan
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Address randomisation the sanitizers can live with
+        # See the string stress tests in the last of these jobs. Every
+        # sanitizer step has always run after this setting, so each job makes
+        # it before it builds.
+        run: sudo sysctl -w vm.mmap_rnd_bits=28 || true
+      - name: Sanitizer build
+        # Each of these jobs makes build-asan/litebird for itself: a job starts
+        # on a clean machine, and passing the build between jobs would put it
+        # in front of all of them instead of beside them. From nothing it is
+        # five to six minutes; with the objects of main's last run (the
+        # ccache step above) it compiles what the pull request changed.
+        # In this job the binary of the unit suites is built in the same
+        # `make` (ASAN_BUILD_ALSO, the Makefile): one compiler needs 147
+        # seconds for it, and it used to start when the engine was built.
+        # Not after the last merge of a lot: that run leaves the suites
+        # out, and the binary's object is the one ccache is not given
+        # (TEST_OBJ, the Makefile), so no later run would have it.
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+          ALSO: ${{ !(github.event_name == 'push' && contains(github.event.head_commit.message, '[objects only]')) && 'build-asan/test_suite' || '' }}
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" asan-build ASAN_BUILD_ALSO="$ALSO" 2>&1 | tee "$RUNNER_TEMP/part-asan-build.log"
+      - name: What ccache had for it, as a notice on the run
+        if: always()
+        run: |
+          if command -v ccache >/dev/null 2>&1; then
+            echo "::notice title=ccache, asan build::$(ccache -s 2>/dev/null | grep -E 'Cacheable calls|Hits|Misses|Cache size' | tr -s ' ' | tr '\n' ';') ccache itself: ${CCACHE_FROM:-?}"
+          fi
+      - name: Only the objects this build used
+        # What is saved is one build's objects: the ones this build took
+        # from the cache or put into it. ccache marks an object as used by
+        # its modification time, and everything else in the directory is
+        # from a tree that main no longer is. Left in, those fill the
+        # directory to its limit, and then ccache makes room by its own
+        # rule, which with 107 large objects takes some of the newest
+        # (.github/actions/ccache/action.yml). The sanitizer jobs only run
+        # on a lot and on main, which is the newest tree both times, so
+        # an older tree's objects are of no use to them. (The plain build
+        # keeps its older ones: a pull request behind main compiles less
+        # for them, and its 107 objects are 0.05 GB.)
+        if: github.event_name != 'pull_request' || startsWith(github.event.pull_request.title, 'WATCH:')
+        run: |
+          if command -v ccache >/dev/null 2>&1 && [ -n "${CCACHE_BEGAN:-}" ]; then
+            before="$(du -sm "$HOME/.ccache" 2>/dev/null | cut -f1)"
+            ccache --evict-older-than "$(( $(date +%s) - CCACHE_BEGAN + 60 ))s" >/dev/null 2>&1 || true
+            echo "::notice title=the asan objects that are kept::${before} MB in the directory, $(du -sm "$HOME/.ccache" 2>/dev/null | cut -f1) MB of them used by this build and kept"
+          fi
+      - name: Keep the objects for the runs that follow
+        # A run on main saves them: every pull request can read what
+        # such a run saved, and nobody else what a pull request's run
+        # did. A watch's own pull request saves them too, for itself:
+        # its next lot is pushed a minute after this one has landed,
+        # before main's run has saved anything, and holds the same
+        # carried pull requests again (.github/actions/ccache/action.yml).
+        if: github.event_name != 'pull_request' || startsWith(github.event.pull_request.title, 'WATCH:')
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.ccache
+          key: ccache-asan-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Unit suites in the sanitizer build
+        if: ${{ !(github.event_name == 'push' && contains(github.event.head_commit.message, '[objects only]')) }}
+        # The longest part, and the reason the suites are run a second time: a
+        # suite that passes in the normal build can fail in this one.
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        # As six processes (ASAN_UNIT_STRETCHES, the Makefile): as one,
+        # this step took 8 min 52 s and was the length of the run. As three
+        # equal stretches it was still 5 min 22 s of suites, one stretch of
+        # 322 seconds beside two of 22 and 24, so the stretches now begin
+        # where UNIT_SUITE_CUTS in the Makefile says: four side by side,
+        # and the two that hold the deep suites when those have ended
+        # (UNIT_SUITE_LATE), because beside them a suite that measures time
+        # ran out of it. That was 117 seconds of suites in one run and 245
+        # in the next, on a slower machine (45473629683, 45475379777).
+        # A stretch that fails beside the others and has no sanitizer's
+        # report is run once more by itself; if it passes then, the job
+        # passes with a warning that names it. The second of those runs
+        # was the first to need that: a suite's bound of five seconds,
+        # which the sanitizer build has since been given more of.
+        # The step ends with a notice on the job: the time and the memory
+        # of each stretch, and the slowest suites of the slowest.
+        # Since 25 November 2026 this job runs the four stretches that are
+        # not late (UNIT_SUITE_ONLY=early) and the next job the two that
+        # are, at the same time on a machine of its own.
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" asan-unit ASAN_UNIT_STRETCHES=balanced UNIT_SUITE_ONLY=early 2>&1 | tee "$RUNNER_TEMP/part-asan-unit.log"
+      - name: What failed, as annotations
+        # A job's log is served by another host than the API, and a failure
+        # here has had nothing but `exit code 2` to go by where the log could
+        # not be fetched (finding 49). The annotations of a job are served by
+        # the API itself:
+        #   gh api repos/OWNER/REPO/check-runs/JOB_ID/annotations --jq '.[].message'
+        # Each step keeps its output in a file of its own, and the step that
+        # failed is the last one that wrote one, so the newest file is read.
+        if: failure()
+        run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"
+
+  # The two late stretches of the unit suites: the suites that nest pages
+  # 200,000 deep, which hold 5 GB and are not run beside anything that
+  # measures time. Until 25 November 2026 they were started in the job
+  # above when its four other stretches had ended: 72 to 87 seconds after
+  # 102 to 127, in the job that was the longest of a run by a minute and a
+  # half (5.8 to 6.2 minutes; the next was 4.2 to 4.8). Here they have a
+  # machine to themselves from the start. The price is the binary of the
+  # suites compiled a second time, 90 to 147 seconds of this machine, while
+  # the job above compiles its own. Every suite is still run once:
+  # UNIT_SUITE_ONLY=early there and =late here are the same stretches of the
+  # same order (tools/ci/run_stretches.py), and tools/ci/check_ci_parts.py
+  # fails the run if the two jobs do not say exactly that.
+  sanitizers-unit-deep:
+    name: "Sanitizers: unit suites, the deep ones"
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Not in the short run of a pull request, and not after the last merge
+    # of a lot (the top of this file).
+    if: ${{ !(github.event_name == 'pull_request' && (github.event.action != 'unlabeled' || startsWith(github.event.pull_request.title, 'WIP:')) && !startsWith(github.event.pull_request.title, 'WATCH:')) && !(github.event_name == 'push' && contains(github.event.head_commit.message, '[objects only]')) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile through ccache, with the objects of main's last run
+        uses: ./.github/actions/ccache
+        with:
+          objects: asan
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Address randomisation the sanitizers can live with
+        # As in the first of these jobs.
+        run: sudo sysctl -w vm.mmap_rnd_bits=28 || true
+      - name: Sanitizer build
+        # As in the first of these jobs, the binary of the unit suites with
+        # it.
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" asan-build ASAN_BUILD_ALSO=build-asan/test_suite 2>&1 | tee "$RUNNER_TEMP/part-asan-build.log"
+      - name: The deep unit suites in the sanitizer build
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" asan-unit ASAN_UNIT_STRETCHES=balanced UNIT_SUITE_ONLY=late 2>&1 | tee "$RUNNER_TEMP/part-asan-unit.log"
+      - name: What failed, as annotations
+        # As in the first of these jobs.
+        if: failure()
+        run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"
+
+  sanitizers-fuzz:
+    name: "Sanitizers: fuzzing"
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Not in the short run of a pull request, nor after the last merge of a lot
+    # (the top of this file).
+    if: ${{ !(github.event_name == 'pull_request' && (github.event.action != 'unlabeled' || startsWith(github.event.pull_request.title, 'WIP:')) && !startsWith(github.event.pull_request.title, 'WATCH:')) && !(github.event_name == 'push' && contains(github.event.head_commit.message, '[objects only]')) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile through ccache, with the objects of main's last run
+        uses: ./.github/actions/ccache
+        with:
+          objects: asan
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Address randomisation the sanitizers can live with
+        # See the string stress tests in the last of these jobs. Every
+        # sanitizer step has always run after this setting, so each job makes
+        # it before it builds.
+        run: sudo sysctl -w vm.mmap_rnd_bits=28 || true
+      - name: The XML suite archive
+        # See the xml-and-wpt job: downloaded, checked against a pinned
+        # SHA-256, cached.
+        uses: actions/cache@v4
+        with:
+          path: build/xml-conformance/xmlts20130923.zip
+          key: xmlts20130923-f9510b3532926e1b4c2e54855b021e4b8a66ec98a5337dcf4ff07e8a41968deb
+      - name: The documents of the W3C XML suite, unpacked for the fuzzer
+        # tools/fuzz/fuzz_xml.py mutates the documents of the W3C suite.
+        # Without them it does not fail: it mutates the dozen documents
+        # written in the script instead and passes, having checked far less.
+        # Until 24 November 2026 the fuzzing was a step after the XML suite
+        # in one job, which unpacked them; that job was the longest of a
+        # run (12.0 minutes of a run of 12.1, run 45350008834). Now the
+        # suite is a job of its own and this job unpacks
+        # the documents for itself, and fails here if they are not there.
+        # tools/ci/check_ci_parts.py fails the run if this step is taken
+        # out or put after the fuzzing.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          python3 tools/conformance/run_xml_conformance.py --unpack-only 2>&1 | tee "$RUNNER_TEMP/part-xml-unpack.log"
+          test -f build/xml-conformance/xmlconf/xmlconf.xml
+      - name: Sanitizer build
+        # As in the first of these jobs.
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" asan-build 2>&1 | tee "$RUNNER_TEMP/part-asan-build.log"
+      - name: Fuzz smoke run (pages, XML, media, colours, Brotli)
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" asan-fuzz 2>&1 | tee "$RUNNER_TEMP/part-asan-fuzz.log"
+      - name: What failed, as annotations
+        # As in the first of these jobs.
+        if: failure()
+        run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"
+
+  sanitizers-wpt:
+    name: "Sanitizers: web-platform-tests"
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Not in the short run of a pull request, nor after the last merge of a lot
+    # (the top of this file).
+    if: ${{ !(github.event_name == 'pull_request' && (github.event.action != 'unlabeled' || startsWith(github.event.pull_request.title, 'WIP:')) && !startsWith(github.event.pull_request.title, 'WATCH:')) && !(github.event_name == 'push' && contains(github.event.head_commit.message, '[objects only]')) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile through ccache, with the objects of main's last run
+        uses: ./.github/actions/ccache
+        with:
+          objects: asan
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Address randomisation the sanitizers can live with
+        # See the string stress tests in the last of these jobs. Every
+        # sanitizer step has always run after this setting, so each job makes
+        # it before it builds.
+        run: sudo sysctl -w vm.mmap_rnd_bits=28 || true
+      - name: Sanitizer build
+        # As in the first of these jobs.
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" asan-build 2>&1 | tee "$RUNNER_TEMP/part-asan-build.log"
+      - name: Web-platform-tests in the sanitizer build
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" asan-wpt 2>&1 | tee "$RUNNER_TEMP/part-asan-wpt.log"
+      - name: What failed, as annotations
+        # As in the first of these jobs.
+        if: failure()
+        run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"
+
+  # A job of its own since 24 November 2026, for the second time. It was
+  # one with the fuzzing until that morning, then a step behind the
+  # web-platform-tests, and that job was the second longest of a run whose
+  # objects were all in ccache: 7.5 minutes of 8.5 (run 45451780819: 276
+  # seconds of web-platform-tests, then 139 of this).
+  sanitizers-xml:
+    name: "Sanitizers: the XML suite"
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Not in the short run of a pull request, nor after the last merge of a lot
+    # (the top of this file).
+    if: ${{ !(github.event_name == 'pull_request' && (github.event.action != 'unlabeled' || startsWith(github.event.pull_request.title, 'WIP:')) && !startsWith(github.event.pull_request.title, 'WATCH:')) && !(github.event_name == 'push' && contains(github.event.head_commit.message, '[objects only]')) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile through ccache, with the objects of main's last run
+        uses: ./.github/actions/ccache
+        with:
+          objects: asan
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Address randomisation the sanitizers can live with
+        # See the string stress tests in the last of these jobs. Every
+        # sanitizer step has always run after this setting, so each job makes
+        # it before it builds.
+        run: sudo sysctl -w vm.mmap_rnd_bits=28 || true
+      - name: The XML suite archive
+        # See the xml-and-wpt job: downloaded, checked against a pinned
+        # SHA-256, cached.
+        uses: actions/cache@v4
+        with:
+          path: build/xml-conformance/xmlts20130923.zip
+          key: xmlts20130923-f9510b3532926e1b4c2e54855b021e4b8a66ec98a5337dcf4ff07e8a41968deb
+      - name: Sanitizer build
+        # As in the first of these jobs.
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" asan-build 2>&1 | tee "$RUNNER_TEMP/part-asan-build.log"
+      - name: W3C XML suite in the sanitizer build
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" asan-xml 2>&1 | tee "$RUNNER_TEMP/part-asan-xml.log"
+      - name: What failed, as annotations
+        # As in the first of these jobs.
+        if: failure()
+        run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"
+
+  # Its own job since 24 November 2026: with the web-platform-tests in front
+  # of it this was 9 min 43 s, the second longest job of a run.
+  sanitizers-deep:
+    name: "Sanitizers: deep and oversized pages"
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Not in the short run of a pull request, nor after the last merge of a lot
+    # (the top of this file).
+    if: ${{ !(github.event_name == 'pull_request' && (github.event.action != 'unlabeled' || startsWith(github.event.pull_request.title, 'WIP:')) && !startsWith(github.event.pull_request.title, 'WATCH:')) && !(github.event_name == 'push' && contains(github.event.head_commit.message, '[objects only]')) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile through ccache, with the objects of main's last run
+        uses: ./.github/actions/ccache
+        with:
+          objects: asan
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Address randomisation the sanitizers can live with
+        # See the string stress tests in the last of these jobs. Every
+        # sanitizer step has always run after this setting, so each job makes
+        # it before it builds.
+        run: sudo sysctl -w vm.mmap_rnd_bits=28 || true
+      - name: Sanitizer build
+        # As in the first of these jobs.
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" asan-build 2>&1 | tee "$RUNNER_TEMP/part-asan-build.log"
+      - name: Deep and oversized pages in the sanitizer build
+        # For memory errors on these pages. They are a twentieth as deep as in
+        # the deep-pages job, which is the one that looks for recursion: a
+        # sanitizer build is several times slower.
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          set -o pipefail
+          make asan-deep 2>&1 | tee "$RUNNER_TEMP/part-asan-deep.log"
+      - name: What failed, as annotations
+        # As in the first of these jobs.
+        if: failure()
+        run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"
+
+  sanitizers-corpora:
+    name: "Sanitizers: script corpora"
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Not in the short run of a pull request, nor after the last merge of a lot
+    # (the top of this file).
+    if: ${{ !(github.event_name == 'pull_request' && (github.event.action != 'unlabeled' || startsWith(github.event.pull_request.title, 'WIP:')) && !startsWith(github.event.pull_request.title, 'WATCH:')) && !(github.event_name == 'push' && contains(github.event.head_commit.message, '[objects only]')) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile through ccache, with the objects of main's last run
+        uses: ./.github/actions/ccache
+        with:
+          objects: asan
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Address randomisation the sanitizers can live with
+        # See the string stress tests in the last of these jobs. Every
+        # sanitizer step has always run after this setting, so each job makes
+        # it before it builds.
+        run: sudo sysctl -w vm.mmap_rnd_bits=28 || true
+      - name: Sanitizer build
+        # As in the first of these jobs.
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" asan-build 2>&1 | tee "$RUNNER_TEMP/part-asan-build.log"
+      - name: JavaScript corpus in the sanitizer build
+        # Run for what the sanitizers see while the scripts execute, not for the
+        # score: a report makes a case fail, and the floor (JS_ASAN_FLOOR in the
+        # Makefile) turns a batch of those into a failed step.
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" asan-js 2>&1 | tee "$RUNNER_TEMP/part-asan-js.log"
+      - name: Script DOM corpus and URL cases in the sanitizer build
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" asan-dom 2>&1 | tee "$RUNNER_TEMP/part-asan-dom.log"
+      - name: What failed, as annotations
+        # As in the first of these jobs.
+        if: failure()
+        run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"
+
+  # A job of their own since 24 November 2026: with the two script corpora
+  # in front of them these were the longest job of a run whose objects were
+  # all in ccache (8.0 minutes of 8.1, run 45351810983).
+  sanitizers-verifiers:
+    name: "Sanitizers: verifiers, generated XML, string stress tests"
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Not in the short run of a pull request, nor after the last merge of a lot
+    # (the top of this file).
+    if: ${{ !(github.event_name == 'pull_request' && (github.event.action != 'unlabeled' || startsWith(github.event.pull_request.title, 'WIP:')) && !startsWith(github.event.pull_request.title, 'WATCH:')) && !(github.event_name == 'push' && contains(github.event.head_commit.message, '[objects only]')) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile through ccache, with the objects of main's last run
+        uses: ./.github/actions/ccache
+        with:
+          objects: asan
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: String stress tests under ThreadSanitizer, then with leak checking
+        # Strings are shared between threads without locks; only ThreadSanitizer
+        # can check that. It cannot map its shadow memory when the kernel
+        # randomises addresses with more than 28 bits, which some runner images do.
+        #
+        # No ASAN_OPTIONS here, unlike every other step of these jobs: the
+        # second half of `make tsan` is the one place where leaks are looked for.
+        run: |
+          set -o pipefail
+          sudo sysctl -w vm.mmap_rnd_bits=28 || true
+          make tsan 2>&1 | tee "$RUNNER_TEMP/part-tsan.log"
+      - name: Sanitizer build
+        # As in the first of these jobs.
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" asan-build 2>&1 | tee "$RUNNER_TEMP/part-asan-build.log"
+      - name: Verifiers in the sanitizer build (media, colour, Brotli, RegExp, strings, HTTPS, workers, WebSocket)
+        # The eight checks that have a verifier of their own, each with the
+        # options `make asan-core` has always given it.
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" asan-verify 2>&1 | tee "$RUNNER_TEMP/part-asan-verify.log"
+      - name: Generated XML against Expat, and the serializer's round trip, in the sanitizer build
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          set -o pipefail
+          make -j"$(nproc)" asan-xml-generated 2>&1 | tee "$RUNNER_TEMP/part-asan-xml-generated.log"
+      - name: What failed, as annotations
+        # As in the first of these jobs.
+        if: failure()
+        run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"
+
+  reference-layout:
+    name: Layout against the reference engine (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Not after the last merge of a lot (the top of this file). It is part of
+    # the short run.
+    if: ${{ !(github.event_name == 'push' && contains(github.event.head_commit.message, '[objects only]')) }}
+    defaults:
+      run:
+        # A step that fails keeps what it printed, for the last step of the
+        # job to say as annotations (tools/ci/logged.sh says why).
+        shell: bash tools/ci/logged.sh {0}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile through ccache, with the objects of main's last run
+        uses: ./.github/actions/ccache
+        with:
+          objects: plain
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          # The reference is a Chromium build from npm, measured at the page
+          # sizes the engine renders at. Node 22 is what the other npm-backed
+          # oracles (parse5, jsdom) are run with.
+          node-version: "22"
+      - name: Build
+        run: make -j"$(nproc)"
+      - name: The comparator is made to fail before it is trusted
+        # Six controls: agreement reads as agreement, one pixel of width is
+        # seen, a missing box and a phantom one are both named, slack is
+        # charged to the vertical edges only, and the dump parser is shown to
+        # take named boxes and nothing else.
+        run: python3 tools/reference/diff_reference.py --self-test
+      - name: Every named box, against Chromium's
+        # tests/reference/corpus, laid out by both engines, and the ledger of
+        # disagreements that may only fall. The reference is installed into
+        # build/reference by the harness the first time, with the NSS libraries
+        # the @sparticuz/chromium package ships, so the runner needs no system
+        # package and measures the same build this repository's sandbox does.
+        run: make reference-diff
+      - name: What failed, as annotations
+        # As in the first of these jobs.
+        if: failure()
+        shell: bash
+        run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"
+  # Appended last, as `reference-layout` was before it: two pull requests that
+  # each add a job must not both edit the same line of this file.
+  wpt-reftests:
+    name: Pixel agreement with the web-platform-tests pairs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Not after the last merge of a lot (the top of this file). It is part of
+    # the short run, and it is the cheapest job here: no npm install, no
+    # download, no font to fetch — the corpus is committed and the only thing it
+    # needs is the binary.
+    if: ${{ !(github.event_name == 'push' && contains(github.event.head_commit.message, '[objects only]')) }}
+    defaults:
+      run:
+        # A step that fails keeps what it printed, for the last step of the
+        # job to say as annotations (tools/ci/logged.sh says why).
+        shell: bash tools/ci/logged.sh {0}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile through ccache, with the objects of main's last run
+        uses: ./.github/actions/ccache
+        with:
+          objects: plain
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Build
+        run: make -j"$(nproc)"
+      - name: The comparison is made to fail before it is trusted
+        # Six controls on pairs this job made up, whose right answers are known
+        # without asking the engine: agreement reads as agreement, a difference
+        # of one step in one channel is seen, a difference passes a `mismatch`
+        # pair and an identical pair fails one, a second reference of the same
+        # test is graded too, and a pair whose reference is not in the tree is
+        # named as ungradeable rather than counted as agreement. The corpus is
+        # worth nothing without this step: a comparison that cannot fail turns
+        # five hundred pages into five hundred passes.
+        run: python3 tools/reftests/run_reftests.py --binary build/litebird --self-test
+      - name: Every pair, by what the two pages paint
+        # 537 reftest pairs of web-platform-tests' css/css-color and
+        # css/css-backgrounds, vendored at one commit in tests/wpt-reftests and
+        # hashed against the blob ids MANIFEST.txt lists before a page renders,
+        # so an edit here is a red run rather than a green one. No expectation
+        # is compared: a test and its reference must agree, and the same binary
+        # paints both.
+        run: make reftests
+      - name: What failed, as annotations
+        # As in the first of these jobs.
+        if: failure()
+        shell: bash
+        run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"
+  # Appended last, as `wpt-reftests` was before it: two pull requests that each
+  # add a job must not both edit the same line of this file.
+  selector-differential:
+    name: Selector answers against two other implementations
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: ${{ !(github.event_name == 'push' && contains(github.event.head_commit.message, '[objects only]')) }}
+    defaults:
+      run:
+        # A step that fails keeps what it printed, for the last step of the
+        # job to say as annotations (tools/ci/logged.sh says why).
+        shell: bash tools/ci/logged.sh {0}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile through ccache, with the objects of main's last run
+        uses: ./.github/actions/ccache
+        with:
+          objects: plain
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          # Both references are npm packages: jsdom (pinned, into build/jsdom)
+          # and @sparticuz/chromium with its puppeteer (into build/reference),
+          # the same two the DOM and layout lanes install. Node 22 is what those
+          # lanes run them with, so this job measures the same pair they do.
+          node-version: "22"
+      - name: Build
+        run: make -j"$(nproc)"
+      - name: The comparison is made to fail before it is trusted
+        # Eighteen judgements about answers this job made up, whose right answers
+        # are known without asking the engine: agreement reads as agreement, one
+        # id added to one of the four answers is a failure named by its question,
+        # a difference between the two references is not a verdict, a silence is
+        # not a pass, an ANSI-painted answer equals a plain one, a selector the
+        # engine never answered is a failure, a tree the engines disagree about
+        # is refused rather than graded, a reference that went quiet is not
+        # permission to grade against one implementation, and a pair whose winner
+        # this engine picked wrong is reported as a wrong winner while a pair whose
+        # rules reached the wrong elements is reported as something else. Grading
+        # 3,160 selectors and 794 pairs is worth nothing without this step, because
+        # the failure a differential can have that no other kind can is to compare
+        # nothing and report it as agreement.
+        run: python3 tools/selectors/diff_selectors.py --binary build/litebird --self-test
+      - name: Every selector, asked in three implementations
+        # 400 generated trees and 3,160 selectors — 12,640 answers, four per
+        # selector — run as the same program in Litebird, in jsdom's nwsapi and in
+        # Blink; a selector is graded only where the two references agree, and
+        # tests/selectors/ledger.txt holds the answers this engine gives that both
+        # of them do not. No expectation is recorded anywhere, so there is nothing
+        # to re-record when a change is made: the ledger may only fall. The fourth
+        # column asks what the cascade marks with the same selector, which is the
+        # engine's second implementation of it. The pairs are the fifth: two rules
+        # on one property and a mark each, so that an element both select has to
+        # read one of the two, and which one is specificity and declaration order.
+        run: make diff-selectors
+      - name: The perturbed-page control
+        # The end-to-end half of "this can fail": the engine is given a page with
+        # one class renamed *and* the two rules of one tie pair exchanged, and the
+        # references get the page as written. Every difference that produces must
+        # reach the failure list; the exchanged-pair ones must arrive in the pair
+        # column, be named there as a wrong winner, and must *not* be named by the
+        # reference-free drift check — both rules still reach elements this engine's
+        # own matcher selects, so only a reference can see the winner move. That is
+        # what shows the two witnesses are not copies of one another.
+        # It costs a few seconds and it is the only step here that proves the
+        # harness would notice an engine that started disagreeing tomorrow.
+        run: python3 tools/selectors/diff_selectors.py --binary build/litebird --mutation --no-self-test
+      - name: What failed, as annotations
+        # As in the first of these jobs.
+        if: failure()
+        shell: bash
+        run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"
+
+  computed-style-differential:
+    name: CSS and DOM object models, against two implementations
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: ${{ !(github.event_name == 'push' && contains(github.event.head_commit.message, '[objects only]')) }}
+    defaults:
+      run:
+        # A step that fails keeps what it printed, for the last step of the
+        # job to say as annotations (tools/ci/logged.sh says why).
+        shell: bash tools/ci/logged.sh {0}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile through ccache, with the objects of main's last run
+        uses: ./.github/actions/ccache
+        with:
+          objects: plain
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          # The same two references the selector, DOM and layout lanes install:
+          # jsdom into build/jsdom, @sparticuz/chromium into build/reference.
+          node-version: "22"
+      - name: Build
+        run: make -j"$(nproc)"
+      - name: The comparison is made to fail before it is trusted
+        # Eleven judgements about answers this job made up, whose right answers
+        # are known without asking an engine: agreement reads as agreement, a
+        # different answer is a failure named by its case, element and property,
+        # a question the two references disagree on is excluded rather than
+        # graded, a silence is not a disagreement and a ledger cannot hold it, a
+        # reference that went quiet refuses the case, a canary read wrong refuses
+        # it too, the ledger round-trips and passes what it holds while failing a
+        # new disagreement and a stale line, and a perturbation names the key it
+        # moved. Grading 2,600 answers is worth nothing without this step,
+        # because the failure this kind of lane can have that no other kind can is
+        # to compare nothing and report it as agreement.
+        run: python3 tools/computed/diff_computed.py --self-test
+      - name: Every declaration, read back in three implementations
+        # 200 generated pages, 2,646 graded `(element, property)` answers, asked
+        # as the same program in Litebird, in jsdom's cssstyle and in Blink; a
+        # question is graded only where the two references agree, and
+        # tests/computed/ledger.txt holds the answers this engine gives that both
+        # of them do not. No expectation is recorded anywhere, so there is nothing
+        # to re-record when a value changes: the ledger may only fall.
+        run: make diff-computed
+      - name: The perturbed-page control
+        # The end-to-end half of "this can fail": one declaration of one element
+        # is moved to another value its property accepts on the page the *engine*
+        # sees, and the references get the page as written. Every answer whose
+        # engine value moved has to reach the failure list unless it happens to be
+        # the value the references give, and no answer the move did not touch may
+        # change its report. An engine that ignored the property moves nothing,
+        # which the step counts and reports rather than hiding.
+        run: make diff-computed-mutation
+      - name: The declaration API's own controls
+        # Five judgements about this lane's corpus, which is what it adds to the
+        # graders Phase 806's eleven controls already cover: every question has a
+        # line that prints it and every printed line is a question, both canaries
+        # are on every page, every page can be perturbed and the text to move is
+        # on it once, a page with three agreeing answers is clean, and a canary
+        # read wrong refuses the page.
+        run: python3 tools/computed/diff_style_api.py --self-test
+      - name: The declaration API, written and read back three ways
+        # 200 generated pages of self-contained operations on `element.style` —
+        # `setProperty` with and without a priority, `removeProperty`, `cssText`
+        # both ways, `length`, `item()`, the camelCase accessors, a shorthand and
+        # its longhands, values no property takes, properties no implementation
+        # knows — 4,340 graded answers, graded only where jsdom's cssstyle and
+        # Blink agree. tests/computed/style-ledger.txt holds what this engine
+        # answers differently; it may only fall.
+        run: make diff-style-api
+      - name: The declaration API's perturbed-script control
+        # One operation in the script the engine runs writes a different value,
+        # while the references run it as written: every answer the move touched
+        # must be reported unless the moved value is the references' own, and no
+        # answer the move did not touch may change its report.
+        run: make diff-style-api-mutation
+      - name: The declaration list's own controls
+        # Five judgements about this lane's corpus: every question has a line and
+        # every printed line is a question, both canaries are on every page, every
+        # page can be perturbed and the element to move is on it once, an escaped
+        # property name reads as the property it names, and a page whose three
+        # answers agree is clean.
+        run: python3 tools/computed/diff_declarations.py --self-test
+      - name: The declaration list, parsed and serialised three ways
+        # 200 pages of `style` attributes — a declaration, two of one property, a
+        # list a parser must recover from, its whitespace and comments, escapes,
+        # custom properties and names no implementation knows — read back as
+        # `cssText`, `length`, the attribute, the declared value and the computed
+        # value: 5,937 graded answers, graded only where jsdom cssstyle and Blink
+        # agree. tests/computed/declaration-ledger.txt holds what this engine
+        # answers differently; it may only fall.
+        run: make diff-declarations
+      - name: The declaration list's perturbed-page control
+        # One element carries another list of the same group on the page the
+        # engine alone reads: every answer whose value moved must be reported
+        # unless the moved list is the one the references give, no answer outside
+        # that element may change its report, and a question the two references
+        # disagree about owes no report at all.
+        run: make diff-declarations-mutation
+      - name: The rule list's own controls
+        # Five judgements about this lane's corpus: every question has a line and
+        # every printed line is a question, both canaries are on every page, every
+        # page can be perturbed and the sheet to swap is on it once, the sheet a
+        # case says it holds is the sheet on its page, and a page whose three
+        # answers agree is clean.
+        run: python3 tools/computed/diff_rules.py --self-test
+      - name: A stylesheet's rule list, inserted, deleted and read by three implementations
+        # 200 pages with one `<style>` of one to three rules, each read back as
+        # `document.styleSheets`, `cssRules.length`, every rule's `cssText`,
+        # `selectorText`, `style`, `type`, index and parent, then one `insertRule`
+        # or `deleteRule` and what it returned, and nine rules a sheet cannot take
+        # and the error each threw: 7,718 graded answers, graded only where jsdom
+        # and Blink agree. tests/computed/rules-ledger.txt holds what this engine
+        # answers differently; it may only fall.
+        run: make diff-rules
+      - name: The rule list's perturbed-page control
+        # The sheet on the page the engine alone reads is swapped for another of
+        # the same shape — same rule count, same `@media` positions — so every
+        # answer that moved must be reported and nothing outside the sheet may
+        # change its report.
+        run: make diff-rules-mutation
+      - name: The Range's own controls
+        # Five judgements about this lane's corpus: every question has a line and
+        # every printed line is a question, both canaries are on every page, every
+        # page can be perturbed and the text to change is on it once, every page
+        # carries its hosts and its tree, and a page whose three answers agree is
+        # clean.
+        run: python3 tools/computed/diff_ranges.py --self-test
+      - name: A Range's two boundary points, named by three implementations
+        # 200 pages of a small tree and four hosts, each answering ten to fourteen
+        # range questions of its own (a `Range` per question, so order never
+        # matters): the text a range covers, its container and offset, the common
+        # ancestor, the fragments clone/extract/delete produce, an insert that
+        # splits a text node and moves both ends, `surroundContents` inside one text
+        # node and refused across element boundaries, the four comparisons, the
+        # point questions, the four errors a range throws, and the boundary an
+        # `Attr` may be: 5,402 graded answers, graded only where jsdom and Blink
+        # agree. tests/computed/ranges-ledger.txt holds what this engine answers
+        # differently; it may only fall.
+        run: make diff-ranges
+      - name: The Range's perturbed-page control
+        # One text node's content changes on the page the engine alone reads: every
+        # answer whose value moved must be reported, and nothing else may change its
+        # report.
+        run: make diff-ranges-mutation
+      - name: The walkers' own controls
+        # Five judgements about this lane's corpus: every question has a line and
+        # every printed line is a question, both canaries are on every page, every
+        # page can be perturbed and the text to change is on it once, every page
+        # carries its hosts and its tree, and a page whose three answers agree is
+        # clean.
+        run: python3 tools/computed/diff_walkers.py --self-test
+      - name: A walk of a tree, two objects, by three implementations
+        # 200 pages of a small tree and two hosts, each answering ten to fourteen
+        # walker questions of its own: both `TreeWalker` and `NodeIterator` over
+        # every `whatToShow` the constants define and several nobody writes, a
+        # filter that accepts, skips, rejects, counts its calls or throws, a filter
+        # returning 1.5, '1', true or nothing, the cursor and the pointer, every
+        # navigation each object defines, walks that remove or insert while they
+        # walk, and the errors the two factories throw: 4,387 graded answers, graded
+        # only where jsdom and Blink agree. The ledger is empty and stays there.
+        run: make diff-walkers
+      - name: The walkers' perturbed-page control
+        # One text node's content changes on the page the engine alone reads: every
+        # answer whose value moved must be reported, and nothing else may change its
+        # report. A question that is the same exception on both pages moves nothing,
+        # which is how the corpus's own dead questions are found.
+        run: make diff-walkers-mutation
+      - name: The selection's own controls
+        # Five judgements about this lane's corpus: every question has a line and
+        # every printed line is a question, both canaries are on every page, every
+        # page can be perturbed and the text to change is on it once, every page
+        # carries its hosts and its tree, and a page whose three answers agree is
+        # clean.
+        run: python3 tools/computed/diff_selection.py --self-test
+      - name: A selection, its anchor and its focus, by three implementations
+        # 200 pages of three blocks, two hosts and a selection question each: the
+        # empty state, `selectAllChildren`, `collapse`, `setBaseAndExtent` forwards
+        # and backwards, `extend`, the ranges a selection holds and whether it tracks
+        # one, `containsNode`, `collapseToStart`/`End`, `type`'s progression, what
+        # `deleteFromDocument` leaves, which methods the interface has, and the
+        # errors for an offset past the end and for a second range: 4,239 graded
+        # answers, graded only where jsdom and Blink agree. Three shapes are
+        # excluded because the two references disagree (a `toString()` across a block
+        # boundary, `direction`, `containsNode(node, true)`).
+        # tests/computed/selection-ledger.txt holds what this engine answers
+        # differently; it may only fall.
+        run: make diff-selection
+      - name: The selection's perturbed-page control
+        # One text node's content changes on the page the engine alone reads: every
+        # answer whose value moved must be reported, and nothing else may change its
+        # report.
+        run: make diff-selection-mutation
+      - name: The collections' own controls
+        # Five judgements about this lane's corpus: every question has a line and
+        # every printed line is a question, both canaries are on every page, every
+        # page can be perturbed and the token to rename is on it once, every page
+        # carries its ten hosts and its tree, and a page whose three answers agree
+        # is clean.
+        run: python3 tools/computed/diff_collections.py --self-test
+      - name: The objects a tree hands out, by three implementations
+        # 200 pages of ten hosts, a small tree and a link, ten to fourteen questions
+        # each: `classList` (add, remove, toggle with and without its force, replace,
+        # value as a getter and a setter, the index, the iterators, and the two
+        # errors a bad token throws), `relList` and its `supports`, `attributes` (its
+        # order, `getNamedItem`, `setAttributeNode`, `ownerElement`, `removeAttribute`)
+        # and `dataset` (its camelCase mirror, its `delete`), the live collections
+        # (`children`, `childNodes`, `getElementsByClassName`) against the static one
+        # `querySelectorAll` returns: 4,412 graded answers, graded only where jsdom
+        # and Blink agree. The ledger is empty and stays there.
+        run: make diff-collections
+      - name: The collections' perturbed-page control
+        # One token on one host changes on the page the engine alone reads: every
+        # answer whose value moved must be reported, and nothing else may change its
+        # report.
+        run: make diff-collections-mutation
+      - name: The events' own controls
+        # Five judgements about this lane's corpus: every question has a line and
+        # every printed line is a question, both canaries are on every page, every
+        # page can be perturbed and the text to move is on it once, every page
+        # carries its ten three-deep hosts, and a page whose three answers agree is
+        # clean.
+        run: python3 tools/computed/diff_events.py --self-test
+      - name: A dispatch, its three phases and its listeners, by three implementations
+        # 200 pages of ten three-deep hosts, ten to fourteen questions each from 28:
+        # the capture, target and bubble order; listeners in registration order and a
+        # capture listener before a bubble one at the target; stopPropagation against
+        # stopImmediatePropagation; preventDefault, the return value and
+        # defaultPrevented; once, and a listener added or removed while dispatching;
+        # composedPath, currentTarget against target, an event dispatched from inside
+        # its own dispatch, CustomEvent, the constructor's defaults, the AbortSignal
+        # option, and the three throws: 4,448 graded answers, graded only where jsdom
+        # and Blink agree. Every listener is wrapped, because a listener that throws
+        # is an uncaught page error and would answer '' in all three implementations.
+        run: make diff-events
+      - name: The events' perturbed-page control
+        # An extra wrapper is put around one host's button on the page the engine
+        # alone reads: every answer whose value moved must be reported, and nothing
+        # else may change its report.
+        run: make diff-events-mutation
+      - name: The forms' own controls
+        # Five judgements about this lane's corpus: every question has a line and
+        # every printed line is a question, both canaries are on every page, every
+        # page can be perturbed and the text to move is in the template once, every
+        # page carries its pile and its template once, and a page whose three answers
+        # agree is clean.
+        run: python3 tools/computed/diff_forms.py --self-test
+      - name: A form's state, its validity and its data, by three implementations
+        # 200 pages, ten to fourteen questions each from 30, every question building
+        # its own form from one template: `value` against `defaultValue` and the dirty
+        # flag a reset decides by, `type` changed under a live control, the validity
+        # flags (`valueMissing`, `typeMismatch`, `badInput`, `stepMismatch`,
+        # `rangeOverflow`, `customError`), `checkValidity` on a control and on its
+        # form, `willValidate` and a disabled fieldset, `<select>` single and multiple,
+        # radio groups, `label.control`, `<output>`, `stepUp`, `setSelectionRange`, the
+        # live `elements` list, `requestSubmit` and the submit event, and `FormData`:
+        # 4,389 graded answers, graded only where jsdom and Blink agree. The ledger is
+        # empty and stays there.
+        run: make diff-forms
+      - name: The forms' perturbed-page control
+        # The number control's value in the template changes on the page the engine
+        # alone reads: every answer whose value moved must be reported, and nothing
+        # else may change its report.
+        run: make diff-forms-mutation
+      - name: The refusals' own controls
+        # Five judgements about this lane's corpus: every question has a line and
+        # every printed line is a question, both canaries are on every page, every
+        # page can be perturbed and the refused string is in the code once, every
+        # page carries its host and that string once, and a page whose three answers
+        # agree is clean.
+        run: python3 tools/computed/diff_refusals.py --self-test
+      - name: When a DOM call throws, and with what, by three implementations
+        # 200 pages, ten to fourteen questions each from 34: a node that is not
+        # there, a tree that cannot hold what it is given, an attribute or element
+        # name that is not one, a selector that does not parse, a shadow root twice
+        # or with a bad mode, an attribute node moved to another element, splitText
+        # past the end, importNode of a document, DOMException's own shape and its
+        # legacy constants, and the calls that are silent where a neighbour throws:
+        # 4,626 graded answers, and every refusal is graded as three facts — its name,
+        # whether it is a DOMException, and its code — so an implementation that
+        # refuses with the wrong kind fails here. The ledger is empty and stays there.
+        run: make diff-refusals
+      - name: The refusals' perturbed-code control
+        # The one string a question hands to a parser or an attribute setter becomes
+        # a legal one on the page the engine alone reads: every answer whose value
+        # moved must be reported, and nothing else may change its report.
+        run: make diff-refusals-mutation
+      - name: The values' own controls
+        # Five judgements about this lane's corpus: every question has a line and
+        # every printed line is a question, both canaries are on every page, every
+        # page can be perturbed and the rewritten length is in the code once, every
+        # page carries its host and that length once, and a page whose three answers
+        # agree is clean.
+        run: python3 tools/computed/diff_values.py --self-test
+      - name: One declaration, every door it can be written at, by three implementations
+        # 200 pages, ten to fourteen questions each from 40, every question building
+        # its own element: the shorthands that must be reordered (`columns` reads
+        # `100px 2` for `2 100px` and sets its two longhands), split (`grid-area` into
+        # four, `overflow` into two), normalised (`0` to `0px`, `RED` to `rgb()`,
+        # `+1px` to `1px`) or promoted (`flex: 1` to `1 1 0%`); two-axis
+        # `border-radius` (`50% / 25%`) through cssText, the attribute, a rule and the
+        # computed style; `font` with its line-height; and the doors themselves
+        # (`length`/`item`, the priority, a cssText fixed point): 4,626 graded answers,
+        # of which 1,081 disagree, in three causes the ledger records.
+        run: make diff-values
+      - name: The values' perturbed-code control
+        # The one length every column question uses is rewritten on the page the
+        # engine alone reads: every answer whose value moved must be reported, and
+        # nothing else may change its report.
+        run: make diff-values-mutation
+      - name: The custom properties' own controls
+        # Five judgements about this lane's corpus: every question has a line and
+        # every printed line is a question, both canaries are on every page, every
+        # page can be perturbed and the substituted length is in the code once, every
+        # page carries its host and that length once, and a page whose three answers
+        # agree is clean.
+        run: python3 tools/computed/diff_vars.py --self-test
+      - name: A var() read back, and the value it was written into, by three implementations
+        # 200 pages, ten to fourteen questions each from 49, every question building
+        # its own element: the reference read on its own and the longhand it was
+        # written into, a two-property page, `setProperty` against a rule and the
+        # `style` attribute, inheritance down a chain and a child overriding it, a
+        # fallback with and without a comma and one naming another reference, an
+        # empty and an undefined reference, the case-sensitive name, a reference in a
+        # shorthand, in `font` and in `calc()`, one removed again, an invalid value, a
+        # cycle and an unsettled `!important`; and, since the second page's send-back and
+        # the merge with `main`, where a token ends on both sides of a substitution
+        # (`#var(`, `1var(`, a string, `%` after a name and after a number, a sign before
+        # a number), the whitespace a substitution that gives nothing leaves behind, a
+        # cycle and an empty fallback (a failure is not a value), and the browser's limit
+        # on how large a substitution may grow:
+        # 2,981 graded answers, and every one of them agrees with both references. The
+        # ledger is empty and stays there.
+        run: make diff-vars
+      - name: The custom properties' perturbed-code control
+        # The one length every question's declaration uses is rewritten on the page
+        # the engine alone reads: every answer whose value moved must be reported,
+        # and nothing else may change its report.
+        run: make diff-vars-mutation
+      - name: What failed, as annotations
+        # As in the first of these jobs.
+        if: failure()
+        shell: bash
+        run: python3 tools/ci/annotate_failure.py "$(ls -t "$RUNNER_TEMP"/part-*.log 2>/dev/null | head -n 1)"

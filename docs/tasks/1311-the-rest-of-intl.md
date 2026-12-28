@@ -1,0 +1,120 @@
+# The rest of `Intl`
+
+`Intl` reached script in [Phase 1311](../phases/1311-intl-answers-a-number-the-way-the-browser-does.md)
+as a namespace holding one constructor and one function: `Intl.NumberFormat`
+for `decimal`, `percent` and `currency` over four locale patterns (`en-US`,
+`en-GB`, `fr-FR`, `de-DE`), and `Intl.getCanonicalLocales`. That is the piece
+whose answers Node v22.22.3 could grade one string at a time. It is not `Intl`.
+[Phase 1321](../phases/1321-intl-datetimeformat-answers-a-date-the-way-the-browser-does.md)
+added `Intl.DateTimeFormat` with `dateStyle`/`timeStyle`, `formatToParts`,
+`resolvedOptions` and `supportedLocalesOf` over the same four locales, and
+[phase 1354](../phases/1354-intl-datetimeformat-at-the-ends-of-a-date-s-range.md)
+took the three answers its trial left: the proleptic year, the clip bounds and
+`en-GB`'s `Sept`, and
+[phase 1364](../phases/1364-the-component-options-answer-their-own-patterns.md)
+the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
+`minute`, `second` and `timeZoneName` — which 1321 refused.
+
+**Still open:** all of the following, and each stands on its own:
+
+- **The rest of the component options on `Intl.DateTimeFormat`** — done in
+  [phase 1364](../phases/1364-the-component-options-answer-their-own-patterns.md)
+  for `weekday`, `era`, `year`, `month` (all five widths), `day`, `hour`,
+  `minute`, `second` and `timeZoneName` (`short`/`long`), over CLDR's available
+  formats for the four locales. What that phase still refuses, each by name:
+  `dayPeriod` (`in the morning`), `fractionalSecondDigits`, `hourCycle`, the
+  `shortOffset`/`longOffset`/`shortGeneric`/`longGeneric` zone names,`hour12`
+  against a `timeStyle`, and a field set it has no pattern for (its
+  `RangeError` names the set). The `-u-fw-` first-day-of-week and a locale's
+  other hour cycles are the work left here.
+- **The time-zone database** — `DateTimeFormat` answers `UTC` and the process's
+  own zone, and a `RangeError` for anything else, because this engine has only
+  the C library's offsets (the same limit Phase 615 names). `America/New_York`
+  on a January date needs IANA's rules, not an offset.
+- **`hour12` where it disagrees with a `timeStyle`**, other calendars
+  (`-u-ca-buddhist`, `japanese`, `islamic`), and a fifth locale's patterns.
+- **What a date prints before year 1** — done in
+  [phase 1354](../phases/1354-intl-datetimeformat-at-the-ends-of-a-date-s-range.md):
+  the proleptic year (`1 - year` at and before year 0, so `-8.64e15` is
+  `April 20, 271822`), the ±8.64e15 `TimeClip` bounds as a `RangeError`, and
+  `en-GB`'s `Sept`. The era (`G`/`GGGG`, so that `1 BC` can be printed) landed
+  with the component options in
+  [phase 1364](../phases/1364-the-component-options-answer-their-own-patterns.md);
+  no `dateStyle` pattern carries it.
+- **`formatRange` and `formatRangeToParts`**; `formatToParts` exists on
+  `DateTimeFormat` since phase 1321 and on `NumberFormat` not yet.
+- **Notation** (`scientific`, `engineering`, `compact`), **significant
+  digits**, **`unit`** and **`currencySign`**, and
+  **`roundingIncrement`/`roundingPriority`/`trailingZeroDisplay`**. Every one
+  is an option Phase 1311 reads and ignores. **`signDisplay` is implemented
+  in Phase 1360**, including negative zero after rounding and non-finite values.
+- **Locale negotiation** — `localeMatcher: "best fit"`, the lookup beyond a
+  language's default, and the Unicode extension keywords (`-u-nu-…`,
+  `-u-ca-…`) that this phase carries as text. A fifth locale's pattern is a
+  measurement against the reference, not a table entry.
+- **`Intl.Segmenter`** (its `word` and `sentence` granularities; `grapheme`
+  is phase 1442's), **`Intl.RelativeTimeFormat`**, **`Intl.DurationFormat`**. (**`Intl.ListFormat`**
+  landed in [phase 1384](../phases/1384-intl-listformat.md) over the same four
+  locale patterns, and **`Intl.PluralRules`** in
+  [phase 1391](../phases/1391-intl-pluralrules-answers-a-numbers-category.md):
+  both types and the plural ranges, six number-rounding options refused by
+  name, and CLDR's operands answered where ICU approximates past 18
+  significant digits. **`Intl.Collator`** landed in
+  [phase 1427](../phases/1427-intl-collator-compares-the-way-its-options-say.md),
+  over the UCA 17.0 root collation Phase 60 landed: the five options, the
+  requested tag's `-u-kf-` and `-u-kn-` keywords, `compare` as the accessor
+  ECMA-402 makes it, and a `-u-co-` keyword refused by name because the engine
+  carries no tailoring. **`Intl.DisplayNames`** landed in
+  [phase 1486](../phases/1486-intl-displaynames-answers-a-code-in-words.md):
+  the six types, the three styles (`narrow` as ICU redirects it), `fallback`
+  and `languageDisplay`, over a 544-row table of names read out of Node.
+  **`Intl.Segmenter`** landed in
+  [phase 1442](../phases/1442-intl-segmenter.md) for `granularity:
+  "grapheme"`; `"word"` and `"sentence"` still throw a RangeError.
+  **`Intl.RelativeTimeFormat`** landed in
+  [phase 1507](../phases/1507-intl-relativetimeformat.md) for `en` and
+  `en-US` only: the three styles, numeric `auto`, and the rounding ICU
+  uses for this pattern. Other locales and `supportedLocalesOf` are not built.
+- **`Number.prototype.toLocaleString`, `BigInt.prototype.toLocaleString`,
+  `Date.prototype.toLocale{,Date,Time}String`, and `Array` / `%TypedArray%`
+  `toLocaleString` 2-arg forwarding** — done in
+  [phase 1400](../phases/1400-tolocalestring-routes-through-intl.md) over the
+  four locale patterns (with `Intl.NumberFormat` `ToNumeric` exact `BigInt`
+  formatting and ECMA-402 §11.1.1 `ToDateTimeOptions`); remaining
+  `intl402/Number` (1/7) and `intl402/BigInt` (3/11) failures require
+  **significant digits** (`maximumSignificantDigits`), listed above.
+
+## Files
+
+`src/js/BuiltinsIntl.cpp`, `include/litebird/js/BuiltinsIntl.hpp`,
+`src/js/BuiltinsNumber.cpp`, `src/js/BuiltinsBigInt.cpp`,
+`src/js/BuiltinsDate.cpp`, `src/js/BuiltinsArray.cpp`, `src/js/TypedArray.cpp`,
+`tests/suites/1311-intl-numberformat.cpp`,
+`tests/suites/1321-intl-datetimeformat.cpp`,
+`tests/suites/1354-intl-datetimeformat-bce-years-and-clip-bounds.cpp`,
+`tests/suites/1364-component-options-answer-their-own-patterns.cpp`,
+`tests/suites/1400-tolocalestring-routes-through-intl.cpp`
+
+## Described in
+
+[Phase 1311](../phases/1311-intl-answers-a-number-the-way-the-browser-does.md),
+[finding 1311](../findings/1311-intl-was-not-a-name-a-script-knew.md),
+[phase 1321](../phases/1321-intl-datetimeformat-answers-a-date-the-way-the-browser-does.md),
+[finding 1321](../findings/1321-the-date-a-page-had-to-assemble-itself.md),
+[phase 1354](../phases/1354-intl-datetimeformat-at-the-ends-of-a-date-s-range.md),
+[finding 1354](../findings/1354-a-year-before-one-had-no-way-to-be-written.md),
+[phase 1384](../phases/1384-intl-listformat.md),
+[finding 1384](../findings/1384-intl-listformat.md),
+[phase 1400](../phases/1400-tolocalestring-routes-through-intl.md),
+[finding 1400](../findings/1400-tolocalestring-bypassed-intl.md);
+ECMA-402 §6.2 (canonicalization), §9 (`LookupMatcher`), §11.1.1 (`ToDateTimeOptions`), §14 (`ListFormat`), §16 (`NumberFormat`), §19 (`toLocaleString`);
+`ROADMAP.md` Wave 2 row 10 (`Unicode / Intl`).
+
+## Note
+
+Start with `DateTimeFormat`, and start by recording: run a matrix of
+`new Intl.DateTimeFormat(locale, options).format(date)` through Node v22.22.3
+and write the answers into a suite before the implementation, the way
+`tests/suites/1311-intl-numberformat.cpp` was written. The four number
+patterns here were read that way, and two of them (`1.005` -> `1.01`, `US$`
+in `en-GB`) are answers a reading of CLDR gets wrong.

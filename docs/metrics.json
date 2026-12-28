@@ -1,0 +1,102 @@
+{
+ "_what_this_is": [
+  "The numbers the documents publish that had to be *measured* rather than counted.",
+  "A count is derived from the tree at check time and never stored: the unit suite",
+  "count is the RUN_TEST list in tests/test_suite.cpp, and the corpus totals are the",
+  "cases in tests/js-conformance and tests/dom-conformance, parsed by the same parser",
+  "the runners use. A score is measured by running something, so it is written down",
+  "here with the command that produced it and the day it was produced.",
+  "",
+  "tools/ci/check_numbers.py reads this file. Its check mode fails when a figure in",
+  "the documents disagrees with the ledger or with the tree; its --write mode",
+  "rewrites the figures the documents publish from both, in one pass. `make metrics`",
+  "is --write, and is what to run after merging main instead of editing the counts",
+  "by hand in five files.",
+  "",
+  "A figure here is not a promise: it is what a command printed on the date beside",
+  "it. When the command no longer prints it, re-run the command, not the number.",
+  "",
+  "Not in this ledger, and why: the XML score needs a corpus that is downloaded",
+  "on first use (tests/xml/README.md), so `make xml-conformance` is the authority",
+  "for it and XML_FLOOR stays in the Makefile by hand. The two ASan floors are the",
+  "same scores under sanitizers and are written by `make asan`, not here."
+ ],
+ "measured": {
+  "unit_suites": {
+   "derived": "the suite files of tests/test_suite.cpp and tests/suites/, counted by tools/ci/check_numbers.py; not a pull request's to keep right (see LANDING_SESSIONS there)"
+  },
+  "js_conformance": {
+   "pass": 1202,
+   "command": "make js-conformance",
+   "date": "2026-12-20",
+   "note": "the total is the corpus on disk; only the pass count needs a run. 1137 before Phase 102, which fixed the two cases iteration.dat records for array destructuring; 1141 before Phase 114, which made `instanceof` ask Symbol.hasInstance and stopped prototypes.dat aborting on the case that asks for it; 1144 after Phase 140, which made the array methods ask Symbol.species (prototypes.dat, \"methods of a built-in make the subclass of the object they are called on\"); 1145 after merging main on 21 November, which fixed one iteration.dat case; 1146 after merging later main, which fixed another iteration.dat case; 1148 after Phase 224, which made import() parse (two cases of the corpus that await one); 1149 after merging main on 23 November, whose Array.prototype[Symbol.unscopables] work fixed one more; 1153 after Phase 416, which made a module's namespace getters resolve the binding rather than a copy of it (four corpus cases read an exported `let` again after the module changed it); re-measured 3 December 2026 on the tree of Phase 722 (#732): 1153, unchanged, and the corpus on disk is still 1158; 1154 after Phase 744, which made a recursion level pay one binary frame and no `arguments` frame, so `functions.dat`'s `deep recursion` case \u2014 `d(2000)` is `2000` \u2014 passes where it raised RangeError; Phase 763 (Object ignores its argument when NewTarget is not itself, \u00a720.1.1.1 step 1) re-measured the corpus at 1154/1158 on its tree, the same figure Phase 744's recursion change had already reached \u2014 the object corpus has no case that distinguishes the two, so this phase claims no js gain; 1201 of 1203 after Phase 1292 on 20 December 2026: the phase added bigint.dat's 45 cases (45/45 under `--reference \"node -e\"` and under Litebird) and made the two BigInt cases the corpus already held pass \u2014 numbers-math.dat 'BigInt basics' and operators.dat 'typeof results', both SyntaxErrors before the lexer read the `n` suffix \u2014 so 1,156 of the 1,158 that existed before it, 1,201 with the new file; command `make js-conformance` Phase 1414: the branch point already measured 1,202; unchanged here."
+  },
+  "dom_conformance": {
+   "pass": 678,
+   "command": "make dom-conformance",
+   "date": "2026-12-03",
+   "note": "re-measured 3 December 2026 on the tree of Phase 722 (#732): 678 of 678, unchanged"
+  },
+  "everyday_probe": {
+   "pass": 90,
+   "of": 90,
+   "command": "make js-conformance (the probe runs at the end of it)",
+   "date": "2026-12-03",
+   "note": "re-measured 3 December 2026 with the js corpus (#732): 90 of 90, unchanged"
+  },
+  "test262_default_directories": {
+   "before_pass": 14993,
+   "before_of": 15686,
+   "now_pass": 15448,
+   "now_of": 15686,
+   "fixed": 455,
+   "command": "python3 tools/conformance/run_test262.py --binary before=<branch point> --binary now=build/litebird",
+   "date": "2026-12-09",
+   "note": "the 21 default directories. 14,993 (95.6%) was Phase 199's figure of 23 November; 15,423 (98.3%) measured 3 December 2026 (#732) on the tree of Phase 722. 'before' is the ledger's previous figure, so that `fixed` is what the ten days between them fixed: 430 more pass, 0 lost. The 14982/14993 pair of Phase 199 and the run that produced it are in that phase's write-up. 15,444 (98.5%) measured 4 December 2026 at Phase 782 (#782): the runner read the two CR-only tests of built-ins/Function/prototype/toString/ with universal newlines and split their front matter on LF alone, so it reported two failures the engine never had (finding 782). Same binary, runner mended: 15,444, fail 242. 15,445 (98.5%) at Phase 855 on 6 December: Reflect's own @@toStringTag, one test gained and none lost (built-ins/Reflect/Symbol.toStringTag.js). 15,447 (98.5%) re-measured on 8 December 2026 at Phase 965 (fail 239, 14 modules skipped). 15,448 (98.5%) at Phase 981 on 9 December 2026 (built-ins/ArrayBuffer/regular-subclassing.js gained, 0 lost; fail 238, 14 modules skipped)"
+  },
+  "test262_class_directories": {
+   "before_pass": 6832,
+   "before_of": 8551,
+   "now_pass": 7776,
+   "now_of": 8551,
+   "fixed": 944,
+   "command": "python3 tools/conformance/run_test262.py language/statements/class language/expressions/class language/expressions/in",
+   "date": "2026-11-20",
+   "note": "language/statements/class, language/expressions/class, language/expressions/in"
+  },
+  "test262_whole_suite": {
+   "pass": 41416,
+   "of": 47967,
+   "command": "python3 tools/conformance/run_test262.py built-ins language annexB",
+   "date": "2026-12-24",
+   "note": "modules are skipped by the runner; built-ins, language and annexB only. Phase 1414's entry: +5 over the branch point's 41,411 (paired before/now, 0 lost). The previously recorded 39,848 dated 2026-12-20 predated PR #1323 (Proxy) landing; its ~1,563 newly passing tests were measured here for the first time, not gained by this phase."
+  },
+  "url_conformance": {
+   "pass": 1188,
+   "of": 1188,
+   "command": "make url-conformance",
+   "date": "2026-12-03",
+   "note": "the web-platform-tests url resources in tests/url: 904 parsing cases and 284 setter cases; re-measured 3 December 2026 on the tree of Phase 722 (#732): 1,188 of 1,188, unchanged"
+  },
+  "wpt": {
+   "pass": 19612,
+   "of": 20800,
+   "command": "make wpt",
+   "date": "2026-12-28",
+   "note": "dom/nodes, dom/events, domparsing, encoding, streams, fetch/api/response, css-flexbox, css-grid and url subtests; the 1,107 that fail are listed with a reason in tests/wpt; css-grid track resolution through a linked support sheet remains the largest bucket, and Phase 360 took serializer-redundant-xmlns off the list; Phase 1328 vendored the encoding suite's .any.js script tests (18 files and the 3 resources they include), which the runner now makes a page of, and Phase 1337 fixed four of the five decoder defects that run found: 10,123 before it; Phase 1357 re-vendored textdecoder-mistakes.any.js and textdecoder-fatal-streaming.any.js at f0045110fe (20 November 2026), ten days after the copy this repository pinned, because the standard made a decode that throws reset the decoder on 18 November: the six subtests upstream added pass, the EUC-JP restored byte row is gone because the newer test no longer asks for it, and the ISO-2022-JP mode across a throw reads the other way, 10,128 and 256 listed before it, and one page too slow for the runner's wall clock is what is left; Phase 1434 made that page pass: the harness was keeping a stack, a RegExp and the arguments of each of its 1,721,440 assertions, which the reporter never reads, so `setup({output: false})` is in the reporter, and `make wpt` on two cores went from 1m16s to 18s; Phase 1389 vendored 68 files of streams/, 10 of encoding/streams and 11 of fetch/api/response with the Streams API: 1,377 of their 1,380 pass; Phase 1440 vendored `dom/events` \u2014 205 files and the support files they load, taken by the runner as 183 tests of 873 subtests at the runner's own sixty-second wall clock. 572 pass: the family found three defects that are fixed, DOM's default-passive targets (`wheel`, `mousewheel`, `touchstart`, `touchmove` on the window, the document, the root element and the body only, and only where the page wrote no `passive`), HTML's four legacy prefixed animation handlers, whose attribute is all lowercase while the event type they listen for is not, and the order of `addEventListener`'s arguments, which WebIDL converts before the algorithm looks at the callback, so a getter runs and a `signal` that is not an AbortSignal throws for `addEventListener(type, null, options)` too. The family's other 291 subtests are listed under fourteen words, 78 of them wanting a scroll that fires `scrollend`, 61 wanting `testdriver` user input this runner has no channel for and 49 waiting on an `animationend` or `transitionend` the engine never fires. Three files of the family are in the tree and not in the run, because which subtests they report moves with the wall clock or with what another pull request adds. The list is 548 lines, four of them a `glob:` for the files whose subtest names move with the wall clock, and it is measured at `make wpt`'s own timeout: a run with `--timeout 120` names twelve subtests this one does not, which is what CI's first attempt on this branch found. Phase 1440 split the floor as well: `make asan-wpt` reached 12,035 of 12,486 under sanitizers in CI's lots of 27 December (runs 52070171230 and 52079506477), 47 below the plain count and 144 subtests short of naming them, so `WPT_ASAN_FLOOR` holds 12,000 while this figure stays the plain `make wpt` one, and that lane runs with `--absent-listing-ok` because its 600 s clock never names 59 of the family's lines Phase 1457 vendored url/ (35 files, 44 blobs, at the pin) and the common/subset-tests-by-key.js its pages name in a META script line, which the copy at this base did not hold (Phase 1440 vendored it the same day): that file alone was 1,808 subtests nobody was running. Its table then found that the engine's private JSON parser wrote U+003F for every \\uXXXX escape above U+007F, so a host arrived cut at its query; #1488 fixed that parser, on main since 27 December, and url/ now lists 588 real failures in 530 rows and the suite reads 19,001 of 20,137. Phase 1525 took `body-handler-own-attribute` off the list \u2014 24 subtests of a `<body>`'s or `<frameset>`'s event handler, which belongs to the window and is supplied by the attribute written on that element, not by the one on `document.body` \u2014 leaving thirteen words in the family and the suite at 19,030 of 20,137, which is WPT_FLOOR; its `make asan-wpt` floor and its `--max-absent-listing` bound were re-measured at the same time because `url/` had moved both."
+  },
+  "wpt_known_gaps": {
+   "pass": 8670,
+   "of": 8677,
+   "files": 131,
+   "command": "make wpt",
+   "date": "2026-12-28",
+   "directories": [
+    "dom/nodes",
+    "domparsing",
+    "encoding"
+   ],
+   "note": "the sum of the per-directory rows for dom/nodes, domparsing and encoding printed by make wpt; encoding includes encoding/streams. Measured on the reconciliation merge commit `d17ab64` (with main `c0e53f9`): 8,670 of 8,677 subtests in 131 files, unchanged from the 27 December measurement on `813460576`; 7 listed failures, all in domparsing, and 0 failures not listed."
+  }
+ }
+}

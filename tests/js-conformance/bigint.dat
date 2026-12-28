@@ -1,0 +1,300 @@
+#name typeof and literal spellings
+#code
+console.log(typeof 1n, typeof 0n, 0x10n, 0b101n, 0o17n, 1_0n, 1_000_000n, 0n)
+#expect
+bigint bigint 16n 5n 15n 10n 1000000n 0n
+
+#name String and template
+#code
+console.log(String(1n), String(-42n), `${2n ** 64n}`, String(2n ** 64n))
+#expect
+1 -42 18446744073709551616 18446744073709551616
+
+#name arithmetic is exact
+#code
+console.log(1n + 2n, 1n - 2n, 3n * 4n, 2n ** 10n, 2n ** 0n, 0n ** 0n, (-7n) ** 2n)
+#expect
+3n -1n 12n 1024n 1n 1n 49n
+
+#name division truncates toward zero
+#code
+console.log(7n / 2n, -7n / 2n, 7n / -2n, -7n / -2n)
+#expect
+3n -3n -3n 3n
+
+#name remainder keeps the dividend sign
+#code
+console.log(7n % 3n, -7n % 3n, 7n % -3n, -7n % -3n)
+#expect
+1n -1n 1n -1n
+
+#name division by zero and a negative exponent
+#code
+try { 1n / 0n } catch (e) { console.log(e.name, e.message) } try { 2n ** -1n } catch (e) { console.log(e.name, e.message) }
+#expect
+RangeError Division by zero
+RangeError undefined must be positive
+
+#name shifts in both directions
+#code
+console.log(1n << 10n, 1024n >> 10n, -8n >> 1n, 1n << -2n, -1n >> -2n, -1n << -2n, 123456789n >> 4n)
+#expect
+1024n 1n -4n 0n -4n -1n 7716049n
+
+#name bitwise on negatives
+#code
+console.log(~0n, ~1n, 6n & 3n, 4n | 3n, 5n ^ 3n, -1n & 0xffn, -1n | 0n, -2n ^ 1n)
+#expect
+-1n -2n 2n 7n 6n 255n -1n -1n
+
+#name unsigned right shift refuses
+#code
+try { 1n >>> 0n } catch (e) { console.log(e.name, e.message) }
+#expect
+TypeError BigInts have no unsigned right shift, use >> instead
+
+#name mixed arithmetic refuses
+#code
+try { 1n + 2 } catch (e) { console.log(e.name, e.message) } try { 2 - 1n } catch (e) { console.log(e.name, e.message) } try { 1n * 2 } catch (e) { console.log(e.name, e.message) } try { 1n / 2 } catch (e) { console.log(e.name, e.message) } try { 6n & 3 } catch (e) { console.log(e.name, e.message) }
+#expect
+TypeError Cannot mix BigInt and other types, use explicit conversions
+TypeError Cannot mix BigInt and other types, use explicit conversions
+TypeError Cannot mix BigInt and other types, use explicit conversions
+TypeError Cannot mix BigInt and other types, use explicit conversions
+TypeError Cannot mix BigInt and other types, use explicit conversions
+
+#name valueOf gives a BigInt once
+#code
+console.log(({ valueOf: () => 2n }) ** 2n, ({ valueOf: () => 1n }) + 2n)
+#expect
+4n 3n
+
+#name string add comes first
+#code
+console.log('a' + 1n, 1n + 'a'); try { null + 1n } catch (e) { console.log(e.name, e.message) }
+#expect
+a1 1a
+TypeError Cannot mix BigInt and other types, use explicit conversions
+
+#name strict equality is by value
+#code
+console.log(1n === 1n, 1n === 1, 1n === Object(1n), Object(1n) === Object(1n), Object.is(1n, 1n), Object.is(-0n, 0n), -0n === 0n)
+#expect
+true false false false true true true
+
+#name loose equality across primitives
+#code
+console.log(1n == 1, 1n == 1.0, 1n == '1', 1n == true, 0n == false, 1n == '1.0', 0n == null)
+#expect
+true true true true true false false
+
+#name loose equality reads valueOf
+#code
+console.log(1n == { valueOf: () => 1 }, { valueOf: () => 1n } == 1, { valueOf: () => 1n } == '1')
+#expect
+true true true
+
+#name StringToBigInt decides a string comparison
+#code
+console.log('1e0' == 1n, '1.0' == 1n, ' 1 ' == 1n, '0x1' == 1n, 'abc' == 1n, 1n == 'abc')
+#expect
+false false true true false false
+
+#name relational comparison
+#code
+console.log(1n < 2n, 2n <= 2n, 3n > 2n, 1n < 1.5, 2n > 1.5, 2n < 1.5, 9007199254740993n > 9007199254740992, 9007199254740993n == 9007199254740992, '2' <= 1n, true > 0n, null >= 0n, undefined < 1n, undefined > 1n)
+#expect
+true true true true true false true false false true true false false
+
+#name switch compares strictly
+#code
+var hits = []; switch (1n) { case 1: hits.push('num'); break; case 1n: hits.push('big'); break; default: hits.push('def'); } switch (2n) { case 1: hits.push('num'); break; default: hits.push('def'); } console.log(hits.join())
+#expect
+big,def
+
+#name Number converts exactly
+#code
+console.log(Number(1n), Number(-1n), Number(2n ** 53n + 1n), Number(2n ** 1024n))
+#expect
+1 -1 9007199254740992 Infinity
+
+#name unary and math refuse
+#code
+try { +1n } catch (e) { console.log(e.name, e.message) } try { Math.max(1n, 2) } catch (e) { console.log(e.name, e.message) } try { Math.pow(2n, 2) } catch (e) { console.log(e.name, e.message) }
+#expect
+TypeError Cannot convert a BigInt value to a number
+TypeError Cannot convert a BigInt value to a number
+TypeError Cannot convert a BigInt value to a number
+
+#name parseInt reads the digits
+#code
+console.log(parseInt((255n).toString(16), 16), parseInt('42'))
+#expect
+255 42
+
+#name exact round trip
+#code
+var big = 2n ** 100n; console.log(big.toString(), big.toString(16), big.toString(16).length, (2n ** 64n).toString(2).length)
+#expect
+1267650600228229401496703205376 10000000000000000000000000 26 65
+
+#name toString radix rules
+#code
+console.log((255n).toString(), (255n).toString(16), (1234567890n).toString(36), (123n).toString('16')); try { (123n).toString(null) } catch (e) { console.log(e.name, e.message) } try { (123n).toString(37) } catch (e) { console.log(e.name, e.message) } try { (123n).toString(1.5) } catch (e) { console.log(e.name, e.message) }
+#expect
+255 ff kf12oi 7b
+RangeError toString() radix argument must be between 2 and 36
+RangeError toString() radix argument must be between 2 and 36
+RangeError toString() radix argument must be between 2 and 36
+
+#name the prototype methods check their this
+#code
+try { BigInt.prototype.toString.call({}) } catch (e) { console.log(e.name, e.message) } try { BigInt.prototype.valueOf.call({}) } catch (e) { console.log(e.name, e.name) } console.log(BigInt.prototype.toLocaleString.call(Object(999n)))
+#expect
+TypeError BigInt.prototype.toString requires that 'this' be a BigInt
+TypeError TypeError
+999
+
+#name own keys of the prototype and the function
+#code
+console.log(Object.getOwnPropertyNames(BigInt.prototype).join(), Object.getOwnPropertyNames(BigInt).join())
+#expect
+constructor,toLocaleString,toString,valueOf length,name,prototype,asUintN,asIntN
+
+#name the method descriptors
+#code
+var t = Object.getOwnPropertyDescriptor(BigInt.prototype, 'toString'); var v = Object.getOwnPropertyDescriptor(BigInt.prototype, 'valueOf'); var c = Object.getOwnPropertyDescriptor(BigInt.prototype, 'constructor'); var p = Object.getOwnPropertyDescriptor(BigInt, 'prototype'); console.log(t.writable, t.enumerable, t.configurable, v.writable, v.enumerable, v.configurable, c.writable, c.enumerable, c.configurable, p.writable, p.enumerable, p.configurable)
+#expect
+true false true true false true true false true false false false
+
+#name the method lengths
+#code
+console.log(BigInt.length, BigInt.prototype.toString.length, BigInt.prototype.valueOf.length, BigInt.prototype.toLocaleString.length, BigInt.asUintN.length, BigInt.asIntN.length)
+#expect
+1 0 0 0 2 2
+
+#name asUintN wraps
+#code
+console.log(BigInt.asUintN(8, 256n), BigInt.asUintN(8, 255n), BigInt.asUintN(4, -1n), BigInt.asUintN(32, -1n), BigInt.asUintN(0, 5n), BigInt.asUintN(64, -1n))
+#expect
+0n 255n 15n 4294967295n 0n 18446744073709551615n
+
+#name asIntN wraps
+#code
+console.log(BigInt.asIntN(4, 8n), BigInt.asIntN(8, -1n), BigInt.asIntN(4, 7n), BigInt.asIntN(2, 2n), BigInt.asIntN(0, -5n))
+#expect
+-8n -1n 7n -2n 0n
+
+#name asUintN follows ToIndex
+#code
+console.log(BigInt.asUintN(1.5, -1n), BigInt.asUintN(undefined, -1n), BigInt.asUintN(NaN, 7n), BigInt.asIntN(undefined, 5n))
+#expect
+1n 0n 0n 0n
+
+#name asUintN refusals
+#code
+try { BigInt.asUintN(-1, 1n) } catch (e) { console.log(e.name, e.message) } try { BigInt.asUintN(2 ** 53, -1n) } catch (e) { console.log(e.name, e.message) } try { BigInt.asUintN(2 ** 32, -1n) } catch (e) { console.log(e.name, e.message) } try { BigInt.asUintN(Infinity, 1n) } catch (e) { console.log(e.name, e.message) } try { BigInt.asUintN(8) } catch (e) { console.log(e.name, e.message) } try { BigInt.asUintN(8, null) } catch (e) { console.log(e.name, e.message) }
+#expect
+RangeError Invalid value: not (convertible to) a safe integer
+RangeError Invalid value: not (convertible to) a safe integer
+RangeError Maximum BigInt size exceeded
+RangeError Invalid value: not (convertible to) a safe integer
+TypeError Cannot convert undefined to a BigInt
+TypeError Cannot convert null to a BigInt
+
+#name the constructor converts
+#code
+console.log(BigInt(true), BigInt(false), BigInt(5), BigInt(-0), BigInt('12'), BigInt(' -7 '), BigInt('  '), BigInt(2 ** 53), BigInt({ valueOf: () => 9 }), BigInt({ toString: () => '0x1f' }))
+#expect
+1n 0n 5n 0n 12n -7n 0n 9007199254740992n 9n 31n
+
+#name the constructor refuses
+#code
+try { BigInt() } catch (e) { console.log(e.name, e.message) } try { BigInt(null) } catch (e) { console.log(e.name, e.message) } try { BigInt(1.5) } catch (e) { console.log(e.name, e.message) } try { BigInt(NaN) } catch (e) { console.log(e.name, e.message) } try { BigInt('abc') } catch (e) { console.log(e.name, e.message) }
+#expect
+TypeError Cannot convert undefined to a BigInt
+TypeError Cannot convert null to a BigInt
+RangeError The number 1.5 cannot be converted to a BigInt because it is not an integer
+RangeError The number NaN cannot be converted to a BigInt because it is not an integer
+SyntaxError Cannot convert abc to a BigInt
+
+#name literal syntax errors are SyntaxErrors
+#code
+var bad = ['1.0n', '1e3n', '08n', '09n', '018n', '07n', '1n2', '0n8', '0x1.5n', '0x_1n', '1n++', '-2n ** 2n']; var out = []; for (var i = 0; i < bad.length; i++) { try { eval(bad[i]); out.push('ok'); } catch (e) { out.push(e.name); } } console.log(out.join())
+#expect
+SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError,SyntaxError
+
+#name an object key spells itself
+#code
+var o = {}; o[1n] = 5; var read = o['1'] + o[1n]; var had = 1n in o && '1' in o; var del = delete o[1n]; console.log(read, had, del, o['1'])
+#expect
+10 true true undefined
+
+#name Map and Set compare by value
+#code
+var m = new Map(); m.set(1n, 'a'); m.set(1, 'b'); m.set('1', 'c'); var s = new Set([1n, 1, '1', 1n]); console.log(m.size, m.get(1n), m.get(1), m.get('1'), s.size, s.has(1n), s.has(1), m.delete(1n), m.get(1))
+#expect
+3 a b c 3 true true true b
+
+#name JSON refuses
+#code
+try { JSON.stringify(1n) } catch (e) { console.log(e.name, e.message) } try { JSON.stringify({ x: 1n }) } catch (e) { console.log(e.name, e.message) } try { JSON.stringify(Object(1n)) } catch (e) { console.log(e.name, e.message) }
+#expect
+TypeError Do not know how to serialize a BigInt
+TypeError Do not know how to serialize a BigInt
+TypeError Do not know how to serialize a BigInt
+
+#name JSON runs toJSON first
+#code
+BigInt.prototype.toJSON = () => 'big'; console.log(JSON.stringify(1n), JSON.stringify({ x: 1n }), JSON.stringify(Object(1n))); delete BigInt.prototype.toJSON; try { JSON.stringify(1n) } catch (e) { console.log(e.name, e.message) }
+#expect
+"big" {"x":"big"} "big"
+TypeError Do not know how to serialize a BigInt
+
+#name the wrapper behaves
+#code
+console.log(typeof Object(1n), String(Object(1n)), Object(1n).toString(), Object(1n).valueOf() === 1n, Object(1n).toLocaleString(), (1n).toString(), Object.prototype.toString.call(1n), Object.prototype.toString.call(Object(1n)), Object.getPrototypeOf(Object(1n)) === BigInt.prototype, (1n).constructor === BigInt)
+#expect
+object 1 1 true 1 1 [object BigInt] [object BigInt] true true
+
+#name a BigInt does not iterate
+#code
+try { [...1n] } catch (e) { console.log(e.name) } console.log(Array.from(1n).length); try { for (var x of 1n) {} console.log('no throw') } catch (e) { console.log(e.name) }
+#expect
+TypeError
+0
+TypeError
+
+#name array methods carry BigInt values
+#code
+console.log([1n, 2n].join('-'), [1n].toString(), [2n, 1n, 10n].sort().join(), [1n, 2n, 3n].reduce((a, b) => a + b), [1n, 2n].includes(1n), [1n, 2n].indexOf(2n), [1n, 2n].indexOf(2), [1n].fill(9n)[0])
+#expect
+1-2 1 1,10,2 6n true 1 -1 9n
+
+#name a refused write says what it is
+#code
+try { Object.defineProperty(1n, 'a', { value: 1 }) } catch (e) { console.log(e.name) } console.log(Object.freeze(1n) === 1n)
+#expect
+TypeError
+true
+
+#name the ceiling refuses before allocating
+#code
+try { 1n << (2n ** 30n) } catch (e) { console.log(e.name) } console.log(0n << (2n ** 40n)); try { 2n ** (2n ** 30n) } catch (e) { console.log(e.name) } try { BigInt.asUintN(2 ** 31, -1n) } catch (e) { console.log(e.name) }
+#expect
+RangeError
+0n
+RangeError
+RangeError
+
+#name large literals parse
+#code
+console.log(123456789012345678901234567890n, 0xdeadbeefcafebaben > 0xdeadbeefn, 0b1111111111111111111111111111111111111111111111111111111111111111n === 2n ** 64n - 1n)
+#expect
+123456789012345678901234567890n true true
+
+#name BigInt survives a loop
+#code
+var x = 1n; for (var i = 0; i < 500; i++) x = x * 3n + 1n; var keep = []; for (var j = 0; j < 200; j++) keep.push(BigInt(j) * 1234567890123456789n); console.log(x > 0n, keep[199] === 199n * 1234567890123456789n, keep.length)
+#expect
+true true 200

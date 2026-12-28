@@ -3264,9 +3264,18 @@ int rtf_unit_index(const std::string& text) {
     return -1;
 }
 
+// en-GB writes its abbreviations without periods, and its narrow style is its
+// short style. Measured against Node v22.22.3.
+bool rtf_british(const std::string& locale) { return locale == "en-GB"; }
+
 // The unit as the numeric pattern writes it.
-std::string rtf_unit_text(RtfStyle style, int unit, bool plural) {
+std::string rtf_unit_text(const std::string& locale, RtfStyle style, int unit, bool plural) {
     if (style == RtfStyle::Long) return std::string(kRtfUnits[unit]) + (plural ? "s" : "");
+    if (rtf_british(locale)) {
+        static const char* british[] = {"sec", "min", "hr", "day", "wk", "mo", "qtr", "yr"};
+        if (unit == 3) return plural ? "days" : "day";
+        return british[unit];
+    }
     if (style == RtfStyle::Narrow) {
         static const char* narrow[] = {"s", "m", "h", "d", "w", "mo", "q", "y"};
         return narrow[unit];
@@ -3279,7 +3288,7 @@ std::string rtf_unit_text(RtfStyle style, int unit, bool plural) {
 
 // The word numeric "auto" answers. `kind` is -1 for one in the past, 0 for
 // zero, +1 for one in the future, and 2 for anything else (no word).
-std::string rtf_auto_word(RtfStyle style, int unit, int kind) {
+std::string rtf_auto_word(const std::string& locale, RtfStyle style, int unit, int kind) {
     if (kind == 2) return "";
     if (unit == 0) return kind == 0 ? "now" : "";
     if (unit == 1 || unit == 2) return kind == 0 ? std::string("this ") + kRtfUnits[unit] : "";
@@ -3289,9 +3298,13 @@ std::string rtf_auto_word(RtfStyle style, int unit, int kind) {
         return "tomorrow";
     }
     // week, month, quarter, year: last, this, next, abbreviated outside long.
-    const RtfStyle word_style = style == RtfStyle::Long ? RtfStyle::Long : RtfStyle::Short;
     const char* which = kind < 0 ? "last " : kind == 0 ? "this " : "next ";
-    return std::string(which) + rtf_unit_text(word_style, unit, false);
+    if (style != RtfStyle::Long && rtf_british(locale)) {
+        static const char* words[] = {"", "", "", "", "wk", "mo", "qtr.", "yr"};
+        return std::string(which) + words[unit];
+    }
+    const RtfStyle word_style = style == RtfStyle::Long ? RtfStyle::Long : RtfStyle::Short;
+    return std::string(which) + rtf_unit_text(locale, word_style, unit, false);
 }
 
 // The magnitude as the relative-time pattern writes it. ICU rounds it half to
@@ -3415,17 +3428,17 @@ std::vector<RtfPart> rtf_format_parts(const RelativeTimeFormatState& state, doub
     if (state.numeric == RtfNumeric::Auto) {
         const int cls = rtf_auto_class(std::fabs(value));
         const int kind = cls == 0 ? 0 : cls == 1 ? (past ? -1 : 1) : 2;
-        const std::string word = rtf_auto_word(state.style, unit, kind);
+        const std::string word = rtf_auto_word(state.locale, state.style, unit, kind);
         if (!word.empty()) {
             parts.push_back({"literal", word, -1});
             return parts;
         }
     }
     const bool plural = number != "1";
-    const std::string sep = state.style == RtfStyle::Narrow ? "" : " ";
+    const std::string sep = state.style == RtfStyle::Narrow && !rtf_british(state.locale) ? "" : " ";
     if (!past) parts.push_back({"literal", "in ", -1});
     rtf_number_parts(number, unit, parts);
-    std::string tail = sep + rtf_unit_text(state.style, unit, plural);
+    std::string tail = sep + rtf_unit_text(state.locale, state.style, unit, plural);
     if (past) tail += " ago";
     parts.push_back({"literal", tail, -1});
     return parts;
@@ -3458,13 +3471,13 @@ RelativeTimeFormatState rtf_state_of(const char* what) {
 }
 
 // The locale the constructor takes: the first one requested, which must be
-// en or en-US (the default when none is requested).
+// en, en-US or en-GB (the default when none is requested).
 std::string rtf_locale(const std::vector<std::string>& requested) {
     if (requested.empty()) return "en-US";
     const std::string& first = requested.front();
-    if (first == "en" || first == "en-US") return first;
+    if (first == "en" || first == "en-US" || first == "en-GB") return first;
     js_throw_range_error("Intl.RelativeTimeFormat: the locale \"" + first +
-                         "\" is not built yet; only en and en-US are");
+                         "\" is not built yet; only en, en-US and en-GB are");
 }
 
 JsValue construct_relative_time_format(Args args, JsObject* fallback) {

@@ -596,7 +596,8 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
         return values;
     }();
 
-    const std::string name = ascii_lower(css_trim_view(property));
+    std::string name = ascii_lower(css_trim_view(property));
+    if (name == "-webkit-appearance") name = "appearance";
     if (name == "font-variant-ligatures") {
         const std::string lower = ascii_lower(css_trim_view(value));
         if (lower.empty()) return false;
@@ -1386,6 +1387,7 @@ bool CssParser::supports_declaration(std::string_view decl) const {
     auto colon = decl.find(':');
     if (colon == std::string_view::npos) return false;
     std::string prop = ascii_lower(css_trim_view(decl.substr(0, colon)));
+    if (prop == "-webkit-appearance") prop = "appearance";
     std::string val = ascii_lower(css_trim_view(decl.substr(colon + 1)));
     // `!important` rides along in a condition's declaration — `(display:
     // grid !important)` holds in both references — and it is not part of the
@@ -1464,7 +1466,7 @@ bool CssParser::supports_declaration(std::string_view decl) const {
         "grid-template-columns", "grid-template-rows", "grid-template-areas", "grid-area",
         "grid-column", "grid-row", "grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end",
         "transform", "transform-origin", "translate", "rotate", "scale", "clip", "clip-path", "filter", "backdrop-filter", "-webkit-backdrop-filter",
-        "-webkit-appearance",
+        "appearance",
         // Registered properties both references answer a condition on:
         // `size` is a `@page` property and `-webkit-box-flex` a
         // registered alias, and Chromium holds `(size: a4)` and
@@ -3301,6 +3303,7 @@ Declaration CssParser::parse_declaration() {
     }
     std::transform(decl.property.begin(), decl.property.end(), decl.property.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (decl.property == "-webkit-appearance") decl.property = "appearance";
 
     consume_whitespace_and_comments();
     if (!match(':')) {

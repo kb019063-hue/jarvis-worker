@@ -1346,6 +1346,7 @@ std::size_t ComputedStyle::hash() const {
     std::size_t h = static_cast<std::size_t>(display);
     h = h * 7u + static_cast<std::size_t>(list_style_type);
     hash_combine(h, out_of_flow_was_inline_level ? 1u : 0u);
+    hash_combine(h, static_cast<std::size_t>(appearance));
     hash_color(h, color);
     hash_color(h, background_color);
     hash_combine(h, dark_color_scheme ? 1u : 0u);
@@ -2027,6 +2028,9 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
         button + button {
             margin-left: 5px;
         }
+        /* Native checkbox/radio appearance is a UA value, so author none or
+           initial wins while revert restores it. HTML folds the type value. */
+        input[type="checkbox"], input[type="radio"] { appearance: auto; }
         /* Match the 122px native select border box at this UI font size:
            114px content + 4px horizontal padding + 4px border. */
         select {
@@ -5182,7 +5186,7 @@ const std::vector<std::string>& StyleResolver::all_longhands() {
         "table-layout", "caption-side", "empty-cells",
         "list-style-type", "list-style-position", "list-style-image",
         "content", "counter-reset", "counter-increment", "cursor",
-        "pointer-events", "user-select", "resize", "scroll-behavior",
+        "pointer-events", "user-select", "resize", "scroll-behavior", "appearance",
         "transition", "transform", "opacity", "filter", "backdrop-filter",
     };
     return names;
@@ -5203,10 +5207,16 @@ void StyleResolver::apply_declaration(ComputedStyle& style, const std::string& p
     // the `color: transparent` beside it made the headline unreadable.
     static const std::string kPrefixedBackgroundClip = "-webkit-background-clip";
     static const std::string kBackgroundClip = "background-clip";
-    const std::string& name = prop == kPrefixedBackgroundClip ? kBackgroundClip : prop;
+    static const std::string kAppearance = "appearance";
+    const std::string& name = prop == kPrefixedBackgroundClip ? kBackgroundClip :
+                               prop == "-webkit-appearance" ? kAppearance : prop;
     std::string resolved_val = raw_val;
     if (resolved_val.find("var(") != std::string::npos) {
-        resolved_val = resolve_var_functions(resolved_val, style.custom_properties);
+        bool invalid = false;
+        resolved_val = resolve_var_functions(resolved_val, style.custom_properties, 0, &invalid);
+        if (name == "appearance" && (invalid || !css_keyword_value_is_valid(name, resolved_val))) {
+            resolved_val = "initial";
+        }
     }
     // CSS custom properties are not shorthands.
     std::vector<std::pair<std::string, std::string>> longhands;
@@ -7455,10 +7465,26 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         } else if (val_lower != "inherit") {
             parse_vertical_align(val_lower, style.vertical_align);
         }
+    } else if (prop == "appearance") {
+        if (val_lower == "initial" || val_lower == "unset" || val_lower == "none" || is_revert_value(val_lower)) {
+            style.appearance = Appearance::None;
+        } else if (val_lower == "inherit") {
+            style.appearance = m_inherit_parent ? m_inherit_parent->appearance : Appearance::None;
+        } else if (val_lower == "auto") style.appearance = Appearance::Auto;
+        else if (val_lower == "button") style.appearance = Appearance::Button;
+        else if (val_lower == "textfield") style.appearance = Appearance::Textfield;
+        else if (val_lower == "menulist") style.appearance = Appearance::Menulist;
+        else if (val_lower == "checkbox") style.appearance = Appearance::Checkbox;
+        else if (val_lower == "radio") style.appearance = Appearance::Radio;
+        else if (val_lower == "searchfield") style.appearance = Appearance::Searchfield;
+        else if (val_lower == "textarea") style.appearance = Appearance::Textarea;
+        else if (val_lower == "listbox") style.appearance = Appearance::Listbox;
     } else if (prop == "opacity") {
         if (val_lower == "initial" || val_lower == "unset") {
             style.opacity = 1.0f;
-        } else if (val_lower != "inherit") {
+        } else if (val_lower == "inherit") {
+            style.opacity = m_inherit_parent ? m_inherit_parent->opacity : 1.0f;
+        } else {
             try {
                 std::size_t consumed = 0;
                 const bool pct = !val.empty() && val.back() == '%';
@@ -9485,6 +9511,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     // the logical name back to a property of its own here, whose 0 was
     // then written over the side).
     auto side_name = [&](const std::string& name) {
+        if (name == "-webkit-appearance") return std::string("appearance");
         const bool logical = name.starts_with("margin-block") || name.starts_with("margin-inline") ||
                              name.starts_with("padding-block") || name.starts_with("padding-inline");
         if (!logical) return name;
@@ -10072,13 +10099,15 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         }
         std::string value = declaration->value;
         if (value.find("var(") != std::string::npos) {
+            const bool appearance = prop == "appearance";
             const bool cell_padding = cell_hint &&
                 (prop == "padding" || prop == "padding-top" || prop == "padding-right" ||
                  prop == "padding-bottom" || prop == "padding-left");
             bool invalid = false;
             const bool table_spacing = !table_hints.empty() && prop == "border-spacing";
             value = resolve_var_functions(value, style.custom_properties, 0,
-                                          (cell_padding || table_spacing) ? &invalid : nullptr);
+                                          (cell_padding || table_spacing || appearance) ? &invalid : nullptr);
+            if (appearance && (invalid || !css_keyword_value_is_valid(prop, value))) value = "initial";
             if (table_spacing && (invalid || css_trim_view(value).empty())) {
                 style.border_spacing_x = parent_style ? parent_style->border_spacing_x : 0.0f;
                 style.border_spacing_y = parent_style ? parent_style->border_spacing_y : 0.0f;

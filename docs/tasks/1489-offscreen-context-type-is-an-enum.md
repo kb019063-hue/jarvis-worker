@@ -6,11 +6,7 @@ Chromium 158 throws `TypeError` for
 returns null instead. The HTML canvas method's string argument is a separate
 interface and must not be changed by assuming the same conversion for it.
 
-**Still open:** implement and measure the OffscreenCanvas enum conversion,
-including missing, undefined, case, object-to-string side effects, and valid
-but unsupported context names. Preserve the already-selected-context rules.
-The Phase 1489 trial catches and ignores the conversion error so that it can
-measure `convertToBlob()` independently.
+**Done in Phase 1523** ([phase](../phases/1523-offscreen-context-type-is-an-enum.md), [finding](../findings/1523-offscreen-context-type-was-not-an-enum.md)): OffscreenCanvas now converts and validates the enum case-sensitively before context selection, including on a canvas that already has a context. Valid but unimplemented context kinds return null without taking a context. The HTML canvas string path is unchanged. The separate bitmaprenderer implementation remains tracked in the canvas interface task; WebGPU is a roadmap non-goal.
 
 ## Files
 

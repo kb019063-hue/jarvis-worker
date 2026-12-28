@@ -846,7 +846,7 @@ was when the last watch ended.
 | | | | |
 | **`Path2D` exists since Phase 426** ([task](docs/tasks/path2d-exists-since-phase-426.md)) | | | |
 | | | | |
-| **OffscreenCanvas.getContext accepts an invalid context type** ([task](docs/tasks/1489-offscreen-context-type-is-an-enum.md)) | | | |
+| ~~**OffscreenCanvas.getContext accepts an invalid context type**~~ **Done in Phase 1523** ([phase](docs/phases/1523-offscreen-context-type-is-an-enum.md), [finding](docs/findings/1523-offscreen-context-type-was-not-an-enum.md)) ([task](docs/tasks/1489-offscreen-context-type-is-an-enum.md)) | | | |
 | | | | |
 | **A `Path2D` preserves all four `roundRect` radii since Phase 443** ([task](docs/tasks/a-path2d-preserves-all-four-roundrect-radii-since-phase-443.md)) | | | |
 | | | | |

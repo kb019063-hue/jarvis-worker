@@ -1223,7 +1223,7 @@ std::optional<std::string> svg_font_size_value(std::string_view raw, bool presen
         keyword("smaller") || keyword("larger") || keyword("inherit") || keyword("initial") ||
         keyword("unset") || keyword("revert") || keyword("revert-layer")) return value;
     if (lower.starts_with("calc(") || lower.starts_with("min(") || lower.starts_with("max(") ||
-        lower.starts_with("clamp(") || lower.starts_with("var(") || lower.starts_with("env(") ||
+        lower.starts_with("clamp(") || css_begins_with_variable_call(value) || lower.starts_with("env(") ||
         lower.starts_with("abs(") || lower.starts_with("sign(")) {
         int depth = 0;
         for (std::size_t i = 0; i < value.size(); ++i) {
@@ -2024,7 +2024,7 @@ private:
                 }
             }
         }
-        if (value && value->find("var(") != std::string::npos) {
+        if (value && css_holds_variable_call(*value)) {
             auto props = style->custom_properties;
             props.erase(kSvgFontProbe);
             bool invalid = false;
@@ -2073,7 +2073,7 @@ private:
     }
 
     std::optional<std::string> spacing_value(std::string raw, const ComputedStyle& style) const {
-        if (to_lower_ascii(raw).find("var(") == std::string::npos) return raw;
+        if (!css_holds_variable_call(raw)) return raw;
         // CSS function names ignore ASCII case; custom-property names do not.
         for (std::size_t i = 0; i + 3 < raw.size(); ++i) {
             if ((raw[i] | 0x20) == 'v' && (raw[i + 1] | 0x20) == 'a' &&
@@ -2174,7 +2174,7 @@ private:
             presentation = value.has_value();
         }
         if (!value) return inherited;
-        const bool variable = to_lower_ascii(*value).find("var(") != std::string::npos;
+        const bool variable = css_holds_variable_call(*value);
         value = spacing_value(*value, style);
         if (!value) return inherited;
         if (variable) presentation = false;
@@ -2182,7 +2182,7 @@ private:
             presentation = false;
             value = spacing_rollback(property, el, style, inline_spacing, presentation);
             if (!value) return inherited;
-            if (to_lower_ascii(*value).find("var(") != std::string::npos) {
+            if (css_holds_variable_call(*value)) {
                 value = spacing_value(*value, style);
                 if (!value) return inherited;
                 presentation = false;

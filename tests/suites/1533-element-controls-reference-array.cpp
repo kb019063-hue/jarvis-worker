@@ -120,7 +120,11 @@ function controls1533() {
   source.setAttribute('style',styleText+' ');styleRead('changed style clears precision only');
   source.style.zIndex='calc(1234567)';source.removeAttribute('style');styleRead('removed style clears precision only');
   source.setAttribute('style',styleText);styleRead('restored style cannot revive old precision');
-  source.style.zIndex='calc(1234567)';source.setAttribute(attr,'c');styleRead('ARIA reset preserves style precision');
+  // Use a fresh declaration here. Reassigning the same public spelling after
+  // remove/restore exposes a separate main fault, retained in the control page.
+  var precisionSource=make('precision-source',box);precisionSource[prop]=[a,b];var precisionRefs=precisionSource[prop];
+  precisionSource.style.zIndex='calc(1234567)';precisionSource.setAttribute(attr,'c');
+  line('ARIA reset preserves style precision',[names(precisionSource[prop]),precisionSource[prop]===precisionRefs,getComputedStyle(precisionSource).zIndex]);
   return result;
 }
 controls1533().join('\n');

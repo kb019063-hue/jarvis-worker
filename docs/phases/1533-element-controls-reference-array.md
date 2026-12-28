@@ -141,8 +141,24 @@ They hold the conflict resolution to preserving both features. The oracle and
 native suite now contain 130 snapshots; earlier 124-snapshot results above
 remain historical measurements of the pre-integration head.
 
-Integrated-head browser/native, regression, sanitizer, exclusive fuzz and cost
-checks are in progress; their completed results will be recorded here.
+On integrated tree `958cdaec8`, the 130-line browser trial reports main
+`deec6231c` differs on 118, implementation on 0: 118 mended, LOST 0. The native
+130-snapshot/weak-lifetime suite passes.
+
+The initial added test reused a style declaration after removal/restoration,
+and failed at the final precise CSSOM reassignment. A separate control page
+that never touches an ARIA IDL property proves this is a main fault:
+`tests/computed/1533-style-precision-control.{html,js}` reports 13 lines,
+main 3 differences and implementation the identical 3, mended 0, LOST 0.
+Its read-before-attribute-write twin already has the wrong computed integer.
+The dedicated ARIA/style independence check now uses a fresh declaration;
+the control and its disagreements are retained, not excluded or changed into
+browser expectations. The separate follow-up is
+[the CSSOM rewrite task](../tasks/1533-a-cssom-rewrite-after-restoring-style-keeps-the-rounded-integer.md).
+No unrelated style fix is included here.
+
+Integrated regression, sanitizer, exclusive fuzz and cost checks remain in
+progress; completed results will be recorded here.
 
 ## Still open
 

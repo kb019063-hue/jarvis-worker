@@ -14,6 +14,7 @@ After Phases 1470, 1508, and 1527, four CSP Level 3 / Fetch security mechanisms 
 - Implemented `'strict-dynamic'`, `upgrade-insecure-requests`, `block-all-mixed-content`, full `worker-src` fallback, and `navigate-to` no-fallback in `include/litebird/net/ContentSecurityPolicy.hpp` and `src/net/ContentSecurityPolicy.cpp`.
 - Wired `upgrade-insecure-requests` into `src/net/ResourceLoader.cpp` and `src/net/WebSocket.cpp`.
 - Wired `worker-src` (top-level worker script) and `script-src-elem` (module graph & `importScripts()`) into `src/js/Worker.cpp`.
+- Follow-up fix for Virel Chromium 158 trial (`8167834839`): passed `parser_inserted = false` from `src/js/DomWindowBindings.cpp` for dynamically created `<script src>` elements under `'strict-dynamic'`, and removed `worker-src` from `is_script_directive()` so workers falling back to `script-src 'self' 'nonce-...' 'strict-dynamic'` remain allowed.
 
 ## Verification
 

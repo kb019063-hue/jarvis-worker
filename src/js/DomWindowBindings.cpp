@@ -3143,7 +3143,8 @@ void run_inserted_script(Realm& realm, Element& script) {
             if (!resolved_src.empty() && !r->document->csp().empty()) {
                 std::vector<CspViolation> violations;
                 const bool allowed = r->document->csp().allows_url("script-src-elem", resolved_src, r->document->url(),
-                                                                   script_ref->get_attribute("nonce"), &violations);
+                                                                   script_ref->get_attribute("nonce"), &violations,
+                                                                   /*parser_inserted=*/false);
                 dispatch_csp_violations(*r, violations);
                 if (!allowed) {
                     fire(*r, object, "error");

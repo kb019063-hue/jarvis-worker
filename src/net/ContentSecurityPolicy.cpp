@@ -564,7 +564,10 @@ struct InlineHashCache {
 
 bool is_script_directive(std::string_view directive) {
     const std::string lower = to_lower_ascii(directive);
-    return lower == "script-src" || lower == "script-src-elem" || lower == "worker-src";
+    // Per CSP3 §6.7.2.3, 'strict-dynamic' applies to script elements
+    // (script-src / script-src-elem), not worker-src (workers cannot carry
+    // a nonce attribute on `new Worker(url)`).
+    return lower == "script-src" || lower == "script-src-elem";
 }
 
 bool has_strict_dynamic(const std::vector<CspSource>& sources) {
@@ -608,7 +611,8 @@ bool source_list_allows_url(const std::vector<CspSource>& sources,
                             const Url& target,
                             bool has_doc,
                             const Url& doc,
-                            std::string_view nonce) {
+                            std::string_view nonce,
+                            bool parser_inserted) {
     const bool allow_ws_upgrade = to_lower_ascii(directive) == "connect-src";
     const int t_port = effective_port(target);
     const int d_port = has_doc ? effective_port(doc) : -1;
@@ -623,9 +627,10 @@ bool source_list_allows_url(const std::vector<CspSource>& sources,
     }
 
     // Per CSP3 §6.7.2.3, 'strict-dynamic' causes host, scheme, 'self', and '*'
-    // expressions to be ignored for script directives.
+    // expressions to be ignored for parser-inserted script requests, while
+    // allowing non-parser-inserted (dynamically created) script requests.
     if (is_script_directive(directive) && has_strict_dynamic(sources)) {
-        return false;
+        return !parser_inserted;
     }
 
     for (const auto& src : sources) {
@@ -765,7 +770,8 @@ bool ContentSecurityPolicy::allows_url(std::string_view directive,
                                        std::string_view target_url,
                                        std::string_view document_url,
                                        std::string_view nonce,
-                                       std::vector<CspViolation>* violations) const {
+                                       std::vector<CspViolation>* violations,
+                                       bool parser_inserted) const {
     if (m_policies.empty() && m_report_only_policies.empty()) return true;
 
     const std::string effective_target_url =
@@ -796,7 +802,7 @@ bool ContentSecurityPolicy::allows_url(std::string_view directive,
         }
         const auto eff = effective_directive(policy, directive);
         if (!eff.sources) continue;
-        if (!source_list_allows_url(*eff.sources, directive, target, has_doc, doc, nonce)) {
+        if (!source_list_allows_url(*eff.sources, directive, target, has_doc, doc, nonce, parser_inserted)) {
             allowed = false;
             push_violation(violations, document_url, blocked_uri, eff.name, directive, policy, "enforce");
         }
@@ -808,7 +814,7 @@ bool ContentSecurityPolicy::allows_url(std::string_view directive,
         }
         const auto eff = effective_directive(policy, directive);
         if (!eff.sources) continue;
-        if (!source_list_allows_url(*eff.sources, directive, target, has_doc, doc, nonce)) {
+        if (!source_list_allows_url(*eff.sources, directive, target, has_doc, doc, nonce, parser_inserted)) {
             push_violation(violations, document_url, blocked_uri, eff.name, directive, policy, "report");
         }
     }

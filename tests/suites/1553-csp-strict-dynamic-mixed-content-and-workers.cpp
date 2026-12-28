@@ -20,6 +20,17 @@ TEST(csp_strict_dynamic_mixed_content_and_workers) {
         assert(!csp.allows_url("script-src-elem", "https://cdn.example/b.js", "https://app.example/"));
         assert(!csp.allows_url("script-src-elem", "https://cdn.example/c.js", "https://app.example/", "wrong"));
         assert(csp.allows_url("script-src-elem", "https://cdn.example/d.js", "https://app.example/", "n1"));
+        // Non-parser-inserted (dynamically created) script requests are allowed
+        // under 'strict-dynamic' without a nonce (CSP3 §6.7.2.3).
+        assert(csp.allows_url("script-src-elem", "https://cdn.example/dyn.js", "https://app.example/", "", nullptr,
+                              /*parser_inserted=*/false));
+        // 'strict-dynamic' does not apply to worker-src (even when falling back
+        // to script-src), so 'self' continues to allow same-origin workers and
+        // still blocks cross-origin workers.
+        ContentSecurityPolicy worker_sd;
+        worker_sd.add_header("script-src 'self' 'nonce-abc' 'strict-dynamic'");
+        assert(worker_sd.allows_url("worker-src", "https://app.example/worker_ok.js", "https://app.example/"));
+        assert(!worker_sd.allows_url("worker-src", "https://evil.example/worker_bad.js", "https://app.example/"));
 
         assert(!csp.allows_inline("script-src-elem"));
         assert(!csp.allows_inline("script-src-elem", "wrong"));
@@ -165,6 +176,9 @@ try {
 } catch (err) {
     window.wsErr = err.name;
 }
+var ds = document.createElement('script');
+ds.src = 'data:text/javascript,window.dynRan=true;';
+document.head.appendChild(ds);
 </script>
 </head><body></body></html>)HTML";
 
@@ -172,10 +186,12 @@ try {
         doc->set_url("https://app.example/page.html");
         JsInterpreter js(doc);
         js.load_page(html);
+        EventLoop::default_loop().run_until_idle(std::chrono::seconds(1));
 
         assert(js.eval("window.blockedInline === undefined").to_string() == "true");
         assert(js.eval("window.blockedSrc === undefined").to_string() == "true");
         assert(js.eval("window.ranNonce === true").to_string() == "true");
+        assert(js.eval("window.dynRan === true").to_string() == "true");
         assert(js.eval("window.wsErr").to_string() == "SecurityError");
         assert(js.eval("window.violations[0]").to_string() == "block-all-mixed-content:connect-src:enforce");
     }

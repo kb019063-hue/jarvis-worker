@@ -79,10 +79,10 @@ engine's for all five Body members and predates this pull request.
   source files reverted the same run aborts on the line count, because the
   script's chain stops at the first `formData` that is not there; restored, it
   passes.
-- `make -j2 test`: all 1,320 suites passed, plus the 114 cross-origin checks.
+- `make -j2 test`: all 1,333 suites passed, plus the 114 cross-origin checks.
 - `python3 tools/ci/check_suites.py`: `ok`.
 - `python3 tools/ci/check_docs.py --base origin/main`: `0 failure(s)`.
-- `make wpt`: **19,079 of 20,137 subtests pass in 507 files, 1,058 fail as
+- `make wpt`: **19,103 of 20,137 subtests pass in 507 files, 1,034 fail as
   listed, 0 fail and are not listed** — 73 rows of
   `tests/wpt/expected-failures.txt` went with it, since they were waiting for
   this reader and now pass: the 3 of `fetch/api/response`

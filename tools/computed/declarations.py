@@ -121,6 +121,14 @@ BOUNDARIES = (
 # `parse_declarations` turned on for the doors a page writes through:
 # `--x: { a: b; c: d }` is one declaration whose value is the block, and a `}`
 # with nothing open is the parse error that drops the declaration it sits in.
+#
+# The `var()` calls joined them with the argument scan of CSS Variables 1 §3
+# turned on in both parsers: a semicolon at the top level of a variable's
+# argument list ends the value instead of filling in a fallback, and a call with
+# nothing to substitute is not a call, so either one leaves no declaration.
+# `--x: func(a;b)` and `--x: (a; b)` are the controls — a plain function and a
+# parenthesis are not a variable — and the ordinary property next to a custom one
+# is the cascade's side of it: the width is the page's own, not the fallback.
 CUSTOM_BOUNDARIES = (
     "--x: red; color: var(--x)", "--x: func(a;b)",
     '--x: "a;b:c"', "--x: !important", "--x: red !important",
@@ -129,6 +137,25 @@ CUSTOM_BOUNDARIES = (
     "--x: red!important", "--x: red ! important",
     "--x: { a: b; c: d }", "--x: {a; top: 7px}", "--x: [a; b]",
     "--x: {{a; b}}", "--x: a} b; color: red",
+    "--x: var(--y, 1px; 2px)", "--x: calc(var())", "--x: var()",
+    "--x: url(var(a;b))", "--x: (var(a; b))", "--x: VAR(a; b)",
+    "--x: var(a;b", "color: var(--y, 1px; 2px); width: 25px",
+    "--x: { a: b; c: d }; width: calc(var(a; b))", "--x: var(--a,); color: red",
+    # What an escape does to the name before a bracket (CSS Syntax 3 §4.3.4): an
+    # escaped character is a name character, so `a\var()` is the function `avar`
+    # and `foo\2d var()` is `foo-var`, neither of them a variable — while the one
+    # whitespace a hex escape takes with it is not a boundary, so `\76 ar(a; b)`
+    # *is* `var(a; b)`, and `foo\2d  var()` with a second space is the variable
+    # after a name that ended.
+    "--x: a\\var(); color: red", "--x: a\\var(--y; 1px); color: red",
+    "--x: \\76 ar(a; b); color: red", "--x: foo\\2d  var(); color: red",
+    # `--x: foo\2d var()` is held back: the declaration is written as both
+    # references write it, but the cascade's read of a custom property asks the
+    # substitution scanner, which finds the variable by the substring `var(` and
+    # so reads the name `var` after the space a hex escape took — and answers
+    # nothing where both references answer `foo\2d var()`. Measured on the branch
+    # base as it is on this head, so it is not this row's cause: finding 1514
+    # names the sites.
 )
 
 

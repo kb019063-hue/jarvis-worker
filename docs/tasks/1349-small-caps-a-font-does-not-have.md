@@ -21,9 +21,17 @@ answer is "this face has no such glyph".
     feature, but no fixture has `smcp` without `c2sc`, so what a browser does
     with the digits under `all-small-caps` on such a face is recorded as a guess
     and not graded.
-- **Canvas `ctx.fontVariantCaps`** reaches the font's caps features for
-  measurement and painting since [Phase 1392](../phases/1392-canvas-caps-reach-the-shaper.md).
-  Synthesis for missing features remains open on Canvas as well as CSS text.
+- ~~**Canvas `ctx.fontVariantCaps`** reaches the font's caps features for
+  measurement and painting since [Phase 1392](../phases/1392-canvas-caps-reach-the-shaper.md).~~
+  **Done in Phase 1506**
+  ([phase](../phases/1506-canvas-synthesised-caps-paint-at-the-size-they-measure.md),
+  [finding](../findings/1506-the-canvas-painted-the-capitals-at-the-wrong-size.md)):
+  the synthesis Phase 1395 put in the shaper is the canvas's too — it shapes
+  through the same `shape_text`, so a synthesised capital's *advance* was right
+  as soon as it landed — and the canvas painter now draws it at that size, which
+  `layout_text` was the one place in the tree not to do: `small-caps` `a` at
+  20px is the 14×15 box from y 28 the browser draws, where it was 17×20 from
+  y 24.
 - ~~**`font-feature-settings`' raw tags.** `"smcp" 1` is a legal way to ask for
   the same feature and `parse_font_feature_ligatures` read only
   `liga`/`clig`.~~ **Done in Phase 1487**

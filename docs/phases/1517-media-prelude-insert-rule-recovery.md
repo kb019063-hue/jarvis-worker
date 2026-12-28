@@ -59,5 +59,9 @@ remain recorded in Phase 1307 and are not claimed as fixed here.
 
 - `make -j2 suite SUITE=media_prelude_insert_rule_nested_blocks`: passed.
 - `python3 tools/ci/one_suite.py ./build/test_suite media_prelude_component_values_shield_the_rule_block`: passed.
+- `make -j2 test`: all 1,307 engine suites passed; the cross-origin suite ran
+  114 checks with 0 failures.
+- `python3 tools/ci/check_docs.py --base origin/main`,
+  `python3 tools/ci/check_suites.py`, and `make check-numbers`: passed.
 - Chromium comparison of the existing 200-reading trial: 15 baseline
   differences, 3 after the change, 12 mended, 0 lost.

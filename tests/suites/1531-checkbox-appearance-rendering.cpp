@@ -156,6 +156,23 @@ TEST(checkbox_appearance_and_opacity_control_both_painters) {
     assert(pixel(150, 70) != white);
     assert(pixel(150, 70).r >= 205 && pixel(150, 70).r <= 225);
 
+    // Without a declared size, removing native appearance also removes the
+    // synthetic text's intrinsic box. Explicit dimensions and opacity alone
+    // retain their boxes (the latter still has native appearance).
+    BrowserShell sizes(kW, kH);
+    assert(sizes.navigate_to(std::string("data:text/html,") + R"html(
+        <!doctype html><style>html,body{margin:0}input{margin:0;padding:0;border:0}</style>
+        <input id=none type=checkbox style='appearance:none'>
+        <input id=radio type=radio style='appearance:none'>
+        <input id=fixed type=checkbox style='appearance:none;width:20px;height:20px'>
+        <input id=auto type=checkbox>
+    )html"));
+    auto size_of = [&](const char* id) { return sizes.document()->get_element_by_id(id)->bounding_box(); };
+    assert(size_of("none").width == 0.0f && size_of("none").height == 0.0f);
+    assert(size_of("radio").width == 0.0f && size_of("radio").height == 0.0f);
+    assert(size_of("fixed").width == 20.0f && size_of("fixed").height == 20.0f);
+    assert(size_of("auto").width > 0.0f && size_of("auto").height > 0.0f);
+
     // TodoMVC's input is earlier than its sibling label, but positioned and
     // stretched from top and bottom. It must still own its center and toggle.
     BrowserShell todo(kW, kH);

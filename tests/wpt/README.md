@@ -168,7 +168,10 @@ a second clock", says what the bound is and how to re-measure it. What cannot be
 measured here is the sanitizer itself: `make asan` is CI's, and running it here
 has cost two sandboxes and their work (AGENTS.md, "What done means"). The score,
 it turns out, is not the sanitizer's at all but the 600-second clock's, and a
-Release binary reaches the same 12,035 of 12,486 here.
+Release binary reaches the same 12,035 of 12,486 here. Phase 1525 re-measured that clock
+after twenty-four of the family's lines stopped failing: **12,064 of 12,486**, 422 listed,
+and the same 91 lines unnamed — so `WPT_ASAN_FLOOR` and `WPT_ASAN_ABSENT` both still hold,
+and the plain `make wpt` on the same tree reads 12,111 of 12,630.
 
 A run that fails names the first ten failures that are not listed, also
 with `--quiet`.
@@ -179,10 +182,10 @@ with `--quiet`.
 The runner fails when a subtest fails that is not listed, and when a listed
 one passes, so the list stays what is true today.
 
-**12,082 of 12,630 subtests pass. 548 are listed:** the 7 below from the DOM
+**12,111 of 12,630 subtests pass. 519 are listed:** the 7 below from the DOM
 suites, 3 of `fetch/api/response` (`no-body-form-data`: `formData()` of a
 body does not exist, since the engine writes `multipart/form-data` and does not
-read it), these 247 from the CSS parsing suites, and the 291 in the section on
+read it), these 247 from the CSS parsing suites, and the 262 in the section on
 `dom/events` further down. The encoding suite's script tests had 1 row here
 until Phase 1434 and have none now; the section below says what it was.
 
@@ -196,16 +199,19 @@ until Phase 1434 and have none now; the section below says what it was.
 | `test-checks-parent-global` | 1 | `domparsing/innerhtml-05.xhtml` calls `assert_throws_dom('SyntaxError', …)` without `window[0].DOMException` when setting `innerHTML` on an element from `window[0]`. The engine throws `window[0]`'s exception, as browsers do: a node's realm is its document's, so the binding's current realm is `window[0]`'s. The same rule is what `dom/nodes/Document-createElement.html` asks of 240 subtests that name the frame's constructor, and no implementation passes both. See [`docs/findings/68-the-realm-of-a-domexception.md`](../../docs/findings/68-the-realm-of-a-domexception.md) |
 | the three below | 6 | Where the test and the standard, or the test and XML, disagree: `serializer-standard-moved` ×2 (the vendored test predates the 2026-09-01 standard change), `serializer-not-well-formed` ×3 (one, the issue-44 attribute case; two, `xml-serialization.xhtml` doctype subtests expecting unquoted `"""` inside a `PUBLIC` literal), `serializer-another-tree` ×1 (issue 45). The section below says which of these is the engine's doing |
 
-### `dom/events`: 291 of 860, and what the other 569 are
+### `dom/events`: 262 of 860, and what the other 598 are
 
 Phase 1440 vendored the family — 205 files under `dom/events/` at the pin, of
 which the copy keeps 201 (four were taken out again, named below), plus the six
 support files some of them load — and the runner takes 179 of them as test files, of which 860
-subtests are reported at the default sixty-second wall clock. 569 pass. The 291
-that do not are 285 lines below, four of them a `glob:` for a name the harness
+subtests are reported at the default sixty-second wall clock. 598 pass. The 262
+that do not are 256 lines below, four of them a `glob:` for a name the harness
 only writes when it gets that far, and every one of them names something the
 engine does not have rather than a rule it gets wrong, which is why they can be
-said in fourteen words.
+said in thirteen words. One of the fourteen it landed with has become an engine rule
+since: `body-handler-own-attribute`, taken by Phase 1525 below. The twelve rows of
+`not-fully-active-listeners` are the other one in progress — #1515 has the rule, the
+suite and the rows, and this file will lose that line when it lands.
 
 **Four files were vendored and then taken out of the tree.**
 `scrolling/scrollend-event-handler-content-attributes.html` and
@@ -247,7 +253,7 @@ name 12,486 subtests rather than 12,630 and leave lines of this family unreporte
 later, across 23 files, with the totals of that run matched to the subtest (12,035
 of 12,486, 451 listed). The second figure is the one to learn from:
 `python3 tools/conformance/run_wpt.py --timeout 600 --max-absent-listing 0` on an
-ordinary Release binary prints those 91 by name in nine minutes, so what moves the
+ordinary Release binary prints those 91 by name in minutes, so what moves the
 set is the *clock* and not the sanitizer — which means a sandbox can measure the
 number even though it cannot build `build-asan/litebird`. So the lane runs with
 `--max-absent-listing $(WPT_ASAN_ABSENT)`, 120, above both figures with room for a
@@ -262,8 +268,8 @@ belongs to. Staleness as such stays `make wpt`'s business, at the clock the file
 written from; the sanitizer lane's job is memory, and the bound only stops it
 nodding through a listing that has rotted.
 
-Three rules of the family did ship with the phase, and are the reason the count
-is 569 and not 522:
+Four rules of the family have shipped, and are the reason the count is 598 and not 569:
+Phase 1440's three, and Phase 1525's body-element handler.
 
 | Reason | Subtests | What it is |
 | :--- | ---: | :--- |
@@ -271,7 +277,6 @@ is 569 and not 522:
 | `no-user-input-channel` | 61 | The subtest asks for real input. `testdriver.js`'s `action_sequence()` — a `pointerMove`/`pointerDown`/`pointerUp`, a click the page sends itself — has no channel in the headless runner, which answers `Error: action_sequence() is not implemented by the implementation`; the rest of the file then does not run |
 | `no-animation-timeline` | 49 | The engine never fires a real `animationend` or `transitionend`. `grep animationend\|transitionend src/` finds the name in the event-class table and in no dispatch site, so the four `webkit-*-event.html` files and `EventListener-invoke-legacy.html` wait at `waitForEventThenAnimationFrame` for a tick that does not exist |
 | `form-activation-on-dispatched-click` | 28 | A dispatched `click` does not run a control's activation behaviour: `Event-dispatch-click.html` wants the checkbox it dispatches on to end up checked, `Event-dispatch-single-activation-behavior.html` counts the activation steps of one click over a shadow tree, and both read a list of lengths that differ |
-| `body-handler-own-attribute` | 24 | `Body-FrameSet-Event-Handlers.html` writes `body.onblur = {}` and asks what `getAttribute("onblur")` and the window's own `onblur` hold. The engine's event handler attribute is one slot per name rather than the content attribute plus the reflect to the window, so the pair answers `"object"` where the test wanted `"function"` |
 | `not-fully-active-listeners` | 17 | DOM skips the listeners of a target whose relevant global object is not fully active. The engine has one realm per document and dispatches to a detached frame's listeners anyway, so `event-listener-not-fully-active-target.html` counts `2` where it expected `1` — and the same for a document an iframe has navigated away from and a node adopted into such a document |
 | `no-performance-interface` | 7 | Two faces of one absence: `Performance` is not bound as an `EventTarget` (`performance.addEventListener is not a function`, in `event-global-event-targets.html` and `passive-by-default-non-node.html`), and an `Event` constructed from its init reads `performance.now()`, which needs the same interface on the right global |
 | `window-event-semantics` | 6 | `window.event` is the Window's own property that follows the dispatch, not a property of each event interface: `event-global.html` wants it `undefined` inside a shadow tree and inside `window.onerror`, and writable from a script |

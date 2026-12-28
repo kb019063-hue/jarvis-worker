@@ -979,6 +979,15 @@ struct ListenerStore : JsExotic {
     /// Handlers compiled from an `on…` attribute, with the source they were
     /// compiled from.
     std::unordered_map<std::string, std::string> compiled_from;
+    /// For the window's store only: the body or frameset element whose `on…`
+    /// content attribute supplies each handler type. HTML keeps those attributes on
+    /// the element and the handler on the Window, so the read of the window's
+    /// handler needs an element to ask — and the standard's answer is the one the
+    /// attribute was written on, not the document's own body, which is a different
+    /// element for `document.createElement("body")` (Phase 1525). Recorded when the
+    /// attribute changes, and only while that element stands; with nothing recorded
+    /// the document's body is the source, which is what parsing leaves behind.
+    std::unordered_map<std::string, std::weak_ptr<Element>> attribute_owner;
 
     void trace(Heap& heap) override {
         for (const auto& listener : items) heap.mark_value(listener->callback);
@@ -1237,7 +1246,14 @@ bool is_body_like(const Node* node) {
 Element* handler_attribute_source(Realm& realm, const JsValue& target, const std::string& type) {
     if (Node* node = node_ptr(target)) {
         if (!node->is_element()) return nullptr;
-        if (is_body_like(node) && is_window_reflecting(type)) return nullptr;       // that one is the window's
+        // The window's handler, and the window's own body element is the source —
+        // but only for a body element of this document, which is the condition
+        // `handler_target` forwards under. A body element of another document (a
+        // template's, `createHTMLDocument`'s) is nobody's body here and keeps its
+        // own attribute as its source.
+        if (is_body_like(node) && is_window_reflecting(type) && document_of(realm, *node) == realm.document) {
+            return nullptr;
+        }
         return static_cast<Element*>(node);
     }
     if (realm.window.is_object() && target.object_val == realm.window.object_val && realm.document &&
@@ -1299,6 +1315,19 @@ JsValue get_event_handler(Realm& realm, const JsValue& target, const std::string
     Element* source = handler_attribute_source(realm, target, type);
     const std::string* text = source ? source->attribute(handler_attribute_name(type)) : nullptr;
     if (store) {
+        auto home = store->attribute_owner.find(type);
+        if (home != store->attribute_owner.end()) {
+            std::shared_ptr<Element> owner = home->second.lock();
+            if (!owner) store->attribute_owner.erase(home);
+            else {
+                // The element that was written is the source, whatever the
+                // document's own body holds beside it.
+                source = nullptr;
+                text = owner->attribute(handler_attribute_name(type));
+            }
+        }
+    }
+    if (store) {
         auto found = store->handlers.find(type);
         if (found != store->handlers.end()) {
             auto compiled = store->compiled_from.find(type);
@@ -1327,13 +1356,44 @@ void event_handler_attribute_changed(Realm& realm, Element& element, const std::
     if (name.size() < 3 || name.compare(0, 2, "on") != 0) return;
     const std::string type = name.substr(2);
     JsValue target;
-    if (is_body_like(&element) && is_window_reflecting(type)) target = realm.window;
-    else if (element.script_object()) target = wrap(realm, element);
+    // The same condition `handler_target` reads the attribute under: a body or
+    // frameset element of *this* document, whose handler is the window's. A body
+    // element of another document is no window's body, and must not reach into
+    // this realm's window store.
+    if (is_body_like(&element) && is_window_reflecting(type) && document_of(realm, element) == realm.document) {
+        target = realm.window;
+    } else if (element.script_object()) {
+        target = wrap(realm, element);
+    }
     if (!target.is_object()) return;
-    if (ListenerStore* store = listeners_of(realm, target, false)) {
-        // The attribute is the handler from now on, whatever a script had set.
-        store->handlers.erase(type);
-        store->compiled_from.erase(type);
+    const bool window_target = realm.window.is_object() && target.object_val == realm.window.object_val;
+    // The window's store is made here if it does not exist yet: the record is the
+    // only place a detached body element's attribute can be remembered, and an
+    // element whose attribute is written before anything has ever listened on the
+    // window is exactly the case `Body-FrameSet-Event-Handlers.html` opens with.
+    ListenerStore* store = listeners_of(realm, target, window_target);
+    if (!store) return;
+    // The attribute is the handler from now on, whatever a script had set.
+    store->handlers.erase(type);
+    store->compiled_from.erase(type);
+    if (window_target) {
+        // ... and it is *this* element's attribute from now on (Phase 1525). An
+        // attribute set at parse time, before any store existed, needs no record:
+        // the document's body is the source then, as it has always been. A removal
+        // takes the record back, so the document's own body answers again.
+        if (std::shared_ptr<Node> held = element.weak_from_this().lock(); element.has_attribute(name) && held) {
+            store->attribute_owner[type] = std::static_pointer_cast<Element>(held);
+            // The attribute installs the handler, and does not wait for a read of it:
+            // `ensure_handler_listener` only says that this object has a handler of
+            // this type, and the program is still compiled by the dispatch that runs
+            // it (or by a read, whichever comes first).
+            ensure_handler_listener(*store, type, true);
+        } else if (auto held = store->attribute_owner.find(type); held != store->attribute_owner.end()
+                   && held->second.lock().get() == &element) {
+            // Only the element that was written takes the record back: another body
+            // element losing its attribute leaves the one in force where it is.
+            store->attribute_owner.erase(held);
+        }
     }
 }
 

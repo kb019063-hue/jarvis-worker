@@ -680,6 +680,8 @@ was when the last watch ended.
 | | | | |
 | ~~**The page's scroll height keeps the root element's bottom padding when the page overflows**~~ **Done in Phase 1495** — the root scrolls on its block axis, so its bottom padding joins the page's overflow as a scroll container's does ([phase](docs/phases/1495-the-page-keeps-the-root-s-bottom-padding-in-its-scroll-height.md), [finding](docs/findings/1495-the-root-is-a-scroller-on-its-block-axis.md)) ([task](docs/tasks/1495-the-page-keeps-the-root-s-bottom-padding-in-its-scroll-height.md)) | | | |
 | | | | |
+| ~~**The page's scroll area is never smaller than the viewport**~~ **Done in Phase 1518** — the root's `scrollWidth` and `scrollHeight` are at least the viewport's, as Chromium floors them ([phase](docs/phases/1518-the-page-s-scroll-area-is-never-smaller-than-the-viewport.md), [finding](docs/findings/1518-the-root-is-floored-at-the-viewport.md)) ([task](docs/tasks/1518-the-page-s-scroll-area-is-never-smaller-than-the-viewport.md)) | | | |
+| | | | |
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
 | | | | |
 | **Comment token boundaries outside concrete margin separators** ([task](docs/tasks/1315-comment-token-boundaries.md)) | | | |
@@ -707,6 +709,8 @@ was when the last watch ended.
 | **A dispatch, its three phases and its listeners, by three implementations** ([task](docs/tasks/925-a-dispatch-its-phases-and-its-listeners.md)) | | | |
 | | | | |
 | **A form's state, its validity and its data, by three implementations** ([task](docs/tasks/945-a-forms-state-its-validity-and-its-data.md)) | | | |
+| | | | |
+| ~~**Checkbox and radio rendering respects appearance and opacity**~~ **Done in Phase 1531** ([phase](docs/phases/1531-checkbox-appearance-rendering.md), [finding](docs/findings/1531-checkbox-appearance-rendering.md)) ([task](docs/tasks/1531-checkbox-appearance-rendering.md)) | | | |
 | | | | |
 | **The accessibility tree does not exist** ([task](docs/tasks/1368-the-accessibility-tree-does-not-exist.md)) | | | |
 | | | | |
@@ -842,11 +846,11 @@ was when the last watch ended.
 | | | | |
 | **Canvas `filter` exists since Phase 406** ([task](docs/tasks/canvas-filter-exists-since-phase-406.md)) | | | |
 | | | | |
-| **Canvas text styles exist since Phase 417; since Phase 717 an `ex` is the font's measured x-height in both length parsers and `textRendering`'s `optimizeSpeed` unkerns when `fontKerning` is `auto`; since Phase 1483 `letterSpacing` spaces every character (the last one's gap in the advance, not the ink) and a non-zero one turns the optional ligatures off, 70 of 70 fresh-canvas Chromium readings within 0.02px; `fontStretch`/`fontVariantCaps` still select no face and the ligature half of `optimizeSpeed` waits on a shaper parameter.** ([task](docs/tasks/canvas-text-styles-exist-since-phase-417.md)) | | | |
+| **Canvas text styles exist since Phase 417; since Phase 717 an `ex` is the font's measured x-height in both length parsers and `textRendering`'s `optimizeSpeed` unkerns when `fontKerning` is `auto`; since Phase 1483 `letterSpacing` spaces every character (the last one's gap in the advance, not the ink) and a non-zero one turns the optional ligatures off, 70 of 70 fresh-canvas Chromium readings within 0.02px; since Phase 1529 `optimizeSpeed` drops the optional ligatures (`AB` 32 -> 44 on the `977-space` fixture) and keeps `calt`; `fontVariantCaps` asks the face for its features since Phase 1392.** ([task](docs/tasks/canvas-text-styles-exist-since-phase-417.md)) | | | |
 | | | | |
 | **`Path2D` exists since Phase 426** ([task](docs/tasks/path2d-exists-since-phase-426.md)) | | | |
 | | | | |
-| **OffscreenCanvas.getContext accepts an invalid context type** ([task](docs/tasks/1489-offscreen-context-type-is-an-enum.md)) | | | |
+| ~~**OffscreenCanvas.getContext accepts an invalid context type**~~ **Done in Phase 1523** ([phase](docs/phases/1523-offscreen-context-type-is-an-enum.md), [finding](docs/findings/1523-offscreen-context-type-was-not-an-enum.md)) ([task](docs/tasks/1489-offscreen-context-type-is-an-enum.md)) | | | |
 | | | | |
 | **A `Path2D` preserves all four `roundRect` radii since Phase 443** ([task](docs/tasks/a-path2d-preserves-all-four-roundrect-radii-since-phase-443.md)) | | | |
 | | | | |
@@ -876,7 +880,7 @@ was when the last watch ended.
 | | | | |
 | **A shadow tree's `:host` rules do not reach the host element's own style** ([task](docs/tasks/799-a-shadow-trees-host-rules-do-not-reach-the-host-elements-own-style.md)) | | | |
 | | | | |
-| **A generated box's used size is not answered for a flex item that grows, a vertical writing mode or a legacy display keyword** ([task](docs/tasks/930-a-generated-boxs-used-size-is-not-answered-where-the-layout-decides-it.md)) | | | |
+| **A generated box's used size is not answered for a flex item that grows, a vertical writing mode or a legacy display keyword** ([task](docs/tasks/930-a-generated-boxs-used-size-is-not-answered-where-the-layout-decides-it.md)); the min sizes' initial `auto` since Phase 1504 | | | |
 | | | | |
 | **`getComputedStyle` answers the element's own style for `::first-line` and every other pseudo-element** ([task](docs/tasks/930-getcomputedstyle-answers-the-elements-own-style-for-every-other.md)) | | | |
 | | | | |
@@ -900,7 +904,7 @@ was when the last watch ended.
 | | | | |
 | **An inline box's rectangle is as tall as its line-height, where Chromium 158 gives the font's own height** ([task](docs/tasks/990-an-inline-boxs-rectangle-is-a-line-height-tall.md)) | | | |
 | | | | |
-| **A line box is as tall as its strut's line-height, not as the face's ink that spills out of it** ([task](docs/tasks/a-line-box-is-as-tall-as-its-struts-line-height-not-as-the.md)) | | | |
+| **A line box is as tall as its strut's line-height, not as the face's ink that spills out of it; since Phase 1503 a short replaced inline no longer shortens the line — a 4px picture in `font:16px/8px monospace` is 9 tall, as Chromium 158 answers, and 22 of 22 ladder rows agree** ([task](docs/tasks/a-line-box-is-as-tall-as-its-struts-line-height-not-as-the.md)) | | | |
 | | | | |
 | **Atomic inline placement across wrapped bidi lines still differs from Chromium** ([task](docs/tasks/1446-atomic-inline-placement-across-wrapped-bidi-lines.md)) | | | |
 | | | | |

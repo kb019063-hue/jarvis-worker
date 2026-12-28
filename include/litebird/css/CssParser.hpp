@@ -73,6 +73,20 @@ std::size_t matching_close_brace(std::string_view text, std::size_t open);
 /// The index just past the `;` that ends the declaration at `from`, outside
 /// brackets, braces and strings; the end of `text` when there is none.
 std::size_t declaration_end(std::string_view text, std::size_t from);
+/// CSS Variables 1 §3, on what a `var()` call may hold. Two readings, and both
+/// are the end of a declaration rather than a value inside one: a semicolon at
+/// the top level of a variable's argument list (`--x: var(--y, 1px; 2px)`) ends a
+/// value instead of filling in a fallback, and a call with nothing before its
+/// first comma (`var()`, `var(,)`, `var( , 1px)`) names no property to
+/// substitute. jsdom 31.0.0 and Chromium 158.0.0 drop the declaration for either,
+/// at the `style` attribute, at a `cssText` write, in a sheet and through
+/// `setProperty` alike. The semicolon has to sit in the innermost frame open at
+/// it, and that frame has to be a `var(` call — so `func(a; b)` and
+/// `--x: { a: b }` stay (a block, a bracket and a plain parenthesis are not
+/// `var`), while `(var(a; b))`, `{ var(a; b) }` and `url(var(a;b))` do not. The
+/// name has to be `var` exactly — `varx(a; b)` and `myvar(a; b)` are ordinary
+/// functions — and it is read whichever way the page spells its case.
+bool variable_call_invalid(std::string_view text);
 
 /// CSS Nesting: the prelude of a nested at-rule, written `@keyword rest` with
 /// white space and comments stripped around it. `keyword` is the at-keyword

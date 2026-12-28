@@ -119,6 +119,16 @@ public:
                        std::string_view nonce = {},
                        std::vector<CspViolation>* violations = nullptr) const;
 
+    /// Checks whether every enforced policy allows executing an inline
+    /// `<script>` (`"script-src-elem"`) or inline `<style>`
+    /// (`"style-src-elem"`) with body `content` and an optional element
+    /// `nonce` attribute. Matches CSP3 `'sha256-...'`, `'sha384-...'`, and
+    /// `'sha512-...'` hash sources against `content` (CSP3 §6.7.2.3).
+    bool allows_inline_content(std::string_view directive,
+                               std::string_view content,
+                               std::string_view nonce = {},
+                               std::vector<CspViolation>* violations = nullptr) const;
+
     /// Checks whether every enforced policy allows `eval()` / `new Function()`
     /// (checks `script-src` -> `default-src` for `'unsafe-eval'`).
     bool allows_eval(std::vector<CspViolation>* violations = nullptr) const;

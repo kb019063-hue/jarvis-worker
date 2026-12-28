@@ -1511,14 +1511,16 @@ void LayoutTree::build_boxes(
         }
 
         // Synthesize visual content for void/form controls (<input>, <select>, dirty <textarea>).
+        // Checkbox/radio ASCII is the terminal fallback for native appearance;
+        // appearance:none removes it without removing the control's box.
         if (!element->is_foreign() && tag == "input") {
             const std::string itype = forms::input_type(*element);
             SharedComputedStyle ctrl_style = pool.inherited_only(style, Display::Inline);
             std::string label;
             if (itype == "checkbox") {
-                label = forms::checked(*element) ? "[x]" : "[ ]";
+                if (style->appearance != Appearance::None) label = forms::checked(*element) ? "[x]" : "[ ]";
             } else if (itype == "radio") {
-                label = forms::checked(*element) ? "(*)" : "( )";
+                if (style->appearance != Appearance::None) label = forms::checked(*element) ? "(*)" : "( )";
             } else if (itype == "submit" || itype == "reset" || itype == "button") {
                 label = forms::value(*element);
                 if (label.empty()) {

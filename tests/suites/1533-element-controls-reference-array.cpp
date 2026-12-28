@@ -1,4 +1,4 @@
-// Phase 1533: 124 independent Chromium 158 reference snapshots.
+// Phase 1533: 130 independent Chromium 158 reference snapshots.
 TEST(element_reflects_its_controls_as_a_frozen_array) {
     TestPage page;
     page.load(R"HTML(<!doctype html><meta charset="utf-8"><title>Element controls reference arrays</title><body></body>
@@ -111,6 +111,16 @@ function controls1533() {
   var observer=new MutationObserver(function(){}); observer.observe(ce,{attributes:true,attributeOldValue:true});
   ce[prop]=[b,c]; ce[prop]=[]; ce[prop]=null;
   line('custom reactions',ceValues); line('mutation records',observer.takeRecords().map(function(r){return [r.attributeName,r.oldValue,r.attributeNamespace];})); observer.disconnect();
+  // Integration with Phase 1473: style precision and ARIA references share
+  // the native attribute mutation hooks, but must not invalidate one another.
+  source[prop]=[a,b];var styleRefs=source[prop];
+  function styleRead(q){line(q,[names(source[prop]),source[prop]===styleRefs,getComputedStyle(source).zIndex]);}
+  source.style.zIndex='calc(1234567)';var styleText=source.getAttribute('style');styleRead('style CSSOM preserves refs');
+  source.setAttribute('style',styleText);styleRead('same style preserves precision and refs');
+  source.setAttribute('style',styleText+' ');styleRead('changed style clears precision only');
+  source.style.zIndex='calc(1234567)';source.removeAttribute('style');styleRead('removed style clears precision only');
+  source.setAttribute('style',styleText);styleRead('restored style cannot revive old precision');
+  source.style.zIndex='calc(1234567)';source.setAttribute(attr,'c');styleRead('ARIA reset preserves style precision');
   return result;
 }
 controls1533().join('\n');
@@ -238,7 +248,13 @@ namespace IDs urn:test => [["b","a"],"b a",false,true,true]
 XML IDs => [["xml-b","xml-a"],"b a",false,true,true]
 XML explicit => [["xml-a"],"",false,true,true]
 custom reactions => [[null,"",["b","c"]],["","",[]],["",null,null]]
-mutation records => [["aria-controls",null,null],["aria-controls","",null],["aria-controls","",null]])EXPECTED";
+mutation records => [["aria-controls",null,null],["aria-controls","",null],["aria-controls","",null]]
+style CSSOM preserves refs => [["a","b"],true,"1234567"]
+same style preserves precision and refs => [["a","b"],true,"1234567"]
+changed style clears precision only => [["a","b"],true,"1234570"]
+removed style clears precision only => [["a","b"],true,"auto"]
+restored style cannot revive old precision => [["a","b"],true,"1234570"]
+ARIA reset preserves style precision => [["c"],false,"1234567"])EXPECTED";
     if (actual != expected) std::cerr << "controls snapshots:\n" << actual << "\n";
     assert(actual == expected);
 

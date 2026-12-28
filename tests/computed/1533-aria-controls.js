@@ -106,6 +106,16 @@ function controls1533() {
   var observer=new MutationObserver(function(){}); observer.observe(ce,{attributes:true,attributeOldValue:true});
   ce[prop]=[b,c]; ce[prop]=[]; ce[prop]=null;
   line('custom reactions',ceValues); line('mutation records',observer.takeRecords().map(function(r){return [r.attributeName,r.oldValue,r.attributeNamespace];})); observer.disconnect();
+  // Integration with Phase 1473: style precision and ARIA references share
+  // the native attribute mutation hooks, but must not invalidate one another.
+  source[prop]=[a,b];var styleRefs=source[prop];
+  function styleRead(q){line(q,[names(source[prop]),source[prop]===styleRefs,getComputedStyle(source).zIndex]);}
+  source.style.zIndex='calc(1234567)';var styleText=source.getAttribute('style');styleRead('style CSSOM preserves refs');
+  source.setAttribute('style',styleText);styleRead('same style preserves precision and refs');
+  source.setAttribute('style',styleText+' ');styleRead('changed style clears precision only');
+  source.style.zIndex='calc(1234567)';source.removeAttribute('style');styleRead('removed style clears precision only');
+  source.setAttribute('style',styleText);styleRead('restored style cannot revive old precision');
+  source.style.zIndex='calc(1234567)';source.setAttribute(attr,'c');styleRead('ARIA reset preserves style precision');
   return result;
 }
 controls1533().forEach(OUT);

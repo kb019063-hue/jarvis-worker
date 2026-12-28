@@ -126,6 +126,24 @@ in the visited tree prefix plus tokens/output; explicit filtering walks each
 target's/root's ancestor chains. Frozen snapshots are cached only by their
 resolved element contents, never by stale tree-version assumptions.
 
+## Landing-return integration verification
+
+Junco returned head `b019fc2` for a merge conflict, not a measured behavior
+regression (PR comments 8163367862 and 8163369030). Merged `main` at
+`deec6231c` in `da75fea4d`. The two native attribute hooks now retain both
+Phase 1473's style-precision invalidation and Phase 1533's ARIA weak-reference
+invalidation. Inherited README suite counts, ledgers and task rows are main's;
+the PR does not edit them independently.
+
+Six new Chromium 158 snapshots specifically combine CSSOM precision, same-value
+style writes, changed/removal/restoration of style attributes, and ARIA writes.
+They hold the conflict resolution to preserving both features. The oracle and
+native suite now contain 130 snapshots; earlier 124-snapshot results above
+remain historical measurements of the pre-integration head.
+
+Integrated-head browser/native, regression, sanitizer, exclusive fuzz and cost
+checks are in progress; their completed results will be recorded here.
+
 ## Still open
 
 Other `aria*Elements` arrays and their own IDL attribute names, ElementInternals,

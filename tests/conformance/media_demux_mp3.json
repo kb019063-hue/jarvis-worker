@@ -1,0 +1,138 @@
+{
+  "schema": "litebird.mp3_demux_fixtures.v1",
+  "made_by": "tools/conformance/make_media_demux_fixtures.py --only mp3; PyAV means the fixture was muxed by the PyAV wheel's ffmpeg, hand-built means the bytes were laid out by the script per ISO/IEC 11172-3 and the ID3v2 tag specification; no fixture is overwritten by a rerun",
+  "fixtures": [
+    {
+      "name": "cbr_44100.mp3",
+      "path": "tests/media/mp3/cbr_44100.mp3",
+      "kind": "mp3",
+      "made_by": "PyAV (ffmpeg) mux of libmp3lame CBR 128 kbps mono 44.1 kHz, 1 s; the decode is refused here (no MP3 decoder), the frame walk is graded against ffmpeg's demux",
+      "pyav_opens": true,
+      "expect": {
+        "container": "mp3",
+        "status": "Ok",
+        "version": "MPEG1",
+        "layer": 3,
+        "bitrate": 128,
+        "rate": 44100,
+        "channels": 1,
+        "frames": 41,
+        "pyav_packets": 41,
+        "samples_per_frame": 1152,
+        "has_xing": true,
+        "duration_ns_at_least": 40000000,
+        "pyav_duration_us": 1018776,
+        "xing_frames": 40,
+        "xing_bytes": 17135
+      },
+      "note": "the container's duration is frames times samples per frame; ffmpeg's is shorter by the encoder's delay, which is its own fact"
+    },
+    {
+      "name": "vbr_44100.mp3",
+      "path": "tests/media/mp3/vbr_44100.mp3",
+      "kind": "mp3",
+      "made_by": "PyAV (ffmpeg) mux of libmp3lame VBR (qscale 4) stereo 44.1 kHz, 1 s; lame's Xing header counts its own frames",
+      "pyav_opens": true,
+      "expect": {
+        "container": "mp3",
+        "status": "Ok",
+        "version": "MPEG1",
+        "layer": 3,
+        "rate": 44100,
+        "channels": 2,
+        "frames": 41,
+        "pyav_packets": 41,
+        "samples_per_frame": 1152,
+        "has_xing": true,
+        "xing_frames": 40,
+        "xing_bytes": 16926
+      },
+      "note": "the Xing count is lame's own (its delay frame is outside it), the frame walk's count is the file's; both are graded as recorded facts"
+    },
+    {
+      "name": "xing_hand_44100.mp3",
+      "path": "tests/media/mp3/xing_hand_44100.mp3",
+      "kind": "mp3",
+      "made_by": "hand-built (ISO/IEC 11172-3 \u00a72.4.2.3): ID3v2.4 preamble of 34 bytes, ten MPEG-1 Layer III 128 kbps 44.1 kHz mono frames, one padded every second, a Xing header in the first frame",
+      "pyav_opens": false,
+      "expect": {
+        "container": "mp3",
+        "status": "Ok",
+        "version": "MPEG1",
+        "layer": 3,
+        "bitrate": 128,
+        "rate": 44100,
+        "channels": 1,
+        "samples_per_frame": 1152,
+        "frames": 10,
+        "frame0_size": 417,
+        "frame1_size": 418,
+        "frame1_sample": 1152,
+        "frameN_sample": 10368,
+        "has_xing": true,
+        "xing_frames": 10,
+        "xing_bytes": 4180,
+        "duration_ns": 261224489
+      }
+    },
+    {
+      "name": "refused_free_format.mp3",
+      "path": "tests/media/mp3/refused_free_format.mp3",
+      "kind": "mp3",
+      "made_by": "hand-built: the second frame names the free-format bitrate",
+      "pyav_opens": false,
+      "expect": {
+        "container": "mp3",
+        "status": "Unsupported",
+        "reason_contains": "free-format"
+      }
+    },
+    {
+      "name": "refused_reserved_samplerate.mp3",
+      "path": "tests/media/mp3/refused_reserved_samplerate.mp3",
+      "kind": "mp3",
+      "made_by": "hand-built: the second frame names the reserved samplerate",
+      "pyav_opens": false,
+      "expect": {
+        "container": "mp3",
+        "status": "Malformed",
+        "reason_contains": "reserved samplerate"
+      }
+    },
+    {
+      "name": "refused_id3_size_past_file.mp3",
+      "path": "tests/media/mp3/refused_id3_size_past_file.mp3",
+      "kind": "mp3",
+      "made_by": "hand-built: the ID3v2.4 tag claims 1 GiB and the file holds 50",
+      "pyav_opens": false,
+      "expect": {
+        "container": "mp3",
+        "status": "Malformed",
+        "reason_contains": "ID3 tag's size runs past the file"
+      }
+    },
+    {
+      "name": "refused_frame_past_file.mp3",
+      "path": "tests/media/mp3/refused_frame_past_file.mp3",
+      "kind": "mp3",
+      "made_by": "hand-built: the file ends inside the last frame's declared size",
+      "pyav_opens": false,
+      "expect": {
+        "container": "mp3",
+        "status": "Malformed",
+        "reason_contains": "run past the file"
+      }
+    },
+    {
+      "name": "refused_not_mp3.mp3",
+      "path": "tests/media/mp3/refused_not_mp3.mp3",
+      "kind": "mp3",
+      "made_by": "hand-built: no ID3 tag and no frame sync",
+      "pyav_opens": false,
+      "expect": {
+        "container": "none",
+        "status": "NotMp4"
+      }
+    }
+  ]
+}

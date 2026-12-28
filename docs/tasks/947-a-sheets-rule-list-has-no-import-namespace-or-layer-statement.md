@@ -70,3 +70,15 @@ browser's drop rules for a `@namespace` with a `#` in its prelude or a
 duplicate prefix with a different URI. The trailing comment inside an
 `@import` media query also remains in its text (`screen /*a*/`), where the
 browser reads `screen`.
+
+**Phase 1541 closes the row above that says a style rule inserted at 0 of
+`@import url(a.css); p { color: red }` is taken.** One forward check in
+`insertRule` now refuses any rule but an `@import` or a `@layer` statement where
+an `@import` would end up behind it — measured for a style rule, a `@media`, a
+`@supports`, a `@keyframes`, a `@font-face` and a `@container` (twenty
+insertions, all agreeing with Chromium 158) — see
+[phase 1541](../phases/1541-a-rule-may-not-be-inserted-in-front-of-an-import.md).
+What is left of the ordering is not ordering: `@page`, `@property`,
+`@counter-style`, `@view-transition` and `@scope` are not parsed yet, so the
+same insertion still answers `SyntaxError` where Chromium parses the rule and
+then answers `HierarchyRequestError`.

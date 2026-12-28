@@ -406,12 +406,20 @@ ScrollArea scroll_area(const Element& element) {
         return std::lround(pad_size);
     };
     const float zoom = element.effective_zoom();
-    return ScrollArea{
+    ScrollArea area{
         static_cast<float>(std::round(
             axis(pad.width, content.width, padding.left + padding.right, scrolls ? padding.right : 0.0f) / zoom)),
         static_cast<float>(std::round(
             axis(pad.height, content.height, padding.top + padding.bottom,
                  (scrolls || is_root) ? padding.bottom : 0.0f) / zoom))};
+    // The root's area is never smaller than the viewport it scrolls in, on either
+    // axis (Phase 1518): Chromium 158 answers 600 for a 100px page in a 600px
+    // viewport, and 800 for an `html` 300px wide in an 800px one.
+    if (is_root) {
+        area.width = std::max(area.width, document->viewport_width());
+        area.height = std::max(area.height, document->viewport_height());
+    }
+    return area;
 }
 
 // CSSOM View §7, and the side of zero a scroller's horizontal offsets live on.

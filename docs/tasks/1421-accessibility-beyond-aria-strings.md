@@ -11,9 +11,11 @@ tree or a claim that assistive technology can read the page.
 - Array-valued ARIA properties other than `ariaControlsElements`, including
   their explicit-reference storage, scope/ancestor rules and frozen-array
   identity. `ariaControlsElements` is implemented in
-  [Phase 1533](../phases/1533-element-controls-reference-array.md), with final
-  verification in progress: ordered IDREFS, explicit weak references,
-  tree-scope filtering and cached frozen snapshots. The single-element
+  [Phase 1533](../phases/1533-element-controls-reference-array.md): ordered
+  IDREFS, explicit weak references, tree-scope filtering and cached frozen
+  snapshots, measured by 124 Chromium snapshots (117 mended, 0 lost). The
+  phase records the browser's explicit-duplicate and conversion semantics
+  rather than claiming literal specification coverage for those details. The single-element
   `ariaActiveDescendantElement` is implemented in
   [Phase 1511](../phases/1511-element-active-descendant-reference.md): ID lookup,
   explicit weak references, current tree-scope checks and null-namespace

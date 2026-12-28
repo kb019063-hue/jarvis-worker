@@ -96,8 +96,11 @@ negative `length`), not the Array-index fast path. The 124-snapshot suite
 covers custom and mapped arguments and passes on `6a819db43`. The complete
 plain checks above were repeated successfully on that head. The focused
 sanitizer compile was paused before reaching the changed binding and resumed
-serially after the new head was pushed and plain checks finished. Its result
-and exclusive fuzz are still pending.
+serially after the new head was pushed and plain checks finished.
+
+- `make -j1 asan-suite SUITE=tests/suites/1533-element-controls-reference-array.cpp SUITE_FILES=tests/suites/1533-element-controls-reference-array.cpp`: exit 0, the focused 124-snapshot/native-lifetime suite passes under ASan/UBSan. Only this PR's dedicated suite file is included in the test harness; engine objects are sanitized. No full local asan-unit/deep run was attempted.
+- After sanitizer completion and with no other heavy job running, `make -j1 fuzz`: exit 0, seven lanes clean. Parser 400 mutations, pipeline 400 runs, XML 1,927 originals plus 600 mutations, media 2,400, CSS color 5,009, Brotli 53 valid/49 cap/6 invalid/2,000 mutations, network 57 curated plus 150 mutations. Zero findings and 4/4 planted network controls caught.
+- `python3 tools/ci/check_suites.py`, `python3 tools/ci/check_docs.py --base origin/main` and `git diff --check` pass. The short PR run and full landing-lot CI are the remote gates; only the landing session merges.
 
 ## Added-work cost
 

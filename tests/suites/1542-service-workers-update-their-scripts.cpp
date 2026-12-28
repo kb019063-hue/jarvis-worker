@@ -1,4 +1,4 @@
-// Phase 1539, finding 1539: a service worker updates from the network
+// Phase 1542, finding 1542: a service worker updates from the network
 // (step 4 of docs/tasks/1368-service-workers-do-not-exist.md).
 // registration.update() (and a re-register) fetch the script -- and
 // what the newest worker imported -- and byte-compare with it:

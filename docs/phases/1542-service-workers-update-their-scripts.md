@@ -1,6 +1,6 @@
-# Phase 1539: service workers update their scripts
+# Phase 1542: service workers update their scripts
 
-[Finding 1539](../findings/1539-a-changed-service-worker-waited-forever.md).
+[Finding 1542](../findings/1542-a-changed-service-worker-waited-forever.md).
 What is left is [its task](../tasks/1368-service-workers-do-not-exist.md).
 
 ## What was wrong
@@ -53,7 +53,7 @@ Messages and clients are the next step of
 
 ## Measured
 
-The new suite, `tests/suites/1539-service-workers-update-their-scripts.cpp`,
+The new suite, `tests/suites/1542-service-workers-update-their-scripts.cpp`,
 serves scripts from one in-process HTTP server whose routes change
 between phases (no-store, so the loader's cache cannot answer an
 update with yesterday's bytes), in six blocks: unchanged bytes

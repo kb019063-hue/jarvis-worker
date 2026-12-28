@@ -1,7 +1,7 @@
-# Finding 1539: a changed service worker waited forever
+# Finding 1542: a changed service worker waited forever
 
-- **Phase:** [1539](../phases/1539-service-workers-update-their-scripts.md)
-- **Suite:** `tests/suites/1539-service-workers-update-their-scripts.cpp`
+- **Phase:** [1542](../phases/1542-service-workers-update-their-scripts.md)
+- **Suite:** `tests/suites/1542-service-workers-update-their-scripts.cpp`
 - **Date:** 2026-12-28
 
 ## What a page saw
@@ -31,7 +31,7 @@ wake.
    `activated`, which is after `install` settles. A handler written
    as `e.waitUntil(self.skipWaiting())` -- the form every example
    shows -- therefore deadlocks the install event against our
-   lifecycle (the first version of the Phase 1539 suite hung exactly
+   lifecycle (the first version of the Phase 1542 suite hung exactly
    there, at `ready`, until its deadline). The suite calls
    `skipWaiting()` bare, which the engine's install-settle already
    honours; resolving the promise at activation *start* would let

@@ -5213,7 +5213,8 @@ void StyleResolver::apply_declaration(ComputedStyle& style, const std::string& p
     std::string resolved_val = raw_val;
     if (resolved_val.find("var(") != std::string::npos) {
         bool invalid = false;
-        resolved_val = resolve_var_functions(resolved_val, style.custom_properties, 0, &invalid);
+        resolved_val = resolve_var_functions(resolved_val, style.custom_properties, 0,
+                                              name == "appearance" ? &invalid : nullptr);
         if (name == "appearance" && (invalid || !css_keyword_value_is_valid(name, resolved_val))) {
             resolved_val = "initial";
         }

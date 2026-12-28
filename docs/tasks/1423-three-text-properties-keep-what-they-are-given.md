@@ -17,11 +17,13 @@ byte-identical to the browser's, and the suite fails on the pre-change tree.
 
 **Still open:**
 
-- **`CSS.supports`'s one-argument form with a bare declaration is false for every
-  property**: `CSS.supports('color', 'red')` and `CSS.supports('(color: red)')`
-  are true in both engines, and `CSS.supports('color: red')` is true only in
-  Chromium. The condition reader refuses the bare declaration before a grammar
-  sees it.
+- ~~**`CSS.supports`'s one-argument form with a bare declaration is false for
+  every property**~~ **Phase 1528** reads it: CSS Conditional 3 §3 asks the
+  argument to be a `<supports-condition>`, and a `<declaration>` when it is not
+  one, so `CSS.supports('color: red')` now answers what
+  `CSS.supports('color', 'red')` answers
+  ([phase](../phases/1528-css-supports-reads-a-bare-declaration.md),
+  [finding](../findings/1528-the-condition-reader-was-the-only-door.md)).
 - **`text-decoration-skip-ink` is absent altogether** (row 62): Chromium keeps
   `auto`, `none` and `all` and this engine has no slot for the property, so the
   question of skipping ink round a descender is still unasked.

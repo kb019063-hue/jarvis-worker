@@ -38,3 +38,8 @@ tree and XML differentials, and serial `make -j1 fuzz`. WPT reported
 12,087/12,630 with no unlisted failures. The targeted sanitizer suite passed
 with `make -j1 asan-suite 'CXX=g++ --param=ggc-min-expand=5 --param=ggc-min-heapsize=16384' SUITE=tests/suites/1523-offscreen-context-type-is-an-enum.cpp`;
 the compiler parameters keep the test-runner build within sandbox memory.
+
+The initial CI run exposed a stale media/WebGL conformance case that expected
+unknown context identifiers on both kinds of canvas to return null. The case
+now distinguishes the HTML canvas's null from OffscreenCanvas's TypeError;
+`make -j2 verify-media-webgl-codecs` passes 25/25 cases and 58/58 demux checks.

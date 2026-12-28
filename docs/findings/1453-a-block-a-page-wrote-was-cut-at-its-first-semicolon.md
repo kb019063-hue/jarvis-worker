@@ -144,7 +144,9 @@ refused by both references when passed as a value, and stored by this engine.
 That is the value parser, not the list, and it is the same cause finding 1203
 records for a semicolon inside a `var()` fallback: `--x: var(--y, 1px; 2px)` —
 the references refuse the declaration, this engine keeps it, at the written
-door and in a sheet alike.
+door and in a sheet alike. Both were closed in Phase 1514,
+`docs/findings/1514-a-var-argument-list-was-stored-verbatim.md`, which found the
+same refusal at the attribute, at a `cssText` write and in a `<style>` rule.
 
 *Comments inside a custom value.* The references keep `--x: 1px/**/2px` and
 `--x: { /*c*/ a: b }` verbatim; this engine strips the comment. That is

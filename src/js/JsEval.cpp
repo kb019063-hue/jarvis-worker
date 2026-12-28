@@ -909,7 +909,7 @@ void JsInterpreter::exec_annex_b_function_decl(const FunctionDeclStmt* decl, con
 /// evaluated to, which is the only way the key can be a symbol. Both are
 /// needed: the string form is what a symbol's opaque internal text looks like,
 /// and it is the whole answer for every other kind of key.
-static std::string defined_name(const std::string& key, const JsValue* computed, const char* prefix) {
+std::string js_defined_name(const std::string& key, const JsValue* computed, const char* prefix) {
     std::string name = prefix;
     if (computed && computed->type == JsType::Symbol) {
         // The description, not `toString()`: a symbol with none contributes
@@ -926,6 +926,10 @@ static std::string defined_name(const std::string& key, const JsValue* computed,
         return name;
     }
     return name + key;
+}
+
+static std::string defined_name(const std::string& key, const JsValue* computed, const char* prefix) {
+    return js_defined_name(key, computed, prefix);
 }
 
 /// `fd.name`, overridden by the definition that made the function.
@@ -3262,6 +3266,10 @@ bool with_object_has_binding(const JsValue& obj, const std::string& name) {
 }
 
 } // namespace
+
+std::string js_delete_refusal_message(const JsValue& base, const std::string& key) {
+    return delete_refusal_message(base, key);
+}
 
 bool JsInterpreter::try_lookup_global_property(const std::string& name, JsValue& out_value) const {
     if (JsObject* global = m_global_object.object_val) {

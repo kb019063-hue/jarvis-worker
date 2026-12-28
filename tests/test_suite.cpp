@@ -54,6 +54,7 @@ static inline std::shared_ptr<litebird::LayoutBox> unwrap_root_for_test(const st
 #include <cstring>
 #include <climits>
 #include <map>
+#include <mutex>
 #include <set>
 #include "litebird/render/BitmapRenderer.hpp"
 #include "litebird/js/JsInterpreter.hpp"

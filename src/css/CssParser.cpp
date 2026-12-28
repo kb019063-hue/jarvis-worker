@@ -981,15 +981,21 @@ bool CssParser::parse_import_conditions(std::string_view after_url, ImportCondit
         // The order is `layer`, then `supports(...)`, then the media list: a
         // `layer` after a `supports(...)` is media, and the import does not apply.
         if (!out.layered && !out.supported && keyword_at("layer")) {
-            p += 5;
-            out.layered = true;
-            if (p < text.size() && text[p] == '(') {
-                const std::size_t close = import_close_paren(text, p);
+            const std::size_t after = p + 5;
+            if (after < text.size() && text[after] == '(') {
+                const std::size_t close = import_close_paren(text, after);
                 if (close == std::string_view::npos) return false;
-                out.layer = import_trim(text.substr(p + 1, close - p - 1));
-                if (out.layer.empty()) return false;
+                const std::string name = import_trim(text.substr(after + 1, close - after - 1));
+                // `layer()` names no layer: the browser reads it as media, and
+                // the import stays valid (Chromium 158, measured).
+                if (name.empty()) break;
+                out.layered = true;
+                out.layer = name;
                 p = close + 1;
+                continue;
             }
+            out.layered = true;
+            p = after;
             continue;
         }
         if (!out.supported && keyword_at("supports")) {

@@ -35,6 +35,11 @@ sheets, and `link.sheet` answers. 62 measured lines: `main` wrong on 36, the
 head on 1 (a failed import's sheet is opaque in the browser and this engine has
 no origin check), **mended 35, LOST 0**. What that leaves:
 
+- **`insertRule` refuses a valid import whose quoted URL holds a brace**: `insertRule(
+  '@import url("data:text/css,p{color:red}");', 0)` throws `SyntaxError` where Chromium 158
+  inserts it. Found in Phase 1538 and not fixed there: the brace check in
+  `parse_inserted_rule` does not hold to the quotes of the prelude. Measured on the engine of
+  Phase 1538; the same URL without braces inserts.
 - **The subset parser** still excludes EOF-closed strings, URL functions,
   complex CSS escapes, an unquoted `url()` holding a brace, and other valid
   forms; their error and behaviour still need full CSS Syntax parsing.

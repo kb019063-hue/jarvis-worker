@@ -18,7 +18,8 @@ What changed:
 - `include/litebird/css/CssParser.hpp`, `src/css/CssParser.cpp`: `CssParser::ImportConditions`
   and `parse_import_conditions`, which reads `layer`, `layer(name)`, `supports(...)` and the
   media list in that order (a `layer` after a `supports(...)` is media, as Chromium reads it),
-  with comments removed first, and `import_supports_condition`, which makes a declaration
+  with comments removed first (a `layer()` with no name is media, as Chromium reads it), and
+  `import_supports_condition`, which makes a declaration
   `prop: value` into `(prop: value)`, and leaves a condition (`not (...)`, `(...)`,
   `selector(...)`, `font-tech(...)`) as written.
 - `src/css/DocumentStyles.cpp`, the collector that builds the sheet the layout and the painting
@@ -54,6 +55,9 @@ What changed:
 - The subset parser that reads an `@import` prelude still refuses some valid forms (EOF-closed
   strings, URL functions, complex CSS escapes, an unquoted `url()` holding a brace). Their error
   and their behaviour need the full CSS Syntax parsing; see row 16.
+- `insertRule` refuses a valid `@import` whose quoted URL holds a `{` (`url("data:text/css,p{color:red}")`),
+  which Chromium inserts. The brace check in `parse_inserted_rule` does not hold to the quotes; the
+  same URL without braces works. It is row 16's, recorded there, and not changed in this phase.
 - An import whose media list does not match is not loaded by the collector (Chromium loads it and
   applies nothing); the cascade result is the same, and the `styleSheet` it answers is not
   asserted here.

@@ -1245,9 +1245,12 @@ JsValue VM::run(size_t stop_depth) {
                 break;
             }
             case OpCode::OpObjectSpread: {
-                JsValue source = pop();
-                JsValue target = m_stack.back();
+                // Keep both target and source on the VM stack so GC cannot
+                // reclaim `source` if an own enumerable getter collects.
+                JsValue source = peek(0);
+                JsValue target = peek(1);
                 copy_data_properties(target, source, nullptr);
+                pop();
                 frame = &m_frames.back();
                 break;
             }

@@ -264,6 +264,18 @@ TEST(vm_delete_optional_spread_and_objects) {
         measure_churn(true);
     }
 
+    // GC triggered mid-spread getter or mid-delete key conversion must keep operands rooted.
+    {
+        TestPage page;
+        assert(page.js.eval_bytecode(
+            "var r = { ...({ get a() { gc(); return 1; }, b: 2 }) };"
+            "var o = { a: 10, b: 20 };"
+            "delete o[{ toString() { gc(); return 'b'; } }];"
+            "function sum(x, y) { return x + y; }"
+            "sum(...[r.a, r.b]) + ',' + o.a + ',' + ('b' in o)")
+                   .to_string() == "3,10,false");
+    }
+
     // Disassembly emits dedicated opcodes for delete, in, instanceof, spread calls/new, and accessors.
     {
         TestPage page;

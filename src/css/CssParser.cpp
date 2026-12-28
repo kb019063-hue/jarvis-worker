@@ -2578,6 +2578,139 @@ std::size_t declaration_end(std::string_view text, std::size_t from) {
     return text.size();
 }
 
+namespace {
+/// The index of the first significant character of a `var()` call's first
+/// argument, or the end of `text` if the call is cut off before one: whitespace
+/// and comments carry no argument, so `var( , 1px)` starts empty.
+std::size_t first_argument(std::string_view text, std::size_t from) {
+    std::size_t i = from;
+    while (i < text.size()) {
+        if (text[i] == ' ' || text[i] == '\t' || text[i] == '\n' ||
+            text[i] == '\r' || text[i] == '\f') { ++i; continue; }
+        const std::size_t last = skip_string_or_comment(text, i);
+        if (last != i) { i = last + 1; continue; }
+        break;
+    }
+    return i;
+}
+
+/// The character an escape at `i` stands for, and `i` moved just past it. A hex
+/// escape takes up to six digits and one whitespace after them, which is
+/// whitespace the page wrote to end the digits and not a character of the name —
+/// the reason `foo\2d var(` is the one function `foo-var` rather than a name
+/// ending in `var` (CSS Syntax 3 §4.3.4).
+char decoded_escape(std::string_view text, std::size_t& i) {
+    ++i;  // past the backslash
+    if (i >= text.size()) return 0;
+    const unsigned char first = static_cast<unsigned char>(text[i]);
+    if (std::isxdigit(first)) {
+        unsigned long code = 0;
+        int digits = 0;
+        while (i < text.size() && digits < 6 && std::isxdigit(static_cast<unsigned char>(text[i]))) {
+            const unsigned char c = static_cast<unsigned char>(text[i]);
+            const unsigned long digit = std::isdigit(c) ? c - '0'
+                                          : static_cast<unsigned char>(std::tolower(c)) - 'a' + 10;
+            code = code * 16 + digit;
+            ++i; ++digits;
+        }
+        if (i < text.size() && (text[i] == ' ' || text[i] == '\t' || text[i] == '\n' ||
+                                text[i] == '\r' || text[i] == '\f')) ++i;
+        // A code point outside the name characters is a name character of its own
+        // to the scanner, and no `var` either way; `-` keeps the run reading as an
+        // ident, which is all this call has to say about it.
+        return code >= 0x20 && code <= 0x7e ? static_cast<char>(code) : '-';
+    }
+    const char out = text[i];
+    ++i;
+    return out;
+}
+
+/// The name of the function the `(` at `open` closes, lowercased and with its
+/// escapes taken apart, read forward from `start` — where the ident token in front
+/// of the bracket began. Forward, because an escape cannot be read backwards:
+/// `a\var()` is the function `avar`, and only a walk from the start of the token
+/// knows that the backslash belongs to the name and does not end it.
+std::string function_name(std::string_view text, std::size_t open, std::size_t start) {
+    std::string name;
+    for (std::size_t i = start; i < open;) {
+        if (text[i] == '\\') { name += decoded_escape(text, i); continue; }
+        name += static_cast<char>(std::tolower(static_cast<unsigned char>(text[i])));
+        ++i;
+    }
+    return name;
+}
+
+/// Whether the `(` at `open` opens a `var(` call, and where that call's first
+/// argument begins. `url(` is a url token rather than a function and is not a
+/// variable, and a name that only ends in `var` is not one either.
+bool opens_variable(std::string_view text, std::size_t open, std::size_t start,
+                    std::size_t& argument) {
+    if (start == open) return false;  // `(` with no name is a block, not a call
+    if (function_name(text, open, start) != "var") return false;
+    argument = first_argument(text, open + 1);
+    return true;
+}
+}  // namespace
+
+bool variable_call_invalid(std::string_view text) {
+    // One entry per bracket still open, saying whether it is a `var(` call. The
+    // innermost one decides the semicolon, because that semicolon has to sit at
+    // the top level of the variable's own argument list to be read as ending a
+    // value; an empty first argument decides on its own, wherever it is written.
+    std::vector<bool> frames;
+    std::size_t name_start = std::string_view::npos;  // the ident run before the next bracket
+    std::size_t i = 0;
+    while (i < text.size()) {
+        const char c = text[i];
+        if (c == '\\') {
+            // An escaped character is a name character of the token it stands in
+            // (CSS Syntax 3 §4.3.7), so the run reaches past the backslash and
+            // continues over the whitespace a hex escape took with it: `a\var()`
+            // and `foo\2d var()` are the functions `avar` and `foo-var`. And `\;`
+            // is a semicolon character, not the one that ends a value.
+            if (name_start == std::string_view::npos) name_start = i;
+            decoded_escape(text, i);
+            continue;
+        }
+        if (c == '"' || c == '\'' || c == '/') {
+            const std::size_t last = skip_string_or_comment(text, i);
+            if (last != i) {  // a string or comment ends the name before it
+                i = last + 1;
+                name_start = std::string_view::npos;
+                continue;
+            }
+        }
+        if (c == '(' || c == '[' || c == '{') {
+            std::size_t argument = i;
+            const bool variable = c == '(' && name_start != std::string_view::npos &&
+                                  opens_variable(text, i, name_start, argument);
+            name_start = std::string_view::npos;
+            // CSS Variables 1 §3 wants a name to substitute: `var()`, `var(,)`
+            // and `var( , 1px)` name nothing, and both references drop the
+            // declaration that holds one, in any bracket it is nested in.
+            if (variable && argument < text.size() &&
+                (text[argument] == ')' || text[argument] == ',')) return true;
+            frames.push_back(variable);
+            ++i;
+            continue;
+        }
+        if (c == ')' || c == ']' || c == '}') {
+            if (!frames.empty()) frames.pop_back();
+            name_start = std::string_view::npos;
+            ++i;
+            continue;
+        }
+        if (c == ';' && !frames.empty() && frames.back()) return true;
+        if (css_is_ident_char(c) || c == '-') {
+            if (name_start == std::string_view::npos) name_start = i;
+        } else {
+            name_start = std::string_view::npos;
+        }
+        ++i;
+    }
+    return false;
+}
+
 bool nested_at_rule_prelude(std::string_view prelude, std::string& keyword, std::string& rest) {
     keyword.clear();
     rest.clear();
@@ -3437,6 +3570,19 @@ Declaration CssParser::parse_declaration() {
     // and so does a grid property's value, which GridGrammar reads from the
     // source with its escapes intact (CSS Syntax 3 §4.3.8, Phase 944).
     if (!is_grid_property(decl.property) && !css_is_custom_name(decl.property)) decl.value = css_decode_escapes_outside_urls(decl.value);
+
+    // CSS Variables 1 §3: what a `var()` call holds is a value, so a semicolon
+    // at the top level of its argument list ends one instead of filling in a
+    // fallback, and a call with nothing to substitute is not a call. Either way
+    // the declaration is none, which is what both references make of it:
+    // `width: var(--y, 1px; 2px)` computes the width the page has without it,
+    // and the substitution never happens (the cascade painted `1px` here while
+    // it read nothing at all). Finding N.
+    if (!decl.property.empty() && variable_call_invalid(decl.value)) {
+        decl.property.clear();
+        decl.value.clear();
+        decl.important = false;
+    }
 
     if (peek() == ';') advance();
 

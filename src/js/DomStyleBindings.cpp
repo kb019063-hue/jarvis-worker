@@ -5203,6 +5203,163 @@ struct InlineShorthandDef {
     std::vector<std::string> longhands;
 };
 
+// Chromium 158's border-image serializer, measured on the two matrix pages of
+// this phase (`border-image: url(img.png) 30 round` reads back
+// `url("img.png") 30 / 1 / 0 round`, `url(img.png)` reads back
+// `url("img.png")`, `url(img.png) round` reads back
+// `url("img.png") 100% / 1 / 0 round`): the declared shorthand opens its
+// slash group iff any of slice, width, outset or repeat is not its default,
+// and then writes everything explicit — the default width and outset
+// included (`30% / 1 / 0 stretch`); closed, it answers the source alone. A
+// source of `none` with everything default is `none`. The computed value is
+// always the full form (Chromium computes `url("img.png") 100% / 1 / 0
+// stretch` for a bare `border-image: url(img.png)` and `none` for `none`).
+std::string border_image_declared(const std::vector<std::string>& v) {
+    const bool defaults = v[1] == "100%" && v[2] == "1" && v[3] == "0" && v[4] == "stretch";
+    if (defaults) return v[0] == "none" ? "none" : v[0];
+    return v[0] + " " + v[1] + " / " + v[2] + " / " + v[3] + " " + v[4];
+}
+
+std::string border_image_computed(const std::vector<std::string>& v) {
+    if (v[0] == "none" && v[1] == "100%" && v[2] == "1" && v[3] == "0" && v[4] == "stretch") return "none";
+    return v[0] + " " + v[1] + " / " + v[2] + " / " + v[3] + " " + v[4];
+}
+
+// The grammar the two composes read back: `<'border-image-source'> ||
+// <'border-image-slice'> [/ <'border-image-width'> [/ <'border-image-outset'>]]
+// || <'border-image-repeat'>` (CSS Backgrounds 3 §5.1), every part optional
+// and in any order. The five answers are the longhands, defaults where the
+// value omitted a part. Chromium 158 refuses a width or an outset with no
+// slice before it (`url(x) / 5px`), a `fill` with no slice number
+// (`url(x) fill round`), a colour as the source (`red 30 round`), and a
+// repeated repeat word.
+bool border_image_parts(const std::string& text, std::vector<std::string>& out5) {
+    std::vector<std::string> tokens;
+    std::string current;
+    int depth = 0;
+    for (char c : text) {
+        if (c == '(') ++depth;
+        if (c == ')') --depth;
+        if (std::isspace(static_cast<unsigned char>(c)) && depth == 0) {
+            if (!current.empty()) { tokens.push_back(current); current.clear(); }
+        } else {
+            current.push_back(c);
+        }
+    }
+    if (!current.empty()) tokens.push_back(current);
+    auto low_of = [](const std::string& t) {
+        std::string low = t;
+        for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return low;
+    };
+    auto starts_number = [](const std::string& t) {
+        return !t.empty() && (t[0] == '.' || t[0] == '+' || t[0] == '-' ||
+                              (t[0] >= '0' && t[0] <= '9'));
+    };
+    auto is_repeat_word = [&](const std::string& t) {
+        const std::string low = low_of(t);
+        return low == "stretch" || low == "repeat" || low == "round" || low == "space";
+    };
+    auto is_dimension = [&](const std::string& t) {
+        if (!starts_number(t)) return false;
+        std::size_t at = 1;
+        while (at < t.size() && (t[at] >= '0' && t[at] <= '9')) ++at;
+        if (at < t.size() && t[at] == '.') {
+            ++at;
+            while (at < t.size() && (t[at] >= '0' && t[at] <= '9')) ++at;
+        }
+        if (at < t.size() && t[at] == '%') ++at;
+        while (at < t.size() && std::isalpha(static_cast<unsigned char>(t[at]))) ++at;
+        return at == t.size();
+    };
+    std::size_t slash1 = tokens.size(), slash2 = tokens.size();
+    for (std::size_t i = 0; i < tokens.size(); ++i) {
+        if (tokens[i] == "/") {
+            if (slash1 < tokens.size() && slash2 < tokens.size()) return false;
+            if (slash1 == tokens.size()) slash1 = i;
+            else slash2 = i;
+        }
+    }
+    const std::size_t group_end = slash2 < tokens.size() ? slash2 : tokens.size();
+    std::vector<std::string> pre(tokens.begin(), tokens.begin() + (slash1 < tokens.size() ? slash1 : tokens.size()));
+    std::vector<std::string> width_group, tail;
+    if (slash1 < tokens.size()) {
+        // The width group is the dimensions that follow the slash; the repeat
+        // words may come after them (Chromium: `url(x) 30 / 5px round` is
+        // `30 / 5px / 0 round`), and after the second slash the outset sits
+        // where the grammar puts it.
+        std::size_t at = slash1 + 1;
+        for (; at < group_end && starts_number(tokens[at]) &&
+               (is_dimension(tokens[at]) || low_of(tokens[at]) == "auto");
+             ++at) {
+            width_group.push_back(tokens[at]);
+        }
+        if (slash2 < tokens.size() && at != group_end) return false;
+        const std::size_t rest = slash2 < tokens.size() ? group_end + 1 : at;
+        for (std::size_t i = rest; i < tokens.size(); ++i) {
+            tail.push_back(tokens[i]);
+        }
+    }
+    std::string source, slice, repeat;
+    bool fill = false;
+    std::vector<std::string> slice_values, width_values, outset_values;
+    int repeats = 0;
+    for (const std::string& t : pre) {
+        const std::string low = low_of(t);
+        if (t == "fill") {
+            fill = true;
+        } else if (is_repeat_word(t)) {
+            ++repeats;
+            if (repeats > 2 || (!repeat.empty() && low_of(repeat) == low)) return false;
+            repeat = repeat.empty() ? t : repeat + " " + t;
+        } else if (starts_number(t) && is_dimension(t)) {
+            slice_values.push_back(t);
+            if (slice_values.size() > 4) return false;
+        } else if (!source.empty()) {
+            return false;
+        } else if (low == "none") {
+            source = "none";
+        } else if (Color::looks_like_color(t)) {
+            return false;
+        } else {
+            source = t;
+        }
+    }
+    for (const std::string& t : width_group) {
+        if (starts_number(t) && (is_dimension(t) || low_of(t) == "auto")) {
+            width_values.push_back(t);
+            if (width_values.size() > 4) return false;
+        } else {
+            return false;
+        }
+    }
+    const bool outset_allowed = slash2 < tokens.size();
+    for (const std::string& t : tail) {
+        if (is_repeat_word(t)) {
+            ++repeats;
+            if (repeats > 2 || (!repeat.empty() && low_of(repeat) == low_of(t))) return false;
+            repeat = repeat.empty() ? t : repeat + " " + t;
+        } else if (outset_allowed && starts_number(t) && is_dimension(t)) {
+            outset_values.push_back(t);
+            if (outset_values.size() > 4) return false;
+        } else {
+            return false;
+        }
+    }
+    if (slash1 < tokens.size() && slice_values.empty()) return false;
+    if (fill && slice_values.empty()) return false;
+    for (const auto& t : slice_values) slice = slice.empty() ? t : slice + " " + t;
+    if (fill) slice = slice.empty() ? "fill" : slice + " fill";
+    for (const auto& t : width_values) out5[2] = out5[2].empty() ? t : out5[2] + " " + t;
+    for (const auto& t : outset_values) out5[3] = out5[3].empty() ? t : out5[3] + " " + t;
+    out5[0] = source.empty() ? "none" : source;
+    out5[1] = slice.empty() ? "100%" : slice;
+    out5[2] = out5[2].empty() ? "1" : out5[2];
+    out5[3] = out5[3].empty() ? "0" : out5[3];
+    out5[4] = repeat.empty() ? "stretch" : repeat;
+    return true;
+}
+
 const std::vector<InlineShorthandDef>& inline_shorthands() {
     static const std::vector<InlineShorthandDef> s_table = {
         // Widest first for serialization collapsing
@@ -5687,15 +5844,19 @@ bool expand_inline_shorthand(const InlineShorthandDef& def, const std::string& t
     }
 
     if (name == "border-image") {
-        if (lower == "none") {
-            out.emplace_back("border-image-source", "none");
-            out.emplace_back("border-image-slice", "100%");
-            out.emplace_back("border-image-width", "1");
-            out.emplace_back("border-image-outset", "0");
-            out.emplace_back("border-image-repeat", "stretch");
-            return true;
+        // The whole grammar, not only `none`: Chromium 158 takes
+        // `border-image: url(img.png) 30 round` on a style attribute and
+        // answers the five longhands and the composed shorthand from it.
+        if (is_global_keyword(lower)) return false;
+        std::vector<std::string> parts = {"", "", "", "", ""};
+        if (!border_image_parts(text, parts)) return false;
+        std::string normalized;
+        const char* names[5] = {"border-image-source", "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat"};
+        for (int i = 0; i < 5; ++i) {
+            if (!normalize_value(names[i], parts[i], normalized, true, true)) return false;
+            out.emplace_back(names[i], normalized);
         }
-        return false;
+        return true;
     }
 
     if (name == "flex-flow") {
@@ -6536,11 +6697,7 @@ public:
             return values[0] == values[1] ? values[0] : values[0] + " " + values[1];
         }
         if (name == "border-image") {
-            if (values[0] == "none" && values[1] == "100%" && values[2] == "1" && values[3] == "0" &&
-                values[4] == "stretch") {
-                return "none";
-            }
-            return std::string();
+            return border_image_declared(values);
         }
         if (name == "border") {
             for (int part = 0; part < 3; ++part) {
@@ -10473,6 +10630,9 @@ const std::vector<std::string>* parts_of(const std::string& name) {
         {"list-style", {"list-style-position", "list-style-image", "list-style-type"}},
         {"text-decoration", {"text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness"}},
         {"outline", {"outline-color", "outline-style", "outline-width"}},
+        {"border-image",
+         {"border-image-source", "border-image-slice", "border-image-width", "border-image-outset",
+          "border-image-repeat"}},
     };
     auto found = s_parts.find(name);
     return found == s_parts.end() ? nullptr : &found->second;
@@ -10753,6 +10913,16 @@ std::string put_together(const std::string& name, const std::vector<std::string>
         if (v[1] == "nowrap") return v[0];
         if (v[0] == "row") return v[1];
         return v[0] + " " + v[1];
+    }
+    if (name == "border-image") {
+        // The computed value is always the full form (Chromium 158 computes
+        // `url("img.png") 100% / 1 / 0 stretch` for a bare
+        // `border-image: url(img.png)`), `none` when everything is default.
+        if (v.size() != 5) return std::string();
+        for (const std::string& part : v) {
+            if (part.empty()) return std::string();
+        }
+        return border_image_computed(v);
     }
     if (name == "overflow" || name == "gap" || name == "inset-block" || name == "inset-inline" ||
         name == "margin-block" || name == "margin-inline" ||
@@ -14024,6 +14194,15 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         if (!has_unquoted_comma(lower) && lower.find("gradient(") == std::string::npos) return value;
         return gradient_colors(value);
     }
+    if (name == "border-image-source") {
+        // The same computed colours an image carries anywhere
+        // (CSS Images 3 §3.1): the source of the border-image matrix
+        // `linear-gradient(red, blue) 30 round` computes
+        // `linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255))`, as Chromium 158
+        // answers it and as `background-image` computes its own.
+        if (!has_unquoted_comma(lower) && lower.find("gradient(") == std::string::npos) return value;
+        return gradient_colors(value);
+    }
     if (name == "border-spacing") {
         // One component reads back one, two read back two — and the two
         // read back one when they resolve to the same number of pixels
@@ -16452,6 +16631,26 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
             return put_together(name, values, /*collapse=*/false);
         }
         return parts.get(name);
+    }
+    if (name == "border-image") {
+        // The computed value composes from the five computed longhands, the
+        // always-full form `border_image_computed` writes; a longhand the
+        // cascade does not name (nothing declared, or the shorthand left
+        // whole by a CSS-wide keyword — `border-image: initial` and `unset`,
+        // the property not being inherited) is at its initial, and the
+        // composition answers `none` (Chromium 158, the matrix's c8 and the
+        // plain element both).
+        static const char* const kBorderImageParts[] = {"border-image-source", "border-image-slice",
+                                                        "border-image-width", "border-image-outset",
+                                                        "border-image-repeat"};
+        static const char* const kBorderImageInitials[] = {"none", "100%", "1", "0", "stretch"};
+        std::vector<std::string> values;
+        for (int i = 0; i < 5; ++i) {
+            std::string part = computed_longhand(realm, element, block, kBorderImageParts[i], depth + 1);
+            if (part.empty()) part = kBorderImageInitials[i];
+            values.push_back(part);
+        }
+        return border_image_computed(values);
     }
     if (const std::vector<std::string>* parts = parts_of(name)) {
         std::vector<std::string> values;

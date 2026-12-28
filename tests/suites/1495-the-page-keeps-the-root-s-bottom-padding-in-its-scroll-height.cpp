@@ -34,7 +34,7 @@ TEST(the_page_keeps_the_root_s_bottom_padding_in_its_scroll_height) {
             // Inline-end padding stays out of the root's width.
             document.documentElement.setAttribute('style', 'padding-right:100px;padding-left:20px');
             document.body.setAttribute('style', 'margin:0;width:1000px;height:100px');
-            ok('root width', root.scrollWidth, 1020, 'left padding is inside the overflow, right padding is not');
+            ok('root width', root.scrollWidth, Math.max(root.clientWidth, 1020), 'left padding is inside the overflow, right padding is not; the viewport floors it (Phase 1518)');
 
             // A plain scroller keeps both edges, as Phase 1295 measured.
             document.documentElement.setAttribute('style', '');

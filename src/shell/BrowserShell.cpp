@@ -330,6 +330,7 @@ void BrowserShell::set_viewport_size(float width, float height) {
 
 void BrowserShell::apply_response_referrer_policy(const ResourceResponse& response) {
     if (!m_document) return;
+    m_document->add_csp_headers(response.header_list, response.headers);
     const auto it = response.headers.find("referrer-policy");
     if (it == response.headers.end()) return;
     m_document->set_header_referrer_policy(Document::parse_referrer_policy(it->second));

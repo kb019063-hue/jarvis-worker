@@ -114,6 +114,8 @@ enum class OpCode : uint8_t {
 
     // Functions
     OpCall,
+    OpCallMethod,   // operands: arg_count; stack: [receiver, callee, arg0..arg_{N-1}]
+    OpConstruct,    // operands: arg_count; stack: [ctor, arg0..arg_{N-1}]
     OpReturn,
 
     // Swap the top two values, e.g. [base, value] -> [value, base] for
@@ -220,6 +222,8 @@ inline std::string_view opcode_name(OpCode op) {
         case OpCode::OpThrow:        return "OP_THROW";
         case OpCode::OpLoop:         return "OP_LOOP";
         case OpCode::OpCall:         return "OP_CALL";
+        case OpCode::OpCallMethod:   return "OP_CALL_METHOD";
+        case OpCode::OpConstruct:    return "OP_CONSTRUCT";
         case OpCode::OpReturn:       return "OP_RETURN";
         case OpCode::OpSwap:         return "OP_SWAP";
         case OpCode::OpRotate3:      return "OP_ROTATE3";

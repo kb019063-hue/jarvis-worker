@@ -4,6 +4,7 @@
 #include "litebird/js/JsOps.hpp"
 #include "litebird/js/IterationCursor.hpp"
 #include "litebird/dom/Element.hpp"
+#include "litebird/js/CacheStorage.hpp"
 #include "litebird/js/EventLoop.hpp"
 #include "litebird/js/Promise.hpp"
 #include "litebird/js/Json.hpp"
@@ -159,7 +160,35 @@ GCStats VM::collect_garbage() {
     for (auto& uv : m_open_upvalues) {
         roots.push_back(&uv.cell);
     }
+    if (m_global_object.is_object_like()) {
+        roots.push_back(&m_global_object);
+    }
     return Heap::default_heap().collect_garbage(roots);
+}
+
+bool VM::lookup_global_property(const std::string& name, JsValue& out_value) const {
+    if (JsObject* global = m_global_object.object_val) {
+        int guard = 0;
+        for (JsObject* obj = global; obj && guard < 128; obj = obj->prototype, ++guard) {
+            auto it = obj->properties.find(name);
+            if (it == obj->properties.end()) continue;
+            if (it->flags & PropertyMap::Accessor) {
+                out_value = it->second.is_function() ? it->second.call_with_this(m_global_object, {})
+                                                     : JsValue::make_undefined();
+                return true;
+            }
+            out_value = it->second;
+            return true;
+        }
+        if (global->exotic) {
+            JsValue computed;
+            if (global->exotic->get(global, name, computed) || global->exotic->get_last(global, name, computed)) {
+                out_value = std::move(computed);
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 JsValue VM::capture_upvalue(size_t frame_idx, size_t stack_slot, uint8_t local_slot) {
@@ -467,6 +496,18 @@ void VM::init_builtins() {
             return FetchAPI::fetch(args, request_context());
         }));
 
+    // The Cache Storage API (Phase 1491), as in the interpreter's realm.
+    {
+        auto cache_globals = make_cache_storage_globals(
+            cache_origin_key(request_context().document_url), request_context);
+        set_global("CacheStorage", cache_globals.storage_ctor);
+        set_global("Cache", cache_globals.cache_ctor);
+        set_global("caches", cache_globals.caches);
+        win_obj.set_property("CacheStorage", cache_globals.storage_ctor);
+        win_obj.set_property("Cache", cache_globals.cache_ctor);
+        win_obj.set_property("caches", cache_globals.caches);
+    }
+
     // URL & URLSearchParams built-ins
     set_global("URLSearchParams", dom::current_realm().ctor("URLSearchParams"));
     set_global("URL", dom::current_realm().ctor("URL"));
@@ -660,6 +701,7 @@ JsValue VM::interpret(std::shared_ptr<BytecodeFunction> function) {
                 for (auto& v : vm.m_stack) roots.push_back(&v);
                 for (auto& state : vm.m_object_patterns) roots.push_back(&state.source);
                 for (auto& uv : vm.m_open_upvalues) roots.push_back(&uv.cell);
+                if (vm.m_global_object.is_object_like()) roots.push_back(&vm.m_global_object);
             });
         }
         ~VmRootGuard() { Heap::default_heap().remove_root_provider(this); }
@@ -667,8 +709,23 @@ JsValue VM::interpret(std::shared_ptr<BytecodeFunction> function) {
 
     // Script vars exist before execution, including declarations in skipped
     // blocks and empty loops. Never overwrite an existing global value.
-    for (const auto& name : function->global_vars)
-        m_globals.try_emplace(name, JsValue::make_undefined());
+    m_lexical_globals.clear();
+    for (const auto& [name, is_const] : function->global_lexicals) {
+        (void)is_const;
+        m_lexical_globals.insert(name);
+    }
+    for (const auto& name : function->global_vars) {
+        if (m_globals.find(name) != m_globals.end()) continue;
+        JsValue initial = JsValue::make_undefined();
+        if (JsObject* global = m_global_object.object_val) {
+            auto it = global->properties.find(name);
+            if (it != global->properties.end() && !(it->flags & PropertyMap::FromGlobalInterface) &&
+                !(it->flags & PropertyMap::Accessor)) {
+                initial = it->second;
+            }
+        }
+        m_globals.try_emplace(name, std::move(initial));
+    }
 
     push(JsValue::make_undefined()); // slot 0 for main
     CallFrame frame;
@@ -687,10 +744,12 @@ JsValue VM::interpret(std::shared_ptr<BytecodeFunction> function) {
         JsValue result = run();
         close_upvalues(0);
         m_open_upvalues.clear();
+        m_lexical_globals.clear();
         return result;
     } catch (...) {
         close_upvalues(0);
         m_open_upvalues.clear();
+        m_lexical_globals.clear();
         while (!m_iterators.empty()) {
             auto cursor = std::move(m_iterators.back());
             m_iterators.pop_back();
@@ -710,7 +769,7 @@ JsValue VM::interpret(std::shared_ptr<BytecodeFunction> function) {
 // through JsValue. Re-enter the same VM, preserving the suspended frame and
 // its iterators, instead of running a compiled function in the AST environment.
 JsValue VM::call_compiled(const JsValue& function, const std::vector<JsValue>& args,
-                          const JsValue* this_val) {
+                          const JsValue* this_val, const JsValue* new_target) {
     const auto& code = function.function_bytecode();
     if (!code || !running()) throw std::runtime_error("No active bytecode function");
     if (m_frames.size() >= 64) throw std::runtime_error("Stack overflow (Call frame limit 64 exceeded)");
@@ -722,15 +781,18 @@ JsValue VM::call_compiled(const JsValue& function, const std::vector<JsValue>& a
     push(function);
     for (const auto& arg : args) push(arg);
     m_stack.resize(stack_size + 1 + static_cast<size_t>(code->arity), JsValue::make_undefined());
+    if (!code->is_arrow) {
+        JsValue raw_this = this_val ? *this_val : JsValue::make_undefined();
+        JsValue bound_this = (code->is_strict || raw_this.is_object_like())
+            ? std::move(raw_this)
+            : (raw_this.is_nullish() ? get_global("this") : js_to_object(raw_this));
+        push(std::move(bound_this));
+        push(new_target ? *new_target : JsValue::make_undefined());
+    }
     m_frames.push_back({code.get(), code->chunk.code.data(), stack_size});
-    const JsValue saved_this = get_global("this");
-    if (this_val && !this_val->is_nullish()) set_global("this", *this_val);
     try {
-        JsValue result = run(depth);
-        set_global("this", saved_this);
-        return result;
+        return run(depth);
     } catch (...) {
-        set_global("this", saved_this);
         close_upvalues(stack_size);
         while (m_iterators.size() > iterator_count) {
             auto cursor = std::move(m_iterators.back());
@@ -896,9 +958,14 @@ JsValue VM::run(size_t stop_depth) {
             case OpCode::OpGetGlobal: {
                 const std::string name = read_constant().string_val.str();
                 auto it = m_globals.find(name);
+                JsValue global_val;
                 if (it != m_globals.end()) {
                     push(it->second);
+                } else if (lookup_global_property(name, global_val)) {
+                    frame = &m_frames.back();
+                    push(std::move(global_val));
                 } else {
+                    frame = &m_frames.back();
                     // The quiet answer, for the operand of `typeof` only
                     // (§13.5.3 forbids that from throwing).
                     push(JsValue::make_undefined());
@@ -908,9 +975,14 @@ JsValue VM::run(size_t stop_depth) {
             case OpCode::OpGetGlobalChecked: {
                 const std::string name = read_constant().string_val.str();
                 auto it = m_globals.find(name);
+                JsValue global_val;
                 if (it != m_globals.end()) {
                     push(it->second);
+                } else if (lookup_global_property(name, global_val)) {
+                    frame = &m_frames.back();
+                    push(std::move(global_val));
                 } else {
+                    frame = &m_frames.back();
                     // ECMA-262 §6.2.5.5: GetValue on an unresolvable Reference is
                     // a `ReferenceError`, which is what the tree-walker raises
                     // (`JsEval.cpp`) and what this pushes `undefined` for
@@ -921,7 +993,21 @@ JsValue VM::run(size_t stop_depth) {
             }
             case OpCode::OpSetGlobal: {
                 const std::string name = read_constant().string_val.str();
-                m_globals[name] = peek(0);
+                auto it = m_globals.find(name);
+                if (it != m_globals.end()) {
+                    it->second = peek(0);
+                } else if (!is_lexical_global(name) && m_global_object.object_val &&
+                           m_global_object.object_val->properties.find(name) !=
+                               m_global_object.object_val->properties.end()) {
+                    const bool is_strict = frame->function && frame->function->is_strict;
+                    const bool wrote = m_global_object.set_property(name, peek(0));
+                    frame = &m_frames.back();
+                    if (!wrote && is_strict) {
+                        js_throw_type_error(m_global_object.set_refusal_text(name, name));
+                    }
+                } else {
+                    m_globals[name] = peek(0);
+                }
                 break;
             }
             case OpCode::OpGetProperty: {
@@ -931,11 +1017,7 @@ JsValue VM::run(size_t stop_depth) {
                     js_throw_type_error(std::string("Cannot read properties of ") +
                         (obj.type == JsType::Null ? "null" : "undefined") + " (reading '" + prop + "')");
                 }
-                JsValue value = obj.get_property(prop);
-                // OpCall has no receiver operand, and built-in methods now read
-                // `this`; bind it here so `array.push(x)` still works on the VM.
-                if (value.is_function() && !obj.is_nullish()) value = js_bind_this(value, obj);
-                push(std::move(value));
+                push(obj.get_property(prop));
                 break;
             }
             case OpCode::OpSetProperty: {
@@ -1334,33 +1416,61 @@ JsValue VM::run(size_t stop_depth) {
                 const uint8_t upval_count = read_byte();
                 JsValue closure;
                 closure.type = JsType::Function;
-                if (const auto* fd = fn_proto.function_data()) {
-                    closure.ensure_function_data() = *fd;
+                auto& fd = closure.ensure_function_data();
+                if (const auto* proto_fd = fn_proto.function_data()) {
+                    fd = *proto_fd;
                 }
-                closure.set_property("__fn_ptr__", fn_proto.get_property("__fn_ptr__"));
-                closure.set_property("__fn_name__", fn_proto.get_property("__fn_name__"));
-                if (fn_proto.has_own_property("name")) {
-                    closure.define_property("name", fn_proto.get_property("name"), PropertyMap::Configurable);
-                }
-                const size_t cur_frame_idx = m_frames.size() - 1;
-                const size_t cur_base = m_frames[cur_frame_idx].slots_offset;
-                JsValue parent_upvals = m_stack[cur_base].get_property("__upvalues__");
+                fd.realm = &JsIntrinsics::get();
+
                 std::vector<JsValue> captured;
-                captured.reserve(upval_count);
-                for (uint8_t i = 0; i < upval_count; ++i) {
-                    const uint8_t is_local = read_byte();
-                    const uint8_t index = read_byte();
-                    if (is_local) {
-                        captured.push_back(capture_upvalue(cur_frame_idx, cur_base + index, index));
-                    } else {
-                        if (!parent_upvals.is_array() || index >= parent_upvals.array_elements().size()) {
-                            throw std::runtime_error("Parent closure missing forwarded upvalue");
+                if (upval_count > 0) {
+                    const size_t cur_frame_idx = m_frames.size() - 1;
+                    const size_t cur_base = m_frames[cur_frame_idx].slots_offset;
+                    JsValue parent_upvals = m_stack[cur_base].get_property("__upvalues__");
+                    captured.reserve(upval_count);
+                    for (uint8_t i = 0; i < upval_count; ++i) {
+                        const uint8_t is_local = read_byte();
+                        const uint8_t index = read_byte();
+                        if (is_local) {
+                            captured.push_back(capture_upvalue(cur_frame_idx, cur_base + index, index));
+                        } else {
+                            if (!parent_upvals.is_array() || index >= parent_upvals.array_elements().size()) {
+                                throw std::runtime_error("Parent closure missing forwarded upvalue");
+                            }
+                            captured.push_back(parent_upvals.array_elements()[index]);
                         }
-                        captured.push_back(parent_upvals.array_elements()[index]);
                     }
                 }
-                closure.define_property("__upvalues__", JsValue::make_array(captured), 0);
                 push(std::move(closure));
+                JsValue& closure_slot = m_stack.back();
+                if (JsObject* cell = closure_slot.property_cell(/*create=*/true)) {
+                    cell->properties.entry("length").second = JsValue::make_number(fd.length);
+                    cell->properties.entry("length").flags = PropertyMap::Configurable;
+                    cell->properties.entry("name").second = JsValue::make_string(fd.name);
+                    cell->properties.entry("name").flags = PropertyMap::Configurable;
+                    const BytecodeFunction* bfn = fd.bytecode_fn.get();
+                    const bool sloppy_ordinary = fd.is_constructor && !fd.is_class_constructor &&
+                                                 !(bfn && (bfn->is_method || bfn->is_arrow ||
+                                                           bfn->is_generator || bfn->is_async)) &&
+                                                 !fd.is_strict;
+                    if (sloppy_ordinary) {
+                        for (const char* key : {"arguments", "caller"}) {
+                            auto& entry = cell->properties.entry(key);
+                            entry.second = JsValue::make_null();
+                            entry.flags = 0;
+                        }
+                        auto& proto_entry = cell->properties.entry("prototype");
+                        JsValue proto = JsValue::make_object();
+                        proto.define_property("constructor", closure_slot, PropertyMap::Hidden);
+                        proto_entry.second = proto;
+                        proto_entry.flags = PropertyMap::Writable;
+                    }
+                    if (!captured.empty()) {
+                        auto& uv_entry = cell->properties.entry("__upvalues__");
+                        uv_entry.second = JsValue::make_array(captured);
+                        uv_entry.flags = 0;
+                    }
+                }
                 break;
             }
             case OpCode::OpGetUpvalue: {
@@ -1396,45 +1506,36 @@ JsValue VM::run(size_t stop_depth) {
 
             case OpCode::OpCall: {
                 uint8_t arg_count = read_byte();
-                JsValue callee = peek(arg_count);
+                const size_t callee_idx = m_stack.size() - arg_count - 1;
+                JsValue callee = m_stack[callee_idx];
 
-                if (callee.type == JsType::NativeFunction && callee.native_function()) {
-                    std::vector<JsValue> args;
-                    args.reserve(arg_count);
-                    for (int i = arg_count - 1; i >= 0; --i) {
-                        args.push_back(peek(i));
-                    }
-                    // Every other path reaches a native through
-                    // JsValue::call_with_this, which establishes the call
-                    // context a payload-reading native needs
-                    // (JsValue::current_captured(), current_this()). Calling
-                    // the std::function directly left the previous call's
-                    // context standing, so Phase 168's bind, Phase 765's
-                    // preventDefault and the bound property read (finding
-                    // 792) saw captures that were not theirs.
-                    static const JsValue undefined_this;
-                    JsValue result = callee.call_with_this(undefined_this, args);
-                    // Pop arguments and callee
-                    for (size_t i = 0; i <= arg_count; ++i) pop();
-                    push(std::move(result));
-                } else if (callee.type == JsType::Function) {
-                    auto fn_ptr_val = callee.get_property("__fn_ptr__");
-                    auto* sub_fn = reinterpret_cast<const BytecodeFunction*>(static_cast<uintptr_t>(fn_ptr_val.number_val));
-
+                if (callee.type == JsType::Function && callee.function_bytecode()) {
+                    const BytecodeFunction* sub_fn = callee.function_bytecode().get();
                     if (m_frames.size() >= 64) {
                         throw std::runtime_error("Stack overflow (Call frame limit 64 exceeded)");
                     }
-
                     CallFrame next_frame;
                     next_frame.function = sub_fn;
                     next_frame.ip = sub_fn->chunk.code.data();
-                    next_frame.slots_offset = m_stack.size() - arg_count - 1;
+                    next_frame.slots_offset = callee_idx;
                     // Slots after the callee are parameters; ensure missing
                     // arguments and extra arguments do not shift local slots.
-                    m_stack.resize(next_frame.slots_offset + 1 + static_cast<size_t>(sub_fn->arity),
+                    m_stack.resize(callee_idx + 1 + static_cast<size_t>(sub_fn->arity),
                                    JsValue::make_undefined());
+                    if (!sub_fn->is_arrow) {
+                        push(sub_fn->is_strict ? JsValue::make_undefined() : get_global("this"));
+                        push(JsValue::make_undefined());
+                    }
                     m_frames.push_back(next_frame);
                     frame = &m_frames.back();
+                } else if (callee.is_function()) {
+                    std::vector<JsValue> args(m_stack.begin() + static_cast<std::ptrdiff_t>(callee_idx + 1),
+                                              m_stack.end());
+                    static const JsValue undefined_this;
+                    JsValue result = callee.call_with_this(undefined_this, args);
+                    frame = &m_frames.back();
+                    m_stack.resize(callee_idx);
+                    push(std::move(result));
                 } else {
                     // The arguments have already run. Reject the value without
                     // converting it: object conversion can invoke user code,
@@ -1442,6 +1543,65 @@ JsValue VM::run(size_t stop_depth) {
                     // VM catch/finally and iterator cleanup see the right value.
                     js_throw_type_error("expression is not a function");
                 }
+                break;
+            }
+
+            case OpCode::OpCallMethod: {
+                uint8_t arg_count = read_byte();
+                const size_t recv_idx = m_stack.size() - arg_count - 2;
+                const size_t callee_idx = recv_idx + 1;
+                JsValue callee = m_stack[callee_idx];
+
+                if (callee.type == JsType::Function && callee.function_bytecode()) {
+                    const BytecodeFunction* sub_fn = callee.function_bytecode().get();
+                    if (m_frames.size() >= 64) {
+                        throw std::runtime_error("Stack overflow (Call frame limit 64 exceeded)");
+                    }
+                    JsValue receiver = std::move(m_stack[recv_idx]);
+                    const size_t keep = std::min<size_t>(arg_count, static_cast<size_t>(sub_fn->arity));
+                    for (size_t i = 0; i <= keep; ++i) {
+                        m_stack[recv_idx + i] = std::move(m_stack[callee_idx + i]);
+                    }
+                    m_stack.resize(recv_idx + 1 + keep);
+                    m_stack.resize(recv_idx + 1 + static_cast<size_t>(sub_fn->arity),
+                                   JsValue::make_undefined());
+                    if (!sub_fn->is_arrow) {
+                        JsValue bound_this = (sub_fn->is_strict || receiver.is_object_like())
+                            ? std::move(receiver)
+                            : (receiver.is_nullish() ? get_global("this") : js_to_object(receiver));
+                        push(std::move(bound_this));
+                        push(JsValue::make_undefined());
+                    }
+                    CallFrame next_frame;
+                    next_frame.function = sub_fn;
+                    next_frame.ip = sub_fn->chunk.code.data();
+                    next_frame.slots_offset = recv_idx;
+                    m_frames.push_back(next_frame);
+                    frame = &m_frames.back();
+                } else if (callee.is_function()) {
+                    JsValue receiver = m_stack[recv_idx];
+                    std::vector<JsValue> args(m_stack.begin() + static_cast<std::ptrdiff_t>(callee_idx + 1),
+                                              m_stack.end());
+                    JsValue result = callee.call_with_this(receiver, args);
+                    frame = &m_frames.back();
+                    m_stack.resize(recv_idx);
+                    push(std::move(result));
+                } else {
+                    js_throw_type_error("expression is not a function");
+                }
+                break;
+            }
+
+            case OpCode::OpConstruct: {
+                uint8_t arg_count = read_byte();
+                const size_t ctor_idx = m_stack.size() - arg_count - 1;
+                JsValue ctor = m_stack[ctor_idx];
+                std::vector<JsValue> args(m_stack.begin() + static_cast<std::ptrdiff_t>(ctor_idx + 1),
+                                          m_stack.end());
+                JsValue result = js_construct(ctor, args);
+                frame = &m_frames.back();
+                m_stack.resize(ctor_idx);
+                push(std::move(result));
                 break;
             }
 

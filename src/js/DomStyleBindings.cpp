@@ -10644,6 +10644,7 @@ hr { border-style: inset; border-width: 1px; margin-top: 0.5em; margin-bottom: 0
 fieldset { margin-left: 2px; margin-right: 2px; padding: 0.35em 0.75em 0.625em; border-width: 2px; border-style: groove }
 legend { padding-left: 2px; padding-right: 2px }
 textarea { white-space: pre-wrap }
+input[type="checkbox"], input[type="radio"] { appearance: auto }
 [popover] { position: fixed; top: 0; right: 0; bottom: 0; left: 0; width: fit-content; height: fit-content; margin: auto; border: solid; padding: 0.25em; overflow: auto; color: black; background-color: white }
 )CSS";
 

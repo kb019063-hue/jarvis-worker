@@ -708,6 +708,8 @@ was when the last watch ended.
 | | | | |
 | **A form's state, its validity and its data, by three implementations** ([task](docs/tasks/945-a-forms-state-its-validity-and-its-data.md)) | | | |
 | | | | |
+| ~~**Checkbox and radio rendering respects appearance and opacity**~~ **Done in Phase 1531** ([phase](docs/phases/1531-checkbox-appearance-rendering.md), [finding](docs/findings/1531-checkbox-appearance-rendering.md)) ([task](docs/tasks/1531-checkbox-appearance-rendering.md)) | | | |
+| | | | |
 | **The accessibility tree does not exist** ([task](docs/tasks/1368-the-accessibility-tree-does-not-exist.md)) | | | |
 | | | | |
 | **When a DOM call throws, and with what, by three implementations** ([task](docs/tasks/969-when-a-dom-call-throws.md)) | | | |

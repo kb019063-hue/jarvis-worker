@@ -64,12 +64,16 @@ fact that `make wpt` has not measured three directories since Phase 1389.
 **Done in #1479**, no phase and no finding: `run_wpt.py` now prints pass, total
 and file counts for every test directory, including its subdirectories, and
 writes the same rows as `directories` with `--json`. A full `make wpt` run on
-#1479's merge commit `813460576` measured `dom/nodes` 5,053 / 5,053 in 60 files,
-`domparsing` 406 / 413 in 27, and `encoding` 3,211 / 3,211 in 44 (including
-`encoding/streams`): **8,670 / 8,677 across 131 files**, with seven listed
-failures and none unlisted. `docs/metrics.json` records this as
-`wpt_known_gaps` and refreshes `wpt` to **12,082 / 12,630 across 476 files**
-(548 listed, 0 unlisted), including Phase 1440's `dom/events` corpus.
+#1479's measurement merge commit `da91b28` (with main `87cac3596`) measured
+`dom/nodes` 5,053 / 5,053 in 60 files, `domparsing` 406 / 413 in 27, and
+`encoding` 3,211 / 3,211 in 44 (including `encoding/streams`): **8,670 / 8,677
+across 131 files**, with seven listed failures and none unlisted, unchanged
+from the 27 December measurement on `813460576`. The same run's overall result
+was **12,087 / 12,630 across 476 files** (543 listed, 0 unlisted). This
+tooling-only pull request records the known-gaps result as `wpt_known_gaps`;
+the existing `wpt` row remains its dated 27 December scoreboard measurement
+(**12,082 / 12,630**, 548 listed), for the landing session to refresh with the
+other landed engine changes.
 
 **Still open:** nothing in this measurement task. A later suite or engine
 change needs a fresh run before its figures are changed; no unmeasured total is

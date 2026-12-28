@@ -90,9 +90,9 @@
    "of": 8677,
    "files": 131,
    "command": "make wpt",
-   "date": "2026-12-27",
+   "date": "2026-12-28",
    "directories": ["dom/nodes", "domparsing", "encoding"],
-   "note": "the sum of the per-directory rows for dom/nodes, domparsing and encoding printed by make wpt; encoding includes encoding/streams. Measured on the merge commit `813460576`: 8,670 of 8,677 subtests in 131 files; 7 listed failures, all in domparsing, and 0 failures not listed."
+   "note": "the sum of the per-directory rows for dom/nodes, domparsing and encoding printed by make wpt; encoding includes encoding/streams. Measured on the merge commit `da91b28` (with main `87cac3596`): 8,670 of 8,677 subtests in 131 files, unchanged from the 27 December measurement on `813460576`; 7 listed failures, all in domparsing, and 0 failures not listed."
   }
  }
 }

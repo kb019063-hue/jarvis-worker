@@ -65,8 +65,8 @@ keeps is the same one.
 
 ## What is measured, and by what
 
-`tests/suites/1552-object-position-is-read-back-as-a-position.cpp` holds 27
-written values through both doors, over 55 assertions: the one-keyword fills, the
+`tests/suites/1552-object-position-is-read-back-as-a-position.cpp` holds 35
+written values through both doors, over 44 assertions: the one-keyword fills, the
 horizontal-first pairs, the keyword-and-number orders, the two-edge folds, the
 three refused shapes, the same answers from a stylesheet declaration, a `style`
 attribute and `setProperty`, and `initial`, `inherit` and a bare `var()` for the

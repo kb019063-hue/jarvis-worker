@@ -19,8 +19,7 @@ declaration is stored in the pair form Chromium stores (`center` is
 axis missing, two horizontal or two vertical edges). The computed value folds
 every keyword to its percentage (`50% 50%`, `0% 50%`, `100% 50%`, `50% 0%`,
 `50% 100%`) and every far edge into `100%` (`right 10px` is
-`calc(100% - 10px)`, `right 50%` is `50%`, `right 0px` is `100%`). Graded on 27
-values measured through `tools/watch/chrome.sh` on 28 December 2026, on both
+`calc(100% - 10px)`, `right 50%` is `50%`, `right 0px` is `100%`). Graded on 35 values, 44 assertions, measured through `tools/watch/chrome.sh` on 28 December 2026, on both
 doors (`el.style` and `getComputedStyle`), from a stylesheet, a `style`
 attribute, `setProperty` and a `var()`.
 

@@ -141,7 +141,7 @@ They hold the conflict resolution to preserving both features. The oracle and
 native suite now contain 130 snapshots; earlier 124-snapshot results above
 remain historical measurements of the pre-integration head.
 
-On integrated tree `958cdaec8`, the 130-line browser trial reports main
+On integrated tree `a23aae751`, the 130-line browser trial reports main
 `deec6231c` differs on 118, implementation on 0: 118 mended, LOST 0. The native
 130-snapshot/weak-lifetime suite passes.
 
@@ -157,8 +157,29 @@ browser expectations. The separate follow-up is
 [the CSSOM rewrite task](../tasks/1533-a-cssom-rewrite-after-restoring-style-keeps-the-rounded-integer.md).
 No unrelated style fix is included here.
 
-Integrated regression, sanitizer, exclusive fuzz and cost checks remain in
-progress; completed results will be recorded here.
+Integrated tree `a23aae751` passes the repeated plain verification:
+
+- `make -j2 test`: 1,341 native suites, 114 cross-origin checks, 0 failures; includes both 1473 and 1533 and the original 1511/1421 coverage.
+- Required corpora: HTML 1,973/1,973; JS 1,202/1,203 (existing recorded failure); DOM 678/678; URL 1,188/1,188; XML 1,718/1,718. With main's newly landed WPT pin `9af3c02`, 19,612/20,800 subtests pass in 507 files, 1,188 listed failures and 0 unlisted. These are measurements of the merged tree, not sums of phase deltas.
+- Four 1,500-page corrected-parse5 differentials agree; XML 4,000 generated documents have 0 disagreements where the references agree, and 3,000 round trips have 0 losses.
+- The original ARIA string page remains 238/238 against jsdom 31.0.0; suite/doc shape and whitespace checks pass.
+
+The repeated focused sanitizer and exclusive fuzz checks are still in progress.
+
+The same 3-by-2,000-operation cost script was repeated without another check
+running: two copies of `main` `deec6231c` versus integrated code `a23aae751`.
+Medians in milliseconds:
+
+| operation | main copy 1 | main copy 2 | integrated |
+| --- | ---: | ---: | ---: |
+| explicit array write/read | 1.851116 | 1.704883 | 5.102054 |
+| two-ID read | 0.429164 | 0.416189 | 2.020991 |
+| unchanged ARIA string write/read | 2.059718 | 2.461052 | 2.304559 |
+| unchanged single-reference write/read | 2.571643 | 2.440549 | 2.568525 |
+
+The same added-work caveat applies: main's array property is an expando.
+The unchanged controls lie between the two main medians; the string control
+varies about 20% between copies, so no precise speed comparison is claimed.
 
 ## Still open
 

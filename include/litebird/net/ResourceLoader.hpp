@@ -103,6 +103,10 @@ struct ResourceRequestContext {
     /// Snapshot of the loading document's Content-Security-Policy for
     /// enforcing `connect-src` in `fetch()` (empty = no CSP enforced).
     std::shared_ptr<const ContentSecurityPolicy> csp;
+    /// A service worker must not be asked about this request: the fetch
+    /// that registration (and later, update) makes for the worker script
+    /// itself. Page fetches leave it false.
+    bool bypass_service_worker{false};
 };
 
 class ResourceLoader {

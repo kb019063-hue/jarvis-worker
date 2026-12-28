@@ -319,12 +319,20 @@ ScrollArea scroll_area(const Element& element) {
         return std::lround(pad_size);
     };
     const float zoom = element.effective_zoom();
-    return ScrollArea{
+    ScrollArea area{
         static_cast<float>(std::round(
             axis(pad.width, content.width, padding.left + padding.right, scrolls ? padding.right : 0.0f) / zoom)),
         static_cast<float>(std::round(
             axis(pad.height, content.height, padding.top + padding.bottom,
                  (scrolls || is_root) ? padding.bottom : 0.0f) / zoom))};
+    // The root's area is never smaller than the viewport it scrolls in, on either
+    // axis (Phase 1518): Chromium 158 answers 600 for a 100px page in a 600px
+    // viewport, and 800 for an `html` 300px wide in an 800px one.
+    if (is_root) {
+        area.width = std::max(area.width, document->viewport_width());
+        area.height = std::max(area.height, document->viewport_height());
+    }
+    return area;
 }
 
 // CSSOM View §7, and the side of zero a scroller's horizontal offsets live on.
@@ -700,6 +708,19 @@ void setup_element(Iface& I) {
                 else el.set_attribute_ns("", attr, to_str(value));
             });
     }
+    E.accessor("ariaActiveDescendantElement",
+        [](Realm& r, Element& el) { return wrap(r, el.aria_active_descendant_element()); },
+        [](Realm&, Element& el, const JsValue& value) {
+            if (value.is_nullish()) {
+                el.set_aria_active_descendant_element(nullptr);
+                return;
+            }
+            Node* target = node_ptr(value);
+            if (!target || !target->is_element()) {
+                js_throw_type_error("ariaActiveDescendantElement must be an Element or null.");
+            }
+            el.set_aria_active_descendant_element(std::static_pointer_cast<Element>(target->shared_from_this()));
+        });
     E.string("id");
     E.string("className", "class");
     E.string("slot");

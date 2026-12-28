@@ -2840,8 +2840,14 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
     // HTML canvas state attributes live on the interface prototype. Let
     // ordinary [[Set]] select an own or authored prototype descriptor before
     // touching native state; the prototype accessor calls the helper above.
-    const bool html_canvas_context = canvas_context() && dom::slot(*this, "html2dCanvas");
-    if (canvas_context() && !html_canvas_context && set_canvas_state_property(name, val)) return true;
+    // A canvas context lives only in a value's extra block, and plain
+    // writes land on values without one: asking for the block inline first
+    // keeps the two out-of-line reads (and the guarded static they return)
+    // off every ordinary write, with the answer unchanged.
+    if (m_extra) {
+        const bool html_canvas_context = canvas_context() && dom::slot(*this, "html2dCanvas");
+        if (canvas_context() && !html_canvas_context && set_canvas_state_property(name, val)) return true;
+    }
 
     if (type == JsType::String || type == JsType::Number || type == JsType::Boolean || type == JsType::Symbol) {
         return false;     // assigning to a primitive's property is refused

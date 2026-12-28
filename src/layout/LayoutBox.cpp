@@ -4548,12 +4548,15 @@ static void collect_items(
         const bool has_bg = bs.is_visible() && (!bs.background_color.is_transparent() || bs.has_background_image);
         const bool has_rad = bs.border_radius > 0.0f;
         const bool has_dec = bs.is_visible() && bs.has_text_decoration();
-        const bool has_bdr = bs.is_visible() && (bs.border_width.left > 0.0f || bs.border_width.top > 0.0f ||
-                             bs.border_width.right > 0.0f || bs.border_width.bottom > 0.0f);
+        // The used border, as on a block (`used_border`): a width under a style that draws nothing
+        // takes no room, so the initial `medium` (3px) under a styleless edge is zero here.
+        const EdgeSizes bdr = used_border(bs.border_width, bs.border_style);
+        const bool has_bdr = bs.is_visible() && (bdr.left > 0.0f || bdr.top > 0.0f ||
+                             bdr.right > 0.0f || bdr.bottom > 0.0f);
 
         const float margin_left = bs.margin.left;
-        const float pad_bdr_left = bs.padding.left + bs.border_width.left;
-        const float pad_bdr_right = bs.padding.right + bs.border_width.right;
+        const float pad_bdr_left = bs.padding.left + bdr.left;
+        const float pad_bdr_right = bs.padding.right + bdr.right;
         const float margin_right = bs.margin.right;
 
         auto push_spacer = [&](float w, bool paint_box) {
@@ -5633,6 +5636,10 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
             float extent_bottom = s.effective_line_height() - strut_baseline;
             float line_baseline = strut_baseline;
             bool baseline_only = true;
+            // Whether a picture (or another replaced box) stands on the line:
+            // the reach below is that box's, and a line of text keeps exactly
+            // the arithmetic it had.
+            bool line_has_replaced = false;
             bool has_text_baseline = false;
             for (const auto& f : line.fragments) {
                 // CSS 2.1, 10.8.1: the line box's height is at least the
@@ -5654,10 +5661,13 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
                     // text-extent path beside a sibling's font.
                     if (f.box && f.box->box_type == BoxType::ImageNode) {
                         baseline_only = false;
+                        line_has_replaced = true;
                     }
                 } else if (const auto above = replaced_image_ascent(f)) {
                     // Task 1425: the picture's part above the baseline, and
                     // the part below it, which the line must reach down to.
+                    extent_top = std::min(extent_top, -*above);
+                    extent_bottom = std::max(extent_bottom, f.rect.height - *above);
                     ascent = std::max(ascent, *above);
                     height_ascent = std::max(height_ascent, std::clamp(*above, 0.0f, f.rect.height));
                     descent = std::max(descent, std::max(0.0f, f.rect.height - *above));
@@ -5676,8 +5686,36 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
                 line.baseline = line_baseline;
                 line.rect.height = std::max(max_h, extent_bottom - extent_top);
             } else {
-                line.baseline = ascent;
-                line.rect.height = std::max(max_h, height_ascent + descent);
+                // The line's baseline is where the highest box on it put it: a
+                // strut whose baseline lies below its own line-height box is
+                // still the baseline that the boxes on the line sit on, and
+                // the clamped `ascent` alone put them a pixel high (the 20x4
+                // picture in a `16px/8px` line: the line was 9 tall and the
+                // picture's bottom at 8).
+                // A zero `line-height` is a strut that reaches nowhere: its box
+                // is no box, and `body{line-height:0}` pages with a picture in
+                // them are what the animated-GIF oracle is made of. The reach
+                // is a replaced inline's only, so a line of text keeps exactly
+                // the arithmetic it had.
+                const bool replaced_reach =
+                    line_has_replaced && s.effective_line_height() > 0.0f;
+                line.baseline = replaced_reach ? std::max(ascent, -extent_top) : ascent;
+                // The line reaches from the highest edge above its baseline to
+                // the lowest below it, and a strut whose own line-height box
+                // sits entirely above the baseline still reaches there: with
+                // `font: 16px/8px monospace` the strut is the box -9..-1 and a
+                // 20x4 picture is -4..0, so the line is 9 tall where adding a
+                // clamped ascent to a descent gave 8 (Chromium 158 answers 9,
+                // and the picture's own top is 4.8 in both once the line is
+                // right). Phase 1402's clamp still bounds what a fragment
+                // claims as its own ascent; it no longer bounds what the line
+                // reaches for a strut's sake.
+                // The sum stays a floor: a picture taller than the strut decides
+                // the line by its own box plus the descent below the baseline (a
+                // 20px picture in a 12px line is 21, not 20), while a picture
+                // shorter than the strut's reach is decided by the union above.
+                line.rect.height = std::max({max_h, height_ascent + descent,
+                                             replaced_reach ? extent_bottom - extent_top : 0.0f});
             }
             finished_height = line.rect.height;
             line_starts.push_back(line_top);

@@ -3062,7 +3062,23 @@ void JsInterpreter::initialize_fields(const JsValue& ctor, const JsValue& instan
         // parent constructor closed — stop the construction with a TypeError
         // instead of taking the field silently. `create_data_property` is that
         // operation, and answers false exactly where §10.1.9.2 refuses.
-        if (!target.create_data_property(key, value)) {
+        //
+        // A proxy receiver is the one place the two operations part: §10.1.9.3
+        // CreateDataPropertyOrThrow is [[DefineOwnProperty]] with the full
+        // data descriptor, so the proxy's defineProperty trap is asked —
+        // and its throw propagates, its falsish answer is the proxy
+        // TypeError. `create_data_property` writes the proxy's own cell
+        // instead: no trap fires, and the field lands where a [[Get]]
+        // through the proxy, which answers from the target, cannot see it
+        // (Phase 1512).
+        if (js_value_is_proxy(target)) {
+            JsValue descriptor = JsValue::make_object();
+            descriptor.set_property("value", value);
+            descriptor.set_property("writable", JsValue::make_boolean(true));
+            descriptor.set_property("enumerable", JsValue::make_boolean(true));
+            descriptor.set_property("configurable", JsValue::make_boolean(true));
+            define_from_descriptor(target, key, descriptor, /*should_throw=*/true);
+        } else if (!target.create_data_property(key, value)) {
             js_throw_type_error("Cannot add a field, object is not extensible");
         }
     }

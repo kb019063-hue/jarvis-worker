@@ -98,6 +98,12 @@ const std::vector<EventClass>& event_classes() {
         {"ToggleEvent", "Event", {f_string("oldState"), f_string("newState")}},
         {"DeviceMotionEvent", "Event", {f_double("interval")}},
         {"DeviceOrientationEvent", "Event", {f_bool("absolute")}},
+        // The Gamepad spec's `GamepadEvent` (gamepad.spec.whatwg.org/#gamepadevent-interface):
+        // one init member, `Gamepad? gamepad`, null when no device is passed.
+        // Phase 1549 takes it because `Event-timestamp-high-resolution.https.html`
+        // constructs one to ask the shared clock about its `timeStamp`; the
+        // devices themselves are another row of the table.
+        {"GamepadEvent", "Event", {f_object("gamepad")}},
     };
     return s_classes;
 }
@@ -1759,9 +1765,33 @@ JsValue current_event(Realm& realm) {
     return realm.part<EventsPart>().current_event;
 }
 
+// The realm's clock: milliseconds since its time origin, on the grid every
+// readable timestamp of the platform is asked to fall on.
+//
+// DOM's `Event.timeStamp` and hr-time's `performance.now()` are the same
+// quantity — a `DOMHighResTimeStamp` relative to the relevant global object's
+// time origin — so they read one function here rather than two clocks that
+// agree by luck (finding 1549: the interpreter had its own origin, taken when
+// the script started, and this part had its own, taken when the first event was
+// made, so a constructed event read about `0` while `performance.now()` read
+// about `2`, and `Event-timestamp-high-resolution.html` asked for the first to
+// lie between two samples of the second).
+//
+// The grid is the coarsening the platform puts on every timestamp a page can
+// read — a time is rounded *down* to a multiple of 5 microseconds, which is what
+// keeps a page measuring milliseconds rather than nanoseconds and is what
+// `Event-timestamp-safe-resolution.html` measures: it takes the greatest common
+// divisor of a thousand deltas between constructed events and asks that it not
+// come out under 5. Rounding *down* rather than to the nearest keeps this
+// monotonic, which is what makes `before <= event.timeStamp <= after` hold for
+// three reads of this one function. The wider grid of a cross-origin-isolated
+// cluster is not taken: the engine has no `crossOriginIsolated`, so no agent
+// cluster of it is isolated, and that stays a row of the table.
 double time_now(Realm& realm) {
     const auto elapsed = EventLoop::default_loop().now() - realm.part<EventsPart>().origin;
-    return std::chrono::duration<double, std::milli>(elapsed).count();
+    const double ms = std::chrono::duration<double, std::milli>(elapsed).count();
+    constexpr double kTicksPerMilli = 200.0; // 200 * 5 us = 1 ms
+    return std::floor(ms * kTicksPerMilli) / kTicksPerMilli;
 }
 
 JsValue call_reporting(Realm&, const JsValue& fn, const JsValue& this_value, const std::vector<JsValue>& args) {

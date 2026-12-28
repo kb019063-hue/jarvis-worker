@@ -808,6 +808,8 @@ void abort_signal(Realm& realm, const JsValue& signal, const JsValue& reason);
 JsValue abort_signal_reason(const JsValue& signal);
 /// Milliseconds since the realm's time origin.
 double time_now(Realm& realm);
+/// The realm's `Performance` object: hr-time's window clock, one per realm.
+JsValue performance_object(Realm& realm);
 /// `window.event`: the event whose listener is running, or undefined.
 JsValue current_event(Realm& realm);
 /// Dispatches `event` at `target` (a node object, the window or any other

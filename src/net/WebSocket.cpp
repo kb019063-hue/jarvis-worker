@@ -3441,7 +3441,14 @@ JsValue WebSocketObject::create_constructor(std::function<WebSocketContext()> co
             if (auto doc = dom::current_realm().document; doc && !doc->csp().empty()) {
                 const std::string base = !ctx.base_url.empty() ? ctx.base_url : doc->url();
                 const std::string resolved = ResourceLoader::resolve_url(base, url);
-                const std::string target_url = resolved.empty() ? url : resolved;
+                std::string target_url = resolved.empty() ? url : resolved;
+                if (doc->csp().upgrades_insecure_requests()) {
+                    const std::string upgraded = doc->csp().upgrade_insecure_url(target_url);
+                    if (upgraded != target_url) {
+                        target_url = upgraded;
+                        url = upgraded;
+                    }
+                }
                 std::vector<CspViolation> violations;
                 const bool allowed = doc->csp().allows_url("connect-src", target_url, doc->url(), {}, &violations);
                 if (!violations.empty()) {

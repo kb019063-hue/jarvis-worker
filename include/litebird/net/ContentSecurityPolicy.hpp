@@ -16,6 +16,7 @@ struct CspSource {
         Wildcard,
         UnsafeInline,
         UnsafeEval,
+        StrictDynamic,
         Nonce,
         Hash,
         Scheme,
@@ -132,6 +133,20 @@ public:
     /// Checks whether every enforced policy allows `eval()` / `new Function()`
     /// (checks `script-src` -> `default-src` for `'unsafe-eval'`).
     bool allows_eval(std::vector<CspViolation>* violations = nullptr) const;
+
+    /// True when any enforced policy specifies `upgrade-insecure-requests`
+    /// (W3C Upgrade Insecure Requests §3). Report-only policies never trigger
+    /// upgrades.
+    bool upgrades_insecure_requests() const;
+
+    /// True when any enforced policy specifies `block-all-mixed-content`
+    /// (W3C Mixed Content §3).
+    bool blocks_all_mixed_content() const;
+
+    /// Upgrades `http://` -> `https://` and `ws://` -> `wss://` when
+    /// `upgrades_insecure_requests()` is true; otherwise returns `url`
+    /// unchanged.
+    std::string upgrade_insecure_url(std::string_view url) const;
 
 private:
     std::vector<CspPolicy> m_policies;

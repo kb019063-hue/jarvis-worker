@@ -62,8 +62,58 @@ snapshots are never mutated. Missing and present-empty relationships stay
 distinct. The existing single-reference scope walk is shared without changing
 its semantics and remains covered by suite 1511.
 
-Validation is in progress: native suite, regressions, sanitizer, exclusive fuzz
-and added-work timings are not yet claimed complete.
+## Completed focused verification
+
+On implementation `c23d6df9d`, `make -j1 suite
+SUITE=tests/suites/1533-element-controls-reference-array.cpp` passes all 120
+snapshots plus native weak-reference expiration, self-cycle, independent
+single-reference state and null/empty checks. The original 114-snapshot
+negative control failed before implementation (signal 6, make exit 2).
+
+`WATCH_STATE=build/bramble1533-state TRY_LOT=build/litebird bash
+tools/watch/try.sh tests/computed/1533-aria-controls` reports: 120 lines;
+baseline differs on 113, fixed differs on 0, mended 113, LOST 0. There are no
+standard exclusions or expectation-ledger changes.
+
+Suite 1511 still passes after the shared scope helper was extracted.
+The Phase 1421 independent string page remains 238/238 against jsdom 31.0.0.
+jsdom does not implement this new array property either: its entire 120-line
+output agrees with the baseline, so Chromium, not jsdom, is the new-feature
+reference.
+
+## Regression verification
+
+On implementation `c23d6df9d`:
+
+- `make -j2 test`: 1,320 native suites pass; 114 cross-origin checks, 0 failures.
+- `make conformance js-conformance dom-conformance url-conformance xml-conformance wpt`: HTML 1,973/1,973; JS 1,202/1,203 (existing recorded failure), DOM 678/678, URL 1,188/1,188, XML 1,718/1,718; WPT 19,006/20,137 in 507 files, 1,131 listed failures and 0 unlisted. No floor, corpus expectation or ledger changed.
+- `make diff-trees`: four 1,500-page sets, no difference against corrected parse5 8.1.1.
+- `PATH="$PWD/build/xml-venv/bin:$PATH" make diff-xml`: 4,000 generated documents, 0 disagreements where Expat/libxml2 agree; 3,000 serializer round trips, 0 losses. lxml is installed only in the isolated build/xml-venv.
+
+The focused sanitizer suite and exclusive fuzz checks are still in progress.
+
+## Added-work cost
+
+`build/litebird --run-script tests/computed/1533-aria-controls-cost.js
+tests/computed/1533-aria-controls.html` runs three 2,000-operation batches and
+collects between batches. Two copies of the baseline binary (`0998aa3a`) and
+the fixed binary (`c23d6df9d`) were timed with no other check running. Medians
+in milliseconds, copied from the raw outputs:
+
+| operation | baseline 1 | baseline 2 | fixed |
+| --- | ---: | ---: | ---: |
+| explicit array write/read | 1.350940 | 1.540790 | 3.721981 |
+| two-ID read | 0.296392 | 0.304446 | 1.646370 |
+| unchanged ARIA string write/read | 1.494285 | 1.556873 | 1.578333 |
+| unchanged single-reference write/read | 1.760891 | 1.799254 | 1.827568 |
+
+The baseline array property is an expando, not equivalent work: it does not
+convert input, mutate an attribute, filter scope, resolve IDs or freeze/cache
+a result. This is an added-work cost, not a speedup. The unchanged controls
+are within about 6% of both short baseline medians. IDREF lookup is linear
+in the visited tree prefix plus tokens/output; explicit filtering walks each
+target's/root's ancestor chains. Frozen snapshots are cached only by their
+resolved element contents, never by stale tree-version assumptions.
 
 ## Still open
 

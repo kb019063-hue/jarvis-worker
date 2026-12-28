@@ -38,14 +38,16 @@ antialiased-edge question the old row had left open is closed as well.
 
 **Still open:**
 
-- **A draw with a visible shadow keeps the covered-pixels-only behaviour**: the
-  guard stands aside when `shadowColor` is not transparent, because the shadow's
-  replay would compose against the snapshot the shadow itself belongs under.
-  Chromium applies the operation over the region there too.
+- **Phase 1550** applies the shadow and source as separate whole-clip passes
+  for the destination-reading operations, and Chromium's `copy` path omits the
+  shadow. Its Chromium 158 trial mends 57 of 79 differing answers with zero
+  LOST, and a second primitive trial mends 72 of 74, zero LOST
+  ([phase](../phases/1550-shadow-composites-cover-the-clip.md),
+  [finding](../findings/1550-shadow-composites-skipped-the-clip.md)). Filter
+  captures, blur rounding and partially covered clip edges still differ.
 - `putImageData` is not a compositing draw (it replaces pixels whatever
   `globalCompositeOperation` says) and is deliberately outside this; a
-  destination-reading operation inside a **capture** (a shadow, or a filter that
-  reads neighbours) is the same question as the first point.
+  destination-reading operation with a filter remains open.
 - The engine's own `drawImage` with a `copy` op over a large canvas now
   allocates one snapshot of the bitmap per draw, as the browser's layer does;
   the cost of that on a 4-Mpixel canvas is not measured.

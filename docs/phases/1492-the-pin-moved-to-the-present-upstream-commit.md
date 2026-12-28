@@ -57,20 +57,22 @@ one would have hidden the defect that remains.
 
 | | before (the copy of 14 November) | after (the copy of 27 December) |
 | :--- | :--- | :--- |
-| subtests passing | 12,082 | **12,211** |
+| subtests passing | 12,087 | **12,216** |
 | subtests in the run | 12,630 | **12,768** |
 | files | 476 | 476 |
-| listed failures | 548 | **557** |
+| listed failures | 543 | **552** |
 | failures not listed | 0 | 0 |
-| the copy's age | 43 days | **0 days** |
+| the copy's age | 44 days | **1 day** |
 
-`WPT_FLOOR` goes 12,082 → 12,211, which is 129 more passing subtests on 138 more
+`WPT_FLOOR` goes 12,082 → 12,216, which is 129 more passing subtests on 138 more
 subtests asked: the newer files add tests, most of which pass. `expected-failures.txt`
 lost six rows and gained fifteen; the six are the grid rows whose subtest *names*
 carry the expected value, which the 7 December change reworded, and the fifteen are
 the eight new `flex-invalid.html` cases, the six renamed grid cases, and the one
 `normalize()` case that still fails with its support file present. Finding 1492 has
 each with what the engine said instead.
+
+**Both sides were run on one engine.** The figures this pull request first reported — 12,211 / 12,768 with 557 listed — were measured against an earlier `main`. `main` then moved 240 commits (Phases 1493 to 1500), so both sides were taken again on the merged tree: this branch gives **12,216 / 12,768 with 552 listed**, and `origin/main` alone, run against the same binary because this pull request changes no `src/` file, gives **12,087 / 12,630 with 543 listed**. The listing closes exactly: fifteen rows written and six pruned is +9, and 543 + 9 is 552. A re-vendor that quotes a number it has not re-taken after a merge is quoting a wrong number, and `main`'s own floor of 12,082 is five below what `main` reaches today — which is what a floor is for, but not what a ledger row is for.
 
 The two `# later:` lines are gone, and not because they were forgotten: the new pin
 *is* a descendant of `f0045110fe` and holds both files byte-identically, so they are

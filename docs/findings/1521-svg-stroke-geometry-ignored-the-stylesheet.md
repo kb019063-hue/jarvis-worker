@@ -29,7 +29,8 @@ canonicalises as a number; the three keyword properties store their
 validated keyword. Evidence: suite 1521 is red on the base at its first
 stroke-width assertion and green here, controls included; the CLI
 probes flip on all six shapes with attribute-only and inline controls
-unmoved; `make test` 1,307 suites + 114 cross-origin checks. Suite
+unmoved; `make test` 1,333 suites + 114 cross-origin checks (count
+after the mend's merge of `main`). Suite
 1471's two `all:` cases needed `stroke-width:6` pinned after the `all:`
 — the honest consequence of `all:` now reaching stroke-width.
 

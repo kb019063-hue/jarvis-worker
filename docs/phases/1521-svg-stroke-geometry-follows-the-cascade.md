@@ -67,8 +67,9 @@ pin `stroke-width:6` after the `all:` (their subject is the opacities).
 - CLI BMP probes before/after on the six shapes: every stylesheet pixel
   flips as Chromium's cascade requires; attribute-only controls and the
   inline control are identical before and after.
-- `make test`: **1,307 engine suites + 114 cross-origin checks**, all
-  passing (suite 1471 mended as above).
+- `make test`: **1,333 engine suites + 114 cross-origin checks**, all
+  passing (suite 1471 mended as above; count as of the merge of `main`
+  after the lot sent this back, below).
 
 ## Sent back from the lot, and mended
 

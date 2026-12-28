@@ -120,7 +120,14 @@ there is one now, kept where the intrinsics are made and freed:
 realm on — `js_make_bare_error` (every error passes it, and a dead realm's
 `error_protos` cannot be read), `make_function`'s remembered caller, and
 `handle_uncaught` — and the current realm stands in, which is what a null
-realm has always meant.
+realm has always meant. The fourth place was the one that mattered most and
+the one a first pass missed (Pipit, on the lot that failed a second time): a
+`CallRealmScope` *makes* its realm current, so a value of a realm that is gone
+— a `setLineDash` a page saved from a frame, called after that frame's page
+was destroyed — put the freed intrinsics back into `t_current_realm`, and
+`js_make_error(…, nullptr)` then read them through `JsIntrinsics::get()`. The
+scope asks before it sets, and so does `make_function`. Reading is a scan of
+64 atomic slots, not a lock: this is on the path of every call.
 
 ## Not in this phase
 

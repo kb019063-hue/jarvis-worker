@@ -96,7 +96,7 @@
     "domparsing",
     "encoding"
    ],
-   "note": "the sum of the per-directory rows for dom/nodes, domparsing and encoding printed by make wpt; encoding includes encoding/streams. Measured on the merge commit `da91b28` (with main `87cac3596`): 8,670 of 8,677 subtests in 131 files, unchanged from the 27 December measurement on `813460576`; 7 listed failures, all in domparsing, and 0 failures not listed."
+   "note": "the sum of the per-directory rows for dom/nodes, domparsing and encoding printed by make wpt; encoding includes encoding/streams. Measured on the reconciliation merge commit `edb51ec` (with main `0998aa3`): 8,670 of 8,677 subtests in 131 files, unchanged from the 27 December measurement on `813460576`; 7 listed failures, all in domparsing, and 0 failures not listed."
   }
  }
 }

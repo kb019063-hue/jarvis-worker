@@ -36,11 +36,3 @@ Found through the generated box, which is an item beside the text's anonymous
 one. Start from the style that item is made with: a bare `TextBox` has no
 inline formatting context, so its height is `font-size * 1.25`
 (`LayoutBox::layout_text`) whatever `line-height` says.
-
-**Struck in the table.** The row is struck through in `AGENTS.md` on 28 December
-2026 (#1562), when the file had room under its budget again: nothing is left. Phase 1135 wrapped the container's raw text in an anonymous
-block item; the inline *element* this file's "Still open" clause named was
-blockified by Phase 1276. Verified on 28 December 2026 on `fe1c678`:
-`<div style="display:grid"><span style="line-height:40px">x</span></div>` at
-`font: 10px/12px monospace` answers `800x40`, `display: block`, `offsetWidth`
-800 — Chromium 158's 40.

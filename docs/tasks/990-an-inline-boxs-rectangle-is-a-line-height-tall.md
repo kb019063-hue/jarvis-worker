@@ -53,10 +53,9 @@ probe and the 3-case two-sibling-font probe agree with Chromium on line height,
 span top, and span content height; the earlier `39`/`40` measurement is no
 longer open.
 
-The strike of this row waited for room: its four words and two links are 175
-bytes, and `AGENTS.md` on the merge with `main` weighed 80,192 of the 80,000 it
-may. It is struck through since 28 December 2026 (#1562), the file having 3,381
-bytes of room again.
+The strike of this row waits for room: its four words and two links are 175
+bytes, and `AGENTS.md` on the merge with `main` would weigh 80,192 of the
+80,000 it may, so the row stays open, as row 161's does.
 
 A corpus page cannot grade an inline element at all: `--dump-layout` prints an
 `InlineBox` as `w=0 h=0`, so `make reference-diff` compares nothing with
@@ -86,7 +85,3 @@ Found through the inline element that holds a block-level generated box; wrong
 on every inline element. Chromium's rectangle is the font's, and its whole
 pixels vertically are its own rounding: every `y` and `height` it answers for
 an inline is whole, and every `x` and `width` is not.
-
-**Struck in the table.** Nothing is left: Phases 1212, 1253 and 1422 closed the
-rectangle, the half-leading that places it and the mixed-font line, and the
-short-line clause this file carried is Phase 1402's row.

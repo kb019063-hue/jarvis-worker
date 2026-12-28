@@ -38,6 +38,7 @@ static inline std::shared_ptr<litebird::LayoutBox> unwrap_root_for_test(const st
 #include "litebird/render/AvifContainer.hpp"
 #include "litebird/render/Mp4Container.hpp"
 #include "litebird/render/WebmContainer.hpp"
+#include "litebird/render/Mp3Container.hpp"
 #include "litebird/render/OggContainer.hpp"
 #include "litebird/render/MediaAudioCodecs.hpp"
 #include "litebird/render/Av1Decoder.hpp"
@@ -53,6 +54,7 @@ static inline std::shared_ptr<litebird::LayoutBox> unwrap_root_for_test(const st
 #include <cstring>
 #include <climits>
 #include <map>
+#include <mutex>
 #include <set>
 #include "litebird/render/BitmapRenderer.hpp"
 #include "litebird/js/JsInterpreter.hpp"

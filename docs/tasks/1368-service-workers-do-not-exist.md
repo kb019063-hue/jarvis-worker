@@ -37,9 +37,18 @@ falls through. The worker has a thread of its own that a load waits for
 with a five-second limit. The suite is
 `tests/suites/1516-service-workers-answer-fetches.cpp`.
 
+**Updates since Phase 1542**
+([phase](../phases/1542-service-workers-update-their-scripts.md),
+[finding](../findings/1542-a-changed-service-worker-waited-forever.md)):
+`registration.update()` fetches the script and byte-compares it (with
+what the newest worker imported via the now-existing `importScripts`)
+against that worker: unchanged bytes are a no-op, changed bytes fire
+`updatefound` and install a new worker, which activates at once when
+the active worker controls no client and otherwise waits. `register()`
+runs the same comparison. The suite is
+`tests/suites/1542-service-workers-update-their-scripts.cpp`.
+
 **Still open:** the rest, in an order where each can land alone:
-4. **Updates**: the byte comparison of the script, `update()`, `updatefound`,
-   `controllerchange`.
 5. **Messages and clients**: `postMessage` both ways, `clients.matchAll`.
 6. **The disk**: registrations and caches that are there after a restart, one
    directory for each origin, with a limit.

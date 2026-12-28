@@ -45,6 +45,13 @@ JsValue species_constructor(const JsValue& obj, const JsValue& default_ctor) {
 namespace {
 
 std::atomic<int> g_uncaught_errors{0};
+/// The uncaught *exceptions* among them. An unhandled rejection is
+/// reported (`js_report_unhandled_rejection`) and counted in the total
+/// above — suite 522 reads that count — but the script that rejected
+/// the promise ran to completion: it is a host report about a value,
+/// not an abrupt completion of the script, so `--run-js`/`--run-script`
+/// exit on this count alone (Phase 1535).
+std::atomic<int> g_uncaught_exceptions{0};
 
 // Diagnostics may contain script-controlled bytes. Like the shell and worker
 // diagnostic boundaries, retain printable ASCII and replace every other byte;
@@ -264,6 +271,7 @@ bool (*js_uncaught_handler)(const JsValue& value) = nullptr;
 void js_report_uncaught(const JsValue& value) {
     if (js_uncaught_handler && js_uncaught_handler(value)) return;
     g_uncaught_errors.fetch_add(1);
+    g_uncaught_exceptions.fetch_add(1);
     std::cerr << "Uncaught " << terminal_diagnostic(js_output_text(js_describe_uncaught(value))) << std::endl;
 }
 
@@ -275,14 +283,18 @@ void js_report_uncaught(const std::exception& ex) {
     if (dynamic_cast<const JsSyntaxError*>(&ex)) {
         if (js_uncaught_handler && js_uncaught_handler(js_make_error(JsErrorKind::SyntaxError, ex.what()))) return;
         g_uncaught_errors.fetch_add(1);
+        g_uncaught_exceptions.fetch_add(1);
         std::cerr << "Uncaught SyntaxError: " << terminal_diagnostic(ex.what()) << std::endl;
         return;
     }
     g_uncaught_errors.fetch_add(1);
+    g_uncaught_exceptions.fetch_add(1);
     std::cerr << "Uncaught " << terminal_diagnostic(ex.what()) << std::endl;
 }
 
 void js_report_unhandled_rejection(const JsValue& reason) {
+    // Counted in the total (suite 522 reads it) but not in the exception
+    // count: the script completed; this is a report, not a failure of it.
     g_uncaught_errors.fetch_add(1);
     std::cerr << "Uncaught (in promise) " << terminal_diagnostic(js_output_text(js_describe_uncaught(reason))) << std::endl;
 }
@@ -304,6 +316,10 @@ JsScriptScope::~JsScriptScope() {
 
 int js_uncaught_error_count() {
     return g_uncaught_errors.load();
+}
+
+int js_uncaught_exception_count() {
+    return g_uncaught_exceptions.load();
 }
 
 bool js_is_internal_unwind(const std::exception& ex) {

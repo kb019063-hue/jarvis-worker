@@ -105,7 +105,12 @@ void js_report_uncaught(const std::exception& ex);
 /// it (a page's `error` listener cancelled the event): it is then neither
 /// printed nor counted. Null when no host is listening.
 extern bool (*js_uncaught_handler)(const JsValue& value);
+/// Every uncaught report: exceptions and unhandled rejections together.
 int js_uncaught_error_count();
+/// Only the uncaught exceptions. An unhandled rejection is reported and
+/// counted above, but the script that rejected ran to completion, so the
+/// CLI's exit status follows this count (Phase 1535).
+int js_uncaught_exception_count();
 
 /// Reports a promise that was rejected with nothing listening.
 void js_report_unhandled_rejection(const JsValue& reason);

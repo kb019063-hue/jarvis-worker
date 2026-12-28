@@ -12,7 +12,24 @@ whether it is current. The pin `d4717eda0cb8` is upstream's commit of
 copy of the reftests taken weeks before a CSS Color or Backgrounds change
 would be graded, green, against the older text.
 
-**Still open:** the date, and saying it. `tools/reftests/vendor.py` writes
+**Done in #1563** (no phase, no finding: a check in the runner and a document,
+as #1390 was): `tools/reftests/pin.py` reads the head's `# pin:` and any
+`# later:` lines beside the listing it already read, `run_reftests.py` prints
+the age every run and fails past `--max-pin-age`, `make reftests` passes
+`REFTTESTS_PIN_AGE` (60), and `vendor.py` writes the date it already fetches
+the sha from. `MANIFEST.txt`'s head is rewritten at the same pin
+(`d4717eda0cb8`, 2026-12-03; 25 days old when measured, 28 December 2026).
+Measured that day: `--self-test` 15/15 controls (five new: no date says so
+and does not fail, the head parses, the age counts days, past the limit
+fails and fresh does not, a later file is named); `make reftests` green with
+the age line printed and the ledger's 134 pairs exactly those recorded;
+`vendor.py --check` exit 0 saying the same; a run at `--max-pin-age 10`
+exits 2 before any page paints.
+
+**Still open:** nothing in the tools. The number is the person's to move,
+as `WPT_PIN_AGE` is: this copy is 60 days old on 1 February 2027 and a run
+fails from the day after until someone re-vendors or raises the limit.
+The mend asked for was: `tools/reftests/vendor.py` writes
 `# pin: <sha> <date>`, the date read from the committer date in the API answer
 it already fetches to resolve the ref; `tools/reftests/pin.py` — the one file
 both reftest tools already read the manifest through — reads the head's pin

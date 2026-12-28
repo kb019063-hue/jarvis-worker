@@ -581,3 +581,63 @@ eb05cc068043ea28fa3004d8cb6e241fe31cfe5f  streams/writable-streams/reentrant-str
 82d869430dd70088a54db856240f4fbe1d2a94d7  streams/writable-streams/start.any.js
 f0246f6cad39fd380c1625998ba1e203cb0a612a  streams/writable-streams/write.any.js
 76519fa8cc27abe9841b35f0f428207120f098e1  fetch/api/resources/data.json
+7e5d27b50bfc02d2b34aad643c376a1c17c47efd  url/IdnaTestV2-removed.any.js
+0c2fdee0392e00d3a8109d1c069bdf277961793d  url/IdnaTestV2.any.js
+e68e68dda2ad6cc51ad0c1bfeaea9573f007a5e0  url/a-element-origin-xhtml.xhtml
+7015f853f01a1d3216897c3d51443ffbd11cb3e5  url/a-element-origin.html
+610481a7819d622e3051d57869e92344b46b811a  url/a-element-xhtml.xhtml
+a7621d2ded76c4cc170da656613ca6bd687f803c  url/a-element.html
+e77d96f03d821d4fdcd8cfa17f05ebe1b8237fe7  url/data-uri-fragment.html
+71efb0f27d91ee33057e20079be91d73cc8bf49f  url/failure.html
+9c4b5f0ae9bfad36ab84373342d8a52d72e23077  url/historical.any.js
+e27033e6e8edcceaaf9c8b6f352af12c23dac150  url/idlharness.any.js
+3e3a53003dde5fae29ced12ce9f2c26c7520a87c  url/javascript-urls.window.js
+dcb5c1e55b21b7830fe79f61f071c33b97bb986a  url/percent-encoding.window.js
+cdc488ec28526f530031b66b63b3c23ff7dad430  url/toascii.window.js
+b4b639b813e9752db24c38e94dcf57c084ee52fd  url/url-constructor.any.js
+b9e0c8585312f6f297a879e979f90212eab3868b  url/url-origin.any.js
+9bba12e89cefd1aa3a79e6de601cd37120f2297a  url/url-searchparams.any.js
+0012595cc469ee2290a3537733c619dfaa97204b  url/url-setters-a-area.window.js
+1a81723d9466f7ca7a3ddaca0b127ba8f880de7f  url/url-setters-lone-surrogates.any.js
+ff91aea8725290a2e66634ffd477cadcd6232c59  url/url-setters-stripping.any.js
+66b3d9b4f9d0477644db2847fa8c5769192fc990  url/url-setters.any.js
+9b352029d8569bf5f2bbc66ff8a1ad9d273b7c94  url/url-statics-canparse.any.js
+0822e9da07af6a69c2c5e5cc747d312891afbef2  url/url-statics-parse.any.js
+65165f96c572d9b01fe6a5e27339882c387260dd  url/url-tojson.any.js
+847465cb9214e1feac1babb6a1b86ecec9597028  url/urlencoded-parser.any.js
+5a7376144d0637e52cd470491f88779220b43b99  url/urlsearchparams-append.any.js
+ecd341a431e43b4e93d521ad5203baf419f7ab10  url/urlsearchparams-constructor.any.js
+09a5dccb6487338bc69d6fb924472b1dc8b7899d  url/urlsearchparams-delete.any.js
+ff19643ac220d123be45f01af45fedde8d2d05c1  url/urlsearchparams-foreach.any.js
+a2610fc933a772b36157e04e90877e48b632327e  url/urlsearchparams-get.any.js
+5d1a35352acf2c7c35f372a6c0462e98948c6569  url/urlsearchparams-getall.any.js
+2133a5da2f8b91cbb070436f74be9a2b84f32699  url/urlsearchparams-has.any.js
+eb24cac87b6dca1d3dd3bb2ed083745be3e1ca36  url/urlsearchparams-set.any.js
+7b3abc7c0b421cdb327921712a965aaaa03278b2  url/urlsearchparams-size.any.js
+4fd8cef69239d26eb6241df180453aedf00cc050  url/urlsearchparams-sort.any.js
+6187db64b1747d294a18cf0d2182b2f045d29a7b  url/urlsearchparams-stringifier.any.js
+523dac3bfa1fec68789c99a6dd78e20d9b246d53  url/resources/IdnaTestV2-removed.json
+be363124a6ad044e3f5594280d6037f62ea82554  url/resources/IdnaTestV2.json
+3e5e6cd0c76e43a5188277a26e279364ea02ed8d  url/resources/a-element-origin.js
+4a925d9d0e6b2fee9643fe249226914612a1fb83  url/resources/a-element.js
+cba59e4f6cd5499104b03f80dee907d0d99c9cd1  url/resources/percent-encoding.json
+94d2dcd78d4a42eba442bbfd43378043b403bd34  url/resources/setters_tests.json
+14a48d0ad13fec1b461eb1a1c23c48e4fd6ced9b  url/resources/toascii.json
+01b37526b99e96c020e631c3ea7d33d53967e89e  url/resources/urltestdata-javascript-only.json
+950569a802479c5610c06b138f6ac9ab0510472c  url/resources/urltestdata.json
+# Phase 1457 vendored the url/ lines above at the pin (f2b7b7add0, 2026-11-14).
+# verify_copy() hashes the files on disk against this list and never asks upstream, so
+# it cannot see what upstream did later. Measured on 27 December against
+# web-platform-tests/wpt 4ad746aa5690 (2026-12-27) — the pin PR #1492 moves to — five of
+# these forty-four are not the same bytes there:
+#   url/resources/urltestdata.json                  904 cases here, 987 there
+#   url/resources/urltestdata-javascript-only.json     2 cases here, 3 there
+#   url/resources/percent-encoding.json                7 cases here, 8 there
+#   url/urlsearchparams-foreach.any.js
+#   url/urlsearchparams-stringifier.any.js
+# A rebase that takes #1492's pin and leaves these five ids green passes every check in
+# the tree while asserting something false about the corpus ("as that commit has it").
+# So: re-take those five at the new pin, re-run `make wpt`, re-derive WPT_FLOOR — the
+# denominator moves, urltestdata.json gaining 83 cases — and only then raise the floor.
+# See tests/wpt/README.md, "When to re-vendor". Nothing changes while the pin is
+# f2b7b7add0: as written, each id here is exactly what that commit has.

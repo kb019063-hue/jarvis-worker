@@ -12,6 +12,10 @@ void install_object_builtins(JsIntrinsics& realm);      // Object, Function.prot
 /// three attributes true, without invoking a setter. Ordinary rejection is
 /// false; abrupt completions from an exotic definition still propagate.
 bool js_create_data_property(JsValue object, const std::string& key, const JsValue& value);
+/// CreateDataPropertyOrThrow on an object: the same define with Throw on —
+/// an ordinary refusal (a proxy trap that answers falsish among them) throws
+/// the refusal's own sentence instead of returning false.
+void js_create_data_property_or_throw(JsValue object, const std::string& key, const JsValue& value);
 /// The array-index storage path shared with Array methods. `array` must be
 /// an array; ordinary refusals return false rather than throwing.
 bool js_create_array_data_property(JsValue array, size_t index, const JsValue& value);

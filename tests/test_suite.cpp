@@ -37,6 +37,7 @@ static inline std::shared_ptr<litebird::LayoutBox> unwrap_root_for_test(const st
 #include "litebird/render/WebPDecoder.hpp"
 #include "litebird/render/AvifContainer.hpp"
 #include "litebird/render/Mp4Container.hpp"
+#include "litebird/render/WebmContainer.hpp"
 #include "litebird/render/OggContainer.hpp"
 #include "litebird/render/MediaAudioCodecs.hpp"
 #include "litebird/render/Av1Decoder.hpp"

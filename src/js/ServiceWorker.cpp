@@ -1,5 +1,5 @@
-// Service workers, steps 2-3 (docs/tasks/1368-service-workers-do-not-exist.md):
-// registration, the life of a worker, and its fetch events.
+// Service workers, steps 2-4 (docs/tasks/1368-service-workers-do-not-exist.md):
+// registration, the life of a worker, its fetch events, and updates.
 // `navigator.serviceWorker` offers `register`, `getRegistration`,
 // `getRegistrations`, `ready` and `controller`; a registration holds the
 // `installing`/`waiting`/`active` workers; a worker runs its script on a
@@ -11,10 +11,15 @@
 // active worker first (`FetchEvent.respondWith`); the asking thread
 // waits, with a limit, for the worker thread's answer.
 //
-// Updates beyond a changed script (step 4), messages and
-// clients.matchAll (step 5) and persistence (step 6) are not here:
-// `update()` does not exist, and registrations live for the process.
-// `importScripts` is not in the worker global either.
+// An update (step 4) fetches the script -- and what the newest worker
+// imported with `importScripts` -- and byte-compares it with that
+// worker's: changed bytes install a new worker (`updatefound`), which
+// activates at once when the active worker controls no client and
+// otherwise waits, as `skipWaiting` expects. `register()` runs the
+// same comparison, so re-registering changed bytes updates too.
+//
+// Messages and clients.matchAll (step 5) and persistence (step 6) are
+// not here: registrations live for the process.
 
 #include "litebird/js/ServiceWorker.hpp"
 #include "litebird/js/CacheStorage.hpp"
@@ -24,6 +29,7 @@
 #include "litebird/js/JsInterpreter.hpp"
 #include "litebird/js/JsOps.hpp"
 #include "litebird/js/Promise.hpp"
+#include "litebird/js/Worker.hpp"
 #include "litebird/js/Streams.hpp"
 #include "litebird/net/Fetch.hpp"
 #include "litebird/net/UrlParser.hpp"
@@ -161,6 +167,11 @@ struct SWWorkerRecord {
     std::mutex mutex;
     std::string script_url;
     std::string script_bytes;
+    // What the worker pulled in with importScripts while evaluating,
+    // in order, with their bytes: part of its identity for the byte
+    // comparison an update makes (step 4). Guarded by `mutex`.
+    std::vector<std::string> import_urls;
+    std::string import_bytes;
     std::string state{"installing"};   // the spec's six, minus activations
     bool skip_waiting{false};
     bool claim{false};
@@ -192,6 +203,11 @@ struct SWRegistrationRecord {
     // One wrapper per realm that has asked, with the loop that realm's
     // listeners are dispatched on.
     std::map<const JsIntrinsics*, std::pair<JsValue, EventLoop*>> wrappers;
+    // Realms (by intrinsics) whose wrapper was made for a worker's own
+    // `registration` global: updatefound listeners are page listeners,
+    // dispatched on page loops only -- never on a worker's loop, which
+    // would run them a second time, on the wrong thread.
+    std::vector<const JsIntrinsics*> worker_realms;
     ListenerMap listeners;
     bool gc_provider_registered{false};
 };
@@ -493,7 +509,7 @@ JsValue make_event_js(const std::string& type, const JsValue& target) {
 }
 
 JsValue worker_wrapper(const std::shared_ptr<SWWorkerRecord>& worker);   // below
-JsValue registration_wrapper(const std::shared_ptr<SWRegistrationRecord>& record);
+JsValue registration_wrapper(const std::shared_ptr<SWRegistrationRecord>& record, bool worker_realm = false);
 
 JsValue worker_wrapper(const std::shared_ptr<SWWorkerRecord>& worker) {
     {
@@ -517,12 +533,16 @@ JsValue worker_wrapper(const std::shared_ptr<SWWorkerRecord>& worker) {
     return inst;
 }
 
-JsValue registration_wrapper(const std::shared_ptr<SWRegistrationRecord>& record) {
+JsValue registration_wrapper(const std::shared_ptr<SWRegistrationRecord>& record, bool worker_realm) {
     const JsIntrinsics* intr = &JsIntrinsics::get();
     {
         std::lock_guard<std::mutex> lock(record->mutex);
         const auto it = record->wrappers.find(intr);
         if (it != record->wrappers.end()) return it->second.first;
+        if (worker_realm &&
+            std::find(record->worker_realms.begin(), record->worker_realms.end(), intr) ==
+                record->worker_realms.end())
+            record->worker_realms.push_back(intr);
     }
     SWProtos protos = current_sw_protos();
     JsValue inst = JsValue::make_object();
@@ -573,7 +593,12 @@ void fire_updatefound(const std::shared_ptr<SWRegistrationRecord>& record) {
     std::vector<ListenerEntry> listeners;
     {
         std::lock_guard<std::mutex> lock(record->mutex);
-        for (const auto& [realm, wrapper] : record->wrappers) wrappers.push_back(wrapper);
+        for (const auto& [realm, wrapper] : record->wrappers) {
+            if (std::find(record->worker_realms.begin(), record->worker_realms.end(), realm) !=
+                record->worker_realms.end())
+                continue;
+            wrappers.push_back(wrapper);
+        }
         const auto it = record->listeners.find("updatefound");
         if (it != record->listeners.end()) listeners = it->second;
     }
@@ -834,6 +859,7 @@ struct SWGlobalState {
 void activate_claims(const std::shared_ptr<SWWorkerRecord>& worker,
                        const std::shared_ptr<SWRegistrationRecord>& record);
 void resolve_ready_containers(const std::shared_ptr<SWRegistrationRecord>& record);
+bool registration_controls_any_client(const std::shared_ptr<SWRegistrationRecord>& record);
 
 void sw_thread_main(std::shared_ptr<SWWorkerRecord> worker,
                     std::shared_ptr<SWRegistrationRecord> record, std::string script_bytes) {
@@ -900,6 +926,42 @@ void sw_thread_main(std::shared_ptr<SWWorkerRecord> worker,
         [sw_context](const std::vector<JsValue>& args) {
             return FetchAPI::fetch(args, sw_context);
         }));
+    // importScripts (step 4): fetch and evaluate, here on the worker
+    // thread, recording what was pulled in -- those bytes are part of
+    // the worker's identity when a later update byte-compares.
+    env->define("importScripts", JsValue::make_native_function(
+        [&interp, worker, sw_context, script_url](const std::vector<JsValue>& args) {
+            for (const auto& arg : args) {
+                const std::string text = url_info_text(arg);
+                Url parsed;
+                if (!Url::parse(text, script_url, parsed))
+                    js_throw_type_error("Failed to execute 'importScripts' on 'WorkerGlobalScope': '" + text +
+                                        "' is not a valid URL.");
+                ResourceRequestContext ictx = sw_context;
+                ictx.bypass_service_worker = true;
+                ictx.mode = RequestMode::NoCors;
+                const std::string absolute = parsed.href(true);
+                const auto resp = ResourceLoader::load_for_page(absolute, ictx);
+                if (!resp.success || resp.status_code >= 400)
+                    js_throw_error(JsErrorKind::Error,
+                                   "NetworkError: Failed to execute 'importScripts' on 'WorkerGlobalScope': " +
+                                       (resp.error_message.empty()
+                                            ? "Failed to fetch '" + absolute + "'."
+                                            : resp.error_message));
+                if (!WorkerObject::is_javascript_mime_type(resp.content_type))
+                    js_throw_error(JsErrorKind::Error,
+                                   "NetworkError: Failed to execute 'importScripts' on 'WorkerGlobalScope': "
+                                   "Refused to execute '" +
+                                       absolute + "': not a JavaScript MIME type.");
+                {
+                    std::lock_guard<std::mutex> lock(worker->mutex);
+                    worker->import_urls.push_back(absolute);
+                    worker->import_bytes += "\n" + absolute + "\n" + resp.body;
+                }
+                interp.run(resp.body);
+            }
+            return JsValue::make_undefined();
+        }));
     env->define("Request", RequestObject::create_constructor(
         [sw_context]() { return sw_context; }));
     // This realm's service-worker constructors, so `self.registration` is
@@ -908,7 +970,7 @@ void sw_thread_main(std::shared_ptr<SWWorkerRecord> worker,
     env->define("ServiceWorkerRegistration", sw_globals.registration_ctor);
     env->define("ServiceWorker", sw_globals.worker_ctor);
     env->define("FetchEvent", make_fetch_event_constructor());
-    env->define("registration", registration_wrapper(record));
+    env->define("registration", registration_wrapper(record, true));
 
     // The lifecycle, as tasks on this thread's loop, so its handlers run
     // beside the script's own timers and fetches.
@@ -1104,9 +1166,12 @@ void sw_thread_main(std::shared_ptr<SWWorkerRecord> worker,
                 return;
             }
             std::shared_ptr<SWWorkerRecord> previous;
+            std::shared_ptr<SWWorkerRecord> replaced_waiting;
             {
                 std::lock_guard<std::mutex> lock(record->mutex);
                 previous = record->active;
+                replaced_waiting =
+                    (record->waiting && record->waiting != worker) ? record->waiting : nullptr;
                 record->active = worker;
                 record->waiting = nullptr;
                 record->installing = nullptr;
@@ -1115,6 +1180,9 @@ void sw_thread_main(std::shared_ptr<SWWorkerRecord> worker,
             resolve_skip_promises(worker);
             if (previous && previous != worker) {
                 make_worker_redundant(previous, record);
+            }
+            if (replaced_waiting && replaced_waiting != worker) {
+                make_worker_redundant(replaced_waiting, record);
             }
             // Claims made for this activation take effect now.
             bool claim = false;
@@ -1211,7 +1279,7 @@ void sw_thread_main(std::shared_ptr<SWWorkerRecord> worker,
 
     // Mirror the SW globals onto self, as a worker scope does.
     for (const char* name : {"location", "caches", "CacheStorage", "Cache", "registration",
-                             "clients", "skipWaiting", "addEventListener", "removeEventListener",
+                             "clients", "skipWaiting", "importScripts", "addEventListener", "removeEventListener",
                              "ServiceWorkerRegistration", "ServiceWorker", "FetchEvent",
                              "fetch", "Request", "Headers", "Response", "URL", "URLSearchParams",
                              "Blob", "File", "Event", "EventTarget", "CustomEvent", "MessageEvent"}) {
@@ -1261,16 +1329,24 @@ void sw_thread_main(std::shared_ptr<SWWorkerRecord> worker,
                 std::lock_guard<std::mutex> lock(worker->mutex);
                 activate_now = worker->skip_waiting;
             }
+            if (!activate_now && !registration_controls_any_client(record)) {
+                // No active worker, or the active worker controls no
+                // client: activating now disturbs nobody.
+                activate_now = true;
+            }
+            std::shared_ptr<SWWorkerRecord> replaced_waiting;
             {
                 std::lock_guard<std::mutex> lock(record->mutex);
-                if (!record->active) activate_now = true;
                 if (activate_now) {
                     record->installing = nullptr;
                 } else {
+                    replaced_waiting = record->waiting;
                     record->waiting = worker;
                     record->installing = nullptr;
                 }
             }
+            if (replaced_waiting && replaced_waiting != worker)
+                make_worker_redundant(replaced_waiting, record);
             if (activate_now) {
                 begin_activation();
             } else {
@@ -1321,6 +1397,179 @@ ResourceRequestContext container_context(const std::shared_ptr<SWContainerState>
     context.document_url = state->client_url;
     context.base_url = state->client_url;
     return context;
+}
+
+// The newest worker of a registration: the one an update byte-compares
+// against (an installing worker is newer than a waiting one, which is
+// newer than the active one).
+std::shared_ptr<SWWorkerRecord> newest_worker(const std::shared_ptr<SWRegistrationRecord>& record) {
+    std::lock_guard<std::mutex> lock(record->mutex);
+    if (record->installing) return record->installing;
+    if (record->waiting) return record->waiting;
+    return record->active;
+}
+
+// The bytes an update byte-compares: the worker's script and what it
+// imported while evaluating, in evaluation order.
+std::string worker_script_key(const std::shared_ptr<SWWorkerRecord>& worker) {
+    std::lock_guard<std::mutex> lock(worker->mutex);
+    return worker->script_bytes + worker->import_bytes;
+}
+
+bool registration_controls_any_client(const std::shared_ptr<SWRegistrationRecord>& record) {
+    std::shared_ptr<SWWorkerRecord> active;
+    {
+        std::lock_guard<std::mutex> lock(record->mutex);
+        active = record->active;
+    }
+    if (!active) return false;
+    auto& registry = sw_registry();
+    std::lock_guard<std::mutex> lock(registry.mutex);
+    const auto it = registry.containers.find(record->origin_key);
+    if (it == registry.containers.end()) return false;
+    for (const auto& state : it->second) {
+        std::lock_guard<std::mutex> slock(state->mutex);
+        if (state->controller == active) return true;
+    }
+    return false;
+}
+
+// The shared heart of register() and ServiceWorkerRegistration.update()
+// once the script -- and the newest worker's imports -- are fetched:
+// unchanged bytes leave the registration alone; changed bytes install
+// a new worker. `spawn_pdata` settles as the new worker's evaluation
+// does (that is register()'s promise); update() passes its own and
+// resolves at once, when its check completes, as the spec resolves it.
+void compare_and_maybe_spawn(const std::shared_ptr<SWRegistrationRecord>& record,
+                             const std::string& script_url,
+                             const std::string& main_bytes,
+                             const std::string& imports_key,
+                             const std::shared_ptr<PromiseData>& spawn_pdata,
+                             bool& created) {
+    created = false;
+    const std::string fetched_key = main_bytes + imports_key;
+    std::shared_ptr<SWWorkerRecord> worker;
+    std::shared_ptr<SWWorkerRecord> replaced_installing;
+    {
+        std::lock_guard<std::mutex> lock(record->mutex);
+        const std::shared_ptr<SWWorkerRecord> newest =
+            record->installing ? record->installing
+                               : (record->waiting ? record->waiting : record->active);
+        // Record lock then worker lock, as everywhere else.
+        if (newest && worker_script_key(newest) == fetched_key) return;
+        worker = make_worker(record, script_url, main_bytes);
+        replaced_installing = record->installing;
+        record->installing = worker;
+        record->script_url = script_url;
+    }
+    {
+        // An update can revive a registration that had no workers left
+        // (its record was erased with the last redundant one): it is
+        // findable again from now on.
+        auto& registry = sw_registry();
+        std::lock_guard<std::mutex> lock(registry.mutex);
+        auto& regs = registry.by_origin[record->origin_key];
+        if (std::find(regs.begin(), regs.end(), record) == regs.end()) regs.push_back(record);
+    }
+    created = true;
+    spawn_worker_thread(worker, record, main_bytes, spawn_pdata);
+    if (replaced_installing && replaced_installing != worker)
+        make_worker_redundant(replaced_installing, record);
+    fire_updatefound(record);
+}
+
+// Fetch `urls` in order (the newest worker's imports) and hand back
+// their bytes in the same shape importScripts records them, so the
+// fetched key and a worker's key are built the same way.
+void fetch_imports_key(const ResourceRequestContext& ctx,
+                       const std::vector<std::string>& urls,
+                       size_t index,
+                       std::string accumulated,
+                       const std::function<void(bool ok, std::string key)>& done) {
+    if (index >= urls.size()) {
+        done(true, std::move(accumulated));
+        return;
+    }
+    JsValue fetched = FetchAPI::fetch({JsValue::make_string(urls[index])}, ctx);
+    Promise::subscribe(
+        Promise::state_of(fetched),
+        [ctx, urls, index, accumulated = std::move(accumulated), done, fetched](bool rejected,
+                                                                                  const JsValue& value) mutable {
+            if (rejected) {
+                done(false, {});
+                return;
+            }
+            const auto response = ResponseObject::from_js_value(value);
+            if (!response || !response->ok) {
+                done(false, {});
+                return;
+            }
+            accumulated += "\n" + urls[index] + "\n" +
+                           (response->body && response->body->present ? response->body->bytes : std::string());
+            fetch_imports_key(ctx, urls, index + 1, std::move(accumulated), done);
+        },
+        js_roots({fetched}));
+}
+
+JsValue registration_update(const std::shared_ptr<SWRegistrationRecord>& record) {
+    auto pdata = std::make_shared<PromiseData>();
+    JsValue promise = Promise::create_promise_instance(pdata);
+    std::string script_url;
+    {
+        std::lock_guard<std::mutex> lock(record->mutex);
+        script_url = record->script_url;
+    }
+    ResourceRequestContext ctx;
+    ctx.document_url = script_url;
+    ctx.base_url = script_url;
+    ctx.bypass_service_worker = true;
+    std::vector<std::string> import_urls;
+    if (const auto newest = newest_worker(record)) {
+        std::lock_guard<std::mutex> lock(newest->mutex);
+        import_urls = newest->import_urls;
+    }
+    JsValue fetched = FetchAPI::fetch({JsValue::make_string(script_url)}, ctx);
+    Promise::subscribe(
+        Promise::state_of(fetched),
+        [record, pdata, ctx, script_url, import_urls, fetched](bool rejected, const JsValue& value) {
+            if (rejected) {
+                Promise::reject(pdata, type_error_value(
+                    "Failed to execute 'update' on 'ServiceWorkerRegistration': "
+                    "the script could not be fetched."));
+                return;
+            }
+            const auto response = ResponseObject::from_js_value(value);
+            if (!response || !response->ok) {
+                Promise::reject(pdata, type_error_value(
+                    "Failed to execute 'update' on 'ServiceWorkerRegistration': bad script (" +
+                    std::string(response ? "status " + std::to_string(response->status) : "no response") + ")."));
+                return;
+            }
+            const std::string bytes =
+                response->body && response->body->present ? response->body->bytes : std::string();
+            fetch_imports_key(ctx, import_urls, 0, {},
+                [record, pdata, script_url, bytes](bool ok, std::string key) {
+                    if (!ok) {
+                        Promise::reject(pdata, type_error_value(
+                            "Failed to execute 'update' on 'ServiceWorkerRegistration': "
+                            "an imported script could not be fetched."));
+                        return;
+                    }
+                    // The spawn's own promise settles with the new
+                    // worker's evaluation; nobody awaits it here, so
+                    // keep its rejection observed and let update()
+                    // resolve with the check, as the spec does.
+                    auto spawn_data = std::make_shared<PromiseData>();
+                    JsValue spawn_promise = Promise::create_promise_instance(spawn_data);
+                    Promise::subscribe(Promise::state_of(spawn_promise),
+                                       [](bool, const JsValue&) {}, js_roots({spawn_promise}));
+                    bool created = false;
+                    compare_and_maybe_spawn(record, script_url, bytes, key, spawn_data, created);
+                    Promise::resolve(pdata, registration_wrapper(record));
+                });
+        },
+        js_roots({fetched}));
+    return promise;
 }
 
 JsValue container_register(const std::shared_ptr<SWContainerState>& state,
@@ -1412,8 +1661,6 @@ JsValue container_register(const std::shared_ptr<SWContainerState>& state,
 
             auto& registry = sw_registry();
             std::shared_ptr<SWRegistrationRecord> record;
-            std::shared_ptr<SWWorkerRecord> worker;
-            std::shared_ptr<SWWorkerRecord> replaced_installing;
             {
                 std::lock_guard<std::mutex> lock(registry.mutex);
                 auto& regs = registry.by_origin[origin];
@@ -1428,25 +1675,27 @@ JsValue container_register(const std::shared_ptr<SWContainerState>& state,
                     regs.push_back(record);
                 }
             }
-            {
-                std::lock_guard<std::mutex> lock(record->mutex);
-                if (record->active && record->active->script_bytes == bytes) {
-                    Promise::resolve(pdata, registration_wrapper(record));
-                    return;
-                }
-                if (record->installing && record->installing->script_bytes == bytes) {
-                    Promise::resolve(pdata, registration_wrapper(record));
-                    return;
-                }
-                worker = make_worker(record, script_url, bytes);
-                replaced_installing = record->installing;
-                record->installing = worker;
-                record->script_url = script_url;
+            // Byte-compare against the newest worker (step 4):
+            // unchanged bytes resolve with the registration as it
+            // stands, changed bytes install a new worker. `ctx`
+            // already bypasses service workers, as a registration's
+            // own fetches must.
+            std::vector<std::string> import_urls;
+            if (const auto newest = newest_worker(record)) {
+                std::lock_guard<std::mutex> lock(newest->mutex);
+                import_urls = newest->import_urls;
             }
-            spawn_worker_thread(worker, record, bytes, pdata);
-            if (replaced_installing && replaced_installing != worker)
-                make_worker_redundant(replaced_installing, record);
-            fire_updatefound(record);
+            fetch_imports_key(ctx, import_urls, 0, {},
+                [record, pdata, script_url, bytes](bool ok, std::string key) {
+                    if (!ok) {
+                        Promise::reject(pdata, type_error_value(
+                            "Failed to register a ServiceWorker: an imported script could not be fetched."));
+                        return;
+                    }
+                    bool created = false;
+                    compare_and_maybe_spawn(record, script_url, bytes, std::move(key), pdata, created);
+                    if (!created) Promise::resolve(pdata, registration_wrapper(record));
+                });
         },
         js_roots({args[0], scope_arg}));
     return promise;
@@ -1585,6 +1834,12 @@ void build_sw_protos(JsValue& container_proto, JsValue& registration_proto, JsVa
         define_proto_getter(proto, "installing", slot_getter("installing", &SWRegistrationRecord::installing));
         define_proto_getter(proto, "waiting", slot_getter("waiting", &SWRegistrationRecord::waiting));
         define_proto_getter(proto, "active", slot_getter("active", &SWRegistrationRecord::active));
+        js_define_method(proto, "update", 0, [](const std::vector<JsValue>&) {
+            const auto self = registration_of(JsValue::current_this());
+            if (!self)
+                js_throw_type_error("Illegal invocation: ServiceWorkerRegistration.prototype.update requires a ServiceWorkerRegistration receiver.");
+            return registration_update(self->record);
+        });
         define_event_target_methods(
             proto, "ServiceWorkerRegistration",
             [](const JsValue& self_value, const std::vector<JsValue>& args) {

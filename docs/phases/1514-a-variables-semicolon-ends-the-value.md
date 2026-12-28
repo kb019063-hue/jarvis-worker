@@ -33,7 +33,7 @@ and not a function, which is why `--x: var(--y, url(a;b))` is kept whole — and
 `url(var(a;b))` is not, the variable being the innermost frame at the semicolon.
 
 The three callers are the three that row 8 established:
-`CssParser::parse_declaration` (`src/css/CssParser.cpp:3514`, the parser behind
+`CssParser::parse_declaration` (`src/css/CssParser.cpp:3581`, the parser behind
 layout, which clears the declaration it holds), `parse_declarations`
 (`src/js/DomStyleBindings.cpp:8323`, which is the `style` attribute, a `cssText`
 write and `setInlineCSSStyleDeclaration`, and declines to push the declaration),
@@ -48,11 +48,11 @@ again.
 The trial the watch ran against Chromium 158.0.8127.0 (19 lines, `mended 9`,
 `left 0`, `LOST 3`) found the one thing the first draft got wrong: reading a
 function's name by walking backwards from the `(` stops at a backslash and at the
-whitespace a hex escape takes, so `--x: a\var()` and `--x: foo\2d var()` were read as
-the variable and dropped. CSS Syntax 3 §4.3.4 makes an escaped character a name
+whitespace a hex escape takes, so `--x: a\var()`, `--x: a\var(--y; 1px)` and `--x: foo\2d var()`
+were read as the variable and dropped. CSS Syntax 3 §4.3.4 makes an escaped character a name
 character of the token it stands in, so those two are the functions `avar` and
-`foo-var`. `decoded_escape` and `function_name` (`src/css/CssParser.cpp:2600`,
-`:2628`) walk the token forward from the boundary before it, decoding as they go, and
+`foo-var`. `decoded_escape` and `function_name` (`src/css/CssParser.cpp:2602`,
+`:2633`) walk the token forward from the boundary before it, decoding as they go, and
 the name is compared only once it is whole. The direction says something both ways,
 and the cases that say it are in the suite and the corpora: `\76 ar(a; b)`,
 `\76\61\72()` and `va\72 (a; b)` *are* `var(a; b)` and `var()`, refused by both

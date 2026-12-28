@@ -66,8 +66,10 @@ a parenthesis, a bracket and a block are not a variable's argument list — whil
 `(var(a; b))`, `{ var(a; b) }`, `[var(a; b)]` and `url(var(a;b))` are refused,
 because at the semicolon the frame the scanner closes is the variable's. The name
 is ASCII case-insensitive (`VAR(a; b)` and `Var(a;b)` are both refused) and has to
-be exactly `var`: `varx(a; b)`, `myvar(a; b)` and the escaped `va\72 (a; b)` are
-ordinary text. `url(` is a url token rather than a function, which is why
+be exactly `var`, which an escape can spell: `varx(a; b)` and `myvar(a; b)` are
+ordinary text, while `va\72 (a; b)` is `var(a; b)` — the hex escape takes the one
+whitespace written after it, so the name reaches the bracket whole — and both
+references refuse it. `url(` is a url token rather than a function, which is why
 `--x: var(--y, url(a;b))` is kept: inside a url token the semicolon is a character
 of the url, and the variable's own argument list has no semicolon in it.
 

@@ -42,6 +42,10 @@ matrix so the already-correct behaviour is measured, not assumed.
   browser, where the same event is `unhandledrejection` on the window
   and the load has long since succeeded.
 - No change to `Promise.cpp`: the combinators were measured correct.
+- `tools/security/verify_js_error_terminal.py`: the unhandled-rejection
+  case's expected exit status is 0 now (its byte-for-byte stderr check,
+  the point of that verifier, is unchanged) — CI's "Build & unit tests"
+  job caught the stale expectation on the first run.
 
 ## Verification
 

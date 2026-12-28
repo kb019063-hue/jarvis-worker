@@ -51,6 +51,7 @@ SRCS = src/common/Color.cpp \
        src/render/AvifContainer.cpp \
        src/render/Mp4Container.cpp \
        src/render/OggContainer.cpp \
+       src/render/WebmContainer.cpp \
        src/render/Av1CdfTables.cpp \
        src/render/Av1EntropyDecoder.cpp \
        src/render/Av1TileEntropyDecoder.cpp \

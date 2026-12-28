@@ -8,13 +8,13 @@ flex item, when no item participates in baseline alignment). The box's own
 rectangle is the same in both, so the error shows as the height of the line,
 and of every line after it.
 
-Measured on 17 December 2026 against Chromium 158.0.8127.0, `font: 16px/20px
+Measured on 28 December 2026 against Chromium 158.0.8127.0, `font: 16px/20px
 serif` in the block, `<div style="display:inline-flex">` holding two spans:
 
-| the items, in order | the block is | Chromium 158 | the engine |
-| :--- | :--- | :--- | :--- |
-| `<span style="font-size:30px">a</span><span>b</span>` | high | 25 | 20 |
-| `<span>b</span><span style="font-size:30px">a</span>` | high | 20 | 25 |
+| the items, in order | the next block starts at (Chromium 158) | the engine |
+| :--- | :--- | :--- |
+| `<span style="font-size:30px">a</span><span>b</span>` | 25 | 20 |
+| `<span>b</span><span style="font-size:30px">a</span>` | 20 | 25 |
 
 The box is 20px high in every case, in both. The first item's baseline sits
 about 20px below the top of a 30px font with a 20px line, which is what makes
@@ -24,8 +24,8 @@ spans is right too (25 in both).
 
 ## Files
 
-`src/layout/LayoutBox.cpp` (`inline_block_baseline`, and the
-`last_line_in_flow` that it reads for an `inline-flex`), `tests/suites/`
+`src/layout/LayoutBox.cpp` (`inline_block_baseline`, and `first_line_in_flow`
+beside `last_line_in_flow`), `tests/suites/`
 
 ## Described in
 
@@ -37,7 +37,8 @@ whose baseline Phase 1158 gave an `inline-flex` box
 ## Note
 
 Found while probing the remainder of row 1151, two inline items of an
-`inline-flex` in a line. `order` is parsed and not applied by layout, so the
+`inline-flex` in a line. Phase 1546 changes the baseline and nothing else; the
+pieces it leaves are named in its finding. `order` is parsed and not applied by layout, so the
 first item here is the first in document order, as the engine lays items out.
 `inline-grid` has the same shape of question (the first item of a grid's
 first row) and is not in this task.

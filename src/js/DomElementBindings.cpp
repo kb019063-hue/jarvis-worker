@@ -51,7 +51,8 @@ std::vector<std::shared_ptr<Element>> controls_input(const JsValue& input) {
         if (!node || !node->is_element()) js_throw_type_error("ariaControlsElements entries must be Elements.");
         converted.push_back(item);
     };
-    if (input.is_array()) {
+    if (input.is_array() && input.object_val->klass == ObjectClass::Array) {
+        // Arguments use array storage too, but are not Web IDL true Arrays.
         // Chromium's Web IDL array conversion ignores @@iterator even when
         // replaced or a throwing accessor. Index getters and length stay live.
         for (std::size_t i = 0; i < static_cast<std::size_t>(js_to_number(input.get_property("length"))); ++i) {

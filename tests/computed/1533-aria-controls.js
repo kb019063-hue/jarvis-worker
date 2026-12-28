@@ -62,6 +62,9 @@ function controls1533() {
   var customArray = [a]; customArray[Symbol.iterator] = function() { var done=false; return {next:function() { if (done) return {done:true}; done=true; return {value:c,done:false}; }}; };
   source[prop] = customArray; read('array custom iterator', source);
   var set = new Set([c, b]); source[prop] = set; read('Set iterable', source);
+  line('arguments custom iterator',attempt(function(){return (function(x){arguments[Symbol.iterator]=customArray[Symbol.iterator];source[prop]=arguments;return names(source[prop]);})(a);}));read('arguments iterable state',source);
+  line('mapped arguments values',attempt(function(){return (function(x){x=c;source[prop]=arguments;return names(source[prop]);})(a);}));
+  line('arguments negative length uses iterator',attempt(function(){return (function(x){arguments.length=-1;arguments[Symbol.iterator]=customArray[Symbol.iterator];source[prop]=arguments;return names(source[prop]);})(a);}));
   var arrayLog=[], accessorArray=[a]; Object.defineProperty(accessorArray,Symbol.iterator,{get:function(){arrayLog.push('iterator');throw new Error('must not ask');}});
   line('array iterator getter ignored',attempt(function(){source[prop]=accessorArray;return names(source[prop]);})); line('array iterator getter log',arrayLog);
   var growing=[a]; Object.defineProperty(growing,'0',{get:function(){growing.push(c);return a;}}); source[prop]=growing; read('array length reread',source);

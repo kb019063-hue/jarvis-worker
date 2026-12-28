@@ -3,9 +3,9 @@
 Fifteen subtests fail on the newer files that had no row before, and six rows named
 subtests the newer file no longer contains. Each is listed in
 `tests/wpt/expected-failures.txt` with the word below, measured on this sandbox:
-`main` at `87cac3596` merged with this branch, built with `make -j2` on two cores; the
-re-vendored run is 12,216 / 12,768 subtests in 476 files, 552 listed and 0 not listed,
-and `origin/main` alone on the same binary gives 12,087 / 12,630 with 543 listed.
+`main` at `0998aa3a3` merged with this branch, built with `make -j2` on two cores; the
+re-vendored run is 19,588 / 20,800 subtests in 507 files, 1,212 listed and 0 not listed,
+and `origin/main` alone on the same binary gives 19,006 / 20,137 with 1,131 listed.
 
 ## The eight `flex-invalid.html` cases: two defects, not one
 

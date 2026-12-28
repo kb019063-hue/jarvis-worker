@@ -23,7 +23,7 @@ tests were worth doing for what they ask.
 
 ## What moved upstream, and how it was proved
 
-Of the files vendored at each step, **fourteen** differ between the two commits; none
+Of the 618 files the manifest lists, **twenty-one** differ from the copy of 14 November; none
 disappeared. The work was derived twice, because `main` moved underneath it: on the
 copy of 366 files the first pass found ten, and after Phase 1440's `dom/events` family
 and `resources/testdriver.js` joined the manifest — 574 files — a second pass over all
@@ -57,22 +57,21 @@ one would have hidden the defect that remains.
 
 | | before (the copy of 14 November) | after (the copy of 27 December) |
 | :--- | :--- | :--- |
-| subtests passing | 12,087 | **12,216** |
-| subtests in the run | 12,630 | **12,768** |
-| files | 476 | 476 |
-| listed failures | 543 | **552** |
+| subtests passing | 19,006 | **19,588** |
+| subtests in the run | 20,137 | **20,800** |
+| files | 507 | 507 |
+| listed failures | 1,131 | **1,212** |
 | failures not listed | 0 | 0 |
-| the copy's age | 44 days | **1 day** |
+| the copy's age | 44 days | **0 days** |
 
-`WPT_FLOOR` goes 12,082 → 12,216, which is 129 more passing subtests on 138 more
-subtests asked: the newer files add tests, most of which pass. `expected-failures.txt`
+`WPT_FLOOR` goes 19,001 → 19,588, which is 582 more passing subtests on 663 more asked. `expected-failures.txt`
 lost six rows and gained fifteen; the six are the grid rows whose subtest *names*
 carry the expected value, which the 7 December change reworded, and the fifteen are
 the eight new `flex-invalid.html` cases, the six renamed grid cases, and the one
 `normalize()` case that still fails with its support file present. Finding 1492 has
 each with what the engine said instead.
 
-**Both sides were run on one engine.** The figures this pull request first reported — 12,211 / 12,768 with 557 listed — were measured against an earlier `main`. `main` then moved 240 commits (Phases 1493 to 1500), so both sides were taken again on the merged tree: this branch gives **12,216 / 12,768 with 552 listed**, and `origin/main` alone, run against the same binary because this pull request changes no `src/` file, gives **12,087 / 12,630 with 543 listed**. The listing closes exactly: fifteen rows written and six pruned is +9, and 543 + 9 is 552. A re-vendor that quotes a number it has not re-taken after a merge is quoting a wrong number, and `main`'s own floor of 12,082 is five below what `main` reaches today — which is what a floor is for, but not what a ledger row is for.
+**Both sides were run on one engine, twice.** The first figures this pull request reported (12,211, then 12,216) were measured against a `main` that has since moved twice. `main` now holds the `url/` family and 618 manifest files, so the pin moved again: the copy is at upstream `9af3c02fff5c` (28 December 2026) and every file in it is the blob that commit has. On the merged tree this branch gives **19,588 / 20,800 in 507 files, 1,212 listed, 0 not listed**, and `origin/main` alone, run against the same binary because this pull request changes no `src/` file, gives **19,006 / 20,137 with 1,131 listed**. The difference is the five `url/` files taken at the new pin: `url/resources/urltestdata.json` alone grew by 112 cases, and the family it feeds asks 663 more subtests, of which 582 pass. Eighty-seven rows were written and six pruned.
 
 The two `# later:` lines are gone, and not because they were forgotten: the new pin
 *is* a descendant of `f0045110fe` and holds both files byte-identically, so they are

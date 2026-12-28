@@ -5652,6 +5652,8 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
                 } else if (const auto above = replaced_image_ascent(f)) {
                     // Task 1425: the picture's part above the baseline, and
                     // the part below it, which the line must reach down to.
+                    extent_top = std::min(extent_top, -*above);
+                    extent_bottom = std::max(extent_bottom, f.rect.height - *above);
                     ascent = std::max(ascent, *above);
                     height_ascent = std::max(height_ascent, std::clamp(*above, 0.0f, f.rect.height));
                     descent = std::max(descent, std::max(0.0f, f.rect.height - *above));
@@ -5670,8 +5672,24 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
                 line.baseline = line_baseline;
                 line.rect.height = std::max(max_h, extent_bottom - extent_top);
             } else {
-                line.baseline = ascent;
-                line.rect.height = std::max(max_h, height_ascent + descent);
+                // The line's baseline is where the highest box on it put it: a
+                // strut whose baseline lies below its own line-height box is
+                // still the baseline that the boxes on the line sit on, and
+                // the clamped `ascent` alone put them a pixel high (the 20x4
+                // picture in a `16px/8px` line: the line was 9 tall and the
+                // picture's bottom at 8).
+                line.baseline = std::max(ascent, -extent_top);
+                // The line reaches from the highest edge above its baseline to
+                // the lowest below it, and a strut whose own line-height box
+                // sits entirely above the baseline still reaches there: with
+                // `font: 16px/8px monospace` the strut is the box -9..-1 and a
+                // 20x4 picture is -4..0, so the line is 9 tall where adding a
+                // clamped ascent to a descent gave 8 (Chromium 158 answers 9,
+                // and the picture's own top is 4.8 in both once the line is
+                // right). Phase 1402's clamp still bounds what a fragment
+                // claims as its own ascent; it no longer bounds what the line
+                // reaches for a strut's sake.
+                line.rect.height = std::max(max_h, extent_bottom - extent_top);
             }
             finished_height = line.rect.height;
             line_starts.push_back(line_top);

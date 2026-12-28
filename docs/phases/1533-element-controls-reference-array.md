@@ -13,9 +13,9 @@ remain open; this is not an accessible-role/name/tree implementation.
 ## Independent contract
 
 The oracle `tests/computed/1533-aria-controls.{html,js}` asks Chromium 158.0.0
-an initial 114 questions prepared before implementation, expanded to 120
-with GC/snapshot and authored-call-throw probes. The baseline at `0998aa3a`
-differs on 113. It covers absent versus present-empty attributes, ASCII-only
+an initial 114 questions prepared before implementation, expanded to 124
+with GC/snapshot, authored-call-throw and arguments-object probes. The baseline at `0998aa3a`
+differs on 117. It covers absent versus present-empty attributes, ASCII-only
 ID token splitting, duplicate IDs, order, frozen descriptors and mutation
 refusals, same-content identity, immutable historical snapshots, explicit
 assignment/copying, conversion and failure atomicity, iterator access/step
@@ -64,53 +64,61 @@ its semantics and remains covered by suite 1511.
 
 ## Completed focused verification
 
-On implementation `c23d6df9d`, `make -j1 suite
-SUITE=tests/suites/1533-element-controls-reference-array.cpp` passes all 120
+On implementation `6a819db43`, `make -j1 suite
+SUITE=tests/suites/1533-element-controls-reference-array.cpp` passes all 124
 snapshots plus native weak-reference expiration, self-cycle, independent
 single-reference state and null/empty checks. The original 114-snapshot
 negative control failed before implementation (signal 6, make exit 2).
 
 `WATCH_STATE=build/bramble1533-state TRY_LOT=build/litebird bash
-tools/watch/try.sh tests/computed/1533-aria-controls` reports: 120 lines;
-baseline differs on 113, fixed differs on 0, mended 113, LOST 0. There are no
+tools/watch/try.sh tests/computed/1533-aria-controls` reports: 124 lines;
+baseline differs on 117, fixed differs on 0, mended 117, LOST 0. There are no
 standard exclusions or expectation-ledger changes.
 
 Suite 1511 still passes after the shared scope helper was extracted.
 The Phase 1421 independent string page remains 238/238 against jsdom 31.0.0.
-jsdom does not implement this new array property either: its entire 120-line
+jsdom does not implement this new array property either: its entire 124-line
 output agrees with the baseline, so Chromium, not jsdom, is the new-feature
 reference.
 
 ## Regression verification
 
-On implementation `c23d6df9d`:
+On final implementation `6a819db43` (repeated after the arguments refinement):
 
 - `make -j2 test`: 1,320 native suites pass; 114 cross-origin checks, 0 failures.
 - `make conformance js-conformance dom-conformance url-conformance xml-conformance wpt`: HTML 1,973/1,973; JS 1,202/1,203 (existing recorded failure), DOM 678/678, URL 1,188/1,188, XML 1,718/1,718; WPT 19,006/20,137 in 507 files, 1,131 listed failures and 0 unlisted. No floor, corpus expectation or ledger changed.
 - `make diff-trees`: four 1,500-page sets, no difference against corrected parse5 8.1.1.
 - `PATH="$PWD/build/xml-venv/bin:$PATH" make diff-xml`: 4,000 generated documents, 0 disagreements where Expat/libxml2 agree; 3,000 serializer round trips, 0 losses. lxml is installed only in the isolated build/xml-venv.
 
-The focused sanitizer suite and exclusive fuzz checks are still in progress.
+A final conversion refinement distinguishes true Arrays from the engine's
+array-backed arguments objects. Those must use their iterator (even with a
+negative `length`), not the Array-index fast path. The 124-snapshot suite
+covers custom and mapped arguments and passes on `6a819db43`. The complete
+plain checks above were repeated successfully on that head. The focused
+sanitizer compile was paused before reaching the changed binding and resumed
+serially after the new head was pushed and plain checks finished. Its result
+and exclusive fuzz are still pending.
 
 ## Added-work cost
 
 `build/litebird --run-script tests/computed/1533-aria-controls-cost.js
 tests/computed/1533-aria-controls.html` runs three 2,000-operation batches and
 collects between batches. Two copies of the baseline binary (`0998aa3a`) and
-the fixed binary (`c23d6df9d`) were timed with no other check running. Medians
+the fixed binary (`6a819db43`) were timed with no other check running. Medians
 in milliseconds, copied from the raw outputs:
 
 | operation | baseline 1 | baseline 2 | fixed |
 | --- | ---: | ---: | ---: |
-| explicit array write/read | 1.350940 | 1.540790 | 3.721981 |
-| two-ID read | 0.296392 | 0.304446 | 1.646370 |
-| unchanged ARIA string write/read | 1.494285 | 1.556873 | 1.578333 |
-| unchanged single-reference write/read | 1.760891 | 1.799254 | 1.827568 |
+| explicit array write/read | 2.118894 | 1.372593 | 4.277407 |
+| two-ID read | 0.532638 | 0.335282 | 2.108039 |
+| unchanged ARIA string write/read | 2.399119 | 1.527177 | 1.619102 |
+| unchanged single-reference write/read | 2.628961 | 1.838709 | 1.922829 |
 
 The baseline array property is an expando, not equivalent work: it does not
 convert input, mutate an attribute, filter scope, resolve IDs or freeze/cache
-a result. This is an added-work cost, not a speedup. The unchanged controls
-are within about 6% of both short baseline medians. IDREF lookup is linear
+a result. This is an added-work cost, not a speedup. The two baseline copies vary
+roughly 43–59% here; the unchanged controls on the fixed binary lie between
+them. The measurements therefore support no precise speed comparison. IDREF lookup is linear
 in the visited tree prefix plus tokens/output; explicit filtering walks each
 target's/root's ancestor chains. Frozen snapshots are cached only by their
 resolved element contents, never by stale tree-version assumptions.

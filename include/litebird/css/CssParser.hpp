@@ -100,6 +100,24 @@ public:
     /// needs it on its own to decide whether the block exists.
     static bool supports_condition_valid(std::string_view cond);
 
+    /// What an `@import` says after its URL, CSS Cascading 5 §4.1: `layer` or
+    /// `layer(name)`, then `supports(...)`, then a media list. A malformed
+    /// layer or supports makes the import invalid. `supports` is the text as
+    /// written inside the parentheses; `layer` is the name, empty for the bare
+    /// anonymous `layer`. Comments are not part of any of it.
+    struct ImportConditions {
+        bool layered{false};
+        std::string layer;
+        bool supported{false};
+        std::string supports;
+        std::string media;
+    };
+    static bool parse_import_conditions(std::string_view after_url, ImportConditions& out);
+    /// The condition a `supports(...)` of an `@import` means: a declaration
+    /// `prop: value` is `(prop: value)`, and a condition (`not (...)`, `(...)`,
+    /// `selector(...)`) is as written.
+    static std::string import_supports_condition(std::string_view as_written);
+
     /// Is this a declaration, or a condition over declarations, that this
     /// engine understands? The one evaluator behind `@supports (...) { }` and
     /// `CSS.supports(...)` (CSS Conditional Rules 3 §3, CSSOM §3.2): a

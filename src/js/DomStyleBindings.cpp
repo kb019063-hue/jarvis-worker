@@ -8692,6 +8692,14 @@ struct SheetRule {
     /// cascade matches nothing against the rule (task 947).
     std::string import_href;
     std::string import_media;
+    /// `layer` or `layer(name)` of an `@import` (CSS Cascading 5 §4.1): whether
+    /// it is layered, and the name ("" for the bare keyword). `import_supported`
+    /// says the import has a `supports(...)`, `import_supports` is it as
+    /// written, and `supports_text` is the condition that answers for it.
+    bool import_layered{false};
+    std::string import_layer;
+    bool import_supported{false};
+    std::string import_supports;
     /// The sheet the import loaded (CSSOM §6.4.2, `styleSheet`): the rules of
     /// the text its URL answered, read the first time the sheet is asked for
     /// and kept, so an edit through `CSSImportRule.styleSheet` is the edit
@@ -9145,7 +9153,20 @@ bool container_condition_valid(const std::string& text) {
 /// Defined below, beside `insertRule`'s own reader: a CSS string token's
 /// contents, and the URL and media query of an `@import`'s prelude.
 std::string css_quote_string(const std::string& text);
-bool parse_import_prelude(std::string_view prelude, std::string& href, std::string& media);
+bool parse_import_prelude(std::string_view prelude, std::string& href, CssParser::ImportConditions& conditions);
+
+/// The layer, support and media parts of an `@import` onto its rule.
+void set_import_conditions(SheetRule& rule, const CssParser::ImportConditions& conditions) {
+    rule.import_media = conditions.media;
+    rule.import_layered = conditions.layered;
+    rule.import_layer = conditions.layer;
+    rule.import_supported = conditions.supported;
+    rule.import_supports = conditions.supports;
+    if (conditions.supported) {
+        rule.supports_text = CssParser::import_supports_condition(conditions.supports);
+        rule.cached_supports = -1;
+    }
+}
 
 void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRulePtr>& out, bool nested,
                  const SelectorNamespaces* ns = nullptr, bool block_shield = true) {
@@ -9256,12 +9277,13 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                         out.begin(), out.end(), [](const SheetRulePtr& earlier) {
                             return earlier && !earlier->is_import() && !earlier->is_layer_statement();
                         });
-                    std::string href, media;
-                    if (at_top && parse_import_prelude(std::string_view(statement).substr(7), href, media)) {
+                    std::string href;
+                    CssParser::ImportConditions conditions;
+                    if (at_top && parse_import_prelude(std::string_view(statement).substr(7), href, conditions)) {
                         auto rule = std::make_shared<SheetRule>();
                         rule->kind = SheetRule::Kind::Import;
                         rule->import_href = href;
-                        rule->import_media = media;
+                        set_import_conditions(*rule, conditions);
                         out.push_back(std::move(rule));
                     }
                 } else if (ascii_lower(statement).compare(0, 6, "@layer") == 0 && statement.size() > 6) {
@@ -11246,12 +11268,28 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                 // the media list the import was written with (CSS Cascading 5
                 // §4.1). The stack keeps a page that imports itself from
                 // walking forever.
+                //
+                // An `@import … layer(name) supports(…)` is the sheet inside
+                // that layer, and only while its supports condition holds
+                // (CSS Cascading 5 §4.1, CSS Conditional Rules 3 §6).
                 if (rule->is_import()) {
                     const ParsedSheet* loaded = rule->import_sheet.get();
                     if (loaded && (rule->import_media.empty() || media_text_matches(rule->import_media, owner_doc)) &&
+                        (!rule->import_supported || supports_rule_matches(*rule)) &&
                         std::find(import_stack.begin(), import_stack.end(), loaded) == import_stack.end()) {
                         import_stack.push_back(loaded);
-                        walk(loaded->rules, layer, css_layer);
+                        if (rule->import_layered) {
+                            const std::string parent = css_layer.empty()
+                                                           ? std::string()
+                                                           : css_layer_order[static_cast<std::size_t>(css_layer.back())];
+                            const std::string name = rule->import_layer.empty()
+                                                         ? "\x01anon" + std::to_string(anonymous_layers++)
+                                                         : rule->import_layer;
+                            const std::vector<int> inside = note_layer_path(qualified_layer(parent, name));
+                            walk(loaded->rules, layer, inside);
+                        } else {
+                            walk(loaded->rules, layer, css_layer);
+                        }
                         import_stack.pop_back();
                     }
                     continue;
@@ -17365,6 +17403,10 @@ std::string rule_css_text(RuleState& state, bool for_adoption) {
         // quoted string inside `url()`, and the media list follows after a
         // space when there is one.
         std::string text = "@import url(" + css_quote_string(state.rule->import_href) + ")";
+        if (state.rule->import_layered) {
+            text += state.rule->import_layer.empty() ? std::string(" layer") : " layer(" + state.rule->import_layer + ")";
+        }
+        if (state.rule->import_supported) text += " supports(" + state.rule->import_supports + ")";
         if (!state.rule->import_media.empty()) text += " " + state.rule->import_media;
         return text + ";";
     }
@@ -17433,7 +17475,7 @@ std::string css_quote_string(const std::string& text) {
 /// `url("x")`) or a quoted string, then optionally a media query list. The URL
 /// is kept unquoted, as `CSSImportRule.href` reads it. Nothing is fetched, and
 /// an import whose prelude cannot be read is no rule — the browser drops it.
-bool parse_import_prelude(std::string_view prelude, std::string& href, std::string& media) {
+bool parse_import_prelude(std::string_view prelude, std::string& href, CssParser::ImportConditions& conditions) {
     std::size_t p = 0;
     const auto skip_space = [&]() {
         while (p < prelude.size() && is_ascii_space(prelude[p])) ++p;
@@ -17479,22 +17521,10 @@ bool parse_import_prelude(std::string_view prelude, std::string& href, std::stri
     } else {
         return false;
     }
-    skip_space();
-    // The query is the prelude without its comments: the browser reads
-    // `@import url(x.css) screen; /*a*/` and `screen /*a*/` back as `screen`
-    // (task 947).
-    std::string raw = std::string(prelude.substr(p));
-    for (std::size_t k = 0; k < raw.size();) {
-        if (raw[k] == '/' && k + 1 < raw.size() && raw[k + 1] == '*') {
-            const auto end = raw.find("*/", k + 2);
-            const std::size_t stop = end == std::string::npos ? raw.size() : end + 2;
-            raw.replace(k, stop - k, " ");
-            continue;
-        }
-        ++k;
-    }
-    media = trim(raw);
-    return true;
+    // What follows the URL: `layer`, `supports(...)` and the media list, each
+    // read without its comments (task 947). A malformed layer or supports
+    // makes the whole import invalid.
+    return CssParser::parse_import_conditions(prelude.substr(p), conditions);
 }
 
 // `insertRule` consumes one complete rule, including an EOF-closed block.// `insertRule` consumes one complete rule, including an EOF-closed block.
@@ -17635,12 +17665,13 @@ bool parse_inserted_rule(const std::string& text, SheetRulePtr& out, const Selec
                 }
             }
             if (prelude_end < 7) return false;
-            std::string href, media;
-            if (!parse_import_prelude(std::string_view(rest).substr(7, prelude_end - 7), href, media)) return false;
+            std::string href;
+            CssParser::ImportConditions conditions;
+            if (!parse_import_prelude(std::string_view(rest).substr(7, prelude_end - 7), href, conditions)) return false;
             auto rule = std::make_shared<SheetRule>();
             rule->kind = SheetRule::Kind::Import;
             rule->import_href = href;
-            rule->import_media = media;
+            set_import_conditions(*rule, conditions);
             out = std::move(rule);
             return true;
         }
@@ -18148,6 +18179,19 @@ void setup_import_rule(Iface& I) {
     I.getter("href", [](Realm&) {
         RuleState& state = this_state<RuleState>("CSSImportRule");
         return str(state.rule ? state.rule->import_href : std::string());
+    });
+    // CSSOM §6.4.2: `layerName` is null for an import with no `layer`, and the
+    // name for `layer(name)`, "" for the bare keyword. `supportsText` is null
+    // with no `supports(...)`, and the condition as written inside it.
+    I.getter("layerName", [](Realm&) {
+        RuleState& state = this_state<RuleState>("CSSImportRule");
+        if (!state.rule || !state.rule->import_layered) return null();
+        return str(state.rule->import_layer);
+    });
+    I.getter("supportsText", [](Realm&) {
+        RuleState& state = this_state<RuleState>("CSSImportRule");
+        if (!state.rule || !state.rule->import_supported) return null();
+        return str(state.rule->import_supports);
     });
     I.getter("media", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSImportRule");

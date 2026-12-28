@@ -156,6 +156,40 @@ SCRIPT_SRC = re.compile(
 HARNESS_ROW = "(harness)"
 CRASH_ROW = "(does not crash)"
 
+# What `--shim-body-json` puts in front of every page. The engine's `Body.json()`
+# turns a `\uXXXX` escape above U+007F into U+003F, which is what `body-json-escape-lossy`
+# in expected-failures.txt counts (Phase 1457, board #1378); `JSON.parse` and
+# `Response.text()` on the same bytes are correct. A run with this shim on answers
+# the one question the list cannot: how much of a family is that defect and how much
+# is the engine. It is a measurement only — `make wpt` never passes this flag, and no
+# number a shim produces belongs in docs/metrics.json or the Makefile's floor.
+SHIM_BODY_JSON = False
+
+BODY_JSON_SHIM = (
+    "<script>(function(){var p=(typeof Response!=='undefined')&&Response.prototype;"
+    "if(p&&p.json){p.json=function(){return this.text().then(JSON.parse)};}"
+    "var q=(typeof Request!=='undefined')&&Request.prototype;"
+    "if(q&&q.json){q.json=function(){return this.text().then(JSON.parse)};}})();</script>"
+)
+
+
+def add_body_json_shim(raw: bytes, is_xml: bool) -> bytes:
+    """The page with the shim in front of its first script; unchanged if it has none.
+
+    Placed before the first `<script` so it runs before testharness or any test reads
+    a body. In an XML document the same element goes in the same place with the body
+    wrapped in a CDATA section, as `inline_scripts` does for the scripts it inlines.
+    """
+    match = re.search(rb"<script\b", raw, re.IGNORECASE)
+    if not match:
+        return raw
+    shim = BODY_JSON_SHIM
+    if is_xml:
+        inner = shim[shim.index(">") + 1:shim.rindex("<")].replace("]]>", "]]]]><![CDATA[>")
+        head = shim[:shim.index(">") + 1]
+        shim = head + "<![CDATA[" + inner + "]]>" + shim[shim.rindex("<"):]
+    return raw[:match.start()] + shim.encode("utf-8") + b"\n" + raw[match.start():]
+
 # A test whose page wptrunner makes from the script itself: `foo.any.js` runs in
 # whatever global the file's `// META: global=` names, in a page that includes
 # the harness. There is no page in the tree to run, so one is made here.
@@ -447,6 +481,8 @@ def run_file(binary: str, suite: Path, page: Path, workdir: Path, timeout: float
         staged.write_bytes(generated)
         source = staged
     raw, uses_harness = inline_scripts(source, suite, harness_timeout_multiplier(timeout))
+    if SHIM_BODY_JSON:
+        raw = add_body_json_shim(raw, page.suffix == ".xhtml")
     staged.write_bytes(raw)
     empty = workdir / "empty.js"
     command = [
@@ -523,6 +559,19 @@ def self_test() -> int:
         text = html.decode("utf-8") if html else ""
         checks.append(("a .any.js file is a test file", is_test_file(page, suite), ""))
         checks.append(("a file under resources/ is not", not is_test_file(suite / "encoding" / "resources" / "encodings.js", suite), ""))
+        shimmed = add_body_json_shim(b"<html><head><script src=a.js></script></head></html>", False)
+        checks.append(("the shim runs before the page's first script",
+                       0 < shimmed.index(b"Response.prototype") < shimmed.index(b"src=a.js"),
+                       shimmed.decode("utf-8", "replace")[:150]))
+        checks.append(("the shim says nothing when there is no script",
+                       add_body_json_shim(b"<html><body>x</body></html>", False) == b"<html><body>x</body></html>",
+                       "no script, no place for it"))
+        xml_page = add_body_json_shim(b"<html><head><script src=a.js></script></head></html>", True)
+        checks.append(("the shim keeps an XML document well-formed",
+                       b"<![CDATA[" in xml_page and b"]]>" in xml_page and xml_page.count(b"<![CDATA[") == 1,
+                       xml_page.decode("ascii", "replace")[:170]))
+        checks.append(("the shim is one script element", BODY_JSON_SHIM.count("</script>") == 1, BODY_JSON_SHIM[:60]))
+        checks.append(("nothing shims unless asked", SHIM_BODY_JSON is False, "make wpt runs the engine"))
         checks.append(("the page includes the harness", '<script src="/resources/testharness.js"></script>' in text, why))
         checks.append(("the page includes the reporter", '<script src="/resources/testharnessreport.js"></script>' in text, why))
         checks.append(("a relative META script is from the file's directory",
@@ -747,6 +796,11 @@ def main() -> int:
                         help="fail when the copy is more days old than this; 0 leaves age alone")
     parser.add_argument("--json")
     parser.add_argument("--quiet", action="store_true")
+    parser.add_argument("--shim-body-json", action="store_true",
+                        help="DIAGNOSTIC ONLY: answer Body.json() with text() + JSON.parse, so a run can "
+                             "separate the engine's defects from the one decode defect this suite's data "
+                             "files lean on (expected-failures.txt, body-json-escape-lossy). Nothing a run "
+                             "with this flag on produced is a score; make wpt does not use it.")
     parser.add_argument("--self-test", action="store_true",
                         help="check what a .any.js test becomes, on fixed texts; no engine")
     args = parser.parse_args()
@@ -769,6 +823,11 @@ def main() -> int:
             print(f"error: {suite.name}: {problem}", file=sys.stderr)
         print("error: the tests are not the copy MANIFEST.txt describes", file=sys.stderr)
         return 2
+    global SHIM_BODY_JSON
+    SHIM_BODY_JSON = args.shim_body_json
+    if SHIM_BODY_JSON:
+        print("diagnostic run: Body.json() is shimmed, so these figures are not the engine's "
+              "score and belong in no ledger (see --shim-body-json)")
     expectations_path = Path(args.expectations) if args.expectations else suite / "expected-failures.txt"
     expected = Expectations(expectations_path)
 

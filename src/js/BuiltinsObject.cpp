@@ -1963,6 +1963,37 @@ bool js_create_data_property(JsValue object, const std::string& key, const JsVal
     return define_parsed_descriptor(object, key, parsed, /*should_throw=*/false);
 }
 
+void js_create_data_property_or_throw(JsValue object, const std::string& key, const JsValue& value) {
+    ensure_definition_target_is_same_origin(object);
+    size_t index = 0;
+    if (object.is_array() && object.object_val->klass != ObjectClass::Arguments && parse_array_index(key, index)) {
+        if (!js_create_array_data_property(object, index, value)) {
+            js_throw_type_error("Cannot create property '" + key + "'");
+        }
+        return;
+    }
+    // Throw on: the refusal speaks in its own words. A proxy answers through
+    // define_from_descriptor with the flag carried — the falsish sentence is
+    // the trap's own (`'defineProperty' on proxy: trap returned falsish for
+    // property '0'`, measured against Node v22.22.3) — so the descriptor is
+    // built in the shape the proxy path reads, before the ordinary record.
+    if (js_value_is_proxy(object)) {
+        JsValue descriptor = JsValue::make_object();
+        descriptor.define_property("value", value, PropertyMap::Default);
+        descriptor.define_property("writable", JsValue::make_boolean(true), PropertyMap::Default);
+        descriptor.define_property("enumerable", JsValue::make_boolean(true), PropertyMap::Default);
+        descriptor.define_property("configurable", JsValue::make_boolean(true), PropertyMap::Default);
+        (void)define_from_descriptor(object, key, descriptor, /*should_throw=*/true);
+        return;
+    }
+    // This is an internal descriptor record, not a JavaScript descriptor
+    // object whose missing fields could read author-defined getters.
+    PropertyDescriptorRecord parsed;
+    parsed.value = {true, value};
+    parsed.writable = parsed.enumerable = parsed.configurable = {true, JsValue::make_boolean(true)};
+    define_parsed_descriptor(object, key, parsed, /*should_throw=*/true);
+}
+
 void install_object_builtins(JsIntrinsics& realm) {
     // ---- Object.prototype -------------------------------------------------
     JsObject* op = realm.object_proto;

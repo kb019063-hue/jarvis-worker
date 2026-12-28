@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><style>html,body{margin:0;background:white}canvas{display:block}</style><canvas id="c" width="800" height="600"></canvas><script>
+var out=document.getElementById('c').getContext('2d');out.fillStyle='white';out.fillRect(0,0,800,600);
+function paint(x){
+ x.fillStyle='white';x.fillRect(0,0,800,300);
+ x.font='20px serif';
+ // alignment boxes as solid rects anchored at (200,50): left, centre, right
+ var aligns=['left','center','right'],cols=['#ff0000','#00ff00','#0000ff'];
+ for(var i=0;i<3;i++){
+   x.textAlign=aligns[i];
+   var m=x.measureText('WW');
+   x.fillStyle=cols[i];
+   x.fillRect(200-Math.round(m.actualBoundingBoxLeft),50+i*30,Math.round(m.actualBoundingBoxLeft+m.actualBoundingBoxRight),24);
+ }
+ // alphabetic ascent box as a rect
+ x.textAlign='left';x.textBaseline='alphabetic';
+ var a=x.measureText('WW');
+ x.fillStyle='#ff00ff';x.fillRect(200,150-Math.round(a.actualBoundingBoxAscent),80,24);
+ // conversion side effect: the @@toPrimitive paints while converting
+ x.fillStyle='#000000';
+ try{x.textAlign={[Symbol.toPrimitive]:function(){x.fillStyle='#ff8800';x.fillRect(500,50,60,60);return 'center';}};}catch(e){}
+}
+var b=new OffscreenCanvas(800,300),x=b.getContext('2d');paint(x);out.putImageData(x.getImageData(0,0,800,300),0,0);
+var a=document.createElement('canvas');a.width=800;a.height=300;paint(a.getContext('2d'));out.drawImage(a,0,300);
+</script>

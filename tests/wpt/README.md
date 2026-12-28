@@ -301,7 +301,7 @@ and not 522; a fourth, `body-handler-own-attribute`, came with Phase 1525 and is
 | `is-trusted-not-an-own-accessor` | 1 | `isTrusted` should be an own accessor of the instance the UA created; `Object.getOwnPropertyDescriptor(new Event(''), 'isTrusted')` is `undefined` here because the engine puts it on the prototype |
 | `unclamped-event-timestamp` | 1 | `Event-timestamp-safe-resolution.html` reads `timeStamp` twice around a busy loop and wants the 100 µs clamping of the specification; the engine gives the clock's own resolution |
 
-### `url/`: 588 subtests, and the one defect that hid most of them
+### `url/`: 654 subtests, and the one defect that hid most of them
 
 Phase 1457 vendored `url/` at the pin — 35 files, 44 blobs checked against the
 upstream tree, plus `common/subset-tests-by-key.js`, which `url-constructor`,
@@ -328,7 +328,7 @@ every `\uXXXX` escape above U+007F and ignoring surrogate pairs, while
 *cut*: `http://GOO\u200b\u2060\ufeffgoo.com` reached the parser as
 `http://GOO???goo.com` with host `goo`. **PR #1488 fixed it** (on `main` since
 27 December). This block carries the row names a correct decode produces: `url/`
-fails **588 subtests in 530 rows** and the suite reads **19,001 of 20,137, 0
+fails **654 subtests in 596 rows** and the suite reads **19,618 of 20,800, 0
 unlisted** — measured on the merged tree, and equal to what `--shim-body-json` had
 predicted on the unfixed one, subtest for subtest, which is the diagnostic's whole
 reason for existing.
@@ -340,11 +340,11 @@ reason for existing.
 | `idna-uts46-not-implemented` | 93 | Real UTS#46 work in `IdnaTestV2.any.js`: mappings, the STD3 and bidi rules. This is the whole of what looked like 696 IDNA failures before the parser was fixed — a useful reminder that a corpus measured through a defect describes the defect |
 | `no-body-form-data` | 73 | `request.formData()` / `response.formData()` are not there — the word `fetch/api/response` already uses |
 | `setter-no-strip-c0-control` | 36 | `url-setters-stripping` sets a C0 control or a tab in each URL part; the standard strips it, Litebird keeps it (`expected ["test"] got ["\ttest"]`) |
-| `anchor-reflection-url-data` | 5 | Five `a-element` rows still differ once the data arrives whole: href and origin reflection through the element, which is where the URL parser meets the DOM |
+| `anchor-reflection-url-data` | 1 | One `urlsearchparams-constructor` row: the `URLSearchParams` constructor given a `DOMException` as its argument, where the element's own reflection of the URL is not what is asked |
 | `flex-negative-number-accepted` | 5 | The `flex` shorthand takes a negative `<number>` for `flex-grow` or `flex-shrink`, which the grammar does not allow: `-2` is read as `-2 1 0%` and set, where the test expects the property to stay unset |
 | `flex-component-after-length-accepted` | 3 | In the `flex` shorthand a `<length>` or `auto` ends the component list, so a number after it makes the value invalid; the parser instead collects the parts and reorders them (`1 3px 2` is set as `1 2 3px`), which is order checked and grammar not |
 | `normalize-descendants-after-siblings` | 1 | `Node.normalize()` merges the sibling run at its own level before it recurses, where the specification's algorithm is depth-first and merges the descendants first; `Node-normalize.html` reads the difference through mutation records |
-| `lone-surrogate-in-fragment` | 2 | A lone surrogate in a URL's fragment is percent-encoded as the replacement character the standard asks for (`%EF%BF%BD`), and is kept as the surrogate itself (`%ED%A0%80`) |
+ A lone surrogate in a URL's fragment is percent-encoded as the replacement character the standard asks for (`%EF%BF%BD`), and is kept as the surrogate itself (`%ED%A0%80`) |
 | `variant-not-run` | 2 | The `(harness)` rows of `url-constructor` and `url-setters`, refused for their `META: variant=` |
 | `no-idlharness` | 1 | `idlharness.any.js` needs `/resources/WebIDLParser.js` and `/resources/idlharness.js`, which this directory does not vendor |
 | `no-browsing-context` | 1 | `historical.any.js` reads `isWindow` off a window the shell does not give it |

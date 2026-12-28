@@ -598,10 +598,6 @@ url/IdnaTestV2.any.js	ToASCII("ჁႱ6̘。SSᬃ")	idna-uts46-not-implemented
 url/IdnaTestV2.any.js	ToASCII("Ⴡⴑ6̘。Ssᬃ")	idna-uts46-not-implemented
 url/IdnaTestV2.any.js	ToASCII("ჁႱ6̘.SSᬃ")	idna-uts46-not-implemented
 url/IdnaTestV2.any.js	ToASCII("Ⴡⴑ6̘.Ssᬃ")	idna-uts46-not-implemented
-url/a-element-xhtml.xhtml	Parsing: <http://example.com/U+d800𐟾U+dfff﷐﷏﷯ﷰ￾￿?U+d800𐟾U+dfff﷐﷏﷯ﷰ￾￿> against <about:blank>	anchor-reflection-url-data
-url/a-element-xhtml.xhtml	Parsing: <b/c> against <http://example.com/U+d801/b>	anchor-reflection-url-data
-url/a-element.html	Parsing: <http://example.com/U+d800𐟾U+dfff﷐﷏﷯ﷰ￾￿?U+d800𐟾U+dfff﷐﷏﷯ﷰ￾￿> against <about:blank>	anchor-reflection-url-data
-url/a-element.html	Parsing: <b/c> against <http://example.com/U+d801/b>	anchor-reflection-url-data
 url/failure.html	sendBeacon(): file://example:1/ should throw	send-beacon-no-url-check
 url/failure.html	window.open(): file://example:1/ should throw	no-window-open
 url/failure.html	sendBeacon(): file://example:test/ should throw	send-beacon-no-url-check
@@ -1050,8 +1046,6 @@ css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAut
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridFixedMinContentAndMaxContentUnsorted' grid-template-columns value computes to '30px 50px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAutoMaxContentUnsorted' grid-template-columns value computes to '40px 50px'	grid-resolved-tracks
 dom/nodes/Node-normalize.html	normalize() merges text inside an element before merging its following text siblings	normalize-descendants-after-siblings
-url/a-element-xhtml.xhtml	Parsing: <http://www.google.com/asdf#U+d800> against <about:blank>	lone-surrogate-in-fragment
-url/a-element.html	Parsing: <http://www.google.com/asdf#U+d800> against <about:blank>	lone-surrogate-in-fragment
 url/failure.html	sendBeacon(): http://example.com／foo/ should throw	send-beacon-no-url-check
 url/failure.html	window.open(): http://example.com／foo/ should throw	no-window-open
 url/failure.html	sendBeacon(): http://www.lookout.net：80/ should throw	send-beacon-no-url-check

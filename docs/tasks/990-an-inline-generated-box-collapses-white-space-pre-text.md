@@ -33,10 +33,9 @@ a `white-space: pre` text node and Phase 990's block-level box.
 neighbours are their own rows: the run takes no padding or border (row
 120), its text is not joined to the text after it when a line breaks (row
 121), and its used size is not answered for `counter()`, `counters()`,
-`open-quote` or `var()` content (row 131). The row is not struck through in
-the table: `AGENTS.md` is 17 bytes over its budget on `main`, so nothing
-adds to it, and the strike waits for room, or for the person to raise the
-budget (as row 166's is kept).
+`open-quote` or `var()` content (row 131). The row was not struck through
+in the table while `AGENTS.md` was over its budget; it is struck through since
+28 December 2026 (#1562), the file having 3,381 bytes of room again.
 
 ## Files
 
@@ -52,3 +51,7 @@ CSS Text 3 §4.1 (white space processing); CSS Pseudo-Elements 4 §4.1;
 One branch of the function Phase 990 changed, and the one it did not. The
 block-level box two lines below it is the pattern: the same three cases a
 text node of an element goes by.
+
+**Struck in the table.** Nothing is left of the row's question: Phase 1217 gave
+the inline generated box the three `white-space` cases a text node goes by, and
+the neighbours above are rows 120, 121 and 131, not this one.

@@ -35,3 +35,7 @@ ECMA-262 §15.7.14 (ClassElement, MethodDefinition, FieldDefinition) and the
 ASI rules of §12.9; test262
 `language/statements/class/elements/syntax/valid/grammar-field-named-{get,set}-followed-by-generator-asi`
 at the pinned commit.
+
+**Struck in the table.** The row is struck through in `AGENTS.md` on 28 December
+2026 (#1562), when the file had room under its budget again: nothing is left. Phase 1510 added the lookahead so `get`/`set` followed by `*`
+is the field name, and the two grammar cases the file names pass.

@@ -24,3 +24,10 @@ which Phase 1000's composition and Phase 963's absolute `url()` compose — the
 row's "keeps its stored text" premise is out of date, and the relative-urls
 question it asked is answered by the resolution both implementations now
 apply.
+
+**Struck in the table.** The row is struck through in `AGENTS.md` on
+28 December 2026 (#1562, Stilt), when the file had room under its budget again:
+both halves are closed: the `border-image` shorthand reads back in full since
+Phase 1522, and the background half agrees with Chromium 158's layered absolute
+form on `main` (measured 28 December 2026), as this file's own paragraph says.
+

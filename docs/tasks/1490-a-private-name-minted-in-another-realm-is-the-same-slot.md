@@ -35,3 +35,7 @@ ECMA-262 §15.7.14 (ClassDefinitionEvaluation: each evaluation's private names
 are fresh) and PrivateBrandCheck; test262
 `language/expressions/class/private-*-multiple-evaluations-of-class-realm*`
 at the pinned commit.
+
+**Struck in the table.** The row is struck through in `AGENTS.md` on 28 December
+2026 (#1562), when the file had room under its budget again: nothing is left. Phase 1490 made the private-name serial one process-wide
+counter, and the ten realm cases the file names pass.

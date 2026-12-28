@@ -57,3 +57,24 @@ takes its own font's baseline where Chromium takes its bottom edge.
 `tests/suites/1546-an-inline-flex-box-is-aligned-by-its-first-items-baseline.cpp`:
 seven cases, one test. It passes with the change; on the code before it fails at the
 first case (next block at 20px, want 25px).
+
+## Verification
+
+Run on this checkout after the change, on 28 December 2026:
+
+- `make -j2 all` and `make -j2 test`: all 1,333 engine suites passed, including
+  `1546`.
+- Suite 1546 on the code before this phase: it fails (next block at 20px, want 25px).
+- `make -j2 reference-diff`: 36 pages measured, 321 boxes graded, 36 pages agree with
+  Chromium, 0 boxes disagree.
+- `make -j2 reftests`: 502 pairs from 808 pages, 368 agree, 134 disagree; the ledger
+  reports 134 recorded and exactly those this run.
+- `make -j2 render-conformance`: 41/41 pages match their reference pixels; canvas
+  `toDataURL` 45,016/45,016 checks agree.
+- `make -j2 diff-trees`: 0 trees differ (1,500 random pages in four configurations).
+- `python3 tools/ci/check_docs.py --base origin/main` and
+  `python3 tools/ci/check_suites.py`: exit 0.
+
+Not run here: the AddressSanitizer suite (`make -j2 asan-suite SUITE=...`). A cold
+sanitizer build has run out of memory in this sandbox before; CI's sanitizer jobs
+are where it runs.

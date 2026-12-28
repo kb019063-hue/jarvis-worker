@@ -3587,7 +3587,10 @@ void CanvasRenderingContext2D::replay_captured() {
     // Filters have their own capture semantics and are deliberately untouched.
     const bool shadow_passes = shadow_color.a != 0 && !filter_is_active();
     const bool paints_shadow = shadow_blur != 0.0 || shadow_offset_x != 0.0 || shadow_offset_y != 0.0;
-    if (m_captured_pixels.size() == size) {
+    // Chromium's copy path replaces the clip with the source and omits the
+    // shadow pass entirely. At a fractional clip edge applying copy twice
+    // would incorrectly attenuate the untouched destination twice.
+    if (m_captured_pixels.size() == size && !(shadow_passes && global_composite_operation == "copy")) {
         DestinationReadGuard shadow_guard(shadow_passes && paints_shadow ? this : nullptr, true);
         paint_shadow();
     }

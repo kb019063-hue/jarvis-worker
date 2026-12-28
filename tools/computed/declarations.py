@@ -141,6 +141,21 @@ CUSTOM_BOUNDARIES = (
     "--x: url(var(a;b))", "--x: (var(a; b))", "--x: VAR(a; b)",
     "--x: var(a;b", "color: var(--y, 1px; 2px); width: 25px",
     "--x: { a: b; c: d }; width: calc(var(a; b))", "--x: var(--a,); color: red",
+    # What an escape does to the name before a bracket (CSS Syntax 3 §4.3.4): an
+    # escaped character is a name character, so `a\var()` is the function `avar`
+    # and `foo\2d var()` is `foo-var`, neither of them a variable — while the one
+    # whitespace a hex escape takes with it is not a boundary, so `\76 ar(a; b)`
+    # *is* `var(a; b)`, and `foo\2d  var()` with a second space is the variable
+    # after a name that ended.
+    "--x: a\\var(); color: red", "--x: a\\var(--y; 1px); color: red",
+    "--x: \\76 ar(a; b); color: red", "--x: foo\\2d  var(); color: red",
+    # `--x: foo\2d var()` is held back: the declaration is written as both
+    # references write it, but the cascade's read of a custom property asks the
+    # substitution scanner, which finds the variable by the substring `var(` and
+    # so reads the name `var` after the space a hex escape took — and answers
+    # nothing where both references answer `foo\2d var()`. Measured on the branch
+    # base as it is on this head, so it is not this row's cause: finding 1514
+    # names the sites.
 )
 
 

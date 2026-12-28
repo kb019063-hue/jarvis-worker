@@ -92,6 +92,18 @@ VARIABLES = (
     "VAR(a; b)", "Var(a;b)", "func(a; b)", "{a; b}", "var(--a,)",
     "()", "url(x);", "var()", "var(,)", "[var()]", "var( )",
     "red; blue", "red !important", "a} b; color: red", "{a}; color: red",
+    # What an escape does to the name before a bracket (CSS Syntax 3 §4.3.4): the
+    # value is written into a JS string literal by `_op`, so the doubled backslash
+    # here is the one backslash the page ends up handing CSS. `a\\var()` is the
+    # function `avar` and `foo\\2d var()` is `foo-var`, neither a variable, while
+    # `\\76 ar(a; b)` really is `var(a; b)` — and the second space of
+    # `foo\\2d  var()` is the boundary the hex escape did not take.
+    # `foo\\2d var()` is held back, and not by this row's cause: its declaration is
+    # written as both references write it, but the `computed` question asks the
+    # substitution scanner, which finds a variable by the substring `var(` and reads
+    # the name after the space a hex escape took — measured wrong on the branch base
+    # as it is on this head. Finding 1514 names the sites.
+    "a\\\\var()", "a\\\\var(--y; 1px)", "\\\\76 ar(a; b)", "foo\\\\2d  var()",
 )
 
 #: Whole `cssText` assignments.

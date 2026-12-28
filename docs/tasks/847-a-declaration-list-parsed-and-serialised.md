@@ -56,13 +56,19 @@ semicolon, a top-level `!` and an unmatched `}` — through `script_value_refuse
 `StyleState::set_value`'s alone: the same text as a declaration list (`--x: {a}; color: red`) is two
 declarations and both references keep both, which this engine already answered correctly at the list
 doors. `func(a; b)`, `{a; b}`, `[a; b]`, `var(--a,)`, `var(--y, url(a;b))`, `red\;blue` and
-`red \!important` are the controls, kept. Ten lists joined `CUSTOM_BOUNDARIES`, 18 to 28 and the
-corpus 131 to 141, and 19 values joined the style-api corpus, which puts 163 `var()`-bearing
-operations in 151 of its 200 cases. The 200-case declaration run grades 6,007 answers with 118
-excluded and 0 disagreements; 11,786 with 309 at 400 cases seed 3; 29,692 with 718 at 1,000 cases
-seed 2; the style-api run grades 4,381 with 80 excluded; both ledgers hold no line. What remains
+`red \!important` are the controls, kept — and so is a name an escape spells, which the first
+draft read backwards: CSS Syntax 3 §4.3.4 makes `a\var()` the function `avar` and `foo\2d var()`
+`foo-var`, while `\76 ar(a; b)` is `var(a; b)`, and the trial that found it is in the finding.
+Fourteen lists joined `CUSTOM_BOUNDARIES`, 18 to 32 and the corpus 131 to 145, and 23 values joined
+the style-api corpus, which puts 191 `var()`- and escape-bearing operations among the 1,105 its
+200 cases sample. The 200-case declaration run grades 6,009 answers with 116 excluded and 0
+disagreements; 11,796 with 299 at 400 cases seed 3; 29,722 with 688 at 1,000 cases seed 2; the
+style-api run grades 4,394 with 78 excluded; both ledgers hold no line. What remains
 open of it: `--x: var(--y, {a; b})`, `--x: var(--y, var(z; 1))` and `--x: var(a\; b)`, where jsdom
-31.0.0 and Chromium 158.0.0 do not agree with each other, and the comment token streams of
+31.0.0 and Chromium 158.0.0 do not agree with each other; the substitution scanner's substring read
+of `var(`, which answers nothing for the computed value of `--x: foo\2d var()` where both references
+answer the text (measured the same on the branch base, so not this row's doing, and the ten places
+that ask are named in the finding); and the comment token streams of
 [1315](1315-comment-token-boundaries.md).
 
 | Cause | Minimal input | References | Litebird |

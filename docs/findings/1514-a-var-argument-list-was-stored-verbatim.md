@@ -71,6 +71,45 @@ ordinary text. `url(` is a url token rather than a function, which is why
 `--x: var(--y, url(a;b))` is kept: inside a url token the semicolon is a character
 of the url, and the variable's own argument list has no semicolon in it.
 
+## What an escape does to the name, which the first draft got wrong
+
+The trial against Chromium 158.0.8127.0 that the watch ran on the head found three
+declarations this phase first dropped and should have kept: `--x: a\var()`,
+`--x: a\var(--y; 1px)` and `--x: foo\2d var()` all write `--x` in jsdom 31.0.0 and
+Chromium 158.0.0 (`a\var()`, `a\var(--y; 1px)` and `foo\2d var()`, with
+`color: red` after them in both). CSS Syntax 3 §4.3.4 makes an escaped character a
+name character of the ident token it stands in, so `a\var(` is the one function
+`avar(` and `foo\2d var(` is `foo-var(` — the hex escape takes the single whitespace
+after it as part of *itself*, not as a boundary. Reading a function's name therefore
+cannot be done by walking backwards from the bracket, because a backward walk stops
+at the backslash and at the whitespace, and finds the suffix `var` where the token
+says `avar`. The scan walks forward from the last boundary instead, decoding each
+escape into the name it contributes, and takes the name apart before comparing it
+with `var`.
+
+The same walk reads the other direction correctly, which is the half worth holding:
+`\76 ar(a; b)` *is* `var(a; b)`, `\76\61\72()` *is* `var()`, and `va\72 (a; b)` is
+`var(a; b)` too — all three are refused by both references, at the value door and at
+the three list doors alike. And `foo\2d  var()` with a *second* space is the variable
+after a name that ended, because the escape took only the first one: refused. Both
+spellings are in the suite and in the declaration corpus.
+
+## The substitution scanner, which is not this row's cause
+
+`--x: foo\2d var()` has a second half, and it belongs to the cascade rather than to
+the parser. The declaration is written as both references write it — `cssText`,
+`length` and `getPropertyValue` agree — but the *computed* read answers nothing here
+where jsdom 31.0.0 and Chromium 158.0.0 both answer `foo\2d var()`. The substitution
+scanner finds a variable by the substring `var(` (`src/css/StyleResolver.cpp:7806`,
+`:7836`, `:4980`, `:9399`, `:9502`, `:9611`, `:9685`, and `src/css/CssParser.cpp:1337`
+for the pre-filter), so it reads the name `var` after the whitespace a hex escape
+took, tries to substitute an empty call, and the custom property comes back with
+nothing in it. Measured on the branch base `7ecdc91` exactly as it is measured on this
+head: the same empty answer, so this phase neither caused it nor mended it. It is why
+`--x: foo\2d var()` is held back from both corpora, next to the comment that says so,
+and it is what a row about the substitution scanner should start from: the same rule,
+`function_name` in `CssParser`, in the ten places that ask it.
+
 ## What the two references do not agree on
 
 Three shapes were measured and are held by nothing, because the oracles split:

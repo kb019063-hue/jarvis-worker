@@ -179,6 +179,50 @@ TEST(a_variables_semicolon_ends_the_value) {
         assert(page.js.eval("s.cssText").to_string() == "color: var(--y, 25px);");
     }
 
+    // The name an escape makes. An escaped character is a name character of the
+    // token it stands in (CSS Syntax 3 §4.3.4), so the ident run before a bracket
+    // reaches past the backslash: `a\var()` is the function `avar` and
+    // `foo\2d var()` is `foo-var`, and neither of them is a variable, so their
+    // semicolon and their empty argument list are ordinary text — which is what
+    // finding 1514 got wrong at first and what the trial against Chromium 158.0
+    // sent back for. The one whitespace a hex escape takes is not a boundary, so
+    // `\76 ar(a; b)` is `var(a; b)` after all, and the second whitespace of
+    // `foo\2d  var()` is. Every value below was measured on jsdom 31 and
+    // Chromium 158, and the two agree on all of them.
+    {
+        TestPage page;
+        page.load("<!doctype html><p>t</p>");
+        auto wrote = [&](const char* value, const char* stored) {
+            page.js.eval("var s = document.createElement('div').style; s.cssText = '';");
+            page.js.eval((std::string("s.setProperty('--x', '") + value + "');").c_str());
+            assert(page.js.eval("s.getPropertyValue('--x')").to_string() == std::string(stored));
+        };
+        // Four backslashes here are two in the JS the page runs and one in the CSS
+        // that reaches the parser.
+        wrote("a\\\\var()", "a\\var()");
+        wrote("a\\\\var(--y; 1px)", "a\\var(--y; 1px)");
+        wrote("foo\\\\2d var()", "foo\\2d var()");
+        page.js.eval("s.cssText = ''; s.setProperty('--x', '\\\\76 ar(a; b)')");
+        assert(page.js.eval("s.getPropertyValue('--x')").to_string().empty());
+        assert(page.js.eval("s.length").to_string() == "0");
+        page.js.eval("s.cssText = ''; s.setProperty('--x', 'foo\\\\2d  var()')");
+        assert(page.js.eval("s.length").to_string() == "0");
+        // The list doors read the same names: the escaped function keeps its
+        // semicolon whole, and the name that an escape spells is refused.
+        page.load("<!doctype html><html><body>"
+                  "<p id='a' style=\"--x: a\\var(--y; 1px); color: red\"></p>"
+                  "<p id='b' style=\"--x: foo\\2d var(); color: red\"></p>"
+                  "<p id='c' style=\"--x: \\76 ar(a; b); color: red\"></p>"
+                  "</body></html>");
+        assert(page.js.eval("document.getElementById('a').style.getPropertyValue('--x')")
+                   .to_string() == "a\\var(--y; 1px)");
+        assert(page.js.eval("document.getElementById('a').style.length").to_string() == "2");
+        assert(page.js.eval("document.getElementById('b').style.cssText")
+                   .to_string() == "--x: foo\\2d var(); color: red;");
+        assert(page.js.eval("document.getElementById('c').style.cssText")
+                   .to_string() == "color: red;");
+    }
+
     // The cascade behind layout reads the same list through a second parser, and
     // this is the door the row was paid for: a width whose value holds the
     // variable's semicolon is no width at all, so the box is as wide as its

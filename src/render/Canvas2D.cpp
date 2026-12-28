@@ -1614,7 +1614,20 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
     // the optional groups are not asked for. Chromium 158 does the same:
     // `fi` at 100px is 82.988 with `letterSpacing: 10px`, two glyphs and two
     // spaces, where the engine kept the ligature and answered 62.988.
-    const uint8_t lig = letter_spacing_px != 0.0f ? 0u : TrueTypeFont::kLigNormal;
+    //
+    // `textRendering: "optimizeSpeed"` asks for fewer glyphs too, and Phase
+    // 1529 is the ligature half of what Phase 717 did for kerning: SVG 2
+    // §11.3's "disable optional ligatures". The optional group is `liga` and
+    // `clig` (`kLigCommon`); `calt` and the required features stay on, which
+    // is why this is `kLigContextual` and not `kLigNone` — the Arabic joining
+    // forms are contextual, and a canvas that unjoined them would be a
+    // different bug. Chromium 158 on `tests/font/977-space.ttf` at 20px: `AB`
+    // is 32px (the fixture's `AB` ligature) under `auto` and 44 under
+    // `optimizeSpeed`, 20 + 24, and an Arabic word is the same 31.494 either
+    // way.
+    const uint8_t lig = letter_spacing_px != 0.0f     ? 0u
+                        : text_rendering == "optimizeSpeed" ? TrueTypeFont::kLigContextual
+                                                            : TrueTypeFont::kLigNormal;
     // Canvas plain text breaks shaping runs on Blink's
     // `TreatAsZeroWidthSpaceInComplexScript` set (`00AD`, `180E`, `200B`, `200E`,
     // `200F`, `202A..202E`, `FEFF`) and on UAX #9 bidi run boundaries when

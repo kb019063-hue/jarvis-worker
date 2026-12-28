@@ -1,7 +1,7 @@
 # A group rule is serialised on one line
 
-**A group rule is serialised on one line** since Phase 853 ([phase](docs/phases/853-a-stylesheet-s-rule-list-inserted-and-deleted.md),
-[finding](docs/findings/853-what-a-stylesheet-s-rule-list-is.md)): Phase 853 built the rule-list
+**A group rule is serialised on one line** since Phase 853 ([phase](../phases/853-a-stylesheet-s-rule-list-inserted-and-deleted.md),
+[finding](../findings/853-what-a-stylesheet-s-rule-list-is.md)): Phase 853 built the rule-list
 differential — a `<style>` sheet's `cssRules`, each rule's `cssText`, `selectorText`, `style`, `type`,
 index and parent, one write through `insertRule`/`deleteRule` and what it returned, and nine rules a
 sheet cannot take and the error each threw — asked of this engine, jsdom 31.0.0 and Chromium 158.0.0
@@ -15,8 +15,8 @@ references — the block's rules indented two spaces, one per line, the closing 
 because a sheet's `cssText` is text a page can write back: 66 answers, spread over the sheets that hold
 an `@media` rule and over the rule an `insertRule` of one creates.
 
-**Phase 882** ([phase](docs/phases/882-group-rule-serialization.md),
-[finding](docs/findings/882-group-rule-serialization.md)) fixes `@media` and
+**Phase 882** ([phase](../phases/882-group-rule-serialization.md),
+[finding](../findings/882-group-rule-serialization.md)) fixes `@media` and
 `@container` text, including empty and nested groups. The 200-sheet differential
 fell from 908 to 850 disagreements, 58 fewer on the current baseline; after Phase 875 landed it fell from 870 to 812. The earlier
 claim that both references serialize keyframes alike was incorrect: jsdom 31 and

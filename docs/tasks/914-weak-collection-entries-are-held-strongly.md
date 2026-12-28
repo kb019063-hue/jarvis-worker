@@ -34,8 +34,8 @@ var control = cells();
 console.log('base=' + base + ' held=' + held + ' freed=' + freed + ' control=' + control);
 ```
 
-**Done in Phase 931** ([phase](docs/phases/931-weak-entries-are-ephemerons.md),
-[finding](docs/findings/931-a-weak-trace-asserted-what-the-collector-asks.md)).
+**Done in Phase 931** ([phase](../phases/931-weak-entries-are-ephemerons.md),
+[finding](../findings/931-a-weak-trace-asserted-what-the-collector-asks.md)).
 A weak collection's trace now reports each `(key, value)` pair to the collector
 instead of marking the value, and `Heap::collect` replays that queue to a fixed
 point after the mark: a value is marked only once its key has been reached some
@@ -58,10 +58,10 @@ drain, `is_marked_reachable`), `include/litebird/js/Heap.hpp` (`Ephemeron`,
 ## Described in
 
 ECMA-262 `WeakMap` / `WeakSet` (entries with unreachable keys are removed);
-[Phase 914](docs/phases/914-weak-collection-constructors-and-upsert.md),
-[finding 914](docs/findings/914-weak-collections-skipped-their-own-protocol.md);
-[Phase 931](docs/phases/931-weak-entries-are-ephemerons.md),
-[finding 931](docs/findings/931-a-weak-trace-asserted-what-the-collector-asks.md).
+[Phase 914](../phases/914-weak-collection-constructors-and-upsert.md),
+[finding 914](../findings/914-weak-collections-skipped-their-own-protocol.md);
+[Phase 931](../phases/931-weak-entries-are-ephemerons.md),
+[finding 931](../findings/931-a-weak-trace-asserted-what-the-collector-asks.md).
 
 ## Note
 

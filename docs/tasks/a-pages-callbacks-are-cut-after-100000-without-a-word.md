@@ -50,8 +50,8 @@ logged line). The 41 pages of the landing session's note 7664646009 in #1049
 say whether it holds: none of the pages `main` ends may be lost.
 
 **Phase 1186**
-([phase](docs/phases/1186-a-zero-timeout-chain-waits-four-milliseconds-past-five-levels.md),
-[finding](docs/findings/1186-the-floor-was-a-turn-cost-not-a-wait.md), suite
+([phase](../phases/1186-a-zero-timeout-chain-waits-four-milliseconds-past-five-levels.md),
+[finding](../findings/1186-the-floor-was-a-turn-cost-not-a-wait.md), suite
 `tests/suites/1186-a-zero-timeout-chain-waits-four-milliseconds-past-five-levels.cpp`):
 the nesting rule is in `EventLoop` -- a timer created more than five timers
 deep with a delay below 4 ms waits 4 ms, an interval's repetitions raise its

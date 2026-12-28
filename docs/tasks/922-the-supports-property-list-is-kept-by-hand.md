@@ -1,7 +1,7 @@
 # The `@supports` property list is kept by hand
 
-**Found in Phase 922** ([phase](docs/phases/922-css-supports-reads-the-engines-own-answers.md),
-[finding](docs/findings/922-css-supports-was-not-asking-the-parser.md)), and
+**Found in Phase 922** ([phase](../phases/922-css-supports-reads-the-engines-own-answers.md),
+[finding](../findings/922-css-supports-was-not-asking-the-parser.md)), and
 half fixed there.
 
 Phase 922 made `CSS.supports` ask `CssParser::supports_condition`, the evaluator

@@ -1,6 +1,6 @@
 # A duplicate lexical declaration is a SyntaxError the parser never made
 
-**A duplicate lexical declaration is a SyntaxError, since Phase 747** ([`docs/phases/747-a-duplicate-lexical-declaration-is-a-syntax-error.md`](docs/phases/747-a-duplicate-lexical-declaration-is-a-syntax-error.md), [finding 747](docs/findings/747-no-one-ever-asked-whether-a-name-repeated.md)): §14.2.1 gives a `StatementList` two early errors — its `LexicallyDeclaredNames` may not repeat, and its `VarDeclaredNames` may not contain any of them — and §14.1.2 and §16.1.1 say the same for a function body and a script. The engine's parser recorded every block's `lexical_decls` and `functions` for the runtime and never read them back, so every duplicate form was accepted and ran:
+**A duplicate lexical declaration is a SyntaxError, since Phase 747** ([`docs/phases/747-a-duplicate-lexical-declaration-is-a-syntax-error.md`](../phases/747-a-duplicate-lexical-declaration-is-a-syntax-error.md), [finding 747](../findings/747-no-one-ever-asked-whether-a-name-repeated.md)): §14.2.1 gives a `StatementList` two early errors — its `LexicallyDeclaredNames` may not repeat, and its `VarDeclaredNames` may not contain any of them — and §14.1.2 and §16.1.1 say the same for a function body and a script. The engine's parser recorded every block's `lexical_decls` and `functions` for the runtime and never read them back, so every duplicate form was accepted and ran:
 
 ```
 { let a; let a; }                 // Node SyntaxError, engine ran

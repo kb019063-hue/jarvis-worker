@@ -548,9 +548,9 @@ void create_data_property_or_throw(JsValue object, size_t index, const JsValue& 
     // cell's own storage, whatever the proxy wraps. A species constructor
     // that hands back `new Proxy(new Array(len), handler)` therefore sees
     // the trap at every place, in the standard's order
-    // (`splice/property-traps-order-with-species.js`): the engine used to
-    // read the proxy's target array and write its elements directly, so the
-    // trap never ran and the places landed as values over holes.
+    // (`splice/property-traps-order-with-species.js`), and a falsish trap
+    // refuses with the proxy's own sentence: the path runs with Throw on
+    // (Node v22.22.3's splice fill logs the trap and no descriptor consult).
     if (js_value_is_proxy(object)) {
         JsValue descriptor = JsValue::make_object();
         descriptor.set_property("value", value);

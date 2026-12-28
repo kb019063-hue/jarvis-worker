@@ -2472,6 +2472,765 @@ JsValue make_segment_data(const SegmentsState& st, std::size_t k) {
     element.define_property("input", JsValue::make_string(st.input), PropertyMap::Default);
     return element;
 }
+// ---------------------------------------------------------------------------
+// DisplayNames
+// ---------------------------------------------------------------------------
+//
+// ECMA-402 §12 over the four locales: `type` `language`, `region`, `script`,
+// `currency`, `calendar` and `dateTimeField`, the three styles, `fallback`
+// `code`/`none` and `languageDisplay` `dialect`/`standard`. The names are a
+// table, not an algorithm: 544 rows read out of Node v22.22.3, one per
+// (type, style, locale, code), and a code the table does not hold is answered
+// as itself, which is what ICU's `fallback: "code"` does and what its `"none"`
+// reverses. `narrow` is not a fourth set of names: Node gives the long form for
+// `language`, `script`, `currency` and `calendar`, the short one for `region`,
+// and has its own for `dateTimeField`, and the table follows.
+
+struct DisplayNameRow {
+    const char* type;
+    const char* style;
+    const char* locale;
+    const char* code;
+    const char* name;
+};
+
+constexpr DisplayNameRow kDisplayNames[] = {
+    {"language", "long", "en-US", "en", "English"},
+    {"language", "long", "en-US", "en-GB", "British English"},
+    {"language", "long", "en-US", "en-US", "American English"},
+    {"language", "long", "en-US", "fr", "French"},
+    {"language", "long", "en-US", "fr-CA", "Canadian French"},
+    {"language", "long", "en-US", "de", "German"},
+    {"language", "long", "en-US", "de-AT", "Austrian German"},
+    {"language", "long", "en-US", "es", "Spanish"},
+    {"language", "long", "en-US", "ja", "Japanese"},
+    {"language", "long", "en-US", "zh", "Chinese"},
+    {"language", "long", "en-US", "ar", "Arabic"},
+    {"language", "long", "en-US", "und", "root"},
+    {"region", "long", "en-US", "US", "United States"},
+    {"region", "long", "en-US", "GB", "United Kingdom"},
+    {"region", "long", "en-US", "FR", "France"},
+    {"region", "long", "en-US", "DE", "Germany"},
+    {"region", "long", "en-US", "GH", "Ghana"},
+    {"region", "long", "en-US", "NG", "Nigeria"},
+    {"region", "long", "en-US", "JP", "Japan"},
+    {"region", "long", "en-US", "CN", "China"},
+    {"region", "long", "en-US", "IT", "Italy"},
+    {"region", "long", "en-US", "ES", "Spain"},
+    {"region", "long", "en-US", "AC", "Ascension Island"},
+    {"region", "long", "en-US", "ZZ", "Unknown Region"},
+    {"region", "long", "en-US", "001", "world"},
+    {"region", "long", "en-US", "EU", "European Union"},
+    {"region", "long", "en-US", "UN", "United Nations"},
+    {"script", "long", "en-US", "Latn", "Latin"},
+    {"script", "long", "en-US", "Cyrl", "Cyrillic"},
+    {"script", "long", "en-US", "Arab", "Arabic"},
+    {"script", "long", "en-US", "Hans", "Simplified"},
+    {"script", "long", "en-US", "Hant", "Traditional"},
+    {"script", "long", "en-US", "Grek", "Greek"},
+    {"script", "long", "en-US", "Hebr", "Hebrew"},
+    {"script", "long", "en-US", "Zzzz", "Unknown Script"},
+    {"currency", "long", "en-US", "USD", "US Dollar"},
+    {"currency", "long", "en-US", "EUR", "Euro"},
+    {"currency", "long", "en-US", "GBP", "British Pound"},
+    {"currency", "long", "en-US", "JPY", "Japanese Yen"},
+    {"currency", "long", "en-US", "GHS", "Ghanaian Cedi"},
+    {"currency", "long", "en-US", "NGN", "Nigerian Naira"},
+    {"currency", "long", "en-US", "CHF", "Swiss Franc"},
+    {"currency", "long", "en-US", "CAD", "Canadian Dollar"},
+    {"currency", "long", "en-US", "XXX", "Unknown Currency"},
+    {"currency", "long", "en-US", "XAU", "Gold"},
+    {"dateTimeField", "long", "en-US", "year", "year"},
+    {"dateTimeField", "long", "en-US", "month", "month"},
+    {"dateTimeField", "long", "en-US", "day", "day"},
+    {"dateTimeField", "long", "en-US", "hour", "hour"},
+    {"dateTimeField", "long", "en-US", "minute", "minute"},
+    {"dateTimeField", "long", "en-US", "second", "second"},
+    {"dateTimeField", "long", "en-US", "weekday", "day of the week"},
+    {"dateTimeField", "long", "en-US", "era", "era"},
+    {"dateTimeField", "long", "en-US", "quarter", "quarter"},
+    {"dateTimeField", "long", "en-US", "dayPeriod", "AM/PM"},
+    {"dateTimeField", "long", "en-US", "timeZoneName", "time zone"},
+    {"language", "short", "en-US", "en", "English"},
+    {"language", "short", "en-US", "en-GB", "UK English"},
+    {"language", "short", "en-US", "en-US", "US English"},
+    {"language", "short", "en-US", "fr", "French"},
+    {"language", "short", "en-US", "fr-CA", "Canadian French"},
+    {"language", "short", "en-US", "de", "German"},
+    {"language", "short", "en-US", "de-AT", "Austrian German"},
+    {"language", "short", "en-US", "es", "Spanish"},
+    {"language", "short", "en-US", "ja", "Japanese"},
+    {"language", "short", "en-US", "zh", "Chinese"},
+    {"language", "short", "en-US", "ar", "Arabic"},
+    {"language", "short", "en-US", "und", "root"},
+    {"region", "short", "en-US", "US", "US"},
+    {"region", "short", "en-US", "GB", "UK"},
+    {"region", "short", "en-US", "FR", "France"},
+    {"region", "short", "en-US", "DE", "Germany"},
+    {"region", "short", "en-US", "GH", "Ghana"},
+    {"region", "short", "en-US", "NG", "Nigeria"},
+    {"region", "short", "en-US", "JP", "Japan"},
+    {"region", "short", "en-US", "CN", "China"},
+    {"region", "short", "en-US", "IT", "Italy"},
+    {"region", "short", "en-US", "ES", "Spain"},
+    {"region", "short", "en-US", "AC", "Ascension Island"},
+    {"region", "short", "en-US", "ZZ", "Unknown Region"},
+    {"region", "short", "en-US", "001", "world"},
+    {"region", "short", "en-US", "EU", "European Union"},
+    {"region", "short", "en-US", "UN", "UN"},
+    {"script", "short", "en-US", "Latn", "Latin"},
+    {"script", "short", "en-US", "Cyrl", "Cyrillic"},
+    {"script", "short", "en-US", "Arab", "Arabic"},
+    {"script", "short", "en-US", "Hans", "Simplified"},
+    {"script", "short", "en-US", "Hant", "Traditional"},
+    {"script", "short", "en-US", "Grek", "Greek"},
+    {"script", "short", "en-US", "Hebr", "Hebrew"},
+    {"script", "short", "en-US", "Zzzz", "Unknown Script"},
+    {"currency", "short", "en-US", "USD", "US Dollar"},
+    {"currency", "short", "en-US", "EUR", "Euro"},
+    {"currency", "short", "en-US", "GBP", "British Pound"},
+    {"currency", "short", "en-US", "JPY", "Japanese Yen"},
+    {"currency", "short", "en-US", "GHS", "Ghanaian Cedi"},
+    {"currency", "short", "en-US", "NGN", "Nigerian Naira"},
+    {"currency", "short", "en-US", "CHF", "Swiss Franc"},
+    {"currency", "short", "en-US", "CAD", "Canadian Dollar"},
+    {"currency", "short", "en-US", "XXX", "Unknown Currency"},
+    {"currency", "short", "en-US", "XAU", "Gold"},
+    {"dateTimeField", "short", "en-US", "year", "yr."},
+    {"dateTimeField", "short", "en-US", "month", "mo."},
+    {"dateTimeField", "short", "en-US", "day", "day"},
+    {"dateTimeField", "short", "en-US", "hour", "hr."},
+    {"dateTimeField", "short", "en-US", "minute", "min."},
+    {"dateTimeField", "short", "en-US", "second", "sec."},
+    {"dateTimeField", "short", "en-US", "weekday", "day of wk."},
+    {"dateTimeField", "short", "en-US", "era", "era"},
+    {"dateTimeField", "short", "en-US", "quarter", "qtr."},
+    {"dateTimeField", "short", "en-US", "dayPeriod", "AM/PM"},
+    {"dateTimeField", "short", "en-US", "timeZoneName", "zone"},
+    {"calendar", "long", "en-US", "gregory", "Gregorian Calendar"},
+    {"calendar", "long", "en-US", "buddhist", "Buddhist Calendar"},
+    {"calendar", "long", "en-US", "japanese", "Japanese Calendar"},
+    {"calendar", "long", "en-US", "islamic", "Hijri Calendar"},
+    {"calendar", "long", "en-US", "chinese", "Chinese Calendar"},
+    {"language", "standard", "en-US", "en-GB", "English (United Kingdom)"},
+    {"language", "standard", "en-US", "en-US", "English (United States)"},
+    {"language", "standard", "en-US", "fr-CA", "French (Canada)"},
+    {"language", "standard", "en-US", "de-AT", "German (Austria)"},
+    {"language", "dialect", "en-US", "en-GB", "British English"},
+    {"language", "dialect", "en-US", "en-US", "American English"},
+    {"language", "dialect", "en-US", "fr-CA", "Canadian French"},
+    {"language", "dialect", "en-US", "de-AT", "Austrian German"},
+    {"language", "long", "en-GB", "en", "English"},
+    {"language", "long", "en-GB", "en-GB", "British English"},
+    {"language", "long", "en-GB", "en-US", "American English"},
+    {"language", "long", "en-GB", "fr", "French"},
+    {"language", "long", "en-GB", "fr-CA", "Canadian French"},
+    {"language", "long", "en-GB", "de", "German"},
+    {"language", "long", "en-GB", "de-AT", "Austrian German"},
+    {"language", "long", "en-GB", "es", "Spanish"},
+    {"language", "long", "en-GB", "ja", "Japanese"},
+    {"language", "long", "en-GB", "zh", "Chinese"},
+    {"language", "long", "en-GB", "ar", "Arabic"},
+    {"language", "long", "en-GB", "und", "root"},
+    {"region", "long", "en-GB", "US", "United States"},
+    {"region", "long", "en-GB", "GB", "United Kingdom"},
+    {"region", "long", "en-GB", "FR", "France"},
+    {"region", "long", "en-GB", "DE", "Germany"},
+    {"region", "long", "en-GB", "GH", "Ghana"},
+    {"region", "long", "en-GB", "NG", "Nigeria"},
+    {"region", "long", "en-GB", "JP", "Japan"},
+    {"region", "long", "en-GB", "CN", "China"},
+    {"region", "long", "en-GB", "IT", "Italy"},
+    {"region", "long", "en-GB", "ES", "Spain"},
+    {"region", "long", "en-GB", "AC", "Ascension Island"},
+    {"region", "long", "en-GB", "ZZ", "Unknown Region"},
+    {"region", "long", "en-GB", "001", "world"},
+    {"region", "long", "en-GB", "EU", "European Union"},
+    {"region", "long", "en-GB", "UN", "United Nations"},
+    {"script", "long", "en-GB", "Latn", "Latin"},
+    {"script", "long", "en-GB", "Cyrl", "Cyrillic"},
+    {"script", "long", "en-GB", "Arab", "Arabic"},
+    {"script", "long", "en-GB", "Hans", "Simplified"},
+    {"script", "long", "en-GB", "Hant", "Traditional"},
+    {"script", "long", "en-GB", "Grek", "Greek"},
+    {"script", "long", "en-GB", "Hebr", "Hebrew"},
+    {"script", "long", "en-GB", "Zzzz", "Unknown Script"},
+    {"currency", "long", "en-GB", "USD", "US Dollar"},
+    {"currency", "long", "en-GB", "EUR", "Euro"},
+    {"currency", "long", "en-GB", "GBP", "British Pound"},
+    {"currency", "long", "en-GB", "JPY", "Japanese Yen"},
+    {"currency", "long", "en-GB", "GHS", "Ghanaian Cedi"},
+    {"currency", "long", "en-GB", "NGN", "Nigerian Naira"},
+    {"currency", "long", "en-GB", "CHF", "Swiss Franc"},
+    {"currency", "long", "en-GB", "CAD", "Canadian Dollar"},
+    {"currency", "long", "en-GB", "XXX", "Unknown Currency"},
+    {"currency", "long", "en-GB", "XAU", "Gold"},
+    {"dateTimeField", "long", "en-GB", "year", "year"},
+    {"dateTimeField", "long", "en-GB", "month", "month"},
+    {"dateTimeField", "long", "en-GB", "day", "day"},
+    {"dateTimeField", "long", "en-GB", "hour", "hour"},
+    {"dateTimeField", "long", "en-GB", "minute", "minute"},
+    {"dateTimeField", "long", "en-GB", "second", "second"},
+    {"dateTimeField", "long", "en-GB", "weekday", "day of the week"},
+    {"dateTimeField", "long", "en-GB", "era", "era"},
+    {"dateTimeField", "long", "en-GB", "quarter", "quarter"},
+    {"dateTimeField", "long", "en-GB", "dayPeriod", "am/pm"},
+    {"dateTimeField", "long", "en-GB", "timeZoneName", "time zone"},
+    {"language", "short", "en-GB", "en", "English"},
+    {"language", "short", "en-GB", "en-GB", "UK English"},
+    {"language", "short", "en-GB", "en-US", "US English"},
+    {"language", "short", "en-GB", "fr", "French"},
+    {"language", "short", "en-GB", "fr-CA", "Canadian French"},
+    {"language", "short", "en-GB", "de", "German"},
+    {"language", "short", "en-GB", "de-AT", "Austrian German"},
+    {"language", "short", "en-GB", "es", "Spanish"},
+    {"language", "short", "en-GB", "ja", "Japanese"},
+    {"language", "short", "en-GB", "zh", "Chinese"},
+    {"language", "short", "en-GB", "ar", "Arabic"},
+    {"language", "short", "en-GB", "und", "root"},
+    {"region", "short", "en-GB", "US", "US"},
+    {"region", "short", "en-GB", "GB", "UK"},
+    {"region", "short", "en-GB", "FR", "France"},
+    {"region", "short", "en-GB", "DE", "Germany"},
+    {"region", "short", "en-GB", "GH", "Ghana"},
+    {"region", "short", "en-GB", "NG", "Nigeria"},
+    {"region", "short", "en-GB", "JP", "Japan"},
+    {"region", "short", "en-GB", "CN", "China"},
+    {"region", "short", "en-GB", "IT", "Italy"},
+    {"region", "short", "en-GB", "ES", "Spain"},
+    {"region", "short", "en-GB", "AC", "Ascension Island"},
+    {"region", "short", "en-GB", "ZZ", "Unknown Region"},
+    {"region", "short", "en-GB", "001", "world"},
+    {"region", "short", "en-GB", "EU", "European Union"},
+    {"region", "short", "en-GB", "UN", "UN"},
+    {"script", "short", "en-GB", "Latn", "Latin"},
+    {"script", "short", "en-GB", "Cyrl", "Cyrillic"},
+    {"script", "short", "en-GB", "Arab", "Arabic"},
+    {"script", "short", "en-GB", "Hans", "Simplified"},
+    {"script", "short", "en-GB", "Hant", "Traditional"},
+    {"script", "short", "en-GB", "Grek", "Greek"},
+    {"script", "short", "en-GB", "Hebr", "Hebrew"},
+    {"script", "short", "en-GB", "Zzzz", "Unknown Script"},
+    {"currency", "short", "en-GB", "USD", "US Dollar"},
+    {"currency", "short", "en-GB", "EUR", "Euro"},
+    {"currency", "short", "en-GB", "GBP", "British Pound"},
+    {"currency", "short", "en-GB", "JPY", "Japanese Yen"},
+    {"currency", "short", "en-GB", "GHS", "Ghanaian Cedi"},
+    {"currency", "short", "en-GB", "NGN", "Nigerian Naira"},
+    {"currency", "short", "en-GB", "CHF", "Swiss Franc"},
+    {"currency", "short", "en-GB", "CAD", "Canadian Dollar"},
+    {"currency", "short", "en-GB", "XXX", "Unknown Currency"},
+    {"currency", "short", "en-GB", "XAU", "Gold"},
+    {"dateTimeField", "short", "en-GB", "year", "yr"},
+    {"dateTimeField", "short", "en-GB", "month", "mo"},
+    {"dateTimeField", "short", "en-GB", "day", "day"},
+    {"dateTimeField", "short", "en-GB", "hour", "hr"},
+    {"dateTimeField", "short", "en-GB", "minute", "min"},
+    {"dateTimeField", "short", "en-GB", "second", "sec"},
+    {"dateTimeField", "short", "en-GB", "weekday", "day of wk"},
+    {"dateTimeField", "short", "en-GB", "era", "era"},
+    {"dateTimeField", "short", "en-GB", "quarter", "qtr"},
+    {"dateTimeField", "short", "en-GB", "dayPeriod", "am/pm"},
+    {"dateTimeField", "short", "en-GB", "timeZoneName", "zone"},
+    {"calendar", "long", "en-GB", "gregory", "Gregorian Calendar"},
+    {"calendar", "long", "en-GB", "buddhist", "Buddhist Calendar"},
+    {"calendar", "long", "en-GB", "japanese", "Japanese Calendar"},
+    {"calendar", "long", "en-GB", "islamic", "Hijri Calendar"},
+    {"calendar", "long", "en-GB", "chinese", "Chinese Calendar"},
+    {"language", "standard", "en-GB", "en-GB", "English (United Kingdom)"},
+    {"language", "standard", "en-GB", "en-US", "English (United States)"},
+    {"language", "standard", "en-GB", "fr-CA", "French (Canada)"},
+    {"language", "standard", "en-GB", "de-AT", "German (Austria)"},
+    {"language", "dialect", "en-GB", "en-GB", "British English"},
+    {"language", "dialect", "en-GB", "en-US", "American English"},
+    {"language", "dialect", "en-GB", "fr-CA", "Canadian French"},
+    {"language", "dialect", "en-GB", "de-AT", "Austrian German"},
+    {"language", "long", "fr-FR", "en", "anglais"},
+    {"language", "long", "fr-FR", "en-GB", "anglais britannique"},
+    {"language", "long", "fr-FR", "en-US", "anglais américain"},
+    {"language", "long", "fr-FR", "fr", "français"},
+    {"language", "long", "fr-FR", "fr-CA", "français canadien"},
+    {"language", "long", "fr-FR", "de", "allemand"},
+    {"language", "long", "fr-FR", "de-AT", "allemand autrichien"},
+    {"language", "long", "fr-FR", "es", "espagnol"},
+    {"language", "long", "fr-FR", "ja", "japonais"},
+    {"language", "long", "fr-FR", "zh", "chinois"},
+    {"language", "long", "fr-FR", "ar", "arabe"},
+    {"language", "long", "fr-FR", "und", "root"},
+    {"region", "long", "fr-FR", "US", "États-Unis"},
+    {"region", "long", "fr-FR", "GB", "Royaume-Uni"},
+    {"region", "long", "fr-FR", "FR", "France"},
+    {"region", "long", "fr-FR", "DE", "Allemagne"},
+    {"region", "long", "fr-FR", "GH", "Ghana"},
+    {"region", "long", "fr-FR", "NG", "Nigeria"},
+    {"region", "long", "fr-FR", "JP", "Japon"},
+    {"region", "long", "fr-FR", "CN", "Chine"},
+    {"region", "long", "fr-FR", "IT", "Italie"},
+    {"region", "long", "fr-FR", "ES", "Espagne"},
+    {"region", "long", "fr-FR", "AC", "Île de l’Ascension"},
+    {"region", "long", "fr-FR", "ZZ", "région inconnue"},
+    {"region", "long", "fr-FR", "001", "Monde"},
+    {"region", "long", "fr-FR", "EU", "Union européenne"},
+    {"region", "long", "fr-FR", "UN", "Nations Unies"},
+    {"script", "long", "fr-FR", "Latn", "latin"},
+    {"script", "long", "fr-FR", "Cyrl", "cyrillique"},
+    {"script", "long", "fr-FR", "Arab", "arabe"},
+    {"script", "long", "fr-FR", "Hans", "simplifié"},
+    {"script", "long", "fr-FR", "Hant", "traditionnel"},
+    {"script", "long", "fr-FR", "Grek", "grec"},
+    {"script", "long", "fr-FR", "Hebr", "hébreu"},
+    {"script", "long", "fr-FR", "Zzzz", "écriture inconnue"},
+    {"currency", "long", "fr-FR", "USD", "dollar des États-Unis"},
+    {"currency", "long", "fr-FR", "EUR", "euro"},
+    {"currency", "long", "fr-FR", "GBP", "livre sterling"},
+    {"currency", "long", "fr-FR", "JPY", "yen japonais"},
+    {"currency", "long", "fr-FR", "GHS", "cédi ghanéen"},
+    {"currency", "long", "fr-FR", "NGN", "naira nigérian"},
+    {"currency", "long", "fr-FR", "CHF", "franc suisse"},
+    {"currency", "long", "fr-FR", "CAD", "dollar canadien"},
+    {"currency", "long", "fr-FR", "XXX", "devise inconnue ou non valide"},
+    {"currency", "long", "fr-FR", "XAU", "or"},
+    {"dateTimeField", "long", "fr-FR", "year", "année"},
+    {"dateTimeField", "long", "fr-FR", "month", "mois"},
+    {"dateTimeField", "long", "fr-FR", "day", "jour"},
+    {"dateTimeField", "long", "fr-FR", "hour", "heure"},
+    {"dateTimeField", "long", "fr-FR", "minute", "minute"},
+    {"dateTimeField", "long", "fr-FR", "second", "seconde"},
+    {"dateTimeField", "long", "fr-FR", "weekday", "jour de la semaine"},
+    {"dateTimeField", "long", "fr-FR", "era", "ère"},
+    {"dateTimeField", "long", "fr-FR", "quarter", "trimestre"},
+    {"dateTimeField", "long", "fr-FR", "dayPeriod", "cadran"},
+    {"dateTimeField", "long", "fr-FR", "timeZoneName", "fuseau horaire"},
+    {"language", "short", "fr-FR", "en", "anglais"},
+    {"language", "short", "fr-FR", "en-GB", "anglais britannique"},
+    {"language", "short", "fr-FR", "en-US", "anglais américain"},
+    {"language", "short", "fr-FR", "fr", "français"},
+    {"language", "short", "fr-FR", "fr-CA", "français canadien"},
+    {"language", "short", "fr-FR", "de", "allemand"},
+    {"language", "short", "fr-FR", "de-AT", "allemand autrichien"},
+    {"language", "short", "fr-FR", "es", "espagnol"},
+    {"language", "short", "fr-FR", "ja", "japonais"},
+    {"language", "short", "fr-FR", "zh", "chinois"},
+    {"language", "short", "fr-FR", "ar", "arabe"},
+    {"language", "short", "fr-FR", "und", "root"},
+    {"region", "short", "fr-FR", "US", "É.-U."},
+    {"region", "short", "fr-FR", "GB", "R.-U."},
+    {"region", "short", "fr-FR", "FR", "France"},
+    {"region", "short", "fr-FR", "DE", "Allemagne"},
+    {"region", "short", "fr-FR", "GH", "Ghana"},
+    {"region", "short", "fr-FR", "NG", "Nigeria"},
+    {"region", "short", "fr-FR", "JP", "Japon"},
+    {"region", "short", "fr-FR", "CN", "Chine"},
+    {"region", "short", "fr-FR", "IT", "Italie"},
+    {"region", "short", "fr-FR", "ES", "Espagne"},
+    {"region", "short", "fr-FR", "AC", "Île de l’Ascension"},
+    {"region", "short", "fr-FR", "ZZ", "région inconnue"},
+    {"region", "short", "fr-FR", "001", "Monde"},
+    {"region", "short", "fr-FR", "EU", "Union européenne"},
+    {"region", "short", "fr-FR", "UN", "ONU"},
+    {"script", "short", "fr-FR", "Latn", "latin"},
+    {"script", "short", "fr-FR", "Cyrl", "cyrillique"},
+    {"script", "short", "fr-FR", "Arab", "arabe"},
+    {"script", "short", "fr-FR", "Hans", "simplifié"},
+    {"script", "short", "fr-FR", "Hant", "traditionnel"},
+    {"script", "short", "fr-FR", "Grek", "grec"},
+    {"script", "short", "fr-FR", "Hebr", "hébreu"},
+    {"script", "short", "fr-FR", "Zzzz", "écriture inconnue"},
+    {"currency", "short", "fr-FR", "USD", "dollar des États-Unis"},
+    {"currency", "short", "fr-FR", "EUR", "euro"},
+    {"currency", "short", "fr-FR", "GBP", "livre sterling"},
+    {"currency", "short", "fr-FR", "JPY", "yen japonais"},
+    {"currency", "short", "fr-FR", "GHS", "cédi ghanéen"},
+    {"currency", "short", "fr-FR", "NGN", "naira nigérian"},
+    {"currency", "short", "fr-FR", "CHF", "franc suisse"},
+    {"currency", "short", "fr-FR", "CAD", "dollar canadien"},
+    {"currency", "short", "fr-FR", "XXX", "devise inconnue ou non valide"},
+    {"currency", "short", "fr-FR", "XAU", "or"},
+    {"dateTimeField", "short", "fr-FR", "year", "an"},
+    {"dateTimeField", "short", "fr-FR", "month", "m."},
+    {"dateTimeField", "short", "fr-FR", "day", "j"},
+    {"dateTimeField", "short", "fr-FR", "hour", "h"},
+    {"dateTimeField", "short", "fr-FR", "minute", "min"},
+    {"dateTimeField", "short", "fr-FR", "second", "s"},
+    {"dateTimeField", "short", "fr-FR", "weekday", "j (sem.)"},
+    {"dateTimeField", "short", "fr-FR", "era", "ère"},
+    {"dateTimeField", "short", "fr-FR", "quarter", "trim."},
+    {"dateTimeField", "short", "fr-FR", "dayPeriod", "cadran"},
+    {"dateTimeField", "short", "fr-FR", "timeZoneName", "fuseau horaire"},
+    {"calendar", "long", "fr-FR", "gregory", "calendrier grégorien"},
+    {"calendar", "long", "fr-FR", "buddhist", "calendrier bouddhiste"},
+    {"calendar", "long", "fr-FR", "japanese", "calendrier japonais"},
+    {"calendar", "long", "fr-FR", "islamic", "calendrier hégirien"},
+    {"calendar", "long", "fr-FR", "chinese", "calendrier chinois"},
+    {"language", "standard", "fr-FR", "en-GB", "anglais (Royaume-Uni)"},
+    {"language", "standard", "fr-FR", "en-US", "anglais (États-Unis)"},
+    {"language", "standard", "fr-FR", "fr-CA", "français (Canada)"},
+    {"language", "standard", "fr-FR", "de-AT", "allemand (Autriche)"},
+    {"language", "dialect", "fr-FR", "en-GB", "anglais britannique"},
+    {"language", "dialect", "fr-FR", "en-US", "anglais américain"},
+    {"language", "dialect", "fr-FR", "fr-CA", "français canadien"},
+    {"language", "dialect", "fr-FR", "de-AT", "allemand autrichien"},
+    {"language", "long", "de-DE", "en", "Englisch"},
+    {"language", "long", "de-DE", "en-GB", "Englisch (Vereinigtes Königreich)"},
+    {"language", "long", "de-DE", "en-US", "Englisch (Vereinigte Staaten)"},
+    {"language", "long", "de-DE", "fr", "Französisch"},
+    {"language", "long", "de-DE", "fr-CA", "Französisch (Kanada)"},
+    {"language", "long", "de-DE", "de", "Deutsch"},
+    {"language", "long", "de-DE", "de-AT", "Österreichisches Deutsch"},
+    {"language", "long", "de-DE", "es", "Spanisch"},
+    {"language", "long", "de-DE", "ja", "Japanisch"},
+    {"language", "long", "de-DE", "zh", "Chinesisch"},
+    {"language", "long", "de-DE", "ar", "Arabisch"},
+    {"language", "long", "de-DE", "und", "root"},
+    {"region", "long", "de-DE", "US", "Vereinigte Staaten"},
+    {"region", "long", "de-DE", "GB", "Vereinigtes Königreich"},
+    {"region", "long", "de-DE", "FR", "Frankreich"},
+    {"region", "long", "de-DE", "DE", "Deutschland"},
+    {"region", "long", "de-DE", "GH", "Ghana"},
+    {"region", "long", "de-DE", "NG", "Nigeria"},
+    {"region", "long", "de-DE", "JP", "Japan"},
+    {"region", "long", "de-DE", "CN", "China"},
+    {"region", "long", "de-DE", "IT", "Italien"},
+    {"region", "long", "de-DE", "ES", "Spanien"},
+    {"region", "long", "de-DE", "AC", "Ascension"},
+    {"region", "long", "de-DE", "ZZ", "Unbekannte Region"},
+    {"region", "long", "de-DE", "001", "Welt"},
+    {"region", "long", "de-DE", "EU", "Europäische Union"},
+    {"region", "long", "de-DE", "UN", "Vereinte Nationen"},
+    {"script", "long", "de-DE", "Latn", "Lateinisch"},
+    {"script", "long", "de-DE", "Cyrl", "Kyrillisch"},
+    {"script", "long", "de-DE", "Arab", "Arabisch"},
+    {"script", "long", "de-DE", "Hans", "Vereinfacht"},
+    {"script", "long", "de-DE", "Hant", "Traditionell"},
+    {"script", "long", "de-DE", "Grek", "Griechisch"},
+    {"script", "long", "de-DE", "Hebr", "Hebräisch"},
+    {"script", "long", "de-DE", "Zzzz", "Unbekannte Schrift"},
+    {"currency", "long", "de-DE", "USD", "US-Dollar"},
+    {"currency", "long", "de-DE", "EUR", "Euro"},
+    {"currency", "long", "de-DE", "GBP", "Britisches Pfund"},
+    {"currency", "long", "de-DE", "JPY", "Japanischer Yen"},
+    {"currency", "long", "de-DE", "GHS", "Ghanaischer Cedi"},
+    {"currency", "long", "de-DE", "NGN", "Nigerianischer Naira"},
+    {"currency", "long", "de-DE", "CHF", "Schweizer Franken"},
+    {"currency", "long", "de-DE", "CAD", "Kanadischer Dollar"},
+    {"currency", "long", "de-DE", "XXX", "Unbekannte Währung"},
+    {"currency", "long", "de-DE", "XAU", "Unze Gold"},
+    {"dateTimeField", "long", "de-DE", "year", "Jahr"},
+    {"dateTimeField", "long", "de-DE", "month", "Monat"},
+    {"dateTimeField", "long", "de-DE", "day", "Tag"},
+    {"dateTimeField", "long", "de-DE", "hour", "Stunde"},
+    {"dateTimeField", "long", "de-DE", "minute", "Minute"},
+    {"dateTimeField", "long", "de-DE", "second", "Sekunde"},
+    {"dateTimeField", "long", "de-DE", "weekday", "Wochentag"},
+    {"dateTimeField", "long", "de-DE", "era", "Epoche"},
+    {"dateTimeField", "long", "de-DE", "quarter", "Quartal"},
+    {"dateTimeField", "long", "de-DE", "dayPeriod", "Tageshälfte"},
+    {"dateTimeField", "long", "de-DE", "timeZoneName", "Zeitzone"},
+    {"language", "short", "de-DE", "en", "Englisch"},
+    {"language", "short", "de-DE", "en-GB", "Englisch (GB)"},
+    {"language", "short", "de-DE", "en-US", "Englisch (USA)"},
+    {"language", "short", "de-DE", "fr", "Französisch"},
+    {"language", "short", "de-DE", "fr-CA", "Französisch (Kanada)"},
+    {"language", "short", "de-DE", "de", "Deutsch"},
+    {"language", "short", "de-DE", "de-AT", "Österreichisches Deutsch"},
+    {"language", "short", "de-DE", "es", "Spanisch"},
+    {"language", "short", "de-DE", "ja", "Japanisch"},
+    {"language", "short", "de-DE", "zh", "Chinesisch"},
+    {"language", "short", "de-DE", "ar", "Arabisch"},
+    {"language", "short", "de-DE", "und", "root"},
+    {"region", "short", "de-DE", "US", "USA"},
+    {"region", "short", "de-DE", "GB", "UK"},
+    {"region", "short", "de-DE", "FR", "Frankreich"},
+    {"region", "short", "de-DE", "DE", "Deutschland"},
+    {"region", "short", "de-DE", "GH", "Ghana"},
+    {"region", "short", "de-DE", "NG", "Nigeria"},
+    {"region", "short", "de-DE", "JP", "Japan"},
+    {"region", "short", "de-DE", "CN", "China"},
+    {"region", "short", "de-DE", "IT", "Italien"},
+    {"region", "short", "de-DE", "ES", "Spanien"},
+    {"region", "short", "de-DE", "AC", "Ascension"},
+    {"region", "short", "de-DE", "ZZ", "Unbekannte Region"},
+    {"region", "short", "de-DE", "001", "Welt"},
+    {"region", "short", "de-DE", "EU", "Europäische Union"},
+    {"region", "short", "de-DE", "UN", "UN"},
+    {"script", "short", "de-DE", "Latn", "Lateinisch"},
+    {"script", "short", "de-DE", "Cyrl", "Kyrillisch"},
+    {"script", "short", "de-DE", "Arab", "Arabisch"},
+    {"script", "short", "de-DE", "Hans", "Vereinfacht"},
+    {"script", "short", "de-DE", "Hant", "Traditionell"},
+    {"script", "short", "de-DE", "Grek", "Griechisch"},
+    {"script", "short", "de-DE", "Hebr", "Hebräisch"},
+    {"script", "short", "de-DE", "Zzzz", "Unbekannte Schrift"},
+    {"currency", "short", "de-DE", "USD", "US-Dollar"},
+    {"currency", "short", "de-DE", "EUR", "Euro"},
+    {"currency", "short", "de-DE", "GBP", "Britisches Pfund"},
+    {"currency", "short", "de-DE", "JPY", "Japanischer Yen"},
+    {"currency", "short", "de-DE", "GHS", "Ghanaischer Cedi"},
+    {"currency", "short", "de-DE", "NGN", "Nigerianischer Naira"},
+    {"currency", "short", "de-DE", "CHF", "Schweizer Franken"},
+    {"currency", "short", "de-DE", "CAD", "Kanadischer Dollar"},
+    {"currency", "short", "de-DE", "XXX", "Unbekannte Währung"},
+    {"currency", "short", "de-DE", "XAU", "Unze Gold"},
+    {"dateTimeField", "short", "de-DE", "year", "Jahr"},
+    {"dateTimeField", "short", "de-DE", "month", "Mon."},
+    {"dateTimeField", "short", "de-DE", "day", "Tag"},
+    {"dateTimeField", "short", "de-DE", "hour", "Std."},
+    {"dateTimeField", "short", "de-DE", "minute", "Min."},
+    {"dateTimeField", "short", "de-DE", "second", "Sek."},
+    {"dateTimeField", "short", "de-DE", "weekday", "Wochentag"},
+    {"dateTimeField", "short", "de-DE", "era", "Ep."},
+    {"dateTimeField", "short", "de-DE", "quarter", "Quart."},
+    {"dateTimeField", "short", "de-DE", "dayPeriod", "Tageshälfte"},
+    {"dateTimeField", "short", "de-DE", "timeZoneName", "Zeitzone"},
+    {"calendar", "long", "de-DE", "gregory", "Gregorianischer Kalender"},
+    {"calendar", "long", "de-DE", "buddhist", "Buddhistischer Kalender"},
+    {"calendar", "long", "de-DE", "japanese", "Japanischer Kalender"},
+    {"calendar", "long", "de-DE", "islamic", "Hidschra-Kalender"},
+    {"calendar", "long", "de-DE", "chinese", "Chinesischer Kalender"},
+    {"language", "standard", "de-DE", "en-GB", "Englisch (Vereinigtes Königreich)"},
+    {"language", "standard", "de-DE", "en-US", "Englisch (Vereinigte Staaten)"},
+    {"language", "standard", "de-DE", "fr-CA", "Französisch (Kanada)"},
+    {"language", "standard", "de-DE", "de-AT", "Deutsch (Österreich)"},
+    {"language", "dialect", "de-DE", "en-GB", "Englisch (Vereinigtes Königreich)"},
+    {"language", "dialect", "de-DE", "en-US", "Englisch (Vereinigte Staaten)"},
+    {"language", "dialect", "de-DE", "fr-CA", "Französisch (Kanada)"},
+    {"language", "dialect", "de-DE", "de-AT", "Österreichisches Deutsch"},
+    {"dateTimeField", "narrow", "en-US", "year", "yr"},
+    {"dateTimeField", "narrow", "en-US", "month", "mo"},
+    {"dateTimeField", "narrow", "en-US", "day", "day"},
+    {"dateTimeField", "narrow", "en-US", "hour", "hr"},
+    {"dateTimeField", "narrow", "en-US", "minute", "min"},
+    {"dateTimeField", "narrow", "en-US", "second", "sec"},
+    {"dateTimeField", "narrow", "en-US", "weekday", "day of wk."},
+    {"dateTimeField", "narrow", "en-US", "era", "era"},
+    {"dateTimeField", "narrow", "en-US", "quarter", "qtr"},
+    {"dateTimeField", "narrow", "en-US", "dayPeriod", "AM/PM"},
+    {"dateTimeField", "narrow", "en-US", "timeZoneName", "zone"},
+    {"dateTimeField", "narrow", "en-GB", "year", "yr"},
+    {"dateTimeField", "narrow", "en-GB", "month", "mo"},
+    {"dateTimeField", "narrow", "en-GB", "day", "day"},
+    {"dateTimeField", "narrow", "en-GB", "hour", "hr"},
+    {"dateTimeField", "narrow", "en-GB", "minute", "min"},
+    {"dateTimeField", "narrow", "en-GB", "second", "sec"},
+    {"dateTimeField", "narrow", "en-GB", "weekday", "day of wk"},
+    {"dateTimeField", "narrow", "en-GB", "era", "era"},
+    {"dateTimeField", "narrow", "en-GB", "quarter", "qtr"},
+    {"dateTimeField", "narrow", "en-GB", "dayPeriod", "am/pm"},
+    {"dateTimeField", "narrow", "en-GB", "timeZoneName", "zone"},
+    {"dateTimeField", "narrow", "fr-FR", "year", "a"},
+    {"dateTimeField", "narrow", "fr-FR", "month", "m."},
+    {"dateTimeField", "narrow", "fr-FR", "day", "j"},
+    {"dateTimeField", "narrow", "fr-FR", "hour", "h"},
+    {"dateTimeField", "narrow", "fr-FR", "minute", "min"},
+    {"dateTimeField", "narrow", "fr-FR", "second", "s"},
+    {"dateTimeField", "narrow", "fr-FR", "weekday", "j (sem.)"},
+    {"dateTimeField", "narrow", "fr-FR", "era", "ère"},
+    {"dateTimeField", "narrow", "fr-FR", "quarter", "trim."},
+    {"dateTimeField", "narrow", "fr-FR", "dayPeriod", "cadran"},
+    {"dateTimeField", "narrow", "fr-FR", "timeZoneName", "fuseau horaire"},
+    {"dateTimeField", "narrow", "de-DE", "year", "J"},
+    {"dateTimeField", "narrow", "de-DE", "month", "M"},
+    {"dateTimeField", "narrow", "de-DE", "day", "Tag"},
+    {"dateTimeField", "narrow", "de-DE", "hour", "Std."},
+    {"dateTimeField", "narrow", "de-DE", "minute", "Min."},
+    {"dateTimeField", "narrow", "de-DE", "second", "Sek."},
+    {"dateTimeField", "narrow", "de-DE", "weekday", "Wochent."},
+    {"dateTimeField", "narrow", "de-DE", "era", "E"},
+    {"dateTimeField", "narrow", "de-DE", "quarter", "Q"},
+    {"dateTimeField", "narrow", "de-DE", "dayPeriod", "Tagesh."},
+    {"dateTimeField", "narrow", "de-DE", "timeZoneName", "Zeitz."},
+};
+
+struct DisplayNamesState : JsExotic {
+    std::string locale{"en-US"};
+    std::string type{"region"};
+    std::string style{"long"};
+    std::string fallback{"code"};
+    std::string language_display{"dialect"};
+};
+
+bool display_alpha(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+bool display_digit(char c) { return c >= '0' && c <= '9'; }
+
+bool display_all(const std::string& text, bool (*test)(char)) {
+    if (text.empty()) return false;
+    for (const char c : text) {
+        if (!test(c)) return false;
+    }
+    return true;
+}
+
+std::string display_lower(const std::string& text) {
+    std::string out = text;
+    for (char& c : out) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
+    }
+    return out;
+}
+
+std::string display_upper(const std::string& text) {
+    std::string out = text;
+    for (char& c : out) {
+        if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 32);
+    }
+    return out;
+}
+
+bool display_keyword(const char* const* keywords, std::size_t count, const std::string& code) {
+    for (std::size_t i = 0; i < count; ++i) {
+        if (code == keywords[i]) return true;
+    }
+    return false;
+}
+
+/// A language tag as §12.2.1 wants one: a language subtag, and at most one
+/// region subtag after it.
+bool display_language_code(const std::string& code) {
+    const std::vector<std::string> parts = split_tag(code);
+    if (parts.empty() || parts.size() > 2) return false;
+    if (parts[0].size() < 2 || parts[0].size() > 3 || !display_all(parts[0], display_alpha)) return false;
+    if (parts.size() == 1) return true;
+    const std::string& region = parts[1];
+    if (region.size() == 2 && display_all(region, display_alpha)) return true;
+    return region.size() == 3 && display_all(region, display_digit);
+}
+
+const char* const kDisplayCalendars[] = {"gregory", "buddhist", "japanese", "islamic", "chinese"};
+const char* const kDisplayFields[] = {"year", "month", "day", "hour", "minute", "second",
+                                      "weekday", "era", "quarter", "dayPeriod", "timeZoneName"};
+
+bool display_code_well_formed(const DisplayNamesState& state, const std::string& code) {
+    if (state.type == "language") return display_language_code(code);
+    if (state.type == "region") {
+        return (code.size() == 2 && display_all(code, display_alpha)) ||
+               (code.size() == 3 && display_all(code, display_digit));
+    }
+    if (state.type == "script") return code.size() == 4 && display_all(code, display_alpha);
+    if (state.type == "currency") return code.size() == 3 && display_all(code, display_alpha);
+    if (state.type == "calendar") return display_keyword(kDisplayCalendars, 5, code);
+    return display_keyword(kDisplayFields, 11, code);
+}
+
+/// The code as the table spells it: ICU lowercases a language and uppercases a
+/// currency, and reads a region, a script and a keyword as written.
+std::string display_code_as_written(const DisplayNamesState& state, const std::string& code) {
+    if (state.type == "language") {
+        // A language subtag is lowercase and a region subtag uppercase, so
+        // `EN-gb` reads as `en-GB` before the table is asked.
+        const std::vector<std::string> parts = split_tag(code);
+        if (parts.size() == 1) return display_lower(parts[0]);
+        return display_lower(parts[0]) + "-" + display_upper(parts[1]);
+    }
+    if (state.type == "currency") return display_upper(code);
+    return code;
+}
+
+/// `narrow` answers another style's names, per type, as Node's own does.
+const char* display_style_key(const DisplayNamesState& state) {
+    if (state.style != "narrow") return state.style.c_str();
+    if (state.type == "region") return "short";
+    if (state.type == "dateTimeField") return "narrow";
+    return "long";
+}
+
+const char* display_name_for(const DisplayNamesState& state, const std::string& code) {
+    const std::string style = display_style_key(state);
+    const bool standard = state.type == "language" && state.language_display == "standard";
+    for (const DisplayNameRow& row : kDisplayNames) {
+        if (state.type != row.type) continue;
+        if (standard != (std::string(row.style) == "standard")) continue;
+        if (!standard && style != row.style) continue;
+        if (state.locale != row.locale) continue;
+        if (code == row.code) return row.name;
+    }
+    return nullptr;
+}
+
+void apply_display_options(const JsValue& options, DisplayNamesState& state) {
+    if (options.is_undefined()) js_throw_type_error("invalid_argument");
+    if (!options.is_object_like()) js_throw_type_error("invalid_argument");
+    read_list_matcher_option(options, "Intl.DisplayNames", false);
+
+    const JsValue type_val = options.get_property("type");
+    if (type_val.is_undefined()) js_throw_type_error("invalid_argument");
+    const std::string type = js_to_string(type_val);
+    static const char* const types[] = {"language", "region", "script", "currency", "calendar",
+                                        "dateTimeField"};
+    if (!display_keyword(types, 6, type)) {
+        js_throw_range_error("Value " + type + " out of range for Intl.DisplayNames options property type");
+    }
+    state.type = type;
+
+    const JsValue style_val = options.get_property("style");
+    if (!style_val.is_undefined()) {
+        const std::string style = js_to_string(style_val);
+        if (style != "long" && style != "short" && style != "narrow") {
+            js_throw_range_error("Value " + style + " out of range for Intl.DisplayNames options property style");
+        }
+        state.style = style;
+    }
+
+    const JsValue fallback_val = options.get_property("fallback");
+    if (!fallback_val.is_undefined()) {
+        const std::string fallback = js_to_string(fallback_val);
+        if (fallback != "code" && fallback != "none") {
+            js_throw_range_error("Value " + fallback +
+                                 " out of range for Intl.DisplayNames options property fallback");
+        }
+        state.fallback = fallback;
+    }
+
+    if (state.type == "language") {
+        const JsValue display_val = options.get_property("languageDisplay");
+        if (!display_val.is_undefined()) {
+            const std::string display = js_to_string(display_val);
+            if (display != "dialect" && display != "standard") {
+                js_throw_range_error("Value " + display +
+                                     " out of range for Intl.DisplayNames options property languageDisplay");
+            }
+            state.language_display = display;
+        }
+    }
+}
+
+JsValue construct_display_names(Args args, JsObject* fallback_proto) {
+    if (JsValue::current_requires_new()) {
+        js_throw_type_error("Constructor Intl.DisplayNames requires 'new'");
+    }
+    JsObject* prototype = fallback_proto;
+    if (const JsValue* derived = JsValue::current_derived_this()) {
+        if (derived->is_object_like() && derived->object_val->prototype) {
+            prototype = derived->object_val->prototype;
+        }
+    } else if (const JsValue* target = JsValue::current_new_target()) {
+        if (JsIntrinsics* realm = target->function_realm()) {
+            if (realm->intl_displaynames_proto) prototype = realm->intl_displaynames_proto;
+        }
+    }
+
+    const JsValue locales_arg = args.empty() ? JsValue::make_undefined() : args[0];
+    const JsValue options_arg = args.size() > 1 ? args[1] : JsValue::make_undefined();
+    const std::vector<std::string> requested = canonical_locales(locales_arg);
+
+    DisplayNamesState state;
+    apply_display_options(options_arg, state);
+    state.locale = resolve_list_locale(requested);
+
+    JsObject* cell = Heap::default_heap().allocate_object();
+    cell->prototype = prototype ? prototype : JsIntrinsics::get().object_proto;
+    cell->exotic = std::make_shared<DisplayNamesState>(state);
+    return JsValue::make_object(cell);
+}
+
+DisplayNamesState* display_names_of(const char* what) {
+    DisplayNamesState* state = exotic_of<DisplayNamesState>(JsValue::current_this());
+    if (!state) {
+        js_throw_type_error(std::string("Method Intl.DisplayNames.prototype.") + what +
+                            " called on incompatible receiver");
+    }
+    return state;
+}
+
 
 } // namespace
 
@@ -2943,6 +3702,55 @@ void install_intl_builtins(JsEnvironment& global) {
         return string_array(supported);
     });
 
+    // ---- Intl.DisplayNames --------------------------------------------------
+    JsObject* display_proto = Heap::default_heap().allocate_object();
+    display_proto->prototype = intrinsics.object_proto;
+    intrinsics.intl_displaynames_proto = display_proto;
+    JsValue display_constructor = js_make_native("DisplayNames", 2, [display_proto](Args args) {
+        return construct_display_names(args, display_proto);
+    });
+
+    js_define_hidden(display_proto, "constructor", display_constructor);
+    display_constructor.define_property("prototype", JsValue::make_object(display_proto), 0);
+
+    js_define_method(display_proto, "resolvedOptions", 0, [](Args) {
+        const DisplayNamesState* state = display_names_of("resolvedOptions");
+        JsValue out = JsValue::make_object();
+        out.define_property("locale", JsValue::make_string(state->locale), PropertyMap::Default);
+        out.define_property("style", JsValue::make_string(state->style), PropertyMap::Default);
+        out.define_property("type", JsValue::make_string(state->type), PropertyMap::Default);
+        out.define_property("fallback", JsValue::make_string(state->fallback), PropertyMap::Default);
+        if (state->type == "language") {
+            out.define_property("languageDisplay", JsValue::make_string(state->language_display),
+                                PropertyMap::Default);
+        }
+        return out;
+    });
+
+    js_define_method(display_proto, "of", 1, [](Args args) {
+        const DisplayNamesState state = *display_names_of("of");
+        const JsValue arg = args.empty() ? JsValue::make_undefined() : args[0];
+        if (arg.is_undefined()) js_throw_range_error("invalid_argument");
+        const std::string written = js_to_string(arg);
+        if (!display_code_well_formed(state, written)) js_throw_range_error("invalid_argument");
+        const std::string code = display_code_as_written(state, written);
+        if (const char* name = display_name_for(state, code)) return JsValue::make_string(name);
+        if (state.fallback == "none") return JsValue::make_undefined();
+        return JsValue::make_string(written);
+    });
+
+    display_proto->properties.entry("@@toStringTag").second = JsValue::make_string("Intl.DisplayNames");
+    display_proto->properties.entry("@@toStringTag").flags = PropertyMap::Configurable;
+    js_define_method(display_constructor, "supportedLocalesOf", 1, [](Args args) {
+        read_list_matcher_option(args.size() > 1 ? args[1] : JsValue::make_undefined(),
+                                 "Intl.DisplayNames.supportedLocalesOf", true);
+        std::vector<std::string> supported;
+        for (const std::string& tag : canonical_locales(args.empty() ? JsValue::make_undefined() : args[0])) {
+            if (list_locale_supported(tag)) supported.push_back(tag);
+        }
+        return string_array(supported);
+    });
+
     // ---- Intl --------------------------------------------------------------
     JsValue intl = JsValue::make_object(Heap::default_heap().allocate_object());
     intl.define_property("NumberFormat", constructor, PropertyMap::Default);
@@ -2951,6 +3759,7 @@ void install_intl_builtins(JsEnvironment& global) {
     intl.define_property("Segmenter", segmenter_constructor, PropertyMap::Hidden);
     intl.define_property("PluralRules", plural_constructor, PropertyMap::Hidden);
     intl.define_property("Collator", collator_constructor, PropertyMap::Hidden);
+    intl.define_property("DisplayNames", display_constructor, PropertyMap::Hidden);
     js_define_method(intl, "getCanonicalLocales", 1, [](Args args) {
         return string_array(canonical_locales(args.empty() ? JsValue::make_undefined() : args[0]));
     });

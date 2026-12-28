@@ -99,6 +99,12 @@ enum class Display : uint8_t {
     FlowRoot
 };
 
+/// CSS UI appearance. The native checkbox/radio painter is used for every
+/// value except `none`; the legacy keywords keep their computed spelling.
+enum class Appearance : uint8_t {
+    None, Auto, Button, Textfield, Menulist, Checkbox, Radio, Searchfield, Textarea, Listbox
+};
+
 /// CSS `overflow` values (only "does this establish a BFC" matters to layout).
 enum class Overflow : uint8_t {
     Visible,
@@ -1357,6 +1363,9 @@ struct ComputedStyle {
     };
     std::vector<GridAutoRowDef> grid_auto_rows;
     std::vector<GridAutoRowDef> grid_auto_columns;
+
+    // CSS UI appearance is non-inherited; the UA gives checkbox/radio auto.
+    Appearance appearance{Appearance::None};
 
     // Transitions and Animations
     float opacity{1.0f};

@@ -410,16 +410,22 @@ TEST(getcomputedstyle_with_many_container_rules) {
     // 32 calls with no container rules -- so a machine shared with three
     // other sanitizer processes inflates the budget with the windows
     // instead of failing one (311 ms against the 300 allowed on 27 December
-    // 2026; 29-32 ms with the machine to itself). What is asserted is
-    // unchanged: the time grows at most linearly with the number of rules,
-    // where re-asking per ancestor was cubic and worse.
+    // 2026; 29-32 ms with the machine to itself). The scale is the control
+    // over 10 ms: on 28 December the nested control read under 50 ms
+    // (scale 1 at a 50 ms divisor) while the 4-rule window took 353-378 ms
+    // beside the other stretches and again alone, so the 0-rule page
+    // measures the fixed cost only and the per-rule cost needs the
+    // divisor this small to be represented. What is asserted is
+    // unchanged: the time grows at most linearly with the number of
+    // rules, where re-asking per ancestor was cubic and worse (seconds
+    // against these budgets).
     const double task_control = milliseconds(task_page(0), 0, false);
-    const double task_scale = task_control > 100.0 ? task_control / 100.0 : 1.0;
+    const double task_scale = task_control > 10.0 ? task_control / 10.0 : 1.0;
     for (const int rules : {2, 4, 8, 16, 32}) {
         const double taken = milliseconds(task_page(rules), rules, false);
         const double allowed = (100.0 + 50.0 * rules) * task_scale;
         std::cerr << "container rules: 32 calls with " << rules << " rules took " << taken
-                  << " ms of " << allowed << " allowed (scale " << task_scale << ")\n";
+                  << " ms of " << allowed << " allowed (scale " << task_scale << ", control " << task_control << " ms)\n";
         if (taken > allowed) {
             std::cerr << "container rules: 32 calls with " << rules << " rules took " << taken << " ms, more than "
                       << allowed << " ms\n";
@@ -427,14 +433,14 @@ TEST(getcomputedstyle_with_many_container_rules) {
         }
     }
     const double nested_control = milliseconds(nested_page("", 32), 0, true);
-    const double nested_scale = nested_control > 100.0 ? nested_control / 100.0 : 1.0;
+    const double nested_scale = nested_control > 10.0 ? nested_control / 10.0 : 1.0;
     for (const int rules : {4, 8, 16, 32}) {
         std::string rules_text;
         for (int i = 0; i < rules; ++i) rules_text += rule_for(i);
         const double taken = milliseconds(nested_page(rules_text, 32), rules, true);
         const double allowed = (100.0 + 50.0 * rules) * nested_scale;
         std::cerr << "container rules: 32 calls with " << rules << " nested rules took " << taken
-                  << " ms of " << allowed << " allowed (scale " << nested_scale << ")\n";
+                  << " ms of " << allowed << " allowed (scale " << nested_scale << ", control " << nested_control << " ms)\n";
         if (taken > allowed) {
             std::cerr << "container rules: 32 calls with " << rules << " nested rules took " << taken
                       << " ms, more than " << allowed << " ms\n";

@@ -395,6 +395,12 @@ public:
         return m_attributes;
     }
 
+    /// HTML's reflected Element? state for aria-activedescendant. An explicit
+    /// assignment is weak and is checked against the current tree scopes on
+    /// every read; null-namespace attribute mutations forget the assignment.
+    std::shared_ptr<Element> aria_active_descendant_element() const;
+    void set_aria_active_descendant_element(const std::shared_ptr<Element>& target);
+
     std::string inner_html() const;
     void set_inner_html(const std::string& html);
     std::string outer_html() const;
@@ -710,6 +716,7 @@ public:
     /// What almost no element has, kept out of the element itself: a page of
     /// 800,000 elements should not pay for three empty strings each.
     struct Rare {
+        std::weak_ptr<Element> explicit_active_descendant;
         uint64_t sheet_connection_epoch{0};
         uint64_t image_load_generation{0};
         bool suppress_sheet_children{false};

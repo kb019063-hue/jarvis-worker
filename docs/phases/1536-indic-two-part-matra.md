@@ -50,6 +50,15 @@ Focused HarfBuzz 12.1.0 / `uharfbuzz` 0.52.0 comparisons used the same font byte
 
 The controlled fonts and probe scripts are local measurement artifacts under `/tmp`; they are not added to Git. A 54-case stress comparison introduced no new differences versus the unmodified renderer. Its remaining repeated-virama/malformed-sequence differences are pre-existing broader Indic behavior, not acceptance evidence for this bounded pass.
 
+## Repository-wide verification
+
+- `make -j1 test` passed **1,320/1,320 engine suites** and **114 cross-origin checks**.
+- The `conformance`, `js-conformance`, `dom-conformance`, `url-conformance`, `xml-conformance`, `wpt`, and `diff-trees` targets passed. The HTML corpus reported **1,973/1,973**; WPT reported **19,006/20,137** passing subtests against its **19,001** floor, with no unlisted failure.
+- `diff-xml` passed after installing its declared `lxml` dependency: **4,000 documents, 0 differences**, and **3,000/3,000 round trips**.
+- `make -j1 fuzz` passed all seven parts: parser, pipeline, XML, media (**2,400 cases**), color, Brotli, and network mutations reported no findings.
+- `check_suites.py`, `check_docs.py --base origin/main`, and `check_numbers.py` report no failures.
+- The permitted focused `asan-suite` command built the sanitizer engine, but compiling the all-suites test object reached the sandbox's **3.8 GiB** limit with no swap and was stopped. It produced no sanitizer test result; the full sanitizer jobs remain CI's responsibility.
+
 ## Remaining limits
 
 - Full Indic/USE syllable reordering and font-specific `half`, `blwf`, `pstf`, `pref`, and related conjunct features are separate.

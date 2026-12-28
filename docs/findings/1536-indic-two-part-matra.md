@@ -21,7 +21,7 @@ The cluster side is equally important. Moving a slot without merging the corresp
 
 - `tests/suites/1536-indic-two-part-matra.cpp` passes with one `TEST`, covering both left matras, conjuncts, post-base matras, clusters, ZWNJ, a Latin control, and matched `ccmp`/`rlig` cases.
 - The same test fails against the unmodified renderer at the first glyph-order assertion.
-- Nukta regression: **237 cases, 10,265 checks, 0 failures**. Source-cluster, Latin mark-order, leading-mark, general normalization, and default-ignorable ligature suites also pass.
+- Nukta regression: **237 cases, 10,265 checks, 0 failures**. Source-cluster, Latin mark-order, leading-mark, general normalization, and default-ignorable ligature suites also pass; the full plain run passed **1,320/1,320 engine suites** and **114 cross-origin checks**.
 - Controlled HarfBuzz comparisons: fresh plain, `ccmp`, and `rlig` fonts each **48/48**; fresh `dev2` `ccmp` and `rlig` fonts each **48/48**; `955-full.ttf` **48/48**; and the focused 37-case set has **0 differences on each fresh font**.
 - A 54-case stress comparison introduced no new differences versus the unmodified renderer; residual malformed/repeated-virama differences are pre-existing and outside this bounded pass.
 

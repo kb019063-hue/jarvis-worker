@@ -18757,7 +18757,11 @@ void setup_style_sheet(Iface& I) {
         // And the other way round: a style rule, a group rule, a statement —
         // anything but an `@import` or another `@namespace` — may not be put
         // in front of a `@namespace` (measured, task 947; the browser answers
-        // HierarchyRequestError).
+        // HierarchyRequestError), nor in front of an `@import`: an import
+        // precedes every rule but the leading `@layer` statements, so a style
+        // rule, a media rule, a `@supports`, a `@keyframes`, a `@font-face` or
+        // a `@container` asked for at 0 of a sheet that opens with an import
+        // is refused the same way (measured, 28 December 2026; Chromium 158).
         if (rule && !rule->is_import() && !rule->is_namespace() && !rule->is_layer_statement()) {
             for (std::size_t i = index; i < state.sheet->rules.size(); ++i) {
                 const auto& held = state.sheet->rules[i];
@@ -18765,6 +18769,11 @@ void setup_style_sheet(Iface& I) {
                     throw_dom(realm, "HierarchyRequestError",
                               "Failed to execute 'insertRule' on 'CSSStyleSheet': a rule cannot be inserted "
                               "before a @namespace rule.");
+                }
+                if (held && held->is_import()) {
+                    throw_dom(realm, "HierarchyRequestError",
+                              "Failed to execute 'insertRule' on 'CSSStyleSheet': a rule cannot be inserted "
+                              "before an @import rule.");
                 }
             }
         }

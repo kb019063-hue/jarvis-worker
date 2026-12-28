@@ -19,6 +19,7 @@
 #include <iomanip>
 #include <algorithm>
 #include <cstring>
+#include <unordered_map>
 #include <unordered_set>
 #include <thread>
 
@@ -1154,6 +1155,41 @@ std::vector<uint8_t> BrowserShell::render_png_frame() {
     // Draw subtle focus outline and text input value overlay on form controls so
     // interactive `<input>` / `<button>` elements are visually clear in `--gui`.
     if (m_document) {
+        // Native checkbox/radio chrome lives in this overlay, outside the
+        // ordinary display list's opacity groups. Read the laid-out style once
+        // on demand and carry the product of ancestor opacities to its group.
+        struct NativeControlStyle {
+            Appearance appearance{Appearance::None};
+            float opacity{1.0f};
+        };
+        std::unordered_map<const Element*, NativeControlStyle> native_styles;
+        bool native_styles_ready = false;
+        auto native_style = [&](const Element& el) -> const NativeControlStyle* {
+            if (!native_styles_ready) {
+                native_styles_ready = true;
+                std::vector<std::pair<const LayoutBox*, float>> pending;
+                if (m_layout_root) pending.emplace_back(m_layout_root.get(), 1.0f);
+                while (!pending.empty()) {
+                    const auto [box, parent_opacity] = pending.back();
+                    pending.pop_back();
+                    const float opacity = parent_opacity * box->style->opacity;
+                    if (box->node && box->node->is_element()) {
+                        const auto& element = *box->node->as_element();
+                        if (!element.is_foreign() && element.tag_name() == "input") {
+                            const std::string type = forms::input_type(element);
+                            if (type == "checkbox" || type == "radio") {
+                                native_styles.emplace(&element, NativeControlStyle{box->style->appearance, opacity});
+                            }
+                        }
+                    }
+                    for (const auto& child : box->children) {
+                        if (child) pending.emplace_back(child.get(), opacity);
+                    }
+                }
+            }
+            const auto found = native_styles.find(&el);
+            return found == native_styles.end() ? nullptr : &found->second;
+        };
         DisplayList overlay;
         for_each_descendant(*m_document, [&](Node& n) {
             if (!n.is_element()) return true;
@@ -1171,8 +1207,11 @@ std::vector<uint8_t> BrowserShell::render_png_frame() {
                 const bool is_checkbox = (type == "checkbox");
                 const bool is_radio = (type == "radio");
                 if (is_checkbox || is_radio) {
+                    const NativeControlStyle* native = native_style(el);
+                    if (!native || native->appearance == Appearance::None || native->opacity <= 0.0f) return true;
                     const bool focused = (m_document->focused_element().get() == &el);
                     const bool is_checked = forms::checked(el);
+                    if (native->opacity < 1.0f) overlay.add(PushOpacityCommand{native->opacity});
                     // Checkbox/radio intrinsic rendering: a bordered box, not the
                     // text-field overlay that painted the default value "on".
                     DrawRectCommand bg;
@@ -1210,6 +1249,7 @@ std::vector<uint8_t> BrowserShell::render_png_frame() {
                             overlay.add(tick);
                         }
                     }
+                    if (native->opacity < 1.0f) overlay.add(PopOpacityCommand{});
                 } else {
                     const bool focused = (m_document->focused_element().get() == &el);
                     DrawRectCommand bg;

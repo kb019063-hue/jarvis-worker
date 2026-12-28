@@ -676,8 +676,6 @@ was when the last watch ended.
 | | | | |
 | ~~**A sticky box sticks to its scrollport**~~ **Done in Phase 1367** — `position: sticky` is a `Position`, in flow and a layer, shifted into its scrollport's view rectangle and clamped to its containing block ([phase](docs/phases/1367-a-sticky-box-sticks-to-its-scrollport.md), [finding](docs/findings/1367-sticky-was-a-word-the-cascade-dropped.md)) ([task](docs/tasks/1367-a-sticky-box-sticks-to-its-scrollport.md)) | | | |
 | | | | |
-| ~~**A sticky box is clamped to its containing block's content box, not its padding box**~~ **Done in Phase 1468** — the clamp reads the containing block's content box, as Chromium does ([phase](docs/phases/1468-a-sticky-box-is-clamped-to-its-content-box.md), [finding](docs/findings/1468-the-clamp-read-the-padding-box.md)) ([task](docs/tasks/1468-a-sticky-box-is-clamped-to-its-content-box.md)) | | | |
-| | | | |
 | ~~**The page's scroll height keeps the root element's bottom padding when the page overflows**~~ **Done in Phase 1495** — the root scrolls on its block axis, so its bottom padding joins the page's overflow as a scroll container's does ([phase](docs/phases/1495-the-page-keeps-the-root-s-bottom-padding-in-its-scroll-height.md), [finding](docs/findings/1495-the-root-is-a-scroller-on-its-block-axis.md)) ([task](docs/tasks/1495-the-page-keeps-the-root-s-bottom-padding-in-its-scroll-height.md)) | | | |
 | | | | |
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |

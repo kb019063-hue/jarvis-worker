@@ -121,6 +121,7 @@ SRCS = src/common/Color.cpp \
        src/js/IndexedDb.cpp \
        src/js/Worker.cpp \
        src/js/ServiceWorker.cpp \
+       src/js/DomWebrtcBindings.cpp \
        src/js/DomBindings.cpp \
        src/js/DomEventBindings.cpp \
        src/js/DomNodeBindings.cpp \

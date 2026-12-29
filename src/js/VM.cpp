@@ -5,6 +5,7 @@
 #include "litebird/js/IterationCursor.hpp"
 #include "litebird/dom/Element.hpp"
 #include "litebird/js/CacheStorage.hpp"
+#include "litebird/js/DomWebrtcBindings.hpp"
 #include "litebird/js/ServiceWorker.hpp"
 #include "litebird/js/EventLoop.hpp"
 #include "litebird/js/Promise.hpp"
@@ -519,6 +520,21 @@ void VM::init_builtins() {
         set_global("ServiceWorker", sw_globals.worker_ctor);
         win_obj.set_property("ServiceWorkerRegistration", sw_globals.registration_ctor);
         win_obj.set_property("ServiceWorker", sw_globals.worker_ctor);
+    }
+
+    // WebRTC, step 1 (docs/tasks/1368-webrtc-does-not-exist.md), as in the
+    // interpreter's realm: a window-only interface, so a worker's realm does
+    // not install it.
+    {
+        auto webrtc_globals = make_webrtc_globals();
+        set_global("RTCPeerConnection", webrtc_globals.peer_connection_ctor);
+        set_global("RTCSessionDescription", webrtc_globals.session_description_ctor);
+        set_global("RTCIceCandidate", webrtc_globals.ice_candidate_ctor);
+        set_global("RTCDataChannel", webrtc_globals.data_channel_ctor);
+        win_obj.set_property("RTCPeerConnection", webrtc_globals.peer_connection_ctor);
+        win_obj.set_property("RTCSessionDescription", webrtc_globals.session_description_ctor);
+        win_obj.set_property("RTCIceCandidate", webrtc_globals.ice_candidate_ctor);
+        win_obj.set_property("RTCDataChannel", webrtc_globals.data_channel_ctor);
     }
 
     // URL & URLSearchParams built-ins

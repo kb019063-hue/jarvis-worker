@@ -75,8 +75,8 @@ U+FFFD.
 
 ## The measure
 
-`make wpt`: **19,727 / 20,800 subtests in 507 files, 1,073 fail as listed, 0
-not listed**, six more passing than `main`'s 19,721, and six rows gone from
+`make wpt`: **19,735 / 20,800 subtests in 507 files, 1,065 fail as listed, 0
+not listed**, six more passing than `main`'s 19,729, and six rows gone from
 `tests/wpt/expected-failures.txt`. The word `lone-surrogate-in-fragment` has no
 rows left and is gone from `tests/wpt/README.md`'s table;
 `anchor-reflection-url-data` is one row rather than five.

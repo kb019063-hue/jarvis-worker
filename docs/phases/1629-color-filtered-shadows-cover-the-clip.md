@@ -39,3 +39,21 @@ Spatial filters, SVG filter primitives and filter chains still use the previous
 shadow path. Color-filter rounding, opacity rounding and partially covered clip
 edges still differ in some cases. The separate whole-bitmap snapshot cost is
 unmeasured.
+
+The local regression run passed all 1,384 engine suites in nine serial
+stretches and 114 cross-origin checks. For reproducibility, set
+`LITEBIRD_SUITE_CUTS` to
+`websocket_handshake_security_and_secure_transport,inner_html_of_an_xml_document_is_xml,deep_nesting_never_exhausts_the_native_stack,dom_trees_of_any_depth_can_be_walked_and_released,html_parser_void_element_with_a_slash_closes_nothing_else,svg_real_world_paths_arcs_gradients_use_clip_and_guards,text_codecs_are_installed_in_a_worker_scope,module_worker_static_graph_loading_and_refusal`
+and run `LITEBIRD_SUITE_SHARD=K/9 ./build/test_suite` for K from 0 through 8,
+then `./build/cross_origin_test`. Two monolithic `make test` runs failed on
+different legacy worker waits after the process grew near the sandbox memory
+limit; both suites passed alone. An earlier equal stretch failed in the legacy
+WebSocket handshake with `std::system_error`; that suite also passed alone.
+The serial cuts preserve and report those failures rather than claiming the
+monolithic runs passed.
+
+Render, HTML, JS, DOM, URL, XML and WPT conformance, tree and XML
+differentials, media/WebGL (25/25, plus 209/209 demux), and serial
+`make -j1 fuzz` passed. WPT reports 19,735/20,800 with no unlisted failures.
+The focused suite passed with address and undefined-behavior sanitizers using
+`make -j1 asan-suite 'CXX=g++ --param=ggc-min-expand=5 --param=ggc-min-heapsize=16384' SUITE=tests/suites/1629-color-filtered-shadow-composites.cpp`.

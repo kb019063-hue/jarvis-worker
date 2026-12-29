@@ -34,7 +34,17 @@ French path expands the general shortest decimal form: `1e18+128` prints
   the auto words, plural and rounding edges, exact `formatToParts` literals,
   locale tags, and English/German controls.
 - Existing English/German suites now assert that French is accepted rather than
-  refused.
+  refused. The targeted ASan/UBSan suite passes (the 3.9 GB sandbox restricts
+  its compilation to this suite with `SUITE_FILES=tests/suites/1628-intl-relativetimeformat-fr.cpp`).
+- The full unit set passes as two sequential stretches: 1,384 engine suites and
+  114 cross-origin checks. The single-process run twice hit the unrelated
+  worker startup timeout at 3,714 MB; the worker suite passes by itself.
+- Conformance: DOM trees 1,973/1,973, JS 1,202/1,203, DOM 678/678, URL
+  1,188/1,188, XML 1,718/1,718; WPT 19,735/20,800 with zero unlisted
+  failures. Four HTML differentials have zero differences; XML differential
+  has zero DIFFER across 4,000 documents. `make fuzz` passes: 400 parser
+  mutations, 400 pipeline runs, 600 XML mutations, 2,400 media cases, 5,009
+  color inputs, 2,000 Brotli mutations and 207 network cases, zero findings.
 
 Run:
 
@@ -42,6 +52,10 @@ Run:
 node tests/computed/1628-relativetimeformat-fr.js
 make -j2 suite SUITE=tests/suites/1628-intl-relativetimeformat-fr.cpp
 TRY_LOT="$PWD/build/litebird" bash tools/watch/try.sh tests/computed/1628-relativetimeformat-fr
+make -j2 test-in-stretches STRETCHES=balanced \
+  UNIT_SUITE_CUTS=worker_mime_policy_enforces_javascript_content_types UNIT_SUITE_LATE=1
+make -j2 asan-suite SUITE=tests/suites/1628-intl-relativetimeformat-fr.cpp \
+  SUITE_FILES=tests/suites/1628-intl-relativetimeformat-fr.cpp
 ```
 
 ## Still open

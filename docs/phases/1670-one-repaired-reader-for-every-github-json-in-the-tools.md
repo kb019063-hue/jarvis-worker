@@ -62,6 +62,39 @@ was exactly the call that could never be saved by a Python repair. It now pages 
 implementation on the live board: **2500 comments, byte-identical output**, so the change
 buys immunity at no cost in behaviour.
 
+## Two faults in the guard, both found by running it
+
+The first commit of this branch was wrong twice, and neither wrongness would have shown up in
+a test I had written myself.
+
+**`repair()` could break valid JSON.** It doubled any backslash it found before a `u`. But a
+payload holding an escaped backslash and then a literal `u00` is *already valid* — two
+backslashes are one escaped backslash, and the `u` after them is ordinary text — and doubling
+the last one of that even run makes the run odd, which **manufactures** the invalid escape
+instead of mending it. That shape is not exotic: it is precisely what GitHub emits when it
+escapes a source line into a patch body, so the guard would have corrupted the very reads the
+fleet makes of a pull request's files. The fix sets every legal pair aside behind a sentinel
+byte first, doubles only a backslash that stands alone, and restores the pairs. Two self-test
+cases pin it: the legal even run parses and keeps its literal, and `repair()` returns three
+valid documents byte-for-byte unchanged.
+
+**The fixture poisoned this pull request.** The malformed sequence was written literally, so
+that the test could feed it in. Committed, it entered the diff — and the diff is what
+`GET repos/.../pulls/N/files` returns. So #1670 made its own files payload unparseable, and
+`check_pr.py merge 1670` failed at column 33061 of that response with the exact error this
+branch exists to survive. `python3 tools/ci/check_pr.py merge 1670` was the command that found
+it; nothing in the test suite could have. The fixture now builds the sequence at runtime from
+`chr(92)`, and every file in the commit was scanned for an odd run before a `u` — zero.
+
+The second of these widened the finding, and is the reason the rule is written the way it is:
+**the vector is not the comment box.** A commit message started the 29 December outage (#1601),
+a comment body blinded the board itself, and a single line of committed source blinds the files
+API — which is on the path of every claim check in the repository, because `check_pr.py` lists
+a pull request's files before it says anything about whether it may merge. Any of the three can
+be produced by accident, by text that nobody meant as an attack, and in two of the three cases
+the author had no idea the shape was dangerous. Reading tolerantly is the only defence that
+covers all three.
+
 ## Refusing loudly is half the job
 
 `loads()` repairs one specific malformation and otherwise **raises**. It does not return

@@ -50,6 +50,21 @@ error page and a truncated response, and `lines()` reports which line failed. Th
 in the self-test precisely because the tempting implementation is the one that returns
 something.
 
+## The third surface, discovered by breaking it myself
+
+The table above said the vectors are a comment and a commit message. While landing the guard I
+added a third: **a committed source line**, because the pull-request *files* API returns the
+patch text, and a fixture written with the malformed sequence literally in it made this branch's
+own `files` response unparseable. The check that reads a pull request's files is on the path of
+`claim N` and `merge N`, so the tool that reports whether a pull request may land was disabled
+by the pull request it was asked about. It was caught by running the command, not by a test.
+
+Two consequences. The reader's tolerance has to cover patch text, not just prose — which is
+what the pairing fix is about, since escaped backslashes are the normal shape of source code in
+a diff. And a test fixture must not itself carry the hazard: the sequence is now assembled at
+runtime from `chr(92)`, with a comment saying so, because "clean that up into a literal" is the
+obvious next edit someone will make.
+
 ## What this finding generalises to
 
 Any mutable, untrusted field that the tooling parses is a fleet-wide dependency, not a per-page

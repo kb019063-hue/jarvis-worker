@@ -16,6 +16,7 @@
 #include "litebird/xml/XmlParser.hpp"
 #include "litebird/dom/ShadowRoot.hpp"
 #include "litebird/js/EventLoop.hpp"
+#include "litebird/js/IndexedDb.hpp"
 #include "litebird/js/Json.hpp"
 #include "litebird/js/Promise.hpp"
 #include "litebird/js/Streams.hpp"
@@ -1362,6 +1363,24 @@ void JsInterpreter::init_builtins() {
         win_obj.set_property("CacheStorage", cache_globals.storage_ctor);
         win_obj.set_property("Cache", cache_globals.cache_ctor);
         win_obj.set_property("caches", cache_globals.caches);
+    }
+    // IndexedDB, step 1 (docs/tasks/1368-indexeddb-does-not-exist.md): the
+    // factory and the interfaces its objects are made with, in memory, for
+    // this document's origin.
+    {
+        auto idb_globals = make_indexed_db_globals(cache_origin_key(request_context().document_url));
+        for (const auto& [name, value] : std::initializer_list<std::pair<const char*, JsValue>>{
+                 {"indexedDB", idb_globals.factory},
+                 {"IDBFactory", idb_globals.factory_ctor},
+                 {"IDBDatabase", idb_globals.database_ctor},
+                 {"IDBTransaction", idb_globals.transaction_ctor},
+                 {"IDBObjectStore", idb_globals.store_ctor},
+                 {"IDBRequest", idb_globals.request_ctor},
+                 {"IDBOpenDBRequest", idb_globals.open_request_ctor},
+                 {"IDBVersionChangeEvent", idb_globals.version_change_event_ctor}}) {
+            m_global_env->define(name, value);
+            win_obj.set_property(name, value);
+        }
     }
     // ServiceWorkerRegistration and ServiceWorker (Phase 1516): illegal
     // constructors whose prototypes the container's objects are made with.

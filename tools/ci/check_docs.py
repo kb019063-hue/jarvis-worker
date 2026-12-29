@@ -80,7 +80,10 @@ BUDGETS: dict[str, int] = {
 # 79,967 without the waiting rows before, 81,293 after, so
 # 82,000 leaves 707. The struck rows awaiting the landing
 # session's move (5,570 bytes of them on the day) return the room when they go.
-AGENTS_BUDGET = 82_000
+# Later the same day: raised again on the person's word, agents being
+# blocked from adding to AGENTS.md at 80,866 / 82,000 bytes (its rules
+# 38,676 / 40,000): 84,000 and 42,000 leave the same sort of room.
+AGENTS_BUDGET = 84_000
 
 # The rules of AGENTS.md: everything above the table "Open tasks". Until 30
 # November 2026 each rule stood there with what had happened to bring it
@@ -93,7 +96,7 @@ AGENTS_BUDGET = 82_000
 # request that takes the rules over the budget fails, and one that finds them
 # over it and does not add to them is told and passes.
 RULES = "docs/rules"
-RULES_BUDGET = 40_000
+RULES_BUDGET = 42_000  # raised with AGENTS_BUDGET, 29 December 2026 (above)
 
 # A heading that, added, means a write-up went into the wrong place.
 DRIFT: dict[str, re.Pattern[str]] = {

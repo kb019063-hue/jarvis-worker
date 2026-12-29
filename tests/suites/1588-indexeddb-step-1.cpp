@@ -36,7 +36,12 @@ TEST(indexeddb_step_1_store_and_requests) {
             var put1 = items.put({ id: 1, name: 'one' });
             var put2 = items.put({ id: 2, name: 'two' });
             var dup = items.add({ id: 1, name: 'again' });
-            dup.onerror = function () { note('add-dup:' + dup.error.name); };
+            dup.onerror = function (event) {
+                // A failed request aborts its transaction unless the page cancels
+                // the event (Phase 1642). This one means to go on.
+                event.preventDefault();
+                note('add-dup:' + dup.error.name);
+            };
             put1.onsuccess = function () { note('put1:' + put1.result); };
             put2.onsuccess = function () { note('put2:' + put2.result); };
             var count = items.count();

@@ -75,7 +75,12 @@ BUDGETS: dict[str, int] = {
 # open pull request held it; the ones that wait are not counted here, so
 # that this number is the rules and the list, and says the same whichever
 # pull requests happen to be open. 132 KB that day.
-AGENTS_BUDGET = 80_000
+# 29 December 2026: raised from 80,000 on the person's word for #1590, which
+# strikes the eight audited-done rows of docs/tasks/1574 and its own row:
+# 79,967 without the waiting rows before, 81,293 after, so
+# 82,000 leaves 707. The struck rows awaiting the landing
+# session's move (5,570 bytes of them on the day) return the room when they go.
+AGENTS_BUDGET = 82_000
 
 # The rules of AGENTS.md: everything above the table "Open tasks". Until 30
 # November 2026 each rule stood there with what had happened to bring it

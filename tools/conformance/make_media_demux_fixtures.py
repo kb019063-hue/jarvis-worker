@@ -910,6 +910,183 @@ def build_xing_hand_mp3(tmpdir: str) -> dict:
     }
 
 
+
+def hand_l1_stream(frames, pad_fn, sf0=0):
+    """A hand-built MPEG-1 Layer I stream: 32 bands, allocation 4 bits each
+    (band 0 allocated at 4 sample bits, the rest silent), one scalefactor,
+    twelve granules of samples - the specification's own layout."""
+    out = bytearray()
+    kbps, hz = 256, 44100
+    for f in range(frames):
+        pad = pad_fn(f)
+        h = bytearray()
+        h += bytes([0xFF, 0xFF])          # sync, MPEG-1, Layer I, no CRC
+        h += bytes([(8 << 4) | (0 << 2) | (pad << 1), 0xC0])
+        bits = []
+        for i in range(32):
+            val = 3 if i == 0 else 0
+            for k in range(3, -1, -1): bits.append((val >> k) & 1)
+        for k in range(5, -1, -1): bits.append((sf0 >> k) & 1)
+        for z in range(12):
+            val = (z % 8) + 2
+            for k in range(3, -1, -1): bits.append((val >> k) & 1)
+        while len(bits) % 8: bits.append(0)
+        payload = bytearray()
+        for i in range(0, len(bits), 8):
+            b = 0
+            for k in range(8): b = (b << 1) | bits[i + k]
+            payload.append(b)
+        size = (12 * kbps * 1000 // hz + pad) * 4
+        out += bytes(h) + bytes(payload) + bytes(size - len(h) - len(payload))
+    return bytes(out)
+
+
+def hand_l2_stream(frames, vals_fn, sf_fn):
+    """A hand-built MPEG-1 Layer II stream: 32 kbps mono 44.1 kHz (Table
+    B.2c, eight subbands), band 0 allocated at the grouped three-level
+    class, one scalefactor selection naming a single factor."""
+    out = bytearray()
+    base = 144 * 32000 // 44100
+    for f in range(frames):
+        h = bytearray()
+        h += bytes([0xFF, 0xFD])
+        h += bytes([(1 << 4) | (0 << 2), 0xC0])
+        bits = []
+        nbal = [4, 4, 3, 3, 3, 3, 3, 3]
+        for i in range(8):
+            val = 1 if i == 0 else 0
+            for k in range(nbal[i] - 1, -1, -1): bits.append((val >> k) & 1)
+        for k in range(1, -1, -1): bits.append((2 >> k) & 1)
+        for k in range(5, -1, -1): bits.append((sf_fn(f) >> k) & 1)
+        for z in range(12):
+            s0, s1, s2 = vals_fn(f, z)
+            code = s0 + 3 * s1 + 9 * s2
+            for k in range(4, -1, -1): bits.append((code >> k) & 1)
+        while len(bits) % 8: bits.append(0)
+        payload = bytearray()
+        for i in range(0, len(bits), 8):
+            b = 0
+            for k in range(8): b = (b << 1) | bits[i + k]
+            payload.append(b)
+        out += bytes(h) + bytes(payload) + bytes(base - len(h) - len(payload))
+    return bytes(out)
+
+
+DECODE_TRUTH_SCRIPT = (
+    "import av, numpy as np, json, sys, hashlib\n"
+    "r = av.open(sys.argv[1])\n"
+    "n = sum(1 for _ in r.demux(audio=0))\n"
+    "r.close()\n"
+    "r = av.open(sys.argv[1])\n"
+    "frames = list(r.decode(audio=0))\n"
+    "ch = r.streams[0].codec_context.channels\n"
+    "if ch == 2:\n"
+    "    arrays = [fr.to_ndarray() for fr in frames]\n"
+    "    interleaved = np.concatenate([a.T.reshape(-1) for a in arrays])\n"
+    "else:\n"
+    "    interleaved = np.concatenate([fr.to_ndarray().reshape(-1) for fr in frames])\n"
+    "print(json.dumps({'frames': len(frames), 'samples': int(len(interleaved)),\n"
+    "                  'demux': n,\n"
+    "                  'md5': hashlib.md5(interleaved.tobytes()).hexdigest()}))\n"
+)
+
+
+def decode_truth(path):
+    """ffmpeg's own decode: the frame count, the sample count and the s16
+    md5, through the PyAV wheel."""
+    out = subprocess.run([VENV, "-c", DECODE_TRUTH_SCRIPT, path],
+                         capture_output=True, text=True)
+    if out.returncode != 0:
+        raise AssertionError("PyAV decode failed: " + out.stderr[-300:])
+    return json.loads(out.stdout.strip().splitlines()[-1])
+
+
+def build_layer1_hand(tmpdir):
+    dest = os.path.join(ROOT, "tests", "media", "mp3", "layer1_hand.mp3")
+    data = hand_l1_stream(10, lambda f: f % 2)
+    open(dest, "wb").write(data)
+    truth = decode_truth(dest)
+    return {
+        "name": "layer1_hand.mp3",
+        "path": "tests/media/mp3/layer1_hand.mp3",
+        "kind": "mp3",
+        "made_by": "hand-built (ISO/IEC 11172-3 Layer I): ten 256 kbps 44.1 kHz mono frames, "
+                   "band 0 allocated at 4 sample bits, the rest silent, scalefactor index 0",
+        "pyav_opens": True,
+        "expect": {"container": "mp3", "status": "Ok", "version": "MPEG1", "layer": 1,
+                   "bitrate": 256, "rate": 44100, "channels": 1, "frames": 10,
+                   "samples_per_frame": 384,
+                   "decode": {"layer": 1, "pcm_written": True,
+                              "pcm_frames": truth["samples"], "pcm_md5": truth["md5"],
+                              "max_diff_bound": 1}},
+    }
+
+
+def build_layer2_hand(tmpdir):
+    dest = os.path.join(ROOT, "tests", "media", "mp3", "layer2_hand.mp3")
+    data = hand_l2_stream(10, lambda f, z: ((3 * f + z) % 3, z % 3, (z + f) % 3),
+                          lambda f: f % 7)
+    open(dest, "wb").write(data)
+    truth = decode_truth(dest)
+    return {
+        "name": "layer2_hand.mp3",
+        "path": "tests/media/mp3/layer2_hand.mp3",
+        "kind": "mp3",
+        "made_by": "hand-built (ISO/IEC 11172-3 Layer II): ten 32 kbps 44.1 kHz mono frames "
+                   "(Table B.2c, eight subbands), band 0 at the grouped three-level class, "
+                   "per-frame scalefactor indexes cycling 0-6",
+        "pyav_opens": True,
+        "expect": {"container": "mp3", "status": "Ok", "version": "MPEG1", "layer": 2,
+                   "bitrate": 32, "rate": 44100, "channels": 1, "frames": 10,
+                   "samples_per_frame": 1152,
+                   "decode": {"layer": 2, "pcm_written": True,
+                              "pcm_frames": truth["samples"], "pcm_md5": truth["md5"],
+                              "max_diff_bound": 1}},
+    }
+
+
+def build_layer2_encoded(tmpdir):
+    script = (
+        "import av, numpy as np, sys\n"
+        "out = av.open(sys.argv[1], 'w', format='mp2')\n"
+        "st = out.add_stream('mp2', rate=44100)\n"
+        "st.bit_rate = 128000\n"
+        "st.layout = 'mono'\n"
+        "pos = 0\n"
+        "while pos < 44100:\n"
+        "    arr = (12000*np.sin(2*np.pi*440*(np.arange(1152)+pos)/44100)).astype(np.int16)\n"
+        "    f = av.AudioFrame.from_ndarray(arr.reshape(1,-1), format='s16', layout='mono')\n"
+        "    f.sample_rate = 44100\n"
+        "    for p in st.encode(f): out.mux(p)\n"
+        "    pos += 1152\n"
+        "for p in st.encode(None): out.mux(p)\n"
+        "out.close()\n"
+    )
+    path = os.path.join(tmpdir, "layer2_encoded.mp3")
+    out = subprocess.run([VENV, "-c", script, path], capture_output=True, text=True)
+    if out.returncode != 0:
+        raise AssertionError("PyAV mp2 mux failed: " + out.stderr[-300:])
+    dest = os.path.join(ROOT, "tests", "media", "mp3", "layer2_encoded.mp3")
+    os.replace(path, dest)
+    truth = decode_truth(dest)
+    return {
+        "name": "layer2_encoded.mp3",
+        "path": "tests/media/mp3/layer2_encoded.mp3",
+        "kind": "mp3",
+        "made_by": "ffmpeg's mp2 encoder (MPEG-1 Layer II, 128 kbps mono 44.1 kHz, one "
+                   "second of a 440 Hz sine) through the PyAV wheel",
+        "pyav_opens": True,
+        "expect": {"container": "mp3", "status": "Ok", "version": "MPEG1", "layer": 2,
+                   "bitrate": 128, "rate": 44100, "channels": 1,
+                   "frames": truth["frames"],
+                   "pyav_packets": truth["demux"],
+                   "samples_per_frame": 1152,
+                   "decode": {"layer": 2, "pcm_written": True,
+                              "pcm_frames": truth["samples"], "pcm_md5": truth["md5"],
+                              "max_diff_bound": 1}},
+    }
+
+
 def build_mp3_refusals() -> list:
     """The MP3 refusals, each broken one named way."""
     out = []
@@ -1127,6 +1304,9 @@ def main() -> int:
             fixtures.append(build_cbr_mp3(tmpdir))
             fixtures.append(build_vbr_mp3(tmpdir))
             fixtures.append(build_xing_hand_mp3(tmpdir))
+            fixtures.append(build_layer1_hand(tmpdir))
+            fixtures.append(build_layer2_hand(tmpdir))
+            fixtures.append(build_layer2_encoded(tmpdir))
             fixtures.extend(build_mp3_refusals())
         with open(MP3_JSON, "w") as f:
             json.dump({

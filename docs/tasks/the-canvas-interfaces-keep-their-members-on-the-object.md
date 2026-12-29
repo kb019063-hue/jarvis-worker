@@ -198,6 +198,16 @@ on main) and other members remain open; native storage,
 save/restore, `reset`, resize and `measureText` behaviour are
 unchanged.
 
+**Shared smoothing in Phase 1602**
+([phase](../phases/1602-both-contexts-canvas-smoothing.md),
+[finding](../findings/1602-canvas-smoothing-kept-its-own-accessors.md))
+puts `imageSmoothingEnabled` and `imageSmoothingQuality` on both branded
+context prototypes. The boolean never coerces objects; quality uses
+DOMString conversion with a string hint and only `low`, `medium` and `high`
+are accepted. HTML document disposal resets only these two fields; later
+setters still work, and offscreen state is independent. Native sampling,
+`drawImage` and the other context members are unchanged.
+
 **Shared line style in Phase 1580**
 ([phase](../phases/1580-both-contexts-line-cap-join-miter.md),
 [finding](../findings/1580-line-cap-line-join-and-miter-limit-kept-their-own-accessors.md))

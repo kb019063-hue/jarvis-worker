@@ -950,6 +950,8 @@ was when the last watch ended.
 | | | | |
 | **An `inline-flex` box is aligned by its last item's baseline, not its first's** ([task](docs/tasks/1546-an-inline-flex-box-is-aligned-by-its-first-items-baseline.md)) | | | |
 | | | | |
+| **A flex container lays its items out in document order: `order` is read, and never places an item** ([task](docs/tasks/a-flex-container-places-its-items-in-document-order.md)) | | | |
+| | | | |
 | **A layered `background`'s computed position is out of order, and a one-layer `background` drops a later longhand's list** ([task](docs/tasks/1155-a-layered-backgrounds-computed-position-is-out-of-order.md)) | | | |
 | | | | |
 | **A `calc()` in an `<integer>` slot is refused where the browser keeps it: `z-index: calc(1 + 2)`, `order: calc(2 + 3)` and `column-count: calc(1 + 1)` are no declaration here, and their computed value is the integer the calculation makes, rounded half up and clamped to the property's range** ([task](docs/tasks/1237-a-calc-that-makes-an-integer.md)) | | | |

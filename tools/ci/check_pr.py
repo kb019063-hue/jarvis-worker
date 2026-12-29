@@ -333,7 +333,17 @@ def gh(*arguments: str, check: bool = True) -> str:
 
 
 def gh_json(*arguments: str):
-    return json.loads(gh(*arguments))
+    text = gh(*arguments)
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        # A commit message or comment carrying a raw backslash-u run makes
+        # the JSON GitHub returns invalid, and every reader dies on it
+        # (29 December 2026: #1601's head message, then in main's history,
+        # killed `merge N` in delta() and the bare run on the board).
+        # Repair only the invalid escapes -- a backslash-u not followed by
+        # four hex digits becomes a literal -- and read it again.
+        return json.loads(re.sub(r"\\u(?![0-9a-fA-F]{4})", r"\\\\u", text))
 
 
 def file_at(path: str, ref: str) -> str:

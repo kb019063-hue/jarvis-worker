@@ -29,22 +29,40 @@ this attachment/string phase.
 
 `tests/computed/1605-internals.{html,js}` was authored before implementation
 using the independent 44-member Phase 1421 list. Chromium 158.0.0 supplies
-536 snapshots: constructor/attachment descriptor and brands, every member's
+an initial 536 snapshots, expanded to 545 with definition-conversion and
+receiver probes: constructor/attachment descriptor and brands, every member's
 nullable string conversion and host-attribute independence, invalid token
 round trips, conversion throws and GC, instance isolation, absence of
 mutation/reaction side effects, `new`/createElement/upgrade constructors,
 unupgraded/undefined/built-in rejection, disabledFeatures conversion/capture,
 retry after failed define, cloning, adoption and retained internals lifetime.
 
-Sources: WHATWG HTML attachInternals, ElementInternals and accessibility
-semantics/defaults; WAI-ARIA ARIAMixin nullable string IDL. Source revisions
-and completed measurements will be recorded with the results.
+Sources: [WHATWG HTML](https://github.com/whatwg/html/blob/dfb63a41172a0a91253f9165cf6db69cd6a396ca/source)
+attachInternals, ElementInternals and accessibility semantics/defaults;
+[WAI-ARIA ARIAMixin](https://github.com/w3c/aria/blob/7c5538393f1653df2170e16c5912f1e4ba4bc71b/index.html)
+nullable string IDL. The baseline `01bc640a9` differs on 540 of the expanded
+545 browser answers. The original 536-answer native negative control failed
+its assertion before implementation (signal 6, make exit 2).
 
 ## Implementation and verification
 
-In progress. Independent browser reference is complete. Baseline negative
-control, implementation, focused native/GC checks, browser trial, plain
-regressions, own sanitizer, exclusive fuzz and cost measurements are pending.
+The binding stores a branded exotic with a raw-string defaults map and a
+GC-traced target wrapper. A private slot on that wrapper keeps the attached
+internals object: a traceable collector graph, not native shared ownership or
+a process-wide root. Host content attributes, mutation hooks and CE callbacks
+are untouched by default setters. ToString completes before a default changes;
+receiver/argument roots span conversion callbacks and GC.
+
+Custom-element definitions capture the `internals` disabled-feature bit after
+streaming sequence conversion. A failed getter/entry conversion leaves no
+definition installed and the existing defining guard unwinds. The attachment
+gate reads the existing definition/state and taken construction-stack entry,
+which recognizes the upgrade's precustomized window without admitting a
+permanently failed or unupgraded element. No custom-element state transition
+is changed. The element's wrapper slot records the single attachment.
+
+Verification is in progress: expanded focused suite/lifetime checks, browser
+trial, plain regressions, own sanitizer, exclusive fuzz and costs are pending.
 
 ## Still open
 

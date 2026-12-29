@@ -227,6 +227,9 @@ function internals1605(){
  customElements.define('upgrade-internals-1605',Upgrade1605);line('upgrade constructor attachment',[late instanceof Upgrade1605,read(late.internals1605,'ariaLabel')]);
  var detached=document.createElement('detached-internals-1605');class Detached1605 extends HTMLElement{}customElements.define('detached-internals-1605',Detached1605);
  line('defined but unupgraded',attempt(function(){return get(detached)?'attached':'missing';}));customElements.upgrade(detached);line('detached after upgrade',attempt(function(){return get(detached)?'attached':'missing';}));
+ line('forged receiver rejected',attempt(function(){return get(Object.create(Plain1605.prototype))?'attached':'missing';}));
+ var isAttribute=new Plain1605();isAttribute.setAttribute('is','fake');line('is content attribute not is value',attempt(function(){return get(isAttribute)?'attached':'missing';}));
+ line('empty is option autonomous',attempt(function(){return get(document.createElement('plain-internals-1605',{is:''}))?'attached':'missing';}));
  var blockedLog=[];class Blocked1605 extends HTMLElement{static get disabledFeatures(){blockedLog.push('get');return ['internals'];}}
  customElements.define('blocked-internals-1605',Blocked1605);var blocked=new Blocked1605();line('disabled define read',blockedLog);line('disabled blocks',attempt(function(){return get(blocked)?'attached':'missing';}));
  class Enabled1605 extends HTMLElement{static get disabledFeatures(){return ['INTERNALS','unknown'];}}customElements.define('enabled-internals-1605',Enabled1605);line('disabled exact case',attempt(function(){return get(new Enabled1605())?'attached':'missing';}));
@@ -246,6 +249,13 @@ function internals1605(){
  class IterableFlags1605 extends HTMLElement{static get disabledFeatures(){return flags;}}customElements.define('iterable-flags-1605',IterableFlags1605);line('disabled iterable order',flagsLog);line('disabled iterable blocks',attempt(function(){return get(new IterableFlags1605())?'attached':'missing';}));
  var badFlags=[null,3,'internals',{},[Symbol('bad')]];
  badFlags.forEach(function(v,n){class BadFlags1605 extends HTMLElement{static get disabledFeatures(){return v;}}line('invalid disabled '+n,attempt(function(){customElements.define('bad-flags-1605-'+n,BadFlags1605);return 'accepted';}));line('invalid definition absent '+n,customElements.get('bad-flags-1605-'+n)===undefined);});
+ var fastLog=[],fastFlags=['internals'];Object.defineProperty(fastFlags,Symbol.iterator,{get:function(){fastLog.push('iterator');throw new Error('not array protocol');}});
+ class ArrayFlags1605 extends HTMLElement{static get disabledFeatures(){return fastFlags;}}
+ line('flags true array bypass',attempt(function(){customElements.define('array-flags-1605',ArrayFlags1605);return get(new ArrayFlags1605())?'attached':'missing';}));line('flags array iterator not read',fastLog);
+ var argsFlags=(function(v){arguments[Symbol.iterator]=function(){var done=false;return {next:function(){if(done)return {done:true};done=true;return {done:false,value:'internals'};}};};return arguments;})('unknown');
+ class ArgsFlags1605 extends HTMLElement{static get disabledFeatures(){return argsFlags;}}customElements.define('args-flags-1605',ArgsFlags1605);line('flags arguments use iterator',attempt(function(){return get(new ArgsFlags1605())?'attached':'missing';}));
+ var abruptLog=[],abruptFlags={};abruptFlags[Symbol.iterator]=function(){var n=0;return {next:function(){abruptLog.push('next '+n);return {done:false,value:n++===0?'internals':Symbol('bad')};},return:function(){abruptLog.push('return');return {};}};};
+ class AbruptFlags1605 extends HTMLElement{static get disabledFeatures(){return abruptFlags;}}line('flags convert after internals',attempt(function(){customElements.define('abrupt-flags-1605',AbruptFlags1605);return 'accepted';}));line('flags no iterator close',abruptLog);line('flags failed definition absent',customElements.get('abrupt-flags-1605')===undefined);
  var sentinel={};class ThrowFlags1605 extends HTMLElement{static get disabledFeatures(){throw sentinel;}}line('disabled getter throw identity',attempt(function(){try{customElements.define('throw-flags-1605',ThrowFlags1605);}catch(e){return e===sentinel;}return false;}));
  var retry=true;class RetryFlags1605 extends HTMLElement{static get disabledFeatures(){if(retry)throw sentinel;return [];}}try{customElements.define('retry-flags-1605',RetryFlags1605);}catch(e){}retry=false;line('define retries after throw',attempt(function(){customElements.define('retry-flags-1605',RetryFlags1605);return get(new RetryFlags1605())?'attached':'missing';}));
  class Builtin1605 extends HTMLButtonElement{}customElements.define('builtin-internals-1605',Builtin1605,{extends:'button'});line('customized built-in rejected',attempt(function(){return get(new Builtin1605())?'attached':'missing';}));
@@ -768,6 +778,9 @@ before definition attach => "THROW:NotSupportedError"
 upgrade constructor attachment => [true,"upgrade"]
 defined but unupgraded => "THROW:NotSupportedError"
 detached after upgrade => "attached"
+forged receiver rejected => "THROW:TypeError"
+is content attribute not is value => "attached"
+empty is option autonomous => "attached"
 disabled define read => ["get"]
 disabled blocks => "THROW:NotSupportedError"
 disabled exact case => "attached"
@@ -785,6 +798,12 @@ invalid disabled 3 => "THROW:TypeError"
 invalid definition absent 3 => true
 invalid disabled 4 => "THROW:TypeError"
 invalid definition absent 4 => true
+flags true array bypass => "THROW:NotSupportedError"
+flags array iterator not read => []
+flags arguments use iterator => "THROW:NotSupportedError"
+flags convert after internals => "THROW:TypeError"
+flags no iterator close => ["next 0","next 1"]
+flags failed definition absent => true
 disabled getter throw identity => true
 define retries after throw => "attached"
 customized built-in rejected => "THROW:NotSupportedError"
@@ -795,4 +814,19 @@ clone constructor defaults => [true,"constructor",false]
 retained internals => ["survives",99])EXPECTED";
     if (actual != expected) std::cerr << "internals snapshots:\n" << actual << "\n";
     assert(actual == expected);
+
+    // Holding only internals keeps its target wrapper alive. Dropping both
+    // sides must let the collector release the hidden host/internals cycle.
+    JsValue target = page.js.eval("document.createElement('plain-internals-1605')");
+    std::weak_ptr<Node> weak_target = target.object_val->dom_node;
+    JsValue held = target.get_property("attachInternals").call_with_this(target, {});
+    auto& heap = Heap::default_heap();
+    heap.register_root(&held);
+    target = JsValue::make_undefined();
+    heap.collect_garbage();
+    assert(!weak_target.expired());
+    held = JsValue::make_undefined();
+    heap.unregister_root(&held);
+    heap.collect_garbage();
+    assert(weak_target.expired());
 }

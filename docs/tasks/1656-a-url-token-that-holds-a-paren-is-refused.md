@@ -26,8 +26,10 @@ tree:
   `func(url(a(b)))` is still read. What makes the answer is §4.3.6's list and nothing else:
   `url(a b`, `url(a(b)` and `url(a; color: red` hold one of its characters and are refused
   wherever they are written, while `url(a`, `url(a.png` and `url("a.png` reach the end of the
-  input with nothing of the kind, close as `<url-token>`s, and are values — which is what
-  `tests/suites/1136-a-mask-image-that-is-no-image-is-refused.cpp` has recorded since Phase 1136.
+  input with nothing of the kind, close as `<url-token>`s, and are values — as both references
+  make them, and as
+  `tests/suites/1136-a-mask-image-that-is-no-image-is-refused.cpp` has recorded of `url(a.png`
+  and `url("a.png` since Phase 1136.
   (A draft of this row refused on the closer the remnant left behind instead, which is not what
   §5.4.1 says, and got both sides wrong. The phase document tells it.) Four doors ask it:
   `CssParser::parse_declaration`,

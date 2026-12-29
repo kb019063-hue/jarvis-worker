@@ -34,11 +34,12 @@ the tokenizer's own `css_opens_ident`, `css_consume_ident`, `css_consume_number`
 `css_consume_escape` and `css_url_token_end`, so a `\75 rl(a(b)` is a url while `@url(a(b))`,
 `#url(a(b))`, `url("a(b")` and `url(a)` are not, and a url inside another function
 (`func(url(a(b)))`) is still read. What makes a url bad is §4.3.6's own list, and nothing else:
-the addresses that never meet it are `<url-token>`s however they end — `url(a`, `url(a.png` and
-`url("a.png` reach the end of the input without a `(` in the text and without whitespace before
-anything but `)`, so they are values, which is what `tests/suites/1136-a-mask-image-that-is-no-image-is-refused.cpp`
-has recorded since Phase 1136 and what both references do — and the ones that meet it are bad
-whether or not a `)` follows. Four doors ask it: `CssParser::parse_declaration` (a sheet),
+the addresses that never meet it are `<url-token>`s however they end: `url(a` and `url(a.png`
+hold no `(` and no whitespace before anything but `)`, and `url("a.png` is a quoted address whose
+string the tokenizer never saw close, so none of the three is bad and each is a value — which is
+what `tests/suites/1136-a-mask-image-that-is-no-image-is-refused.cpp` has recorded since Phase
+1136 and what both references do — while the urls that do meet it are bad whether or not a `)`
+follows. Four doors ask it: `CssParser::parse_declaration` (a sheet),
 `CssParser::supports_declaration` (`CSS.supports`), the style-attribute and `cssText` list door
 and the `setProperty` door in `src/js/DomStyleBindings.cpp`. `css_is_declaration_value` had said
 as much since Phase 1514 — but inside its own walk, and only for a value that also holds a
@@ -76,19 +77,33 @@ shapes on both sides of it are in the suite and in the probe (`eof-open`, `eof-q
 
 ## Gates, on this head
 
-- `make -j2 all`, then `make suite SUITE=tests/suites/1656-a-url-token-that-holds-a-paren-is-refused.cpp`:
-  the refused shapes at the attribute, the sheet, the script and the computed doors; the kept
-  ones (`url(a)`, `url("a(b")`, `url(a\28 b)`, `url(a\)b)`, `url(a;b)`, `var(--nope, url(a;b))`,
-  `@url(a(b))`, `#url(a(b))`); and the scan's own questions.
-- `make test`, the whole tree.
+- `make -j1 all`, then `make -j2 suite SUITE=tests/suites/1656-a-url-token-that-holds-a-paren-is-refused.cpp`:
+  **PASSED**, 68 assertions — the refused shapes at the attribute, the sheet, the script and the
+  computed doors; the kept ones (`url(a)`, `url("a(b")`, `url(a\28 b)`, `url(a\)b)`, `url(a;b)`,
+  `var(--nope, url(a;b))`, `url("a.png`, `@url(a(b))`, `#url(a(b))`); and the scan's own
+  questions.
+- `make test`, the whole tree: **1,250 suites green**, stopping at
+  `worker_mime_policy_enforces_javascript_content_types`, a test that waits for worker messages
+  (re-run, `worker_concurrent_startup_nested_and_clean_shutdown` stopped it at its own
+  `wait_for` instead). Main `6ac3139`, built and run in the same 2-core sandbox, stops earlier,
+  at `tests/suites/1516-service-workers-register-install-and-activate.cpp:182`, with 375 green:
+  the waits are the sandbox's, and nothing in this row reaches a worker. This is also the gate
+  that caught the wrong rule — the head `609b8f6` failed CI at
+  `tests/suites/1136-a-mask-image-that-is-no-image-is-refused.cpp:144`, which is why
+  "A bad url is refused by what it is, not by what it leaves" is above.
 - `make diff-vars` **2,981** graded answers / 0 disagreements / ledger 0 lines;
   `make diff-style-api` **4,403** / 0 disagreements / 74 excluded / ledger 0;
   `make diff-declarations` **6,017** / 0 / 108 excluded / ledger 0. Measured again after the
   last source change. **No corpus case and no ledger line was written**: those three lanes had
   the references' answers for these shapes already, so the refusal needed nothing recorded,
   which is the check that it follows an agreement rather than inventing one.
-- `python3 tools/ci/check_docs.py` (0 failures), `check_numbers.py`, `check_rows.py`,
-  `check_suites.py`, and the claim gate `check_pr.py claim 1656` with every file named.
+- `python3 tools/ci/check_numbers.py`, `check_rows.py`, `check_suites.py`, and the claim gate
+  `check_pr.py claim 1656` with every file named. `check_docs.py` on this head reports one
+  failure that is not this row's: the row of "Open tasks" for *Accessor fields did not parse* is
+  still in the pre-task-link form at `6a524ddb8`, the commit this branch was cut from, and main
+  links it (`docs/tasks/accessor-fields-did-not-parse.md`), so CI's "Documentation shape" passes
+  on the merge; everything of this row's is in budget (AGENTS.md 83,573 / 84,000 bytes without
+  the rows).
 - `make -j2 asan-suite SUITE=tests/suites/1656-*.cpp`, the sanitizer lane for this suite alone,
   as `AGENTS.md` ("What done means") allows it to be asked in a sandbox. Its outcome is said in
   the pull request, not assumed: this sandbox has 2 cores and 3.9 GB, and `tests/test_suite.cpp`

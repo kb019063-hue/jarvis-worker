@@ -3,7 +3,8 @@
 Finding 1305's remainder — the floated generated box's own rectangle —
 under row 78
 ([task](../tasks/972-a-generated-box-is-always-an-inline-run.md),
-[finding 1305](../findings/1305-a-floated-generated-box-is-bigger-than-its-text-should-make-it.md)).
+[finding 1305](../findings/1305-a-floated-generated-box-is-bigger-than-its-text-should-make-it.md),
+[finding 1575](../findings/1575-a-generated-box-is-measured-in-the-generic-serif.md)).
 Phase 1305 laid the box out as its rule says and left its size unpinned:
 the suite did not ask it, and the finding kept the one wrong number.
 

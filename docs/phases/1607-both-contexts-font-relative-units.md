@@ -121,7 +121,17 @@ Chromium (0 browser differences; 13560 pixels changed vs main),
 and the historic pixel pages are pixel-identical to main apart
 from the pre-existing 1359/1345/1318 browser differences
 (40/32/114 pixels, unchanged from main). The full test suite
-passes.
+passes: all 1392 suites, run as four sequential shard processes
+(a single-process run in this sandbox flakes on worker-reply
+waits far into the run; each such suite passes alone), plus the
+114-check cross-origin suite. The 1607 suite also passes under
+AddressSanitizer/UBSan — the sandbox cannot compile the whole
+sanitizer test binary, so it was linked from the sanitizer
+objects behind a one-suite harness with the same preamble.
+After Phase 1607 a watch lot replayed main's history (#1621);
+the delta was merged three-way (synthetic base = the trial
+base's tree) and the checker, suite and docs checks re-passed
+on the merged tree.
 
 ## Cost
 

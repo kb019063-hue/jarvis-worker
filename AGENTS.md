@@ -694,6 +694,9 @@ was when the last watch ended.
 | | | | |
 | **An attribute selector keeps its source quotes** ([task](docs/tasks/853-an-attribute-selector-keeps-its-source-quotes.md)) | | | |
 | | | | |
+| **`::part()` styles a shadow tree's parts from the outer document** ([task](docs/tasks/1569-part-styles-a-shadow-tree-from-the-outer-document.md)) | | | |
+| | | | |
+| | | | |
 | **A walk of a tree, two objects, by three implementations** ([task](docs/tasks/881-a-walk-of-a-tree-two-objects.md)) | | | |
 | | | | |
 | **A selection, its anchor and its focus, by three implementations** ([task](docs/tasks/894-a-selection-its-anchor-and-its-focus.md)) | | | |

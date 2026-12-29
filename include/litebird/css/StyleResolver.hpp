@@ -1607,6 +1607,15 @@ public:
     bool matches_selector_for_pseudo(const std::shared_ptr<Element>& element,
                                      const Selector& selector, int which) const;
 
+    /// `::part(name)` (CSS Shadow Parts §3): the name a selector's subject
+    /// pseudo-element names, false for any other selector.
+    static bool part_name_of(const Selector& selector, std::string& name);
+    /// Whether `host` matches what precedes the subject `::part()` of
+    /// `selector`; the pseudo-element left out and its type counted in
+    /// `out_spec`, as CSS Selectors 4 §17 counts it.
+    bool matches_part_of_host(const std::shared_ptr<Element>& host, const Selector& selector,
+                              Specificity* out_spec) const;
+
     /// The style of `element`'s `::backdrop` (CSS Positioned Layout 4 §7.2):
     /// the box the size of the viewport that an element in the top layer has
     /// beneath it. The pseudo-element inherits from nothing, so every property

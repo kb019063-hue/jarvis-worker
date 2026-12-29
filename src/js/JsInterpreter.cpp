@@ -1092,6 +1092,14 @@ void JsInterpreter::init_builtins() {
         win_obj.set_property("localStorage", local_store);
         win_obj.set_property("sessionStorage", session_store);
 
+        // The clock, for a realm with no window of its own: a worker, or a script the
+        // host runs on its own. A page reads the same interface off its window, and the
+        // plain object the interpreter used to build here — `now` from a clock of its
+        // own, no interface, not an EventTarget — is gone with Phase 1549.
+        JsValue perf = dom::performance_object(dom_realm());
+        m_global_env->define("performance", perf);
+        win_obj.set_property("performance", perf);
+
         m_window_listeners = std::make_shared<WindowListeners>();
         auto window_listeners = m_window_listeners;
         JsValue win_add_el = JsValue::make_native_function([window_listeners](const std::vector<JsValue>& args) {
@@ -1191,12 +1199,23 @@ void JsInterpreter::init_builtins() {
 
     // requestAnimationFrame(callback): there is no compositor to synchronise
     // with, so a frame is a 16 ms timer. The callback receives the time since
-    // this interpreter started, like performance.now().
+    // this page's clock began, like `performance.now()`.
     const auto time_origin = EventLoop::default_loop().now();
     auto elapsed_ms = [time_origin]() {
         const auto elapsed = EventLoop::default_loop().now() - time_origin;
         return std::chrono::duration<double, std::milli>(elapsed).count();
     };
+    // The realm's clock starts at the same moment this one does, and not at the
+    // first event the page makes, which is where it started until Phase 1549:
+    // the reading is what creates the part that holds the origin, so a page that
+    // waited before it dispatched anything had a `timeStamp` origin later than its
+    // `performance.now()` origin by however long it waited, and the two clocks were
+    // two clocks (finding 1549, and the four subtests of
+    // `Event-timestamp-high-resolution.html`, which put samples of one on either
+    // side of the construction of the other). `time_origin` a few microseconds
+    // above is the frame clock, still its own arithmetic for the moment: what it
+    // owes the page is one timestamp per frame, which is findings 1030 and 1049.
+    dom::time_now(dom_realm());
     auto timer_alive = m_alive;
     auto* timer_realm = m_realm.get();
     auto timer_doc = m_document;
@@ -1234,13 +1253,16 @@ void JsInterpreter::init_builtins() {
     m_global_env->define("cancelAnimationFrame", caf);
     win_obj.set_property("cancelAnimationFrame", caf);
 
-    // performance.now(): milliseconds since this interpreter started.
-    JsValue performance = JsValue::make_object();
-    js_define_method(performance, "now", 0, [elapsed_ms](const std::vector<JsValue>&) {
-        return JsValue::make_number(elapsed_ms());
-    });
-    performance.set_property("timeOrigin", JsValue::make_number(js_current_time_ms()));
-    m_global_env->define("performance", performance);
+    // Nothing is defined for a page's `performance` here. It is the window's own
+    // property — the `Performance` interface of hr-time, bound in
+    // `DomWindowBindings.cpp` as an `EventTarget` with the realm's clock behind it —
+    // and a bare name reaches it the way a bare name reaches `screen` and `navigator`.
+    // A binding is defined above, for the realms that have no window (a worker's, a
+    // host script's), because the clock belongs to the realm either way. What stood
+    // here until Phase 1549 was a plain object with a `now` of its own for every realm,
+    // and the var binding it took with it, which is why `performance.addEventListener` threw, why
+    // `Object.prototype.toString.call(performance)` said `[object Object]`, and why a
+    // constructed event's `timeStamp` could fall outside two samples of `now()`.
 
     m_global_env->define("window", win_obj);
 

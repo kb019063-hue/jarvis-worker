@@ -6295,7 +6295,14 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
     }
     break_lines(items, false);
 
-    if (s.is_inline_block() && s.width < 0.0f) {
+    // The same blockification guard as step 1 applies after breaking lines:
+    // a flex row or stretched grid/column item already has its assigned width.
+    // Shrinking it again would give `text-align:center` the wrong available
+    // width (the Rust Book's `h1.menu-title`), even when its parent later
+    // restores the outer box width. `ignore_own_width` also protects the
+    // flex algorithm's second pass, when it has settled a width of its own.
+    if (s.is_inline_block() && s.width < 0.0f && !ignore_own_width &&
+        !is_flex_or_grid_item) {
         // CSS 2.1 §10.3.9: the shrink-to-fit width is
         // min(max-content, max(min-content, available)). The lines were
         // wrapped at the available width, so the widest of them is the

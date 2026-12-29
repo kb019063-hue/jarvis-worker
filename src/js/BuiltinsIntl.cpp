@@ -49,6 +49,7 @@
 #include "litebird/render/GraphemeBounds.hpp"
 #include "litebird/js/RegExpUnicodeTables.hpp"
 #include "litebird/render/WordBounds.hpp"
+#include "litebird/render/SentenceBounds.hpp"
 #include "litebird/js/StringUnicodeTables.hpp"
 
 #include <algorithm>
@@ -2393,9 +2394,10 @@ int compare_or_throw(const CollatorState& state, const JsValue& left, const JsVa
 
 
 // ---- Intl.Segmenter ----------------------------------------------------
-// Only granularity "grapheme" is implemented. Its boundaries come from the
-// same UAX #29 walk that moves the caret, so segmentation and caret movement
-// cannot disagree.
+// All three granularities: `grapheme` (the same UAX #29 walk that moves the
+// caret, so segmentation and caret movement cannot disagree), `word`
+// (`word_bounds`) and `sentence` (`sentence_bounds`, whose rules are checked
+// against Unicode's own SentenceBreakTest.txt by `make sentence-conformance`).
 
 struct SegmenterState : JsExotic {
     std::string locale{"en-US"};
@@ -2419,11 +2421,7 @@ std::string read_segmenter_granularity(const JsValue& options) {
     const JsValue granularity = options.get_property("granularity");
     if (granularity.is_undefined()) return "grapheme";
     const std::string text = js_to_string(granularity);
-    if (text == "grapheme" || text == "word") return text;
-    if (text == "sentence") {
-        js_throw_range_error("Intl.Segmenter granularity \"" + text +
-                             "\" is not supported yet; \"grapheme\" and \"word\" are");
-    }
+    if (text == "grapheme" || text == "word" || text == "sentence") return text;
     js_throw_range_error("Value " + text + " out of range for Intl.Segmenter options property granularity");
 }
 
@@ -3979,6 +3977,8 @@ void install_intl_builtins(JsEnvironment& global) {
         st->word = state && state->granularity == "word";
         if (st->word) {
             word_bounds(st->text, st->bounds);
+        } else if (state && state->granularity == "sentence") {
+            sentence_bounds(st->text, st->bounds);
         } else {
             grapheme_bounds(st->text, st->bounds);
         }

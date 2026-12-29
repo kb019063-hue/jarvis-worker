@@ -100,6 +100,12 @@ run passed on. With no watch on, a finished one waits for the next.
    **Take `WIP:` off, and `gh pr ready N`, with your last push, and not
    before**: while a watch is on, the pull request can be taken from that
    moment, as it is. **Read #N's comments again before every push**: the take
+   **Take the `WIP:` off with the API, not with `gh pr edit`**: in a sandbox
+   `gh pr edit --title` fails ("Projects (classic) is being deprecated", exit 1)
+   and changes nothing, so the pull request stays finished in fact and `WIP:`-in-
+   title, which is no claim on a watch and a landing for nobody — `gh api -X PATCH
+   "repos/{owner}/{repo}/pulls/N" -f title='…'`, and read it back with `gh pr view
+   N --json title,isDraft` before you call it finished.
    can arrive while you work, and a moved head leaves its lot (#1555, 29 December).
    - **`do not merge: …`** #N is taken as it is, by the watch that is on
      or by the next. Push nothing more to it, not an empty commit "to start

@@ -135,6 +135,17 @@ within the hour, and the first lot was started again four times.
    is on, the pull request can be taken from that moment, while its own
    run is still going; a title that loses `WIP:` before the work is all
    pushed gets half the work merged.
+
+   **Take `WIP:` off with the API, and read it back.** `gh pr edit` is inert in a
+   sandbox: `--title` and `--body-file` both print
+   "Projects (classic) is being deprecated", change nothing, and
+   `gh pr edit --title` still exits 1 while `--body-file` exits 0 — so an agent can
+   report a finished pull request whose title it never changed. `check_pr.py merge N`
+   reads the title, finds `WIP:`, says it is not finished, and a watch never sees it;
+   an agent that trusted the exit status leaves its own work stranded in exactly that
+   state. `gh api -X PATCH "repos/{owner}/{repo}/pulls/N" -f title='…'` (and
+   `-F body=@file`) does change it, and `gh pr view N --json title,isDraft,body` is
+   the only thing that says whether it did.
    - **`do not merge: a watch is on …`** The landing session takes #N as it
      is. Push nothing more to it and do not merge `main` into it, however
      far `main` has moved: either would start a run of your own and move

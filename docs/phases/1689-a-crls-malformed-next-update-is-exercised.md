@@ -71,4 +71,17 @@ and serves one loopback TLS request under each bundle. The control answers
 
 ## Measured
 
-(To be filled when the harness and suite have run on this tree.)
+`make security-https` passes **74** cases with 0 failures (73 before), with
+the new case reading:
+
+> PASS a CRL with a malformed nextUpdate is refused: Python=format error in
+> CRL's nextUpdate field, Litebird refused it: code 16 format error in CRL's
+> nextUpdate field
+
+`confirm_verify_names()` earned code 16's wording live from `openssl verify`
+on the same fixture. `make suite
+SUITE=tests/suites/1689-https-crl-malformed-next-update.cpp` passes 1/1: the
+clean-CRL control loads, and the malformed CRL is refused with
+`certificate verification failed (code 16` before any HTTP byte reaches the
+loopback server. The two neighbouring CRL suites,
+`1614-https-crl-dates.cpp` and `1096-https-full-chain-crl.cpp`, still pass.

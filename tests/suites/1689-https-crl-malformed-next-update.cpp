@@ -129,7 +129,7 @@ TEST(https_refuses_a_crl_with_a_malformed_next_update) {
                           std::istreambuf_iterator<char>());
     assert(!der.empty() && static_cast<unsigned char>(der[0]) == 0x30);
     const auto [outer_len, body] = der_length(der, 1);
-    assert(outer_len > 0 && body >= 4 && body <= 5);
+    assert(outer_len > 0 && body >= 2 && body <= 5);
     assert(static_cast<unsigned char>(der[body]) == 0x30);
     const auto [tbs_len, tbs_header] = der_length(der, body + 1);
     const std::size_t tbs_end = tbs_header + tbs_len;
@@ -149,8 +149,9 @@ TEST(https_refuses_a_crl_with_a_malformed_next_update) {
         if (tag == 0x17) {
             assert(length == 13);
             if (time_index == 1) {
-                patched[header] = '3';
-                patched[header + 1] = '9';
+                // YYMMDDHHMMSSZ: the month is the third and fourth characters.
+                patched[header + 2] = '3';
+                patched[header + 3] = '9';
             }
             ++time_index;
         }

@@ -2,6 +2,7 @@
 #include "litebird/common/TerminalText.hpp"
 #include "litebird/js/BuiltinsIntl.hpp"
 #include "litebird/js/CacheStorage.hpp"
+#include "litebird/js/DomWebrtcBindings.hpp"
 #include "litebird/js/ServiceWorker.hpp"
 #include "litebird/js/TypedArray.hpp"
 #include "litebird/wasm/Wasm.hpp"
@@ -1412,6 +1413,20 @@ void JsInterpreter::init_builtins() {
         m_global_env->define("ServiceWorker", sw_globals.worker_ctor);
         win_obj.set_property("ServiceWorkerRegistration", sw_globals.registration_ctor);
         win_obj.set_property("ServiceWorker", sw_globals.worker_ctor);
+    }
+    // WebRTC, step 1 (docs/tasks/1368-webrtc-does-not-exist.md): offers and
+    // answers without a network. A window-only interface; a worker's realm
+    // does not install it, as a browser's does not.
+    {
+        auto webrtc_globals = make_webrtc_globals();
+        for (const auto& [name, value] : std::initializer_list<std::pair<const char*, JsValue>>{
+                 {"RTCPeerConnection", webrtc_globals.peer_connection_ctor},
+                 {"RTCSessionDescription", webrtc_globals.session_description_ctor},
+                 {"RTCIceCandidate", webrtc_globals.ice_candidate_ctor},
+                 {"RTCDataChannel", webrtc_globals.data_channel_ctor}}) {
+            m_global_env->define(name, value);
+            win_obj.set_property(name, value);
+        }
     }
 
     // URL, URLSearchParams, Blob, and File. A window finds every interface by

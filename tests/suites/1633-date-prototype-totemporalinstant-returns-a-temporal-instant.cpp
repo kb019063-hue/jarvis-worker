@@ -97,6 +97,29 @@ TEST(date_prototype_totemporalinstant_returns_a_temporal_instant) {
         })()
     )JS"));
 
+    // Per realm: another realm's method returns that realm's
+    // Temporal.Instant.prototype, even on this realm's Date — the
+    // prototype is resolved from the callee's realm at call time, and
+    // neither native captures it (finding 1633).
+    assert(run(R"JS(
+        (function () {
+            try {
+                var f = document.createElement('iframe');
+                document.body.appendChild(f);
+                var w = f.contentWindow;
+                if (!w || w.Date === Date || !w.Temporal) return false;
+                var viaOther = w.Date.prototype.toTemporalInstant.call(new Date(42));
+                var ownOther = new w.Date(42).toTemporalInstant();
+                var own = new Date(42).toTemporalInstant();
+                return Object.getPrototypeOf(viaOther) === w.Temporal.Instant.prototype &&
+                       Object.getPrototypeOf(ownOther) === w.Temporal.Instant.prototype &&
+                       Object.getPrototypeOf(own) === Temporal.Instant.prototype &&
+                       viaOther.epochNanoseconds === 42000000n &&
+                       ownOther.epochNanoseconds === 42000000n;
+            } catch (e) { return false; }
+        })()
+    )JS"));
+
     // The Instant constructor itself: BigInt in, range checked, `new`
     // required; the getter refuses unbranded receivers.
     assert(run(R"JS(

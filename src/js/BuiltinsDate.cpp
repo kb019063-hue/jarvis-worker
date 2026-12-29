@@ -694,6 +694,26 @@ JsValue make_temporal_instant(const JsValue& epoch_ns, JsObject* prototype) {
     return instance;
 }
 
+/// %Temporal.Instant.prototype% of the current realm, resolved through the
+/// realm's Temporal global at call time. The natives below must not capture
+/// the prototype value instead: a capture is a handle the collector cannot
+/// see into, so the captured cell counts as held from outside the heap
+/// (see CellRef) — and the prototype's `constructor` points back at the
+/// constructor, closing a cycle the collector then keeps alive for the
+/// life of the process, one per realm. Suite 1008's GC-delta assertion is
+/// what caught that (finding 1633). The current realm at a native call is
+/// the callee's, which is the realm that installed the method/constructor.
+JsObject* temporal_instant_prototype() {
+    JsIntrinsics& realm = JsIntrinsics::get();
+    if (const JsValue* temporal = realm.find_global("Temporal")) {
+        JsValue proto = temporal->get_property("Instant").get_property("prototype");
+        if (proto.is_object_like()) {
+            return proto.property_cell();
+        }
+    }
+    return realm.object_proto;
+}
+
 double arg_or(Args args, size_t index, double fallback) {
     return index < args.size() ? js_to_number(args[index]) : fallback;
 }
@@ -874,7 +894,7 @@ void install_date_builtins(JsIntrinsics& realm) {
     // prototype's accessor reads; the slot's absence is the brand check.
     // The rest of Temporal does not exist yet.
     JsValue instant_prototype = JsValue::make_object();
-    JsValue instant_ctor = js_make_native("Instant", 1, [instant_prototype](Args args) {
+    JsValue instant_ctor = js_make_native("Instant", 1, [](Args args) {
         if (!JsValue::current_is_construct()) {
             js_throw_type_error("Temporal.Instant is a constructor");
         }
@@ -883,17 +903,17 @@ void install_date_builtins(JsIntrinsics& realm) {
             js_throw_type_error("Temporal.Instant constructor requires a BigInt");
         }
         check_temporal_instant_range(*epoch_ns.big_int_value());
-        JsValue instance = make_temporal_instant(epoch_ns, instant_prototype.object_val.get());
         // OrdinaryCreateFromConstructor(newTarget, %Temporal.Instant.prototype%):
         // a new.target naming a prototype object wins over the intrinsic.
+        JsObject* prototype = temporal_instant_prototype();
         const JsValue* new_target = JsValue::current_new_target();
         if (new_target && new_target->is_object_like()) {
             JsValue proto = new_target->get_property("prototype");
             if (proto.is_object_like()) {
-                instance.object_val.get()->prototype = proto.property_cell();
+                prototype = proto.property_cell();
             }
         }
-        return instance;
+        return make_temporal_instant(epoch_ns, prototype);
     });
     instant_ctor.define_property("prototype", instant_prototype, 0);
     js_define_hidden(instant_prototype.object_val.get(), "constructor", instant_ctor);
@@ -939,7 +959,7 @@ void install_date_builtins(JsIntrinsics& realm) {
     // ([[DateValue]]) is time_slot's TypeError — Date.prototype itself has
     // no slot here, so it refuses like any other non-Date — then
     // NumberToBigInt(t) × 10^6, whose NaN case is a RangeError.
-    js_define_method(dp, "toTemporalInstant", 0, [instant_prototype](Args) {
+    js_define_method(dp, "toTemporalInstant", 0, [](Args) {
         const double t = *time_slot(self(), "toTemporalInstant");
         if (std::isnan(t)) {
             js_throw_range_error("Invalid Date");
@@ -948,7 +968,7 @@ void install_date_builtins(JsIntrinsics& realm) {
         // js_number_to_string of an integral double is its exact digits.
         JsValue epoch_ns = bigint_mul(*bigint_from_string(js_number_to_string(t)).big_int_value(),
                                       *bigint_from_string("1000000").big_int_value());
-        return make_temporal_instant(epoch_ns, instant_prototype.object_val.get());
+        return make_temporal_instant(epoch_ns, temporal_instant_prototype());
     });
 
     // ---- Value access -----------------------------------------------------

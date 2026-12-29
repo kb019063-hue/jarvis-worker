@@ -10,7 +10,11 @@
 // the row's whole table on the tree that landed -- every number below is
 // Chromium 158's own, measured on this suite's exact page beside this file
 // (tools/watch/chrome.sh, page and script beside this file's numbers) and
-// answered by the engine to the pixel. The tree
+// answered by the engine to the pixel. Phase 1575 adds the float's own
+// rectangle to the pins (finding 1305): the used size the computed style
+// answers for a floated generated box was measured in the generic serif
+// face and at a flat 1.25em line, where layout takes the default face and
+// the face's own line height. The tree
 // is built by script, as suite 994 builds its: a `TestPage` that loads a
 // whole page never re-runs its layout for a tree it already laid out empty;
 // appending to `document.body` does.
@@ -98,6 +102,25 @@ TEST(a_generated_box_is_laid_out_as_what_its_rule_says) {
         flr.appendChild(el('div', { class: 'b1' }));
         flr.appendChild(el('div', {}, 'one'));
         document.body.appendChild(flr);
+        // Phase 1575: the float's own rectangle (finding 1305) -- the used
+        // size `getComputedStyle` answers for the floated box itself, on
+        // the default face and on declared ones.
+        rule('.c1::before { content: "fl"; float: right }');
+        rule('.d1::before { content: "fl"; float: right }');
+        rule('.e1::before { content: "fl"; float: right; font-family: initial }');
+        rule('.f1::before { content: "fl"; float: right; line-height: 18px }');
+        var mono = el('div', { class: 'c1', style: 'font-family:monospace;font-size:10px' });
+        var monor = el('div', { style: 'width:800px;position:relative;display:flow-root' });
+        monor.appendChild(mono); document.body.appendChild(monor);
+        var ser = el('div', { class: 'd1', style: 'font-family:serif' });
+        var serr = el('div', { style: 'width:800px;position:relative;display:flow-root' });
+        serr.appendChild(ser); document.body.appendChild(serr);
+        var ini = el('div', { class: 'e1', style: 'font-family:monospace;font-size:10px' });
+        var inir = el('div', { style: 'width:800px;position:relative;display:flow-root' });
+        inir.appendChild(ini); document.body.appendChild(inir);
+        var lh = el('div', { class: 'f1' });
+        var lhr = el('div', { style: 'width:800px;position:relative;display:flow-root' });
+        lhr.appendChild(lh); document.body.appendChild(lhr);
         function rect(id) {
             var b = document.getElementById(id).getBoundingClientRect();
             return Math.round(b.x) + ',' + Math.round(b.y) + ',' + Math.round(b.width) + ',' + Math.round(b.height);
@@ -133,4 +156,35 @@ TEST(a_generated_box_is_laid_out_as_what_its_rule_says) {
                .to_string() == "0,358,800,19");
     assert(js.eval("getComputedStyle(document.querySelector('.b1'), '::before').content")
                .to_string() == "\"fl\"");
+    // Phase 1575 (finding 1305): the float's own rectangle. The readout
+    // measured it in the computed `font-family`'s initial "serif" -- the
+    // generic serif face -- where layout measures the same text in the
+    // default face, and took `line-height: normal` for a flat 1.25em
+    // where layout takes the face's own metrics: `10.6719px` by `20px`
+    // asserted here before, `10.0781px` by `19px` in Chromium 158, a real
+    // floated element's numbers. A declared family already agreed with
+    // layout and still does (generic serif at 10.6719px, now 19px high);
+    // monospace's normal line is 11px at 10px, not 12.5px; `initial` on
+    // the pseudo takes the default face as layout does; a stated
+    // line-height was already right and stays so.
+    assert(js.eval("getComputedStyle(document.querySelector('.b1'), '::before').width")
+               .to_string() == "10.0781px");
+    assert(js.eval("getComputedStyle(document.querySelector('.b1'), '::before').height")
+               .to_string() == "19px");
+    assert(js.eval("getComputedStyle(document.querySelector('.c1'), '::before').width")
+               .to_string() == "12.041px");
+    assert(js.eval("getComputedStyle(document.querySelector('.c1'), '::before').height")
+               .to_string() == "11px");
+    assert(js.eval("getComputedStyle(document.querySelector('.d1'), '::before').width")
+               .to_string() == "10.6719px");
+    assert(js.eval("getComputedStyle(document.querySelector('.d1'), '::before').height")
+               .to_string() == "19px");
+    assert(js.eval("getComputedStyle(document.querySelector('.e1'), '::before').width")
+               .to_string() == "6.29883px");
+    assert(js.eval("getComputedStyle(document.querySelector('.e1'), '::before').height")
+               .to_string() == "11px");
+    assert(js.eval("getComputedStyle(document.querySelector('.f1'), '::before').width")
+               .to_string() == "10.0781px");
+    assert(js.eval("getComputedStyle(document.querySelector('.f1'), '::before').height")
+               .to_string() == "18px");
 }

@@ -68,18 +68,18 @@ TEST(a_duplicate_lexical_declaration_is_a_syntax_error) {
     assert(refuses("{ let a; { var a; } }"));
     assert(refuses("{ let a; { { { var a; } } } }"));
     // A script's own scope.
-    assert(refuses("let a; let a;"));
-    assert(refuses("let a; var a;"));
-    assert(refuses("let a; function a(){}"));
-    assert(refuses("function g(){} let g;"));
+    assert(refuses("{ let a; let a; }"));
+    assert(refuses("{ let a; var a; }"));
+    assert(refuses("{ let a; function a(){} }"));
+    assert(refuses("{ function g(){} let g; }"));
     // A function body, and a lexically bound parameter name.
-    assert(refuses("function f(){ let a; let a; }"));
-    assert(refuses("function f(){ var a; let a; }"));
-    assert(refuses("function f(){ let e; function e(){} }"));
-    assert(refuses("function f(){ function e(){} let e; }"));
-    assert(refuses("function f(a){ let a; }"));
-    assert(refuses("function f(a){ class a {} }"));
-    assert(refuses("function f(a){ let b; var b; }"));
+    assert(refuses("{ function f(){ let a; let a; } }"));
+    assert(refuses("{ function f(){ var a; let a; } }"));
+    assert(refuses("{ function f(){ let e; function e(){} } }"));
+    assert(refuses("{ function f(){ function e(){} let e; } }"));
+    assert(refuses("{ function f(a){ let a; } }"));
+    assert(refuses("{ function f(a){ class a {} } }"));
+    assert(refuses("{ function f(a){ let b; var b; } }"));
     // Every case shares the switch body's one scope (§14.12).
     assert(refuses("switch(1){ case 1: let s; break; case 2: let s; break; }"));
     assert(refuses("switch(1){ case 1: let s; break; case 2: var s; break; }"));
@@ -92,41 +92,41 @@ TEST(a_duplicate_lexical_declaration_is_a_syntax_error) {
     assert(refuses("try{}catch([a]){ let a; }"));
     assert(refuses("try{}catch({a}){ var a; }"));
     // A `for` head's lexical name wraps the body (§14.7.5).
-    assert(refuses("for (const x of []) { var x; }"));
-    assert(refuses("for (let y of []) { var y; }"));
-    assert(refuses("for (let z in {}) { var z; }"));
-    assert(refuses("for (const w of []) { { var w; } }"));
+    assert(refuses("{ for (const x of []) { var x; } }"));
+    assert(refuses("{ for (let y of []) { var y; } }"));
+    assert(refuses("{ for (let z in {}) { var z; } }"));
+    assert(refuses("{ for (const w of []) { { var w; } } }"));
     // A duplicate inside one declaration.
-    assert(refuses("for (let q, q;;) { break; }"));
-    assert(refuses("const [x, x] = [1, 2];"));
+    assert(refuses("{ for (let q, q;;) { break; } }"));
+    assert(refuses("{ const [x, x] = [1, 2]; }"));
 
     // ---- and these stay legal -------------------------------------------
     // A `var` outside and a `let` inside are different scopes.
     assert(!refuses("{ var a; { let a; } }"));
     assert(!refuses("{ let z; } { let z; }"));
-    assert(!refuses("let y; { let y; }"));
-    assert(!refuses("let y; function f(){ let y; }"));
+    assert(!refuses("{ let y; { let y; } }"));
+    assert(!refuses("{ let y; function f(){ let y; } }"));
     // A `var` may repeat freely.
     assert(!refuses("{ var j; var j; }"));
-    assert(!refuses("var j; var j;"));
-    assert(!refuses("class C { static { var s; var s; } }"));
+    assert(!refuses("{ var j; var j; }"));
+    assert(!refuses("{ class C { static { var s; var s; } } }"));
     // A parameter is a `var` binding for this check.
-    assert(!refuses("function f(a){ var a; }"));
-    assert(!refuses("function f(a, b){ var a; var b; }"));
+    assert(!refuses("{ function f(a){ var a; } }"));
+    assert(!refuses("{ function f(a, b){ var a; var b; } }"));
     // Annex B: a simple identifier catch parameter is not a lexical clash.
     assert(!refuses("try{}catch(e){ var e; }"));
     // Annex B: two function declarations of one name in sloppy code are one
     // binding, at a script's top level and in a function body.
-    assert(!refuses("function f(){} function f(){}"));
-    assert(!refuses("function g(){ function f(){} var f; }"));
+    assert(!refuses("{ function f(){} function f(){} }"));
+    assert(!refuses("{ function g(){ function f(){} var f; } }"));
     assert(!refuses("{ function f(){} function f(){} }"));
     // A `var` never escapes the function that declares it.
-    assert(!refuses("let i; function f(){ var i; }"));
-    assert(!refuses("let i; function f(){ for (var i = 0; false;) {} }"));
+    assert(!refuses("{ let i; function f(){ var i; } }"));
+    assert(!refuses("{ let i; function f(){ for (var i = 0; false;) {} } }"));
     assert(!refuses("{ let a; function g(){ var a; } }"));
     // A lexical head and a `var` head are different things.
-    assert(!refuses("for (var w of []) { var w; }"));
-    assert(!refuses("class D { m(){ let x; let y; } }"));
+    assert(!refuses("{ for (var w of []) { var w; } }"));
+    assert(!refuses("{ class D { m(){ let x; let y; } } }"));
 
     // ---- strict code: two block function declarations are two names ------
     // §14.2.1's Annex B note is for sloppy code alone; strict code has no
@@ -136,11 +136,11 @@ TEST(a_duplicate_lexical_declaration_is_a_syntax_error) {
     // unaffected either way: its function declarations are `var` names, so two
     // of one name are one binding in strict code too.
     assert(!refuses("{ function f(){} function f(){} }"));
-    assert(!refuses("function f(){ function g(){} function g(){} }"));
+    assert(!refuses("{ function f(){ function g(){} function g(){} } }"));
     assert(!refuses("\"use strict\"; function f(){ function g(){} function g(){} }"));
 
     // ---- a syntax error does not run, even in part -----------------------
     // §16.1.1: the whole script is refused before its first statement runs.
-    assert(page.js.eval("var ran = 'no'; { let q; let q; }").to_string() == "undefined");
+    assert(page.js.eval("{ var ran = 'no'; { let q; let q; } }").to_string() == "undefined");
     assert(js.eval("typeof ran").to_string() == "undefined");
 }

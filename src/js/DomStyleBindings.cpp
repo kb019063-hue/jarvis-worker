@@ -37,6 +37,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <iomanip>
 #include <sstream>
 #include <functional>
 #include <limits>
@@ -606,6 +607,9 @@ EofMath recover_eof_length_math(const std::string& text, const std::string& prop
     return EofMath::Accepted;
 }
 
+bool integer_property(const std::string& name);
+std::string integer_declared_text(const std::string& name, const std::string& value);
+
 // Every `calc()`/`min()`/`max()`/`clamp()` a value holds is written back in the
 // folded, sorted form both references give it (Phase 1211). The property
 // normalisers that take a value apart and put it back together again — a grid
@@ -618,6 +622,9 @@ EofMath recover_eof_length_math(const std::string& text, const std::string& prop
 // text it had, which is what both references do with the ones they keep too.
 std::string fold_math_functions(const std::string& property, const std::string& value) {
     if (is_custom_property(property)) return value;
+    // Integer normalization already folded this number without dropping the
+    // precision the cascade needs. The public writer below applies six digits.
+    if (integer_property(property)) return value;
     const std::string lower = ascii_lower(value);
     // A declaration that holds a `var()` or an `env()` is kept as it was
     // written, whole (CSS Variables 1 §3.1): its text is not parsed until the
@@ -1645,6 +1652,28 @@ const std::unordered_map<std::string, PropertyRule>& property_rules() {
         return rules;
     }();
     return s_rules;
+}
+
+bool integer_property(const std::string& name) {
+    if (name.empty()) return false;
+    const auto rule = property_rules().find(name);
+    return rule != property_rules().end() && rule->second.kind == ValueKind::Integer;
+}
+
+// A plain integer token keeps its digits. A static calculation in the same
+// slot writes a CSS number: six significant digits, including an exponent when
+// needed. The internal value is deliberately not used as the public text.
+std::string integer_declared_text(const std::string& name, const std::string& value) {
+    if (!is_function_value(ascii_lower(value), "calc") || !integer_property(name)) return value;
+    const std::string lower = ascii_lower(value);
+    // A quotient of two length-percentages is a number, but Chromium keeps
+    // its division in the declaration (Phase 1475), just as integer
+    // normalization does. Only static numbers that fold use six digits.
+    if (litebird::calc_keeps_dimension_quotient(lower)) return value;
+    litebird::CalcTriple triple;
+    if (!litebird::calc_detail::operator_spacing_ok(lower) ||
+        !litebird::calc_eval_text(lower, litebird::CalcContext{}, triple) || triple.dimension) return value;
+    return "calc(" + litebird::calc_num_text(triple.number) + ")";
 }
 
 // The grid properties have a grammar of their own (include/litebird/css/
@@ -3391,6 +3420,17 @@ std::string content_with_spaced_slash(const std::string& value) {
     return l + " / " + r;
 }
 
+// Phase 1552. `object-position` is one `<position>` (CSS Images 3 §4.3) and it
+// was read back as the text that was written: `center` where Chromium 158
+// answers `center center` for the declaration and `50% 50%` for the computed
+// value, `right 10px bottom 20px` where the computed value is
+// `calc(100% - 10px) calc(100% - 20px)`, and `left 10px top` -- which Chromium
+// refuses -- as a declaration of its own. `written` says which of the two doors
+// is asking: the stored (declared) form keeps keywords and the two-edge form,
+// the computed one folds each keyword to its percentage and each far edge to
+// `100%` minus its length.
+bool object_position_text(const std::string& text, bool written, std::string& out);
+
 // Checks `text` against what `property` accepts and gives it back the way
 // it is stored. False when the declaration must be dropped. EOF recovery is
 // only for a declaration's original input, not text produced by later var()
@@ -3490,6 +3530,16 @@ bool normalize_value(const std::string& property, const std::string& text, std::
         }
         if (changed) {
             out = normalized;
+            return true;
+        }
+    }
+    if (property == "object-position") {
+        // Phase 1552: one `<position>`, kept as the pair Chromium keeps, and
+        // refused when Chromium refuses it (`left 10px top`, `10px 20px 30px`).
+        std::string stored;
+        if (!object_position_text(value, true, stored)) return false;
+        if (stored != trim(value)) {
+            out = stored;
             return true;
         }
     }
@@ -4070,17 +4120,17 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                     // (CSS Values 4 §10.1), so `calc( 1+2 )` is refused — the
                     // parser here is willing where the browser is not.
                     if (triple.dimension || !litebird::calc_detail::operator_spacing_ok(math)) return false;
-                    // A fraction keeps a number's six significant digits
-                    // (`calc(1/3)` reads `calc(0.333333)`, `calc(10/4)` reads
-                    // `calc(2.5)`) and the computed value rounds that to the
-                    // integer; an integer keeps its own digits, so that the
-                    // computed value read back from this text is the integer
-                    // the calculation made — Chromium 158 writes
-                    // `calc(1234567)` as `calc(1.23457e+06)` and computes
-                    // `1234567`, a pair no folded text holds (Phase 1284).
+                    // The public calculation uses six digits, but the cascade
+                    // must round the original value, not that public spelling:
+                    // `calc(1234567)` reads `calc(1.23457e+06)` and computes
+                    // `1234567`, not `1234570`. Keep a round-tripping spelling
+                    // around the six-digit boundary, including fractions there.
                     const bool integral = triple.number == std::floor(triple.number);
-                    out = "calc(" + (integral ? litebird::calc_integer_text(triple.number)
-                                              : litebird::calc_num_text(triple.number)) + ")";
+                    const std::string number = std::fabs(triple.number) >= 999999.0
+                        ? litebird::calc_exact_num_text(triple.number)
+                        : integral ? litebird::calc_integer_text(triple.number)
+                                   : litebird::calc_num_text(triple.number);
+                    out = "calc(" + number + ")";
                     return true;
                 }
                 // A calculation waiting on a `var()` or an `env()` is kept as
@@ -4097,6 +4147,189 @@ bool normalize_value(const std::string& property, const std::string& text, std::
         }
     }
     return false;
+}
+
+namespace {
+
+// The words a `<position>` component can be, and the axis each one names.
+// `center` names no axis of its own: it takes whichever one is left.
+enum class PositionAxis { Centre, Horizontal, Vertical };
+
+bool position_word(const std::string& word, PositionAxis& axis, bool& far, std::string& percent) {
+    if (word == "center") { axis = PositionAxis::Centre; percent = "50%"; return true; }
+    if (word == "left") { axis = PositionAxis::Horizontal; far = false; percent = "0%"; return true; }
+    if (word == "right") { axis = PositionAxis::Horizontal; far = true; percent = "100%"; return true; }
+    if (word == "top") { axis = PositionAxis::Vertical; far = false; percent = "0%"; return true; }
+    if (word == "bottom") { axis = PositionAxis::Vertical; far = true; percent = "100%"; return true; }
+    return false;
+}
+
+// A number this engine can add up: `10px`, `50%`, `0px`. Anything else (a
+// `calc()`, an `em`) is a length the fold below writes as it stands.
+bool position_number(const std::string& text, double& value, bool& percent) {
+    if (text.empty()) return false;
+    std::size_t at = 0;
+    if (!parse_css_number(text, at, value)) return false;
+    const std::string unit = text.substr(at);
+    percent = unit == "%";
+    return percent || unit == "px";
+}
+
+std::string position_decimal(double value) {
+    std::ostringstream out;
+    out << std::setprecision(6) << value;
+    std::string text = out.str();
+    if (text.find('.') != std::string::npos) {
+        while (!text.empty() && text.back() == '0') text.pop_back();
+        if (!text.empty() && text.back() == '.') text.pop_back();
+    }
+    return text;
+}
+
+// What a far edge computes to: `right 10px` is `calc(100% - 10px)`, `right 50%`
+// is `50%` and `right 0px` is `100%` (Chromium 158, measured).
+std::string position_far(const std::string& text) {
+    double value = 0;
+    bool percent = false;
+    if (position_number(text, value, percent)) {
+        if (value == 0) return "100%";
+        if (percent) return position_decimal(100.0 - value) + "%";
+        return "calc(100% - " + text + ")";
+    }
+    return "calc(100% - " + text + ")";
+}
+
+// One `<position>` as the stored value (keywords kept, `center` filling the
+// axis a lone word leaves) or as the computed one (every keyword a percentage,
+// every far edge folded).
+bool object_position_one(const std::vector<std::string>& words, bool written, std::string& out) {
+    const auto canonical = [](const std::string& word, std::string& text) {
+        std::string value;
+        if (!normalize_value("width", word, value)) return false;
+        text = value;
+        return true;
+    };
+    const std::size_t count = words.size();
+    if (count == 1) {
+        PositionAxis axis = PositionAxis::Centre;
+        bool far = false;
+        std::string percent;
+        if (position_word(words[0], axis, far, percent)) {
+            if (written) {
+                out = axis == PositionAxis::Vertical ? "center " + words[0]
+                                                     : words[0] + " center";
+                return true;
+            }
+            out = axis == PositionAxis::Vertical ? "50% " + percent : percent + " 50%";
+            return true;
+        }
+        std::string value;
+        if (!canonical(words[0], value)) return false;
+        out = written ? value + " center" : value + " 50%";
+        return true;
+    }
+    if (count == 2) {
+        PositionAxis first_axis = PositionAxis::Centre, second_axis = PositionAxis::Centre;
+        bool ignored_far = false;
+        std::string first_percent, second_percent;
+        const bool first_word = position_word(words[0], first_axis, ignored_far, first_percent);
+        const bool second_word = position_word(words[1], second_axis, ignored_far, second_percent);
+        if (first_word && second_word) {
+            // Two keywords: the horizontal one first, `center` taking the axis
+            // the other leaves (`top left` is `left top`, `center right` is
+            // `right center`, `center bottom` stays). Computed, each one is its
+            // percentage and `center` is `50%`.
+            // Two keywords on one axis are no position: `left right`, `top
+            // bottom` and `top top` are all refused by Chromium 158.
+            if (first_axis != PositionAxis::Centre && first_axis == second_axis) return false;
+            const auto horizontal_of = [&](bool& named) -> std::string {
+                if (first_axis == PositionAxis::Horizontal) { named = true; return words[0]; }
+                if (second_axis == PositionAxis::Horizontal) { named = true; return words[1]; }
+                named = false;
+                return "center";
+            };
+            const auto vertical_of = [&](bool& named) -> std::string {
+                if (first_axis == PositionAxis::Vertical) { named = true; return words[0]; }
+                if (second_axis == PositionAxis::Vertical) { named = true; return words[1]; }
+                named = false;
+                return "center";
+            };
+            const auto percent_of = [&](const std::string& word) {
+                if (word == "center") return std::string("50%");
+                if (word == "left" || word == "top") return std::string("0%");
+                return std::string("100%");
+            };
+            bool horizontal_named = false, vertical_named = false;
+            const std::string horizontal = horizontal_of(horizontal_named);
+            const std::string vertical = vertical_of(vertical_named);
+            out = written ? horizontal + " " + vertical
+                          : percent_of(horizontal) + " " + percent_of(vertical);
+            return true;
+        }
+        // A keyword and a number: the keyword names its own axis and the
+        // number is the other one, as written. A vertical keyword with no
+        // horizontal one before it (`top 10px`) is no position at all, which is
+        // what Chromium refuses.
+        if (first_word && !second_word) {
+            if (first_axis == PositionAxis::Vertical) return false;
+            std::string value;
+            if (!canonical(words[1], value)) return false;
+            out = written ? words[0] + " " + value
+                          : (first_axis == PositionAxis::Centre ? "50% " + value
+                                                                : first_percent + " " + value);
+            return true;
+        }
+        if (!first_word && second_word) {
+            std::string value;
+            if (!canonical(words[0], value)) return false;
+            out = written ? value + " " + words[1]
+                          : (second_axis == PositionAxis::Centre ? value + " 50%"
+                                                                 : value + " " + second_percent);
+            return true;
+        }
+        std::string x, y;
+        if (!canonical(words[0], x) || !canonical(words[1], y)) return false;
+        out = x + " " + y;
+        return true;
+    }
+    if (count == 4) {
+        // Two `<edge> <length>` pairs, in either order, written horizontal
+        // first; computed, a near edge keeps its length and a far one is
+        // folded into `100%`.
+        std::string horizontal, vertical;
+        for (std::size_t i = 0; i + 1 < count; i += 2) {
+            PositionAxis axis = PositionAxis::Centre;
+            bool far = false;
+            std::string percent;
+            if (!position_word(words[i], axis, far, percent) || axis == PositionAxis::Centre) return false;
+            std::string value;
+            if (!canonical(words[i + 1], value)) return false;
+            const std::string resolved = written ? words[i] + " " + value
+                                                 : (far ? position_far(value) : value);
+            if (axis == PositionAxis::Horizontal) {
+                if (!horizontal.empty()) return false;
+                horizontal = resolved;
+            } else {
+                if (!vertical.empty()) return false;
+                vertical = resolved;
+            }
+        }
+        if (horizontal.empty() || vertical.empty()) return false;
+        out = horizontal + " " + vertical;
+        return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+bool object_position_text(const std::string& text, bool written, std::string& out) {
+    const std::vector<std::string> words = split_components(trim(text));
+    if (words.empty() || words.size() > 4) return false;
+    std::vector<std::string> lowered;
+    lowered.reserve(words.size());
+    for (const auto& word : words) lowered.push_back(ascii_lower(word));
+    return object_position_one(lowered, written, out);
 }
 
 // Splits a value on whitespace that is not inside parentheses or quotes.
@@ -6578,6 +6811,14 @@ public:
         return const_cast<Entry*>(static_cast<const Block*>(this)->find(name));
     }
 
+    bool has_integer_precision() const {
+        for (const Entry& entry : entries) {
+            if (integer_property(entry.name) && integer_declared_text(entry.name, entry.value) != entry.value)
+                return true;
+        }
+        return false;
+    }
+
     // A parsed declaration list keeps each winner at its application place,
     // including longhands expanded from a shorthand. store() deliberately
     // replaces in place for script writes; only the completed parse sorts.
@@ -6666,7 +6907,7 @@ public:
     // computes `none`, and this engine keeps the computed value right by
     // writing the two longhands and not the shorthand.
     static std::string serialize_inline(const InlineShorthandDef& def, const Block& block,
-                                        bool for_text = false) {
+                                        bool for_text = false, bool exact_integers = false) {
         std::vector<std::string> values;
         values.reserve(def.longhands.size());
         bool first_imp = false;
@@ -6675,7 +6916,7 @@ public:
             if (!e) return std::string();
             if (i == 0) first_imp = e->important;
             else if (e->important != first_imp) return std::string();
-            values.push_back(e->value);
+            values.push_back(exact_integers ? e->value : integer_declared_text(def.longhands[i], e->value));
         }
         // A shorthand whose longhands all carry the same CSS-wide keyword is
         // written as that keyword (like put_together does).
@@ -7148,7 +7389,7 @@ public:
             }
             if (!parts_of(name) && !find_shorthand(name)) {
                 const Entry* entry = find(name);
-                return entry ? background_list_read_text(name, entry->value) : std::string();
+                return entry ? background_list_read_text(name, integer_declared_text(name, entry->value)) : std::string();
             }
             // Otherwise: assemble from the longhands like the non-inline
             // case does (the shorthand machinery wrote them).
@@ -7202,7 +7443,7 @@ public:
         const Shorthand* shorthand = find_shorthand(name);
         if (!shorthand) {
             const Entry* entry = find(name);
-            return entry ? entry->value : std::string();
+            return entry ? integer_declared_text(name, entry->value) : std::string();
         }
         if (shorthand->kind == ShorthandKind::Background) {
             const Entry* entry = find(name);
@@ -7599,11 +7840,12 @@ public:
         return old;
     }
 
-    std::string text(bool inline_mode = false) const {
+    std::string text(bool inline_mode = false, bool exact_integers = false) const {
         std::string out;
         auto write = [&](const std::string& name, const std::string& value, bool important) {
             if (!out.empty()) out += ' ';
-            out += name + ": " + value + (important ? " !important;" : ";");
+            out += name + ": " + (exact_integers ? value : integer_declared_text(name, value)) +
+                   (important ? " !important;" : ";");
         };
         // A `mask` longhand's list as text, a slot no layer filled written as
         // that property's initial value: an empty slot is no value at all, and
@@ -7762,7 +8004,7 @@ public:
                     // none, none, none` beside a three-entry `mask-repeat` is
                     // `space round, none, repeat-y, none`, which reads back as
                     // four repeats (Phase 1005's suite).
-                    const std::string serialized = serialize_inline(*def, *this, /*for_text=*/true);
+                    const std::string serialized = serialize_inline(*def, *this, /*for_text=*/true, exact_integers);
                     if (!serialized.empty()) {
                         write(def->name, serialized, find(def->longhands[0])->important);
                         write_mask_longhands(*def, serialized);
@@ -7819,7 +8061,7 @@ public:
                         }
                         if (!whole) continue;
                     }
-                    const std::string serialized = serialize_inline(def, *this, /*for_text=*/true);
+                    const std::string serialized = serialize_inline(def, *this, /*for_text=*/true, exact_integers);
                     if (serialized.empty()) {
                         // `mask` is the one shorthand whose text may not read
                         // back into the longhands it stands for and still be
@@ -7835,7 +8077,7 @@ public:
                         // attribute reads `mask` as the browser does (task
                         // 1125, the loss #1100 wrote down).
                         if (!(inline_mode && def.name == "mask")) continue;
-                        const std::string composed = serialize_inline(def, *this, /*for_text=*/false);
+                        const std::string composed = serialize_inline(def, *this, /*for_text=*/false, exact_integers);
                         if (composed.empty()) continue;
                         write(def.name, composed, entry.important);
                         // Every longhand this text does not give back is
@@ -7919,7 +8161,7 @@ public:
                         // for the write, so refuse the composition and let the
                         // loop write each one.
                         if (background_text_as_longhands && def->name == "background") continue;
-                        const std::string serialized = serialize_inline(*def, *this);
+                        const std::string serialized = serialize_inline(*def, *this, /*for_text=*/false, exact_integers);
                         if (serialized.empty()) {
                             // A shorthand kept whole because its value is a
                             // `var()` the grammar cannot look through: its own
@@ -8900,6 +9142,14 @@ struct SheetRule {
     /// cascade matches nothing against the rule (task 947).
     std::string import_href;
     std::string import_media;
+    /// `layer` or `layer(name)` of an `@import` (CSS Cascading 5 §4.1): whether
+    /// it is layered, and the name ("" for the bare keyword). `import_supported`
+    /// says the import has a `supports(...)`, `import_supports` is it as
+    /// written, and `supports_text` is the condition that answers for it.
+    bool import_layered{false};
+    std::string import_layer;
+    bool import_supported{false};
+    std::string import_supports;
     /// The sheet the import loaded (CSSOM §6.4.2, `styleSheet`): the rules of
     /// the text its URL answered, read the first time the sheet is asked for
     /// and kept, so an edit through `CSSImportRule.styleSheet` is the edit
@@ -9353,7 +9603,20 @@ bool container_condition_valid(const std::string& text) {
 /// Defined below, beside `insertRule`'s own reader: a CSS string token's
 /// contents, and the URL and media query of an `@import`'s prelude.
 std::string css_quote_string(const std::string& text);
-bool parse_import_prelude(std::string_view prelude, std::string& href, std::string& media);
+bool parse_import_prelude(std::string_view prelude, std::string& href, CssParser::ImportConditions& conditions);
+
+/// The layer, support and media parts of an `@import` onto its rule.
+void set_import_conditions(SheetRule& rule, const CssParser::ImportConditions& conditions) {
+    rule.import_media = conditions.media;
+    rule.import_layered = conditions.layered;
+    rule.import_layer = conditions.layer;
+    rule.import_supported = conditions.supported;
+    rule.import_supports = conditions.supports;
+    if (conditions.supported) {
+        rule.supports_text = CssParser::import_supports_condition(conditions.supports);
+        rule.cached_supports = -1;
+    }
+}
 
 void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRulePtr>& out, bool nested,
                  const SelectorNamespaces* ns = nullptr, bool block_shield = true) {
@@ -9464,12 +9727,13 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                         out.begin(), out.end(), [](const SheetRulePtr& earlier) {
                             return earlier && !earlier->is_import() && !earlier->is_layer_statement();
                         });
-                    std::string href, media;
-                    if (at_top && parse_import_prelude(std::string_view(statement).substr(7), href, media)) {
+                    std::string href;
+                    CssParser::ImportConditions conditions;
+                    if (at_top && parse_import_prelude(std::string_view(statement).substr(7), href, conditions)) {
                         auto rule = std::make_shared<SheetRule>();
                         rule->kind = SheetRule::Kind::Import;
                         rule->import_href = href;
-                        rule->import_media = media;
+                        set_import_conditions(*rule, conditions);
                         out.push_back(std::move(rule));
                     }
                 } else if (ascii_lower(statement).compare(0, 6, "@layer") == 0 && statement.size() > 6) {
@@ -11468,12 +11732,28 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                 // the media list the import was written with (CSS Cascading 5
                 // §4.1). The stack keeps a page that imports itself from
                 // walking forever.
+                //
+                // An `@import … layer(name) supports(…)` is the sheet inside
+                // that layer, and only while its supports condition holds
+                // (CSS Cascading 5 §4.1, CSS Conditional Rules 3 §6).
                 if (rule->is_import()) {
                     const ParsedSheet* loaded = rule->import_sheet.get();
                     if (loaded && (rule->import_media.empty() || media_text_matches(rule->import_media, owner_doc)) &&
+                        (!rule->import_supported || supports_rule_matches(*rule)) &&
                         std::find(import_stack.begin(), import_stack.end(), loaded) == import_stack.end()) {
                         import_stack.push_back(loaded);
-                        walk(loaded->rules, layer, css_layer);
+                        if (rule->import_layered) {
+                            const std::string parent = css_layer.empty()
+                                                           ? std::string()
+                                                           : css_layer_order[static_cast<std::size_t>(css_layer.back())];
+                            const std::string name = rule->import_layer.empty()
+                                                         ? "\x01anon" + std::to_string(anonymous_layers++)
+                                                         : rule->import_layer;
+                            const std::vector<int> inside = note_layer_path(qualified_layer(parent, name));
+                            walk(loaded->rules, layer, inside);
+                        } else {
+                            walk(loaded->rules, layer, css_layer);
+                        }
                         import_stack.pop_back();
                     }
                     continue;
@@ -11793,10 +12073,12 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     }
     std::vector<RawDeclaration> inline_declarations;
     if (pseudo_element.empty()) {
-        if (const std::string* inline_text = element.attribute("style")) {
+        const std::string& inline_text = element.style_attribute_for_cascade();
+        if (!inline_text.empty()) {
             // The same list the `style` object reads: one nest level, so a
-            // block a page wrote reaches the cascade whole (row 8).
-            inline_declarations = parse_inline_declaration_list(*inline_text);
+            // block a page wrote reaches the cascade whole (row 8). The exact
+            // snapshot keeps a rounded integer calculation for the cascade.
+            inline_declarations = parse_inline_declaration_list(inline_text);
             for (const auto& declaration : inline_declarations) {
                 matched.push_back({declaration.important ? 5 : 2, 0, &declaration, false, true});
             }
@@ -12659,6 +12941,26 @@ std::string inset_partner(const std::string& name, const std::string& writing_mo
     if (suffix == block_end) return "inset-block-end";
     if (suffix == inline_start) return "inset-inline-start";
     if (suffix == inline_end) return "inset-inline-end";
+    return std::string();
+}
+
+// CSS Logical 1 §4 and CSS Writing Modes 3 §6: the inline axis is horizontal
+// in `horizontal-tb` and vertical in every other mode, so a min or max size
+// has exactly one physical partner -- `inline-size` is the width in one mode
+// and the height in the other, `block-size` the other way round. The bare
+// numbers mean the same value in either spelling, which is why one table
+// answers both directions.
+std::string size_bound_partner(const std::string& name, const std::string& writing_mode) {
+    const std::string mode = ascii_lower(writing_mode);
+    const bool horizontal = one_of(mode, {"horizontal-tb", "lr", "lr-tb", "rl", "rl-tb"});
+    if (name == "min-inline-size") return horizontal ? "min-width" : "min-height";
+    if (name == "min-block-size") return horizontal ? "min-height" : "min-width";
+    if (name == "max-inline-size") return horizontal ? "max-width" : "max-height";
+    if (name == "max-block-size") return horizontal ? "max-height" : "max-width";
+    if (name == "min-width") return horizontal ? "min-inline-size" : "min-block-size";
+    if (name == "min-height") return horizontal ? "min-block-size" : "min-inline-size";
+    if (name == "max-width") return horizontal ? "max-inline-size" : "max-block-size";
+    if (name == "max-height") return horizontal ? "max-block-size" : "max-inline-size";
     return std::string();
 }
 
@@ -14086,6 +14388,20 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         }
         return join_strings(computed, ", ");
     }
+    if (name == "object-position") {
+        // Phase 1552: one `<position>`, computed as Chromium computes one --
+        // `center` is `50% 50%`, `left 10px` is `0% 10px`, and a far edge is
+        // folded into `100%` (`right 10px` is `calc(100% - 10px)`). A value the
+        // grammar refuses never reaches here (the declaration is dropped), and
+        // a global keyword is the cascade's to answer, so it is left below.
+        const std::string lowered = ascii_lower(trim(value));
+        if (!lowered.empty() && lowered != "inherit" && lowered != "initial" && lowered != "unset" &&
+            lowered != "revert" && lowered != "revert-layer") {
+            std::string computed;
+            if (object_position_text(lowered, false, computed)) return computed;
+            return std::string("50% 50%");
+        }
+    }
     if (name == "background-position") {
         // A background layer always has a position: the declaration may leave
         // it out (`background: none, none red`), and the computed value is then
@@ -14928,6 +15244,32 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
             }
         }
     }
+    static const char* const kSizeBoundNames[] = {"min-width", "min-height", "min-inline-size",
+                                                   "min-block-size", "max-width", "max-height",
+                                                   "max-inline-size", "max-block-size"};
+    if (one_of(name, {kSizeBoundNames[0], kSizeBoundNames[1], kSizeBoundNames[2], kSizeBoundNames[3],
+                      kSizeBoundNames[4], kSizeBoundNames[5], kSizeBoundNames[6], kSizeBoundNames[7]})) {
+        // A min or max size and its other spelling are one value (CSS Logical 1
+        // §4): `min-inline-size: 11px` in a horizontal mode *is* `min-width:
+        // 11px`, whichever one a script asks, and the declaration applied last
+        // answers both -- Chromium 158 reads `min-width: 10px; min-inline-size:
+        // 11px` as `11px` and the two in the other order as `10px`, the rule
+        // Phase 809 gave the margins and Phase 917 the insets. A logical name
+        // nothing declared answers its physical partner, which is where the
+        // initial `auto` (and the zero Phase 1504 gives it) is.
+        const std::string writing_mode = computed_longhand(realm, element, block, "writing-mode", depth + 1);
+        const std::string mapped_name = size_bound_partner(name, writing_mode);
+        if (!mapped_name.empty()) {
+            const Entry* own_entry = declared_entry_for(block, name);
+            const Entry* mapped_entry = declared_entry_for(block, mapped_name);
+            const bool asked_is_logical = name.rfind("min-inline", 0) == 0 || name.rfind("min-block", 0) == 0 ||
+                                          name.rfind("max-inline", 0) == 0 || name.rfind("max-block", 0) == 0;
+            if ((mapped_entry && (!own_entry || mapped_entry->cascade_order > own_entry->cascade_order)) ||
+                (!own_entry && asked_is_logical)) {
+                return computed_longhand(realm, element, block, mapped_name, depth + 1);
+            }
+        }
+    }
     const bool margin_or_padding_longhand = one_of(name, {
         "margin-top", "margin-right", "margin-bottom", "margin-left",
         "margin-block-start", "margin-block-end", "margin-inline-start", "margin-inline-end",
@@ -15164,7 +15506,8 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
     // reads `0px`. A generated box is an item of the box its originating
     // element made, so `::before` of a flex item is `0px` where the item
     // itself is `auto` (task 930's first bullet, row 930).
-    if (one_of(name, {"min-width", "min-height"}) && ascii_lower(trim(value)) == "auto") {
+    if (one_of(name, {"min-width", "min-height", "min-inline-size", "min-block-size"}) &&
+        ascii_lower(trim(value)) == "auto") {
         const bool item = block.generated ? generated_box_is_item(realm, element, depth)
                                           : element_is_flex_or_grid_item(realm, element, depth);
         if (!item) return "0px";
@@ -17174,7 +17517,7 @@ struct StyleState : JsExotic {
         }
         if (has_source && *attribute == source) return;
         block.clear();
-        apply_declarations(block, *attribute, true);
+        apply_declarations(block, element->style_attribute_for_cascade(), true);
         source = *attribute;
         has_source = true;
     }
@@ -17187,7 +17530,9 @@ struct StyleState : JsExotic {
             std::vector<RawDeclaration>* declarations = rule_declarations(*rule);
             if (!declarations) return;
             declarations->clear();
-            for (const auto& declaration : parse_declarations(source)) {
+            const std::string stored = font_face() || !block.has_integer_precision()
+                ? source : block.text(true, /*exact_integers=*/true);
+            for (const auto& declaration : parse_declarations(stored)) {
                 if (!font_face() && !is_css_property(declaration.name)) continue;
                 declarations->push_back(declaration);
             }
@@ -17207,12 +17552,15 @@ struct StyleState : JsExotic {
             if (e.implicit && background_family(e.name)) e.implicit = false;
         }
         source = block.text(!computed);
+        const std::string precise = block.has_integer_precision()
+            ? block.text(!computed, /*exact_integers=*/true) : source;
         for (std::size_t i = 0; i < block.entries.size() && i < was_implicit.size(); ++i)
             block.entries[i].implicit = was_implicit[i];
         block.background_text_as_longhands = false;
         block.mask_text_as_longhands = false;
         has_source = true;
         element->set_attribute("style", source);
+        element->set_style_attribute_precision(precise);
     }
 
     void refuse_write() const {
@@ -17638,6 +17986,10 @@ std::string rule_css_text(RuleState& state, bool for_adoption) {
         // quoted string inside `url()`, and the media list follows after a
         // space when there is one.
         std::string text = "@import url(" + css_quote_string(state.rule->import_href) + ")";
+        if (state.rule->import_layered) {
+            text += state.rule->import_layer.empty() ? std::string(" layer") : " layer(" + state.rule->import_layer + ")";
+        }
+        if (state.rule->import_supported) text += " supports(" + state.rule->import_supports + ")";
         if (!state.rule->import_media.empty()) text += " " + state.rule->import_media;
         return text + ";";
     }
@@ -17706,7 +18058,7 @@ std::string css_quote_string(const std::string& text) {
 /// `url("x")`) or a quoted string, then optionally a media query list. The URL
 /// is kept unquoted, as `CSSImportRule.href` reads it. Nothing is fetched, and
 /// an import whose prelude cannot be read is no rule — the browser drops it.
-bool parse_import_prelude(std::string_view prelude, std::string& href, std::string& media) {
+bool parse_import_prelude(std::string_view prelude, std::string& href, CssParser::ImportConditions& conditions) {
     std::size_t p = 0;
     const auto skip_space = [&]() {
         while (p < prelude.size() && is_ascii_space(prelude[p])) ++p;
@@ -17752,22 +18104,10 @@ bool parse_import_prelude(std::string_view prelude, std::string& href, std::stri
     } else {
         return false;
     }
-    skip_space();
-    // The query is the prelude without its comments: the browser reads
-    // `@import url(x.css) screen; /*a*/` and `screen /*a*/` back as `screen`
-    // (task 947).
-    std::string raw = std::string(prelude.substr(p));
-    for (std::size_t k = 0; k < raw.size();) {
-        if (raw[k] == '/' && k + 1 < raw.size() && raw[k + 1] == '*') {
-            const auto end = raw.find("*/", k + 2);
-            const std::size_t stop = end == std::string::npos ? raw.size() : end + 2;
-            raw.replace(k, stop - k, " ");
-            continue;
-        }
-        ++k;
-    }
-    media = trim(raw);
-    return true;
+    // What follows the URL: `layer`, `supports(...)` and the media list, each
+    // read without its comments (task 947). A malformed layer or supports
+    // makes the whole import invalid.
+    return CssParser::parse_import_conditions(prelude.substr(p), conditions);
 }
 
 // `insertRule` consumes one complete rule, including an EOF-closed block.// `insertRule` consumes one complete rule, including an EOF-closed block.
@@ -17908,12 +18248,13 @@ bool parse_inserted_rule(const std::string& text, SheetRulePtr& out, const Selec
                 }
             }
             if (prelude_end < 7) return false;
-            std::string href, media;
-            if (!parse_import_prelude(std::string_view(rest).substr(7, prelude_end - 7), href, media)) return false;
+            std::string href;
+            CssParser::ImportConditions conditions;
+            if (!parse_import_prelude(std::string_view(rest).substr(7, prelude_end - 7), href, conditions)) return false;
             auto rule = std::make_shared<SheetRule>();
             rule->kind = SheetRule::Kind::Import;
             rule->import_href = href;
-            rule->import_media = media;
+            set_import_conditions(*rule, conditions);
             out = std::move(rule);
             return true;
         }
@@ -18421,6 +18762,19 @@ void setup_import_rule(Iface& I) {
     I.getter("href", [](Realm&) {
         RuleState& state = this_state<RuleState>("CSSImportRule");
         return str(state.rule ? state.rule->import_href : std::string());
+    });
+    // CSSOM §6.4.2: `layerName` is null for an import with no `layer`, and the
+    // name for `layer(name)`, "" for the bare keyword. `supportsText` is null
+    // with no `supports(...)`, and the condition as written inside it.
+    I.getter("layerName", [](Realm&) {
+        RuleState& state = this_state<RuleState>("CSSImportRule");
+        if (!state.rule || !state.rule->import_layered) return null();
+        return str(state.rule->import_layer);
+    });
+    I.getter("supportsText", [](Realm&) {
+        RuleState& state = this_state<RuleState>("CSSImportRule");
+        if (!state.rule || !state.rule->import_supported) return null();
+        return str(state.rule->import_supports);
     });
     I.getter("media", [](Realm& realm) {
         RuleState& state = this_state<RuleState>("CSSImportRule");
@@ -19030,7 +19384,11 @@ void setup_style_sheet(Iface& I) {
         // And the other way round: a style rule, a group rule, a statement —
         // anything but an `@import` or another `@namespace` — may not be put
         // in front of a `@namespace` (measured, task 947; the browser answers
-        // HierarchyRequestError).
+        // HierarchyRequestError), nor in front of an `@import`: an import
+        // precedes every rule but the leading `@layer` statements, so a style
+        // rule, a media rule, a `@supports`, a `@keyframes`, a `@font-face` or
+        // a `@container` asked for at 0 of a sheet that opens with an import
+        // is refused the same way (measured, 28 December 2026; Chromium 158).
         if (rule && !rule->is_import() && !rule->is_namespace() && !rule->is_layer_statement()) {
             for (std::size_t i = index; i < state.sheet->rules.size(); ++i) {
                 const auto& held = state.sheet->rules[i];
@@ -19038,6 +19396,11 @@ void setup_style_sheet(Iface& I) {
                     throw_dom(realm, "HierarchyRequestError",
                               "Failed to execute 'insertRule' on 'CSSStyleSheet': a rule cannot be inserted "
                               "before a @namespace rule.");
+                }
+                if (held && held->is_import()) {
+                    throw_dom(realm, "HierarchyRequestError",
+                              "Failed to execute 'insertRule' on 'CSSStyleSheet': a rule cannot be inserted "
+                              "before an @import rule.");
                 }
             }
         }

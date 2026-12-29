@@ -1,10 +1,3 @@
-# The subtests of tests/wpt that fail today, and why.
-#
-# Three fields separated by tabs: the test file, the subtest, a word for the
-# reason. README.md, next to this file, says what each word means and what
-# would make the failures go away. "glob:" before a name makes it a pattern.
-# tools/conformance/run_wpt.py fails when a subtest fails that is not here,
-# and when one that is here passes.
 domparsing/XMLSerializer-serializeToString.html	Check if an attribute with namespace and no prefix is serialized with the nearest-declared prefix even if the prefix is assigned to another namespace.	serializer-another-tree
 domparsing/XMLSerializer-serializeToString.html	Check if the prefix of an attribute is NOT preserved in a case where neither its prefix nor its namespace URI is not already used.	serializer-standard-moved
 domparsing/XMLSerializer-serializeToString.html	Check if attribute serialization takes into account of the same prefix declared in an ancestor element	serializer-standard-moved
@@ -12,14 +5,6 @@ domparsing/XMLSerializer-serializeToString.html	Check if "ns1" is generated even
 domparsing/innerhtml-05.xhtml	innerHTML in XHTML	test-checks-parent-global
 domparsing/xml-serialization.xhtml	DocumentType: 'QUOTATION MARK' (U+0022)	serializer-not-well-formed
 domparsing/xml-serialization.xhtml	DocumentType: 'APOSTROPHE' (U+0027) and 'QUOTATION MARK' (U+0022)	serializer-not-well-formed
-# The encoding suite's script tests (the .any.js pages, which the runner makes a
-# page of) have no row here since Phase 1434. Five of the seven Phase 1328
-# listed were fixed in Phase 1337, the EUC-JP restored byte left in Phase 1357
-# (the standard made a throw reset the decoder, and the re-vendored test stopped
-# asking for the byte), and the page the list called too slow for the runner
-# left because the harness was keeping a stack for each of its 1,721,440
-# assertions, which the reporter never reads.
-# CSS Grid and Flexbox parsing (the css-grid and css-flexbox parsing suites)
 css/css-grid/parsing/grid-template-columns-computed-implicit-track.html	Property grid-template-columns value '100% [a] repeat(1, [b] 200% [c]) [d] 300%' computes to '10px 1px [a b] 2px [c d] 3px'	grid-resolved-tracks
 css/css-grid/parsing/grid-template-columns-computed-implicit-track.html	Property grid-template-columns value '100% [a] repeat(auto-fill, [b] 200% [c]) [d] 300%' computes to '10px 1px [a b] 2px [c d] 3px'	grid-resolved-tracks
 css/css-grid/parsing/grid-template-columns-computed-implicit-track.html	Property grid-template-columns value '100% [a] repeat(auto-fit, [b] 200% [c]) [d] 300%' computes to '10px 1px [a b] 0px [c d] 3px'	grid-resolved-tracks
@@ -231,8 +216,6 @@ css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMin
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMaxContentAndMinContent' grid-template-columns value computes to '70px 20px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridFixedMinContentAndMaxContent' grid-template-columns value computes to '10px 80px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridFixedMaxContentAndMinContent' grid-template-columns value computes to '60px 30px'	grid-resolved-tracks
-css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMinContentAndMaxContentFixed' grid-template-columns value computes to '20px 70px'	grid-resolved-tracks
-css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMaxContentFixedAndAuto' grid-template-columns value computes to '65px 25px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAutoMinContent' grid-template-columns value computes to '70px 20px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAutoMaxContent' grid-template-columns value computes to '20px 70px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMaxContentAndMinContentFixed' grid-template-columns value computes to '70px 20px'	grid-resolved-tracks
@@ -241,24 +224,20 @@ css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMin
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAutoAndAutoUnsortedConstrained' grid-template-columns value computes to '10px 30px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMinContentAndMinContentFixedUnsortedConstrained' grid-template-columns value computes to '0px 40px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMaxContentAndMinContentUnsortedConstrained' grid-template-columns value computes to '0px 70px'	grid-resolved-tracks
-css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridFixedMinContentAndMaxContentUnsortedConstrained' grid-template-columns value computes to '10px 70px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridFixedMaxContentAndMinContentUnsortedConstrained' grid-template-columns value computes to '10px 40px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMinContentAndMaxContentFixedUnsortedConstrained' grid-template-columns value computes to '0px 90px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMaxContentFixedAndAutoUnsortedConstrained' grid-template-columns value computes to '10px 40px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAutoMinContentUnsortedConstrained' grid-template-columns value computes to '0px 60px'	grid-resolved-tracks
-css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAutoMaxContentUnsortedConstrained' grid-template-columns value computes to '0px 90px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMaxContentAndMinContentFixedUnsortedConstrained' grid-template-columns value computes to '50px 40px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMaxContentAndMaxContentFixedUnsortedConstrained' grid-template-columns value computes to '40px 70px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMinContentFixedAndAutoUnsorted' grid-template-columns value computes to '15px 90px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAutoAndAutoUnsorted' grid-template-columns value computes to '60px 30px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMinContentAndMinContentFixedUnsorted' grid-template-columns value computes to '0px 40px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMaxContentAndMinContentUnsorted' grid-template-columns value computes to '0px 70px'	grid-resolved-tracks
-css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridFixedMinContentAndMaxContentUnsorted' grid-template-columns value computes to '10px 70px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridFixedMaxContentAndMinContentUnsorted' grid-template-columns value computes to '50px 40px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMinContentAndMaxContentFixedUnsorted' grid-template-columns value computes to '0px 90px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMaxContentFixedAndAutoUnsorted' grid-template-columns value computes to '15px 70px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAutoMinContentUnsorted' grid-template-columns value computes to '50px 60px'	grid-resolved-tracks
-css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAutoMaxContentUnsorted' grid-template-columns value computes to '0px 90px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMaxContentAndMinContentFixedUnsorted' grid-template-columns value computes to '50px 40px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMaxContentAndMaxContentFixedUnsorted' grid-template-columns value computes to '40px 70px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMinContentFixedAndAutoAboveLimits' grid-template-columns value computes to '15px 95px'	grid-resolved-tracks
@@ -267,9 +246,6 @@ css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMin
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAutoAndFixedFixedAndMaxContentFixed' grid-template-columns value computes to '110px 20px 20px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMaxContentAndMaxContentFixedAndMaxContent' grid-template-columns value computes to '70px 20px 50px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAutoAndMinContentFixedAndMinContent' grid-template-columns value computes to '55px 30px 65px'	grid-resolved-tracks
-#
-# dom/events (vendored and run in Phase 1440). 289 subtests of the family fail, each
-# with the word below. `make wpt` runs them; tests/wpt/README.md says what each means.
 dom/events/Event-dispatch-click.html	(harness)	form-activation-on-dispatched-click
 dom/events/Event-dispatch-click.html	disabled checkbox should be checked from dispatchEvent(new MouseEvent("click"))	form-activation-on-dispatched-click
 dom/events/Event-dispatch-click.html	disabled checkbox should get legacy-canceled-activation behavior	form-activation-on-dispatched-click
@@ -526,15 +502,6 @@ dom/events/Event-dispatch-on-disabled-elements.html	glob:CSS Transitions*	no-ani
 dom/events/Event-dispatch-on-disabled-elements.html	glob:CSS Animation*	no-animation-timeline
 dom/events/Event-dispatch-on-disabled-elements.html	glob:Real clicks on disabled*	no-user-input-channel
 dom/events/scrolling/scrollend-event-fired-for-scrollIntoView.html	glob:Tests scrollend event for*	no-scroll-animation
-# Response.formData() is not there: the engine writes multipart/form-data and does not read it.
-fetch/api/response/response-error-from-stream.any.js	ReadableStream start() Error propagates to Response.formData() Promise	no-body-form-data
-fetch/api/response/response-error-from-stream.any.js	ReadableStream pull() Error propagates to Response.formData() Promise	no-body-form-data
-fetch/api/response/response-stream-bad-chunk.any.js	ReadableStream with non-Uint8Array chunk passed to Response.formData() causes TypeError	no-body-form-data
-# Phase 1457 vendored url/. The word body-json-escape-lossy means Response.json()
-# replaces every \uXXXX escape above U+007F with U+003F; see README.md, and the
-# report on board #1378. Those rows are expected to pass once that is fixed.
-
-
 url/IdnaTestV2.any.js	ToASCII("xn--a-Ä.pt") P4	idna-uts46-not-implemented
 url/IdnaTestV2.any.js	ToASCII("xn--a-Ä.pt") P4	idna-uts46-not-implemented
 url/IdnaTestV2.any.js	ToASCII("xn--a-ä.pt") P4	idna-uts46-not-implemented
@@ -994,74 +961,91 @@ url/url-setters-stripping.any.js	Setting search with middle U+000D updates previ
 url/url-setters-stripping.any.js	Setting search with trailing U+000D updates searchParams (wpt++:)	setter-no-strip-c0-control
 url/url-setters-stripping.any.js	Setting search with trailing U+000D updates previously obtained searchParams (wpt++:)	setter-no-strip-c0-control
 url/url-setters.any.js	(harness)	variant-not-run
-url/urlencoded-parser.any.js	request.formData() with input: test	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: test	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: test= 	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: test= 	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: %EF%BB%BFtest=%EF%BB%BF	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: %EF%BB%BFtest=%EF%BB%BF	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: %EF%BF%BF=%EF%BF%BF	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: %EF%BF%BF=%EF%BF%BF	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: %FE%FF	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: %FE%FF	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: %FF%FE	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: %FF%FE	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: †&†=x	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: †&†=x	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: %C2	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: %C2	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: %C2x	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: %C2x	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: _charset_=windows-1252&test=%C2x	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: _charset_=windows-1252&test=%C2x	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: 	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: 	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: a	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: a	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: a=b	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: a=b	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: a=	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: a=	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: =b	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: =b	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: &	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: &	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: &a	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: &a	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: a&	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: a&	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: a&a	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: a&a	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: a&b&c	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: a&b&c	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: a=b&c=d	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: a=b&c=d	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: a=b&c=d&	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: a=b&c=d&	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: &&&a=b&&&&c=d&	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: &&&a=b&&&&c=d&	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: a=a&a=b&a=c	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: a=a&a=b&a=c	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: a==a	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: a==a	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: a=a+b+c+d	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: a=a+b+c+d	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: %=a	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: %=a	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: %a=a	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: %a=a	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: %a_=a	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: %a_=a	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: %61=a	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: %61=a	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: %61+%4d%4D=	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: %61+%4d%4D=	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: id=0&value=%	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: id=0&value=%	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: b=%2sf%2a	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: b=%2sf%2a	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: b=%2%2af%2a	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: b=%2%2af%2a	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: b=%%2a	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: b=%%2a	no-body-form-data
 url/urlsearchparams-constructor.any.js	URLSearchParams constructor, DOMException as argument	anchor-reflection-url-data
+css/css-flexbox/parsing/flex-invalid.html	e.style['flex'] = "-2" should not set the property value	flex-negative-number-accepted
+css/css-flexbox/parsing/flex-invalid.html	e.style['flex'] = "1 -1" should not set the property value	flex-negative-number-accepted
+css/css-flexbox/parsing/flex-invalid.html	e.style['flex'] = "-1 5" should not set the property value	flex-negative-number-accepted
+css/css-flexbox/parsing/flex-invalid.html	e.style['flex'] = "-1 -1" should not set the property value	flex-negative-number-accepted
+css/css-flexbox/parsing/flex-invalid.html	e.style['flex'] = "1 3px 2" should not set the property value	flex-component-after-length-accepted
+css/css-flexbox/parsing/flex-invalid.html	e.style['flex'] = "1 auto 1" should not set the property value	flex-component-after-length-accepted
+css/css-flexbox/parsing/flex-invalid.html	e.style['flex'] = "1 -2 3px" should not set the property value	flex-negative-number-accepted
+css/css-flexbox/parsing/flex-invalid.html	e.style['flex'] = "0 0px 0" should not set the property value	flex-component-after-length-accepted
+css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMinContentAndMaxContentFixed' grid-template-columns value computes to '60px 30px'	grid-resolved-tracks
+css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMaxContentFixedAndAuto' grid-template-columns value computes to '15px 75px'	grid-resolved-tracks
+css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridFixedMinContentAndMaxContentUnsortedConstrained' grid-template-columns value computes to '30px 50px'	grid-resolved-tracks
+css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAutoMaxContentUnsortedConstrained' grid-template-columns value computes to '40px 50px'	grid-resolved-tracks
+css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridFixedMinContentAndMaxContentUnsorted' grid-template-columns value computes to '30px 50px'	grid-resolved-tracks
+css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAutoMaxContentUnsorted' grid-template-columns value computes to '40px 50px'	grid-resolved-tracks
+dom/nodes/Node-normalize.html	normalize() merges text inside an element before merging its following text siblings	normalize-descendants-after-siblings
+url/a-element-xhtml.xhtml	Parsing: <http://www.google.com/asdf#U+d800> against <about:blank>	lone-surrogate-in-fragment
+url/a-element.html	Parsing: <http://www.google.com/asdf#U+d800> against <about:blank>	lone-surrogate-in-fragment
+url/failure.html	sendBeacon(): http://example.com／foo/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://example.com／foo/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://www.lookout.net：80/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://www.lookout.net：80/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://www.lookout.net::80::443 should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://www.lookout.net::80::443 should throw	no-window-open
+url/failure.html	sendBeacon(): http:////:81/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http:////:81/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://:/// should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://:/// should throw	no-window-open
+url/failure.html	sendBeacon(): http://[2001::1 should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://[2001::1 should throw	no-window-open
+url/failure.html	sendBeacon(): http://[[::]] should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://[[::]] should throw	no-window-open
+url/failure.html	sendBeacon(): http://[61:27]:98 should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://[61:27]:98 should throw	no-window-open
+url/failure.html	sendBeacon(): http://19a.168.0.1 should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://19a.168.0.1 should throw	no-window-open
+url/failure.html	sendBeacon(): http://0xCG.0xA8.0x0.0x1 should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://0xCG.0xA8.0x0.0x1 should throw	no-window-open
+url/failure.html	sendBeacon(): http://0.0x1000000 should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://0.0x1000000 should throw	no-window-open
+url/failure.html	sendBeacon(): http://0.0.0x10000 should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://0.0.0x10000 should throw	no-window-open
+url/failure.html	sendBeacon(): http://0.0x100.0.0 should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://0.0x100.0.0 should throw	no-window-open
+url/failure.html	sendBeacon(): http://0.0.0x100.0 should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://0.0.0x100.0 should throw	no-window-open
+url/failure.html	sendBeacon(): http://[ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://[ should throw	no-window-open
+url/failure.html	sendBeacon(): http://[1:2:3:4:5:6::192.168.0.1] should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://[1:2:3:4:5:6::192.168.0.1] should throw	no-window-open
+url/failure.html	sendBeacon(): http://[::ffff:0xC0.0Xa8.0x0.0x1] should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://[::ffff:0xC0.0Xa8.0x0.0x1] should throw	no-window-open
+url/failure.html	sendBeacon(): http://[2001:db8:::1] should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://[2001:db8:::1] should throw	no-window-open
+url/failure.html	sendBeacon(): http://[:::] should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://[:::] should throw	no-window-open
+url/failure.html	sendBeacon(): http://[:0:0::0:0:8] should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://[:0:0::0:0:8] should throw	no-window-open
+url/failure.html	sendBeacon(): http://[-1:2:3:4:5:6:7:8] should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://[-1:2:3:4:5:6:7:8] should throw	no-window-open
+url/failure.html	sendBeacon(): http://[::1 hello] should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://[::1 hello] should throw	no-window-open
+url/failure.html	sendBeacon(): http://[1::%1] should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://[1::%1] should throw	no-window-open
+url/failure.html	sendBeacon(): http://[1::%eth0] should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://[1::%eth0] should throw	no-window-open
+url/failure.html	sendBeacon(): http:/// should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http:/// should throw	no-window-open
+url/failure.html	sendBeacon(): ws:/// should throw	send-beacon-no-url-check
+url/failure.html	window.open(): ws:/// should throw	no-window-open
+url/failure.html	sendBeacon(): wss:/// should throw	send-beacon-no-url-check
+url/failure.html	window.open(): wss:/// should throw	no-window-open
+url/failure.html	sendBeacon(): http://www.example.com:፩/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://www.example.com:፩/ should throw	no-window-open
+url/failure.html	sendBeacon(): http://www.example.com:𝟖/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://www.example.com:𝟖/ should throw	no-window-open
+url/failure.html	sendBeacon(): foo://user:password@[xxxxx]/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): foo://user:password@[xxxxx]/ should throw	no-window-open
+url/failure.html	sendBeacon(): foo://user:password@[xxxxx]/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): foo://user:password@[xxxxx]/ should throw	no-window-open
+url/failure.html	sendBeacon(): foo://user:password@[?tête à tête]/ should throw	send-beacon-no-url-check
+url/failure.html	window.open(): foo://user:password@[?tête à tête]/ should throw	no-window-open
+url/failure.html	sendBeacon(): foo://user:password@host:80tête à tête should throw	send-beacon-no-url-check
+url/failure.html	window.open(): foo://user:password@host:80tête à tête should throw	no-window-open
+url/failure.html	sendBeacon(): http://host:tête should throw	send-beacon-no-url-check
+url/failure.html	window.open(): http://host:tête should throw	no-window-open
+url/failure.html	sendBeacon(): ws://host:tête should throw	send-beacon-no-url-check
+url/failure.html	window.open(): ws://host:tête should throw	no-window-open

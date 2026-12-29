@@ -52,8 +52,10 @@ the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
   language's default, and the Unicode extension keywords (`-u-nu-…`,
   `-u-ca-…`) that this phase carries as text. A fifth locale's pattern is a
   measurement against the reference, not a table entry.
-- **`Intl.Segmenter`** (its `word` and `sentence` granularities; `grapheme`
-  is phase 1442's), **`Intl.RelativeTimeFormat`**, **`Intl.DurationFormat`**. (**`Intl.ListFormat`**
+- **`Intl.Segmenter`**'s `sentence` granularity (`grapheme` is phase 1442's,
+  `word` is phase 1551's — with Han, Hiragana and Hangul left as possible-word
+  boundaries, since the dictionary that joins them is data the engine does not
+  carry), **`Intl.RelativeTimeFormat`**, **`Intl.DurationFormat`**. (**`Intl.ListFormat`**
   landed in [phase 1384](../phases/1384-intl-listformat.md) over the same four
   locale patterns, and **`Intl.PluralRules`** in
   [phase 1391](../phases/1391-intl-pluralrules-answers-a-numbers-category.md):
@@ -70,7 +72,12 @@ the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
   and `languageDisplay`, over a 544-row table of names read out of Node.
   **`Intl.Segmenter`** landed in
   [phase 1442](../phases/1442-intl-segmenter.md) for `granularity:
-  "grapheme"`; `"word"` and `"sentence"` still throw a RangeError.
+  "grapheme"` and [phase 1551](../phases/1551-intl-segmenter-segments-words.md)
+  added `"word"`; `"sentence"` still throws a RangeError.
+  **`Intl.RelativeTimeFormat`** landed in
+  [phase 1507](../phases/1507-intl-relativetimeformat.md) for `en` and
+  `en-US` only: the three styles, numeric `auto`, and the rounding ICU
+  uses for this pattern. Other locales and `supportedLocalesOf` are not built.
 - **`Number.prototype.toLocaleString`, `BigInt.prototype.toLocaleString`,
   `Date.prototype.toLocale{,Date,Time}String`, and `Array` / `%TypedArray%`
   `toLocaleString` 2-arg forwarding** — done in

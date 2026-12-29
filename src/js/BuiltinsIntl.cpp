@@ -47,6 +47,8 @@
 #include "litebird/js/JsInterpreter.hpp"
 #include "litebird/js/JsString.hpp"
 #include "litebird/render/GraphemeBounds.hpp"
+#include "litebird/js/RegExpUnicodeTables.hpp"
+#include "litebird/render/WordBounds.hpp"
 #include "litebird/js/StringUnicodeTables.hpp"
 
 #include <algorithm>
@@ -2397,6 +2399,7 @@ int compare_or_throw(const CollatorState& state, const JsValue& left, const JsVa
 
 struct SegmenterState : JsExotic {
     std::string locale{"en-US"};
+    std::string granularity{"grapheme"};
 };
 
 // One call to segment(): the UTF-16 text and the boundaries of its grapheme
@@ -2405,6 +2408,7 @@ struct SegmentsState : JsExotic {
     JsString input;
     std::u16string text;
     std::vector<std::size_t> bounds;
+    bool word{false};  // `granularity: "word"`: the data object carries `isWordLike`
 };
 
 std::string read_segmenter_granularity(const JsValue& options) {
@@ -2415,10 +2419,10 @@ std::string read_segmenter_granularity(const JsValue& options) {
     const JsValue granularity = options.get_property("granularity");
     if (granularity.is_undefined()) return "grapheme";
     const std::string text = js_to_string(granularity);
-    if (text == "grapheme") return text;
-    if (text == "word" || text == "sentence") {
+    if (text == "grapheme" || text == "word") return text;
+    if (text == "sentence") {
         js_throw_range_error("Intl.Segmenter granularity \"" + text +
-                             "\" is not supported yet; only \"grapheme\" is");
+                             "\" is not supported yet; \"grapheme\" and \"word\" are");
     }
     js_throw_range_error("Value " + text + " out of range for Intl.Segmenter options property granularity");
 }
@@ -2441,7 +2445,7 @@ JsValue construct_segmenter(Args args, JsObject* fallback) {
 
     SegmenterState state;
     const std::vector<std::string> requested = canonical_locales(locales_arg);
-    read_segmenter_granularity(options_arg);
+    state.granularity = read_segmenter_granularity(options_arg);
     state.locale = resolve_locale(requested);
 
     JsObject* cell = Heap::default_heap().allocate_object();
@@ -2459,6 +2463,22 @@ SegmenterState* segmenter_of(const char* what) {
     return state;
 }
 
+// `isWordLike`'s question: is the code point Alphabetic, or a decimal digit?
+// Node answers ICU's question, which is Alphabetic (`漢`, `ひ`, `ก`, `α`) or a
+// decimal digit (`5`, `٣`) -- not `²` or `½`, which are Neither in
+// General_Category, and not `_`, which is only an ExtendNumLet.
+bool is_word_like_code_point(uint32_t cp) {
+    const auto in = [cp](const char* name) {
+        const auto prop = regexp_unicode::lookup_unicode_property("", name, false);
+        for (std::size_t i = 0; i < prop.ranges.count; ++i) {
+            if (cp < prop.ranges.data[i].lo) return false;
+            if (cp <= prop.ranges.data[i].hi) return true;
+        }
+        return false;
+    };
+    return in("Alphabetic") || in("Nd");
+}
+
 // The segment data object for cluster `k`: { segment, index, input }.
 JsValue make_segment_data(const SegmentsState& st, std::size_t k) {
     const std::size_t begin = st.bounds[k];
@@ -2470,6 +2490,30 @@ JsValue make_segment_data(const SegmentsState& st, std::size_t k) {
                             PropertyMap::Default);
     element.define_property("index", JsValue::make_number(static_cast<double>(begin)), PropertyMap::Default);
     element.define_property("input", JsValue::make_string(st.input), PropertyMap::Default);
+    if (st.word) {
+        // ECMA-402 §19.1.2: `isWordLike` is on the data object for `word`
+        // granularity and nowhere else. Node's answer is ICU's: a segment is
+        // word-like when it holds a character that is Alphabetic or a digit --
+        // `_` alone is not, `3.14` is, and a Han character is, which is why
+        // this asks the property tables rather than the word classes.
+        bool word_like = false;
+        for (std::size_t i = begin; i < end;) {
+            const char16_t c = st.text[i];
+            uint32_t cp = c;
+            std::size_t width = 1;
+            if (c >= 0xD800 && c <= 0xDBFF && i + 1 < end && st.text[i + 1] >= 0xDC00 &&
+                st.text[i + 1] <= 0xDFFF) {
+                cp = 0x10000u + ((static_cast<uint32_t>(c) - 0xD800u) << 10) + (st.text[i + 1] - 0xDC00);
+                width = 2;
+            }
+            if (is_word_like_code_point(cp)) {
+                word_like = true;
+                break;
+            }
+            i += width;
+        }
+        element.define_property("isWordLike", JsValue::make_boolean(word_like), PropertyMap::Default);
+    }
     return element;
 }
 // ---------------------------------------------------------------------------
@@ -3232,6 +3276,288 @@ DisplayNamesState* display_names_of(const char* what) {
 }
 
 
+// ---- Intl.RelativeTimeFormat -------------------------------------------
+// en and en-US only. Any other locale is refused by name, not answered in
+// English. `supportedLocalesOf` is not built: its answer depends on the
+// locales that are, so it is absent rather than wrong.
+
+enum class RtfStyle : int { Long = 0, Short = 1, Narrow = 2 };
+enum class RtfNumeric : int { Always = 0, Auto = 1 };
+
+constexpr const char* kRtfUnits[] = {"second", "minute", "hour", "day", "week", "month", "quarter", "year"};
+
+struct RelativeTimeFormatState : JsExotic {
+    std::string locale{"en-US"};
+    RtfStyle style{RtfStyle::Long};
+    RtfNumeric numeric{RtfNumeric::Always};
+};
+
+// One piece of an answer. `unit` is -1 for a literal.
+struct RtfPart {
+    const char* type;
+    std::string value;
+    int unit;
+};
+
+// The unit index of a name, singular or plural; -1 when it is neither.
+int rtf_unit_index(const std::string& text) {
+    for (int i = 0; i < 8; ++i) {
+        const std::string name = kRtfUnits[i];
+        if (text == name || text == name + "s") return i;
+    }
+    return -1;
+}
+
+// The unit as the numeric pattern writes it.
+std::string rtf_unit_text(RtfStyle style, int unit, bool plural) {
+    if (style == RtfStyle::Long) return std::string(kRtfUnits[unit]) + (plural ? "s" : "");
+    if (style == RtfStyle::Narrow) {
+        static const char* narrow[] = {"s", "m", "h", "d", "w", "mo", "q", "y"};
+        return narrow[unit];
+    }
+    static const char* shorts[] = {"sec.", "min.", "hr.", "day", "wk.", "mo.", "qtr.", "yr."};
+    if (unit == 3) return plural ? "days" : "day";
+    if (unit == 6) return plural ? "qtrs." : "qtr.";
+    return shorts[unit];
+}
+
+// The word numeric "auto" answers. `kind` is -1 for one in the past, 0 for
+// zero, +1 for one in the future, and 2 for anything else (no word).
+std::string rtf_auto_word(RtfStyle style, int unit, int kind) {
+    if (kind == 2) return "";
+    if (unit == 0) return kind == 0 ? "now" : "";
+    if (unit == 1 || unit == 2) return kind == 0 ? std::string("this ") + kRtfUnits[unit] : "";
+    if (unit == 3) {
+        if (kind == -1) return "yesterday";
+        if (kind == 0) return "today";
+        return "tomorrow";
+    }
+    // week, month, quarter, year: last, this, next, abbreviated outside long.
+    const RtfStyle word_style = style == RtfStyle::Long ? RtfStyle::Long : RtfStyle::Short;
+    const char* which = kind < 0 ? "last " : kind == 0 ? "this " : "next ";
+    return std::string(which) + rtf_unit_text(word_style, unit, false);
+}
+
+// The magnitude as the relative-time pattern writes it. ICU rounds it half to
+// even at three fraction digits, on the number's shortest decimal form: 0.0025
+// is 0.002 and 1.0005 is 1, where NumberFormat, which rounds half away from
+// zero, writes 0.003 and 1.001. Measured against Node's answers.
+std::string rtf_magnitude(double magnitude) {
+    char buf[400];
+    const auto end = std::to_chars(buf, buf + sizeof buf, magnitude, std::chars_format::fixed).ptr;
+    const std::string digits(buf, end);
+    const std::size_t dot = digits.find('.');
+    std::string integer = dot == std::string::npos ? digits : digits.substr(0, dot);
+    std::string fraction = dot == std::string::npos ? "" : digits.substr(dot + 1);
+    fraction.resize(std::max<std::size_t>(fraction.size(), 3), '0');
+    std::string all = integer + fraction.substr(0, 3);
+    const std::string rest = fraction.substr(3);
+    bool up = false;
+    if (!rest.empty() && rest[0] > '5') {
+        up = true;
+    } else if (!rest.empty() && rest[0] == '5') {
+        const bool beyond = rest.find_first_not_of('0', 1) != std::string::npos;
+        up = beyond || ((all.back() - '0') % 2 == 1);
+    }
+    if (up) {
+        int i = static_cast<int>(all.size()) - 1;
+        while (i >= 0 && all[i] == '9') all[i--] = '0';
+        if (i < 0) all.insert(all.begin(), '1');
+        else all[i]++;
+    }
+    integer = all.substr(0, all.size() - 3);
+    std::string kept = all.substr(all.size() - 3);
+    while (!kept.empty() && kept.back() == '0') kept.pop_back();
+    std::string grouped;
+    for (std::size_t i = 0; i < integer.size(); ++i) {
+        if (i > 0 && (integer.size() - i) % 3 == 0) grouped += ',';
+        grouped += integer[i];
+    }
+    return kept.empty() ? grouped : grouped + "." + kept;
+}
+
+// Splits the formatted number into integer, group, decimal and fraction parts.
+void rtf_number_parts(const std::string& text, int unit, std::vector<RtfPart>& parts) {
+    bool fraction = false;
+    std::size_t i = 0;
+    while (i < text.size()) {
+        const char c = text[i];
+        if (c == '.') {
+            fraction = true;
+            parts.push_back({"decimal", ".", unit});
+            ++i;
+        } else if (c == ',') {
+            parts.push_back({"group", ",", unit});
+            ++i;
+        } else {
+            std::size_t j = i;
+            while (j < text.size() && text[j] >= '0' && text[j] <= '9') ++j;
+            if (j == i) {
+                ++i;  // not a digit, group or decimal point: never in en-US output
+                continue;
+            }
+            parts.push_back({fraction ? "fraction" : "integer", text.substr(i, j - i), unit});
+            i = j;
+        }
+    }
+}
+
+// Which word the numeric "auto" pattern can use: 0 when the magnitude rounds to
+// zero, 1 when it rounds to one, 2 otherwise. ICU reads the double to 17
+// significant digits, then rounds to two fraction digits half to even: 0.995
+// is one (its 17 digits are exactly the tie), 0.005 is not zero, 1.005 is one.
+int rtf_auto_class(double magnitude) {
+    char buf[64];
+    const auto end = std::to_chars(buf, buf + sizeof buf, magnitude, std::chars_format::scientific, 16).ptr;
+    const std::string sci(buf, end);  // d.dddddddddddddddde[+-]xx
+    const std::size_t e = sci.find('e');
+    const int exponent = std::stoi(sci.substr(e + 1));
+    std::string digits;
+    for (std::size_t i = 0; i < e; ++i) {
+        if (sci[i] != '.') digits += sci[i];
+    }
+    // The value is digits[0] . digits[1..] times 10^exponent.
+    std::string integer;
+    std::string fraction;
+    if (exponent >= 0) {
+        const std::size_t int_len = static_cast<std::size_t>(exponent) + 1;
+        integer = digits.substr(0, std::min(int_len, digits.size()));
+        integer.resize(int_len, '0');
+        fraction = digits.size() > int_len ? digits.substr(int_len) : "";
+    } else {
+        integer = "0";
+        fraction = std::string(static_cast<std::size_t>(-exponent - 1), '0') + digits;
+    }
+    fraction.resize(std::max<std::size_t>(fraction.size(), 2), '0');
+    std::string all = integer + fraction.substr(0, 2);
+    const std::string rest = fraction.substr(2);
+    bool up = false;
+    if (!rest.empty() && rest[0] > '5') {
+        up = true;
+    } else if (!rest.empty() && rest[0] == '5') {
+        const bool beyond = rest.find_first_not_of('0', 1) != std::string::npos;
+        up = beyond || ((all.back() - '0') % 2 == 1);
+    }
+    if (up) {
+        int i = static_cast<int>(all.size()) - 1;
+        while (i >= 0 && all[i] == '9') all[i--] = '0';
+        if (i < 0) all.insert(all.begin(), '1');
+        else all[i]++;
+    }
+    // `all` is now the rounded value in hundredths.
+    const std::size_t first = all.find_first_not_of('0');
+    const std::string hundredths = first == std::string::npos ? "0" : all.substr(first);
+    if (hundredths == "0") return 0;
+    if (hundredths == "100") return 1;
+    return 2;
+}
+
+std::vector<RtfPart> rtf_format_parts(const RelativeTimeFormatState& state, double value, int unit) {
+    std::vector<RtfPart> parts;
+    const bool past = std::signbit(value);  // -0 is past, as in the standard
+    const std::string number = rtf_magnitude(std::fabs(value));
+    if (state.numeric == RtfNumeric::Auto) {
+        const int cls = rtf_auto_class(std::fabs(value));
+        const int kind = cls == 0 ? 0 : cls == 1 ? (past ? -1 : 1) : 2;
+        const std::string word = rtf_auto_word(state.style, unit, kind);
+        if (!word.empty()) {
+            parts.push_back({"literal", word, -1});
+            return parts;
+        }
+    }
+    const bool plural = number != "1";
+    const std::string sep = state.style == RtfStyle::Narrow ? "" : " ";
+    if (!past) parts.push_back({"literal", "in ", -1});
+    rtf_number_parts(number, unit, parts);
+    std::string tail = sep + rtf_unit_text(state.style, unit, plural);
+    if (past) tail += " ago";
+    parts.push_back({"literal", tail, -1});
+    return parts;
+}
+
+std::string rtf_join(const std::vector<RtfPart>& parts) {
+    std::string out;
+    for (const RtfPart& part : parts) out += part.value;
+    return out;
+}
+
+// The arguments of format and formatToParts: ToNumber(value), ToString(unit),
+// then the RangeErrors the standard names.
+std::vector<RtfPart> rtf_arguments_parts(const RelativeTimeFormatState& state, Args args) {
+    const double value = js_to_number(args.empty() ? JsValue::make_undefined() : args[0]);
+    const std::string unit_name = js_to_string(args.size() > 1 ? args[1] : JsValue::make_undefined());
+    if (!std::isfinite(value)) js_throw_range_error("Invalid value: not a finite number");
+    const int unit = rtf_unit_index(unit_name);
+    if (unit < 0) js_throw_range_error("Invalid unit argument for format() '" + unit_name + "'");
+    return rtf_format_parts(state, value, unit);
+}
+
+RelativeTimeFormatState rtf_state_of(const char* what) {
+    RelativeTimeFormatState* state = exotic_of<RelativeTimeFormatState>(JsValue::current_this());
+    if (!state) {
+        js_throw_type_error(std::string("Method Intl.RelativeTimeFormat.prototype.") + what +
+                            " called on incompatible receiver");
+    }
+    return *state;
+}
+
+// The locale the constructor takes: the first one requested, which must be
+// en or en-US (the default when none is requested).
+std::string rtf_locale(const std::vector<std::string>& requested) {
+    if (requested.empty()) return "en-US";
+    const std::string& first = requested.front();
+    if (first == "en" || first == "en-US") return first;
+    js_throw_range_error("Intl.RelativeTimeFormat: the locale \"" + first +
+                         "\" is not built yet; only en and en-US are");
+}
+
+JsValue construct_relative_time_format(Args args, JsObject* fallback) {
+    if (JsValue::current_requires_new()) {
+        js_throw_type_error("Constructor Intl.RelativeTimeFormat requires 'new'");
+    }
+    JsObject* prototype = fallback;
+    if (const JsValue* derived = JsValue::current_derived_this()) {
+        if (derived->is_object_like() && derived->object_val->prototype) {
+            prototype = derived->object_val->prototype;
+        }
+    }
+
+    JsValue proto_root = JsValue::make_object(prototype);
+    JsValue locales_arg = args.empty() ? JsValue::make_undefined() : args[0];
+    JsValue options_arg = args.size() > 1 ? args[1] : JsValue::make_undefined();
+    ListWalkRoots roots({&proto_root, &locales_arg, &options_arg});
+
+    RelativeTimeFormatState state;
+    state.locale = rtf_locale(canonical_locales(locales_arg));
+    // undefined and other primitives read as no options (ToObject, then the
+    // defaults); null is a TypeError, as in the standard and in Node.
+    if (options_arg.type == JsType::Null) {
+        js_throw_type_error("Intl.RelativeTimeFormat options must be an object");
+    }
+    if (options_arg.is_object_like()) {
+        const JsValue style = options_arg.get_property("style");
+        if (!style.is_undefined()) {
+            const std::string text = js_to_string(style);
+            if (text == "long") state.style = RtfStyle::Long;
+            else if (text == "short") state.style = RtfStyle::Short;
+            else if (text == "narrow") state.style = RtfStyle::Narrow;
+            else js_throw_range_error("Value " + text + " out of range for Intl.RelativeTimeFormat options property style");
+        }
+        const JsValue numeric = options_arg.get_property("numeric");
+        if (!numeric.is_undefined()) {
+            const std::string text = js_to_string(numeric);
+            if (text == "always") state.numeric = RtfNumeric::Always;
+            else if (text == "auto") state.numeric = RtfNumeric::Auto;
+            else js_throw_range_error("Value " + text + " out of range for Intl.RelativeTimeFormat options property numeric");
+        }
+    }
+
+    JsObject* cell = Heap::default_heap().allocate_object();
+    cell->prototype = proto_root.object_val ? proto_root.object_val.get() : JsIntrinsics::get().object_proto;
+    cell->exotic = std::make_shared<RelativeTimeFormatState>(state);
+    return JsValue::make_object(cell);
+}
+
 } // namespace
 
 JsValue intl_to_locale_string_number(const JsValue& value, const JsValue& locales, const JsValue& options) {
@@ -3633,11 +3959,16 @@ void install_intl_builtins(JsEnvironment& global) {
     });
 
     js_define_method(segmenter_proto, "segment", 1, [segments_proto](Args args) {
-        segmenter_of("segment");
+        const SegmenterState* state = segmenter_of("segment");
         auto st = std::make_shared<SegmentsState>();
         st->input = js_to_js_string(args.empty() ? JsValue::make_undefined() : args[0]);
         st->text = Utf16View(st->input).copy();
-        grapheme_bounds(st->text, st->bounds);
+        st->word = state && state->granularity == "word";
+        if (st->word) {
+            word_bounds(st->text, st->bounds);
+        } else {
+            grapheme_bounds(st->text, st->bounds);
+        }
         JsObject* cell = Heap::default_heap().allocate_object();
         cell->prototype = segments_proto;
         cell->exotic = st;
@@ -3648,7 +3979,7 @@ void install_intl_builtins(JsEnvironment& global) {
         const SegmenterState* state = segmenter_of("resolvedOptions");
         JsValue out = JsValue::make_object();
         out.define_property("locale", JsValue::make_string(state->locale), PropertyMap::Default);
-        out.define_property("granularity", JsValue::make_string("grapheme"), PropertyMap::Default);
+        out.define_property("granularity", JsValue::make_string(state->granularity), PropertyMap::Default);
         return out;
     });
 
@@ -3702,6 +4033,54 @@ void install_intl_builtins(JsEnvironment& global) {
         return string_array(supported);
     });
 
+    // ---- Intl.RelativeTimeFormat -------------------------------------------
+    JsObject* rtf_proto = Heap::default_heap().allocate_object();
+    rtf_proto->prototype = intrinsics.object_proto;
+    intrinsics.intl_roots.push_back(JsValue::make_object(rtf_proto));
+    JsValue rtf_constructor = js_make_native("RelativeTimeFormat", 0, [rtf_proto](Args args) {
+        return construct_relative_time_format(args, rtf_proto);
+    });
+
+    js_define_method(rtf_proto, "format", 2, [](Args args) {
+        const RelativeTimeFormatState state = rtf_state_of("format");
+        return JsValue::make_string(rtf_join(rtf_arguments_parts(state, args)));
+    });
+
+    js_define_method(rtf_proto, "formatToParts", 2, [](Args args) {
+        const RelativeTimeFormatState state = rtf_state_of("formatToParts");
+        const std::vector<RtfPart> parts = rtf_arguments_parts(state, args);
+        std::vector<JsValue> elements;
+        JsValue element = JsValue::make_undefined();
+        ListWalkRoots roots({&element}, {&elements});
+        elements.reserve(parts.size());
+        for (const RtfPart& part : parts) {
+            element = JsValue::make_object();
+            element.define_property("type", JsValue::make_string(part.type), PropertyMap::Default);
+            element.define_property("value", JsValue::make_string(part.value), PropertyMap::Default);
+            if (part.unit >= 0) {
+                element.define_property("unit", JsValue::make_string(kRtfUnits[part.unit]), PropertyMap::Default);
+            }
+            elements.push_back(element);
+        }
+        return JsValue::make_array(elements);
+    });
+
+    js_define_method(rtf_proto, "resolvedOptions", 0, [](Args) {
+        static const char* styles[] = {"long", "short", "narrow"};
+        static const char* numerics[] = {"always", "auto"};
+        const RelativeTimeFormatState state = rtf_state_of("resolvedOptions");
+        JsValue out = JsValue::make_object();
+        out.define_property("locale", JsValue::make_string(state.locale), PropertyMap::Default);
+        out.define_property("style", JsValue::make_string(styles[static_cast<int>(state.style)]), PropertyMap::Default);
+        out.define_property("numeric", JsValue::make_string(numerics[static_cast<int>(state.numeric)]), PropertyMap::Default);
+        out.define_property("numberingSystem", JsValue::make_string("latn"), PropertyMap::Default);
+        return out;
+    });
+
+    rtf_proto->properties.entry("@@toStringTag").second = JsValue::make_string("Intl.RelativeTimeFormat");
+    rtf_proto->properties.entry("@@toStringTag").flags = PropertyMap::Configurable;
+    js_define_hidden(rtf_proto, "constructor", rtf_constructor);
+    rtf_constructor.define_property("prototype", JsValue::make_object(rtf_proto), 0);
     // ---- Intl.DisplayNames --------------------------------------------------
     JsObject* display_proto = Heap::default_heap().allocate_object();
     display_proto->prototype = intrinsics.object_proto;
@@ -3757,6 +4136,7 @@ void install_intl_builtins(JsEnvironment& global) {
     intl.define_property("DateTimeFormat", date_constructor, PropertyMap::Default);
     intl.define_property("ListFormat", list_constructor, PropertyMap::Hidden);
     intl.define_property("Segmenter", segmenter_constructor, PropertyMap::Hidden);
+    intl.define_property("RelativeTimeFormat", rtf_constructor, PropertyMap::Hidden);
     intl.define_property("PluralRules", plural_constructor, PropertyMap::Hidden);
     intl.define_property("Collator", collator_constructor, PropertyMap::Hidden);
     intl.define_property("DisplayNames", display_constructor, PropertyMap::Hidden);

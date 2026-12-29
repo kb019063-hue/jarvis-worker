@@ -928,6 +928,122 @@ bool CssParser::supports_condition_holds(std::string_view cond) {
 
 namespace {
 
+bool import_is_space(char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
+}
+
+// The `)` that closes the `(` at `open`, past nested parentheses and strings;
+// npos when it never closes.
+std::size_t import_close_paren(std::string_view text, std::size_t open) {
+    int depth = 0;
+    char quote = 0;
+    for (std::size_t i = open; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            if (c == '\\' && i + 1 < text.size()) ++i;
+            else if (c == quote) quote = 0;
+            continue;
+        }
+        if (c == '"' || c == '\'') { quote = c; continue; }
+        if (c == '(') ++depth;
+        else if (c == ')' && --depth == 0) return i;
+    }
+    return std::string_view::npos;
+}
+
+std::string import_trim(std::string_view text) {
+    std::size_t b = 0;
+    std::size_t e = text.size();
+    while (b < e && import_is_space(text[b])) ++b;
+    while (e > b && import_is_space(text[e - 1])) --e;
+    return std::string(text.substr(b, e - b));
+}
+
+} // namespace
+
+bool CssParser::parse_import_conditions(std::string_view after_url, ImportConditions& out) {
+    out = ImportConditions{};
+    // Comments are trivia: `screen /*a*/` reads back as `screen` (task 947).
+    std::string raw;
+    for (std::size_t k = 0; k < after_url.size();) {
+        if (after_url[k] == '/' && k + 1 < after_url.size() && after_url[k + 1] == '*') {
+            const auto end = after_url.find("*/", k + 2);
+            k = end == std::string_view::npos ? after_url.size() : end + 2;
+            raw += ' ';
+            continue;
+        }
+        raw += after_url[k++];
+    }
+    const std::string_view text(raw);
+    std::size_t p = 0;
+    const auto skip_space = [&] {
+        while (p < text.size() && import_is_space(text[p])) ++p;
+    };
+    // `word` at `p`, ASCII case-insensitively, and then a boundary: the
+    // keyword ends where a space, a `(` or the text does.
+    const auto keyword_at = [&](std::string_view word) {
+        if (p + word.size() > text.size()) return false;
+        if (ascii_lower(text.substr(p, word.size())) != word) return false;
+        const std::size_t e = p + word.size();
+        return e == text.size() || import_is_space(text[e]) || text[e] == '(';
+    };
+    for (;;) {
+        skip_space();
+        // The order is `layer`, then `supports(...)`, then the media list: a
+        // `layer` after a `supports(...)` is media, and the import does not apply.
+        if (!out.layered && !out.supported && keyword_at("layer")) {
+            const std::size_t after = p + 5;
+            if (after < text.size() && text[after] == '(') {
+                const std::size_t close = import_close_paren(text, after);
+                if (close == std::string_view::npos) return false;
+                const std::string name = import_trim(text.substr(after + 1, close - after - 1));
+                // `layer()` names no layer: the browser reads it as media, and
+                // the import stays valid (Chromium 158, measured).
+                if (name.empty()) break;
+                out.layered = true;
+                out.layer = name;
+                p = close + 1;
+                continue;
+            }
+            out.layered = true;
+            p = after;
+            continue;
+        }
+        if (!out.supported && keyword_at("supports")) {
+            std::size_t open = p + 8;
+            while (open < text.size() && import_is_space(text[open])) ++open;
+            if (open >= text.size() || text[open] != '(') break;
+            const std::size_t close = import_close_paren(text, open);
+            if (close == std::string_view::npos) return false;
+            out.supports = import_trim(text.substr(open + 1, close - open - 1));
+            if (out.supports.empty()) return false;
+            out.supported = true;
+            p = close + 1;
+            continue;
+        }
+        break;
+    }
+    out.media = import_trim(text.substr(p));
+    return true;
+}
+
+std::string CssParser::import_supports_condition(std::string_view as_written) {
+    const std::string inner = import_trim(as_written);
+    if (!inner.empty() && inner.front() == '(') return inner;
+    // A function (`not(...)`, `selector(...)`) or the `not` word begins a
+    // condition; anything else is a declaration, and reads as `(declaration)`.
+    std::size_t k = 0;
+    while (k < inner.size() && (std::isalnum(static_cast<unsigned char>(inner[k])) || inner[k] == '-' || inner[k] == '_')) ++k;
+    if (k > 0 && k < inner.size() && (inner[k] == '(' || import_is_space(inner[k])) &&
+        ascii_lower(inner.substr(0, k)) == "not") {
+        return inner;
+    }
+    if (k > 0 && k < inner.size() && inner[k] == '(') return inner;
+    return "(" + inner + ")";
+}
+
+namespace {
+
 /// The top-level split of a `@supports` condition on the operator word:
 /// `and` or `or` between two units, with parens and quotes keeping their
 /// own insides to themselves. The same split

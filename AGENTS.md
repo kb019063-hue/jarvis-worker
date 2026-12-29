@@ -906,6 +906,8 @@ was when the last watch ended.
 | | | | |
 | **The layout does not read `writing-mode`: a `vertical-rl` block is laid out as a horizontal one** ([task](docs/tasks/990-the-layout-does-not-read-writing-mode.md)) | | | |
 | | | | |
+| **The lines of a vertical box run across the page: the inline formatting context and the painter do not read `writing-mode`** ([task](docs/tasks/1669-the-lines-of-a-vertical-box-run-across-the-page.md)) | | | |
+| | | | |
 | **A float inside an inline box is not laid out** ([task](docs/tasks/990-a-float-inside-an-inline-box-is-not-laid-out.md)) | | | |
 | | | | |
 | **The widest word is estimated at 0.55em a character, so a min-content width is narrower than the word** ([task](docs/tasks/990-the-widest-word-is-estimated-at-0-55em-a-character.md)) | | | |

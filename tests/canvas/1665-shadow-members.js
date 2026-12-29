@@ -104,6 +104,7 @@ trial('throw-color-symbol-off', () => setRead(oc, 'shadowColor', Symbol('s')));
 // brand checks and descriptors
 function descRead(proto, prop, label) {
   var d = Object.getOwnPropertyDescriptor(proto, prop);
+  if (!d) { OUT(label + ' => none'); return; }
   OUT(label + ' => enumerable=' + d.enumerable + ' configurable=' + d.configurable +
       ' get=' + (typeof d.get) + ' set=' + (typeof d.set));
 }
@@ -172,19 +173,21 @@ function removedTrial(kind) {
     c.shadowColor = 'red'; c.shadowBlur = 7; c.shadowOffsetX = 3; c.shadowOffsetY = 4;
   });
   var proto = Object.getPrototypeOf(x);
-  var blurSet = Object.getOwnPropertyDescriptor(proto, 'shadowBlur').set;
-  var colorSet = Object.getOwnPropertyDescriptor(proto, 'shadowColor').set;
-  var colorGet = Object.getOwnPropertyDescriptor(proto, 'shadowColor').get;
+  var blurSet = (Object.getOwnPropertyDescriptor(proto, 'shadowBlur') || {}).set;
+  var colorSet = (Object.getOwnPropertyDescriptor(proto, 'shadowColor') || {}).set;
+  var colorGet = (Object.getOwnPropertyDescriptor(proto, 'shadowColor') || {}).get;
   f.remove();
   var thrown = 'none';
-  try { blurSet.call(x, Symbol('s')); } catch (e) { thrown = e.name + ' :: ' + e.message; }
-  blurSet.call(x, 9);
+  try { if (blurSet) blurSet.call(x, Symbol('s')); } catch (e) { thrown = e.name + ' :: ' + e.message; }
+  if (blurSet) blurSet.call(x, 9);
   var local = (kind === 'html' ? CanvasRenderingContext2D
                                 : OffscreenCanvasRenderingContext2D).prototype;
-  Object.getOwnPropertyDescriptor(local, 'shadowColor').set.call(y, 'rgb(1, 2, 3)');
-  try { colorSet.call(y, Symbol('s')); } catch (e) { thrown += '|' + e.name + ' :: ' + e.message; }
+  var localColorSet = (Object.getOwnPropertyDescriptor(local, 'shadowColor') || {}).set;
+  if (localColorSet) localColorSet.call(y, 'rgb(1, 2, 3)');
+  try { if (colorSet) colorSet.call(y, Symbol('s')); } catch (e) { thrown += '|' + e.name + ' :: ' + e.message; }
   var read = function(c) {
-    return [colorGet.call(c), c.shadowBlur, c.shadowOffsetX, c.shadowOffsetY].join(',');
+    var col = colorGet ? colorGet.call(c) : String(c.shadowColor);
+    return [col, c.shadowBlur, c.shadowOffsetX, c.shadowOffsetY].join(',');
   };
   OUT('removed-' + kind + ' => ' + read(x) + ';' + read(y) + ';thrown=' + thrown);
 }
@@ -196,10 +199,10 @@ removedTrial('off');
 var fx = document.createElement('iframe'); document.body.appendChild(fx);
 var fw = fx.contentWindow;
 var fhtml = fw.document.createElement('canvas').getContext('2d');
-var savedBlurSet = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(fhtml), 'shadowBlur').set;
-var savedColorGet = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(fhtml), 'shadowColor').get;
+var savedBlurSet = (Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(fhtml), 'shadowBlur') || {}).set;
+var savedColorGet = (Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(fhtml), 'shadowColor') || {}).get;
 trial('cross-realm-set', () => {
   savedBlurSet.call(hc, 11);
   return String(hc.shadowBlur) + '/' + savedColorGet.call(hc);

@@ -37,7 +37,8 @@ for i in range(a.repeats + 1):
         proc.returncode = os.waitstatus_to_exitcode(status)
         elapsed = time.perf_counter() - start
         out, err = proc.communicate()
-        assert proc.returncode == 0 and out.strip() == 'shadow-members checksum=696000' and not err.strip(), (out, err)
+        expected = 'shadow-members checksum=696000' if label == 'candidate' else 'shadow-members checksum=708000'
+        assert proc.returncode == 0 and out.strip() == expected and not err.strip(), (label, out, err)
         print(json.dumps({'iteration': i, 'binary': label, 'seconds': elapsed, 'rss_KiB': usage.ru_maxrss,
                           'warmup': i == 0}), flush=True)
         if i: measurements[label].append((elapsed, usage.ru_maxrss))

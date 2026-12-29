@@ -4199,15 +4199,22 @@ std::string position_decimal(double value) {
 }
 
 // What a far edge computes to: `right 10px` is `calc(100% - 10px)`, `right 50%`
-// is `50%` and `right 0px` is `100%` (Chromium 158, measured).
+// is `50%` and `right 0px` is `100%` (Chromium 158, measured). A length is
+// subtracted inside a `calc()` and that `calc()` is folded, so the subtraction
+// reaches a percentage the offset already holds -- `calc(10px + 5%)` is
+// `calc(95% - 10px)` -- and a negative length flips the sign:
+// `right -10px bottom -20px` is `calc(100% + 10px) calc(100% + 20px)`
+// (Chromium 158, measured; Phase 1582).
 std::string position_far(const std::string& text) {
     double value = 0;
     bool percent = false;
     if (position_number(text, value, percent)) {
         if (value == 0) return "100%";
         if (percent) return position_decimal(100.0 - value) + "%";
-        return "calc(100% - " + text + ")";
     }
+    std::string folded;
+    if (litebird::canonicalize_calc_folded("calc(100% - (" + text + "))", folded, /*require_length=*/true))
+        return folded;
     return "calc(100% - " + text + ")";
 }
 
@@ -4215,10 +4222,12 @@ std::string position_far(const std::string& text) {
 // axis a lone word leaves) or as the computed one (every keyword a percentage,
 // every far edge folded).
 bool object_position_one(const std::vector<std::string>& words, bool written, std::string& out) {
+    // One component as the length or percentage it is. An offset is a
+    // `<length-percentage>` with no floor -- `-10px -20%` is a position
+    // Chromium 158 keeps -- so it is canonicalised as a length, not through
+    // `width`, whose range is not an offset's (Phase 1582).
     const auto canonical = [](const std::string& word, std::string& text) {
-        std::string value;
-        if (!normalize_value("width", word, value)) return false;
-        text = value;
+        if (!normalize_length(word, text)) return false;
         return true;
     };
     const std::size_t count = words.size();

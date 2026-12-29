@@ -5854,6 +5854,12 @@ JsValue JsInterpreter::eval_call(const CallExpr* expr, const EnvPtr& env) {
 }
 
 JsValue JsInterpreter::eval_new(const NewExpr* expr, const EnvPtr& env) {
+    // `new tag`...`` needs nothing of its own here: the parser now attaches
+    // the template to `new`'s MemberExpression (MemberExpression :
+    // MemberExpression TemplateLiteral), so evaluating the callee is the
+    // tag's own call with the template object (§13.3.2.1) and the result —
+    // what the tag returned — is what this constructs with the parenthesized
+    // arguments, as constructor-invocation.js grades it.
     JsValue ctor = evaluate(expr->callee.get(), env);
     std::vector<JsValue> args = eval_arguments(expr->args, env);
     if (!ctor.is_function()) {
@@ -6204,11 +6210,9 @@ JsValue JsInterpreter::eval_tagged_template(const TaggedTemplateExpr* expr, cons
         }
     }
     for (const auto& s : expr->raw) raw.push_back(JsValue::make_string(s));
-    JsValue strings = JsValue::make_array(cooked);
-    strings.define_property("raw", JsValue::make_array(raw), PropertyMap::Hidden);
 
     std::vector<JsValue> args;
-    args.push_back(strings);
+    args.push_back(js_template_object_for(expr, cooked, raw));
     for (const auto& e : expr->expressions) args.push_back(evaluate(e.get(), env));
     return js_call(fn, this_val, args);
 }

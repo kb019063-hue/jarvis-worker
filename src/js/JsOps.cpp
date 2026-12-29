@@ -1121,6 +1121,54 @@ JsValue js_call(const JsValue& fn, const JsValue& this_val, const std::vector<Js
     return fn.call_with_this(this_val, args);
 }
 
+/// §13.2.8 GetTemplateObject. The engine built the strings array fresh on
+/// every evaluation and left it open: `raw` took writes, the strings took
+/// writes, and two evaluations of one call site handed the tag two objects
+/// (test262 template-object.js, template-object-frozen-*, template-map and
+/// the three cache-* files all read this one paragraph). The object is built
+/// once per call site per realm: the strings array is an array (frozen), its
+/// `raw` is {writable: false, enumerable: false, configurable: false} and
+/// frozen as an array of its own, and the cache hands the same object back
+/// for the same site for as long as the realm exists.
+JsValue js_template_object_for(const void* site, const std::vector<JsValue>& cooked,
+                               const std::vector<JsValue>& raw) {
+    JsIntrinsics& realm = JsIntrinsics::get();
+    if (auto it = realm.template_cache.find(site); it != realm.template_cache.end()) {
+        return it->second;
+    }
+    JsValue strings = JsValue::make_array(cooked);
+    JsValue raw_array = JsValue::make_array(raw);
+    // The freeze each array gets is SetIntegrityLevel's: every index keeps
+    // its enumerability and loses writable and configurable, and the cell
+    // takes the integrity bits. The indexes go through the descriptor path —
+    // define_array_index_descriptor — because a dense slot carries no
+    // attribute bits (the map entry is where the bits live; the read prefers
+    // the dense element, so the define marks the slot a hole). `raw` itself
+    // is defined hidden before the strings are frozen, so its descriptor is
+    // the one template-object.js reads back.
+    auto freeze_array = [](JsValue& array) {
+        const size_t count = array.object_val->array_elements.size();
+        for (size_t i = 0; i < count; ++i) {
+            JsValue descriptor = JsValue::make_object();
+            descriptor.define_property("value", array.object_val->array_elements[i], PropertyMap::Default);
+            descriptor.define_property("writable", JsValue::make_boolean(false), PropertyMap::Default);
+            descriptor.define_property("enumerable", JsValue::make_boolean(true), PropertyMap::Default);
+            descriptor.define_property("configurable", JsValue::make_boolean(false), PropertyMap::Default);
+            (void)define_from_descriptor(array, std::to_string(i), descriptor, /*should_throw=*/false);
+        }
+        if (JsObject* cell = array.property_cell(true)) {
+            cell->frozen = true;
+            cell->sealed = true;
+            cell->extensible = false;
+        }
+    };
+    strings.define_property("raw", raw_array, PropertyMap::Hidden);
+    freeze_array(raw_array);
+    freeze_array(strings);
+    realm.template_cache.emplace(site, strings);
+    return strings;
+}
+
 bool js_is_constructor(const JsValue& value) {
     if (!value.is_function()) return false;
     // §10.2.3: a bound function is a constructor exactly when its target is
@@ -2788,6 +2836,7 @@ JsIntrinsics::JsIntrinsics() {
         for (auto& value : m_roots) roots.push_back(&value);
         for (auto& value : intl_roots) roots.push_back(&value);
         for (auto& entry : globals) roots.push_back(&entry.second);
+        for (auto& entry : template_cache) roots.push_back(&entry.second);
         roots.push_back(&array_iterator_method);
         roots.push_back(&string_iterator_method);
     });

@@ -2185,14 +2185,15 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
         }
         // ECMA-262 13.2.8: the tag runs first, then the substitutions are
         // evaluated left to right, and the tag is called with the template
-        // object as its first argument. The template object itself is built
-        // fresh on every evaluation, exactly as the tree-walker does — neither
-        // path caches per call site — and `raw` is defined hidden, as
-        // eval_tagged_template does. (Neither path freezes the arrays today;
-        // that predates this phase and stays as it is.)
+        // object as its first argument. The object itself comes from the
+        // realm's per-site cache through js_template_object_for — the same
+        // helper the tree-walker's eval_tagged_template asks, keyed by this
+        // expression's address, so both paths hand the tag one object per
+        // site, frozen, with `raw` its own hidden frozen array.
         //
-        // Stack: [receiver,] tag, then the strings array with `raw` hidden,
-        // then the substitution values.
+        // Stack: [receiver,] tag, the site key, then the strings array, then
+        // the raw array, which OpTemplateObject folds into the cached
+        // object.
         bool is_method_call = false;
         if (auto member = dynamic_cast<const MemberExpr*>(tte->tag.get())) {
             if (member->optional) throw std::runtime_error("Optional chaining is not supported by the bytecode compiler");
@@ -2214,6 +2215,11 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
         } else {
             compile_expr(tte->tag.get());
         }
+        size_t site_idx = m_function->chunk.add_constant(JsValue::make_number(
+            static_cast<double>(reinterpret_cast<uintptr_t>(tte))));
+        if (site_idx > 255) throw std::runtime_error("Too many constants in one chunk (>255)");
+        emit_opcode(OpCode::OpConstant);
+        emit_byte(static_cast<uint8_t>(site_idx));
         for (size_t i = 0; i < tte->cooked.size(); ++i) {
             if (i < tte->cooked_invalid.size() && tte->cooked_invalid[i]) {
                 emit_opcode(OpCode::OpUndefined);
@@ -2228,7 +2234,7 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
         }
         emit_opcode(OpCode::OpNewArray);
         emit_byte(static_cast<uint8_t>(tte->raw.size()));
-        emit_opcode(OpCode::OpDefineTemplateRaw);
+        emit_opcode(OpCode::OpTemplateObject);
         for (const auto& e : tte->expressions) {
             compile_expr(e.get());
         }

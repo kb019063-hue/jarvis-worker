@@ -3030,7 +3030,15 @@ void install_one(JsEnvironment& global, ElementType type) {
             return JsValue::make_string(out);
         });
         js_define_method(proto, "toBase64", 0, [](Args args) {
-            auto data = require_view(JsValue::current_this(), "Uint8Array.prototype.toBase64");
+            // ValidateUint8Array here checks the slot and the element type
+            // only: the detached check is a later step, after the options
+            // are read and validated (§23.2.3.34). require_view would throw
+            // it first -- an alphabet getter on a detached receiver must
+            // still fire, and an invalid alphabet must report itself, not
+            // the detachment (Phase 1666; setFromBase64 keeps require_view,
+            // whose early check Chromium 158 agrees with).
+            auto data = view_of(JsValue::current_this());
+            if (!data) js_throw_type_error("Uint8Array.prototype.toBase64: receiver is not a typed array");
             if (data->type != ElementType::Uint8) js_throw_type_error("Uint8Array.prototype.toBase64: receiver is not a Uint8Array");
             JsValue opts_val = args.size() >= 1 ? args[0] : JsValue::make_undefined();
             JsValue opts = get_options_object(opts_val);

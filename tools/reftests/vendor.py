@@ -53,6 +53,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pin  # noqa: E402  the shared gate, so a check here and a check in CI cannot drift
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ci"))
+import ghjson  # the one GitHub JSON reader: tools/ci/ghjson.py
 
 # Pinned: the commit the files are read at, so a later `--check` and the
 # manifest mean something. Move it on purpose, never by accident — the ledger
@@ -87,7 +89,7 @@ def gh(path: str) -> object:
     ran = subprocess.run(["gh", "api", path], capture_output=True, text=True)
     if ran.returncode != 0:
         raise RuntimeError(f"gh api {path}: {ran.stderr.strip()[:200]}")
-    return json.loads(ran.stdout)
+    return ghjson.loads(ran.stdout)
 
 
 def fetch_bytes(api_path: str) -> bytes | None:

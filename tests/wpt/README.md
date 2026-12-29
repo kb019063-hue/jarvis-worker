@@ -194,9 +194,9 @@ with `--quiet`.
 The runner fails when a subtest fails that is not listed, and when a listed
 one passes, so the list stays what is true today.
 
-**19,721 of 20,800 subtests pass in 507 files. 1,079 are listed:** the 7 below from the DOM
+**19,814 of 20,800 subtests pass in 507 files. 986 are listed:** the 7 below from the DOM
 suites, these 247 from the CSS parsing suites, the 262 in the section on `dom/events` below,
-and the 554 in the section on `url/` after it (Phase 1457 vendored it, Phase 1539 took 36 of
+and the 461 in the section on `url/` after it (Phase 1457 vendored it, Phase 1539 took 36 of
 its rows out as a rule). The 73 rows that waited for `formData()` are gone from the list in Phase 1513, which
 taught the engine to read a `multipart/form-data` body back: the 3 of `fetch/api/response`
 (`no-body-form-data`) and the 70 of `url/urlencoded-parser.any.js` (35 inputs, each through a
@@ -302,7 +302,7 @@ and not 522; a fourth, `body-handler-own-attribute`, came with Phase 1525 and is
 | `is-trusted-not-an-own-accessor` | 1 | `isTrusted` should be an own accessor of the instance the UA created; `Object.getOwnPropertyDescriptor(new Event(''), 'isTrusted')` is `undefined` here because the engine puts it on the prototype |
 | `unclamped-event-timestamp` | 1 | `Event-timestamp-safe-resolution.html` reads `timeStamp` twice around a busy loop and wants the 100 µs clamping of the specification; the engine gives the clock's own resolution |
 
-### `url/`: 554 subtests, and the two defects that hid most of them
+### `url/`: 461 subtests, and the three listings that described them wrongly
 
 Phase 1457 vendored `url/` at the pin — 35 files, 44 blobs checked against the
 upstream tree, plus `common/subset-tests-by-key.js`, which `url-constructor`,
@@ -332,7 +332,7 @@ every `\uXXXX` escape above U+007F and ignoring surrogate pairs, while
 failed **588 subtests in 530 rows** and the suite read **19,001 of 20,137, 0
 unlisted** — measured on the merged tree, and equal to what `--shim-body-json` had
 predicted on the unfixed one, subtest for subtest, which is the diagnostic's whole
-reason for existing. **Today it is 554 failing subtests in 496 rows, and 19,721 of 20,800
+reason for existing. **Today it is 461 failing subtests in 403 rows, and 19,814 of 20,800
 for the suite.** Three things moved since that 588: Phase 1492 took this family from 7,509
 subtests to 8,032, Phase 1513 taught the engine to read a `multipart/form-data` body back and
 removed all 70 of the family's `no-body-form-data` rows with it, and Phase 1539 retired 36
@@ -345,7 +345,6 @@ corpus. The table below is counted from this head.
 | :--- | ---: | :--- |
 | `send-beacon-no-url-check` | 225 | `navigator.sendBeacon(<invalid>)` does not throw the `SyntaxError` the URL parser's failure calls for. `failure.html`'s inputs are inline JavaScript literals, so these were never the decode defect |
 | `no-window-open` | 225 | `window.open(<invalid>)` returns `null` instead of throwing, so the test's `.close()` on it raises a `TypeError` that is not the `SyntaxError` asked for |
-| `idna-uts46-not-implemented` | 93 | Real UTS#46 work in `IdnaTestV2.any.js`: mappings, the STD3 and bidi rules. This is the whole of what looked like 696 IDNA failures before the parser was fixed — a useful reminder that a corpus measured through a defect describes the defect |
 | `anchor-reflection-url-data` | 5 | Five `a-element` rows still differ once the data arrives whole: href and origin reflection through the element, which is where the URL parser meets the DOM |
 | `variant-not-run` | 2 | The `(harness)` rows of `url-constructor` and `url-setters`, refused for their `META: variant=` |
 | `lone-surrogate-in-fragment` | 2 | A lone surrogate in a URL's fragment is percent-encoded as the replacement character the standard asks for (`%EF%BF%BD`), and is kept as the surrogate itself (`%ED%A0%80`) |
@@ -353,7 +352,7 @@ corpus. The table below is counted from this head.
 | `no-browsing-context` | 1 | `historical.any.js` reads `isWindow` off a window the shell does not give it |
 
 
-**Eight words, and they sum to 554.** This table is the `url/` family only, counted from this
+**Seven words, and they sum to 461.** This table is the `url/` family only, counted from this
 head's `run_wpt.py --list-failures --filter url/`, which prints a line per failing subtest;
 `expected-failures.txt` is the authority on which file each word sits on. Two things this
 paragraph said a day earlier are now stale and are corrected rather than quietly kept: three
@@ -367,6 +366,8 @@ this page and #1539 both reported as double-counting the 3 rows belonging to
 subtests. What the reading was for holds either way: **a family table that does not sum to its
 family's measured figure is not a table anyone can check**, and the list file was never the
 problem.
+
+**`idna-uts46-not-implemented` (93 rows) is retired too, and it is the third word on this page that described a subsystem by its biggest gap.** The word said UTS #46 was not implemented. It was: `src/net/Idna.cpp` had the mapping table, the bidi rule, the joiner rule and Punycode when Phase 1457 wrote the listing, and it has them now. Three smaller things were missing — the generated table was built from Unicode 15.1.0 while the corpus ships 18.0.0, `nfc_normalize` had no Hangul composition, and no code path punycoded an `xn--` label back — and 93 rows of `IdnaTestV2.any.js` were the evidence. Phase 1598 fixed all three and the file passes 2,697 of 2,697. What the row shape said, again, was already in the file: the failures were not spread over the IDNA features a missing subsystem would miss (they were not STD3 or bidi, which the corpus excludes, and 2,582 of the same file's cases passed), they were clustered on new assignments, on Hangul and on `P4`. **Three words on this page have now been retired for naming the test rather than the cause**, and that is the pattern worth remembering from the family, more than any of the fixes.
 
 **`setter-no-strip-c0-control` (36 rows) is retired, and its name was wrong.** Phase 1539
 found the rows while closing the table: `url-setters-stripping.any.js` passes 320 of 320
@@ -414,10 +415,7 @@ copy, the tree of #1457 rebased on `f6cf06b48`:
 Two rows of history to keep this table from being read as today: #1488 landed on 27
 December, and the corpus on `main` measures **19,006** rather than the 19,001 the ledger
 then recorded — five rows of `not-fully-active-listeners` had already left the list with
-Phase 1498 and the paragraph above never followed. Phase 1539's 36 make the current figure
-**19,721 of 20,800**: `main` reads 19,685 / 1,115 on the same tree, and this head's 36 are the whole difference.
-The +24 of #1525 and the +36 of #1539 were each measured on a merged tree, never added to a
-quoted figure. `make wpt` is the only number worth quoting from here.
+Phase 1498 and the paragraph above never followed. Phase 1539 took 36 rows and Phase 1598 took 93 more, so the current figure is **19,814 of 20,800**; the tree between them read 19,685 / 1,115. Every one of those is a run on a merged tree — #1525's +24, #1539's +36, #1598's +93 — never an addition to a quoted figure. `make wpt` is the only number worth quoting from here.
 
 Both deltas are 647, and `url/` alone accounts for them: every other vendored family
 was run both ways and diffed file by file — `dom/`, `dom/events`, `domparsing`,

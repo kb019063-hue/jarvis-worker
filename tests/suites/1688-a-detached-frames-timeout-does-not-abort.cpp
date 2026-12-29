@@ -35,9 +35,16 @@ TEST(a_detached_frames_timeout_does_not_abort) {
                                    gone.reason === undefined, events.slice().sort().join(',')].join('|');
         }, 50);
     )js");
-    // Nothing here is about how long the timers took: the loop runs until no
-    // work is left, and the last callback asks the questions.
-    EventLoop::default_loop().run_until_idle(std::chrono::seconds(5));
+    // Nothing here is about how long the timers took: one turn, at a time every
+    // one of them is due, runs them in order and the last callback asks the
+    // questions. `run_until_idle` would do it too and would charge the loop for
+    // the 50 ms it skipped -- `skip_time` moves the skew every timer is
+    // scheduled against, and nothing puts it back. A suite that leaves the
+    // clock 50 ms ahead of the wall breaks `event_loop_and_timers`, which
+    // schedules a 10 ms timer and ticks 20 ms: it is the one suite with no
+    // margin for a skew another left behind.
+    EventLoop& loop = EventLoop::default_loop();
+    loop.tick(loop.now() + std::chrono::milliseconds(60));
     const std::string out = js.eval("window.__timeoutOut").to_string();
     // The detached frame's signal answers the browser: not aborted, no reason,
     // no event; the two that kept their documents abort and fire, in the order

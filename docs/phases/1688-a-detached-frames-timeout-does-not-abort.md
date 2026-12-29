@@ -90,6 +90,20 @@ make -j2 suite SUITE=tests/suites/1688-a-detached-frames-timeout-does-not-abort.
 make test
 ```
 
+**What the full run found in the suite itself.** The first cut of
+`tests/suites/1688-…` drove its timers with
+`EventLoop::default_loop().run_until_idle(5s)`, which is how
+`tests/suites/285-aggregate-error.cpp` does it. `run_until_idle` *skips* the
+time it waits — `skip_time` moves `m_clock_skew`, and `set_timeout` schedules
+against `steady_clock::now() + m_clock_skew + delay` — and nothing puts the
+skew back. That leaves the loop 50 ms ahead of the wall for every suite after
+it, and `make test` then fails in `event_loop_and_timers`, the one suite with
+no margin: it schedules a 10 ms timer and ticks at the wall's `now + 20 ms`.
+The suite drives the loop with one `tick(now + 60 ms)` instead, which runs
+every due timer and moves no clock, and the whole run is green. A skew of a few
+milliseconds — what `285` leaves — is inside that margin, which is why this had
+not shown before.
+
 **Why this is the browser's answer and not a convenience.** HTML's "fully
 active" is the boundary the test names, and the same boundary is already
 written down twice in this repository: Phase 1182's `browsing_realm_of` answers

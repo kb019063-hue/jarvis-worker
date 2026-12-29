@@ -84,9 +84,15 @@ exist.
   `make wpt` 19,828/20,800 subtests in 507 files, 972 listed failures,
   **0 unlisted**; `make diff-trees` 1,500 trees equal in each of its four
   runs; `make diff-xml` 4,000 documents, 0 DIFFER, and 3,000/3,000 round
-  trips (lxml from a virtualenv, as on Phase 1631). The one-process
-  `make -j2 test` and the sanitizer build are CI's in this sandbox
-  (4 GB; see the pull request).
+  trips (lxml from a virtualenv, as on Phase 1631).
+- `make -j2 test` in this sandbox: 1,262 suites passed, then
+  `module_worker_static_graph_loading_and_refusal` aborted on its
+  `wait_for` bound beside a long run — the documented timing class in the
+  Makefile's stretch notes. Run from that suite as a
+  `LITEBIRD_SUITE_CUTS` stretch it passes first, and the remaining 148
+  suites pass with it: 1,262 + 148 = the binary's 1,410 engine suites, in
+  two processes. The sanitizer build is CI's here (4 GB; see the pull
+  request).
 
 ## What is still open
 

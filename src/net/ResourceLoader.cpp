@@ -1,4 +1,5 @@
 #include "litebird/net/ResourceLoader.hpp"
+#include "litebird/net/ContentSecurityPolicy.hpp"
 #include "litebird/js/JsBuiltins.hpp"
 #include "litebird/js/StringUnicodeTables.hpp"
 #include "litebird/js/ServiceWorker.hpp"
@@ -3871,6 +3872,14 @@ ResourceResponse ResourceLoader::load_for_page(
     if (!Url::parse(url, have_base ? &base : nullptr, target)) {
         denied.error_message = "Invalid request URL";
         return denied;
+    }
+    if (context.csp && context.csp->upgrades_insecure_requests() &&
+        (target.scheme == "http" || target.scheme == "ws")) {
+        const std::string upgraded = context.csp->upgrade_insecure_url(target.href(true));
+        Url upgraded_target;
+        if (Url::parse(upgraded, nullptr, upgraded_target)) {
+            target = std::move(upgraded_target);
+        }
     }
     const std::string address = target.href(true);
 

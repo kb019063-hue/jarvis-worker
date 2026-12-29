@@ -1649,6 +1649,19 @@ JsValue structured_clone(const JsValue& value, CloneState& state) {
     auto it = state.seen.find(value.identity());
     if (it != state.seen.end()) return it->second;
 
+    // A `WebAssembly.Module` is `[Serializable]` (js-api §5.1), and it is the
+    // one host object with a clone: the compiled code is shared, so the clone
+    // is a second script object over the same module and runs it as the
+    // original does. Everything else that is host stays refused below.
+    // (Phase 1658.)
+    {
+        JsValue module_clone;
+        if (js_wasm_module_clone(value, module_clone)) {
+            state.seen.emplace(value.identity(), module_clone);
+            return module_clone;
+        }
+    }
+
     JsObject* cell = value.object_val;
 
     // Transfer-list buffers are reserved, not read or detached here. Every

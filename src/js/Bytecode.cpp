@@ -170,6 +170,26 @@ size_t Chunk::disassemble_instruction(std::ostream& os, size_t offset) const {
             os << " from_slot=" << (int)slot << "\n";
             return offset + 2;
         }
+        case OpCode::OpGetArg: {
+            uint8_t args_slot = code[offset + 1];
+            uint8_t arg_index = code[offset + 2];
+            os << " args_slot=" << (int)args_slot << " index=" << (int)arg_index << "\n";
+            return offset + 3;
+        }
+        case OpCode::OpBuildRest: {
+            uint8_t args_slot = code[offset + 1];
+            uint8_t start_index = code[offset + 2];
+            os << " args_slot=" << (int)args_slot << " start=" << (int)start_index << "\n";
+            return offset + 3;
+        }
+        case OpCode::OpCreateArguments: {
+            uint8_t args_slot = code[offset + 1];
+            uint8_t flags = code[offset + 2];
+            uint8_t map_count = code[offset + 3];
+            os << " args_slot=" << (int)args_slot << " flags=" << (int)flags
+               << " map_count=" << (int)map_count << "\n";
+            return offset + 4 + map_count;
+        }
         default:
             os << "\n";
             return offset + 1;

@@ -40,3 +40,10 @@ Filter chains and filters other than a single opacity function still use the
 previous shadow path, including neighbor-reading blur, drop-shadow and SVG
 filters. Opacity and partially covered clip rounding still differ in some
 cases. The separate whole-bitmap snapshot cost is unmeasured.
+
+The full local run passed `make -j2 test` (1,350 engine suites, 114
+cross-origin checks), render, HTML, JavaScript, DOM, URL, XML and WPT
+conformance, tree and XML differentials, media/WebGL (25/25 and 146/146 demux),
+and serial `make -j1 fuzz`. WPT reported 19,685/20,800 with no unlisted
+failures. The focused suite passed under address and undefined-behavior
+sanitizers with `make -j1 asan-suite 'CXX=g++ --param=ggc-min-expand=5 --param=ggc-min-heapsize=16384' SUITE=tests/suites/1583-opacity-filtered-shadow-composites.cpp`.

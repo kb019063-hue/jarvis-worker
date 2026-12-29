@@ -194,13 +194,14 @@ with `--quiet`.
 The runner fails when a subtest fails that is not listed, and when a listed
 one passes, so the list stays what is true today.
 
-**19,721 of 20,800 subtests pass in 507 files. 1,079 are listed:** the 7 below from the DOM
-suites, these 247 from the CSS parsing suites, the 262 in the section on `dom/events` below,
+**19,729 of 20,800 subtests pass in 507 files. 1,071 are listed:** the 7 below from the DOM
+suites, these 247 from the CSS parsing suites, the 254 in the section on `dom/events` below,
 and the 554 in the section on `url/` after it (Phase 1457 vendored it, Phase 1539 took 36 of
 its rows out as a rule). The 73 rows that waited for `formData()` are gone from the list in Phase 1513, which
 taught the engine to read a `multipart/form-data` body back: the 3 of `fetch/api/response`
 (`no-body-form-data`) and the 70 of `url/urlencoded-parser.any.js` (35 inputs, each through a
-Request and a Response). The encoding suite'sscript tests had 1 row here until Phase 1434 and have none now; the section below says what it was.
+Request and a Response). The encoding suite's
+script tests had 1 row here until Phase 1434 and have none now; the section below says what it was.
 
 
 | Reason | Subtests | What it is |
@@ -213,17 +214,22 @@ Request and a Response). The encoding suite'sscript tests had 1 row here until P
 | `test-checks-parent-global` | 1 | `domparsing/innerhtml-05.xhtml` calls `assert_throws_dom('SyntaxError', …)` without `window[0].DOMException` when setting `innerHTML` on an element from `window[0]`. The engine throws `window[0]`'s exception, as browsers do: a node's realm is its document's, so the binding's current realm is `window[0]`'s. The same rule is what `dom/nodes/Document-createElement.html` asks of 240 subtests that name the frame's constructor, and no implementation passes both. See [`docs/findings/68-the-realm-of-a-domexception.md`](../../docs/findings/68-the-realm-of-a-domexception.md) |
 | the three below | 6 | Where the test and the standard, or the test and XML, disagree: `serializer-standard-moved` ×2 (the vendored test predates the 2026-09-01 standard change), `serializer-not-well-formed` ×3 (one, the issue-44 attribute case; two, `xml-serialization.xhtml` doctype subtests expecting unquoted `"""` inside a `PUBLIC` literal), `serializer-another-tree` ×1 (issue 45). The section below says which of these is the engine's doing |
 
-### `dom/events`: 262 of 860, and what the other 598 are
+### `dom/events`: 254 of 869, and what the other 615 are
 
 Phase 1440 vendored the family — 205 files under `dom/events/` at the pin, of
 which the copy keeps 201 (four were taken out again, named below), plus the six
-support files some of them load — and the runner takes 179 of them as test files, of which 860
-subtests are reported at the default sixty-second wall clock. 598 pass. The 262
-that do not are 256 lines below, four of them a `glob:` for a name the harness
+support files some of them load — and the runner takes 179 of them as test files, of which 869
+subtests are reported at the default sixty-second wall clock (860 at the copy of 14 November,
+9 more at the copy re-pinned in December: the family's own files grew). 615 pass. The 254
+that do not are 248 lines below, four of them a `glob:` for a name the harness
 only writes when it gets that far, and every one of them names something the
 engine does not have rather than a rule it gets wrong, which is why they can be
-said in thirteen words. One of the fourteen it landed with is now an engine rule:
-`body-handler-own-attribute`, taken by Phase 1525. Of the rest, the twelve rows of
+said in eleven words. Two of the fourteen it landed with are now engine rules:
+`body-handler-own-attribute`, taken by Phase 1525, and the seven rows of
+`no-performance-interface` beside the one row of `unclamped-event-timestamp`, which were one
+absent clock and are gone together — Phase 1549 bound `Performance` as the interface it is,
+made `performance.now()` and `Event.timeStamp` one reading, and put that reading on the 5 µs
+grid the timestamp tests measure. Of the rest, the twelve rows of
 `not-fully-active-listeners` are the same kind of thing and #1515 has that rule, its
 suite and those rows; they are left listed here because this head does not carry it.
 
@@ -293,14 +299,12 @@ and not 522; a fourth, `body-handler-own-attribute`, came with Phase 1525 and is
 | `no-animation-timeline` | 51 | The engine never fires a real `animationend` or `transitionend`. `grep animationend\|transitionend src/` finds the name in the event-class table and in no dispatch site, so the four `webkit-*-event.html` files and `EventListener-invoke-legacy.html` wait at `waitForEventThenAnimationFrame` for a tick that does not exist |
 | `form-activation-on-dispatched-click` | 28 | A dispatched `click` does not run a control's activation behaviour: `Event-dispatch-click.html` wants the checkbox it dispatches on to end up checked, `Event-dispatch-single-activation-behavior.html` counts the activation steps of one click over a shadow tree, and both read a list of lengths that differ |
 | `not-fully-active-listeners` | 12 | DOM skips the listeners of a target whose relevant global object is not fully active. The engine has one realm per document and dispatches to a detached frame's listeners anyway, so `event-listener-not-fully-active-target.html` counts `2` where it expected `1` — and the same for a document an iframe has navigated away from and a node adopted into such a document |
-| `no-performance-interface` | 7 | Two faces of one absence: `Performance` is not bound as an `EventTarget` (`performance.addEventListener is not a function`, in `event-global-event-targets.html` and `passive-by-default-non-node.html`), and an `Event` constructed from its init reads `performance.now()`, which needs the same interface on the right global |
 | `window-event-semantics` | 6 | `window.event` is the Window's own property that follows the dispatch, not a property of each event interface: `event-global.html` wants it `undefined` inside a shadow tree and inside `window.onerror`, and writable from a script |
 | `cross-realm-handle-event` | 5 | An object from another realm whose `handleEvent` is looked up by the ordinary rule is not recognized as a listener here: the internal slots do not cross realms, so the test reads `undefined` where it wanted `"object"` |
 | `incumbent-global-across-frames` | 4 | `EventListener-incumbent-global-1/2.sub.html` ask which global a listener is called with across a `postMessage`, and the answer needs the incumbent global of the call — which frame's settings object is on the stack — held across the boundary |
 | `error-event-across-globals` | 2 | An exception thrown in a listener is reported as an `error` event on the *listener's* global. `Event-dispatch-throwing-multiple-globals.html` puts the listener in an iframe's srcdoc and reads that iframe's `errorEvent`, which the engine leaves `undefined` |
 | `shadow-retarget-related-target` | 2 | The `relatedTarget` and `offsetX` of a mouse event are not adjusted as the event crosses a shadow boundary, which the two files read out of a closed tree's `composedPath()` |
 | `is-trusted-not-an-own-accessor` | 1 | `isTrusted` should be an own accessor of the instance the UA created; `Object.getOwnPropertyDescriptor(new Event(''), 'isTrusted')` is `undefined` here because the engine puts it on the prototype |
-| `unclamped-event-timestamp` | 1 | `Event-timestamp-safe-resolution.html` reads `timeStamp` twice around a busy loop and wants the 100 µs clamping of the specification; the engine gives the clock's own resolution |
 
 ### `url/`: 554 subtests, and the two defects that hid most of them
 
@@ -414,9 +418,10 @@ copy, the tree of #1457 rebased on `f6cf06b48`:
 Two rows of history to keep this table from being read as today: #1488 landed on 27
 December, and the corpus on `main` measures **19,006** rather than the 19,001 the ledger
 then recorded — five rows of `not-fully-active-listeners` had already left the list with
-Phase 1498 and the paragraph above never followed. Phase 1539's 36 make the current figure
-**19,721 of 20,800**: `main` reads 19,685 / 1,115 on the same tree, and this head's 36 are the whole difference.
-The +24 of #1525 and the +36 of #1539 were each measured on a merged tree, never added to a
+Phase 1498 and the paragraph above never followed. Phase 1539's 36 and Phase 1549's 8 make the current figure
+**19,729 of 20,800**: `main` read 19,685 / 1,115 before either, and each pull request's rows are
+the whole difference on the tree it was measured on. The +24 of #1525, the +36 of #1539 and the
++8 of #1549 were each measured on a merged tree, never added to a
 quoted figure. `make wpt` is the only number worth quoting from here.
 
 Both deltas are 647, and `url/` alone accounts for them: every other vendored family

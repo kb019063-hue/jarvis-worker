@@ -5,6 +5,7 @@
 
 #include "litebird/js/JsBuiltins.hpp"
 #include "litebird/js/Heap.hpp"
+#include "litebird/js/Promise.hpp"
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -905,6 +906,46 @@ void install_iterator_builtins(JsIntrinsics& realm) {
         return JsValue::make_undefined();
     });
     js_define_hidden(ip, "@@dispose", dispose_fn);
+
+    // %AsyncIteratorPrototype%[@@asyncDispose] ( ): the async twin. Every
+    // abrupt completion — the `return` getter, a missing or non-callable
+    // `return`, the call itself, a rejected result — rejects the returned
+    // promise with the original reason instead of throwing (the standard's
+    // IfAbruptRejectPromise steps); with no `return` it fulfils undefined,
+    // and otherwise the call happens synchronously inside the method and
+    // its result is awaited with the value discarded, as @@dispose
+    // discards it synchronously. Chromium 158 answers every case here the
+    // same way (Phase 1592).
+    JsValue async_dispose_fn = js_make_method("[Symbol.asyncDispose]", 0, [](Args) {
+        JsValue obj = self();
+        JsValue result;
+        bool have_result = false;
+        JsValue thrown;
+        const bool proceeded = js_capture_throw([&] {
+            JsValue receiver = js_to_object(obj);
+            JsValue ret = receiver.get_property("return");
+            if (!ret.is_nullish()) {
+                if (!ret.is_function()) {
+                    js_throw_type_error("Iterator 'return' is not a function");
+                }
+                result = ret.call_with_this(receiver, {});
+                have_result = true;
+            }
+        }, thrown);
+        if (!proceeded) return Promise::make_rejected(thrown);
+        if (!have_result) return Promise::make_resolved(JsValue::make_undefined());
+        const JsValue* promise_ctor = JsIntrinsics::get().find_global("Promise");
+        JsValue adopted = promise_ctor
+                              ? Promise::resolve_from(*promise_ctor, result)
+                              : Promise::make_resolved(result);
+        JsValue discard = js_make_native("", 1, [](Args) { return JsValue::make_undefined(); });
+        discard.function_cell()->not_constructor = true;
+        JsValue then_method = adopted.get_property("then");
+        return then_method.call_with_this(adopted, {discard});
+    });
+    if (JsObject* aip = realm.async_iterator_proto) {
+        js_define_hidden(aip, "@@asyncDispose", async_dispose_fn);
+    }
 
     // ---- Iterator constructor (§27.1.1.1) ---------------------------------
     JsValue iterator_ctor = js_make_native("Iterator", 0, [](Args) {

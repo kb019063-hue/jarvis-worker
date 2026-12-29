@@ -1711,6 +1711,22 @@ private:
             }
         }
 
+        // A `WebAssembly.Module` is `[Serializable]` (js-api §5.1): the code
+        // is not copied, and the packet carries the compiled module so the
+        // receiving realm builds its own object over it. (Phase 1658.)
+        if (!array) {
+            if (const auto module = js_wasm_module_of(value)) {
+                std::size_t slot = 0;
+                while (slot < m_out.modules.size() && m_out.modules[slot].get() != module.get()) ++slot;
+                if (slot == m_out.modules.size()) m_out.modules.push_back(module);
+                if (!reserve_node(index)) return false;
+                m_seen.emplace(value.identity(), index);
+                m_out.nodes[index].kind = JsStructuredClone::Kind::WasmModule;
+                m_out.nodes[index].ref = slot;
+                return true;
+            }
+        }
+
         // A MessagePort moves only with a transfer list that names it: a
         // port in the value and not in the list is Node v22.22.3's
         // "Object that needs transfer was found in message but not listed in
@@ -1795,6 +1811,7 @@ bool js_write_structured_clone(const JsValue& value, JsStructuredClone& out, std
     out.nodes.clear();
     out.root = 0;
     out.transferred_ports.clear();
+    out.modules.clear();
     error.clear();
     StructuredCloneWriter writer(out, error);
     if (!writer.write(value, out.root)) {
@@ -1811,6 +1828,7 @@ bool js_write_structured_clone(const JsValue& value, const std::vector<JsValue>&
     out.nodes.clear();
     out.root = 0;
     out.transferred_ports.clear();
+    out.modules.clear();
     error.clear();
     // The list is validated before the value is read (§2.7.5's order: Node
     // v22.22.3 answers `postMessage(Symbol(), [{}])` with the transfer-list
@@ -1965,6 +1983,14 @@ bool js_read_structured_clone(JsStructuredClone& clone, JsValue& out) {
             case JsStructuredClone::Kind::TypedArray:
             case JsStructuredClone::Kind::DataView:
                 break;
+            case JsStructuredClone::Kind::WasmModule: {
+                if (node.ref >= clone.modules.size() || !clone.modules[node.ref]) {
+                    out = JsValue::make_undefined();
+                    return false;
+                }
+                values[i] = js_wasm_module_object(clone.modules[node.ref]);
+                break;
+            }
             case JsStructuredClone::Kind::MessagePort: {
                 // Spend the slot before materializing: a second read of this
                 // packet finds it gone and fails, which is how a duplicated
@@ -2478,6 +2504,42 @@ bool js_transfer_list_of(const JsValue& iterable, const JsValue& method, std::ve
     }
     out = std::move(entries);
     return true;
+}
+
+std::vector<std::string> js_for_in_keys(const JsValue& subject) {
+    // Enumerable string keys: own first, then inherited, each once, with own
+    // non-enumerable keys shadowing inherited enumerable ones.
+    std::vector<std::string> keys;
+    if (subject.is_nullish()) return keys;
+    std::unordered_set<std::string> seen;
+    std::vector<std::string> cross_keys;
+    const bool cross_origin = litebird::dom::cross_origin_own_keys(subject, true, cross_keys);
+    if (cross_origin) {
+        for (const auto& key : cross_keys) seen.insert(key);
+        for (const auto& key : cross_keys) {
+            if (!key.empty() && key.find_first_not_of("0123456789") == std::string::npos) {
+                keys.push_back(key);
+            }
+        }
+    } else {
+        for (const auto& key : subject.own_keys(true)) {
+            seen.insert(key);
+        }
+        for (auto& key : subject.own_keys(false)) keys.push_back(std::move(key));
+    }
+    int guard = 0;
+    for (JsObject* proto = (cross_origin || subject.type == JsType::String) ? nullptr
+                           : subject.prototype_object();
+         proto && guard < kMaxPrototypeChain; proto = proto->prototype, ++guard) {
+        JsValue holder = JsValue::make_object(proto);
+        std::vector<std::string> all = holder.own_keys(true);
+        for (auto& key : holder.own_keys(false)) {
+            if (seen.count(key)) continue;
+            keys.push_back(std::move(key));
+        }
+        for (auto& key : all) seen.insert(std::move(key));
+    }
+    return keys;
 }
 
 // ---------------------------------------------------------------------------

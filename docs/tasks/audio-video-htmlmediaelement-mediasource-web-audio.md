@@ -103,6 +103,17 @@ a recorded difference bound of one s16 step
 oracle's demux half grows to 223/223, MPEG-TS (#1566) having landed
 between the two pieces.
 
+**#1624** (29 December 2026) grades the transport stream the way the
+other containers are graded — #1566's finding recorded that no oracle
+manifest or `media_check` probe graded it yet: the probe answers a TS
+file's programmes, tracks, PES samples and stamps with the decode
+refused by name, the generator gains the ts family (a hand-built TS
+with every expectation the layout's own arithmetic gives, an
+ffmpeg-muxed TS, and four refusals) in its own manifest
+`tests/conformance/media_demux_ts.json`, and the oracle's demux half
+gains an independent TS parser and grows to 286/286
+([`docs/phases/1624-ts-demux.md`](docs/phases/1624-ts-demux.md),
+[finding 1624](docs/findings/1624-a-crc-that-verified-itself.md)).
 Layer III, the low-sampling-frequency extension's tables, the
 program stream's oracle grading, and the HTMLMediaElement wiring
 for these containers are still open.

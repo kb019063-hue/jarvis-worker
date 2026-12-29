@@ -109,6 +109,13 @@ d4c970c52b5542fcaf199559ca77c6fd6d101cab  css/support/alignment.css
 e2adffa46246f763f3fa369257a3d93a1af15aec  css/support/parsing-testcommon.js
 15e7cf8edf567855393e8fba6e2f5efbd735181d  css/support/shorthand-testcommon.js
 e7775276038f307b7cdb0a75d19ee24f67619c2a  css/support/width-keyword-classes.css
+ab238ebc0cd581f090906c66b1464374f3c4d8bc  dom/abort/AbortSignal.any.js
+b4abb14c1a3eff64cee0c171c1ca03cf89ccc9af  dom/abort/abort-signal-any.any.js
+2a9c13d61434b43c5c47e426c3f6df94fbb67370  dom/abort/abort-signal-timeout.html
+00ff74af05b9eb4e2c342637c5ada6bdedadf58a  dom/abort/event.any.js
+0515165a0f6788ff66526ff04414040e5d1c61ba  dom/abort/reason-constructor.html
+61b595e717c844259b6f75d9bd8b1cbd9b66d8d2  dom/abort/timeout.any.js
+8f897c934e87eab427004268299c1c547a957727  dom/abort/resources/abort-signal-any-tests.js
 97d7da542bc74d6a4c0b60eb84b529d0435908be  dom/common.js
 397df96fbc503c38bb4a47e6bc0f874ef9647fe6  dom/constants.js
 b4edd4345c5e3431d77a6ed56dc573d4000f4c43  dom/events/AddEventListenerOptions-once.any.js

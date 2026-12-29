@@ -148,11 +148,12 @@ TEST(the_bytecode_vm_binds_an_object_pattern) {
 
     // Phase 1410: closures inside object catch compile with upvalues.
     agree("try{throw {a:1}}catch({a}){function f(){return a}f()}", "1");
+    // Phase 1593: assignment destructuring and pattern loop heads agree.
+    agree("var a=0; ({a}={a:1}); String(a)", "1");
+    agree("var s=''; for(var {a} of [{a:1},{a:2}]){s+=a;} s", "12");
     // Retained boundary refusals stay explicitly refused.
     for (const char* source : {
         "var x=1;try{throw {x:2}}catch({x}){eval(\"x\")}",
-        "({a}={a:1})",
-        "for(var {a} of [{a:1}]){}",
     }) {
         TestPage page;
         bool refused = false;

@@ -14,11 +14,12 @@ A number property evaluated a calculation at declaration time: `opacity: calc(si
 
 ## Verification
 
-Chromium 158.0.0 was measured independently through `tools/watch/chrome.sh`. The probe asks 1,038 readings across eight properties, CSSOM setters, style attributes, `cssText`, stylesheet rules, shorthand, `CSS.supports`, changing font sizes and changing widths. The baseline has 415 differences; all 1,038 agree with Chromium after this change.
+Chromium 158.0.0 was measured independently through `tools/watch/chrome.sh`. The probe asks 1,038 readings across eight properties, CSSOM setters, style attributes, `cssText`, stylesheet rules, shorthand, `CSS.supports`, changing font sizes and changing widths. The baseline has 415 differences; all 1,038 agree with Chromium after this change. `tools/watch/try.sh` reports 415 mended and 0 lost.
 
 ```text
 bash tools/watch/chrome.sh tests/computed/1570-number-math.html tests/computed/1570-number-math.js
 build/litebird --run-script tests/computed/1570-number-math.js tests/computed/1570-number-math.html
+TRY_LOT=build/litebird bash tools/watch/try.sh tests/computed/1570-number-math
 make suite SUITE=tests/suites/1570-number-slot-abs-and-sign.cpp
 ```
 

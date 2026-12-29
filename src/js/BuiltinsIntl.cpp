@@ -47,6 +47,8 @@
 #include "litebird/js/JsInterpreter.hpp"
 #include "litebird/js/JsString.hpp"
 #include "litebird/render/GraphemeBounds.hpp"
+#include "litebird/js/RegExpUnicodeTables.hpp"
+#include "litebird/render/WordBounds.hpp"
 #include "litebird/js/StringUnicodeTables.hpp"
 
 #include <algorithm>
@@ -2397,6 +2399,7 @@ int compare_or_throw(const CollatorState& state, const JsValue& left, const JsVa
 
 struct SegmenterState : JsExotic {
     std::string locale{"en-US"};
+    std::string granularity{"grapheme"};
 };
 
 // One call to segment(): the UTF-16 text and the boundaries of its grapheme
@@ -2405,6 +2408,7 @@ struct SegmentsState : JsExotic {
     JsString input;
     std::u16string text;
     std::vector<std::size_t> bounds;
+    bool word{false};  // `granularity: "word"`: the data object carries `isWordLike`
 };
 
 std::string read_segmenter_granularity(const JsValue& options) {
@@ -2415,10 +2419,10 @@ std::string read_segmenter_granularity(const JsValue& options) {
     const JsValue granularity = options.get_property("granularity");
     if (granularity.is_undefined()) return "grapheme";
     const std::string text = js_to_string(granularity);
-    if (text == "grapheme") return text;
-    if (text == "word" || text == "sentence") {
+    if (text == "grapheme" || text == "word") return text;
+    if (text == "sentence") {
         js_throw_range_error("Intl.Segmenter granularity \"" + text +
-                             "\" is not supported yet; only \"grapheme\" is");
+                             "\" is not supported yet; \"grapheme\" and \"word\" are");
     }
     js_throw_range_error("Value " + text + " out of range for Intl.Segmenter options property granularity");
 }
@@ -2441,7 +2445,7 @@ JsValue construct_segmenter(Args args, JsObject* fallback) {
 
     SegmenterState state;
     const std::vector<std::string> requested = canonical_locales(locales_arg);
-    read_segmenter_granularity(options_arg);
+    state.granularity = read_segmenter_granularity(options_arg);
     state.locale = resolve_locale(requested);
 
     JsObject* cell = Heap::default_heap().allocate_object();
@@ -2459,6 +2463,22 @@ SegmenterState* segmenter_of(const char* what) {
     return state;
 }
 
+// `isWordLike`'s question: is the code point Alphabetic, or a decimal digit?
+// Node answers ICU's question, which is Alphabetic (`漢`, `ひ`, `ก`, `α`) or a
+// decimal digit (`5`, `٣`) -- not `²` or `½`, which are Neither in
+// General_Category, and not `_`, which is only an ExtendNumLet.
+bool is_word_like_code_point(uint32_t cp) {
+    const auto in = [cp](const char* name) {
+        const auto prop = regexp_unicode::lookup_unicode_property("", name, false);
+        for (std::size_t i = 0; i < prop.ranges.count; ++i) {
+            if (cp < prop.ranges.data[i].lo) return false;
+            if (cp <= prop.ranges.data[i].hi) return true;
+        }
+        return false;
+    };
+    return in("Alphabetic") || in("Nd");
+}
+
 // The segment data object for cluster `k`: { segment, index, input }.
 JsValue make_segment_data(const SegmentsState& st, std::size_t k) {
     const std::size_t begin = st.bounds[k];
@@ -2470,6 +2490,30 @@ JsValue make_segment_data(const SegmentsState& st, std::size_t k) {
                             PropertyMap::Default);
     element.define_property("index", JsValue::make_number(static_cast<double>(begin)), PropertyMap::Default);
     element.define_property("input", JsValue::make_string(st.input), PropertyMap::Default);
+    if (st.word) {
+        // ECMA-402 §19.1.2: `isWordLike` is on the data object for `word`
+        // granularity and nowhere else. Node's answer is ICU's: a segment is
+        // word-like when it holds a character that is Alphabetic or a digit --
+        // `_` alone is not, `3.14` is, and a Han character is, which is why
+        // this asks the property tables rather than the word classes.
+        bool word_like = false;
+        for (std::size_t i = begin; i < end;) {
+            const char16_t c = st.text[i];
+            uint32_t cp = c;
+            std::size_t width = 1;
+            if (c >= 0xD800 && c <= 0xDBFF && i + 1 < end && st.text[i + 1] >= 0xDC00 &&
+                st.text[i + 1] <= 0xDFFF) {
+                cp = 0x10000u + ((static_cast<uint32_t>(c) - 0xD800u) << 10) + (st.text[i + 1] - 0xDC00);
+                width = 2;
+            }
+            if (is_word_like_code_point(cp)) {
+                word_like = true;
+                break;
+            }
+            i += width;
+        }
+        element.define_property("isWordLike", JsValue::make_boolean(word_like), PropertyMap::Default);
+    }
     return element;
 }
 // ---------------------------------------------------------------------------
@@ -3264,9 +3308,18 @@ int rtf_unit_index(const std::string& text) {
     return -1;
 }
 
+// en-GB writes its abbreviations without periods, and its narrow style is its
+// short style. Measured against Node v22.22.3.
+bool rtf_british(const std::string& locale) { return locale == "en-GB"; }
+
 // The unit as the numeric pattern writes it.
-std::string rtf_unit_text(RtfStyle style, int unit, bool plural) {
+std::string rtf_unit_text(const std::string& locale, RtfStyle style, int unit, bool plural) {
     if (style == RtfStyle::Long) return std::string(kRtfUnits[unit]) + (plural ? "s" : "");
+    if (rtf_british(locale)) {
+        static const char* british[] = {"sec", "min", "hr", "day", "wk", "mo", "qtr", "yr"};
+        if (unit == 3) return plural ? "days" : "day";
+        return british[unit];
+    }
     if (style == RtfStyle::Narrow) {
         static const char* narrow[] = {"s", "m", "h", "d", "w", "mo", "q", "y"};
         return narrow[unit];
@@ -3279,7 +3332,7 @@ std::string rtf_unit_text(RtfStyle style, int unit, bool plural) {
 
 // The word numeric "auto" answers. `kind` is -1 for one in the past, 0 for
 // zero, +1 for one in the future, and 2 for anything else (no word).
-std::string rtf_auto_word(RtfStyle style, int unit, int kind) {
+std::string rtf_auto_word(const std::string& locale, RtfStyle style, int unit, int kind) {
     if (kind == 2) return "";
     if (unit == 0) return kind == 0 ? "now" : "";
     if (unit == 1 || unit == 2) return kind == 0 ? std::string("this ") + kRtfUnits[unit] : "";
@@ -3289,9 +3342,13 @@ std::string rtf_auto_word(RtfStyle style, int unit, int kind) {
         return "tomorrow";
     }
     // week, month, quarter, year: last, this, next, abbreviated outside long.
-    const RtfStyle word_style = style == RtfStyle::Long ? RtfStyle::Long : RtfStyle::Short;
     const char* which = kind < 0 ? "last " : kind == 0 ? "this " : "next ";
-    return std::string(which) + rtf_unit_text(word_style, unit, false);
+    if (style != RtfStyle::Long && rtf_british(locale)) {
+        static const char* words[] = {"", "", "", "", "wk", "mo", "qtr.", "yr"};
+        return std::string(which) + words[unit];
+    }
+    const RtfStyle word_style = style == RtfStyle::Long ? RtfStyle::Long : RtfStyle::Short;
+    return std::string(which) + rtf_unit_text(locale, word_style, unit, false);
 }
 
 // The magnitude as the relative-time pattern writes it. ICU rounds it half to
@@ -3415,17 +3472,17 @@ std::vector<RtfPart> rtf_format_parts(const RelativeTimeFormatState& state, doub
     if (state.numeric == RtfNumeric::Auto) {
         const int cls = rtf_auto_class(std::fabs(value));
         const int kind = cls == 0 ? 0 : cls == 1 ? (past ? -1 : 1) : 2;
-        const std::string word = rtf_auto_word(state.style, unit, kind);
+        const std::string word = rtf_auto_word(state.locale, state.style, unit, kind);
         if (!word.empty()) {
             parts.push_back({"literal", word, -1});
             return parts;
         }
     }
     const bool plural = number != "1";
-    const std::string sep = state.style == RtfStyle::Narrow ? "" : " ";
+    const std::string sep = state.style == RtfStyle::Narrow && !rtf_british(state.locale) ? "" : " ";
     if (!past) parts.push_back({"literal", "in ", -1});
     rtf_number_parts(number, unit, parts);
-    std::string tail = sep + rtf_unit_text(state.style, unit, plural);
+    std::string tail = sep + rtf_unit_text(state.locale, state.style, unit, plural);
     if (past) tail += " ago";
     parts.push_back({"literal", tail, -1});
     return parts;
@@ -3458,13 +3515,13 @@ RelativeTimeFormatState rtf_state_of(const char* what) {
 }
 
 // The locale the constructor takes: the first one requested, which must be
-// en or en-US (the default when none is requested).
+// en, en-US or en-GB (the default when none is requested).
 std::string rtf_locale(const std::vector<std::string>& requested) {
     if (requested.empty()) return "en-US";
     const std::string& first = requested.front();
-    if (first == "en" || first == "en-US") return first;
+    if (first == "en" || first == "en-US" || first == "en-GB") return first;
     js_throw_range_error("Intl.RelativeTimeFormat: the locale \"" + first +
-                         "\" is not built yet; only en and en-US are");
+                         "\" is not built yet; only en, en-US and en-GB are");
 }
 
 JsValue construct_relative_time_format(Args args, JsObject* fallback) {
@@ -3915,11 +3972,16 @@ void install_intl_builtins(JsEnvironment& global) {
     });
 
     js_define_method(segmenter_proto, "segment", 1, [segments_proto](Args args) {
-        segmenter_of("segment");
+        const SegmenterState* state = segmenter_of("segment");
         auto st = std::make_shared<SegmentsState>();
         st->input = js_to_js_string(args.empty() ? JsValue::make_undefined() : args[0]);
         st->text = Utf16View(st->input).copy();
-        grapheme_bounds(st->text, st->bounds);
+        st->word = state && state->granularity == "word";
+        if (st->word) {
+            word_bounds(st->text, st->bounds);
+        } else {
+            grapheme_bounds(st->text, st->bounds);
+        }
         JsObject* cell = Heap::default_heap().allocate_object();
         cell->prototype = segments_proto;
         cell->exotic = st;
@@ -3930,7 +3992,7 @@ void install_intl_builtins(JsEnvironment& global) {
         const SegmenterState* state = segmenter_of("resolvedOptions");
         JsValue out = JsValue::make_object();
         out.define_property("locale", JsValue::make_string(state->locale), PropertyMap::Default);
-        out.define_property("granularity", JsValue::make_string("grapheme"), PropertyMap::Default);
+        out.define_property("granularity", JsValue::make_string(state->granularity), PropertyMap::Default);
         return out;
     });
 

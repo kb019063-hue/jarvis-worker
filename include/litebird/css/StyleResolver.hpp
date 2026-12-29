@@ -1305,6 +1305,13 @@ struct ComputedStyle {
     AlignItems align_items{AlignItems::Stretch};
     AlignContent align_content{AlignContent::Stretch};
     AlignSelf align_self{AlignSelf::Auto};
+    /// `align-self: baseline` or `first baseline` (CSS Align 3 §5.2): an item that
+    /// participates in baseline alignment. Layout still places it as `auto`;
+    /// the baseline of an `inline-flex` box reads it (Phase 1546).
+    bool align_self_baseline{false};
+    /// `order` (CSS Flexbox 1 §5.4). Layout places items in document order; the
+    /// baseline of an `inline-flex` box reads it (Phase 1546).
+    int flex_order{0};
     AlignItems justify_items{AlignItems::Stretch};
     AlignSelf justify_self{AlignSelf::Auto};
     float gap{0.0f};
@@ -1599,6 +1606,15 @@ public:
     /// to `element`. The ordinary matcher refuses every `::` selector.
     bool matches_selector_for_pseudo(const std::shared_ptr<Element>& element,
                                      const Selector& selector, int which) const;
+
+    /// `::part(name)` (CSS Shadow Parts §3): the name a selector's subject
+    /// pseudo-element names, false for any other selector.
+    static bool part_name_of(const Selector& selector, std::string& name);
+    /// Whether `host` matches what precedes the subject `::part()` of
+    /// `selector`; the pseudo-element left out and its type counted in
+    /// `out_spec`, as CSS Selectors 4 §17 counts it.
+    bool matches_part_of_host(const std::shared_ptr<Element>& host, const Selector& selector,
+                              Specificity* out_spec) const;
 
     /// The style of `element`'s `::backdrop` (CSS Positioned Layout 4 §7.2):
     /// the box the size of the viewport that an element in the top layer has

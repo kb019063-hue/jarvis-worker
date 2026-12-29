@@ -570,15 +570,21 @@ private:
         struct LangLookups {
             uint32_t lang_tag{0};
             std::vector<std::pair<uint16_t, uint32_t>> lookups;
+            // `rlig` lookups that HarfBuzz applies after the final Indic
+            // reorder. A lookup shared with an earlier feature stays early.
+            std::vector<uint16_t> post_reorder_lookups;
         };
         uint32_t script_tag{0};
         /// `defaultLangSys`'s feature lookups.
         std::vector<std::pair<uint16_t, uint32_t>> lookups;
+        std::vector<uint16_t> post_reorder_lookups;
         std::vector<LangLookups> langs;
         /// The first `langs` entry whose tag is in `language_tags`, else
         /// `lookups` (the script's default language system).
         const std::vector<std::pair<uint16_t, uint32_t>>*
         lookups_for(std::span<const uint32_t> language_tags) const;
+        const std::vector<uint16_t>*
+        post_reorder_lookups_for(std::span<const uint32_t> language_tags) const;
     };
 
     struct GposSubRef {
@@ -629,6 +635,13 @@ private:
         int32_t cursive_dx{0};
         int32_t cursive_dy{0};
         int32_t mark_base{-1};
+        // Private Indic reordering metadata.  GSUB copies these with the
+        // first component, just as HarfBuzz retains the glyph-info vars.
+        // Zero syllable means that this glyph was not in an active Dev2
+        // pre-base-matra syllable; 0xFF means an inactive visual position.
+        uint32_t indic_prop_cp{0};
+        uint8_t indic_position{0xFF};
+        uint32_t indic_syllable{0};
     };
 
     /// Reads `GSUB`'s script, feature, and lookup lists (`Type 1..7`) across all

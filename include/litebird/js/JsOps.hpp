@@ -45,6 +45,12 @@ public:
     explicit JsThrow(JsValue thrown);
     const char* what() const noexcept override { return m_description.c_str(); }
     JsValue value;
+    /// The realm whose code raised it. A call's realm guard gives the caller's
+    /// realm back as the stack unwinds, so by the time a host boundary reports
+    /// an uncaught error the current realm is the caller's and no longer the
+    /// one whose code threw — §9.4 leaves this as the record of it, and the
+    /// global an uncaught error is reported to is the throwing code's.
+    JsIntrinsics* realm = nullptr;
 private:
     std::string m_description;
 };
@@ -64,14 +70,63 @@ enum class JsErrorKind { Error, TypeError, RangeError, SyntaxError, ReferenceErr
 JsValue js_make_bare_error(JsErrorKind kind, JsIntrinsics* realm = nullptr);
 /// An error of `kind` carrying `message` as its own property: what the engine
 /// throws, since a throw has text and no script-visible argument.
-JsValue js_make_error(JsErrorKind kind, const std::string& message);
+JsValue js_make_error(JsErrorKind kind, const std::string& message, JsIntrinsics* realm = nullptr);
 /// The `stack` text an error reports, built from its own `name` and `message`
 /// when something reads `stack` for the first time.
 std::string js_error_stack_text(const JsValue& error);
 /// Installs the `get`/`set` accessor pair `Error.prototype.stack` is made of.
 void install_error_stack_accessor(JsIntrinsics& realm);
+/// Whether `intrinsics` still names a living realm. A realm's intrinsics
+/// are freed with their interpreter, and pointers to them are kept past
+/// that in more than one place (a function's recorded realm, a realm a
+/// step was handed). The set lives in `JsOps.cpp`, beside the constructor
+/// and destructor that maintain it; the pointer is only ever compared,
+/// never dereferenced, so asking is safe where reading `error_protos`
+/// would not be (Phase 1535, mending the fault #1530's call scopes made
+/// reachable in suite 1345).
+bool js_intrinsics_alive(const JsIntrinsics* intrinsics);
+
+/// §9.4's current Realm Record, made to follow a call: a call runs in the
+/// realm of the function whose code it is (`[[Realm]]`, §10.2.4), and the
+/// realm that was current before it is current again when it returns.
+///
+/// A call is where the realm has to change, and both halves are observable.
+/// A built-in's steps run in the built-in's own realm, so
+/// `other.Function.prototype.apply` throwing its `TypeError` must throw
+/// *other*'s, whatever realm called it. A script function's *body* runs in
+/// its realm, but what its `[[Construct]]` does after the body -- refusing a
+/// derived constructor that returned something other than an object or
+/// undefined, reading a `this` binding nobody initialized -- runs in the
+/// caller's realm, because the running execution context is the caller's by
+/// then.
+///
+/// Restoring in the destructor rather than at each `return` is what makes it
+/// hold while a throw is in flight: the engine's own errors are made on the
+/// way out of the C++ stack, and they belong to the realm that is current at
+/// the throw site.
+class CallRealmScope {
+public:
+    explicit CallRealmScope(JsIntrinsics* realm);
+    ~CallRealmScope();
+    CallRealmScope(const CallRealmScope&) = delete;
+    CallRealmScope& operator=(const CallRealmScope&) = delete;
+
+private:
+    JsIntrinsics* m_previous;
+    JsIntrinsics* m_previous_caller;
+};
+
+/// The realm that will be current again when the innermost call returns: the
+/// realm of the caller's own steps, and so the realm of an error the engine
+/// makes for them. Nullptr outside a call, and inside a call made from
+/// nowhere (a page's top level runs in the realm that is current).
+JsIntrinsics* js_caller_realm();
+
 [[noreturn]] void js_throw(JsValue value);
 [[noreturn]] void js_throw_error(JsErrorKind kind, const std::string& message);
+/// The same, in `realm` rather than the current one -- for a step that
+/// belongs to the caller's realm while the callee's is current.
+[[noreturn]] void js_throw_error_in_realm(JsErrorKind kind, const std::string& message, JsIntrinsics* realm);
 [[noreturn]] void js_throw_type_error(const std::string& message);
 /// A retained native operation can keep its error prototype as a traced JS
 /// capture without retaining/dereferencing its originating interpreter.
@@ -100,12 +155,34 @@ std::string js_describe_uncaught(const JsValue& value);
 /// Prints "Uncaught <description>" to stderr and counts it; the CLI uses the
 /// count to decide its exit status.
 void js_report_uncaught(const JsValue& value);
+/// As above, with the realm whose code raised it: the global an uncaught error
+/// is reported to is that realm's, and a value on its own does not say which
+/// (HTML's "report an exception", whose incumbent settings object is the
+/// throwing code's). Null means "the realm that is current".
+void js_report_uncaught(const JsValue& value, JsIntrinsics* realm);
+/// The realm whose code raised the error `js_report_uncaught` is handling, or
+/// null for one that came from somewhere that does not know (host code, an
+/// engine-internal exception): the realm to report it to.
+JsIntrinsics* js_reported_error_realm();
+
+/// Whether `intrinsics` is still one of the engine's. A realm that is gone
+/// leaves pointers to its intrinsics behind — a call's remembered caller, the
+/// realm an error was raised in — and a stale one is not a realm: a pointer
+/// that outlives its interpreter reads freed memory. Nothing that holds a
+/// realm for later needs this check (the collectable realms have `alive`), but
+/// a raw `JsIntrinsics*` has no such flag.
+bool js_intrinsics_alive(const JsIntrinsics* intrinsics);
 void js_report_uncaught(const std::exception& ex);
 /// Asked first about every uncaught exception. True when the host dealt with
 /// it (a page's `error` listener cancelled the event): it is then neither
 /// printed nor counted. Null when no host is listening.
 extern bool (*js_uncaught_handler)(const JsValue& value);
+/// Every uncaught report: exceptions and unhandled rejections together.
 int js_uncaught_error_count();
+/// Only the uncaught exceptions. An unhandled rejection is reported and
+/// counted above, but the script that rejected ran to completion, so the
+/// CLI's exit status follows this count (Phase 1535).
+int js_uncaught_exception_count();
 
 /// Reports a promise that was rejected with nothing listening.
 void js_report_unhandled_rejection(const JsValue& reason);
@@ -150,15 +227,17 @@ JsValue js_call_guarded(const JsValue& fn, const JsValue& this_val, const std::v
 /// into a value. Returns true when `body` completed normally. Engine-internal
 /// unwinds pass through untouched.
 template <typename Body>
-bool js_capture_throw(Body&& body, JsValue& thrown) {
+bool js_capture_throw(Body&& body, JsValue& thrown, JsIntrinsics** realm = nullptr) {
     try {
         body();
         return true;
     } catch (const JsThrow& error) {
         thrown = error.value;
+        if (realm) *realm = error.realm;
     } catch (const std::exception& ex) {
         if (js_is_internal_unwind(ex)) throw;
         thrown = js_value_from_exception(ex);
+        if (realm) *realm = nullptr;  // not a JavaScript throw: the current realm
     }
     return false;
 }
@@ -681,6 +760,10 @@ struct JsIntrinsics {
 
     /// The realm objects created on this thread belong to right now.
     static JsIntrinsics& get();
+    /// The realm selected for this thread, or nullptr when none is: the same
+    /// answer `get()` gives without making (and installing) the default realm,
+    /// which a call has to be able to ask before there is one.
+    static JsIntrinsics* current();
     /// Selects the realm for this thread; nullptr selects the default realm.
     static void set_current(JsIntrinsics* realm);
 

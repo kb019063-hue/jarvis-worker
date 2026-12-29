@@ -62,6 +62,30 @@ This is the rule `tools/ci/check_pr.py` checks by refusing a pull request whose
 numbers or files collide with another's, and it is why the manifest is committed
 rather than fetched: the run needs no token and no network.
 
+**How old the copy is, and why a run says so.** `MANIFEST.txt`'s head is
+read, not just its listing: `# <repo> at <sha>:` is the commit and
+`# pin: <sha> <date>` is the day that commit is (2026-12-03 here, upstream's
+committer date), and a `# later: <path> <sha> <date>` line would be a file
+taken at a newer commit (none here: `tools/reftests/vendor.py` takes the
+whole corpus at one ref, and writes the pin line from the answer it already
+fetches). Every run of `tools/reftests/run_reftests.py` prints the age of
+the copy, and `make reftests` fails when it is older than
+`REFTTESTS_PIN_AGE` in the Makefile — 60 days today — because a copy can be
+exactly the one `MANIFEST.txt` describes and still be too old to measure
+against: Phase 1357 found the wpt copy a week older than the Encoding
+Standard it was measured against while every run passed, and this copy had
+no date at all for a run to read, its head writing the commit where a date
+could be. Being unchanged is not being current, and the manifest check
+cannot see the difference.
+
+**When to re-vendor.** Re-run `python3 tools/reftests/vendor.py`, which
+writes the new commit and its date on the `# pin:` line, then
+`make reftests-write` in the same change: the ledger is a statement about
+this tree, and the runner refuses a ledger written against a different
+commit than the pin. A re-vendor is also when the clock starts again.
+Editing a vendored file instead would put this repository's word against
+its own manifest rule — the thing this directory exists to be free of.
+
 ## `ledger.txt`: the debt, as a list of pairs
 
 `ledger.txt` names every pair this engine paints apart — `test -> reference`,
@@ -93,7 +117,7 @@ parts. What a pair means goes into a finding, where it can be argued with.
 ```
 make reftests                                          # what CI runs
 make reftests-write                                    # refresh the ledger from a run
-python3 tools/reftests/run_reftests.py --self-test      # the six controls
+python3 tools/reftests/run_reftests.py --self-test      # the controls (pairs and pin age)
 python3 tools/reftests/run_reftests.py --set css-color --limit 20 --verbose
 python3 tools/reftests/run_reftests.py --explain css-backgrounds/box-shadow-005.html
 python3 tools/reftests/vendor.py --check               # the pin, on its own

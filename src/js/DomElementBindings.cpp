@@ -7,6 +7,7 @@
 #include "litebird/xml/XmlDom.hpp"
 #include "litebird/dom/Selector.hpp"
 #include "litebird/dom/TreeWalk.hpp"
+#include "litebird/dom/AccessibleRole.hpp"
 #include "litebird/html/HtmlParser.hpp"
 #include "litebird/render/SvgRenderer.hpp"
 
@@ -802,6 +803,11 @@ void setup_element(Iface& I) {
                 else el.set_attribute_ns("", attr, to_str(value));
             });
     }
+    // HTML-AAM 1.0 computed role: the element's `role` attribute when present,
+    // otherwise the default role for the element (Phase 1641).
+    E.getter("computedRole", [](Realm&, Element& el) {
+        return str(computed_role(el));
+    });
     E.accessor("ariaActiveDescendantElement",
         [](Realm& r, Element& el) { return wrap(r, el.aria_active_descendant_element()); },
         [](Realm&, Element& el, const JsValue& value) {

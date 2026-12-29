@@ -1298,7 +1298,20 @@ void resolve_in_flow_horizontal_margins(LayoutBox& box, float containing_width) 
     // and an `auto` pair is resolved in `layout_block` where the box's own
     // block size is known. Chromium 158 keeps `margin: 0 10px` at 10 each for
     // such a box and gives `margin: 0 auto` 380 each in an 800px body.
-    if (s.writing_mode == "vertical-rl" || s.writing_mode == "vertical-lr") return;
+    if (s.writing_mode == "vertical-rl" || s.writing_mode == "vertical-lr") {
+        // An `auto` length of a block-axis margin is 0 (CSS 2.1 §10.3.3), and
+        // the used values are what CSSOM answers (row 825, Phase 1291).
+        // `layout_block` writes the free space into them again where the
+        // containing block is horizontal.
+        if (s.margin_left_auto) box.dimensions.margin.left = 0.0f;
+        if (s.margin_right_auto) box.dimensions.margin.right = 0.0f;
+        if (box.node && box.node->is_element()) {
+            box.node->as_element()->set_used_margins(
+                box.dimensions.margin.left, box.dimensions.margin.top,
+                box.dimensions.margin.right, box.dimensions.margin.bottom);
+        }
+        return;
+    }
     if (auto p = box.parent.lock()) {
         if (p->box_type == BoxType::FlexNode || p->box_type == BoxType::GridNode) return;
         // CSS Writing Modes 3 §7.1: in a box whose parent is in a vertical

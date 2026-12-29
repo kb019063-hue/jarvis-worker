@@ -430,25 +430,8 @@ JsValue js_call_awaited(const JsValue& sync_iterator, const char* key, const JsV
     }
     const bool done = done_value.is_truthy();
     const bool close_on_rejection = std::string(key) != "return";
-    // AsyncFromSyncIteratorContinuation steps 6-7: valueWrapper is
-    // PromiseResolve(%Promise%, value) — which reads a promise value's
-    // `constructor` (§27.2.1.4) — and an abrupt completion there, with
-    // done false and closeOnRejection true, closes the sync iterator
-    // before the wrapper's promise rejects with the original reason.
-    // `to_promise` alone skipped the read: a poisoned `constructor`
-    // getter neither rejected nor closed (Phase 1620).
-    JsValue value_wrapper = value_value;
-    JsValue resolve_thrown;
-    if (const JsValue* promise_ctor = JsIntrinsics::get().find_global("Promise")) {
-        if (!js_capture_throw(
-                [&] { value_wrapper = Promise::resolve_from(*promise_ctor, value_value); },
-                resolve_thrown)) {
-            if (!done && close_on_rejection) js_close_sync_inner(sync_iterator);
-            return Promise::make_rejected(resolve_thrown);
-        }
-    }
     auto data = std::make_shared<PromiseData>();
-    Promise::subscribe(Promise::to_promise(value_wrapper),
+    Promise::subscribe(Promise::to_promise(value_value),
                        [data, done, sync_iterator, close_on_rejection](bool rejected, const JsValue& settled) {
         if (rejected) {
             if (!done && close_on_rejection) js_close_sync_inner(sync_iterator);
@@ -497,23 +480,10 @@ JsValue js_make_async_from_sync(const JsValue& sync_iterator) {
         if (!js_get_wrapper_method(sync_iterator, "throw", method, thrown))
             return Promise::make_rejected(thrown);
         if (method.is_undefined()) {
-            // No throw method: IteratorClose(syncIterator, NormalCompletion)
-            // gives it a chance to clean up first (§27.1.6.2). A close that
-            // itself goes abrupt — the `return` getter or the call throws —
-            // rejects with that error; a close that completes is followed
-            // by the protocol-violation TypeError. The consumer never sees
-            // a step. (Swallowing the close's error here reported the
-            // TypeError for a poisoned `return` getter: Phase 1620.)
-            JsValue close_thrown;
-            const bool closed = js_capture_throw([&] {
-                JsValue ret = sync_iterator.get_property("return");
-                if (!ret.is_nullish()) {
-                    if (!ret.is_function())
-                        js_throw_type_error("Iterator 'return' is not a function");
-                    ret.call_with_this(sync_iterator, {});
-                }
-            }, close_thrown);
-            if (!closed) return Promise::make_rejected(close_thrown);
+            // No throw method: the sync iterator is given a chance to clean
+            // up, then this rejects with a TypeError. The consumer never
+            // sees a step.
+            js_close_sync_inner(sync_iterator);
             return Promise::make_rejected(js_make_error(
                 JsErrorKind::TypeError, "The iterator does not provide a 'throw' method."));
         }
@@ -2269,23 +2239,11 @@ void drive_coroutine(const std::shared_ptr<GeneratorData>& frame, const std::sha
         return;
     }
 
-    // Parked at `await value`. Await PromiseResolves first (§27.6.1,
-    // §27.2.1.4): a promise value's `constructor` is read, observably, and
-    // an abrupt read throws at the await point — in this same job, as the
-    // async-generator driver below already does. `to_promise` alone
-    // skipped the read (Phase 1620).
+    // Parked at `await value`. Whatever it settles to is sent back in, from a
+    // microtask: the code after an await never runs synchronously.
     JsValue awaited = std::move(frame->yielded_value);
     frame->yielded_value = JsValue::make_undefined();
-    JsValue resolved = awaited;
-    JsValue resolve_thrown;
-    if (const JsValue* promise_ctor = JsIntrinsics::get().find_global("Promise")) {
-        if (!js_capture_throw([&] { resolved = Promise::resolve_from(*promise_ctor, awaited); },
-                              resolve_thrown)) {
-            drive_coroutine(frame, promise, resolve_thrown, /*is_throw=*/true);
-            return;
-        }
-    }
-    Promise::subscribe(Promise::to_promise(resolved),
+    Promise::subscribe(Promise::to_promise(awaited),
         [frame, promise](bool rejected, const JsValue& value) {
             drive_coroutine(frame, promise, value, rejected);
         });
@@ -4685,36 +4643,14 @@ JsInterpreter::Flow JsInterpreter::exec_for_each(const ForEachStmt* stmt, const 
         return result;
     }
 
-    if (stmt->is_await) {
-        // for await: GetIterator(subject, ASYNC) (§7.4.1, §14.13.5) — the
-        // @@asyncIterator when there is one, otherwise the sync iterator
-        // wrapped by CreateAsyncFromSyncIterator, so each item is awaited
-        // twice (the wrapper's continuation, then this loop's Await) and
-        // closing goes through the wrapper's return. Awaiting the values
-        // straight off js_iterate skipped the wrapper: one suspension and
-        // one PromiseResolve constructor read fewer per item (Phase 1620).
-        // The iterator and its `next` sit in a scope of the loop's own,
-        // under names no script can write, because a scope is what a
-        // collection sees of a frame, running or parked at an await.
+    if (stmt->is_await && subject.is_object_like() && subject.get_property(kAsyncIteratorKey).is_function()) {
+        // for await over an async iterable: next() returns a promise. The
+        // iterator and its `next` sit in a scope of the loop's own, under
+        // names no script can write, because a scope is what a collection
+        // sees of a frame, running or parked at an await.
         auto held = std::make_shared<JsEnvironment>(env);
         EnvScope held_scope(held);
-        JsValue iterator;
-        JsValue async_method =
-            subject.is_nullish() ? JsValue::make_undefined() : subject.get_property(kAsyncIteratorKey);
-        if (async_method.is_function()) {
-            iterator = async_method.call_with_this(subject, {});
-        } else if (!async_method.is_nullish()) {
-            js_throw_type_error("Symbol.asyncIterator is not a function");
-        } else {
-            JsValue sync_method =
-                subject.is_nullish() ? JsValue::make_undefined() : subject.get_property(kIteratorKey);
-            if (!sync_method.is_function())
-                js_throw_type_error(js_describe_thrown(subject) + " is not iterable");
-            JsValue sync_iterator = sync_method.call_with_this(subject, {});
-            if (!sync_iterator.is_object_like())
-                js_throw_type_error("Result of the Symbol.iterator method is not an object");
-            iterator = js_make_async_from_sync(sync_iterator);
-        }
+        JsValue iterator = subject.get_property(kAsyncIteratorKey).call_with_this(subject, {});
         held->define("%iterator%", iterator);
         if (!iterator.is_object_like()) js_throw_type_error("Result of the Symbol.asyncIterator method is not an object");
         JsValue next = iterator.get_property("next");
@@ -6225,14 +6161,8 @@ JsValue JsInterpreter::eval_await(const JsValue& value) {
 
     // Anywhere else (the top level of a script) there is no frame to park, so
     // the wait is a blocking one: run the event loop here until the promise
-    // settles. Await still PromiseResolves first (§27.6.1): the
-    // `constructor` read happens, and an abrupt one throws from the await
-    // (Phase 1620, as in drive_coroutine above).
-    JsValue resolved = value;
-    if (const JsValue* promise_ctor = JsIntrinsics::get().find_global("Promise")) {
-        resolved = Promise::resolve_from(*promise_ctor, value);
-    }
-    auto promise = Promise::to_promise(resolved);
+    // settles.
+    auto promise = Promise::to_promise(value);
     promise->handled = true;
     auto& loop = EventLoop::default_loop();
     while (promise->state == PromiseState::Pending) {

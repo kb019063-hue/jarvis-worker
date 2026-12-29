@@ -1,9 +1,9 @@
 # An escape in a property name or a value is not decoded
 
-**An escape in a property name or a value is not decoded** since Phase 847 ([phase](docs/phases/847-a-declaration-list-parsed-and-serialised.md),
-[finding](docs/findings/847-what-a-declaration-list-parses-to.md)), **Done in Phase 944**
-([phase](docs/phases/944-escapes-decode-before-the-name-is-looked-up.md),
-[finding](docs/findings/944-an-escape-was-not-decoded.md)): CSS Syntax 3 §4.3.8
+**An escape in a property name or a value is not decoded** since Phase 847 ([phase](../phases/847-a-declaration-list-parsed-and-serialised.md),
+[finding](../findings/847-what-a-declaration-list-parses-to.md)), **Done in Phase 944**
+([phase](../phases/944-escapes-decode-before-the-name-is-looked-up.md),
+[finding](../findings/944-an-escape-was-not-decoded.md)): CSS Syntax 3 §4.3.8
 consumes an identifier with its escapes decoded, and neither declaration tokeniser
 did — `\\63 olor: red` was the declaration `color: red` to jsdom 31 and Chromium
 158 and nothing here, `color: \\72 ed` was `color: red` to them and nothing here,

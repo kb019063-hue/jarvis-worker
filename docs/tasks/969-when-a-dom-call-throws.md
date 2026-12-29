@@ -1,6 +1,6 @@
 # When a DOM call throws, and with what, by three implementations
 
-**When a DOM call throws, and with what** since Phase 969 ([phase](docs/phases/969-when-a-dom-call-throws.md), [finding](docs/findings/969-what-a-refusal-agrees-with.md)): the twelfth differential here, and the one the ten before it pointed at. Ten findings said the defects live in *the strictness of a refusal*; this lane asks that phrase directly.
+**When a DOM call throws, and with what** since Phase 969 ([phase](../phases/969-when-a-dom-call-throws.md), [finding](../findings/969-what-a-refusal-agrees-with.md)): the twelfth differential here, and the one the ten before it pointed at. Ten findings said the defects live in *the strictness of a refusal*; this lane asks that phrase directly.
 
 A refusal is graded as **three facts**: the `DOMException`'s name (`NotFoundError`, `HierarchyRequestError`, `SyntaxError`, `InvalidCharacterError`, `NamespaceError`, `NotSupportedError`, `InUseAttributeError`, `IndexSizeError`), whether it **is** a `DOMException` at all (a `TypeError` is not), and its legacy **code** (8, 3, 12, 5, 14, 9, 10, 1). Plus the calls that are **silent** where a neighbour throws — `insertBefore(node, null)` appends, `append('x', 1, null, undefined)` appends four nodes, `getElementsByTagName('')` answers an empty list, `removeAttribute('nope')` is a no-op — because an implementation that refuses too much is as wrong as one that refuses too little.
 

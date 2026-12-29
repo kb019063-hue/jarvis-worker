@@ -40,8 +40,8 @@ open here (they are a half-pixel and a pixel off, from the x-height that `middle
 Phase 1386 fixed the picture on its baseline (a plain `ImageNode` that is not block-level
 now contributes its height, and the strut keeps its descent).
 
-**Done in Phase 1425** ([phase](docs/phases/1425-a-picture-on-middle-or-text-bottom-is-measured.md),
-[finding](docs/findings/1425-the-middle-and-text-bottom-offsets-round-differently.md)). Two causes,
+**Done in Phase 1425** ([phase](../phases/1425-a-picture-on-middle-or-text-bottom-is-measured.md),
+[finding](../findings/1425-the-middle-and-text-bottom-offsets-round-differently.md)). Two causes,
 both fixed:
 
 - A picture with `vertical-align: middle` or `text-bottom` was centred in the line, or put on

@@ -11,14 +11,15 @@ and `#host2` one with `<p part="x">`, and the document says `#host::part(label){
 black. Event retargeting, which the same roadmap rows name, already matches Chromium.
 
 **Still open:** `exportparts`, which hands a part of a nested shadow tree to the outer one under
-another name; a pseudo-class written after `::part()` (`::part(x):hover`); and a `::part()` in
-a shadow tree's own sheet that reaches a host nested in it.
+another name; a pseudo-class written after `::part()` (`::part(x):hover` is a state of the part
+element, which this engine does not hold, so such a rule is refused rather than asked of the
+host); and a `::part()` in a shadow tree's own sheet that reaches a host nested in it.
 
 ## Files
 
-`src/dom/Selector.cpp`, `include/litebird/dom/Selector.hpp` (the `::part()` argument), and the
-cascade: `src/css/StyleResolver.cpp` (the layout and paint cascade), `src/js/DomStyleBindings.cpp`
-(the cascade `getComputedStyle` reads).
+`src/dom/Selector.cpp`, `include/litebird/dom/Selector.hpp` (the `::part()` argument and its
+matcher), and the cascade: `src/css/StyleResolver.cpp` and `include/litebird/css/StyleResolver.hpp`
+(the layout and paint cascade), `src/js/DomStyleBindings.cpp` (the cascade `getComputedStyle` reads).
 
 ## Described in
 

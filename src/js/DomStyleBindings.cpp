@@ -20,6 +20,7 @@
 #include "litebird/js/DomBindings.hpp"
 #include "litebird/dom/Selector.hpp"
 #include "litebird/dom/ShadowRoot.hpp"
+#include "litebird/css/ShadowParts.hpp"
 #include "litebird/dom/TreeWalk.hpp"
 #include "litebird/dom/TableCellPadding.hpp"
 #include "litebird/dom/TableLegacyHints.hpp"
@@ -12056,37 +12057,30 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     // it. Those sheets are the host's own tree's, collected the way the tree of
     // the element was, and walked in `outer_parts_mode` only.
     if (pseudo_element.empty() && !element.is_foreign() && element.has_attribute("part")) {
-        const auto* shadow = dynamic_cast<const ShadowRoot*>(root);
-        const std::shared_ptr<Element> host = shadow ? shadow->host() : nullptr;
-        const Node* outer_root = host ? tree_root_of(*host) : nullptr;
-        if (outer_root) {
-            std::string token;
-            for (const char c : element.get_attribute("part") + " ") {
-                if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') {
-                    if (!token.empty()) outer_part_names.push_back(token);
-                    token.clear();
-                } else {
-                    token += c;
-                }
-            }
-            if (!outer_part_names.empty()) {
-                outer_part_host = host.get();
-                outer_part_tree = tree_host_of(*host);
-                outer_parts_mode = true;
-                style_elements_of(realm, *outer_root);
-                for (std::size_t i = 0; i < part.style_sheets.size(); ++i) {
-                    const Element* owner = i < part.style_elements.size() ? part.style_elements[i].get() : nullptr;
-                    if (owner) {
-                        if (const std::string* type = owner->attribute("type")) {
-                            if (!DocumentStyles::is_css_type_attr(*type)) continue;
-                        }
-                        if (part.is_disabled(part.style_sheets[i].get())) continue;
-                        if (!media_text_matches(part.style_sheets[i]->media_text, owner_doc)) continue;
+        // One pass per level of the element's part names (CSS Shadow Parts §4,
+        // `exportparts`): each host's tree is walked for the rules that name
+        // those names.
+        for (const ShadowPartLevel& level : shadow_part_levels(element)) {
+            const std::shared_ptr<Element>& host = level.host;
+            const Node* outer_root = host ? tree_root_of(*host) : nullptr;
+            if (!outer_root) continue;
+            outer_part_names = level.names;
+            outer_part_host = host.get();
+            outer_part_tree = tree_host_of(*host);
+            outer_parts_mode = true;
+            style_elements_of(realm, *outer_root);
+            for (std::size_t i = 0; i < part.style_sheets.size(); ++i) {
+                const Element* owner = i < part.style_elements.size() ? part.style_elements[i].get() : nullptr;
+                if (owner) {
+                    if (const std::string* type = owner->attribute("type")) {
+                        if (!DocumentStyles::is_css_type_attr(*type)) continue;
                     }
-                    collect(*part.style_sheets[i], 1);
+                    if (part.is_disabled(part.style_sheets[i].get())) continue;
+                    if (!media_text_matches(part.style_sheets[i]->media_text, owner_doc)) continue;
                 }
-                outer_parts_mode = false;
+                collect(*part.style_sheets[i], 1);
             }
+            outer_parts_mode = false;
         }
     }
 

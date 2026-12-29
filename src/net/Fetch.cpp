@@ -5,6 +5,7 @@
 #include "litebird/js/JsOps.hpp"
 #include "litebird/js/Json.hpp"
 #include "litebird/js/Promise.hpp"
+#include "litebird/js/Streams.hpp"
 #include "litebird/js/TypedArray.hpp"
 #include "litebird/net/AbortController.hpp"
 #include "litebird/net/UrlParser.hpp"
@@ -12,7 +13,9 @@
 #include <algorithm>
 #include <cctype>
 #include <mutex>
+#include <optional>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -175,8 +178,16 @@ public:
         if (!request) return;
         heap.mark_value(request->headers_js);
         heap.mark_value(request->signal_js);
+        heap.mark_value(request->body->stream);
     }
     std::shared_ptr<RequestObject> request;
+};
+
+class ResponseExotic final : public JsExotic {
+public:
+    explicit ResponseExotic(std::shared_ptr<ResponseObject> r) : response(std::move(r)) {}
+    void trace(Heap& heap) override { heap.mark_value(response->body->stream); }
+    std::shared_ptr<ResponseObject> response;
 };
 
 bool is_abort_signal_js(const JsValue& val) {
@@ -273,6 +284,9 @@ void extract_body_init(const JsValue& body_val, std::string& bytes_out, std::str
     bytes_out.clear();
     mime_out.clear();
 
+    // A stream has no bytes yet and no type: see set_body_stream.
+    if (dom::is_readable_stream(body_val)) return;
+
     if (is_buffer_source(body_val)) {
         if (!typed_array_bytes(body_val, bytes_out)) {
             js_throw_type_error("Failed to read Request body: ArrayBufferView or ArrayBuffer is detached or out of bounds.");
@@ -366,22 +380,150 @@ std::shared_ptr<RequestObject> require_request_this(const char* what) {
     return req;
 }
 
-bool consume_request_body_for_promise(const std::shared_ptr<RequestObject>& req, JsValue& rejection_out) {
-    if (!req) {
-        rejection_out = make_type_error_value("Illegal invocation: receiver is not a Request.");
-        return false;
+/// Gives `body` the stream a script passed as its body.
+void set_body_stream(FetchBody& body, const JsValue& stream) {
+    if (dom::readable_stream_disturbed(stream) || dom::readable_stream_locked(stream))
+        js_throw_type_error("The body's ReadableStream is disturbed or locked.");
+    body.stream = stream;
+}
+
+/// A status whose response has no body, whatever was sent.
+bool is_null_body_status(int status) {
+    return status == 101 || status == 103 || status == 204 || status == 205 || status == 304;
+}
+
+/// "Consume body": a promise for what `convert` makes of the bytes.
+JsValue consume_body(const std::shared_ptr<FetchBody>& body, std::function<JsValue(const std::string&)> convert) {
+    if (body->unusable()) return Promise::make_rejected(make_type_error_value("Body is unusable: Body has already been read."));
+    auto data = std::make_shared<PromiseData>();
+    const JsValue promise = Promise::create_promise_instance(data);
+    const auto finish = [data, convert](const std::string& bytes) {
+        JsValue result;
+        JsValue thrown;
+        if (js_capture_throw([&] { result = convert(bytes); }, thrown)) Promise::resolve(data, result);
+        else Promise::reject(data, thrown);
+    };
+    if (body->stream.is_undefined()) {
+        body->used = body->present;
+        const std::string bytes = std::move(body->bytes);
+        body->bytes.clear();
+        finish(bytes);
+        return promise;
     }
-    if (req->has_body) {
-        if (req->body_used) {
-            rejection_out = make_type_error_value("Body is unusable: Body has already been read.");
-            return false;
+    dom::read_all_bytes(body->stream, js_roots({promise}),
+                        [data, finish](bool failed, const std::string& bytes, const JsValue& reason) {
+                            if (failed) Promise::reject(data, reason);
+                            else finish(bytes);
+                        });
+    return promise;
+}
+
+struct BodyOwner {
+    std::shared_ptr<FetchBody> body;
+    std::shared_ptr<HeadersObject> headers;
+};
+
+/// Body's members on a prototype, for the interface whose objects `owner_of`
+/// answers a body for (a null `body` is a wrong receiver).
+void define_body_members(JsObject* proto, const char* iface, BodyOwner (*owner_of)(const JsValue&)) {
+    const std::string wrong = std::string("Illegal invocation: receiver is not a ") + iface + ".";
+    define_proto_getter(proto, "body", [owner_of, wrong](const std::vector<JsValue>&) {
+        const BodyOwner owner = owner_of(JsValue::current_this());
+        if (!owner.body) js_throw_type_error(wrong);
+        return owner.body->stream_value();
+    });
+    define_proto_getter(proto, "bodyUsed", [owner_of, wrong](const std::vector<JsValue>&) {
+        const BodyOwner owner = owner_of(JsValue::current_this());
+        if (!owner.body) js_throw_type_error(wrong);
+        return JsValue::make_boolean(owner.body->disturbed());
+    });
+    const auto define = [&](const char* name, JsValue (*convert)(const std::string&)) {
+        js_define_method(proto, name, 0, [owner_of, wrong, convert](const std::vector<JsValue>&) {
+            const BodyOwner owner = owner_of(JsValue::current_this());
+            if (!owner.body) return Promise::make_rejected(make_type_error_value(wrong));
+            return consume_body(owner.body, convert);
+        });
+    };
+    define("text", [](const std::string& bytes) { return JsValue::make_string(bytes); });
+    define("arrayBuffer", [](const std::string& bytes) { return array_buffer_from_bytes(bytes); });
+    define("bytes", [](const std::string& bytes) { return typed_array_from_bytes(bytes); });
+    define("json", [](const std::string& bytes) {
+        try {
+            return Json::parse(bytes);
+        } catch (const std::exception& ex) {
+            js_throw(make_syntax_error_value(ex.what()));
         }
-        req->body_used = true;
-    }
-    return true;
+    });
+    // formData() reads the body back by its content type: the two types the
+    // browser reads (`multipart/form-data` and
+    // `application/x-www-form-urlencoded`), and a TypeError with the browser's
+    // sentence for anything else or for a body that does not parse. A body
+    // that is not there at all is worded differently, so it is passed on.
+    js_define_method(proto, "formData", 0, [owner_of, wrong](const std::vector<JsValue>&) {
+        const BodyOwner owner = owner_of(JsValue::current_this());
+        if (!owner.body) return Promise::make_rejected(make_type_error_value(wrong));
+        const std::string mime = owner.headers && owner.headers->has("content-type")
+                                     ? owner.headers->get("content-type")
+                                     : owner.body->mime_type;
+        const bool present = owner.body->present;
+        return consume_body(owner.body, [mime, present](const std::string& bytes) {
+            JsValue form_data;
+            std::string error;
+            if (!dom::form_data_from_body(dom::current_realm(), mime, bytes, present, form_data, error)) {
+                js_throw(make_type_error_value(error));
+            }
+            return form_data;
+        });
+    });
+    js_define_method(proto, "blob", 0, [owner_of, wrong](const std::vector<JsValue>&) {
+        const BodyOwner owner = owner_of(JsValue::current_this());
+        if (!owner.body) return Promise::make_rejected(make_type_error_value(wrong));
+        const std::string mime = to_lower_str(owner.headers && owner.headers->has("content-type")
+                                                  ? owner.headers->get("content-type") : owner.body->mime_type);
+        return consume_body(owner.body, [mime](const std::string& bytes) {
+            return dom::make_blob(dom::current_realm(), bytes, mime);
+        });
+    });
 }
 
 } // namespace
+
+// -------------------------------------------------------------
+// FetchBody
+// -------------------------------------------------------------
+
+bool FetchBody::disturbed() const {
+    return used || (!stream.is_undefined() && dom::readable_stream_disturbed(stream));
+}
+
+bool FetchBody::unusable() const {
+    return disturbed() || (!stream.is_undefined() && dom::readable_stream_locked(stream));
+}
+
+JsValue FetchBody::stream_value() {
+    if (!present) return JsValue::make_null();
+    if (stream.is_undefined()) {
+        stream = dom::make_byte_stream(dom::current_realm(), std::move(bytes));
+        bytes.clear();
+        // The bytes are gone already: a stream that was read to its end.
+        if (used) dom::read_all_bytes(stream, nullptr, [](bool, const std::string&, const JsValue&) {});
+    }
+    return stream;
+}
+
+FetchBody FetchBody::clone() {
+    FetchBody copy = *this;
+    if (!stream.is_undefined()) std::tie(stream, copy.stream) = dom::tee_readable_stream(stream);
+    return copy;
+}
+
+FetchBody FetchBody::take() {
+    FetchBody taken = *this;
+    if (!stream.is_undefined()) taken.stream = dom::proxy_readable_stream(stream);
+    bytes.clear();
+    used = present;
+    return taken;
+}
 
 // -------------------------------------------------------------
 // HeadersObject implementation
@@ -624,6 +766,9 @@ JsValue HeadersObject::create_js_instance(std::shared_ptr<HeadersObject> self) {
             if (!is_valid_header_value(val)) {
                 js_throw_type_error("Failed to execute 'set' on 'Headers': Invalid header value.");
             }
+            if (self->guard == HeadersGuard::Immutable) {
+                js_throw_type_error("Failed to execute 'set' on 'Headers': Headers are immutable.");
+            }
             self->set(name, val);
         }
         return JsValue::make_undefined();
@@ -639,6 +784,9 @@ JsValue HeadersObject::create_js_instance(std::shared_ptr<HeadersObject> self) {
             if (!is_valid_header_value(val)) {
                 js_throw_type_error("Failed to execute 'append' on 'Headers': Invalid header value.");
             }
+            if (self->guard == HeadersGuard::Immutable) {
+                js_throw_type_error("Failed to execute 'append' on 'Headers': Headers are immutable.");
+            }
             self->append(name, val);
         }
         return JsValue::make_undefined();
@@ -649,6 +797,9 @@ JsValue HeadersObject::create_js_instance(std::shared_ptr<HeadersObject> self) {
             const std::string name = args[0].to_string();
             if (!HeadersObject::is_valid_header_name(name)) {
                 js_throw_type_error("Failed to execute 'delete' on 'Headers': Invalid header name.");
+            }
+            if (self->guard == HeadersGuard::Immutable) {
+                js_throw_type_error("Failed to execute 'delete' on 'Headers': Headers are immutable.");
             }
             self->remove(name);
         }
@@ -752,17 +903,22 @@ JsValue ResponseObject::create_js_instance(
     const std::string& type
 ) {
     auto self = std::make_shared<ResponseObject>();
-    self->body = body;
+    self->body = std::make_shared<FetchBody>();
+    self->body->present = !is_null_body_status(status) && type != "opaque";
+    if (self->body->present) self->body->bytes = body;
     self->status = status;
     self->status_text = status_text;
-    self->ok = (status >= 200 && status < 300);
     self->url = url;
     self->type = type;
     self->headers = std::make_shared<HeadersObject>();
     for (const auto& [k, v] : headers) {
         self->headers->set(k, v);
     }
+    return create_js_instance(std::move(self));
+}
 
+JsValue ResponseObject::create_js_instance(std::shared_ptr<ResponseObject> self) {
+    self->ok = (self->status >= 200 && self->status < 300);
     JsValue inst = JsValue::make_object();
     if (inst.object_val) {
         if (JsObject* proto = current_fetch_protos().response_proto) {
@@ -775,69 +931,83 @@ JsValue ResponseObject::create_js_instance(
     inst.set_property("url", JsValue::make_string(self->url));
     inst.set_property("type", JsValue::make_string(self->type));
     inst.set_property("headers", HeadersObject::create_js_instance(self->headers));
-
-    inst.set_property("text", JsValue::make_native_function([body](const std::vector<JsValue>&) {
-        return Promise::make_resolved(JsValue::make_string(body));
-    }));
-
-    inst.set_property("arrayBuffer", JsValue::make_native_function([body](const std::vector<JsValue>&) {
-        const JsValue view = typed_array_from_bytes(body);
-        return Promise::make_resolved(view.get_property("buffer"));
-    }));
-
-    inst.set_property("bytes", JsValue::make_native_function([body](const std::vector<JsValue>&) {
-        return Promise::make_resolved(typed_array_from_bytes(body));
-    }));
-
-    inst.set_property("json", JsValue::make_native_function([body](const std::vector<JsValue>&) {
-        try {
-            JsValue parsed = Json::parse(body);
-            return Promise::make_resolved(parsed);
-        } catch (const std::exception& ex) {
-            return Promise::make_rejected(JsValue::make_string(ex.what()));
-        }
-    }));
-
-    inst.set_property("clone", JsValue::make_native_function([self](const std::vector<JsValue>&) {
-        return ResponseObject::create_js_instance(
-            self->body, self->status, self->status_text, self->headers->map, self->url, self->type
-        );
-    }));
-
+    if (inst.object_val) inst.object_val->exotic = std::make_shared<ResponseExotic>(std::move(self));
     return inst;
 }
 
-JsValue ResponseObject::create_constructor() {
+std::shared_ptr<ResponseObject> ResponseObject::from_js_value(const JsValue& val) {
+    if (val.type != JsType::Object || !val.object_val) return nullptr;
+    auto* exotic = dynamic_cast<ResponseExotic*>(val.object_val->exotic.get());
+    return exotic ? exotic->response : nullptr;
+}
+
+namespace {
+
+// The `status`, `statusText` and `headers` of a Response init dictionary
+// (Fetch §5.5), read the same way by the constructor and the static methods.
+void read_response_init(const JsValue& init, int& status, std::string& status_text,
+                        std::unordered_map<std::string, std::string>& headers) {
+    if (init.type != JsType::Object) return;
+    JsValue st = init.get_property("status");
+    if (st.type == JsType::Number) status = static_cast<int>(st.number_val);
+    JsValue st_txt = init.get_property("statusText");
+    if (st_txt.type == JsType::String) status_text = st_txt.string_val.str();
+    JsValue h = init.get_property("headers");
+    HeadersObject::extract_headers_init(h, headers);
+}
+
+bool has_header_named(const std::unordered_map<std::string, std::string>& headers, const std::string& name) {
+    for (const auto& [key, _] : headers) {
+        if (to_lower_str(key) == name) return true;
+    }
+    return false;
+}
+
+// `JSON.stringify` as the page's own `JSON` answers it (Fetch §5.5,
+// `Response.json`): undefined for nothing to write, a TypeError for a cycle.
+// A document-less interpreter has no page `JSON`, and the engine's writer answers.
+std::optional<std::string> json_text_of(const JsValue& value) {
+    dom::Realm& realm = dom::current_realm();
+    JsValue json_obj = realm.window.is_object() ? realm.window.get_property("JSON") : JsValue();
+    if (!json_obj.is_object()) return Json::stringify(value);
+    const JsValue out = js_call(json_obj.get_property("stringify"), json_obj, {value});
+    if (out.is_undefined()) return std::nullopt;
+    return out.to_string();
+}
+
+} // namespace
+
+JsValue ResponseObject::create_constructor(std::function<ResourceRequestContext()> context_fn) {
     JsValue proto = JsValue::make_object();
     set_to_string_tag(proto, "Response");
+    if (JsObject* p = proto.object_val) {
+        define_body_members(p, "Response", [](const JsValue& value) {
+            const auto response = ResponseObject::from_js_value(value);
+            return response ? BodyOwner{response->body, response->headers} : BodyOwner{};
+        });
+        js_define_method(p, "clone", 0, [](const std::vector<JsValue>&) {
+            const auto response = ResponseObject::from_js_value(JsValue::current_this());
+            if (!response) js_throw_type_error("Illegal invocation: Response.prototype.clone requires a Response receiver.");
+            if (response->body->unusable())
+                js_throw_type_error("Failed to execute 'clone' on 'Response': Response body is already used.");
+            auto copy = std::make_shared<ResponseObject>(*response);
+            copy->headers = std::make_shared<HeadersObject>(*response->headers);
+            copy->body = std::make_shared<FetchBody>(response->body->clone());
+            return ResponseObject::create_js_instance(std::move(copy));
+        });
+    }
 
     JsValue ctor = js_make_native("Response", 0, [](const std::vector<JsValue>& args) {
         std::string body;
         std::string form_mime;
         if (!args.empty() && !args[0].is_nullish()) {
-            if (dom::is_form_data(args[0])) {
-                if (!dom::form_data_body_init(args[0], body, form_mime)) {
-                    js_throw_type_error("Failed to construct 'Response': failed to serialize FormData.");
-                }
-            } else {
-                body = args[0].to_string();
-            }
+            extract_body_init(args[0], body, form_mime);
         }
         int status = 200;
         std::string status_text = "OK";
         std::unordered_map<std::string, std::string> headers;
 
-        if (args.size() > 1 && args[1].type == JsType::Object) {
-            JsValue init = args[1];
-            JsValue st = init.get_property("status");
-            if (st.type == JsType::Number) status = static_cast<int>(st.number_val);
-
-            JsValue st_txt = init.get_property("statusText");
-            if (st_txt.type == JsType::String) status_text = st_txt.string_val.str();
-
-            JsValue h = init.get_property("headers");
-            HeadersObject::extract_headers_init(h, headers);
-        }
+        if (args.size() > 1) read_response_init(args[1], status, status_text, headers);
         if (!form_mime.empty()) {
             bool has_content_type = false;
             for (const auto& [name, _] : headers) {
@@ -846,7 +1016,14 @@ JsValue ResponseObject::create_constructor() {
             if (!has_content_type) headers["content-type"] = form_mime;
         }
 
-        return ResponseObject::create_js_instance(body, status, status_text, headers, "");
+        const JsValue instance = ResponseObject::create_js_instance(body, status, status_text, headers, "");
+        FetchBody& made = *ResponseObject::from_js_value(instance)->body;
+        made.present = !args.empty() && !args[0].is_nullish();
+        made.mime_type = form_mime;
+        if (made.present && is_null_body_status(status))
+            js_throw_type_error("Failed to construct 'Response': Response with null body status cannot have body.");
+        if (made.present && dom::is_readable_stream(args[0])) set_body_stream(made, args[0]);
+        return instance;
     });
     ctor.set_property("prototype", proto);
     ctor.set_payload_captured({proto});
@@ -854,6 +1031,55 @@ JsValue ResponseObject::create_constructor() {
         js_define_hidden(proto.object_val, "constructor", ctor);
         register_fetch_proto(&FetchRealmProtos::response_proto, proto.object_val);
     }
+
+    // §5.5: `Response.error()`, a network error: type "error", status 0, no body,
+    // immutable headers.
+    js_define_method(ctor, "error", 0, [](const std::vector<JsValue>&) {
+        const JsValue made = ResponseObject::create_js_instance("", 0, "", {}, "", "error");
+        const auto response = ResponseObject::from_js_value(made);
+        response->body->present = false;
+        response->headers->guard = HeadersGuard::Immutable;
+        return made;
+    });
+
+    // §5.5: `Response.redirect(url, status)`: the URL resolved against the page,
+    // a 301, 302, 303, 307 or 308 status (302 by default), a Location header and
+    // immutable headers. A URL that does not parse is a TypeError, and the status
+    // is checked after it.
+    js_define_method(ctor, "redirect", 1, [context_fn](const std::vector<JsValue>& args) {
+        if (args.empty()) js_throw_type_error("Failed to execute 'redirect' on 'Response': 1 argument required, but only 0 present.");
+        const std::string raw = args[0].to_string();
+        const ResourceRequestContext context = context_fn ? context_fn() : ResourceRequestContext{};
+        Url parsed;
+        if (!parse_url_with_optional_base(raw, context.base_url, parsed)) {
+            js_throw_type_error("Failed to execute 'redirect' on 'Response': Invalid URL.");
+        }
+        double status = 302;
+        if (args.size() > 1 && !args[1].is_undefined()) status = args[1].to_number();
+        if (status != 301 && status != 302 && status != 303 && status != 307 && status != 308) {
+            js_throw_range_error("Failed to execute 'redirect' on 'Response': Invalid status code");
+        }
+        const std::unordered_map<std::string, std::string> headers{{"location", parsed.href()}};
+        const JsValue made = ResponseObject::create_js_instance("", static_cast<int>(status), "", headers, "", "default");
+        const auto response = ResponseObject::from_js_value(made);
+        response->body->present = false;
+        response->headers->guard = HeadersGuard::Immutable;
+        return made;
+    });
+
+    // §5.5: `Response.json(data, init)`: the data as JSON text, a JSON
+    // content type unless the init gave one, and the init's status and headers.
+    js_define_method(ctor, "json", 1, [](const std::vector<JsValue>& args) {
+        if (args.empty()) js_throw_type_error("Failed to execute 'json' on 'Response': 1 argument required, but only 0 present.");
+        const std::optional<std::string> text = json_text_of(args[0]);
+        if (!text) js_throw_type_error("Failed to execute 'json' on 'Response': Value is not JSON serializable.");
+        int status = 200;
+        std::string status_text;
+        std::unordered_map<std::string, std::string> headers;
+        if (args.size() > 1) read_response_init(args[1], status, status_text, headers);
+        if (!has_header_named(headers, "content-type")) headers["content-type"] = "application/json";
+        return ResponseObject::create_js_instance(*text, status, status_text, headers, "", "default");
+    });
     return ctor;
 }
 
@@ -1107,26 +1333,29 @@ std::shared_ptr<RequestObject> RequestObject::construct(
         if (req->method == "GET" || req->method == "HEAD") {
             js_throw_type_error("Failed to construct 'Request': Request with GET/HEAD method cannot have body.");
         }
-        std::string extracted_bytes;
-        std::string extracted_mime;
-        extract_body_init(init_body_val, extracted_bytes, extracted_mime);
-        req->has_body = true;
-        req->body = std::move(extracted_bytes);
-        req->body_mime_type = extracted_mime;
-        if (!extracted_mime.empty() && !req->headers->has("content-type")) {
-            req->headers->append("content-type", extracted_mime);
+        FetchBody& body = *req->body;
+        extract_body_init(init_body_val, body.bytes, body.mime_type);
+        body.present = true;
+        if (dom::is_readable_stream(init_body_val)) {
+            if (req->keepalive)
+                js_throw_type_error("Failed to construct 'Request': a keepalive Request cannot have a ReadableStream body.");
+            if (init.get_property("duplex").is_undefined())
+                js_throw_type_error("Failed to construct 'Request': the `duplex` member must be specified for a request with a streaming body.");
+            if (req->mode != "same-origin" && req->mode != "cors")
+                js_throw_type_error("Failed to construct 'Request': a streaming body needs the mode 'same-origin' or 'cors'.");
+            set_body_stream(body, init_body_val);
         }
-    } else if (input_req && input_req->has_body) {
+        if (!body.mime_type.empty() && !req->headers->has("content-type")) {
+            req->headers->append("content-type", body.mime_type);
+        }
+    } else if (input_req && input_req->body->present) {
         if (req->method == "GET" || req->method == "HEAD") {
             js_throw_type_error("Failed to construct 'Request': Request with GET/HEAD method cannot have body.");
         }
-        if (input_req->body_used) {
+        if (input_req->body->unusable()) {
             js_throw_type_error("Failed to construct 'Request': Cannot construct a Request with a Request object that has already been used.");
         }
-        req->has_body = true;
-        req->body = input_req->body;
-        req->body_mime_type = input_req->body_mime_type;
-        input_req->body_used = true;
+        *req->body = input_req->body->take();
     }
 
     // Create fresh linked AbortSignal and live Headers wrapper.
@@ -1201,15 +1430,15 @@ JsValue RequestObject::create_constructor(std::function<ResourceRequestContext()
         define_proto_getter(p, "signal", [](const std::vector<JsValue>&) {
             return require_request_this("get Request.prototype.signal")->signal_js;
         });
-        define_proto_getter(p, "bodyUsed", [](const std::vector<JsValue>&) {
-            auto req = require_request_this("get Request.prototype.bodyUsed");
-            return JsValue::make_boolean(req->has_body && req->body_used);
+        define_body_members(p, "Request", [](const JsValue& value) {
+            const auto req = RequestObject::from_js_value(value);
+            return req ? BodyOwner{req->body, req->headers} : BodyOwner{};
         });
 
         js_define_method(p, "clone", 0, [](const std::vector<JsValue>&) {
             JsValue this_val = JsValue::current_this();
             auto req = require_request_this("Request.prototype.clone");
-            if (req->has_body && req->body_used) {
+            if (req->body->unusable()) {
                 js_throw_type_error("Failed to execute 'clone' on 'Request': Request body is already used.");
             }
             auto copy = std::make_shared<RequestObject>();
@@ -1218,10 +1447,7 @@ JsValue RequestObject::create_constructor(std::function<ResourceRequestContext()
             copy->headers = std::make_shared<HeadersObject>();
             copy->headers->guard = req->headers ? req->headers->guard : HeadersGuard::Request;
             if (req->headers) copy->headers->map = req->headers->map;
-            copy->has_body = req->has_body;
-            copy->body = req->body;
-            copy->body_mime_type = req->body_mime_type;
-            copy->body_used = false;
+            copy->body = std::make_shared<FetchBody>(req->body->clone());
             copy->mode = req->mode;
             copy->credentials = req->credentials;
             copy->cache = req->cache;
@@ -1235,62 +1461,6 @@ JsValue RequestObject::create_constructor(std::function<ResourceRequestContext()
             copy->headers_js = HeadersObject::create_js_instance(copy->headers);
             JsObject* proto_ptr = this_val.object_val ? this_val.object_val->prototype : nullptr;
             return RequestObject::create_js_instance(std::move(copy), proto_ptr);
-        });
-
-        js_define_method(p, "text", 0, [](const std::vector<JsValue>&) {
-            auto req = RequestObject::from_js_value(JsValue::current_this());
-            JsValue err;
-            if (!consume_request_body_for_promise(req, err)) {
-                return Promise::make_rejected(err);
-            }
-            return Promise::make_resolved(JsValue::make_string(req->has_body ? req->body : std::string()));
-        });
-
-        js_define_method(p, "arrayBuffer", 0, [](const std::vector<JsValue>&) {
-            auto req = RequestObject::from_js_value(JsValue::current_this());
-            JsValue err;
-            if (!consume_request_body_for_promise(req, err)) {
-                return Promise::make_rejected(err);
-            }
-            return Promise::make_resolved(array_buffer_from_bytes(req->has_body ? req->body : std::string()));
-        });
-
-        js_define_method(p, "bytes", 0, [](const std::vector<JsValue>&) {
-            auto req = RequestObject::from_js_value(JsValue::current_this());
-            JsValue err;
-            if (!consume_request_body_for_promise(req, err)) {
-                return Promise::make_rejected(err);
-            }
-            return Promise::make_resolved(typed_array_from_bytes(req->has_body ? req->body : std::string()));
-        });
-
-        js_define_method(p, "json", 0, [](const std::vector<JsValue>&) {
-            auto req = RequestObject::from_js_value(JsValue::current_this());
-            JsValue err;
-            if (!consume_request_body_for_promise(req, err)) {
-                return Promise::make_rejected(err);
-            }
-            try {
-                JsValue parsed = Json::parse(req->has_body ? req->body : std::string());
-                return Promise::make_resolved(parsed);
-            } catch (const std::exception& ex) {
-                return Promise::make_rejected(make_syntax_error_value(ex.what()));
-            }
-        });
-
-        js_define_method(p, "blob", 0, [](const std::vector<JsValue>&) {
-            auto req = RequestObject::from_js_value(JsValue::current_this());
-            JsValue err;
-            if (!consume_request_body_for_promise(req, err)) {
-                return Promise::make_rejected(err);
-            }
-            std::string mime = req->headers && req->headers->has("content-type")
-                ? req->headers->get("content-type")
-                : req->body_mime_type;
-            mime = to_lower_str(mime);
-            return Promise::make_resolved(
-                dom::make_blob(dom::current_realm(), req->has_body ? req->body : std::string(), mime)
-            );
         });
     }
 
@@ -1420,9 +1590,9 @@ JsValue FetchAPI::fetch(const std::vector<JsValue>& args,
     const std::string method = req->method;
     const std::unordered_map<std::string, std::string> req_headers =
         req->headers ? req->headers->map : std::unordered_map<std::string, std::string>{};
-    const std::string req_body = req->has_body ? req->body : std::string();
 
-    EventLoop::default_loop().post_task([url, method, req_headers, req_body, pdata, abort_state, signal, req_context]() {
+    const auto send = [url, method, req_headers, pdata, abort_state, signal, req_context](const std::string& req_body) {
+      EventLoop::default_loop().post_task([url, method, req_headers, req_body, pdata, abort_state, signal, req_context]() {
         if (abort_state->first || (signal && signal->aborted())) {
             JsValue reason = abort_state->first
                 ? abort_state->second
@@ -1432,7 +1602,15 @@ JsValue FetchAPI::fetch(const std::vector<JsValue>& args,
             return;
         }
 
-        ResourceResponse resp = ResourceLoader::load_for_page(url, req_context, method, req_headers, req_body);
+        if (req_context.csp && !req_context.csp->allows_url("connect-src", url, req_context.document_url)) {
+            Promise::reject(pdata, make_type_error_value("Refused by Content-Security-Policy connect-src"));
+            return;
+        }
+        ResourceRequestContext hop_context = req_context;
+        if (hop_context.csp && hop_context.csp_directive.empty()) {
+            hop_context.csp_directive = "connect-src";
+        }
+        ResourceResponse resp = ResourceLoader::load_for_page(url, hop_context, method, req_headers, req_body);
         if (abort_state->first || (signal && signal->aborted())) {
             JsValue reason = abort_state->first
                 ? abort_state->second
@@ -1465,7 +1643,19 @@ JsValue FetchAPI::fetch(const std::vector<JsValue>& args,
         } else {
             Promise::reject(pdata, make_type_error_value("Network request failed"));
         }
-    });
+      });
+    };
+
+    // The loader sends a body whole, so a stream is read to its end first.
+    if (req->body->stream.is_undefined()) {
+        send(req->body->bytes);
+    } else {
+        dom::read_all_bytes(req->body->stream, js_roots({pval}),
+                            [send, pdata](bool failed, const std::string& bytes, const JsValue& reason) {
+                                if (failed) Promise::reject(pdata, reason);
+                                else send(bytes);
+                            });
+    }
 
     return pval;
 }

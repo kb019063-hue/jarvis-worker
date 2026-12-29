@@ -263,6 +263,29 @@ public:
     Binding& frame_slot(std::size_t i) { return m_bindings[i]; }
     const Binding& frame_slot(std::size_t i) const { return m_bindings[i]; }
 
+    /// The binding at `slot` of the frame `owner` shaped — the one way a
+    /// slot hint is honoured. The owner must be the frame's own (`this is
+    /// the environment that FunctionNode shaped, in the slot order
+    /// `frame_done` sealed), and the slot must exist. A frame's planned
+    /// region never moves after the shape is written: a sloppy direct
+    /// `eval` only appends bindings after it, and what `delete` may take —
+    /// a binding `eval` made — sits in that appended region, so a captured
+    /// index stays the same name for as long as the owner matches. An
+    /// environment a different node took from the pool has its owner
+    /// cleared (`reset_for_reuse`) or replaced, and every hint against it
+    /// misses.
+    Binding* frame_slot_hint(const void* owner, std::uint32_t slot) {
+        if (owner && m_frame_owner == owner && slot < m_bindings.size()) return &m_bindings[slot];
+        return nullptr;
+    }
+
+    /// The index of a binding this environment owns — what a slot hint
+    /// captures. The caller passes what `find_own` answered for the same
+    /// name, so the answer is never `end()`.
+    std::uint32_t own_index(const Binding* binding) const {
+        return static_cast<std::uint32_t>(binding - m_bindings.data());
+    }
+
     /// True when `name` is already one of the frame slots written so far —
     /// a second `var` of the same name, or a parameter named like an earlier
     /// one, overwrites its place instead of taking a new one.
@@ -964,6 +987,15 @@ private:
         /// Non-null when an identifier reference resolved to a specific
         /// declarative environment before evaluating the RHS.
         JsEnvironment* resolved_env{nullptr};
+        /// Set with `resolved_env` when the resolution came through a frame
+        /// slot hint (or captured one): the binding lives at `slot` of the
+        /// frame `slot_owner` shaped. `read_reference` and `write_reference`
+        /// honour it instead of walking `find_own` a second time — the
+        /// resolution ran once; the flags are read live from the binding,
+        /// and a stale hint falls back to that walk without being a fault.
+        bool has_slot{false};
+        const void* slot_owner{nullptr};
+        std::uint32_t slot{0};
         /// `a.#p`: `name` is then the source spelling for error messages and
         /// `private_key` is the slot the declaring class minted. The accessors
         /// throw rather than answer `undefined` when the brand is missing.
@@ -1118,7 +1150,8 @@ private:
     std::string private_key_for(const std::string& display, const EnvPtr& env) const;
     /// `base.#name`, with the brand check.
     JsValue read_private_member(const JsValue& base, const std::string& display, const EnvPtr& env);
-    JsValue call_legacy_function(const JsValue& fn, const std::vector<JsValue>& args, const JsValue* this_val);
+    JsValue call_legacy_function(const JsValue& fn, const std::vector<JsValue>& args, const JsValue* this_val,
+                                 const JsValue* new_target = nullptr);
 
     // --- Statements ---------------------------------------------------------
     /// Serves a collection the heap's stress mode has asked for, if one is
@@ -1173,6 +1206,7 @@ private:
     void eval_into(const Expr* expr, const EnvPtr& env, JsValue& out);
     [[gnu::noinline]] void eval_other_into(const Expr* expr, const EnvPtr& env, JsValue& out);
     [[gnu::noinline]] void lookup_identifier_into(const std::string& name, const EnvPtr& env, JsValue& out);
+    void lookup_identifier_into(const IdentifierExpr& id, const EnvPtr& env, JsValue& out);
     JsValue evaluate_named(const Expr* expr, const EnvPtr& env, const std::string& name_hint,
                            bool name_from_definition = false);
     // The expression dispatcher is the frame every nested expression pays for,
@@ -1240,8 +1274,15 @@ private:
     bool try_lookup_global_property(const std::string& name, JsValue& out_value) const;
     bool try_lookup_identifier(const std::string& name, const EnvPtr& env, JsValue& out_value,
                                JsValue* out_with_base = nullptr);
+    /// The same resolution, through an identifier node's frame slot hint:
+    /// a hint hit answers by slot (two compares), a miss falls back to the
+    /// chain walk and recaptures a depth-0 frame hit's slot into the node.
+    bool try_lookup_identifier(const IdentifierExpr& id, const EnvPtr& env, JsValue& out_value,
+                               JsValue* out_with_base = nullptr);
     Reference resolve_identifier_reference(const std::string& name, const EnvPtr& env);
+    Reference resolve_identifier_reference(const IdentifierExpr& id, const EnvPtr& env);
     JsValue lookup_identifier(const std::string& name, const EnvPtr& env);
+    JsValue lookup_identifier(const IdentifierExpr& id, const EnvPtr& env);
     void assign_identifier(const std::string& name, const JsValue& value, const EnvPtr& env);
     JsValue get_member(const JsValue& base, const std::string& key);
     void set_member(const JsValue& base, const std::string& key, const JsValue& value);
@@ -1289,11 +1330,15 @@ private:
     /// wrapper after the `document` binding left the environment record
     /// (see the init tail). C++ storage the collector cannot walk.
     JsValue m_document_object;
-    /// Serial number for the private names this interpreter has minted. A class
+    /// Serial number for the private names class evaluations mint. A class
     /// evaluation takes the next one and every private member it declares is
     /// stored under a key built from it, so a name never means the same slot in
-    /// two classes, or in two evaluations of one class expression.
-    uint64_t m_next_private_id{0};
+    /// two classes, or in two evaluations of one class expression. The counter
+    /// is the process's, not one interpreter's: a second realm's first class
+    /// evaluation must not re-mint serial 1, or its `#m` would be the same
+    /// slot as the first realm's `#m` and the brand check would wave an
+    /// instance of one realm's class through another realm's private methods.
+    static inline std::atomic<uint64_t> m_next_private_id{0};
     std::shared_ptr<Document> m_document;
     std::shared_ptr<class History> m_history;
     std::vector<std::weak_ptr<struct GeneratorData>> m_generators;

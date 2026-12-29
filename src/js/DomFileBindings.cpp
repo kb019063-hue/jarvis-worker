@@ -1,14 +1,14 @@
 // Blob, File and FileReader.
 //
 // A blob here is a run of bytes kept as a string. Its content can be read as
-// text or a data: URL, or copied into an ArrayBuffer; streaming is not
-// implemented yet.
+// text or a data: URL, copied into an ArrayBuffer, or streamed.
 
 #include "litebird/common/Base64.hpp"
 #include "litebird/js/DomBindings.hpp"
 #include "litebird/js/EventLoop.hpp"
 #include "litebird/js/JsBuiltins.hpp"
 #include "litebird/js/Promise.hpp"
+#include "litebird/js/Streams.hpp"
 #include "litebird/js/TypedArray.hpp"
 
 #include <algorithm>
@@ -117,6 +117,8 @@ void setup_blob(Iface& I) {
         const JsValue view = typed_array_from_bytes(this_blob().bytes);
         return Promise::make_resolved(view.get_property("buffer"));
     });
+    I.method("bytes", 0, [](Realm&, Args) { return Promise::make_resolved(typed_array_from_bytes(this_blob().bytes)); });
+    I.method("stream", 0, [](Realm& r, Args) { return make_byte_stream(r, this_blob().bytes); });
 }
 
 void setup_file(Iface& I) {
@@ -282,6 +284,23 @@ JsValue make_file(Realm& realm, const std::string& bytes, const std::string& nam
     return realm.make("File", state);
 }
 
+JsValue make_file_from_part(Realm& realm, const std::string& bytes, const std::string& name, const std::string& type) {
+    auto state = std::make_shared<BlobState>();
+    state->is_file = true;
+    state->bytes = bytes;
+    state->name = name;
+    bool printable = true;
+    for (unsigned char c : type) {
+        if (c < 0x20 || c > 0x7E) {
+            printable = false;
+            break;
+        }
+    }
+    state->type = printable ? type : std::string();
+    state->last_modified = std::floor(js_current_time_ms());
+    return realm.make("File", state);
+}
+
 JsValue file_from_blob(Realm& realm, const JsValue& blob, const std::string& name) {
     const BlobState* source = state_of<BlobState>(blob);
     if (!source) return undefined();
@@ -303,6 +322,7 @@ void register_file_interfaces() {
     register_interface({"Blob", nullptr, setup_blob, construct_blob, 0, nullptr});
     register_interface({"File", "Blob", setup_file, construct_file, 2, nullptr});
     register_interface({"FileReader", "EventTarget", setup_reader, construct_reader, 0, nullptr});
+    register_stream_interfaces();
 }
 
 } // namespace dom

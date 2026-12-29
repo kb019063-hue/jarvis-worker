@@ -3137,6 +3137,99 @@
       "note": "Phase 1210: a descendant's band paints after its ancestor's, so the cell's red left band keeps the corner square [0,6]x[0,6] over the row's green top band (Chromium identical, probe p17)."
     },
     {
+      "name": "collapsed_table_corner_ties_follow_the_edge_grid_order",
+      "html": "<!doctype html><style>html{background:#fff}body{margin:0}table{border-collapse:collapse;border-spacing:0;width:204px;table-layout:fixed}col{width:100px}td{height:40px;border-top:4px solid #ff0000}td:first-child{border-left:4px solid #000000}td:last-child{border-right:4px solid #000000}</style><table><colgroup><col><col></colgroup><tr><td></td><td></td></tr></table>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 2,
+          "y": 2,
+          "colour": "#ff0000",
+          "describe": "the leading corner square is the horizontal band: at the table's first edge the grid paints the vertical band first, so the top band covers the tie"
+        },
+        {
+          "kind": "pixel",
+          "x": 201,
+          "y": 2,
+          "colour": "#000000",
+          "describe": "the trailing corner square is the vertical band: at the table's last edge the grid paints the vertical band last, so the side band covers the tie"
+        },
+        {
+          "kind": "pixel",
+          "x": 0,
+          "y": 6,
+          "colour": "#000000",
+          "describe": "the left band runs below the corner it lost"
+        },
+        {
+          "kind": "pixel",
+          "x": 203,
+          "y": 6,
+          "colour": "#000000",
+          "describe": "the right band runs below the corner it won"
+        },
+        {
+          "kind": "pixel",
+          "x": 150,
+          "y": 2,
+          "colour": "#ff0000",
+          "describe": "the top band spans both columns"
+        },
+        {
+          "kind": "pixel",
+          "x": 150,
+          "y": 8,
+          "colour": "#ffffff",
+          "describe": "the interior stays unpainted"
+        }
+      ],
+      "note": "Phase 1407: both corners are the same box's two edges meeting, so Chromium's TableCollapsedEdge finds a tie and the edge grid's paint order decides — the horizontal band at the table's leading edge, the vertical at the trailing one. Two cells, both tops red, the outer sides black; Chromium identical."
+    },
+    {
+      "name": "collapsed_table_vertical_band_runs_through_the_row_top_at_the_crossing",
+      "html": "<!doctype html><style>html{background:#fff}body{margin:0}table{border-collapse:collapse;border-spacing:0;width:200px;table-layout:fixed}col{width:100px}tr{border-top:6px solid #008000}td{height:40px}td:last-child{border-left:6px solid #ff0000}</style><table><colgroup><col><col></colgroup><tr><td></td><td></td></tr><tr><td></td><td></td></tr></table>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 99,
+          "y": 50,
+          "colour": "#ff0000",
+          "describe": "the vertical band runs through the row's top line at the interior crossing: it wins both joints by box order (the row precedes its cell), so it reaches across the line"
+        },
+        {
+          "kind": "pixel",
+          "x": 96,
+          "y": 50,
+          "colour": "#008000",
+          "describe": "the row's top band stops at the vertical band's edge"
+        },
+        {
+          "kind": "pixel",
+          "x": 104,
+          "y": 50,
+          "colour": "#008000",
+          "describe": "the next row's top band starts at the vertical band's other edge"
+        },
+        {
+          "kind": "pixel",
+          "x": 99,
+          "y": 44,
+          "colour": "#ff0000",
+          "describe": "the vertical band is continuous above the line"
+        },
+        {
+          "kind": "rect",
+          "x": 104,
+          "y": 48,
+          "width": 96,
+          "height": 6,
+          "colour": "#008000",
+          "describe": "the row's top band runs to the table's right edge past the crossing"
+        }
+      ],
+      "note": "Phase 1407: the interior crossing where the vertical band wins by box order rather than by grid tie — Chromium keeps it running through the line while the row's top stops at its edges. Before the fix the top band reached across and painted over it (Chromium identical)."
+    },
+    {
       "name": "collapsed_table_adjacent_top_bands_meet_at_the_crossing_band",
       "html": "<!doctype html><style>html{background:#fff}body{margin:0}table{border-collapse:collapse;border-spacing:0;width:200px;table-layout:fixed}td{height:60px}td:first-child{border:6px solid #ff0000}td:last-child{border:6px solid #0000ff}</style><table><tr><td></td><td></td></tr></table>",
       "assert": [
@@ -3978,6 +4071,174 @@
       ],
       "note": "border-color is <color>{1,4} (CSS Backgrounds 3 \u00a72.1) and is one declaration, so an invalid value invalidates it whole (CSS Syntax 3 \u00a74.1.4): Chromium 158.0.0 paints currentcolor on all four edges of i1, i2, i3 and i4, keeps the earlier blue under i5, and colours v4 and v5 per edge; measured against that browser on 22 December 2026."
     },
+  {
+    "name": "border_lone_css_wide_keyword_reaches_the_cascade",
+    "title": "A lone CSS-wide keyword answers the cascade, not only getComputedStyle",
+    "html": "<!doctype html>\n<html><head><style>\n  html, body { margin: 0; background: #ffffff; }\n  div { position: absolute; box-sizing: border-box; }\n  #pa { left: 20px; top: 20px; width: 200px; height: 40px; margin: 11px; background: #eeeeee; }\n  #ca { left: auto; top: auto; position: static; margin: inherit; width: 60px; height: 20px; background: #000000; }\n  #pb { left: 20px; top: 110px; width: 120px; height: 60px; border: 7px solid black; }\n  #cb { border-width: inherit; border-style: solid; border-color: black; width: 50px; height: 26px; background: #dddddd; }\n  #cc { left: 220px; top: 110px; border-width: initial; border-style: solid; border-color: black; width: 80px; height: 30px; background: #eeeeee; }\n  #pd { left: 20px; top: 220px; width: 150px; height: 60px; }\n  #cd { border-style: inherit; border-width: 3px; border-color: black; width: 60px; height: 26px; background: #dddddd; }\n  #pe { left: 220px; top: 220px; width: 150px; height: 60px; border: 3px solid green; }\n  #ce { border-style: inherit; border-width: 3px; border-color: black; width: 60px; height: 26px; background: #dddddd; }\n  #pf { left: 20px; top: 330px; width: 150px; height: 60px; border: 7px solid red; }\n  #cf { border-color: inherit; border-style: solid; border-width: 7px; width: 60px; height: 26px; background: #dddddd; }\n  #cg { left: 220px; top: 330px; border-color: initial; border-style: solid; border-width: 5px; color: #336699; width: 80px; height: 30px; background: #eeeeee; }\n  #ph { left: 20px; top: 440px; width: 150px; height: 60px; border: 3px solid green; }\n  #ch { border: inherit; width: 60px; height: 26px; background: #dddddd; }\n  #pi { left: 250px; top: 250px; width: 150px; height: 100px; }\n  #ci { inset: inherit; width: 40px; height: 12px; background: #000000; }\n  #pc { left: 420px; top: 20px; width: 150px; height: 60px; }\n  #cc2 { padding: inherit; width: 80px; height: 30px; background: #336699; }\n  #pcp { left: 420px; top: 130px; width: 150px; height: 80px; padding: 9px; background: #eeeeee; }\n  #cp { padding: inherit; width: 80px; height: 30px; background: #000000; }\n</style></head><body>\n<div id=\"pa\"><div id=\"ca\"></div></div><div id=\"pb\"><div id=\"cb\"></div></div><div id=\"cc\"></div>\n<div id=\"pd\"><div id=\"cd\"></div></div><div id=\"pe\"><div id=\"ce\"></div></div><div id=\"pf\"><div id=\"cf\"></div></div>\n<div id=\"cg\"></div><div id=\"ph\"><div id=\"ch\"></div></div><div id=\"pi\"><div id=\"ci\"></div></div>\n<div id=\"pc\"><div id=\"cc2\"></div></div><div id=\"pcp\"><div id=\"cp\"></div></div>\n</body></html>",
+    "assert": [
+      {
+        "kind": "pixel",
+        "x": 70,
+        "y": 52,
+        "colour": "#000000",
+        "describe": "margin: inherit under a parent with margin: 11px lays the child 11px into the content"
+      },
+      {
+        "kind": "pixel",
+        "x": 35,
+        "y": 35,
+        "colour": "#eeeeee",
+        "describe": "the gap pixel is the parent background only while the inherited margin holds"
+      },
+      {
+        "kind": "pixel",
+        "x": 30,
+        "y": 130,
+        "colour": "#000000",
+        "describe": "border-width: inherit under a 7px parent ring paints the child ring"
+      },
+      {
+        "kind": "pixel",
+        "x": 45,
+        "y": 130,
+        "colour": "#dddddd",
+        "describe": "with the child background inside it"
+      },
+      {
+        "kind": "pixel",
+        "x": 221,
+        "y": 125,
+        "colour": "#000000",
+        "describe": "border-width: initial is medium, 3px: the ring paints where the style draws one"
+      },
+      {
+        "kind": "pixel",
+        "x": 250,
+        "y": 111,
+        "colour": "#000000",
+        "describe": "its top band too"
+      },
+      {
+        "kind": "pixel",
+        "x": 240,
+        "y": 125,
+        "colour": "#eeeeee",
+        "describe": "and the background inside the medium ring"
+      },
+      {
+        "kind": "pixel",
+        "x": 21,
+        "y": 233,
+        "colour": "#dddddd",
+        "describe": "border-style: inherit under a borderless parent is none: no ring paints over the background"
+      },
+      {
+        "kind": "pixel",
+        "x": 224,
+        "y": 236,
+        "colour": "#000000",
+        "describe": "border-style: inherit under a solid parent draws the ring"
+      },
+      {
+        "kind": "pixel",
+        "x": 240,
+        "y": 236,
+        "colour": "#dddddd",
+        "describe": "with the background inside it"
+      },
+      {
+        "kind": "pixel",
+        "x": 221,
+        "y": 236,
+        "colour": "#008000",
+        "describe": "the parent own green ring beside it"
+      },
+      {
+        "kind": "pixel",
+        "x": 30,
+        "y": 350,
+        "colour": "#ff0000",
+        "describe": "border-color: inherit under a red ring paints red, not currentcolor"
+      },
+      {
+        "kind": "pixel",
+        "x": 45,
+        "y": 350,
+        "colour": "#dddddd",
+        "describe": "with the background inside it"
+      },
+      {
+        "kind": "pixel",
+        "x": 222,
+        "y": 345,
+        "colour": "#336699",
+        "describe": "border-color: initial is currentcolor against the final color"
+      },
+      {
+        "kind": "pixel",
+        "x": 240,
+        "y": 345,
+        "colour": "#eeeeee",
+        "describe": "with the background inside it"
+      },
+      {
+        "kind": "pixel",
+        "x": 24,
+        "y": 456,
+        "colour": "#008000",
+        "describe": "border: inherit copies every side: the width, the style and the colour"
+      },
+      {
+        "kind": "pixel",
+        "x": 40,
+        "y": 456,
+        "colour": "#dddddd",
+        "describe": "with the background inside it"
+      },
+      {
+        "kind": "pixel",
+        "x": 21,
+        "y": 456,
+        "colour": "#008000",
+        "describe": "the parent own ring beside it"
+      },
+      {
+        "kind": "pixel",
+        "x": 510,
+        "y": 506,
+        "colour": "#000000",
+        "describe": "inset: inherit under left: 250px top: 250px lays the child at the parent offsets"
+      },
+      {
+        "kind": "pixel",
+        "x": 260,
+        "y": 256,
+        "colour": "#ffffff",
+        "describe": "and not at its static position"
+      },
+      {
+        "kind": "pixel",
+        "x": 430,
+        "y": 25,
+        "colour": "#336699",
+        "describe": "padding: inherit under a parent with none is 0"
+      },
+      {
+        "kind": "pixel",
+        "x": 435,
+        "y": 145,
+        "colour": "#000000",
+        "describe": "padding: inherit under padding: 9px is 9px"
+      },
+      {
+        "kind": "pixel",
+        "x": 425,
+        "y": 135,
+        "colour": "#eeeeee",
+        "describe": "the parent padding band around it"
+      }
+    ]
+  },
 {
     "name": "box_shorthand_invalid_token_applies_nothing",
     "title": "An invalid token in a box shorthand leaves the others applied",
@@ -4082,6 +4343,49 @@
             "describe": "border: 1px 2px solid red has two widths in the other order and paints none"
         }
     ]
-}
+},
+    {
+      "name": "hr_uses_the_user_agent_inset_border",
+      "title": "An hr without author border declarations paints its standard inset border",
+      "html": "<!doctype html><html><head><style>html,body{margin:0;background:#fff}hr{position:absolute;left:20px;top:20px;width:40px;margin:0}</style></head><body><hr></body></html>",
+      "assert": [
+        {
+          "kind": "pixel",
+          "x": 40,
+          "y": 20,
+          "colour": "#404040",
+          "describe": "the middle of the standard gray inset top edge shades toward black"
+        },
+        {
+          "kind": "pixel",
+          "x": 40,
+          "y": 21,
+          "colour": "#bfbfbf",
+          "describe": "the middle of its bottom edge shades the same gray toward white"
+        },
+        {
+          "kind": "pixel",
+          "x": 19,
+          "y": 21,
+          "colour": "#ffffff",
+          "describe": "the border does not extend to the left of its 42px border box"
+        },
+        {
+          "kind": "pixel",
+          "x": 62,
+          "y": 21,
+          "colour": "#ffffff",
+          "describe": "the border does not extend to the right of its 42px border box"
+        },
+        {
+          "kind": "pixel",
+          "x": 40,
+          "y": 22,
+          "colour": "#ffffff",
+          "describe": "the zero-content hr ends after its two 1px border rows"
+        }
+      ],
+      "note": "Phase 1399: the layout user-agent sheet now carries the standard hr border; the separate script-facing defaults already answered with it. For gray, the inset painter's dark and light tones are #404040 and #bfbfbf (Phase 512)."
+    }
 ]
 }

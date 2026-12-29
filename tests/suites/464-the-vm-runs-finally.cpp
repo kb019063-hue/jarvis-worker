@@ -50,17 +50,9 @@ TEST(the_bytecode_vm_runs_finally) {
         assert(trace == "f");
     }
 
-    // Closures in finalizers remain refused.
+    // Phase 1410: closures in finalizers compile with upvalues.
     agree("function f(){try{}finally{return 2}}f()", "2");
     agree("while(true){try{}finally{break}}", "undefined");
     agree("while(true){try{try{}finally{break}}finally{}}", "undefined");
-    for (const char* source : {"try{}finally{let x=2;var f=function(){return x};f()}"}) {
-        TestPage page;
-        bool refused = false;
-        try { page.js.eval_bytecode(source); }
-        catch (const std::exception& e) {
-            refused = std::string(e.what()).find("not supported by the bytecode compiler") != std::string::npos;
-        }
-        assert(refused);
-    }
+    agree("try{}finally{let x=2;var f=function(){return x};f()}", "undefined");
 }

@@ -515,7 +515,8 @@ void collect_css_chunks(
     StyleSheetCache* cache,
     std::unordered_set<std::string>& visited,
     int depth,
-    std::vector<SheetChunk>& chunks_out
+    std::vector<SheetChunk>& chunks_out,
+    const ContentSecurityPolicy* csp = nullptr
 ) {
     if (depth >= 4 || css.find('@') == std::string::npos) {
         if (!css.empty()) chunks_out.push_back(SheetChunk{css, origin});
@@ -588,15 +589,24 @@ void collect_css_chunks(
 
         std::size_t media_start = i;
         while (i < n && css[i] != ';' && css[i] != '{') ++i;
-        std::string_view import_media = trim_ascii(std::string_view(css).substr(media_start, i - media_start));
+        // `layer`, `layer(name)`, `supports(...)` and then the media list
+        // (CSS Cascading 5 §4.1). A prelude the grammar refuses loads nothing.
+        CssParser::ImportConditions conditions;
+        const bool conditions_ok = CssParser::parse_import_conditions(
+            std::string_view(css).substr(media_start, i - media_start), conditions);
         if (i < n && css[i] == ';') ++i;
         skip_ws_and_comments();
         body_start = i;
         consumed_any_import = true;
 
-        if (!href.empty()) {
+        if (!href.empty() && conditions_ok) {
             std::string wrapped_media;
-            if (media_matches_or_needs_wrapper(import_media, wrapped_media)) {
+            // An import whose `supports()` does not hold loads nothing that
+            // applies, as one whose media does not match; the cascade keeps
+            // none of its rules either way.
+            const bool supports_holds = !conditions.supported ||
+                CssParser::supports_condition_holds(CssParser::import_supports_condition(conditions.supports));
+            if (supports_holds && media_matches_or_needs_wrapper(conditions.media, wrapped_media)) {
                 // Referrer Policy §7.3 + Fetch `#main-fetch` step 2.7 (and
                 // Chromium `StyleRuleImport::RequestStyleSheet` -> `SetReferrer`):
                 // an `@import` carries its importing sheet's URL (or the
@@ -613,7 +623,9 @@ void collect_css_chunks(
                                               ? doc_referrer_policy
                                               : origin.referrer_policy;
                 const std::string resolved = ResourceLoader::resolve_url(origin.base_url, href);
-                if (!resolved.empty() && visited.insert(resolved).second) {
+                if (csp && !resolved.empty() && !csp->allows_url("style-src-elem", resolved, document_url)) {
+                    // Blocked by CSP style-src-elem / style-src / default-src.
+                } else if (!resolved.empty() && visited.insert(resolved).second) {
                     std::string sub_css;
                     std::string sub_final_url;
                     std::string sub_referrer_url;
@@ -635,11 +647,21 @@ void collect_css_chunks(
                         const std::size_t before = chunks_out.size();
                         collect_css_chunks(sub_css, document_url, doc_referrer_policy,
                                            sub_origin, sub_charset, cache, visited,
-                                           depth + 1, chunks_out);
+                                           depth + 1, chunks_out, csp);
                         if (!wrapped_media.empty()) {
                             for (std::size_t k = before; k < chunks_out.size(); ++k) {
                                 chunks_out[k].css_text =
                                     "@media " + wrapped_media + " {\n" + chunks_out[k].css_text + "\n}";
+                            }
+                        }
+                        // `layer` and `layer(name)` put the sheet in a layer of its own:
+                        // an anonymous one for the bare keyword, as `@layer { }` is.
+                        if (conditions.layered) {
+                            const std::string layer_prelude =
+                                conditions.layer.empty() ? std::string("@layer") : "@layer " + conditions.layer;
+                            for (std::size_t k = before; k < chunks_out.size(); ++k) {
+                                chunks_out[k].css_text =
+                                    layer_prelude + " {\n" + chunks_out[k].css_text + "\n}";
                             }
                         }
                         if (inserted_final) visited.erase(sub_final_url);
@@ -816,7 +838,7 @@ StyleResolver DocumentStyles::build_resolver(
                         const SheetOrigin origin{final_url, referrer_url, referrer_policy, /*is_external=*/true};
                         std::vector<SheetChunk> chunks;
                         collect_css_chunks(css_text, base_ctx.document_url, doc_policy,
-                                           origin, sheet_cs, cache, visited, 0, chunks);
+                                           origin, sheet_cs, cache, visited, 0, chunks, &doc.csp());
                         add_chunks(chunks, wrapped_media);
                     }
                 }
@@ -829,11 +851,16 @@ StyleResolver DocumentStyles::build_resolver(
         const std::string& tag = el.tag_name();
 
         if (tag == "style") {
-            if (el.has_attribute("disabled")) return true;
+            // A `<style>` element has no `disabled` content attribute (HTML
+            // §4.2.6): the sheet's own disabled flag -- the one `sheet.disabled`
+            // and `styleEl.disabled` write -- is what takes it out of the
+            // cascade, and `<style disabled>` / `setAttribute("disabled", "")`
+            // leave the sheet applied (Chromium 158).
             if (!is_css_type_attr(el.get_attribute("type"))) return true;
             std::string css_text = el.text_content();
             const auto* cssom = doc.cssom_sheet(el, css_text);
             if (cssom && cssom->disabled) return true;
+            if (!doc.csp().allows_inline_content("style-src-elem", css_text, el.get_attribute("nonce"))) return true;
             const std::string media = cssom && cssom->media_attribute == el.get_attribute("media")
                 ? cssom->media : el.get_attribute("media");
             std::string wrapped_media;
@@ -843,7 +870,7 @@ StyleResolver DocumentStyles::build_resolver(
             std::vector<SheetChunk> chunks;
             if (cssom && cssom->serialize) css_text = cssom->serialize();
             collect_css_chunks(css_text, base_ctx.document_url, doc_policy,
-                               origin, doc.character_set(), cache, visited, 0, chunks);
+                               origin, doc.character_set(), cache, visited, 0, chunks, &doc.csp());
             add_chunks(chunks, wrapped_media);
             return true;
         }
@@ -854,6 +881,11 @@ StyleResolver DocumentStyles::build_resolver(
             if (!is_css_type_attr(el.get_attribute("type"))) return true;
             const std::string href = std::string(trim_ascii(el.get_attribute("href")));
             if (href.empty()) return true;
+            const std::string csp_href = ResourceLoader::resolve_url(base_ctx.base_url, href);
+            if (!csp_href.empty() &&
+                !doc.csp().allows_url("style-src-elem", csp_href, doc.url(), el.get_attribute("nonce"))) {
+                return true;
+            }
             std::string wrapped_media;
             if (!media_matches_or_needs_wrapper(el.get_attribute("media"), wrapped_media)) return true;
 
@@ -886,7 +918,7 @@ StyleResolver DocumentStyles::build_resolver(
                 const SheetOrigin origin{final_url, referrer_url, referrer_policy, /*is_external=*/true};
                 std::vector<SheetChunk> chunks;
                 collect_css_chunks(css_text, link_ctx.document_url, doc_policy,
-                                   origin, sheet_cs, cache, visited, 0, chunks);
+                                   origin, sheet_cs, cache, visited, 0, chunks, &doc.csp());
                 add_chunks(chunks, wrapped_media);
             }
             return true;
@@ -936,7 +968,9 @@ bool DocumentStyles::load_stylesheet_text(
     css_out.clear();
     base_out.clear();
     if (element.tag_name() == "style") {
-        css_out = element.text_content();
+        std::string text = element.text_content();
+        if (!doc.csp().allows_inline_content("style-src-elem", text, element.get_attribute("nonce"))) return false;
+        css_out = std::move(text);
         base_out = document_base(doc);
         return true;
     }
@@ -953,6 +987,11 @@ bool DocumentStyles::load_stylesheet_text(
     // Chromium 158 answers the sheet's rule.
 
     ResourceRequestContext ctx = request_context(doc, RequestMode::NoCors, false);
+    const std::string csp_href = ResourceLoader::resolve_url(ctx.base_url, href);
+    if (!csp_href.empty() &&
+        !doc.csp().allows_url("style-src-elem", csp_href, doc.url(), element.get_attribute("nonce"))) {
+        return false;
+    }
     if (element.has_attribute("crossorigin")) {
         ctx.mode = RequestMode::Cors;
         if (ascii_lower_str(trim_ascii(element.get_attribute("crossorigin"))) == "use-credentials") {
@@ -985,6 +1024,10 @@ bool DocumentStyles::load_import_text(
     final_url_out.clear();
     ResourceRequestContext ctx = request_context(doc, RequestMode::NoCors, false);
     if (!base_url.empty()) ctx.base_url = base_url;
+    const std::string resolved = ResourceLoader::resolve_url(ctx.base_url, href);
+    if (!resolved.empty() && !doc.csp().allows_url("style-src-elem", resolved, doc.url())) {
+        return false;
+    }
     std::string referrer_url, referrer_policy, sheet_cs;
     return load_css_resource(href, ctx, doc.character_set(), cache, css_out, final_url_out,
                              referrer_url, referrer_policy, sheet_cs);
@@ -1009,6 +1052,14 @@ bool DocumentStyles::is_stylesheet_rel(std::string_view rel) {
         }
     }
     return has_stylesheet && !has_alternate;
+}
+
+bool DocumentStyles::is_css_type_attr(std::string_view raw_type) {
+    raw_type = trim_ascii(raw_type);
+    if (raw_type.empty()) return true;
+    auto semi = raw_type.find(';');
+    if (semi != std::string_view::npos) raw_type = trim_ascii(raw_type.substr(0, semi));
+    return ascii_lower_str(raw_type) == "text/css";
 }
 
 bool DocumentStyles::load_linked_stylesheet(
@@ -1056,7 +1107,7 @@ bool DocumentStyles::load_linked_stylesheet(
     const SheetOrigin origin{final_url, referrer_url, referrer_policy, /*is_external=*/true};
     std::vector<SheetChunk> chunks;
     collect_css_chunks(css_text, ctx.document_url, doc_policy,
-                       origin, sheet_cs, cache, visited, 0, chunks);
+                       origin, sheet_cs, cache, visited, 0, chunks, &doc.csp());
     std::string expanded;
     for (std::size_t i = 0; i < chunks.size(); ++i) {
         if (i > 0) expanded.push_back('\n');

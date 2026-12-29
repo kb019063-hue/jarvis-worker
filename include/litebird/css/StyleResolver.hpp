@@ -45,6 +45,16 @@ enum class ContainerType : uint8_t {
     Size
 };
 
+/// A sizing keyword a declaration may leave on a `width`, `height`,
+/// `min-width` or `max-width` (CSS Sizing 3 §5.1): a size the cascade cannot
+/// compute, recorded here for layout to measure — `fit-content` is its own
+/// boolean below, from the dialog UA rule that needed it first.
+enum class SizeKeyword : uint8_t {
+    None,
+    MinContent,
+    MaxContent
+};
+
 enum class Display : uint8_t {
     Inline,
     Block,
@@ -82,7 +92,17 @@ enum class Display : uint8_t {
     /// generates a marker box outside it (CSS Lists 3). Layout keeps the value
     /// distinct from `Block` so the marker is made where layout builds the box,
     /// and the principal box itself lays out as a block.
-    ListItem
+    ListItem,
+    /// CSS Display 3 §2.2: `flow-root` is a block-level box whose contents
+    /// form an independent block formatting context. It lays out as a block,
+    /// but keeps its identity so float containment can be answered.
+    FlowRoot
+};
+
+/// CSS UI appearance. The native checkbox/radio painter is used for every
+/// value except `none`; the legacy keywords keep their computed spelling.
+enum class Appearance : uint8_t {
+    None, Auto, Button, Textfield, Menulist, Checkbox, Radio, Searchfield, Textarea, Listbox
 };
 
 /// CSS `overflow` values (only "does this establish a BFC" matters to layout).
@@ -147,6 +167,23 @@ struct EdgeStyles {
 /// Whether a style draws anything at all (`none` and `hidden` do not).
 constexpr bool border_style_draws(BorderStyle style) {
     return style != BorderStyle::None && style != BorderStyle::Hidden;
+}
+
+/// The used border: an edge takes room and paints only when its style draws —
+/// `none` (and `hidden`) collapse the width to zero (CSS 2.1 §8.5.3: "the
+/// border-style scales the border-width to zero"), so the initial `medium`
+/// width (3px here) stays dormant under a styleless edge and a declared
+/// width under `none` lays out no ring. A used width above zero but under a
+/// pixel rounds up to the hairline the painter keeps.
+inline EdgeSizes used_border(const EdgeSizes& width, const EdgeStyles& styles) {
+    auto used = [](float v, BorderStyle st) {
+        if (!border_style_draws(st)) return 0.0f;
+        if (v <= 0.0f) return v;
+        const float floored = std::floor(v);
+        return floored >= 1.0f ? floored : 1.0f;
+    };
+    return EdgeSizes(used(width.top, styles.top), used(width.right, styles.right),
+                     used(width.bottom, styles.bottom), used(width.left, styles.left));
 }
 
 /// CSS `caption-side` (CSS 2.1 17.4.1, `top` and `bottom` only).
@@ -307,6 +344,19 @@ enum class BackgroundSizeMode : uint8_t {
     Cover,
     Contain,
     Explicit
+};
+
+/// CSS `object-fit` (CSS Images 3 §4.4): how a replaced element's picture
+/// is sized inside its content box. The initial value is `fill` — the
+/// picture stretched to the box, which is all this engine painted before
+/// Phase 1418. `scale-down` behaves as `none` or `contain`, whichever
+/// scales the picture down less.
+enum class ObjectFit : uint8_t {
+    Fill,
+    Contain,
+    Cover,
+    None,
+    ScaleDown
 };
 
 /// One component of `background-position` or the explicit `background-size`:
@@ -631,6 +681,12 @@ struct ComputedStyle {
     /// they are atomic inline boxes in a line (CSS Display 3 §2), and
     /// `is_inline_block()` answers true for them.
     bool inline_outside{false};
+    /// The display's outside level was inline before blockification. Only an
+    /// out-of-flow box can differ from `is_block_level()` here, and only its
+    /// static position reads it: a box that was inline-level takes the pen of
+    /// the line it would have been in (CSS 2.1 §10.3.7, §10.6.4), while a
+    /// block-level one takes the block-start edge.
+    bool out_of_flow_was_inline_level{false};
     /// CSS Generated Content 3 `content`. Only a string value is represented:
     /// empty means `normal`/`none` (no box is generated), which is what the
     /// property computes to when the page says nothing. Phase 215 makes
@@ -679,6 +735,14 @@ struct ComputedStyle {
     /// against the viewport — the display list's viewport rect, the root box's
     /// border box — while its painting area stays the box's own clip.
     std::vector<BackgroundAttachment> background_attachment_layers{BackgroundAttachment::Scroll};
+    /// CSS `object-fit` (CSS Images 3 §4.4) and `object-position` (§4.3):
+    /// how a replaced element's picture fills its content box and where it
+    /// stands when the fit leaves room. Neither is inherited; `fill` and
+    /// `50% 50%` are their initial values, and the painter reads them at
+    /// the image's two emission sites (Phase 1418, row 118).
+    ObjectFit object_fit{ObjectFit::Fill};
+    BackgroundComponent object_position_x{50.0f, true, false};
+    BackgroundComponent object_position_y{50.0f, true, false};
     bool dark_color_scheme{false};
     /// The element's own `zoom` as a number (CSS Viewport 1 §5.3, Phase 1310):
     /// `normal` is 1, a percentage is its share, and a zoom that is not a
@@ -705,6 +769,15 @@ struct ComputedStyle {
     /// stretch between `top` and `bottom`. The two together are how the HTML
     /// rendering standard centres a modal dialog.
     bool height_fit_content{false};
+    /// The keyword a `width`, `height`, `min-width` or `max-width` was written
+    /// with (`min-content`, `max-content`): `width` itself stays auto and
+    /// layout measures the keyword's size, the measured-width path's own
+    /// bounds. Chromium 158 answers the used size for a keyword `width` and
+    /// `height`, and echoes the keyword for `min-width`/`max-width`.
+    SizeKeyword width_keyword{SizeKeyword::None};
+    SizeKeyword height_keyword{SizeKeyword::None};
+    SizeKeyword min_width_keyword{SizeKeyword::None};
+    SizeKeyword max_width_keyword{SizeKeyword::None};
     EdgeSizes margin{0.0f};
     EdgeSizes padding{0.0f};
     /// Which cascade origin the winning `margin-top` (or the top of a winning
@@ -731,6 +804,11 @@ struct ComputedStyle {
     float max_height_percent{kNoPercent};
     EdgeSizes margin_percent{kNoPercent};
     EdgeSizes padding_percent{kNoPercent};
+    // The width the box **uses**: 0 until a declaration or a keyword answer
+    // sets it (`border-width: initial` stores `medium`, 3px here). CSS 2.1
+    // §8.5.4's initial `medium` stays dormant on an undeclared edge, where
+    // Chromium also lays out and paints no ring, and `used_border` below
+    // collapses a none-drawn edge at every layout and paint consumer.
     EdgeSizes border_width{0.0f};
     /// `border-style`, one per edge, parallel to `border_width`.
     EdgeStyles border_style{};
@@ -853,8 +931,21 @@ struct ComputedStyle {
     uint8_t font_feature_lig_disable{0u};
 
     uint8_t ligature_flags() const {
-        return static_cast<uint8_t>((font_variant_ligatures | font_feature_lig_enable) &
-                                    ~font_feature_lig_disable);
+        const uint8_t asked = static_cast<uint8_t>(
+            (font_variant_ligatures | font_feature_lig_enable) & ~font_feature_lig_disable);
+        // CSS Text 3 §3.1: "when the effective spacing between two characters
+        // is not zero ... user agents should not apply optional ligatures". A
+        // ligature glyph stands for two or more characters and takes one
+        // letter space where the browser puts one after each of them, so a
+        // non-zero `letter-spacing` drops the optional groups — common,
+        // contextual, discretionary and historical, which is what Chromium 158
+        // does. Required ligatures (`rlig`) are not in this mask and stay.
+        if (letter_spacing_px != 0.0f) {
+            return static_cast<uint8_t>(
+                asked & ~(TrueTypeFont::kLigCommon | TrueTypeFont::kLigContextual |
+                          TrueTypeFont::kLigDiscretionary | TrueTypeFont::kLigHistorical));
+        }
+        return asked;
     }
 
     /// CSS `font-variant-caps`. Inherited, like the rest of the font group: a
@@ -863,8 +954,17 @@ struct ComputedStyle {
     /// very children that hold the text in full size.
     FontVariantCaps font_variant_caps{FontVariantCaps::Normal};
 
-    /// The features that value names, for the shaper (CSS Fonts 4 §6.2).
-    uint8_t caps_flags() const {
+    /// The caps features `font-feature-settings` names, enabled and disabled,
+    /// as the same bits: §6.5's low-level declaration reaches the same six
+    /// tags as the property, and a page may write `"smcp" 1` where the property
+    /// has no value for it -- or `"c2sc" 1` without `small-caps`. Inherited
+    /// with the rest of the font group.
+    uint8_t font_feature_caps_enable{0u};
+    uint8_t font_feature_caps_disable{0u};
+
+    /// The features `font-variant-caps`' own value names (CSS Fonts 4 §6.2),
+    /// before the low-level declaration is composed over it.
+    uint8_t caps_features_of_property() const {
         switch (font_variant_caps) {
         case FontVariantCaps::SmallCaps:
             return CapsFeature::SmallCaps;
@@ -882,6 +982,18 @@ struct ComputedStyle {
             break;
         }
         return CapsFeature::None;
+    }
+
+    /// What the shaper is asked for: the property's features, with
+    /// `font-feature-settings`' caps tags enabled and disabled over them.
+    /// CSS Fonts 4 §6.5 has the low-level declaration applied after the
+    /// high-level properties, so `font-variant-caps: small-caps` with
+    /// `"smcp" 0` asks for nothing and `"c2sc" 1` alone asks for capitals to
+    /// become small ones. The composition is the ligature lane's, in the same
+    /// order, for the same reason.
+    uint8_t caps_flags() const {
+        return static_cast<uint8_t>((caps_features_of_property() | font_feature_caps_enable) &
+                                    ~font_feature_caps_disable);
     }
 
     /// The keyword for `getComputedStyle` and for the two shorthands that carry
@@ -904,6 +1016,15 @@ struct ComputedStyle {
     /// measured run of text. Empty means "inherit whichever family the parent
     /// got", which for the root is the engine's default face.
     std::string font_family;
+
+    /// The element's language, as HTML §3.2.5: the `lang` attribute (or
+    /// `xml:lang` on XML), else the nearest ancestor's, else empty ("no
+    /// language"). Not a CSS property — it selects the run's OpenType
+    /// language system (`LangSys`, Phase 1350): `sr` shapes Cyrillic under
+    /// `SRB ` where `ru` shapes it under the script default. Inherited like
+    /// the font group it steers, so a `<span>` inside a `<p lang="sr">` is
+    /// Serbian too.
+    std::string lang;
     // Line height: a -1 sentinel means "not declared" (normal; layout falls
     // back to 1.25 * font_size). line_height holds a computed px length;
     // line_height_number holds a bare unitless multiplier. Both inherit per
@@ -956,6 +1077,12 @@ struct ComputedStyle {
     // not yet implement these properties (see finding 1164).
     bool word_break_all{false};
     bool overflow_wrap_anywhere{false};
+    /// `overflow-wrap: break-word`: the same emergency break as `anywhere`
+    /// (CSS Text 4 §5.5) — a word first on its line that still does not fit
+    /// is split — but no part of the min-content sizing, where the word stays
+    /// whole. Phase 1462's row kept this value unstored; the breaker's
+    /// emergency is the only door it opens.
+    bool overflow_wrap_break_word{false};
     VerticalAlign vertical_align{VerticalAlign::Baseline};
     Visibility visibility{Visibility::Visible};
 
@@ -1178,6 +1305,13 @@ struct ComputedStyle {
     AlignItems align_items{AlignItems::Stretch};
     AlignContent align_content{AlignContent::Stretch};
     AlignSelf align_self{AlignSelf::Auto};
+    /// `align-self: baseline` or `first baseline` (CSS Align 3 §5.2): an item that
+    /// participates in baseline alignment. Layout still places it as `auto`;
+    /// the baseline of an `inline-flex` box reads it (Phase 1546).
+    bool align_self_baseline{false};
+    /// `order` (CSS Flexbox 1 §5.4). Layout places items in document order; the
+    /// baseline of an `inline-flex` box reads it (Phase 1546).
+    int flex_order{0};
     AlignItems justify_items{AlignItems::Stretch};
     AlignSelf justify_self{AlignSelf::Auto};
     float gap{0.0f};
@@ -1237,6 +1371,9 @@ struct ComputedStyle {
     std::vector<GridAutoRowDef> grid_auto_rows;
     std::vector<GridAutoRowDef> grid_auto_columns;
 
+    // CSS UI appearance is non-inherited; the UA gives checkbox/radio auto.
+    Appearance appearance{Appearance::None};
+
     // Transitions and Animations
     float opacity{1.0f};
     std::string animation_name;
@@ -1253,6 +1390,15 @@ struct ComputedStyle {
     TransformMatrix2D transform_matrix{TransformMatrix2D::identity()};
     std::string transform_str;
     std::string transform_origin; // empty means default "50% 50%"
+    // Individual transform properties (CSS Transforms 2 §3): the declared value,
+    // empty for `none`. They compose before `transform`, in that order.
+    std::string translate_str;
+    std::string rotate_str;
+    std::string scale_str;
+    // `clip-path` and `clip` as declared (empty for none and auto). Painted by
+    // PaintCommand: `clip-path: inset()` and `clip: rect()` only.
+    std::string clip_path_str;
+    std::string clip_str;
 
     // CSS Custom Properties (Variables)
     std::unordered_map<std::string, std::string> custom_properties;
@@ -1289,7 +1435,7 @@ struct ComputedStyle {
     bool contains_paint() const { return (containment & static_cast<uint8_t>(Containment::Paint)) != 0; }
     bool contains_size() const { return (containment & static_cast<uint8_t>(Containment::Size)) != 0; }
 
-    bool is_block() const { return display == Display::Block; }
+    bool is_block() const { return display == Display::Block || display == Display::FlowRoot; }
     bool is_inline_block() const {
         return display == Display::InlineBlock ||
                (inline_outside && (display == Display::Flex || display == Display::Grid ||
@@ -1313,8 +1459,8 @@ struct ComputedStyle {
         if (inline_outside && (display == Display::Flex || display == Display::Grid ||
                                display == Display::InlineFlex || display == Display::InlineGrid ||
                                display == Display::Table || display == Display::InlineTable)) return false;
-        return display == Display::Block || display == Display::ListItem ||
-               display == Display::Flex ||
+        return display == Display::Block || display == Display::FlowRoot ||
+               display == Display::ListItem || display == Display::Flex ||
                display == Display::Grid || display == Display::Table ||
                display == Display::TableRow || display == Display::TableCell ||
                display == Display::TableRowGroup;
@@ -1461,6 +1607,15 @@ public:
     bool matches_selector_for_pseudo(const std::shared_ptr<Element>& element,
                                      const Selector& selector, int which) const;
 
+    /// `::part(name)` (CSS Shadow Parts §3): the name a selector's subject
+    /// pseudo-element names, false for any other selector.
+    static bool part_name_of(const Selector& selector, std::string& name);
+    /// Whether `host` matches what precedes the subject `::part()` of
+    /// `selector`; the pseudo-element left out and its type counted in
+    /// `out_spec`, as CSS Selectors 4 §17 counts it.
+    bool matches_part_of_host(const std::shared_ptr<Element>& host, const Selector& selector,
+                              Specificity* out_spec) const;
+
     /// The style of `element`'s `::backdrop` (CSS Positioned Layout 4 §7.2):
     /// the box the size of the viewport that an element in the top layer has
     /// beneath it. The pseudo-element inherits from nothing, so every property
@@ -1540,7 +1695,10 @@ private:
     // origin; with one origin group here they answer alike.
     static bool is_revert_value(const std::string& keyword);
     /// Applies a single longhand property (no shorthand expansion).
-    void apply_longhand(ComputedStyle& style, const std::string& prop, const std::string& val) const;
+    /// `prop` is by value: a logical size is mapped to the physical one it
+    /// names before anything else is done with it, so every branch below reads
+    /// the name the box is actually sized by.
+    void apply_longhand(ComputedStyle& style, std::string prop, const std::string& val) const;
     /// `text-decoration-thickness`: `auto`, `from-font`, a length or a
     /// percentage/`em` (kind and value). False for anything else.
     bool parse_decoration_thickness(std::string_view val, TextDecorationThickness& kind, float& value) const;
@@ -1618,6 +1776,13 @@ private:
     mutable bool m_inherit_parent_is_slot{false};
     /// The flat-tree parent's style when it makes no box (see `resolve_style`).
     mutable const ComputedStyle* m_flat_parent{nullptr};
+    /// The writing mode the element's own cascade ends with, known before its
+    /// declarations are replayed so that a logical `inline-size` is the axis
+    /// the mode gives it whichever order the two were declared in: Chromium
+    /// 158 lays `inline-size: 50px; writing-mode: vertical-rl` out 12 by 50,
+    /// and the reverse order the same. Empty outside a resolve, where the mode
+    /// already applied is the one to use.
+    mutable std::string m_cascade_writing_mode;
     /// The parent `inherit` takes for a background longhand: none for a slotted
     /// child, so the initial value is kept, as the browser shows; otherwise the
     /// flat-tree parent, which is the box parent unless it makes no box.

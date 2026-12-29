@@ -1,56 +1,65 @@
 # SVG presentation properties do not see the cascade
 
-**SVG presentation properties are read from the element's attributes and its
-`style` attribute only** (found by Phase 1352,
+**SVG presentation properties used to be read from the element's attributes
+and its `style` attribute only** (Phase 1352,
 [phase](../phases/1352-letter-spacing-and-word-spacing-reach-svg-text.md),
-[finding](../findings/1352-svg-text-read-neither-word-separation.md)).
+[finding](../findings/1352-svg-text-read-neither-word-separation.md)). Phase
+1366 routed **`font-size`** through the document cascade in the SVG painter;
+`text`, `tspan`, `textPath`, groups and `<use>` now share that computed size
+([phase](../phases/1366-svg-font-size-follows-the-document-cascade.md),
+[finding](../findings/1366-svg-font-size-did-not-follow-the-document-cascade.md)).
+Phase 1428 routes **`letter-spacing` and `word-spacing`** through that cascade,
+including inheritance into `<tspan>` and `<textPath>`, precedence over SVG
+presentation hints, and the same values in the text box and computed style
+([phase](../phases/1428-svg-text-spacing-follows-the-document-cascade.md),
+[finding](../findings/1428-svg-text-spacing-did-not-follow-the-document-cascade.md)).
 
-`src/render/SvgRenderer.cpp` resolves an SVG element's own `SvgStyle` in
-`resolve_element_style`: it walks a fixed list of presentation attributes
-(`fill`, `stroke`, `font-size`, `letter-spacing`, …, since Phase 1352) and then
-`parse_inline_style_attr` over the `style` attribute. Nothing else. A rule in a
-`<style>` block or an external stylesheet is resolved by the document's cascade
-into `ComputedStyle` — for every element, SVG ones included — and the SVG
-painter never asks for it.
+The original oracle was `<style>text { font-size: 40px; letter-spacing: 40px
+}</style>` and `<svg><text x="10" y="60">AB</text></svg>`: Chromium 158.0.0
+reported 40px, 40px spacing and `getComputedTextLength()` 134.813; the engine
+painted 16px with no spacing. Both properties are now routed; the geometry
+and spacing paths remain separate from `getComputedTextLength()`, which is
+not implemented here.
 
-Measured 22 December 2026 on the tree of Phase 1352: a page with
-`<style>text { font-size: 40px; letter-spacing: 40px }</style>` and
-`<svg><text x="10" y="60">AB</text></svg>` painted `AB` at 16px with no spacing
-(ink columns 10–30 in a 60-row band), where Chromium 158.0.0 paints it at 40px
-with the spacing (`getComputedTextLength()` 134.813, `letter-spacing` 40px, read
-through `tools/watch/chrome.sh`). The same is true of `fill`, `stroke`,
-`opacity` and every other presentation attribute: `<text class="heavy">` styles
-nothing.
+Phase 1431 routes **`fill` and `stroke`** through the document cascade without
+losing SVG paint servers. Presentation attributes precede author rules; normal
+inline beats normal stylesheet declarations, and `!important` reverses that
+order. Paint inheritance and `currentColor` reach descendants and use instances
+([phase](../phases/1431-svg-fill-and-stroke-follow-the-document-cascade.md),
+[finding](../findings/1431-svg-fill-and-stroke-did-not-follow-the-document-cascade.md)).
 
-**Still open:** route the SVG style resolution through the element's computed
-style — presentation attributes are the lowest-priority "author" declarations,
-an inline `style` attribute beats them, and a document rule beats both — while
-keeping the SVG-only properties (`fill-rule`, `stroke-dasharray`, `text-anchor`,
-`fill`/`stroke` paint servers) that the cascade does not model. The order is
-CSS 2.1 §6.4.1's, and the oracle is Chromium: the same page reading the same
-`getComputedTextLength()` and the same painted ink.
+Phase 1471 routes **`opacity`, `fill-opacity` and `stroke-opacity`** through
+the document cascade. `opacity` is non-inherited and applied once to the whole
+element or group; the two paint opacities inherit. Presentation hints remain
+below author declarations, including rollback, and computed style exposes the
+same values ([phase](../phases/1471-svg-opacity-follows-the-document-cascade.md),
+[finding](../findings/1471-svg-opacity-did-not-follow-the-document-cascade.md)).
 
-**A `<style>` rule for `letter-spacing` on SVG text does not change the
-inheritance inside the SVG subtree either:** a `<tspan>` starts from its
-parent's `SvgStyle`, which is right, but the root of that subtree starts from the
-attributes.
+**Phase 1521 routes the stroke geometry and `fill-rule`** ([phase](../phases/1521-svg-stroke-geometry-follows-the-cascade.md), [finding](../findings/1521-svg-stroke-geometry-ignored-the-stylesheet.md)): `stroke-width`, `stroke-dashoffset` (lengths canonicalised to px against font, root and the viewport diagonal), `stroke-miterlimit` (a number), `stroke-linecap`, `stroke-linejoin` and `fill-rule` (keywords) join the probe machinery — hints below author rules, `all:` expanded, inheritance and rollback as for fill. Suite 1471's two `all:` cases pin `stroke-width:6` after the `all:`, since `all:` now honestly resets the width to 1px under them.
+
+**Phase 1595 routes `display` and `visibility`** ([phase](../phases/1595-svg-display-visibility-follow-the-cascade.md), [finding](../findings/1595-svg-display-visibility-ignored-the-stylesheet.md)): both properties join the painter's probe cascade and the script-facing SVG hint cascade, with non-inherited `display`, inherited `visibility`, layer rollback, root SVG and `<use>`/`<symbol>` coverage.
+
+**Still open:** `stroke-dasharray` (its list grammar wants canonicalisation as a list) and percentage stroke lengths under a nested `<svg>`, which resolve against the root viewport's diagonal.
 
 ## Files
 
 `src/render/SvgRenderer.cpp` (`resolve_element_style`, `TextCollector`,
-`render_element`), `include/litebird/render/SvgRenderer.hpp`, `tests/suites/`
+`render_element`), `src/css/CssParser.cpp` (anonymous layer identity),
+`src/js/DomStyleBindings.cpp` (computed style),
+`include/litebird/render/SvgRenderer.hpp`, `tests/suites/`
 
 ## Described in
 
-`docs/phases/1352-letter-spacing-and-word-spacing-reach-svg-text.md` (the
-paragraph that records the door as shut), SVG 2 §6.4 (Styling), CSS 2.1 §6.4.1
-(cascade order).
+`docs/phases/1352-letter-spacing-and-word-spacing-reach-svg-text.md`,
+`docs/phases/1366-svg-font-size-follows-the-document-cascade.md`,
+`docs/phases/1428-svg-text-spacing-follows-the-document-cascade.md`,
+`docs/phases/1431-svg-fill-and-stroke-follow-the-document-cascade.md`,
+`docs/phases/1471-svg-opacity-follows-the-document-cascade.md`,
+`docs/phases/1595-svg-display-visibility-follow-the-cascade.md`,
+`docs/findings/1595-svg-display-visibility-ignored-the-stylesheet.md`, SVG 2 §6.4
+(Styling), §14.5 (opacity), CSS Cascade 5 §6.1.
 
 ## Note
 
-The oracle is a page whose SVG text carries the spacing in a `<style>` block and
-which paints it: the engine's PNG columns and Chromium's `getComputedTextLength`.
-The decided shape is the smallest step that makes one property work end to end —
-`font-size` through the computed style — because the cascade order, the
-inheritance and the paint are three questions and only the first one has a
-measured answer today.
+Use the same two-property oracle when routing spacing: compare the engine's PNG
+columns with Chromium's `getComputedTextLength()` and painted ink.

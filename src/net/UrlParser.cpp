@@ -503,8 +503,25 @@ bool run(std::string_view raw, const Url* base, Url& url, std::optional<State> o
     }
     std::string input;
     input.reserve(raw.size());
-    for (char c : raw) {
-        if (c != '\t' && c != '\n' && c != '\r') input += c;
+    for (std::size_t i = 0; i < raw.size(); ++i) {
+        const char c = raw[i];
+        if (c == '\t' || c == '\n' || c == '\r') continue;
+        // The string the URL parser is given is a scalar value string, and a
+        // surrogate is not a scalar value: WebIDL's USVString conversion
+        // replaces an unpaired one with U+FFFD, and so does every browser
+        // that is asked to read an attribute holding one. The bytes that
+        // reach here are that string's UTF-8, where an unpaired surrogate
+        // was written as the three-byte form ED A0 80 to ED BF BF; this
+        // writes U+FFFD's EF BF BD in its place, so the percent-encode that
+        // follows makes `%EF%BF%BD` of it.
+        if (static_cast<unsigned char>(c) == 0xED && i + 2 < raw.size() &&
+            (static_cast<unsigned char>(raw[i + 1]) & 0xE0) == 0xA0 &&
+            (static_cast<unsigned char>(raw[i + 2]) & 0xC0) == 0x80) {
+            input += "\xEF\xBF\xBD";
+            i += 2;
+            continue;
+        }
+        input += c;
     }
 
     State state = override ? *override : State::SchemeStart;
@@ -1011,6 +1028,40 @@ std::string Url::href(bool without_fragment) const {
     if (has_query) out += "?" + query;
     if (has_fragment && !without_fragment) out += "#" + fragment;
     return out;
+}
+
+bool url_is_potentially_trustworthy(const Url& url) {
+    // Secure Contexts section 5.2: a data URL is potentially trustworthy, as
+    // are https/wss/file, and any scheme on a loopback host -- localhost and
+    // its subdomains, ::1, or an IPv4 address in 127.0.0.0/8.
+    if (url.scheme == "https" || url.scheme == "wss" || url.scheme == "file" ||
+        url.scheme == "data")
+        return true;
+    if (url.scheme != "http" && url.scheme != "ws") return false;
+    std::string host = url.host;
+    for (char& c : host) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (host == "localhost" || host == "[::1]" || host == "::1") return true;
+    if (host.size() > 10 && host.substr(host.size() - 10) == ".localhost") return true;
+    // 127.0.0.0/8, as written dotted-quad.
+    if (host.rfind("127.", 0) == 0) {
+        int parts = 0;
+        int octet = 0;
+        bool dotted_quad = true;
+        for (char c : host) {
+            if (c == '.') {
+                if (octet > 255) dotted_quad = false;
+                ++parts;
+                octet = 0;
+            } else if (c >= '0' && c <= '9') {
+                octet = octet * 10 + (c - '0');
+                if (octet > 2550) dotted_quad = false;
+            } else {
+                dotted_quad = false;
+            }
+        }
+        if (dotted_quad && parts == 3 && octet <= 255) return true;
+    }
+    return false;
 }
 
 std::string Url::origin() const {

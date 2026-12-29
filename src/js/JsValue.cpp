@@ -1,4 +1,5 @@
 #include "litebird/js/JsValue.hpp"
+#include "litebird/js/Bytecode.hpp"
 #include "litebird/js/BigInt.hpp"
 #include "litebird/js/Heap.hpp"
 #include "litebird/js/JsOps.hpp"
@@ -387,7 +388,7 @@ bool function_implicit_property(const JsValue& fn, JsObject* cell, const std::st
     // nothing. What is still implicit is the one thing that must be — a
     // constructor's `prototype`, made on first read because most functions are
     // never constructors.
-    if (cell && name == "prototype" && fd->node && fd->is_constructor) {
+    if (cell && name == "prototype" && (fd->node || fd->bytecode_fn) && fd->is_constructor) {
         // Created on first use: most functions are never constructors.
         JsValue proto = JsValue::make_object();
         proto.define_property("constructor", fn, PropertyMap::Hidden);
@@ -405,7 +406,7 @@ bool function_has_implicit_property(const JsValue& fn, const std::string& name) 
     if (fn.type != JsType::Function) return false;
     const JsValue::FunctionData* fd = fn.function_data();
     if (!fd) return false;
-    return name == "prototype" && fd->node && fd->is_constructor;
+    return name == "prototype" && (fd->node || fd->bytecode_fn) && fd->is_constructor;
 }
 
 // True when `name` is the index of a character of the string that a String
@@ -644,7 +645,7 @@ JsObject* JsValue::property_cell(bool create) const {
     // Only a script function gets a cell for the asking. A native function
     // keeps its properties in a table until function_cell() is called on it.
     const FunctionData* fd = function_data();
-    if (type != JsType::Function || !fd || !fd->node) return nullptr;
+    if (type != JsType::Function || !fd || (!fd->node && !fd->bytecode_fn)) return nullptr;
     m_extra->cell = Heap::default_heap().allocate_object();
     // Which %Function.prototype% this one hangs under (§20.2.3.2,
     // §27.3.3.2): an async function and a generator function each have one of
@@ -706,9 +707,18 @@ JsIntrinsics* JsValue::function_realm() const {
             return m_extra->bound_target->function_realm();
         // GetFunctionRealm's proxy rule (§7.3.36 step 4): a callable proxy's
         // realm is its target's, however deep the wrapping goes — the proxy
-        // is interposition, not a realm of its own.
+        // is interposition, not a realm of its own. Step 4.a reads the
+        // handler slot first: a revoked one is the `null` the standard reads,
+        // and that is a TypeError (the `new f()` of a proxy revoked in its
+        // own get trap throws before the target is asked for anything — Node
+        // v22.22.3 words it with the nameless slot of this path, 'undefined').
         const std::shared_ptr<ProxyData>& proxy_state = js_proxy_data_of(*this);
-        if (proxy_state) return proxy_state->target.function_realm();
+        if (proxy_state) {
+            if (proxy_state->revoked) {
+                js_throw_type_error("Cannot perform 'undefined' on a proxy that has been revoked");
+            }
+            return proxy_state->target.function_realm();
+        }
         return m_extra->realm;
     }
     return nullptr;
@@ -718,6 +728,25 @@ void JsValue::record_realm(JsIntrinsics* realm) {
     if (!is_function()) return;
     mutable_extra().realm = realm;
 }
+
+namespace {
+/// §10.2.4 `[[Realm]]`, asked for the length of a call.
+///
+/// `function_realm()` is GetFunctionRealm, and §7.3.36 step 4.a makes *that*
+/// throw for a proxy whose handler slot is null. That is the right answer
+/// where the standard asks what a proxy's realm is, and the wrong one on the
+/// way into a call: a revoked proxy's refusal carries the operation's own
+/// words ("Cannot perform 'apply' ..."), decided a moment later by the call
+/// itself. So a revoked proxy answers no realm here, and the call refuses in
+/// its own sentence.
+JsIntrinsics* call_realm(const JsValue& callee) {
+    if (callee.type == JsType::NativeFunction) {
+        const std::shared_ptr<ProxyData>& state = js_proxy_data_of(callee);
+        if (state && state->revoked) return nullptr;
+    }
+    return callee.function_realm();
+}
+}  // namespace
 
 JsIntrinsics* JsValue::default_proto_realm() {
     // §10.1.14 step 4.a: the realm GetFunctionRealm answers for the
@@ -761,6 +790,7 @@ JsValue JsValue::call_with_this(const JsValue& this_val, const std::vector<JsVal
     // toString calling join, with no script function in between for the
     // evaluator's own guard to see.
     if (stack_is_exhausted()) throw JsStackOverflow();
+    CallRealmScope realm_scope(call_realm(*this));
     const NativeFn& fn = native_function();
     if (fn) {
         CallContextScope scope(this_val, false, this);
@@ -768,7 +798,7 @@ JsValue JsValue::call_with_this(const JsValue& this_val, const std::vector<JsVal
     }
     // Functions compiled by the bytecode compiler carry no native entry point.
     if (type == JsType::Function && s_function_caller) {
-        return s_function_caller(*this, args, &this_val);
+        return s_function_caller(*this, args, &this_val, nullptr);
     }
     return JsValue::make_undefined();
 }
@@ -777,6 +807,7 @@ JsValue JsValue::construct(const std::vector<JsValue>& args, const JsValue* this
                            const JsValue* new_target) const {
     static const JsValue undefined_this;
     if (stack_is_exhausted()) throw JsStackOverflow();
+    CallRealmScope realm_scope(call_realm(*this));
     const NativeFn& fn = native_function();
     if (fn) {
         CallContextScope scope(this_val ? *this_val : undefined_this, true, this);
@@ -784,7 +815,7 @@ JsValue JsValue::construct(const std::vector<JsValue>& args, const JsValue* this
         return fn(args);
     }
     if (type == JsType::Function && s_function_caller) {
-        return s_function_caller(*this, args, this_val);
+        return s_function_caller(*this, args, this_val, new_target ? new_target : this);
     }
     return JsValue::make_undefined();
 }
@@ -793,6 +824,7 @@ JsValue JsValue::construct_as_super(const std::vector<JsValue>& args, const JsVa
                                     const JsValue* new_target, JsValue* in_place) const {
     static const JsValue undefined_this;
     if (stack_is_exhausted()) throw JsStackOverflow();
+    CallRealmScope realm_scope(call_realm(*this));
     const NativeFn& fn = native_function();
     if (fn) {
         JsValue taken;      // what the native built on, when that was not derived_this
@@ -810,6 +842,7 @@ JsValue JsValue::construct_as_super(const std::vector<JsValue>& args, const JsVa
 JsValue JsValue::construct_for(const std::vector<JsValue>& args, const JsValue& new_target, JsValue& made) const {
     static const JsValue undefined_this;
     if (stack_is_exhausted()) throw JsStackOverflow();
+    CallRealmScope realm_scope(call_realm(*this));
     const NativeFn& fn = native_function();
     if (!fn) return construct(args, nullptr, &new_target);
     CallContextScope scope(undefined_this, true, this);
@@ -1183,7 +1216,16 @@ std::string JsValue::to_string() const {
             if (const FunctionData* fd = function_data()) {
                 // A script function prints as its own source text. Code that
                 // tests for built-ins with /native code/ depends on that.
-                std::string text = js_function_source_text(fd->class_node ? fd->class_node.get() : fd->node.get());
+                std::string text;
+                if (fd->node || fd->class_node) {
+                    text = js_function_source_text(fd->class_node ? fd->class_node.get() : fd->node.get());
+                } else if (fd->bytecode_fn && fd->bytecode_fn->source &&
+                           fd->bytecode_fn->source_start < fd->bytecode_fn->source_end &&
+                           fd->bytecode_fn->source_end <= fd->bytecode_fn->source->size()) {
+                    text = fd->bytecode_fn->source->substr(
+                        fd->bytecode_fn->source_start,
+                        fd->bytecode_fn->source_end - fd->bytecode_fn->source_start);
+                }
                 if (!text.empty()) return text;
                 name = fd->name;
             }
@@ -1992,7 +2034,7 @@ JsValue JsValue::get_property(const std::string& name) const {
     JsObject* obj = property_cell();
     if (!obj && type == JsType::Function && name == "prototype") {
         const FunctionData* fd = function_data();
-        if (fd && fd->node && fd->is_constructor) obj = property_cell(true);
+        if (fd && (fd->node || fd->bytecode_fn) && fd->is_constructor) obj = property_cell(true);
     }
     if (obj) {
         // `__proto__` is an accessor on `Object.prototype` (Annex B.2.2.1,
@@ -2084,7 +2126,9 @@ JsValue JsValue::get_property(const std::string& name) const {
         if (obj->exotic && obj->exotic->get_last(obj, name, found)) return found;
     }
 
-    if (canvas_context()) {
+    // HTML's four legacy fast-path attributes are prototype accessors now.
+    // Looking them up here would bypass an own or authored prototype property.
+    if (canvas_context() && !dom::slot(*this, "html2dCanvas")) {
         if (name == "fillStyle") {
             // The object that was set, not a description of it: §4.12.5.1's
             // getter answers what the setter took, and `ctx.fillStyle === g`
@@ -2307,9 +2351,16 @@ std::string set_refusal_object_name(const JsValue& value) {
         // as `function name() { [native code] }`, which is what to_string
         // already answers for one.
         const JsValue::FunctionData* fd = value.function_data();
-        const std::string source =
-            fd && fd->node ? js_function_source_text(fd->class_node ? fd->class_node.get() : fd->node.get())
-                           : std::string();
+        std::string source;
+        if (fd && (fd->node || fd->class_node)) {
+            source = js_function_source_text(fd->class_node ? fd->class_node.get() : fd->node.get());
+        } else if (fd && fd->bytecode_fn && fd->bytecode_fn->source &&
+                   fd->bytecode_fn->source_start < fd->bytecode_fn->source_end &&
+                   fd->bytecode_fn->source_end <= fd->bytecode_fn->source->size()) {
+            source = fd->bytecode_fn->source->substr(
+                fd->bytecode_fn->source_start,
+                fd->bytecode_fn->source_end - fd->bytecode_fn->source_start);
+        }
         if (source.empty()) return value.to_string();
         if (source.size() > 128) return source.substr(0, 111) + "...<omitted>..." + source.substr(source.size() - 2);
         return source;
@@ -2722,14 +2773,11 @@ std::string JsValue::set_failure_message(const JsValue& named, const std::string
            set_refusal_object_name(named) + "'";
 }
 
-// Returns false when the write was refused — nothing was stored, and a
-// strict-mode assignment must throw a TypeError, as [[Set]]'s false requires.
-bool JsValue::set_property(const std::string& name, JsValue val) {
-    // What a colour attribute takes: Canvas 2D §4.12.5.1 gives `fillStyle` and
-    // `strokeStyle` a CSS colour, and the assignment is ignored when the string
-    // it is given is not one. `Color::parse` cannot fail — it answers black for
-    // anything — so validity is asked of the CSS parser, and the assignment
-    // returns before the colour, the paint or the object's own mirror changes.
+// Apply the native part of a Canvas 2D state assignment. True is the legacy
+// early-return case for an invalid value; false lets ordinary [[Set]] continue.
+bool JsValue::set_canvas_state_property(const std::string& name, JsValue& val) {
+    auto context = canvas_context();
+    if (!context) return false;
     const auto colour_parses = [](const std::string& text) {
         CssColor parsed;
         return CssColor::parse(text, parsed);
@@ -2739,62 +2787,89 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
         if (JsObject* object = property_cell(); object && object->exotic)
             line_width_is_author_shadow = object->exotic->is_author_defined_property(object, name);
     }
-    if (canvas_context() && !line_width_is_author_shadow) {
-        if (name == "fillStyle") {
-            // A style is exactly one of the three: a colour, a gradient or a
-            // pattern. Setting any one clears the other two, so a `fillStyle`
-            // left over from the previous drawing cannot paint under this one.
-            if (val.canvas_gradient_value()) {
-                canvas_context()->fill_gradient = val.canvas_gradient_value();
-                canvas_context()->fill_pattern = nullptr;
-                canvas_context()->fill_paint = val;
-            } else if (val.canvas_pattern_value()) {
-                canvas_context()->fill_pattern = val.canvas_pattern_value();
-                canvas_context()->fill_gradient = nullptr;
-                canvas_context()->fill_paint = val;
-            } else {
-                const std::string text = val.to_string();
-                if (!colour_parses(text)) return true;
-                canvas_context()->fill_gradient = nullptr;
-                canvas_context()->fill_pattern = nullptr;
-                canvas_context()->fill_paint = JsValue();
-                canvas_context()->fill_style = Color::parse(text);
-            }
-        } else if (name == "strokeStyle") {
-            if (val.canvas_gradient_value()) {
-                canvas_context()->stroke_gradient = val.canvas_gradient_value();
-                canvas_context()->stroke_pattern = nullptr;
-                canvas_context()->stroke_paint = val;
-            } else if (val.canvas_pattern_value()) {
-                canvas_context()->stroke_pattern = val.canvas_pattern_value();
-                canvas_context()->stroke_gradient = nullptr;
-                canvas_context()->stroke_paint = val;
-            } else {
-                const std::string text = val.to_string();
-                if (!colour_parses(text)) return true;
-                canvas_context()->stroke_pattern = nullptr;
-                canvas_context()->stroke_gradient = nullptr;
-                canvas_context()->stroke_paint = JsValue();
-                canvas_context()->stroke_style = Color::parse(text);
-            }
-        } else if (name == "lineWidth") {
-            // Web IDL converts the assigned value with ToNumber before the
-            // Canvas setter sees it. Invalid, nonpositive and nonfinite
-            // widths are ignored without changing the native state or mirror.
-            const double width = js_to_number(val);
-            if (!std::isfinite(width) || width <= 0) return true;
-            // The renderer stores a float. Match the browser's saturated
-            // graphics-scalar conversion, then keep that accepted native
-            // value in the own JS mirror rather than the original argument.
-            const double max_width = static_cast<double>(std::numeric_limits<float>::max());
-            const float native_width = static_cast<float>(std::min(width, max_width));
-            canvas_context()->line_width = native_width;
-            val = JsValue::make_number(native_width);
-        } else if (name == "globalCompositeOperation") {
-            const std::string operation = val.to_string();
-            if (!CanvasRenderingContext2D::is_composite_operation_name(operation)) return true;
-            canvas_context()->set_global_composite_operation(operation);
+    // An explicitly defined own lineWidth is ordinary JavaScript state. The
+    // legacy fast path used to skip its native update in this one case.
+    if (name == "lineWidth" && line_width_is_author_shadow) return false;
+
+    JsValue mirror;
+    if (name == "fillStyle") {
+        if (val.canvas_gradient_value()) {
+            context->fill_gradient = val.canvas_gradient_value();
+            context->fill_pattern = nullptr;
+            context->fill_paint = val;
+            mirror = val;
+        } else if (val.canvas_pattern_value()) {
+            context->fill_pattern = val.canvas_pattern_value();
+            context->fill_gradient = nullptr;
+            context->fill_paint = val;
+            mirror = val;
+        } else {
+            const std::string text = val.to_string();
+            if (!colour_parses(text)) return true;
+            context->fill_gradient = nullptr;
+            context->fill_pattern = nullptr;
+            context->fill_paint = JsValue();
+            context->fill_style = Color::parse(text);
+            mirror = JsValue::make_string(text);
         }
+    } else if (name == "strokeStyle") {
+        if (val.canvas_gradient_value()) {
+            context->stroke_gradient = val.canvas_gradient_value();
+            context->stroke_pattern = nullptr;
+            context->stroke_paint = val;
+            mirror = val;
+        } else if (val.canvas_pattern_value()) {
+            context->stroke_pattern = val.canvas_pattern_value();
+            context->stroke_gradient = nullptr;
+            context->stroke_paint = val;
+            mirror = val;
+        } else {
+            const std::string text = val.to_string();
+            if (!colour_parses(text)) return true;
+            context->stroke_pattern = nullptr;
+            context->stroke_gradient = nullptr;
+            context->stroke_paint = JsValue();
+            context->stroke_style = Color::parse(text);
+            mirror = JsValue::make_string(text);
+        }
+    } else if (name == "lineWidth") {
+        const double width = js_to_number(val);
+        if (!std::isfinite(width) || width <= 0) return true;
+        const double max_width = static_cast<double>(std::numeric_limits<float>::max());
+        const float native_width = static_cast<float>(std::min(width, max_width));
+        context->line_width = native_width;
+        val = JsValue::make_number(native_width);
+        mirror = val;
+    } else if (name == "globalCompositeOperation") {
+        const std::string operation = val.to_string();
+        if (!CanvasRenderingContext2D::is_composite_operation_name(operation)) return true;
+        context->set_global_composite_operation(operation);
+        mirror = JsValue::make_string(operation);
+    } else {
+        return false;
+    }
+
+    // HTML's Web IDL attributes are prototype accessors. Their legacy
+    // readback values are internal state, never own JavaScript properties.
+    if (dom::slot(*this, "html2dCanvas"))
+        dom::set_slot(*this, dom::html_canvas_mirror_slot(name), mirror);
+    // A valid legacy assignment falls through to ordinary own-property
+    // storage; an invalid one returned above. The HTML accessor ignores this
+    // result because it is already the selected native setter.
+    return false;
+}
+
+bool JsValue::set_property(const std::string& name, JsValue val) {
+    // HTML canvas state attributes live on the interface prototype. Let
+    // ordinary [[Set]] select an own or authored prototype descriptor before
+    // touching native state; the prototype accessor calls the helper above.
+    // A canvas context lives only in a value's extra block, and plain
+    // writes land on values without one: asking for the block inline first
+    // keeps the two out-of-line reads (and the guarded static they return)
+    // off every ordinary write, with the answer unchanged.
+    if (m_extra) {
+        const bool html_canvas_context = canvas_context() && dom::slot(*this, "html2dCanvas");
+        if (canvas_context() && !html_canvas_context && set_canvas_state_property(name, val)) return true;
     }
 
     if (type == JsType::String || type == JsType::Number || type == JsType::Boolean || type == JsType::Symbol) {

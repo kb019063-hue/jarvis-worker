@@ -84,6 +84,18 @@ public:
     void invalidate_sheet_identity() { if (m_rare) ++m_rare->sheet_connection_epoch; }
     bool sheet_children_suppressed() const { return m_rare && m_rare->suppress_sheet_children; }
     void suppress_sheet_children(bool value) { if (m_rare) m_rare->suppress_sheet_children = value; }
+    /// A `textContent` write on a `<style>` whose text changed makes the
+    /// browser's sheet again from the text, so the sheet the entry holds is
+    /// made again from the text even when a later write brings the text back
+    /// (suite 1143's source round trip). The write is recorded here, under the
+    /// sheet-children suppression of `set_text_content`, and `sheet_of`
+    /// consumes it on its next call.
+    bool take_sheet_text_write() {
+        if (!m_rare || !m_rare->sheet_text_write_pending) return false;
+        m_rare->sheet_text_write_pending = false;
+        return true;
+    }
+    void note_sheet_text_write() { rare().sheet_text_write_pending = true; }
     /// Replaces the name as given. The constructors lower-case an HTML name,
     /// which is what markup means; `createElementNS` keeps the case, and an
     /// HTML element named "DIV" is not a div.
@@ -334,6 +346,40 @@ public:
         return it != m_attributes.end() ? &it->value : nullptr;
     }
 
+    /// CSSOM writes six digits to the public style attribute. The cascade and
+    /// clones may still need the original integer calculation's precision.
+    /// Only an actual change to the public attribute discards that snapshot.
+    const std::string* style_attribute_precision() const {
+        if (!m_rare || m_rare->style_attribute_public.empty() ||
+            m_rare->style_attribute_precise.empty()) return nullptr;
+        const std::string* value = attribute("style");
+        return value && *value == m_rare->style_attribute_public ? &m_rare->style_attribute_precise : nullptr;
+    }
+    const std::string& style_attribute_for_cascade() const {
+        if (const std::string* precise = style_attribute_precision()) return *precise;
+        const std::string* value = attribute("style");
+        return value ? *value : empty_string();
+    }
+    void set_style_attribute_precision(std::string precise) {
+        const std::string* value = attribute("style");
+        if (!value || *value == precise) {
+            clear_style_attribute_precision();
+            return;
+        }
+        Rare& data = rare();
+        data.style_attribute_public = *value;
+        data.style_attribute_precise = std::move(precise);
+    }
+    void copy_style_attribute_precision(const Element& source) {
+        if (const std::string* precise = source.style_attribute_precision())
+            set_style_attribute_precision(*precise);
+    }
+    void clear_style_attribute_precision() {
+        if (!m_rare) return;
+        m_rare->style_attribute_public.clear();
+        m_rare->style_attribute_precise.clear();
+    }
+
     /// The first attribute with this qualified name, whatever its namespace:
     /// what `getAttribute` and `hasAttribute` ask for. Null when there is none.
     const Attribute* find_attribute(const std::string& name) const {
@@ -381,6 +427,30 @@ public:
     /// In the order they were added; see AttributeList.hpp.
     const AttributeList& attributes() const {
         return m_attributes;
+    }
+
+    /// HTML's reflected Element? state for aria-activedescendant. An explicit
+    /// assignment is weak and is checked against the current tree scopes on
+    /// every read; null-namespace attribute mutations forget the assignment.
+    std::shared_ptr<Element> aria_active_descendant_element() const;
+    void set_aria_active_descendant_element(const std::shared_ptr<Element>& target);
+
+    enum class AriaReferenceArray : uint8_t {
+        Controls, DescribedBy, Details, ErrorMessage, FlowTo, LabelledBy, Count
+    };
+    static constexpr std::size_t aria_reference_array_count = static_cast<std::size_t>(AriaReferenceArray::Count);
+    static const char* aria_reference_array_attribute(AriaReferenceArray relationship);
+
+    /// False is null, true with no entries is an empty list. Each relationship
+    /// has independent weak explicit state; the binding owns the frozen JS
+    /// snapshot/cache. A null input removes only its content attribute.
+    bool aria_reference_elements(AriaReferenceArray relationship, std::vector<std::shared_ptr<Element>>& out) const;
+    void set_aria_reference_elements(AriaReferenceArray relationship, const std::vector<std::shared_ptr<Element>>* targets);
+    bool aria_controls_elements(std::vector<std::shared_ptr<Element>>& out) const {
+        return aria_reference_elements(AriaReferenceArray::Controls, out);
+    }
+    void set_aria_controls_elements(const std::vector<std::shared_ptr<Element>>* targets) {
+        set_aria_reference_elements(AriaReferenceArray::Controls, targets);
     }
 
     std::string inner_html() const;
@@ -499,6 +569,62 @@ public:
     bool is_active() const { return m_is_active; }
     void set_active(bool a) { m_is_active = a; }
 
+    /// Text controls commit `change` only when user editing changed their value
+    /// since focus (or the last Enter commit). Programmatic writes are not edits.
+    void begin_text_focus(const std::string& value) {
+        Rare& r = rare();
+        r.text_focus_active = true;
+        r.text_focus_value = value;
+        r.text_user_edited = false;
+    }
+    void note_text_edit() {
+        if (m_rare && m_rare->text_focus_active) m_rare->text_user_edited = true;
+    }
+    bool text_edit_changed(const std::string& value) const {
+        return m_rare && m_rare->text_focus_active && m_rare->text_user_edited &&
+               m_rare->text_focus_value != value;
+    }
+    void acknowledge_text_edit(const std::string& value, bool end_focus = false) {
+        if (!m_rare || !m_rare->text_focus_active) return;
+        m_rare->text_focus_value = value;
+        m_rare->text_user_edited = false;
+        if (end_focus) m_rare->text_focus_active = false;
+    }
+
+    /// HTML popover state: the attribute makes it a popover; its open state is
+    /// separate and starts hidden, even when the attribute is empty or invalid.
+    std::string popover_mode() const {
+        if (is_foreign()) return {};
+        const auto* attr = find_attribute_ns("", "popover");
+        return attr ? normalize_popover_mode(attr->value) : std::string();
+    }
+    bool popover_open() const {
+        return m_rare && m_rare->popover_open && !is_foreign() && has_attribute("popover");
+    }
+    void set_popover_open(bool open) {
+        if (open && popover_mode().empty()) return;
+        if (!m_rare && !open) return;
+        if (m_rare && m_rare->popover_open == open) return;
+        rare().popover_open = open;
+        mark_needs_layout();
+        bump_tree_version();
+    }
+    /// Coalesce toggle events queued in the same task, retaining the first
+    /// old state. The binding posts one event and takes this record there.
+    bool queue_popover_toggle(bool old_open) {
+        if (m_rare && m_rare->popover_toggle_pending) return false;
+        Rare& r = rare();
+        r.popover_toggle_pending = true;
+        r.popover_toggle_old_open = old_open;
+        return true;
+    }
+    bool take_popover_toggle(bool& old_open) {
+        if (!m_rare || !m_rare->popover_toggle_pending) return false;
+        m_rare->popover_toggle_pending = false;
+        old_open = m_rare->popover_toggle_old_open;
+        return true;
+    }
+
     /// A dialog `showModal()` opened. The flag is what `close()` reads to
     /// decide whether the focus goes back: an ordinary `show()` takes no
     /// "previously focused element", so there is nothing for it to give back.
@@ -607,6 +733,11 @@ protected:
     void dump_close(std::ostream& os, const std::string& indent) const override;
 
 private:
+    static std::string normalize_popover_mode(std::string value) {
+        if (value.empty()) return "auto";
+        for (char& c : value) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        return value == "auto" || value == "manual" || value == "hint" ? value : std::string("manual");
+    }
     /// What every change to an attribute does after the list is updated:
     /// layout, the tree version, a form control's state, and the hook that
     /// tells a script (the `Attr` objects and MutationObserver).
@@ -637,12 +768,27 @@ public:
     /// What almost no element has, kept out of the element itself: a page of
     /// 800,000 elements should not pay for three empty strings each.
     struct Rare {
+        std::weak_ptr<Element> explicit_active_descendant;
+        using AriaWeakLists = std::array<std::unique_ptr<std::vector<std::weak_ptr<Element>>>, aria_reference_array_count>;
+        // One pointer in Rare regardless of how many relationships are added.
+        // The table and each list are allocated only on explicit assignment.
+        std::unique_ptr<AriaWeakLists> explicit_aria_arrays;
         uint64_t sheet_connection_epoch{0};
         uint64_t image_load_generation{0};
         bool suppress_sheet_children{false};
+        bool popover_open{false};
+        bool popover_toggle_pending{false};
+        bool popover_toggle_old_open{false};
+        bool text_focus_active{false};
+        bool text_user_edited{false};
+        std::string text_focus_value;
+        bool sheet_text_write_pending{false};
         std::string is_value;
         std::string prefix;
         std::string other_namespace;
+        /// The public style text CSSOM wrote and its exact integer calculations.
+        std::string style_attribute_public;
+        std::string style_attribute_precise;
         /// Layout border widths (stored only when non-zero so Element pays 0 bytes).
         EdgeSizes layout_border;
         EdgeSizes layout_padding;

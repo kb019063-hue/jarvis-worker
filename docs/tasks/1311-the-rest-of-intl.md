@@ -52,22 +52,56 @@ the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
   language's default, and the Unicode extension keywords (`-u-nu-…`,
   `-u-ca-…`) that this phase carries as text. A fifth locale's pattern is a
   measurement against the reference, not a table entry.
-- **`Intl.Collator`**, **`Intl.PluralRules`**, **`Intl.Segmenter`**,
-  **`Intl.DisplayNames`**, **`Intl.RelativeTimeFormat`**,
-  **`Intl.DurationFormat`**. (**`Intl.ListFormat`** landed in
-  [phase 1384](../phases/1384-intl-listformat.md) over the same four
-  locale patterns.)
-- **`Number.prototype.toLocaleString`, `Date.prototype.toLocaleString` and
-  `toLocaleDateString`** still answer their own English-shaped text;
-  `DateTimeFormat` now exists for them to route through, and they do not yet.
+- **`Intl.Segmenter`**'s Han, Hiragana and Hangul *words* — the dictionary
+  that joins them is data the engine does not carry, so they stay possible-word
+  boundaries (`grapheme` is phase 1442's, `word` is phase 1551's, and
+  `sentence` landed in [phase 1578](../phases/1578-intl-segmenter-segments-sentences.md)
+  over Unicode's own `Sentence_Break` table: 512/512 of
+  `SentenceBreakTest.txt`, 40/40 strings against Node's ICU) —
+  **`Intl.RelativeTimeFormat`**, **`Intl.DurationFormat`**. (**`Intl.ListFormat`**
+  landed in [phase 1384](../phases/1384-intl-listformat.md) over the same four
+  locale patterns, and **`Intl.PluralRules`** in
+  [phase 1391](../phases/1391-intl-pluralrules-answers-a-numbers-category.md):
+  both types and the plural ranges, six number-rounding options refused by
+  name, and CLDR's operands answered where ICU approximates past 18
+  significant digits. **`Intl.Collator`** landed in
+  [phase 1427](../phases/1427-intl-collator-compares-the-way-its-options-say.md),
+  over the UCA 17.0 root collation Phase 60 landed: the five options, the
+  requested tag's `-u-kf-` and `-u-kn-` keywords, `compare` as the accessor
+  ECMA-402 makes it, and a `-u-co-` keyword refused by name because the engine
+  carries no tailoring. **`Intl.DisplayNames`** landed in
+  [phase 1486](../phases/1486-intl-displaynames-answers-a-code-in-words.md):
+  the six types, the three styles (`narrow` as ICU redirects it), `fallback`
+  and `languageDisplay`, over a 544-row table of names read out of Node.
+  **`Intl.Segmenter`** landed in
+  [phase 1442](../phases/1442-intl-segmenter.md) for `granularity:
+  "grapheme"` and [phase 1551](../phases/1551-intl-segmenter-segments-words.md)
+  added `"word"`; `"sentence"` still throws a RangeError.
+  **`Intl.RelativeTimeFormat`** landed in
+  [phase 1507](../phases/1507-intl-relativetimeformat.md) for `en` and
+  `en-US` only: the three styles, numeric `auto`, and the rounding ICU
+  uses for this pattern. `en-GB` followed in [phase 1568](../phases/1568-intl-relativetimeformat-en-gb.md),
+  and `de` and `de-DE` in [phase 1600](../phases/1600-intl-relativetimeformat-de.md). `fr`, `ja` and
+  `supportedLocalesOf` are not built.
+- **`Number.prototype.toLocaleString`, `BigInt.prototype.toLocaleString`,
+  `Date.prototype.toLocale{,Date,Time}String`, and `Array` / `%TypedArray%`
+  `toLocaleString` 2-arg forwarding** — done in
+  [phase 1400](../phases/1400-tolocalestring-routes-through-intl.md) over the
+  four locale patterns (with `Intl.NumberFormat` `ToNumeric` exact `BigInt`
+  formatting and ECMA-402 §11.1.1 `ToDateTimeOptions`); remaining
+  `intl402/Number` (1/7) and `intl402/BigInt` (3/11) failures require
+  **significant digits** (`maximumSignificantDigits`), listed above.
 
 ## Files
 
 `src/js/BuiltinsIntl.cpp`, `include/litebird/js/BuiltinsIntl.hpp`,
+`src/js/BuiltinsNumber.cpp`, `src/js/BuiltinsBigInt.cpp`,
+`src/js/BuiltinsDate.cpp`, `src/js/BuiltinsArray.cpp`, `src/js/TypedArray.cpp`,
 `tests/suites/1311-intl-numberformat.cpp`,
 `tests/suites/1321-intl-datetimeformat.cpp`,
 `tests/suites/1354-intl-datetimeformat-bce-years-and-clip-bounds.cpp`,
-`tests/suites/1364-component-options-answer-their-own-patterns.cpp`
+`tests/suites/1364-component-options-answer-their-own-patterns.cpp`,
+`tests/suites/1400-tolocalestring-routes-through-intl.cpp`
 
 ## Described in
 
@@ -78,8 +112,10 @@ the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
 [phase 1354](../phases/1354-intl-datetimeformat-at-the-ends-of-a-date-s-range.md),
 [finding 1354](../findings/1354-a-year-before-one-had-no-way-to-be-written.md),
 [phase 1384](../phases/1384-intl-listformat.md),
-[finding 1384](../findings/1384-intl-listformat.md);
-ECMA-402 §6.2 (canonicalization), §9 (`LookupMatcher`), §14 (`ListFormat`), §16 (`NumberFormat`);
+[finding 1384](../findings/1384-intl-listformat.md),
+[phase 1400](../phases/1400-tolocalestring-routes-through-intl.md),
+[finding 1400](../findings/1400-tolocalestring-bypassed-intl.md);
+ECMA-402 §6.2 (canonicalization), §9 (`LookupMatcher`), §11.1.1 (`ToDateTimeOptions`), §14 (`ListFormat`), §16 (`NumberFormat`), §19 (`toLocaleString`);
 `ROADMAP.md` Wave 2 row 10 (`Unicode / Intl`).
 
 ## Note

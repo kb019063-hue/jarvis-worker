@@ -251,6 +251,34 @@ inline bool is_html_element(const Node& node, const char* tag) {
 #define LITEBIRD_DOM_TAG(name, tag) \
     inline bool name(const Node& node) { return ::litebird::dom::is_html_element(node, tag); }
 
+/// `scrollWidth`/`scrollHeight` of an element, in its own CSS pixels: the
+/// scrollable overflow, rounded to nearest and divided by the zoom the box was
+/// laid out at (Phases 1295 and 1355). One definition, so a scroll offset — an
+/// element's or the document's — clamps against exactly what the getters answer.
+struct ScrollArea {
+    float width;
+    float height;
+};
+ScrollArea scroll_area(const Element& element);
+
+/// A horizontal scroll offset, clamped to what a box can scroll — on the side
+/// its writing direction runs to. A left-to-right scroller moves rightward from
+/// zero, `[0, limit]`; a right-to-left one moves **leftward** from zero, into
+/// `[-limit, 0]`, so `100` stays `0` and `-100` is `-100` (CSSOM View §7;
+/// Chromium 158, 27 December 2026). A value that is not a number is `0`.
+double clamp_scroll_offset(double want, double limit, bool leftward);
+
+/// Whether this box's own computed `direction` is `rtl` — the box that decides
+/// a scroller's leftward origin (`Element.scrollLeft`, `scrollTo`, `scrollBy`).
+bool scrolls_leftward(Realm& realm, Element& element);
+
+/// Whether the **page** scrolls leftward — and the answer is the *body*'s
+/// direction, not the root element's: `<html dir="ltr"><body dir="rtl">` puts
+/// the page's offsets on the negative side in Chromium 158, and `<html
+/// dir="rtl"><body dir="ltr">` keeps them positive. The root element answers
+/// when the document has no body with a box.
+bool viewport_scrolls_leftward(Realm& realm, Document& document);
+
 inline std::shared_ptr<Element> shared(Element& element) {
     return std::static_pointer_cast<Element>(element.shared_from_this());
 }
@@ -335,6 +363,14 @@ std::size_t utf16_length(const std::string& text);
 const JsValue* slot(const JsValue& owner, const std::string& name);
 void set_slot(const JsValue& owner, const std::string& name, JsValue value);
 void clear_slot(const JsValue& owner, const std::string& name);
+
+// HTML canvas readback mirrors live in internal slots, not in the context's
+// property table. Web IDL state attributes belong to the interface prototype;
+// keeping their legacy string/readback values here must not make them own
+// JavaScript properties.
+inline std::string html_canvas_mirror_slot(const std::string& name) {
+    return "%html:canvas:" + name;
+}
 /// The object in `owner`'s slot `name`, made by `make` the first time: how
 /// `element.classList === element.classList` holds.
 JsValue cached(const JsValue& owner, const std::string& name, const std::function<JsValue()>& make);
@@ -393,10 +429,18 @@ template <typename Fn> JsValue make_function(Realm& realm, const char* name, int
     Realm* r = &realm;
     return js_make_native(name, length, [r, fn](Args args) -> JsValue {
         if (!r->alive) return JsValue::make_undefined();
-        JsIntrinsics* prev_intrinsics = &JsIntrinsics::get();
+        // Whose call this is: the realm that was current before the call, not
+        // the realm the built-in belongs to. Since Phase 1530 a call makes the
+        // callee's realm current (CallRealmScope), so `get()` here would
+        // answer with this interface's own realm and every operation that
+        // asks who called it -- `postMessage`'s source, a reaction's
+        // initiator -- would name the wrong one. `js_caller_realm()` is that
+        // earlier realm, and is null outside any call.
+        JsIntrinsics* prev_intrinsics = js_caller_realm();
+        if (!js_intrinsics_alive(prev_intrinsics)) prev_intrinsics = &JsIntrinsics::get();
         JsIntrinsics* prev_caller = caller_intrinsics_slot();
         caller_intrinsics_slot() = prev_intrinsics;
-        if (r->intrinsics) JsIntrinsics::set_current(r->intrinsics);
+        if (r->intrinsics && js_intrinsics_alive(r->intrinsics)) JsIntrinsics::set_current(r->intrinsics);
         struct RestoreIntrinsics {
             JsIntrinsics* prev;
             JsIntrinsics* caller;
@@ -765,8 +809,15 @@ bool is_event_target(Realm& realm, const JsValue& value);
 /// Runs `algorithm` when `signal` (an AbortSignal) aborts. False when
 /// `signal` is not one; `aborted` says whether it has aborted already.
 bool on_abort(const JsValue& signal, std::function<void()> algorithm, bool& aborted);
+/// A signal whose controller no script holds, how the engine aborts it, and
+/// why a signal aborted (undefined when it has not).
+JsValue new_abort_signal(Realm& realm);
+void abort_signal(Realm& realm, const JsValue& signal, const JsValue& reason);
+JsValue abort_signal_reason(const JsValue& signal);
 /// Milliseconds since the realm's time origin.
 double time_now(Realm& realm);
+/// The realm's `Performance` object: hr-time's window clock, one per realm.
+JsValue performance_object(Realm& realm);
 /// `window.event`: the event whose listener is running, or undefined.
 JsValue current_event(Realm& realm);
 /// Dispatches `event` at `target` (a node object, the window or any other
@@ -824,6 +875,11 @@ void set_attribute_from_script(Realm& realm, Element& element, const std::string
 // --- DomStyleBindings.cpp ---------------------------------------------------------
 /// A connected stylesheet owner's null-namespace media attribute was written.
 void note_style_media_attribute_changed(Realm& realm, Element& element);
+/// `HTMLStyleElement.prototype.disabled` (HTML §4.2.6): the IDL property
+/// delegates to the associated sheet's disabled flag, not to a content
+/// attribute.
+bool style_element_disabled_get(Realm& realm, Element& element);
+void style_element_disabled_set(Realm& realm, Element& element, bool value);
 void register_style_interfaces();
 JsValue inline_style(Realm& realm, Element& element);
 /// `getComputedStyle(element, pseudoElt)`: the element's own computed style,
@@ -881,6 +937,12 @@ bool blob_bytes(const JsValue& value, std::string& out);
 JsValue make_blob(Realm& realm, const std::string& bytes, const std::string& type);
 /// A new File holding `bytes`.
 JsValue make_file(Realm& realm, const std::string& bytes, const std::string& name, const std::string& type);
+/// A File whose type is the one a body's part carries: kept as written
+/// (`TEXT/PLAIN` stays upper case, `text / plain` keeps its spaces), and
+/// empty only when it holds a character outside printable ASCII — which is
+/// what the browser answers for a part's Content-Type, where a File a
+/// script constructs lower-cases its own.
+JsValue make_file_from_part(Realm& realm, const std::string& bytes, const std::string& name, const std::string& type);
 /// A File with the bytes and type of `blob` and the name `name`.
 JsValue file_from_blob(Realm& realm, const JsValue& blob, const std::string& name);
 std::string file_name(const JsValue& file);
@@ -910,6 +972,15 @@ bool is_form_data(const JsValue& value);
 /// a FormData's entries into `bytes_out` (RFC 7578) and the `content-type` value
 /// to put in `content_type_out`. False when `value` is not a FormData.
 bool form_data_body_init(const JsValue& value, std::string& bytes_out, std::string& content_type_out);
+/// The other direction, which `Request.prototype.formData()` and
+/// `Response.prototype.formData()` read a body with: `multipart/form-data`
+/// (RFC 7578, parsed as Chromium's `MultipartParser` parses it) or
+/// `application/x-www-form-urlencoded` (the URL encoding parser). False, with
+/// `error` the sentence the browser rejects with, when the type is neither or
+/// the body does not parse. `present` is false for a body that has no bytes at
+/// all, which the browser words differently.
+bool form_data_from_body(Realm& realm, const std::string& content_type, const std::string& bytes, bool present,
+                         JsValue& out, std::string& error);
 /// What a click does besides its listeners: the standard's activation
 /// behaviour. `before` runs ahead of the dispatch (a checkbox changes first)
 /// and returns what `after` needs to finish or undo it.
@@ -926,9 +997,13 @@ void after_click(Realm& realm, Activation& activation, const JsValue& event, boo
 /// (`form[0]`, `select[2]`); null for the elements that compute nothing.
 std::shared_ptr<JsExotic> element_exotic(Realm& realm, Element& element);
 /// Focus, as `element.focus()` and `blur()` do it.
+bool text_change_control(const Element& element);
 void focus_element(Realm& realm, Element* element, const std::shared_ptr<Document>& blur_in = nullptr);
 /// Run HTML's dialog close steps without dispatching an author-overridable method.
 void close_dialog(Realm& realm, Element& dialog, const JsValue& return_value);
+/// HTML popover state and declarative invoker activation.
+bool set_popover_visibility(Realm& realm, Element& element, bool open);
+void activate_popover(Realm& realm, Element& invoker);
 bool is_focusable(const Element& element);
 /// form.reset() and form.requestSubmit(submitter).
 void reset_form(Realm& realm, Element& form);
@@ -1030,6 +1105,11 @@ bool image_element_complete(const Element& element);
 JsValue iframe_content_window(Realm& caller_realm, Element& iframe);
 JsValue iframe_content_document(Realm& caller_realm, Element& iframe);
 Realm* browsing_realm_of(const Document& document);
+/// True when `document` is the retained document of a removed frame: the
+/// realm made for it stands and is alive, but detached, so
+/// `browsing_realm_of` answers null for it. A document with no realm at all
+/// (DOMParser's, an XML tree) is not one. Phase 1498.
+bool document_is_detached_frame(const Document& document);
 bool same_effective_origin(const Realm& a, const Realm& b);
 void register_interpreter_for_realm(uint64_t realm_id, void* interp);
 void* find_interpreter_for_realm(uint64_t realm_id);
@@ -1059,6 +1139,10 @@ private:
     Realm& m_realm;
     Node* m_previous;
 };
+/// Attach the branded internal-defaults object to an eligible autonomous
+/// custom element. Enforces definition, disabled-feature and one-attachment gates.
+JsValue attach_element_internals(Realm& realm, Element& element);
+
 /// `window.customElements`.
 JsValue custom_elements_object(Realm& realm);
 /// Asks for `element` to be upgraded if a definition for it exists. Like

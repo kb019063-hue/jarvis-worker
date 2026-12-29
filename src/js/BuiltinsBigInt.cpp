@@ -4,6 +4,7 @@
 // validation, and the exact wording V8 answers with.
 
 #include "litebird/js/BigInt.hpp"
+#include "litebird/js/BuiltinsIntl.hpp"
 #include "litebird/js/JsBuiltins.hpp"
 #include "litebird/js/Heap.hpp"
 #include "litebird/js/JsOps.hpp"
@@ -15,11 +16,9 @@ using Args = const std::vector<JsValue>&;
 
 namespace {
 
-// ToBigInt (§7.1.27): what `BigInt(v)` and the `int` operand of
-// asIntN/asUintN ask for. An Object converts with the Number hint — V8's
-// own probe says so (`BigInt({[Symbol.toPrimitive]: h => …})` sees "number",
-// and valueOf answers before toString).
-JsValue to_bigint(const JsValue& value) {
+// ToBigInt (§7.1.13) when allow_number is false (BigInt.asIntN / asUintN),
+// or BigInt(value) (§21.2.1.1) conversion when allow_number is true.
+JsValue to_bigint(const JsValue& value, bool allow_number) {
     JsValue v = value;
     if (v.is_object_like()) v = js_to_primitive(v, JsPrimitiveHint::Number);
     switch (v.type) {
@@ -28,7 +27,8 @@ JsValue to_bigint(const JsValue& value) {
         case JsType::String:
             return bigint_from_string(v.string_val.view());
         case JsType::Number:
-            return bigint_from_number(v.number_val);
+            if (allow_number) return bigint_from_number(v.number_val);
+            js_throw_type_error("Cannot convert " + js_describe_thrown(v) + " to a BigInt");
         case JsType::Boolean:
             // true is 1n, false is 0n — the digit, not a sign.
             return v.bool_val ? bigint_make(false, {1}) : bigint_make(false, {});
@@ -73,12 +73,16 @@ void install_bigint_builtins(JsIntrinsics& realm) {
     // the prototype's creation, next to Symbol.prototype's.
 
     // ---- Constructor ------------------------------------------------------
-    // Callable, never a constructor: `new BigInt` is "BigInt is not a
-    // constructor", `BigInt()` converts as the spec's ToBigInt says.
+    // §21.2.1.1: BigInt implements [[Construct]] (so isConstructor(BigInt) is
+    // true and `class extends BigInt` is accepted), and throws TypeError as its
+    // very first step whenever NewTarget is not undefined.
     JsValue bigint_ctor = js_make_native("BigInt", 1, [](Args args) {
-        return to_bigint(args.empty() ? JsValue::make_undefined() : args[0]);
+        if (JsValue::current_is_construct()) {
+            js_throw_type_error("BigInt is not a constructor");
+        }
+        return to_bigint(args.empty() ? JsValue::make_undefined() : args[0],
+                         /*allow_number=*/true);
     });
-    bigint_ctor.mark_not_constructor();
     bigint_ctor.define_property("prototype", js_object_value(bp), 0);
     js_define_hidden(bp, "constructor", bigint_ctor);
 
@@ -86,11 +90,9 @@ void install_bigint_builtins(JsIntrinsics& realm) {
     // Defined in the order the standard lists them (§32.6.3), which is the
     // order V8's ownKeys answers in: constructor, toLocaleString, toString,
     // valueOf.
-    js_define_method(bp, "toLocaleString", 0, [](Args) {
-        // The plain digits: no locale grouping here, so a corpus run never
-        // depends on the build's ICU data.
-        const BigIntData& digits = *this_bigint("toLocaleString").big_int_value();
-        return JsValue::make_string(bigint_to_string(digits));
+    js_define_method(bp, "toLocaleString", 0, [](Args args) {
+        const JsValue receiver = this_bigint("toLocaleString");
+        return intl_to_locale_string_number(receiver, js_arg(args, 0), js_arg(args, 1));
     });
     js_define_method(bp, "toString", 0, [](Args args) {
         const BigIntData& digits = *this_bigint("toString").big_int_value();
@@ -114,12 +116,12 @@ void install_bigint_builtins(JsIntrinsics& realm) {
     // ---- asUintN / asIntN -------------------------------------------------
     js_define_method(bigint_ctor, "asUintN", 2, [](Args args) {
         const uint64_t bits = to_index_bits(js_arg(args, 0));
-        const JsValue integer = to_bigint(js_arg(args, 1));
+        const JsValue integer = to_bigint(js_arg(args, 1), /*allow_number=*/false);
         return bigint_as_uint_n(bits, *integer.big_int_value());
     });
     js_define_method(bigint_ctor, "asIntN", 2, [](Args args) {
         const uint64_t bits = to_index_bits(js_arg(args, 0));
-        const JsValue integer = to_bigint(js_arg(args, 1));
+        const JsValue integer = to_bigint(js_arg(args, 1), /*allow_number=*/false);
         return bigint_as_int_n(bits, *integer.big_int_value());
     });
 

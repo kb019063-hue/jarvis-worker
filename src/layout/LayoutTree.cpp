@@ -1,4 +1,5 @@
 #include "litebird/layout/LayoutTree.hpp"
+#include "litebird/render/PaintCommand.hpp"
 #include "litebird/css/DocumentStyles.hpp"
 #include "litebird/dom/Document.hpp"
 #include "litebird/dom/FormState.hpp"
@@ -523,13 +524,13 @@ void normalize_block_children(
         box->box_type != BoxType::TableCellNode) return;
     if (box->children.empty()) return;
 
-    // An out-of-flow box is not part of the flow: it neither joins an inline
-    // run nor splits one (finding 940). `establishes_ifc` skips such children
-    // the same way, so a blockified `position: absolute` span among text
-    // leaves the paragraph one line -- Chromium 158 keeps `abcd efgh` on a
-    // single line with the span at (100,120) above it. Counting it as a
-    // block here would wrap each side of it into its own anonymous block and
-    // break the line in two.
+    // An out-of-flow box is not part of the flow and never splits an inline
+    // run (finding 940). Keep it in the adjacent anonymous inline run as a
+    // zero-width marker, though, so layout can record the line's static
+    // position before skipping it. `establishes_ifc` and the inline collector
+    // ignore the box for line breaking, so a blockified `position: absolute`
+    // span among text leaves the paragraph one line -- Chromium 158 keeps
+    // `abcd efgh` on a single line with the span at (100,120) above it.
     auto in_flow = [](const std::shared_ptr<LayoutBox>& ch) {
         // A `list-item`'s marker box is out of the flow as an out-of-flow box
         // is (finding 940's rule for it): it neither joins an inline run nor
@@ -556,42 +557,73 @@ void normalize_block_children(
     std::shared_ptr<LayoutBox> current_anon = nullptr;
     SharedComputedStyle anon_style;
 
-    for (const auto& ch : box->children) {
-        if (!in_flow(ch) || (ch && ch->style && ch->style->is_floated())) {
-            // Kept where it is, between the runs: the box is out of the flow
-            // and the inline formatting context skips it when it lays the
-            // runs out (finding 940). A float is out of the flow as well
-            // (CSS 2.1 §9.5): it is shifted to the left or right of the
-            // current line box, and the line is laid out around it, so it
-            // does not end the run either. Chromium 158 keeps an
-            // `inline-block`, a float and a word on one line of 20px in a
-            // 300px block, where a run split at the float put the word on a
-            // second line and the block stood 40px tall. `layout_block`
-            // places a float that follows a run on the run's last line when
-            // it fits there and lays the run out again around it.
+    auto ensure_inline_run = [&]() {
+        if (current_anon) return;
+        if (!anon_style) {
+            anon_style = pool.inherited_only(parent_style, Display::Block);
+        }
+        current_anon = LayoutBox::create_anonymous(anon_style);
+        normalized.push_back(current_anon);
+    };
+
+    for (size_t i = 0; i < box->children.size(); ++i) {
+        const auto& ch = box->children[i];
+        if (ch && ch->style && ch->style->is_floated()) {
+            // Kept where it is, between the runs: a float is out of the flow as
+            // well (CSS 2.1 §9.5) — it is shifted to the left or right of the
+            // current line box, and the line is laid out around it, so it does
+            // not end the run either. Chromium 158 keeps an `inline-block`, a
+            // float and a word on one line of 20px in a 300px block, where a
+            // run split at the float put the word on a second line and the
+            // block stood 40px tall. `layout_block` places a float that follows
+            // a run on the run's last line when it fits there and lays the run
+            // out again around it.
             normalized.push_back(ch);
             continue;
         }
-        bool is_block_level = is_block_level_box(*ch);
-        if (is_block_level) {
+        if (!in_flow(ch)) {
+            // An out-of-flow box is not part of the flow: it neither joins an
+            // inline run nor splits one (finding 940). An originally inline-level
+            // one still has a static position in the line it would have been in
+            // (CSS 2.1 §10.3.7), so it joins the adjacent anonymous run as a
+            // zero-width marker; the collector keeps it in source order and the
+            // line pass reads the pen without making a fragment. An originally
+            // block-level one keeps the block flow's cursor and stays a sibling.
+            // If a block precedes an inline-level marker, look ahead past
+            // out-of-flow and collapsible whitespace children so the marker
+            // joins the next inline run rather than sitting between blocks.
+            bool belongs_to_inline_run = false;
+            if (ch && ch->style && ch->style->out_of_flow_was_inline_level) {
+                belongs_to_inline_run = static_cast<bool>(current_anon);
+                for (size_t j = i + 1; !belongs_to_inline_run && j < box->children.size(); ++j) {
+                    if (!in_flow(box->children[j]) ||
+                        is_whitespace_text_box(*box->children[j])) {
+                        continue;
+                    }
+                    belongs_to_inline_run = !is_block_level_box(*box->children[j]);
+                }
+            }
+            if (belongs_to_inline_run) {
+                ensure_inline_run();
+                current_anon->append_child(ch);
+            } else {
+                normalized.push_back(ch);
+            }
+            continue;
+        }
+        if (is_block_level_box(*ch)) {
             current_anon = nullptr;
             normalized.push_back(ch);
         } else {
             // Whitespace that survived drop_collapsible_whitespace stands
             // between two inline children, so it stays in their group.
-            if (!current_anon) {
-                if (!anon_style) {
-                    anon_style = pool.inherited_only(parent_style, Display::Block);
-                }
-                current_anon = LayoutBox::create_anonymous(anon_style);
-                // The box a block sibling's arrival split the inline run
-                // into (CSS 2.1 §9.2.2.1): its height is its content's and
-                // must not swallow the percentage heights inside it -- they
-                // are shares of the height this run's parent was laid out
-                // against (row 111, `split_from_inline`).
-                current_anon->split_from_inline = true;
-                normalized.push_back(current_anon);
-            }
+            ensure_inline_run();
+            // The box a block sibling's arrival split the inline run into
+            // (CSS 2.1 §9.2.2.1): its height is its content's and must not
+            // swallow the percentage heights inside it -- they are shares of
+            // the height this run's parent was laid out against (row 111,
+            // `split_from_inline`).
+            current_anon->split_from_inline = true;
             current_anon->append_child(ch);
         }
     }
@@ -677,16 +709,78 @@ std::shared_ptr<LayoutBox> blockified_element_item(const std::shared_ptr<LayoutB
 // Whether the element's inline box is the only box of its element among a
 // container's children. `split_inline_box_around_blocks` gives an inline
 // element that contains a block-level child several boxes — the inline
-// pieces beside the blocks — and those are not one item here: the piece and
-// its siblings stay what they were, which is what they were before this
-// blockification existed, rather than becoming several block items where
-// the browser lays one.
+// pieces beside the lifted blocks — and those are gathered back into one
+// item by `split_item_element`/`blockified_split_element_item` below
+// (Phase 1631); this asks only whether what is left is the unsplit case
+// `blockified_element_item` above handles.
 bool inline_box_is_its_element_only_box(const std::shared_ptr<LayoutBox>& inline_box,
                                         const std::vector<std::shared_ptr<LayoutBox>>& siblings) {
     for (const auto& other : siblings) {
         if (other && other != inline_box && other->node == inline_box->node) return false;
     }
     return true;
+}
+
+// The inline element of a flex or grid container a child box belongs to
+// through the split of `split_inline_box_around_blocks` (Phase 1631): an
+// inline piece of the element, or a block-level descendant the split lifted
+// beside the pieces. The element is the ancestor-or-self of the box's node
+// whose own parent is the container's element. A genuine block child of the
+// container answers null (it is its own item, its parent the container),
+// and so does a box of a descendant of a block item, which is never a child
+// of the container to begin with. Out-of-flow and floated boxes are not
+// lifted by the split and are no part of the item.
+std::shared_ptr<Element> split_item_element(const std::shared_ptr<LayoutBox>& container,
+                                            const std::shared_ptr<LayoutBox>& ch) {
+    if (!container || !container->node || !container->node->is_element() ||
+        !ch || !ch->node || !ch->node->is_element() || !ch->style ||
+        ch->style->is_out_of_flow() || ch->style->is_floated()) {
+        return nullptr;
+    }
+    for (auto anc = ch->node; anc; anc = anc->parent()) {
+        if (anc == container->node) return nullptr;
+        if (anc->parent() != container->node) continue;
+        if (anc == ch->node) {
+            // The box itself: only an inline piece carries its element here.
+            if (ch->box_type == BoxType::InlineNode && ch->style->is_inline()) {
+                return std::static_pointer_cast<Element>(anc);
+            }
+            return nullptr;
+        }
+        // A lifted descendant: the ancestor is the item's element. That it
+        // was an inline box is settled by a piece of it in the same run,
+        // which `blockified_split_element_item` requires.
+        return std::static_pointer_cast<Element>(anc);
+    }
+    return nullptr;
+}
+
+// One flex or grid item for a split inline element and the lifted blocks
+// beside its pieces: the element's own style with `display: block` (as
+// `blockified_element_item`), its pieces inside it shedding the box model
+// the item carries, and the in-flow run between the blocks wrapped as a
+// block container's mixed children are (`normalize_block_children`), so the
+// text stands as line boxes above and below the blocks. Phase 1631: before
+// this, the pieces and the lifted block were separate items in a row —
+// `<span>before<div style="height:30px">in</div>after</span>` of an
+// inline-flex was three items 78.27px wide and 30px high, where the browser
+// lays one item 54px high (the two 12px lines and the block).
+std::shared_ptr<LayoutBox> blockified_split_element_item(
+        const std::shared_ptr<LayoutBox>& piece,
+        const std::vector<std::shared_ptr<LayoutBox>>& run,
+        ComputedStylePool& pool) {
+    ComputedStyle item_style = *piece->style;
+    item_style.display = Display::Block;
+    SharedComputedStyle interned = pool.intern(std::move(item_style));
+    auto item = LayoutBox::create_block(piece->node, interned);
+    for (const auto& ch : run) {
+        if (ch && ch->node == piece->node && ch->box_type == BoxType::InlineNode && ch->style) {
+            ch->style = pool.inherited_only(ch->style, Display::Inline);
+        }
+        item->append_child(ch);
+    }
+    normalize_block_children(item, item->style, pool);
+    return item;
 }
 
 // CSS Flexbox 1 §4 and CSS Grid 1 §4: each in-flow child of a flex or grid
@@ -727,6 +821,54 @@ void normalize_flex_or_grid_children(const std::shared_ptr<LayoutBox>& box,
     bool preceded_by_kept_text = false;
     bool changed = false;
 
+    // An inline element child split around block-level descendants
+    // (`split_inline_box_around_blocks`) stands among the container's
+    // children as its inline pieces with the lifted blocks between and
+    // around them. Gather each such run — consecutive boxes of one element
+    // (`split_item_element`) holding at least one of its pieces — back into
+    // the one blockified item it is in the browser (Phase 1631), before the
+    // walk below items what is left. Three separate children that merely
+    // stand in a row (`<span>before</span><div>…</div><span>after</span>`)
+    // are not gathered: the block's parent is the container, so it belongs
+    // to no inline element's run.
+    {
+        std::vector<std::shared_ptr<LayoutBox>> gathered;
+        gathered.reserve(box->children.size());
+        for (std::size_t i = 0; i < box->children.size();) {
+            const auto& ch = box->children[i];
+            const auto element = split_item_element(box, ch);
+            std::size_t j = i + 1;
+            std::shared_ptr<LayoutBox> piece = nullptr;
+            if (element) {
+                if (ch->node == element && ch->box_type == BoxType::InlineNode) piece = ch;
+                while (j < box->children.size() &&
+                       split_item_element(box, box->children[j]) == element) {
+                    const auto& next = box->children[j];
+                    if (!piece && next->node == element &&
+                        next->box_type == BoxType::InlineNode) {
+                        piece = next;
+                    }
+                    ++j;
+                }
+            }
+            if (piece && j > i + 1) {
+                const std::vector<std::shared_ptr<LayoutBox>> run(
+                    box->children.begin() + static_cast<std::ptrdiff_t>(i),
+                    box->children.begin() + static_cast<std::ptrdiff_t>(j));
+                gathered.push_back(blockified_split_element_item(piece, run, pool));
+                changed = true;
+                i = j;
+                continue;
+            }
+            gathered.push_back(ch);
+            ++i;
+        }
+        if (changed) {
+            box->children = std::move(gathered);
+            for (auto& ch : box->children) ch->parent = box;
+        }
+    }
+
     for (const auto& ch : box->children) {
         const bool is_text = ch && ch->style && ch->box_type == BoxType::TextNode &&
                              !ch->style->is_out_of_flow();
@@ -735,9 +877,10 @@ void normalize_flex_or_grid_children(const std::shared_ptr<LayoutBox>& box,
             // (CSS Display 3 §2.7): Chromium 158 gives the `span` of
             // `nav { display: flex }` a 24x12 rectangle and `display: block`.
             // Out of flow or floated, it is not an item; its box stays what
-            // it was. A split element's pieces are not items of their own
-            // (`inline_box_is_its_element_only_box`), and a `br` or a `wbr`
-            // stays in the run of text (`element_stays_in_the_text_run`).
+            // it was. A split element's pieces and lifted blocks were
+            // gathered into one item above (`blockified_split_element_item`),
+            // so what reaches here is an unsplit element, and a `br` or a
+            // `wbr` stays in the run of text (`element_stays_in_the_text_run`).
             if (ch && ch->node && ch->box_type == BoxType::InlineNode && ch->style &&
                 ch->style->is_inline() && !ch->style->is_out_of_flow() && !ch->style->is_floated() &&
                 !element_stays_in_the_text_run(ch->node) &&
@@ -1212,6 +1355,7 @@ std::shared_ptr<ImageData> load_image_and_animation_for_element(const Element& e
     if (src.empty()) return nullptr;
 
     if (starts_with_data_scheme(src)) {
+        if (doc && !doc->csp().allows_url("img-src", src, doc->url())) return nullptr;
         MimeType mime;
         std::string body;
         if (!process_data_url(src, mime, body)) return nullptr;
@@ -1258,6 +1402,7 @@ std::shared_ptr<ImageData> load_image_and_animation_for_element(const Element& e
 
     const std::string resolved = ResourceLoader::resolve_url(ctx.base_url, src);
     if (resolved.empty()) return nullptr;
+    if (doc && !doc->csp().allows_url("img-src", resolved, doc->url())) return nullptr;
 
     if (doc) {
         bool in_cache = false;
@@ -1477,14 +1622,16 @@ void LayoutTree::build_boxes(
         }
 
         // Synthesize visual content for void/form controls (<input>, <select>, dirty <textarea>).
+        // Checkbox/radio ASCII is the terminal fallback for native appearance;
+        // appearance:none removes it without removing the control's box.
         if (!element->is_foreign() && tag == "input") {
             const std::string itype = forms::input_type(*element);
             SharedComputedStyle ctrl_style = pool.inherited_only(style, Display::Inline);
             std::string label;
             if (itype == "checkbox") {
-                label = forms::checked(*element) ? "[x]" : "[ ]";
+                if (style->appearance != Appearance::None) label = forms::checked(*element) ? "[x]" : "[ ]";
             } else if (itype == "radio") {
-                label = forms::checked(*element) ? "(*)" : "( )";
+                if (style->appearance != Appearance::None) label = forms::checked(*element) ? "(*)" : "( )";
             } else if (itype == "submit" || itype == "reset" || itype == "button") {
                 label = forms::value(*element);
                 if (label.empty()) {
@@ -2156,8 +2303,9 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
             // is this box when it is positioned or transformed (Phase 1074).
             const bool transformed = box->style && box->style->has_transform;
             const bool is_layer = box->style && (box->style->is_positioned() || transformed);
-            el->set_layout_layer(is_layer, transformed ? box->style->transform_matrix.e : 0.0f,
-                                 transformed ? box->style->transform_matrix.f : 0.0f);
+            const TransformMatrix2D layer_matrix = transformed ? box_transform_matrix(*box) : TransformMatrix2D();
+            el->set_layout_layer(is_layer, transformed ? layer_matrix.e : 0.0f,
+                                 transformed ? layer_matrix.f : 0.0f);
         }
 
         // Synchronize inline elements (`<span>`, `<a>`, `<b>`, ...) and inline images from IFC fragments.
@@ -2213,12 +2361,14 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                                 // the box has a fragment on, rather than
                                 // counting a painted spacer twice.
                                 const ComputedStyle& is = *cur->style;
+                                // The used border (a width under a style that draws nothing is no edge).
+                                const EdgeSizes is_bdr = used_border(is.border_width, is.border_style);
                                 const bool spacer_painted =
                                     (is.is_visible() && !is.background_color.is_transparent()) ||
-                                    (is.is_visible() && (is.border_width.left > 0.0f ||
-                                                         is.border_width.top > 0.0f ||
-                                                         is.border_width.right > 0.0f ||
-                                                         is.border_width.bottom > 0.0f));
+                                    (is.is_visible() && (is_bdr.left > 0.0f ||
+                                                         is_bdr.top > 0.0f ||
+                                                         is_bdr.right > 0.0f ||
+                                                         is_bdr.bottom > 0.0f));
                                 Rect border_rect = frag.rect;
                                 border_rect.x -= descendant_shift_x;
                                 border_rect.y -= descendant_shift_y;
@@ -2253,16 +2403,17 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                                 // (finding 1212).
                                 const float content = inline_content_height(is);
                                 // CSS 2.1 §10.8.1: half of the leading stands
-                                // above the content area, half below it, so a
-                                // box in a 30px line stands 5.5px down its line
-                                // and not at the line's top. Chromium 158 puts
-                                // it there and floors the edge: a span in a
-                                // 30px line at `font: 16px monospace` is at
+                                // above the content area, half below it. The
+                                // leading belongs to this inline box's own
+                                // line-height, not to a taller line made by a
+                                // different font beside it; when this box grows
+                                // the line, the two heights are the same.
+                                // Chromium 158 puts a span in a 30px line at
                                 // y=5 within the line, `line-height: 8px` at
                                 // y=-6, and `line-height: 12px` at y=-4
-                                // (finding 1253).
+                                // (finding 1253), and floors the edge.
                                 border_rect.y = std::floor(
-                                    border_rect.y + (line.rect.height - content) / 2.0f);
+                                    border_rect.y + (is.effective_line_height() - content) / 2.0f);
                                 border_rect.height = content;
                                 // The vertical edges stand outside every
                                 // fragment: an inline's top and bottom padding
@@ -2270,8 +2421,8 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                                 // over, painted spacer or not. The horizontal
                                 // edges are the ones a painted spacer already
                                 // carries.
-                                border_rect.y -= is.border_width.top + is.padding.top;
-                                border_rect.height += is.border_width.top + is.border_width.bottom +
+                                border_rect.y -= is_bdr.top + is.padding.top;
+                                border_rect.height += is_bdr.top + is_bdr.bottom +
                                                       is.padding.top + is.padding.bottom;
                                 if (!spacer_painted) {
                                     // The horizontal edges do not stand
@@ -2281,8 +2432,8 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                                     // -- so they wait for the flush below.
                                     PendingEdgeRect entry;
                                     entry.rect = border_rect;
-                                    entry.grow_left = is.border_width.left + is.padding.left;
-                                    entry.grow_right = is.border_width.right + is.padding.right;
+                                    entry.grow_left = is_bdr.left + is.padding.left;
+                                    entry.grow_right = is_bdr.right + is.padding.right;
                                     pending_edges[cur->node->as_element()].push_back(entry);
                                 } else {
                                     cur->node->as_element()->union_layout_box(border_rect);

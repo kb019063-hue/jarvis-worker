@@ -403,8 +403,10 @@ StyleResolver (Cascade + Viewport) ──► ComputedStyle per Element
    than resolving the CSS 2.1 "widest wins" rule edge by edge); Phase 36 added
    block-in-inline splitting (`<a>x<p>y</p></a>`), `inline-block` shrink-to-fit,
    form-control `InlineBlock` boxes, and on-demand script reflow. Still missing:
-   multicol, `direction` and `unicode-bidi` (the bidi algorithm itself runs, and
-   reorders each line — Phase 109), complex font shaping/HarfBuzz, the table's
+   multicol, complex font shaping beyond the `GSUB`/`GPOS` runs of Phases 91, 93
+   and 99 (the bidi algorithm itself runs, and reorders each line — Phase 109,
+   and `direction` and `unicode-bidi` have been cascade properties since
+   Phase 468), the table's
    outer border merge in
    the collapsed model, `empty-cells`, `caption-side`, `table-layout: fixed`,
    per-element scrollable `overflow: auto` containers (the viewport scrolls, inner
@@ -429,16 +431,22 @@ StyleResolver (Cascade + Viewport) ──► ComputedStyle per Element
    enforce the document-origin boundary so web pages cannot read local files
    (Phases 33 and 36), whereas local `file:` documents retain local relative
    access by design.
-4. **Memory is only reclaimed on request.** The collector is sound (Phase 23,
-   section 5) but runs only when a script calls `gc()` or the shell's heap
-   view is opened; a long-running page grows until then. Since Phase 103 it is
-   at least measured: `make verify-gc-stress` collects at a seeded allocation
-   count, between statements, and requires a program to print what it prints
-   when nothing is collected (finding 109). Leak detection is
-   switched off in `make asan` and no leak audit has been done since the
-   engine was rebuilt. One leak is known: the collector cannot see into what
-   a native function captured, so `o.b = f.bind(o)` is never freed, and
-   neither is what a pending timer holds (Phase 34, section 9).
+4. **Memory is reclaimed at safe points, and two leaks survive it.** The
+   collector is sound (Phase 23, section 5), and since Phase 145 (finding 150)
+   it no longer waits for a `gc()` call or the shell's heap view: a per-agent
+   allocation threshold (`kDefaultAutoGcMinThreshold`, `include/litebird/js/Heap.hpp:431`)
+   growing geometrically fires collection at the statement and bytecode safe
+   points — peak RSS on `for (var i = 0; i < 400000; i++) o = { a: i }` fell
+   412.4 → 18.1 MiB. It is measured as well: `make verify-gc-stress` (Phase 103,
+   finding 109) requires a program to print what it prints however often the
+   collector fires, and `make gc-oracle` that its answer is right. The leak
+   audit ran through Phases 415, 430, 522 and 792 and closed in Phase 522, and
+   still leak detection is switched off in `make asan`
+   (`ASAN_OPTIONS=detect_leaks=0`), because two leaks are known and not
+   mended: the collector cannot see into what a native function captured, so
+   `o.b = f.bind(o)` is never freed, and neither is what a pending timer holds
+   (Phase 34, section 9). Event-loop turn safe points and incremental or
+   generational collection remain open.
 5. **Percentage lengths are resolved in layout, not the cascade** (the cascade
    has no containing block to resolve against) -- that is now correct for box
    dimensions, margins, padding, percentage `font-size`, percentage/unitless
@@ -458,18 +466,44 @@ StyleResolver (Cascade + Viewport) ──► ComputedStyle per Element
    `make diff-trees` compares random pages with parse5 for that reason.
 7. **Conformance is not rendering.** 100.0% of the vendored parser corpus is a
    DOM guarantee, not a promise that real pages look right.
-8. **TrueType `.ttf` rendering has no `@font-face` or HarfBuzz shaping.** When a
+8. **TrueType `.ttf` rendering has webfonts and shaping; the marks are the gap.** When a
    system `.ttf` font is present, `FontRenderer` rasterizes anti-aliased UTF-8
    glyphs at the computed `font-size`; when no `.ttf` file is available on the
-   host, rendering falls back to the unscaled 8×8 bitmap font. Webfont
-   downloads (`@font-face`, WOFF/WOFF2) and complex-script shaping are not
-   implemented; text is reordered by UAX #9 (Phase 109) but Arabic letters are
-   drawn unjoined, which is shaping and not bidi.
+   host, rendering falls back to the unscaled 8×8 bitmap font. `@font-face`
+   brought the page's own typeface in Phase 74; WOFF 1 decodes since Phase 652,
+   CFF since Phase 995, CID-keyed CFF since Phase 1042 and a CFF2 face's default
+   master since Phase 1097, WOFF2 has a decoder of its own
+   (`src/render/Woff2Decoder.cpp`), and `unicode-range` has bounded which face
+   answers which codepoint since Phase 656. Shaping is not absent: `GSUB`
+   ligatures, `kern`, `GDEF`/`GPOS` positioning and a
+   `TrueTypeFont::shape_glyphs` that `make shaping-oracle` compares with HarfBuzz
+   on identical font bytes (Phases 91, 93, 99). What that differential found on
+   20 November 2026 is the honest form of the gap — 8 exact matches, 5
+   mismatches, 1 unsupported: empty, Latin, kerning, ligatures, Greek, Cyrillic,
+   Hebrew without marks and **Arabic without marks** match, so the older claim
+   that Arabic is drawn unjoined no longer holds, while HarfBuzz composes
+   `a + acute` into one glyph where this engine emits a base and a positioned
+   mark, marked Hebrew and marked Arabic differ in output order, and Devanagari
+   is unsupported for want of coverage in that face. No variable face is
+   instanced beyond its default master (no `avar`, no `HVAR`), and text is
+   reordered by UAX #9 (Phase 109), `letter-spacing` and `word-spacing` having
+   reached the line in Phase 1320.
 9. **The DOM a script sees is measured against jsdom and a part of
    web-platform-tests, plus targeted end-to-end integration tests.**
-   It passes all 678 cases of its corpus (Phases 27, 28, 34, 37, 43 and 69) and 7,968 of
-   the 8,009 subtests of `dom/nodes`, `domparsing` and `encoding` across 103
-   files; the corpus can only ask what jsdom can answer and what somebody
+   It passes all 678 cases of its corpus (Phases 27, 28, 34, 37, 43 and 69), and
+   `make wpt` — which since Phase 1389 runs `dom/nodes`, `domparsing`,
+   `encoding`, `css/css-flexbox`, `css/css-grid`, `streams` and
+   `fetch/api/response`, and since Phase 1440 `dom/events` and since Phase 1457
+   `url/` as well, not the three directories first vendored — published
+   **19,612 of 20,800 subtests across 507 files** in `docs/metrics.json`,
+   measured 28 December 2026. The older three-directory figure this row carried
+   is not restated here: no run reports that subset on its own, and a number
+   typed under a boundary the suite no longer has is not a measurement. The live
+   figure is the web-platform-tests row of `README.md`, which
+   `tools/ci/check_numbers.py --write` refreshes from the ledger; this row is
+   not marked, and a number without a marker is history — the measure of its
+   own day.
+   The corpus can only ask what jsdom can answer and what somebody
    thought to ask, and the rest of web-platform-tests has not been run.
    Phase 36 added on-demand layout
    (`getBoundingClientRect()`, `offset*`, `client*`), external classic/deferred

@@ -2,6 +2,8 @@
 // geometry.
 
 #include "litebird/js/DomBindings.hpp"
+#include "litebird/js/Promise.hpp"
+#include "litebird/css/Calc.hpp"
 #include "litebird/xml/XmlDom.hpp"
 #include "litebird/dom/Selector.hpp"
 #include "litebird/dom/TreeWalk.hpp"
@@ -18,6 +20,100 @@ namespace {
 
 bool is_shadow_root(const Node& node) {
     return node.is_document_fragment() && dynamic_cast<const ShadowRoot*>(&node) != nullptr;
+}
+
+// ---------------------------------------------------------------------------
+// ARIA reference arrays: conversion and per-relationship frozen identity
+// ---------------------------------------------------------------------------
+
+struct AriaArrayConversionRoots {
+    AriaArrayConversionRoots(std::initializer_list<const JsValue*> values, std::vector<JsValue>& converted)
+        : values(values), converted(converted) {
+        Heap::default_heap().add_root_provider(this, [this](std::vector<JsValue*>& roots) {
+            for (const JsValue* value : this->values) roots.push_back(const_cast<JsValue*>(value));
+            for (JsValue& value : this->converted) roots.push_back(&value);
+        });
+    }
+    ~AriaArrayConversionRoots() { Heap::default_heap().remove_root_provider(this); }
+    AriaArrayConversionRoots(const AriaArrayConversionRoots&) = delete;
+    AriaArrayConversionRoots& operator=(const AriaArrayConversionRoots&) = delete;
+    std::vector<const JsValue*> values;
+    std::vector<JsValue>& converted;
+};
+
+std::vector<std::shared_ptr<Element>> aria_array_input(const JsValue& input, const char* property) {
+    if (!input.is_object_like()) js_throw_type_error(std::string(property) + " requires an iterable object.");
+    JsValue method, iterator, next, step, item;
+    std::vector<JsValue> converted;
+    AriaArrayConversionRoots roots({&input, &method, &iterator, &next, &step, &item}, converted);
+    const auto append = [&]() {
+        Node* node = node_ptr(item);
+        if (!node || !node->is_element()) js_throw_type_error(std::string(property) + " entries must be Elements.");
+        converted.push_back(item);
+    };
+    if (input.is_array() && input.object_val->klass == ObjectClass::Array) {
+        // Arguments use array storage too, but are not Web IDL true Arrays.
+        // Chromium's Web IDL array conversion ignores @@iterator even when
+        // replaced or a throwing accessor. Index getters and length stay live.
+        for (std::size_t i = 0; i < static_cast<std::size_t>(js_to_number(input.get_property("length"))); ++i) {
+            item = js_array_get(input, i);
+            append();
+        }
+    } else {
+        if (!js_iterator_method(input, method)) js_throw_type_error(std::string(property) + " requires an iterable object.");
+        iterator = method.call_with_this(input, {});
+        if (!iterator.is_object_like()) js_throw_type_error("Iterator result must be an object.");
+        next = iterator.get_property("next");
+        if (!next.is_callable()) js_throw_type_error("Iterator next must be callable.");
+        for (;;) {
+            step = next.call_with_this(iterator, {});
+            if (!step.is_object_like()) js_throw_type_error("Iterator result must be an object.");
+            if (step.get_property("done").is_truthy()) break;
+            item = step.get_property("value");
+            // Web IDL conversion does not call return() on failure. Do not use
+            // the language's for-of helper, which deliberately closes it.
+            append();
+        }
+    }
+    std::vector<std::shared_ptr<Element>> targets;
+    targets.reserve(converted.size());
+    for (const JsValue& value : converted) targets.push_back(std::static_pointer_cast<Element>(node_ptr(value)->shared_from_this()));
+    return targets;
+}
+
+JsValue aria_array(Realm& realm, Element& element, Element::AriaReferenceArray relationship) {
+    static const auto keys = [] {
+        std::array<std::string, Element::aria_reference_array_count> result;
+        for (std::size_t i = 0; i < result.size(); ++i) {
+            result[i] = std::string("%") + Element::aria_reference_array_attribute(static_cast<Element::AriaReferenceArray>(i)) + ":array";
+        }
+        return result;
+    }();
+    const std::string& key = keys[static_cast<std::size_t>(relationship)];
+    const JsValue owner = wrap(realm, element);
+    std::vector<std::shared_ptr<Element>> elements;
+    if (!element.aria_reference_elements(relationship, elements)) {
+        set_slot(owner, key, null());
+        return null();
+    }
+    if (const JsValue* previous = slot(owner, key); previous && previous->is_array() && previous->array_elements().size() == elements.size()) {
+        bool same = true;
+        for (std::size_t i = 0; i < elements.size(); ++i) {
+            if (node_ptr(previous->array_element(i)) != elements[i].get()) { same = false; break; }
+        }
+        if (same) return *previous;
+    }
+    std::vector<JsValue> values;
+    AriaArrayConversionRoots roots({&owner}, values);
+    values.reserve(elements.size());
+    for (const auto& element : elements) values.push_back(wrap(realm, element));
+    JsValue array = JsValue::make_array(std::move(values));
+    JsObject* cell = array.property_cell();
+    cell->frozen = true;
+    cell->sealed = true;
+    cell->extensible = false;
+    set_slot(owner, key, array);
+    return array;
 }
 
 // ---------------------------------------------------------------------------
@@ -290,10 +386,8 @@ static Rect content_overflow(const Element& element) {
     return Rect(pad.x, pad.y, width, height);
 }
 
-struct ScrollArea {
-    float width;
-    float height;
-};
+
+} // namespace
 
 // `scrollWidth`/`scrollHeight` in the element's own pixels — one place for
 // both the getters and the offsets, which clamp against exactly what they
@@ -307,19 +401,70 @@ ScrollArea scroll_area(const Element& element) {
     const Rect pad = element.padding_box();
     const Rect content = content_overflow(element);
     const bool scrolls = element.layout_clips();
-    auto axis = [scrolls](float pad_size, float content_size, float padding_sum, float trailing) {
+    // The root element is the viewport, and it scrolls on its block axis even
+    // though it clips nothing (Phase 1495): its bottom padding joins the overflow
+    // as a scroll container's does. Its inline-end padding does not, as Chromium
+    // 158 answers it.
+    const std::shared_ptr<Document> document = element.owner_document();
+    const bool is_root = document && document->document_element().get() == &element;
+    auto axis = [](float pad_size, float content_size, float padding_sum, float trailing) {
         const float content_box = std::max(0.0f, pad_size - padding_sum);
-        if (content_size > content_box) return std::lround(content_size + (scrolls ? trailing : 0.0f));
+        if (content_size > content_box) return std::lround(content_size + trailing);
         return std::lround(pad_size);
     };
     const float zoom = element.effective_zoom();
-    return ScrollArea{
-        static_cast<float>(
-            std::round(axis(pad.width, content.width, padding.left + padding.right, padding.right) / zoom)),
-        static_cast<float>(
-            std::round(axis(pad.height, content.height, padding.top + padding.bottom, padding.bottom) / zoom))};
+    ScrollArea area{
+        static_cast<float>(std::round(
+            axis(pad.width, content.width, padding.left + padding.right, scrolls ? padding.right : 0.0f) / zoom)),
+        static_cast<float>(std::round(
+            axis(pad.height, content.height, padding.top + padding.bottom,
+                 (scrolls || is_root) ? padding.bottom : 0.0f) / zoom))};
+    // The root's area is never smaller than the viewport it scrolls in, on either
+    // axis (Phase 1518): Chromium 158 answers 600 for a 100px page in a 600px
+    // viewport, and 800 for an `html` 300px wide in an 800px one.
+    if (is_root) {
+        area.width = std::max(area.width, document->viewport_width());
+        area.height = std::max(area.height, document->viewport_height());
+    }
+    return area;
 }
 
+// CSSOM View §7, and the side of zero a scroller's horizontal offsets live on.
+// A left-to-right box scrolls rightward from zero; a right-to-left one scrolls
+// leftward from zero, so its offsets are negative and a positive one is not
+// where it can go. Chromium 158, 27 December 2026: in a 200px `dir="rtl"` port
+// holding 500px of content, `scrollLeft = 100` reads back `0`, `-100` reads
+// `-100`, `-1000` reads `-300` (the scrollable width), `scrollTo({left: -50})`
+// answers `-50` and `scrollBy(-25, 0)` answers `-75`.
+double clamp_scroll_offset(double want, double limit, bool leftward) {
+    if (!std::isfinite(want)) return 0.0;
+    const double reach = std::max(0.0, limit);
+    if (!leftward) return want <= 0.0 ? 0.0 : std::min(want, reach);
+    return want >= 0.0 ? 0.0 : std::max(want, -reach);
+}
+
+// The box that decides is the scroller itself: a `dir="rtl"` box inherits the
+// attribute, a `direction: rtl` declaration on it or on an ancestor answers the
+// same, and a `direction: ltr` box inside an RTL page still moves rightward.
+bool scrolls_leftward(Realm& realm, Element& element) {
+    return to_str(computed_style(realm, element).get_property("direction")) == "rtl";
+}
+
+// The page's own leftward origin is the **body's** direction, not the root
+// element's — Chromium 158 answers `0` for `window.scrollTo(150, 0)` on
+// `<html dir="ltr"><body dir="rtl">` and `-150` for `scrollTo(-150, 0)`, and
+// keeps both positive when the two are swapped. Without a body to ask, the
+// root element answers.
+bool viewport_scrolls_leftward(Realm& realm, Document& document) {
+    auto root = document.document_element();
+    if (!root) return false;
+    if (auto body = document.body(); body && body->has_layout_box() && body != root)
+        return scrolls_leftward(realm, *body);
+    return scrolls_leftward(realm, *root);
+}
+
+
+namespace {
 
 // The sum of every ancestor element's scroll offset, in layout pixels. The
 // layout's boxes are absolute, so this is what moves a descendant up and to the
@@ -343,10 +488,114 @@ void ancestor_scroll_offset(const Element& element, float& x, float& y) {
 }
 
 
+// CSSOM View's logical alignment of one interval. `nearest` leaves a target
+// spanning both edges alone; otherwise it brings the appropriate near edge in,
+// including the opposite choice for a target larger than the scrollport.
+double scroll_view_delta(double first, double last, double start, double end,
+                         const std::string& align) {
+    if (align == "start") return first - start;
+    if (align == "end") return last - end;
+    if (align == "center") return (first + last - start - end) / 2.0;
+    if (first < start && last > end) return 0;
+    const double size = last - first, available = end - start;
+    if ((first < start && size <= available) || (last > end && size > available))
+        return first - start;
+    if ((last > end && size <= available) || (first < start && size > available))
+        return last - end;
+    return 0;
+}
+
+// Scroll boxes follow the target's containing ancestry, not a fixed box's
+// DOM ancestors. Cross a shadow root through its host, but stop at a viewport-
+// fixed box: scrolling an outside ancestor cannot bring that box into view.
+std::shared_ptr<Node> scroll_view_parent(const Node& node) {
+    if (node.is_element() && static_cast<const Element&>(node).layout_position() == 3) return nullptr;
+    auto parent = node.parent();
+    if (parent && is_shadow_root(*parent)) return static_cast<ShadowRoot&>(*parent).host();
+    return parent;
+}
+
+void scroll_view_offset(const Element& element, float& x, float& y) {
+    x = y = 0;
+    for (auto at = scroll_view_parent(element); at; at = scroll_view_parent(*at)) {
+        if (!at->is_element()) continue;
+        const auto& ancestor = static_cast<const Element&>(*at);
+        const float zoom = ancestor.effective_zoom();
+        x += ancestor.scroll_left() * zoom;
+        y += ancestor.scroll_top() * zoom;
+    }
+}
+
+struct ScrollViewOptions {
+    std::string behavior{"auto"}, block{"start"}, inline_axis{"nearest"}, container{"all"};
+};
+
+ScrollViewOptions scroll_view_options(Args args) {
+    ScrollViewOptions out;
+    const JsValue arg = js_arg(args, 0);
+    if (arg.is_object_like()) {
+        auto member = [&](const char* name, std::string& into, std::initializer_list<const char*> allowed) {
+            const JsValue value = arg.get_property(name);
+            if (value.is_undefined()) return;
+            into = to_str(value);
+            for (const char* entry : allowed) if (into == entry) return;
+            js_throw_type_error(std::string("Invalid scrollIntoView ") + name + ".");
+        };
+        // WebIDL dictionary conversion: inherited members first, then members
+        // of ScrollIntoViewOptions in lexicographic order, before layout.
+        member("behavior", out.behavior, {"auto", "instant", "smooth"});
+        member("block", out.block, {"start", "center", "end", "nearest"});
+        member("container", out.container, {"all", "nearest"});
+        member("inline", out.inline_axis, {"start", "center", "end", "nearest"});
+    } else if (!arg.is_nullish() && !to_bool(arg)) {
+        out.block = "end";
+    }
+    return out;
+}
+
+// Resolved scroll-margin is a length; scroll-padding may remain a percentage
+// of the port on its axis, or auto (zero). Computed style has already resolved
+// font-relative/absolute lengths; it also retains mixed percentage calc().
+double scroll_view_length(const JsValue& style, const char* name, double basis) {
+    const std::string text = to_str(style.get_property(name));
+    char* end = nullptr;
+    const double value = std::strtod(text.c_str(), &end);
+    if (end == text.c_str()) {
+        CalcContext context;
+        context.percent_basis = basis;
+        CalcTriple resolved;
+        if (calc_eval_text(text, context, resolved) && resolved.dimension) {
+            const double result = resolved.px + resolved.percent * basis / 100.0;
+            if (std::isfinite(result)) return result;
+        }
+        return 0;
+    }
+    if (!std::isfinite(value)) return 0;
+    if (std::string_view(end) == "%") return value * basis / 100.0;
+    if (*end == '\0' || std::string_view(end) == "px") return value;
+    return 0;
+}
+
+JsValue scroll_view_result() {
+    JsValue result = JsValue::make_object();
+    result.set_property("interrupted", boolean(false));
+    return result;
+}
+
 struct StickyShift {
     float x{0.0f};
     float y{0.0f};
 };
+
+// CSS Position 3 §3.4: a sticky box's containing block is the content box of its
+// parent, so the parent's padding is not travel for the box (Phase 1468). The
+// padding box, which this used to take, is one padding wider on each side.
+Rect content_box_of(const Element& element) {
+    const Rect pad = element.padding_box();
+    const EdgeSizes p = element.layout_padding();
+    return Rect(pad.x + p.left, pad.y + p.top, std::max(0.0f, pad.width - p.left - p.right),
+                std::max(0.0f, pad.height - p.top - p.bottom));
+}
 
 // CSS Position 3 §3.4: a `position: sticky` box is shifted towards its
 // scrollport's *sticky view rectangle* — the scrollport's padding box, inset by
@@ -372,9 +621,46 @@ StickyShift sticky_shift(const Element& element) {
         }
         at = at->parent();
     }
+    // No clipping ancestor: the page's own scrollport is the viewport, which is
+    // what a page's sticky header sticks to. Its rectangle is the viewport in
+    // page coordinates — the document's own scroll moves it, and the rects this
+    // function feeds already have that offset subtracted.
+    std::shared_ptr<Document> document = element.owner_document();
+    if (!port && document && document->has_layout_updater()) {
+        const Rect view(document->scroll_x(), document->scroll_y(), document->viewport_width(),
+                        document->viewport_height());
+        auto root = document->document_element();
+        // Its own containing block still ends the travel: a header pinned in a
+        // 300px section is released when the section's end reaches it, and the
+        // page's own box is only the fallback.
+        const Rect cb = block && block->has_layout_box()
+                            ? content_box_of(*block)
+                            : (root && root->has_layout_box() ? content_box_of(*root) : view);
+        const Rect box = element.bounding_box();
+        StickyShift shift;
+        if (mask & 1) {
+            const float want = (view.y + element.sticky_top()) - box.y;
+            const float room = (cb.bottom() - box.height) - box.y;
+            shift.y = std::min(std::max(0.0f, want), std::max(0.0f, room));
+        } else if (mask & 4) {
+            const float want = (box.y + box.height) - (view.bottom() - element.sticky_bottom());
+            const float room = box.y - cb.y;
+            shift.y = -std::min(std::max(0.0f, want), std::max(0.0f, room));
+        }
+        if (mask & 8) {
+            const float want = (view.x + element.sticky_left()) - box.x;
+            const float room = (cb.right() - box.width) - box.x;
+            shift.x = std::min(std::max(0.0f, want), std::max(0.0f, room));
+        } else if (mask & 2) {
+            const float want = (box.x + box.width) - (view.right() - element.sticky_right());
+            const float room = box.x - cb.x;
+            shift.x = -std::min(std::max(0.0f, want), std::max(0.0f, room));
+        }
+        return shift;
+    }
     if (!port) return StickyShift();
     const Rect view = port->padding_box();
-    Rect cb = (block && block->has_layout_box()) ? block->padding_box() : view;
+    Rect cb = (block && block->has_layout_box()) ? content_box_of(*block) : view;
     if (block == port) {
         // When the containing block *is* the scrollport, the box travels the
         // port's whole scrollable content and not the height its `height` names
@@ -452,6 +738,107 @@ void setup_element(Iface& I) {
         const std::string name = qualified_name(el);
         return str(is_html_in_html_document(el) ? ascii_upper(name) : name);
     });
+    // WAI-ARIA ARIAMixin's DOMString? members, including role. This is
+    // content-attribute reflection, not token validation or a computed role.
+    // Use the null namespace even when a foreign attribute has the same
+    // qualified name; setAttribute's qualified-name lookup is not reflection.
+    static constexpr struct { const char* property; const char* attribute; } aria_strings[] = {
+        {"role", "role"},
+        {"ariaAtomic", "aria-atomic"},
+        {"ariaAutoComplete", "aria-autocomplete"},
+        {"ariaBrailleLabel", "aria-braillelabel"},
+        {"ariaBrailleRoleDescription", "aria-brailleroledescription"},
+        {"ariaBusy", "aria-busy"},
+        {"ariaChecked", "aria-checked"},
+        {"ariaColCount", "aria-colcount"},
+        {"ariaColIndex", "aria-colindex"},
+        {"ariaColIndexText", "aria-colindextext"},
+        {"ariaColSpan", "aria-colspan"},
+        {"ariaCurrent", "aria-current"},
+        {"ariaDescription", "aria-description"},
+        {"ariaDisabled", "aria-disabled"},
+        {"ariaExpanded", "aria-expanded"},
+        {"ariaHasPopup", "aria-haspopup"},
+        {"ariaHidden", "aria-hidden"},
+        {"ariaInvalid", "aria-invalid"},
+        {"ariaKeyShortcuts", "aria-keyshortcuts"},
+        {"ariaLabel", "aria-label"},
+        {"ariaLevel", "aria-level"},
+        {"ariaLive", "aria-live"},
+        {"ariaModal", "aria-modal"},
+        {"ariaMultiLine", "aria-multiline"},
+        {"ariaMultiSelectable", "aria-multiselectable"},
+        {"ariaOrientation", "aria-orientation"},
+        {"ariaPlaceholder", "aria-placeholder"},
+        {"ariaPosInSet", "aria-posinset"},
+        {"ariaPressed", "aria-pressed"},
+        {"ariaReadOnly", "aria-readonly"},
+        {"ariaRelevant", "aria-relevant"},
+        {"ariaRequired", "aria-required"},
+        {"ariaRoleDescription", "aria-roledescription"},
+        {"ariaRowCount", "aria-rowcount"},
+        {"ariaRowIndex", "aria-rowindex"},
+        {"ariaRowIndexText", "aria-rowindextext"},
+        {"ariaRowSpan", "aria-rowspan"},
+        {"ariaSelected", "aria-selected"},
+        {"ariaSetSize", "aria-setsize"},
+        {"ariaSort", "aria-sort"},
+        {"ariaValueMax", "aria-valuemax"},
+        {"ariaValueMin", "aria-valuemin"},
+        {"ariaValueNow", "aria-valuenow"},
+        {"ariaValueText", "aria-valuetext"},
+    };
+    for (const auto& entry : aria_strings) {
+        const std::string attr = entry.attribute;
+        E.accessor(entry.property,
+            [attr](Realm&, Element& el) {
+                const Attribute* value = el.find_attribute_ns("", attr);
+                return value ? str(value->value) : null();
+            },
+            [attr](Realm&, Element& el, const JsValue& value) {
+                // Nullable DOMString maps both null and undefined to removal;
+                // all other values undergo ToString before any mutation.
+                if (value.is_nullish()) el.remove_attribute_ns("", attr);
+                else el.set_attribute_ns("", attr, to_str(value));
+            });
+    }
+    E.accessor("ariaActiveDescendantElement",
+        [](Realm& r, Element& el) { return wrap(r, el.aria_active_descendant_element()); },
+        [](Realm&, Element& el, const JsValue& value) {
+            if (value.is_nullish()) {
+                el.set_aria_active_descendant_element(nullptr);
+                return;
+            }
+            Node* target = node_ptr(value);
+            if (!target || !target->is_element()) {
+                js_throw_type_error("ariaActiveDescendantElement must be an Element or null.");
+            }
+            el.set_aria_active_descendant_element(std::static_pointer_cast<Element>(target->shared_from_this()));
+        });
+    using AriaArray = Element::AriaReferenceArray;
+    static constexpr struct { const char* property; AriaArray relationship; } arrays[] = {
+        {"ariaControlsElements", AriaArray::Controls},
+        {"ariaDescribedByElements", AriaArray::DescribedBy},
+        {"ariaDetailsElements", AriaArray::Details},
+        {"ariaErrorMessageElements", AriaArray::ErrorMessage},
+        {"ariaFlowToElements", AriaArray::FlowTo},
+        {"ariaLabelledByElements", AriaArray::LabelledBy}
+    };
+    for (const auto& entry : arrays) {
+        const auto relationship = entry.relationship;
+        const char* property = entry.property;
+        E.accessor(property,
+            [relationship](Realm& r, Element& el) { return aria_array(r, el, relationship); },
+            [relationship, property](Realm&, Element& el, const JsValue& value) {
+                if (value.is_nullish()) {
+                    el.set_aria_reference_elements(relationship, nullptr);
+                    return;
+                }
+                // Conversion completes before any relationship is mutated.
+                const auto targets = aria_array_input(value, property);
+                el.set_aria_reference_elements(relationship, &targets);
+            });
+    }
     E.string("id");
     E.string("className", "class");
     E.string("slot");
@@ -862,13 +1249,15 @@ void setup_element(Iface& I) {
         if (target.viewport) return vertical ? target.viewport->scroll_y() : target.viewport->scroll_x();
         return vertical ? el.scroll_top() : el.scroll_left();
     };
-    auto store = [offset_of](Element& el, const ScrollTarget& target, double left, double top) -> bool {
-        auto clamp = [](double want, float hi) {
-            if (!std::isfinite(want) || want <= 0.0) return 0.0;
-            return std::min(want, static_cast<double>(hi));
-        };
-        const double new_left = clamp(left, target.limits.width);
-        const double new_top = clamp(top, target.limits.height);
+    // The side of zero an offset may sit on is the scroller's own (the page
+    // asks the body), and the clamp is shared with the window's `scroll` —
+    // Phase 1455.
+    auto leftward_of = [](Realm& r, Element& el, const ScrollTarget& target) {
+        return target.viewport ? viewport_scrolls_leftward(r, *target.viewport) : scrolls_leftward(r, el);
+    };
+    auto store = [offset_of](Element& el, const ScrollTarget& target, double left, double top, bool leftward) -> bool {
+        const double new_left = clamp_scroll_offset(left, target.limits.width, leftward);
+        const double new_top = clamp_scroll_offset(top, target.limits.height, false);
         const double old_left = offset_of(el, target, false);
         const double old_top = offset_of(el, target, true);
         if (target.viewport) {
@@ -895,18 +1284,20 @@ void setup_element(Iface& I) {
         [target_of, offset_of](Realm& r, Element& el) {
             return num(std::round(offset_of(el, target_of(r, el), true)));
         },
-        [target_of, offset_of, store, note_scroll](Realm& r, Element& el, const JsValue& value) {
+        [target_of, offset_of, store, note_scroll, leftward_of](Realm& r, Element& el, const JsValue& value) {
             const ScrollTarget target = target_of(r, el);
-            const bool changed = store(el, target, offset_of(el, target, false), to_double(value));
+            const bool changed = store(el, target, offset_of(el, target, false), to_double(value),
+                                       leftward_of(r, el, target));
             note_scroll(r, el, changed);
         });
     E.accessor("scrollLeft",
         [target_of, offset_of](Realm& r, Element& el) {
             return num(std::round(offset_of(el, target_of(r, el), false)));
         },
-        [target_of, offset_of, store, note_scroll](Realm& r, Element& el, const JsValue& value) {
+        [target_of, offset_of, store, note_scroll, leftward_of](Realm& r, Element& el, const JsValue& value) {
             const ScrollTarget target = target_of(r, el);
-            const bool changed = store(el, target, to_double(value), offset_of(el, target, true));
+            const bool changed = store(el, target, to_double(value), offset_of(el, target, true),
+                                       leftward_of(r, el, target));
             note_scroll(r, el, changed);
         });
     // `scroll(x, y)` and `scrollTo(x, y)`, or one `{left, top, behavior}`
@@ -916,7 +1307,7 @@ void setup_element(Iface& I) {
     // still answers the old offset to a synchronous read).
     for (const std::string name : {"scroll", "scrollTo", "scrollBy"}) {
         const bool relative = name == "scrollBy";
-        E.method(name.c_str(), 2, [target_of, offset_of, store, note_scroll, relative](
+        E.method(name.c_str(), 2, [target_of, offset_of, store, note_scroll, leftward_of, relative](
                                       Realm& r, Element& el, Args args) {
             const ScrollTarget target = target_of(r, el);
             double left = offset_of(el, target, false);
@@ -945,12 +1336,104 @@ void setup_element(Iface& I) {
             // nothing: WebIDL converts the number to `ScrollOptions`, whose
             // members are then absent, and Chromium keeps both offsets for
             // `scrollTo(5)` and for `scrollTo({left: 7})` alike.
-            const bool changed = store(el, target, left, top);
+            const bool changed = store(el, target, left, top, leftward_of(r, el, target));
             note_scroll(r, el, changed);
             return undefined();
         });
     }
-    for (const char* name : {"scrollIntoView", "setPointerCapture", "releasePointerCapture",
+    // CSSOM View §6/§7: align the target's border box (expanded by its scroll
+    // margin) in each ancestor's scrollport, from the innermost outwards.
+    E.method("scrollIntoView", 0, [ensure_element_layout, target_of, offset_of, store, note_scroll, leftward_of](
+                                          Realm& r, Element& el, Args args) {
+        // Promise-returning WebIDL operations reject conversion errors too.
+        try {
+            const ScrollViewOptions options = scroll_view_options(args);
+            if (!ensure_element_layout(r, el) || !el.has_layout_box())
+                return Promise::make_resolved(scroll_view_result());
+            const JsValue target_style = computed_style(r, el);
+            const double target_zoom = el.effective_zoom();
+            const double ml = scroll_view_length(target_style, "scroll-margin-left", 0) * target_zoom;
+            const double mr = scroll_view_length(target_style, "scroll-margin-right", 0) * target_zoom;
+            const double mt = scroll_view_length(target_style, "scroll-margin-top", 0) * target_zoom;
+            const double mb = scroll_view_length(target_style, "scroll-margin-bottom", 0) * target_zoom;
+            struct Move { std::shared_ptr<Element> element; double left, top; };
+            std::vector<Move> deferred;
+            double pending_x = 0, pending_y = 0;
+            for (auto at = scroll_view_parent(el); at; at = scroll_view_parent(*at)) {
+                if (!at->is_element()) continue;
+                auto& port = static_cast<Element&>(*at);
+                const ScrollTarget target = target_of(r, port);
+                if (!port.has_layout_box() || (!target.viewport && !port.layout_clips())) continue;
+                const double zoom = target.viewport ? 1 : port.effective_zoom();
+                const JsValue style = computed_style(r, port);
+                Rect pad = port.padding_box(), box = el.bounding_box();
+                // Use main's current geometry for sticky boxes and their
+                // descendants, just as getBoundingClientRect does.
+                const StickyShift self = sticky_shift(el), port_self = sticky_shift(port);
+                float tx = 0, ty = 0, qx = 0, qy = 0;
+                ancestor_sticky_offset(el, tx, ty);
+                ancestor_sticky_offset(port, qx, qy);
+                box.x += tx + self.x; box.y += ty + self.y;
+                pad.x += qx + port_self.x; pad.y += qy + port_self.y;
+                float ax = 0, ay = 0, px = 0, py = 0;
+                scroll_view_offset(el, ax, ay);
+                scroll_view_offset(port, px, py);
+                const double width = target.viewport ? target.viewport->viewport_width() : pad.width / zoom;
+                const double height = target.viewport ? target.viewport->viewport_height() : pad.height / zoom;
+                const double origin_x = target.viewport ? target.viewport->scroll_x() : pad.x - px;
+                const double origin_y = target.viewport ? target.viewport->scroll_y() : pad.y - py;
+                const double left = (box.x - ax - pending_x - origin_x - ml) / zoom;
+                const double right = (box.right() - ax - pending_x - origin_x + mr) / zoom;
+                const double top = (box.y - ay - pending_y - origin_y - mt) / zoom;
+                const double bottom = (box.bottom() - ay - pending_y - origin_y + mb) / zoom;
+                const double pl = scroll_view_length(style, "scroll-padding-left", width);
+                const double pr = scroll_view_length(style, "scroll-padding-right", width);
+                const double pt = scroll_view_length(style, "scroll-padding-top", height);
+                const double pb = scroll_view_length(style, "scroll-padding-bottom", height);
+                // The side of zero this port's inline axis runs to, and the
+                // horizontal deltas above are measured rightward: a port that
+                // scrolls leftward takes the same clamp as `scrollLeft` does.
+                const bool leftward = leftward_of(r, port, target);
+                const double old_left = offset_of(port, target, false);
+                const double old_top = offset_of(port, target, true);
+                const double next_left = clamp_scroll_offset(old_left + scroll_view_delta(left, right, pl, width - pr,
+                                                    options.inline_axis), target.limits.width, leftward);
+                const double next_top = clamp_scroll_offset(old_top + scroll_view_delta(top, bottom, pt, height - pb,
+                                                    options.block), target.limits.height, false);
+                const bool smooth = options.behavior == "smooth" ||
+                    (options.behavior == "auto" && to_str(style.get_property("scroll-behavior")) == "smooth");
+                if (smooth && (next_left != old_left || next_top != old_top)) {
+                    // No interpolating animation clock yet. Keep smooth work
+                    // asynchronous and its promise pending until the queued
+                    // move completes; do not change offsets during this call.
+                    deferred.push_back({shared(port), next_left, next_top});
+                    pending_x += (next_left - old_left) * zoom;
+                    pending_y += (next_top - old_top) * zoom;
+                } else {
+                    note_scroll(r, port, store(port, target, next_left, next_top, leftward));
+                }
+                if (options.container == "nearest") break;
+            }
+            if (deferred.empty()) return Promise::make_resolved(scroll_view_result());
+            auto data = std::make_shared<PromiseData>();
+            JsValue promise = Promise::create_promise_instance(data);
+            Realm* realm = &r;
+            EventLoop::default_loop().post_task([realm, data, deferred = std::move(deferred), target_of, store, note_scroll, leftward_of]() {
+                if (!realm->alive) return;
+                for (const Move& move : deferred) {
+                    if (!move.element->is_connected()) continue;
+                    const ScrollTarget target = target_of(*realm, *move.element);
+                    note_scroll(*realm, *move.element,
+                                store(*move.element, target, move.left, move.top, leftward_of(*realm, *move.element, target)));
+                }
+                Promise::resolve(data, scroll_view_result());
+            });
+            return promise;
+        } catch (const JsThrow& error) {
+            return Promise::make_rejected(error.value);
+        }
+    });
+    for (const char* name : {"setPointerCapture", "releasePointerCapture",
                              "requestPointerLock"}) {
         E.method(name, 0, [](Realm&, Element&, Args) { return undefined(); });
     }

@@ -94,6 +94,11 @@ public:
         bool has_av1c = false;
         DecoderConfig av1c;
         ColourInfo colour;
+        /// `auxC`: the auxiliary-image URN this item declares, empty when the
+        /// item carries no `auxC`. The alpha auxiliary image is an item whose
+        /// URN names alpha and whose `iref` box of type `auxl` points at the
+        /// primary (ISO/IEC 23000-22 §2.3.2.1).
+        std::string aux_type;
         bool hidden = false;           ///< `infe` flags bit 0
     };
 
@@ -115,6 +120,13 @@ public:
         /// referring back to the primary) and the `grid` item a tiled image is
         /// split across.
         std::vector<Item> items;
+
+        /// The alpha auxiliary item of the primary, by id, 0 when the file
+        /// declares none. Found by an `auxl` `iref` from an item whose `auxC`
+        /// names an alpha URN; its payload is an AV1 still whose luma is the
+        /// alpha, and it is required to carry an `ispe` equal to the
+        /// primary's, or the parse refuses rather than guess at upsampling.
+        uint16_t alpha_id = 0;
 
         bool has_primary() const { return status == Status::Ok; }
     };

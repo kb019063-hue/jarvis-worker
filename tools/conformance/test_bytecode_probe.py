@@ -41,6 +41,8 @@ def main(probe: str, check_node: bool = False) -> int:
         ('null', 'null', 'null'), ('"null"', 'string', 'null'),
         ('true', 'boolean', 'true'), ('"true"', 'string', 'true'),
         ('42', 'number', '42'), ('"42"', 'string', '42'),
+        ('42n', 'bigint', '42'), ('0n', 'bigint', '0'),
+        ('9007199254740993n', 'bigint', '9007199254740993'),
         ('NaN', 'number', 'NaN'), ('"NaN"', 'string', 'NaN'),
         ('({toString:function(){return "42"}})', 'object', '42'),
         ('Symbol("token")', 'symbol', 'Symbol(token)'),
@@ -236,8 +238,8 @@ def main(probe: str, check_node: bool = False) -> int:
                 raise AssertionError(f'{source!r}: unexpected Node result {node.stdout!r}')
 
     # A real refusal is marked at compilation, never guessed from a throw.
-    refused = oracle.run_probe(probe, 'try{throw [1]}catch([a]){{let [...a]=[...[3]];a}}')
-    if refused.get('ast') != 'ok:object:3' or not oracle.is_refusal(refused.get('vm', '')):
+    refused = oracle.run_probe(probe, 'var x=1;try{throw [2]}catch([x]){eval("x")}')
+    if refused.get('ast') != 'ok:number:2' or not oracle.is_refusal(refused.get('vm', '')):
         raise AssertionError(f'compiler refusal not recognised: {refused!r}')
     thrown = cases[5][1]['vm']
     if oracle.is_refusal(thrown):
@@ -283,6 +285,8 @@ def main(probe: str, check_node: bool = False) -> int:
     # Equal-looking text of different types must fail, including throws.
     for completion, ast_type, vm_type, value in [
         ('value', 'number', 'string', '42'),
+        ('value', 'bigint', 'number', '42'),
+        ('value', 'bigint', 'string', '42'),
         ('value', 'null', 'string', 'null'),
         ('threw', 'object', 'string', 'TypeError: boom'),
         ('value', 'number-negative-zero', 'number', '0'),

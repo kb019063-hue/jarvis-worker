@@ -1,5 +1,14 @@
 #include "litebird/render/SvgRenderer.hpp"
+#include "litebird/css/Calc.hpp"
+#include "litebird/css/CssParser.hpp"
+#include "litebird/css/CssText.hpp"
+#include "litebird/css/DocumentStyles.hpp"
+#include "litebird/dom/Comment.hpp"
 #include "litebird/dom/Document.hpp"
+#include "litebird/dom/ProcessingInstruction.hpp"
+#include "litebird/dom/Selector.hpp"
+#include "litebird/dom/Text.hpp"
+#include "litebird/dom/TreeWalk.hpp"
 #include "litebird/render/Canvas2D.hpp"
 #include "litebird/render/RasterBudget.hpp"
 #include "litebird/common/Geometry.hpp"
@@ -12,6 +21,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <memory>
+#include <new>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -41,6 +53,8 @@ std::string_view trim_wsp(std::string_view sv) {
     while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.back()))) sv.remove_suffix(1);
     return sv;
 }
+
+bool svg_paint_property(std::string_view property);
 
 bool get_attr_ci(const std::shared_ptr<Element>& el, std::string_view name, std::string& out) {
     if (!el) return false;
@@ -87,8 +101,8 @@ bool parse_svg_color(std::string_view raw, Color& out) {
     return Color::try_parse(raw, out);
 }
 
-bool parse_svg_color(std::string_view raw, Color& out, const Color& current_color) {
-    return Color::try_parse(raw, out, current_color);
+bool parse_svg_color(std::string_view raw, Color& out, const Color& current_color, bool dark = false) {
+    return Color::try_parse(raw, out, current_color, dark);
 }
 
 bool parse_float_value(std::string_view raw, float& out, float pct_ref = 100.0f) {
@@ -238,6 +252,7 @@ struct PaintServer {
     std::string url_id;
     bool has_fallback{false};
     Color fallback{Color::black()};
+    std::string fallback_value;
 };
 
 bool parse_url_ref(std::string_view raw, std::string& out_id, std::string_view& remainder) {
@@ -258,40 +273,89 @@ bool parse_url_ref(std::string_view raw, std::string& out_id, std::string_view& 
     return !out_id.empty();
 }
 
-bool parse_paint_server(std::string_view raw, PaintServer& out, const Color& current_color) {
+bool svg_paint_url(std::string_view raw, std::string& id, std::string_view& remainder) {
+    std::string_view s = trim_wsp(raw);
+    if (s.size() < 5 || to_lower_ascii(s.substr(0, 4)) != "url(") return false;
+    std::size_t at = 4;
+    while (at < s.size() && std::isspace(static_cast<unsigned char>(s[at]))) ++at;
+    std::string url;
+    if (at < s.size() && (s[at] == '\'' || s[at] == '"')) {
+        const char quote = s[at++];
+        const std::size_t start = at;
+        while (at < s.size() && s[at] != quote) {
+            if (s[at] == '\\' && at + 1 < s.size()) ++at;
+            ++at;
+        }
+        if (at == s.size()) return false;
+        url = css_decode_escapes(s.substr(start, at - start));
+        ++at;
+        while (at < s.size() && std::isspace(static_cast<unsigned char>(s[at]))) ++at;
+        if (at == s.size() || s[at] != ')') return false;
+    } else {
+        const std::size_t start = at;
+        bool whitespace = false;
+        while (at < s.size() && s[at] != ')') {
+            const char c = s[at];
+            if (c == '\\' && at + 1 < s.size()) {
+                if (whitespace) return false;
+                ++at;
+                const auto hex = [](char c) {
+                    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+                };
+                if (hex(s[at])) {
+                    int digits = 0;
+                    while (at < s.size() && digits < 6 && hex(s[at])) { ++at; ++digits; }
+                    if (at < s.size() && std::isspace(static_cast<unsigned char>(s[at]))) {
+                        if (s[at++] == '\r' && at < s.size() && s[at] == '\n') ++at;
+                    }
+                } else if (s[at] == '\r' && at + 1 < s.size() && s[at + 1] == '\n') at += 2;
+                else ++at;
+                continue;
+            }
+            if (std::isspace(static_cast<unsigned char>(c))) {
+                whitespace = true; ++at; continue;
+            }
+            if (whitespace || c == '\'' || c == '"' || c == '(') return false;
+            ++at;
+        }
+        if (at == s.size()) return false;
+        url = css_decode_escapes(trim_wsp(s.substr(start, at - start)));
+    }
+    id = url.starts_with('#') && url.size() > 1 ? url.substr(1) : std::string();
+    remainder = trim_wsp(s.substr(at + 1));
+    return true;
+}
+
+bool parse_paint_server(std::string_view raw, PaintServer& out, const Color& current_color, bool dark = false) {
     std::string_view s = trim_wsp(raw);
     if (s.empty()) return false;
-    std::string lower = to_lower_ascii(s);
-    if (lower == "none") {
-        out.kind = PaintServer::Kind::None;
-        return true;
-    }
+    const std::string lower = to_lower_ascii(s);
+    if (lower == "none") { out = PaintServer{}; return true; }
     if (lower == "currentcolor") {
-        out.kind = PaintServer::Kind::CurrentColor;
-        return true;
+        out = PaintServer{}; out.kind = PaintServer::Kind::CurrentColor; return true;
     }
-    std::string id;
-    std::string_view rem;
-    if (parse_url_ref(s, id, rem)) {
-        out.kind = PaintServer::Kind::Url;
-        out.url_id = std::move(id);
-        out.has_fallback = false;
-        if (!rem.empty() && to_lower_ascii(rem) != "none") {
-            Color fb;
-            if (parse_svg_color(rem, fb, current_color)) {
-                out.has_fallback = true;
-                out.fallback = fb;
-            }
+    if (lower.starts_with("url(")) {
+        std::string id;
+        std::string_view remainder;
+        if (!svg_paint_url(s, id, remainder)) return false;
+        PaintServer value;
+        value.kind = PaintServer::Kind::Url;
+        value.url_id = std::move(id);
+        if (!remainder.empty() && to_lower_ascii(remainder) != "none") {
+            if (!CssColor::is_valid_syntax(remainder)) return false;
+            value.has_fallback = true;
+            value.fallback_value = std::string(remainder);
+            parse_svg_color(remainder, value.fallback, current_color, dark);
         }
+        out = std::move(value);
         return true;
     }
     Color c;
-    if (parse_svg_color(s, c, current_color)) {
-        out.kind = PaintServer::Kind::Solid;
-        out.color = c;
-        return true;
-    }
-    return false;
+    if (!parse_svg_color(s, c, current_color, dark)) return false;
+    out = PaintServer{};
+    out.kind = PaintServer::Kind::Solid;
+    out.color = c;
+    return true;
 }
 
 // `letter-spacing` and `word-spacing`, in the two parts a computed value has:
@@ -307,21 +371,27 @@ struct SvgSpacing {
     bool is_zero() const { return px == 0.0f && em == 0.0f; }
 };
 
+struct SvgTextSpacing {
+    SvgSpacing letter, word;
+};
+
 struct SvgStyle {
     Color color{Color::black()};
-    PaintServer fill{PaintServer::Kind::Solid, Color::black(), {}, false, Color::black()};
-    PaintServer stroke{PaintServer::Kind::None, Color::transparent(), {}, false, Color::black()};
+    PaintServer fill{PaintServer::Kind::Solid, Color::black(), {}, false, Color::black(), {}};
+    PaintServer stroke{PaintServer::Kind::None, Color::transparent(), {}, false, Color::black(), {}};
     float stroke_width{1.0f};
     std::string stroke_linecap{"butt"};
     std::string stroke_linejoin{"miter"};
     float stroke_miterlimit{4.0f};
     std::vector<float> stroke_dasharray;
     float stroke_dashoffset{0.0f};
-    float opacity{1.0f}; // Effective cumulative opacity (multiplied down <g>)
+    float opacity{1.0f}; // This element's computed opacity, not its ancestors'.
+    float fallback_opacity{1.0f}; // Ancestor opacity when an offscreen layer cannot be reserved.
     float fill_opacity{1.0f};
     float stroke_opacity{1.0f};
     FillRule fill_rule{FillRule::NonZero};
     float font_size{16.0f};
+    std::shared_ptr<ComputedStyle> cascade_style;
     int font_weight{400};
     std::string font_family{"sans-serif"};
     std::string font_style{"normal"};
@@ -355,6 +425,350 @@ bool parse_svg_spacing(std::string_view raw, SvgSpacing& out) {
     else return false;
     out = sp;
     return true;
+}
+
+int svg_spacing_property(std::string_view property) {
+    if (property == "letter-spacing") return 0;
+    if (property == "word-spacing") return 1;
+    return -1;
+}
+
+bool svg_spacing_wide(std::string_view value) {
+    return value == "inherit" || value == "initial" || value == "unset" ||
+           value == "revert" || value == "revert-layer";
+}
+
+bool svg_spacing_number(std::string_view raw, double& number, std::string& unit);
+bool svg_spacing_unit(std::string_view unit);
+
+bool svg_opacity_property(std::string_view property) {
+    return property == "opacity" || property == "fill-opacity" || property == "stroke-opacity";
+}
+
+bool svg_opacity_operator_spacing(const std::string& text) {
+    // The shared spacing check treats every hyphen as an operator. These two
+    // identifiers are part of the math grammar, not binary subtraction.
+    if (text.find("sibling-") == std::string::npos) return calc_detail::operator_spacing_ok(text);
+    std::string masked = text;
+    for (const std::string name : {"sibling-index", "sibling-count"}) {
+        for (std::size_t at = 0; (at = masked.find(name, at)) != std::string::npos; at += name.size())
+            masked[at + name.find('-')] = '_';
+    }
+    return calc_detail::operator_spacing_ok(masked);
+}
+
+int svg_opacity_classify(const CalcNode& node) {
+    CalcNode copy = node;
+    const auto siblings = [](auto&& self, CalcNode& at) -> void {
+        if (at.kind == CalcNode::Function && (at.function == "sibling-index" || at.function == "sibling-count")) {
+            at = CalcNode{};
+            at.number = 1.0;
+            return;
+        }
+        for (auto& child : at.children) self(self, child);
+    };
+    siblings(siblings, copy);
+    return calc_classify(copy);
+}
+
+bool svg_opacity_calc_units(const CalcNode& node, bool length = false) {
+    if (svg_opacity_classify(node) == 2) return false;
+    if (node.kind == CalcNode::Dimension && node.unit != "%") {
+        std::string key;
+        double factor = 0.0;
+        if (!length || !calc_detail::folded_unit(node.unit, key, factor)) return false;
+        return key != "s" && key != "deg";
+    }
+    if (node.kind == CalcNode::Function) {
+        if (node.function == "sibling-index" || node.function == "sibling-count") return node.children.empty();
+        if (node.function == "calc" || node.function == "abs" || node.function == "sign") {
+            if (node.children.size() != 1) return false;
+            if (node.function == "sign") length = true; // sign() returns a number even for a length
+        } else if (node.function == "min" || node.function == "max") {
+            if (node.children.empty()) return false;
+        } else if (node.function == "clamp") {
+            if (node.children.size() != 3) return false;
+        } else return false;
+    }
+    if (node.kind == CalcNode::Product && svg_opacity_classify(node) == 0 && has_dimension_quotient(node)) length = true;
+    for (const auto& child : node.children) if (!svg_opacity_calc_units(child, length)) return false;
+    return true;
+}
+
+bool svg_opacity_eval(const std::string& text, double& number, const CalcContext& ctx = {}) {
+    CalcNode root;
+    if (!svg_opacity_operator_spacing(text) || !calc_parse(text, root) || svg_opacity_classify(root) == 2 ||
+        !svg_opacity_calc_units(root)) return false;
+    // Opacity percentages are a share of one. Check the original type first:
+    // Chromium refuses `calc(50% + .25)` even though either alone is valid.
+    const auto percentages = [](auto&& self, CalcNode& node) -> void {
+        if (node.kind == CalcNode::Product && svg_opacity_classify(node) == 0 && has_dimension_quotient(node)) return;
+        if (node.kind == CalcNode::Dimension && node.unit == "%") {
+            node.kind = CalcNode::Number;
+            node.number /= 100.0;
+            node.unit.clear();
+        }
+        for (auto& child : node.children) self(self, child);
+    };
+    percentages(percentages, root);
+    CalcContext opacity_ctx = ctx;
+    opacity_ctx.percent_basis = 100.0;
+    CalcTriple result;
+    if (!calc_eval(root, opacity_ctx, result) || result.dimension) return false;
+    number = result.number;
+    return true;
+}
+
+bool svg_opacity_syntax(std::string_view raw) {
+    const std::string value = to_lower_ascii(trim_wsp(raw));
+    if (value.empty() || value.find_first_of(";{}!") != std::string::npos) return false;
+    if (svg_spacing_wide(value)) return true;
+    const auto vars = css_scan_var_functions(value);
+    if (vars == CssVarScan::Broken) return false;
+    if (vars == CssVarScan::Present) return true; // grammar is checked after substitution
+    double number = 0.0;
+    std::string unit;
+    if (svg_spacing_number(value, number, unit)) return unit.empty() || unit == "%";
+    const auto open = value.find('(');
+    if (open == std::string::npos || value.back() != ')' || !svg_opacity_operator_spacing(value)) return false;
+    const auto name = std::string_view(value).substr(0, open);
+    if (name != "calc" && name != "min" && name != "max" && name != "clamp" &&
+        name != "abs" && name != "sign" && name != "sibling-index" && name != "sibling-count") return false;
+    CalcNode root;
+    return calc_parse(value, root) && svg_opacity_classify(root) != 2 && svg_opacity_calc_units(root);
+}
+
+std::optional<float> svg_opacity_value(std::string_view raw, const CalcContext& ctx = {}) {
+    const std::string value = to_lower_ascii(trim_wsp(raw));
+    if (!svg_opacity_syntax(value) || svg_spacing_wide(value)) return std::nullopt;
+    double number = 0.0;
+    std::string unit;
+    if (svg_spacing_number(value, number, unit)) {
+        if (unit == "%") number /= 100.0;
+        else if (!unit.empty()) return std::nullopt;
+    } else if (!svg_opacity_eval(value, number, ctx)) return std::nullopt;
+    return std::clamp(static_cast<float>(number), 0.0f, 1.0f);
+}
+
+// Phase 1521: the stroke lengths and the miterlimit number, canonicalised in
+// resolve_paints the way opacity is. Lengths resolve against the element's
+// font size (em), the root size (rem), the viewport diagonal (%), the
+// viewport itself (vw and friends) and the sibling functions, through the
+// shared calc evaluator; a percent basis is always known here (the cascade
+// holds the viewport), so a length-percentage folds to px. The syntax gate
+// mirrors svg_opacity_syntax: var() passes through to be checked again after
+// substitution, calc() must classify as a length (for lengths) or a number
+// (for the miterlimit) with known units throughout.
+bool svg_geometry_units_known(const CalcNode& node) {
+    if (node.kind == CalcNode::Dimension && !svg_spacing_unit(node.unit)) return false;
+    for (const auto& child : node.children) {
+        if (!svg_geometry_units_known(child)) return false;
+    }
+    return true;
+}
+
+bool svg_geometry_syntax(std::string_view raw, bool length) {
+    const std::string value = to_lower_ascii(trim_wsp(raw));
+    if (value.empty() || value.find_first_of(";{}!") != std::string::npos) return false;
+    if (svg_spacing_wide(value)) return true;
+    const auto vars = css_scan_var_functions(value);
+    if (vars == CssVarScan::Broken) return false;
+    if (vars == CssVarScan::Present) return true; // grammar is checked after substitution
+    double number = 0.0;
+    std::string unit;
+    if (svg_spacing_number(value, number, unit))
+        return length ? (unit.empty() || svg_spacing_unit(unit)) : unit.empty();
+    const auto open = value.find('(');
+    if (open == std::string::npos || value.back() != ')' || !svg_opacity_operator_spacing(value)) return false;
+    const auto name = std::string_view(value).substr(0, open);
+    if (name != "calc" && name != "min" && name != "max" && name != "clamp" &&
+        name != "abs" && name != "sign" && name != "sibling-index" && name != "sibling-count") return false;
+    CalcNode root;
+    if (!calc_parse(value, root)) return false;
+    // svg_opacity_classify, not calc_classify: the shared type_mask gives
+    // the zero-argument sibling functions no type (mask 0), so a product
+    // through sibling-index() classifies as nothing there. The opacity
+    // family's classify substitutes a number for them first.
+    const int kind = svg_opacity_classify(root);
+    if (length) return kind == 1 && svg_geometry_units_known(root);
+    return kind == 0;
+}
+
+std::optional<float> svg_geometry_length_value(std::string_view raw, const CalcContext& ctx,
+                                               float viewport_w, float viewport_h) {
+    const std::string value = to_lower_ascii(trim_wsp(raw));
+    if (!svg_geometry_syntax(value, true) || svg_spacing_wide(value)) return std::nullopt;
+    double number = 0.0;
+    std::string unit;
+    if (svg_spacing_number(value, number, unit)) {
+        if (unit.empty() || unit == "px") return static_cast<float>(number);
+        if (unit == "%") return static_cast<float>(number * ctx.percent_basis / 100.0);
+        if (unit == "em") return static_cast<float>(number * ctx.em);
+        if (unit == "rem") return static_cast<float>(number * ctx.rem);
+        if (unit == "pt") return static_cast<float>(number * (96.0 / 72.0));
+        if (unit == "pc") return static_cast<float>(number * 16.0);
+        if (unit == "in") return static_cast<float>(number * 96.0);
+        if (unit == "cm") return static_cast<float>(number * (96.0 / 2.54));
+        if (unit == "mm") return static_cast<float>(number * (96.0 / 25.4));
+        if (unit == "q") return static_cast<float>(number * (96.0 / 101.6));
+        const bool vertical = unit.find('h') != std::string::npos;
+        const bool smallest = unit.find("min") != std::string::npos;
+        const bool largest = unit.find("max") != std::string::npos;
+        if (unit.find("vw") != std::string::npos || unit.find("vh") != std::string::npos ||
+            smallest || largest) {
+            const double basis = smallest ? std::min(viewport_w, viewport_h)
+                                 : largest  ? std::max(viewport_w, viewport_h)
+                                 : vertical ? viewport_h
+                                            : viewport_w;
+            return static_cast<float>(number * basis / 100.0);
+        }
+        if (unit == "ex" || unit == "ch") return static_cast<float>(number * ctx.em * 0.5);
+        return std::nullopt;
+    }
+    CalcNode root;
+    if (!calc_parse(value, root) || svg_opacity_classify(root) != 1 || !svg_geometry_units_known(root))
+        return std::nullopt;
+    CalcTriple result;
+    if (!calc_eval(root, ctx, result) || !result.dimension) return std::nullopt;
+    return static_cast<float>(result.px + result.percent * ctx.percent_basis / 100.0);
+}
+
+std::optional<float> svg_geometry_number_value(std::string_view raw, const CalcContext& ctx) {
+    const std::string value = to_lower_ascii(trim_wsp(raw));
+    if (!svg_geometry_syntax(value, false) || svg_spacing_wide(value)) return std::nullopt;
+    double number = 0.0;
+    std::string unit;
+    if (svg_spacing_number(value, number, unit)) {
+        if (!unit.empty()) return std::nullopt;
+        return static_cast<float>(number);
+    }
+    double evaluated = 0.0;
+    if (!calc_eval_number(value, ctx, evaluated)) return std::nullopt;
+    return static_cast<float>(evaluated);
+}
+
+bool svg_spacing_unit(std::string_view unit) {
+    return unit == "px" || unit == "em" || unit == "rem" || unit == "ex" || unit == "ch" ||
+           unit == "pt" || unit == "pc" || unit == "in" || unit == "cm" || unit == "mm" || unit == "q" ||
+           unit == "%" || unit == "vw" || unit == "vh" || unit == "vmin" || unit == "vmax" ||
+           unit == "dvw" || unit == "dvh" || unit == "dvmin" || unit == "dvmax" ||
+           unit == "svw" || unit == "svh" || unit == "svmin" || unit == "svmax" ||
+           unit == "lvw" || unit == "lvh" || unit == "lvmin" || unit == "lvmax";
+}
+
+bool svg_spacing_number(std::string_view raw, double& number, std::string& unit) {
+    if (raw.empty()) return false;
+    std::size_t at = 0;
+    if (raw[at] == '+' || raw[at] == '-') ++at;
+    std::size_t digits = 0;
+    while (at < raw.size() && std::isdigit(static_cast<unsigned char>(raw[at]))) { ++at; ++digits; }
+    if (at < raw.size() && raw[at] == '.') {
+        const std::size_t dot = at++;
+        while (at < raw.size() && std::isdigit(static_cast<unsigned char>(raw[at]))) { ++at; ++digits; }
+        if (at == dot + 1) return false;
+    }
+    if (digits == 0) return false;
+    if (at < raw.size() && (raw[at] == 'e' || raw[at] == 'E')) {
+        std::size_t exponent = at + 1;
+        if (exponent < raw.size() && (raw[exponent] == '+' || raw[exponent] == '-')) ++exponent;
+        const std::size_t start = exponent;
+        while (exponent < raw.size() && std::isdigit(static_cast<unsigned char>(raw[exponent]))) ++exponent;
+        if (exponent != start) at = exponent;
+    }
+    const std::string numeric(raw.substr(0, at));
+    number = std::strtod(numeric.c_str(), nullptr);
+    if (!std::isfinite(number)) return false;
+    const auto tail = raw.substr(at);
+    if (!tail.empty() && std::isspace(static_cast<unsigned char>(tail.front()))) return false;
+    unit = to_lower_ascii(tail);
+    return true;
+}
+
+bool svg_spacing_calc_units(const CalcNode& node) {
+    if (node.kind == CalcNode::Dimension && !svg_spacing_unit(node.unit)) return false;
+    for (const auto& child : node.children) if (!svg_spacing_calc_units(child)) return false;
+    return true;
+}
+
+void svg_spacing_calc_prepare(CalcNode& node, float font_size, const StyleResolver& resolver) {
+    if (node.kind == CalcNode::Dimension) {
+        const std::string& unit = node.unit;
+        if (unit == "ex" || unit == "ch") {
+            node.number *= font_size * 0.5f;
+            node.unit = "px";
+        } else if (unit.find('v') != std::string::npos && svg_spacing_unit(unit)) {
+            node.number *= resolver.length_value("1" + unit, 0.0f);
+            node.unit = "px";
+        }
+    }
+    for (auto& child : node.children) svg_spacing_calc_prepare(child, font_size, resolver);
+}
+
+bool svg_spacing_syntax(std::string_view raw, bool presentation = false) {
+    const std::string value = to_lower_ascii(trim_wsp(raw));
+    if (value.empty() || value.find_first_of(";{}!") != std::string::npos) return false;
+    if (value == "normal" || svg_spacing_wide(value)) return true;
+    const auto var = css_scan_var_functions(value);
+    if (var == CssVarScan::Broken) return false;
+    if (var == CssVarScan::Present) {
+        const auto open = value.find('(');
+        if (open == std::string_view::npos || value.back() != ')') return false;
+        const auto name = std::string_view(value).substr(0, open);
+        return name == "var" || name == "calc" || name == "min" || name == "max" ||
+               name == "clamp" || name == "abs" || name == "sign";
+    }
+    const auto open = value.find('(');
+    if (open != std::string_view::npos) {
+        const auto name = std::string_view(value).substr(0, open);
+        if (name != "calc" && name != "min" && name != "max" && name != "clamp" &&
+            name != "abs" && name != "sign") return false;
+        if (value.back() != ')') return false;
+        CalcNode root;
+        if (!calc_parse(value, root) || !svg_spacing_calc_units(root)) return false;
+        const int kind = calc_classify(root);
+        if (presentation && kind == 0 && calc_detail::operator_spacing_ok(value)) {
+            double zero = 0.0;
+            if (calc_eval_number(value, CalcContext{}, zero) && zero == 0.0) return true;
+        }
+        if (calc_refused(value)) return false;
+        if (kind == 1) return true;
+        double zero = 0.0;
+        return kind == 0 && calc_eval_number(value, CalcContext{}, zero) && zero == 0.0;
+    }
+    double number = 0.0;
+    std::string unit;
+    if (!svg_spacing_number(value, number, unit)) return false;
+    if (unit.empty()) return presentation || number == 0.0;
+    return svg_spacing_unit(unit);
+}
+
+std::optional<float> svg_spacing_length(std::string_view raw, float font_size,
+                                        const StyleResolver& resolver, bool presentation = false) {
+    const std::string value = to_lower_ascii(trim_wsp(raw));
+    if (value == "normal" || value == "initial") return 0.0f;
+    if (!svg_spacing_syntax(value, presentation)) return std::nullopt;
+    double number = 0.0;
+    std::string unit;
+    if (svg_spacing_number(value, number, unit)) {
+        if (unit.empty() || unit == "px") return static_cast<float>(number);
+        if (unit == "%") return static_cast<float>(number * font_size / 100.0);
+        if (unit == "em") return static_cast<float>(number * font_size);
+        if (unit == "ex" || unit == "ch") return static_cast<float>(number * font_size * 0.5);
+        return resolver.length_value(value, 0.0f);
+    }
+    CalcNode root;
+    if (!calc_parse(value, root)) return std::nullopt;
+    svg_spacing_calc_prepare(root, font_size, resolver);
+    CalcContext context;
+    context.em = font_size;
+    context.rem = resolver.length_value("1rem", 16.0f);
+    context.percent_basis = font_size;
+    CalcTriple result;
+    if (calc_eval(root, context, result)) {
+        if (result.dimension) return static_cast<float>(result.px + result.percent * font_size / 100.0);
+        if (result.number == 0.0) return 0.0f;
+    }
+    return std::nullopt;
 }
 
 void apply_style_property(SvgStyle& style, std::string_view prop_raw, std::string_view val_raw, float ref_size) {
@@ -407,17 +821,17 @@ void apply_style_property(SvgStyle& style, std::string_view prop_raw, std::strin
     } else if (prop == "stroke-dashoffset") {
         float off = 0.0f;
         if (parse_float_value(val, off, ref_size)) style.stroke_dashoffset = off;
-    } else if (prop == "opacity") {
-        float op = 1.0f;
-        if (parse_float_value(val, op, 1.0f)) {
-            style.opacity *= std::clamp(op, 0.0f, 1.0f);
+    } else if (svg_opacity_property(prop)) {
+        if (val_lower == "initial") {
+            if (prop == "opacity") style.opacity = 1.0f;
+            else if (prop == "fill-opacity") style.fill_opacity = 1.0f;
+            else style.stroke_opacity = 1.0f;
+        } else if (val_lower == "unset" && prop == "opacity") style.opacity = 1.0f;
+        else if (auto op = svg_opacity_value(val)) {
+            if (prop == "opacity") style.opacity = *op;
+            else if (prop == "fill-opacity") style.fill_opacity = *op;
+            else style.stroke_opacity = *op;
         }
-    } else if (prop == "fill-opacity") {
-        float op = 1.0f;
-        if (parse_float_value(val, op, 1.0f)) style.fill_opacity = std::clamp(op, 0.0f, 1.0f);
-    } else if (prop == "stroke-opacity") {
-        float op = 1.0f;
-        if (parse_float_value(val, op, 1.0f)) style.stroke_opacity = std::clamp(op, 0.0f, 1.0f);
     } else if (prop == "fill-rule") {
         if (val_lower == "evenodd") style.fill_rule = FillRule::EvenOdd;
         else if (val_lower == "nonzero") style.fill_rule = FillRule::NonZero;
@@ -462,7 +876,8 @@ void apply_style_property(SvgStyle& style, std::string_view prop_raw, std::strin
     }
 }
 
-void parse_inline_style_attr(SvgStyle& style, std::string_view css_text, float ref_size) {
+void parse_inline_style_attr(SvgStyle& style, std::string_view css_text, float ref_size,
+                             bool skip_paint = false) {
     size_t i = 0;
     const size_t n = css_text.size();
     while (i < n) {
@@ -472,19 +887,1902 @@ void parse_inline_style_attr(SvgStyle& style, std::string_view css_text, float r
             : css_text.substr(i, semi - i);
         const size_t colon = decl.find(':');
         if (colon != std::string_view::npos) {
-            apply_style_property(style, decl.substr(0, colon), decl.substr(colon + 1), ref_size);
+            const std::string property = to_lower_ascii(trim_wsp(decl.substr(0, colon)));
+            if (!skip_paint || !svg_paint_property(property))
+                apply_style_property(style, property, decl.substr(colon + 1), ref_size);
         }
         if (semi == std::string_view::npos) break;
         i = semi + 1;
     }
 }
 
+// The SVG painter's own style has paint servers that the document cascade
+// does not model. Font size and spacing are modeled there; paint and spacing
+// probes preserve the winning declaration and SVG-specific values stay here.
+// The probes reset in an unnameable, first layer so they cannot hide author
+// declarations, including ones in a real layer.
+constexpr char kSvgFontProbeLayer[] = "!svg-font-probe";
+constexpr char kSvgFontProbe[] = "--litebird-svg-font-size-probe-1366";
+constexpr char kSvgFillProbe[] = "--litebird-svg-fill-probe-1431";
+constexpr char kSvgStrokeProbe[] = "--litebird-svg-stroke-probe-1431";
+constexpr char kSvgColorProbe[] = "--litebird-svg-color-probe-1431";
+constexpr char kSvgOpacityProbe[] = "--litebird-svg-opacity-probe-1471";
+constexpr char kSvgFillOpacityProbe[] = "--litebird-svg-fill-opacity-probe-1471";
+constexpr char kSvgStrokeOpacityProbe[] = "--litebird-svg-stroke-opacity-probe-1471";
+constexpr char kSvgFillValue[] = "--litebird-svg-fill-value-1431";
+constexpr char kSvgStrokeValue[] = "--litebird-svg-stroke-value-1431";
+constexpr char kSvgColorValue[] = "--litebird-svg-color-value-1431";
+constexpr char kSvgOpacityValue[] = "--litebird-svg-opacity-value-1471";
+constexpr char kSvgFillOpacityValue[] = "--litebird-svg-fill-opacity-value-1471";
+constexpr char kSvgStrokeOpacityValue[] = "--litebird-svg-stroke-opacity-value-1471";
+// Phase 1521: the stroke geometry properties and fill-rule, on the same
+// machinery. All six are inherited; stroke-width and stroke-dashoffset are
+// lengths (canonicalised to px in resolve_paints), stroke-miterlimit a
+// number, the other three keywords.
+constexpr char kSvgStrokeWidthProbe[] = "--litebird-svg-stroke-width-probe-1521";
+constexpr char kSvgStrokeLinecapProbe[] = "--litebird-svg-stroke-linecap-probe-1521";
+constexpr char kSvgStrokeLinejoinProbe[] = "--litebird-svg-stroke-linejoin-probe-1521";
+constexpr char kSvgStrokeMiterlimitProbe[] = "--litebird-svg-stroke-miterlimit-probe-1521";
+constexpr char kSvgStrokeDashoffsetProbe[] = "--litebird-svg-stroke-dashoffset-probe-1521";
+constexpr char kSvgFillRuleProbe[] = "--litebird-svg-fill-rule-probe-1521";
+constexpr char kSvgStrokeWidthValue[] = "--litebird-svg-stroke-width-value-1521";
+constexpr char kSvgStrokeLinecapValue[] = "--litebird-svg-stroke-linecap-value-1521";
+constexpr char kSvgStrokeLinejoinValue[] = "--litebird-svg-stroke-linejoin-value-1521";
+constexpr char kSvgStrokeMiterlimitValue[] = "--litebird-svg-stroke-miterlimit-value-1521";
+constexpr char kSvgStrokeDashoffsetValue[] = "--litebird-svg-stroke-dashoffset-value-1521";
+constexpr char kSvgFillRuleValue[] = "--litebird-svg-fill-rule-value-1521";
+// Phase 1595: display and visibility use the same cascade probes as the
+// other SVG properties. They are not paint servers, but they need the same
+// origin, layer, inline and rollback bookkeeping before the painter reads
+// them.
+constexpr char kSvgDisplayProbe[] = "--litebird-svg-display-probe-1595";
+constexpr char kSvgVisibilityProbe[] = "--litebird-svg-visibility-probe-1595";
+constexpr char kSvgDisplayValue[] = "--litebird-svg-display-value-1595";
+constexpr char kSvgVisibilityValue[] = "--litebird-svg-visibility-value-1595";
+
+// The Phase 1521 family: every property it admits to the cascade.
+bool svg_geometry_property(std::string_view property) {
+    return property == "stroke-width" || property == "stroke-linecap" || property == "stroke-linejoin" ||
+           property == "stroke-miterlimit" || property == "stroke-dashoffset" || property == "fill-rule";
+}
+
+bool svg_display_or_visibility(std::string_view property) {
+    return property == "display" || property == "visibility";
+}
+
+bool svg_paint_property(std::string_view property) {
+    return property == "fill" || property == "stroke" || property == "color" ||
+           svg_opacity_property(property) || svg_geometry_property(property) ||
+           svg_display_or_visibility(property);
+}
+
+bool svg_paint_bucket_name(std::string_view name) {
+    return name.starts_with("--litebird-svg-fill-bucket-1431-") ||
+           name.starts_with("--litebird-svg-stroke-bucket-1431-") ||
+           name.starts_with("--litebird-svg-color-bucket-1431-") ||
+           name.starts_with("--litebird-svg-opacity-bucket-1471-") ||
+           name.starts_with("--litebird-svg-fill-opacity-bucket-1471-") ||
+           name.starts_with("--litebird-svg-stroke-opacity-bucket-1471-") ||
+           name.starts_with("--litebird-svg-stroke-width-bucket-1521-") ||
+           name.starts_with("--litebird-svg-stroke-linecap-bucket-1521-") ||
+           name.starts_with("--litebird-svg-stroke-linejoin-bucket-1521-") ||
+           name.starts_with("--litebird-svg-stroke-miterlimit-bucket-1521-") ||
+           name.starts_with("--litebird-svg-stroke-dashoffset-bucket-1521-") ||
+           name.starts_with("--litebird-svg-fill-rule-bucket-1521-") ||
+           name.starts_with("--litebird-svg-display-bucket-1595-") ||
+           name.starts_with("--litebird-svg-visibility-bucket-1595-");
+}
+
+bool svg_internal_paint_property(std::string_view name) {
+    return name == kSvgFontProbe || name == kSvgFillProbe || name == kSvgStrokeProbe || name == kSvgColorProbe ||
+           name == kSvgOpacityProbe || name == kSvgFillOpacityProbe || name == kSvgStrokeOpacityProbe ||
+           name == kSvgStrokeWidthProbe || name == kSvgStrokeLinecapProbe || name == kSvgStrokeLinejoinProbe ||
+           name == kSvgStrokeMiterlimitProbe || name == kSvgStrokeDashoffsetProbe || name == kSvgFillRuleProbe ||
+           name == kSvgDisplayProbe || name == kSvgVisibilityProbe ||
+           name == kSvgFillValue || name == kSvgStrokeValue || name == kSvgColorValue ||
+           name == kSvgOpacityValue || name == kSvgFillOpacityValue || name == kSvgStrokeOpacityValue ||
+           name == kSvgStrokeWidthValue || name == kSvgStrokeLinecapValue || name == kSvgStrokeLinejoinValue ||
+           name == kSvgStrokeMiterlimitValue || name == kSvgStrokeDashoffsetValue || name == kSvgFillRuleValue ||
+           name == kSvgDisplayValue || name == kSvgVisibilityValue || svg_paint_bucket_name(name);
+}
+
+struct SvgPaintWinner {
+    bool important{false};
+    std::string bucket, value;
+};
+
+const char* svg_paint_probe(std::string_view property);
+
+std::optional<SvgPaintWinner> svg_paint_winner(const ComputedStyle& style, std::string_view property) {
+    const auto it = style.custom_properties.find(svg_paint_probe(property));
+    if (it == style.custom_properties.end() || it->second.size() < 4 ||
+        (it->second[0] != 'n' && it->second[0] != 'i') || it->second[1] != ':') return std::nullopt;
+    const std::size_t colon = it->second.find(':', 2);
+    if (colon == std::string::npos || colon == 2 || colon + 1 == it->second.size()) return std::nullopt;
+    return SvgPaintWinner{it->second[0] == 'i', it->second.substr(2, colon - 2), it->second.substr(colon + 1)};
+}
+
+bool svg_paint_hint_element(const std::shared_ptr<Element>& el) {
+    if (!el) return false;
+    if (el->element_namespace() == ElementNamespace::SVG) return true;
+    const std::string tag = to_lower_ascii(el->tag_name());
+    if (tag == "svg") return true;
+    static const std::unordered_set<std::string> tags = {
+        "a", "circle", "ellipse", "g", "line", "path", "polygon", "polyline", "rect", "symbol",
+        "text", "textpath", "tspan", "use", "foreignobject", "image", "marker", "pattern"
+    };
+    if (!tags.count(tag)) return false;
+    for (auto node = el->parent(); node; node = node->parent()) {
+        if (auto parent = std::dynamic_pointer_cast<Element>(node)) {
+            if (to_lower_ascii(parent->tag_name()) == "svg") return true;
+        }
+    }
+    return false;
+}
+
+std::string svg_color_value(const Color& color) {
+    return CssColor::from_srgb8(color).serialize_computed();
+}
+
+std::string svg_paint_initial(std::string_view property) {
+    if (property == "display") return "inline";
+    if (property == "visibility") return "visible";
+    if (svg_opacity_property(property)) return "1";
+    if (property == "stroke-width") return "1";
+    if (property == "stroke-dashoffset") return "0";
+    if (property == "stroke-miterlimit") return "4";
+    if (property == "stroke-linecap") return "butt";
+    if (property == "stroke-linejoin") return "miter";
+    if (property == "fill-rule") return "nonzero";
+    return property == "stroke" ? "none" : "black";
+}
+
+std::string svg_display_value(Display display) {
+    switch (display) {
+    case Display::Inline: return "inline";
+    case Display::Block: return "block";
+    case Display::Flex: return "flex";
+    case Display::Grid: return "grid";
+    case Display::None: return "none";
+    case Display::InlineBlock: return "inline-block";
+    case Display::InlineFlex: return "inline-flex";
+    case Display::InlineGrid: return "inline-grid";
+    case Display::Table: return "table";
+    case Display::InlineTable: return "inline-table";
+    case Display::TableRow: return "table-row";
+    case Display::TableCell: return "table-cell";
+    case Display::TableRowGroup: return "table-row-group";
+    case Display::TableColumn: return "table-column";
+    case Display::TableColumnGroup: return "table-column-group";
+    case Display::TableCaption: return "table-caption";
+    case Display::Contents: return "contents";
+    case Display::ListItem: return "list-item";
+    case Display::FlowRoot: return "flow-root";
+    }
+    return "inline";
+}
+
+Display svg_display_from_value(std::string_view raw) {
+    const std::string value = to_lower_ascii(trim_wsp(raw));
+    if (value == "none") return Display::None;
+    if (value == "block" || value == "block flow" || value == "block ruby" || value == "block list-item") return Display::Block;
+    if (value == "flex" || value == "block flex") return Display::Flex;
+    if (value == "grid" || value == "block grid") return Display::Grid;
+    if (value == "inline-block" || value == "inline flow-root") return Display::InlineBlock;
+    if (value == "inline-flex" || value == "inline flex") return Display::InlineFlex;
+    if (value == "inline-grid" || value == "inline grid") return Display::InlineGrid;
+    if (value == "table" || value == "block table") return Display::Table;
+    if (value == "inline-table" || value == "inline table") return Display::InlineTable;
+    if (value == "table-row") return Display::TableRow;
+    if (value == "table-cell") return Display::TableCell;
+    if (value == "table-row-group" || value == "table-header-group" || value == "table-footer-group") return Display::TableRowGroup;
+    if (value == "table-column") return Display::TableColumn;
+    if (value == "table-column-group") return Display::TableColumnGroup;
+    if (value == "table-caption") return Display::TableCaption;
+    if (value == "contents") return Display::Contents;
+    if (value == "list-item") return Display::ListItem;
+    if (value == "flow-root" || value == "block flow-root") return Display::FlowRoot;
+    return Display::Inline;
+}
+
+std::string svg_visibility_value(Visibility visibility) {
+    if (visibility == Visibility::Hidden) return "hidden";
+    if (visibility == Visibility::Collapse) return "collapse";
+    return "visible";
+}
+
+Visibility svg_visibility_from_value(std::string_view raw) {
+    const std::string value = to_lower_ascii(trim_wsp(raw));
+    if (value == "hidden") return Visibility::Hidden;
+    if (value == "collapse") return Visibility::Collapse;
+    return Visibility::Visible;
+}
+
+bool svg_css_wide(std::string_view value) {
+    const std::string lower = to_lower_ascii(trim_wsp(value));
+    return lower == "inherit" || lower == "initial" || lower == "unset" ||
+           lower == "revert" || lower == "revert-layer";
+}
+
+std::optional<std::string> svg_paint_value(std::string_view property, std::string_view raw) {
+    const std::string value(trim_wsp(raw));
+    if (value.empty()) return std::nullopt;
+    if (svg_css_wide(value)) return value;
+    const CssVarScan vars = css_scan_var_functions(value);
+    if (vars == CssVarScan::Broken) return std::nullopt;
+    if (svg_display_or_visibility(property)) {
+        if (vars == CssVarScan::Present) return value;
+        if (!css_keyword_value_is_valid(property, value)) return std::nullopt;
+        return to_lower_ascii(value);
+    }
+    if (svg_opacity_property(property))
+        return svg_opacity_syntax(value) ? std::optional<std::string>(value) : std::nullopt;
+    if (svg_geometry_property(property)) {
+        if (vars == CssVarScan::Present) return value;
+        if (property == "stroke-width" || property == "stroke-dashoffset")
+            return svg_geometry_syntax(value, true) ? std::optional<std::string>(value) : std::nullopt;
+        if (property == "stroke-miterlimit")
+            return svg_geometry_syntax(value, false) ? std::optional<std::string>(value) : std::nullopt;
+        const std::string lower = to_lower_ascii(value);
+        if (property == "stroke-linecap") {
+            if (lower == "butt" || lower == "round" || lower == "square") return lower;
+            return std::nullopt;
+        }
+        if (property == "stroke-linejoin") {
+            if (lower == "miter" || lower == "round" || lower == "bevel") return lower;
+            return std::nullopt;
+        }
+        if (lower == "nonzero" || lower == "evenodd") return lower;
+        return std::nullopt;
+    }
+    if (vars == CssVarScan::Present) return value;
+    if (property == "color") return CssColor::is_valid_syntax(value) ? std::optional<std::string>(value) : std::nullopt;
+    if (property == "fill" || property == "stroke") {
+        PaintServer paint;
+        if (parse_paint_server(value, paint, Color::black())) return value;
+    }
+    return std::nullopt;
+}
+
+const char* svg_paint_probe(std::string_view property) {
+    if (property == "display") return kSvgDisplayProbe;
+    if (property == "visibility") return kSvgVisibilityProbe;
+    if (property == "fill") return kSvgFillProbe;
+    if (property == "stroke") return kSvgStrokeProbe;
+    if (property == "opacity") return kSvgOpacityProbe;
+    if (property == "fill-opacity") return kSvgFillOpacityProbe;
+    if (property == "stroke-opacity") return kSvgStrokeOpacityProbe;
+    if (property == "stroke-width") return kSvgStrokeWidthProbe;
+    if (property == "stroke-linecap") return kSvgStrokeLinecapProbe;
+    if (property == "stroke-linejoin") return kSvgStrokeLinejoinProbe;
+    if (property == "stroke-miterlimit") return kSvgStrokeMiterlimitProbe;
+    if (property == "stroke-dashoffset") return kSvgStrokeDashoffsetProbe;
+    if (property == "fill-rule") return kSvgFillRuleProbe;
+    return kSvgColorProbe;
+}
+
+const char* svg_paint_computed(std::string_view property) {
+    if (property == "display") return kSvgDisplayValue;
+    if (property == "visibility") return kSvgVisibilityValue;
+    if (property == "fill") return kSvgFillValue;
+    if (property == "stroke") return kSvgStrokeValue;
+    if (property == "opacity") return kSvgOpacityValue;
+    if (property == "fill-opacity") return kSvgFillOpacityValue;
+    if (property == "stroke-opacity") return kSvgStrokeOpacityValue;
+    if (property == "stroke-width") return kSvgStrokeWidthValue;
+    if (property == "stroke-linecap") return kSvgStrokeLinecapValue;
+    if (property == "stroke-linejoin") return kSvgStrokeLinejoinValue;
+    if (property == "stroke-miterlimit") return kSvgStrokeMiterlimitValue;
+    if (property == "stroke-dashoffset") return kSvgStrokeDashoffsetValue;
+    if (property == "fill-rule") return kSvgFillRuleValue;
+    return kSvgColorValue;
+}
+
+std::string svg_paint_bucket(std::string_view layer, bool inline_style = false) {
+    if (inline_style) return "s";
+    if (layer.empty()) return "u";
+    static constexpr char hex[] = "0123456789abcdef";
+    std::string out = "l";
+    for (unsigned char c : layer) { out += hex[c >> 4]; out += hex[c & 15]; }
+    return out;
+}
+
+std::string svg_paint_bucket_property(std::string_view property, bool important, const std::string& bucket) {
+    const char* stamp = svg_opacity_property(property) ? "1471" :
+                        svg_geometry_property(property) ? "1521" :
+                        svg_display_or_visibility(property) ? "1595" : "1431";
+    return "--litebird-svg-" + std::string(property) + "-bucket-" + stamp + "-" +
+           (important ? "i-" : "n-") + bucket;
+}
+
+void svg_add_paint_probes(std::vector<Declaration>& out, const Declaration& declaration,
+                          const std::string& bucket) {
+    const std::string prefix = std::string(declaration.important ? "i:" : "n:") + bucket + ":";
+    out.push_back({svg_paint_probe(declaration.property), prefix + declaration.value, declaration.important});
+    out.push_back({svg_paint_bucket_property(declaration.property, declaration.important, bucket),
+                   declaration.value, declaration.important});
+}
+
+constexpr char kSvgLetterProbe[] = "--litebird-svg-letter-spacing-probe-1428";
+constexpr char kSvgWordProbe[] = "--litebird-svg-word-spacing-probe-1428";
+
+const char* svg_spacing_probe(int property) { return property == 0 ? kSvgLetterProbe : kSvgWordProbe; }
+
+std::string svg_spacing_layer_probe(int property, const std::string& layer) {
+    std::string out(svg_spacing_probe(property));
+    if (layer.empty()) return out + "-unlayered";
+    out += "-layer-";
+    constexpr char hex[] = "0123456789abcdef";
+    for (unsigned char c : layer) {
+        out.push_back(hex[c >> 4]);
+        out.push_back(hex[c & 15]);
+    }
+    return out;
+}
+
+void svg_erase_spacing_probes(std::unordered_map<std::string, std::string>& properties) {
+    for (auto it = properties.begin(); it != properties.end();) {
+        if (it->first.starts_with(kSvgLetterProbe) || it->first.starts_with(kSvgWordProbe)) it = properties.erase(it);
+        else ++it;
+    }
+}
+
+struct SvgInlineSpacing {
+    std::array<std::optional<std::string>, 2> normal, important;
+};
+
+SvgInlineSpacing svg_inline_spacing(const std::shared_ptr<Element>& el) {
+    SvgInlineSpacing out;
+    std::string raw;
+    if (!get_attr_ci(el, "style", raw)) return out;
+    const std::string lower = to_lower_ascii(raw);
+    if (lower.find("spacing") == std::string::npos && lower.find("all") == std::string::npos &&
+        lower.find('\\') == std::string::npos) return out;
+    const auto sheet = CssParser::parse("*{" + raw + "}");
+    for (const auto& rule : sheet.rules) {
+        for (const auto& declaration : rule.declarations) {
+            const int property = svg_spacing_property(declaration.property);
+            if (property >= 0 && svg_spacing_syntax(declaration.value)) {
+                (declaration.important ? out.important : out.normal)[property] = declaration.value;
+            } else if (declaration.property == "all" && svg_spacing_wide(to_lower_ascii(trim_wsp(declaration.value)))) {
+                for (int i = 0; i < 2; ++i)
+                    (declaration.important ? out.important : out.normal)[i] = declaration.value;
+            }
+        }
+    }
+    return out;
+}
+
+bool svg_css_keyword_at(std::string_view text, std::size_t at, std::string_view keyword) {
+    if (at + keyword.size() > text.size()) return false;
+    for (std::size_t i = 0; i < keyword.size(); ++i) {
+        char c = text[at + i];
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
+        if (c != keyword[i]) return false;
+    }
+    if (at + keyword.size() == text.size()) return true;
+    const unsigned char next = static_cast<unsigned char>(text[at + keyword.size()]);
+    return !(std::isalnum(next) || next == '_' || next == '-' || next >= 0x80);
+}
+
+void svg_skip_css_trivia(std::string_view text, std::size_t& at) {
+    while (at < text.size()) {
+        if (std::isspace(static_cast<unsigned char>(text[at]))) { ++at; continue; }
+        if (at + 1 < text.size() && text[at] == '/' && text[at + 1] == '*') {
+            const std::size_t close = text.find("*/", at + 2);
+            at = close == std::string_view::npos ? text.size() : close + 2;
+            continue;
+        }
+        break;
+    }
+}
+
+std::string svg_css_string(std::string_view text, std::size_t& at) {
+    if (at >= text.size() || (text[at] != '\'' && text[at] != '"')) return {};
+    const char quote = text[at++];
+    std::string out;
+    while (at < text.size() && text[at] != quote) {
+        if (text[at] == '\\' && at + 1 < text.size()) {
+            ++at;
+            if (text[at] == '\n') { ++at; continue; }
+            if (text[at] == '\r') {
+                ++at;
+                if (at < text.size() && text[at] == '\n') ++at;
+                continue;
+            }
+        }
+        out.push_back(text[at++]);
+    }
+    if (at < text.size()) ++at;
+    return out;
+}
+
+bool svg_css_type(std::string_view type) {
+    type = trim_wsp(type);
+    if (type.empty()) return true;
+    const auto semi = type.find(';');
+    if (semi != std::string_view::npos) type = trim_wsp(type.substr(0, semi));
+    return to_lower_ascii(type) == "text/css";
+}
+
+std::string svg_wrap_media(std::string css, std::string_view media) {
+    media = trim_wsp(media);
+    if (media.empty() || to_lower_ascii(media) == "all" || to_lower_ascii(media) == "screen") return css;
+    return "@media " + std::string(media) + " {\n" + css + "\n}";
+}
+
+struct SvgImportOptions {
+    std::string layer, media, supports;
+    bool anonymous_layer{false};
+    bool valid{true};
+};
+
+SvgImportOptions svg_import_options(std::string_view raw) {
+    SvgImportOptions out;
+    std::size_t at = 0;
+    svg_skip_css_trivia(raw, at);
+    if (svg_css_keyword_at(raw, at, "layer")) {
+        at += 5;
+        svg_skip_css_trivia(raw, at);
+        if (at < raw.size() && raw[at] == '(') {
+            const std::size_t open = at++;
+            int depth = 1;
+            while (at < raw.size() && depth > 0) {
+                if (raw[at] == '(') ++depth;
+                else if (raw[at] == ')') --depth;
+                ++at;
+            }
+            if (depth != 0) { out.valid = false; return out; }
+            out.layer = std::string(trim_wsp(raw.substr(open + 1, at - open - 2)));
+            if (out.layer.empty()) out.valid = false;
+        } else out.anonymous_layer = true;
+        svg_skip_css_trivia(raw, at);
+    }
+    if (svg_css_keyword_at(raw, at, "supports")) {
+        at += 8;
+        svg_skip_css_trivia(raw, at);
+        if (at >= raw.size() || raw[at] != '(') { out.valid = false; return out; }
+        const std::size_t open = at++;
+        int depth = 1;
+        char quote = 0;
+        while (at < raw.size() && depth > 0) {
+            const char c = raw[at++];
+            if (quote) { if (c == '\\' && at < raw.size()) ++at; else if (c == quote) quote = 0; }
+            else if (c == '\'' || c == '"') quote = c;
+            else if (c == '(') ++depth;
+            else if (c == ')') --depth;
+        }
+        if (depth != 0) { out.valid = false; return out; }
+        out.supports = std::string(raw.substr(open, at - open));
+        svg_skip_css_trivia(raw, at);
+    }
+    out.media = std::string(trim_wsp(raw.substr(at)));
+    return out;
+}
+
+std::string svg_pi_attribute(std::string_view data, std::string_view name) {
+    std::size_t at = 0;
+    while (at < data.size()) {
+        svg_skip_css_trivia(data, at);
+        const std::size_t start = at;
+        while (at < data.size() && data[at] != '=' && !std::isspace(static_cast<unsigned char>(data[at]))) ++at;
+        if (at == start) { if (at < data.size()) ++at; continue; }
+        const std::string key = to_lower_ascii(data.substr(start, at - start));
+        svg_skip_css_trivia(data, at);
+        if (at >= data.size() || data[at] != '=') continue;
+        ++at;
+        svg_skip_css_trivia(data, at);
+        std::string value;
+        if (at < data.size() && (data[at] == '\'' || data[at] == '"')) {
+            value = svg_css_string(data, at);
+        } else {
+            const std::size_t value_start = at;
+            while (at < data.size() && !std::isspace(static_cast<unsigned char>(data[at]))) ++at;
+            value = std::string(data.substr(value_start, at - value_start));
+        }
+        if (key == name) return value;
+    }
+    return {};
+}
+
+// `CssParser` deliberately drops @import. Expand the leading imports through
+// DocumentStyles' loader so the same cache, URL base and resource policy are
+// used as layout's; keep the importing sheet's own rules after those imports.
+std::string svg_expand_imports(const Document& doc, const std::string& css, const std::string& base,
+                               StyleSheetCache& cache, std::unordered_set<std::string>& visited, int depth) {
+    if (depth >= 4 || css.find('@') == std::string::npos) return css;
+    std::size_t at = 0;
+    svg_skip_css_trivia(css, at);
+    if (svg_css_keyword_at(css, at, "@charset")) {
+        const std::size_t semi = css.find(';', at);
+        if (semi != std::string::npos) { at = semi + 1; svg_skip_css_trivia(css, at); }
+    }
+    std::size_t body = at;
+    std::string expanded;
+    bool imported = false;
+    while (svg_css_keyword_at(css, at, "@import")) {
+        const std::size_t start = at;
+        at += 7;
+        svg_skip_css_trivia(css, at);
+        std::string href;
+        if (svg_css_keyword_at(css, at, "url") && at + 3 < css.size() && css[at + 3] == '(') {
+            at += 4;
+            svg_skip_css_trivia(css, at);
+            if (at < css.size() && (css[at] == '\'' || css[at] == '"')) {
+                href = svg_css_string(css, at);
+                svg_skip_css_trivia(css, at);
+                if (at >= css.size() || css[at] != ')') { at = start; break; }
+                ++at;
+            } else {
+                const std::size_t value = at;
+                while (at < css.size() && css[at] != ')' && !std::isspace(static_cast<unsigned char>(css[at]))) ++at;
+                href = css.substr(value, at - value);
+                svg_skip_css_trivia(css, at);
+                if (at >= css.size() || css[at] != ')') { at = start; break; }
+                ++at;
+            }
+        } else if (at < css.size() && (css[at] == '\'' || css[at] == '"')) {
+            href = svg_css_string(css, at);
+        } else { at = start; break; }
+
+        const std::size_t media_start = at;
+        int parens = 0;
+        char quote = 0;
+        while (at < css.size()) {
+            const char c = css[at];
+            if (quote) {
+                if (c == '\\' && at + 1 < css.size()) ++at;
+                else if (c == quote) quote = 0;
+            } else if (c == '\'' || c == '"') quote = c;
+            else if (c == '(') ++parens;
+            else if (c == ')' && parens > 0) --parens;
+            else if (parens == 0 && (c == ';' || c == '{')) break;
+            ++at;
+        }
+        if (at < css.size() && css[at] == '{') { at = start; break; }
+        const SvgImportOptions options = svg_import_options(std::string_view(css).substr(media_start, at - media_start));
+        if (at < css.size()) ++at;
+        body = at;
+        imported = true;
+        svg_skip_css_trivia(css, at);
+        if (!options.valid) continue;
+        if (!options.layer.empty()) expanded += "@layer " + options.layer + ";\n";
+        if (!options.supports.empty() && !CssParser::supports_condition_holds(options.supports)) continue;
+        if (href.empty()) continue;
+        const std::string resolved = ResourceLoader::resolve_url(base, href);
+        if (resolved.empty() || !visited.insert(resolved).second) continue;
+        std::string sub, final_url;
+        if (DocumentStyles::load_import_text(doc, base, href, &cache, sub, final_url)) {
+            const bool inserted_final = !final_url.empty() && final_url != resolved && visited.insert(final_url).second;
+            const std::string sub_base = final_url.empty() ? resolved : final_url;
+            std::string part = svg_expand_imports(doc, sub, sub_base, cache, visited, depth + 1);
+            if (!part.empty()) {
+                part = svg_wrap_media(std::move(part), options.media);
+                if (!options.layer.empty()) part = "@layer " + options.layer + " {\n" + part + "\n}";
+                else if (options.anonymous_layer) part = "@layer {\n" + part + "\n}";
+                expanded += part + '\n';
+            }
+            if (inserted_final) visited.erase(final_url);
+        }
+        visited.erase(resolved);
+    }
+    if (!imported) return css;
+    expanded += css.substr(body);
+    return expanded;
+}
+
+std::optional<std::string> svg_font_size_value(std::string_view raw, bool presentation = false) {
+    std::string value(trim_wsp(raw));
+    if (value.empty() || value.find_first_of(";{}!") != std::string::npos) return std::nullopt;
+    const std::string lower = to_lower_ascii(value);
+    const auto keyword = [&](std::string_view word) { return lower == word; };
+    if (keyword("xx-small") || keyword("x-small") || keyword("small") || keyword("medium") ||
+        keyword("large") || keyword("x-large") || keyword("xx-large") || keyword("xxx-large") ||
+        keyword("smaller") || keyword("larger") || keyword("inherit") || keyword("initial") ||
+        keyword("unset") || keyword("revert") || keyword("revert-layer")) return value;
+    if (lower.starts_with("calc(") || lower.starts_with("min(") || lower.starts_with("max(") ||
+        lower.starts_with("clamp(") || css_begins_with_variable_call(value) || lower.starts_with("env(") ||
+        lower.starts_with("abs(") || lower.starts_with("sign(")) {
+        int depth = 0;
+        for (std::size_t i = 0; i < value.size(); ++i) {
+            const char c = value[i];
+            if (c == '(') ++depth;
+            else if (c == ')' && (--depth < 0 || (depth == 0 && i + 1 != value.size()))) return std::nullopt;
+        }
+        return depth == 0 && value.back() == ')' ? std::optional<std::string>(value) : std::nullopt;
+    }
+    std::size_t at = 0;
+    if (at < value.size() && (value[at] == '+' || value[at] == '-')) ++at;
+    std::size_t digits = 0;
+    while (at < value.size() && std::isdigit(static_cast<unsigned char>(value[at]))) { ++at; ++digits; }
+    if (at < value.size() && value[at] == '.') {
+        ++at;
+        const std::size_t fraction = at;
+        while (at < value.size() && std::isdigit(static_cast<unsigned char>(value[at]))) { ++at; ++digits; }
+        if (at == fraction) return std::nullopt;
+    }
+    if (digits == 0) return std::nullopt;
+    if (at < value.size() && (value[at] == 'e' || value[at] == 'E')) {
+        std::size_t exponent = at + 1;
+        if (exponent < value.size() && (value[exponent] == '+' || value[exponent] == '-')) ++exponent;
+        const std::size_t first = exponent;
+        while (exponent < value.size() && std::isdigit(static_cast<unsigned char>(value[exponent]))) ++exponent;
+        if (exponent != first) at = exponent;
+    }
+    const std::string numeric = value.substr(0, at);
+    const double number = std::strtod(numeric.c_str(), nullptr);
+    if (!std::isfinite(number) || number < 0.0) return std::nullopt;
+    if (at < value.size() && std::isspace(static_cast<unsigned char>(value[at]))) return std::nullopt;
+    const std::string unit = to_lower_ascii(std::string_view(value).substr(at));
+    if (unit.empty()) {
+        if (!presentation && number != 0.0) return std::nullopt;
+        return numeric + "px";
+    }
+    if (unit != "px" && unit != "em" && unit != "rem" && unit != "ex" && unit != "ch" &&
+        unit != "pt" && unit != "pc" && unit != "in" && unit != "cm" && unit != "mm" && unit != "q" &&
+        unit != "%" && unit != "vw" && unit != "vh" && unit != "vmin" && unit != "vmax" &&
+        unit != "dvw" && unit != "dvh" && unit != "dvmin" && unit != "dvmax" &&
+        unit != "svw" && unit != "svh" && unit != "svmin" && unit != "svmax" &&
+        unit != "lvw" && unit != "lvh" && unit != "lvmin" && unit != "lvmax")
+        return std::nullopt;
+    return value;
+}
+
+std::optional<float> svg_simple_font_hint(std::string_view value, const StyleResolver& resolver,
+                                           const ComputedStyle* parent) {
+    if (value.empty() || (value.front() != '+' && value.front() != '-' && value.front() != '.' &&
+                          !std::isdigit(static_cast<unsigned char>(value.front())))) return std::nullopt;
+    const std::string text(value);
+    std::size_t consumed = 0;
+    float number = 0.0f;
+    try { number = std::stof(text, &consumed); } catch (...) { return std::nullopt; }
+    if (!std::isfinite(number) || number < 0.0f) return std::nullopt;
+    const std::string unit = to_lower_ascii(std::string_view(text).substr(consumed));
+    if (unit == "px") return number;
+    if (unit == "pt" || unit == "pc" || unit == "in" || unit == "cm" || unit == "mm" || unit == "q" ||
+        unit == "rem" || unit == "vw" || unit == "vh" || unit == "vmin" || unit == "vmax" ||
+        unit == "dvw" || unit == "dvh" || unit == "dvmin" || unit == "dvmax" ||
+        unit == "svw" || unit == "svh" || unit == "svmin" || unit == "svmax" ||
+        unit == "lvw" || unit == "lvh" || unit == "lvmin" || unit == "lvmax")
+        return resolver.length_value(value);
+    if (unit == "em" || unit == "ex" || unit == "ch" || unit == "%") {
+        const float basis = parent ? (parent->effective_zoom > 0.0f ? parent->font_size / parent->effective_zoom
+                                                                     : parent->font_size) : 16.0f;
+        if (unit == "%") return basis * (number / 100.0f);
+        if (unit == "em") return basis * number;
+        return basis * number * 0.5f; // the shared resolver's ex/ch basis
+    }
+    return std::nullopt;
+}
+
+// The font shorthand's size, when the shorthand is syntactically usable. The
+// shared resolver recognizes numeric sizes but not every CSS font-size keyword;
+// supplying the longhand beside it lets its own cascade resolve those too.
+std::optional<std::string> svg_font_shorthand_size(std::string_view raw) {
+    const std::string value(trim_wsp(raw));
+    if (value.empty()) return std::nullopt;
+    const std::string lower = to_lower_ascii(value);
+    if (lower == "inherit" || lower == "initial" || lower == "unset" || lower == "revert" || lower == "revert-layer")
+        return lower;
+    if (lower == "caption" || lower == "icon" || lower == "menu" || lower == "message-box" ||
+        lower == "small-caption" || lower == "status-bar") return "medium";
+    std::vector<std::string> tokens;
+    std::string token;
+    int depth = 0;
+    char quote = 0;
+    bool escape = false;
+    for (char c : value) {
+        if (escape) { token.push_back(c); escape = false; continue; }
+        if (c == '\\') { token.push_back(c); escape = true; continue; }
+        if (quote) {
+            token.push_back(c);
+            if (c == quote) quote = 0;
+        } else if (c == '\'' || c == '"') { quote = c; token.push_back(c); }
+        else if (c == '(') { ++depth; token.push_back(c); }
+        else if (c == ')') { if (--depth < 0) return std::nullopt; token.push_back(c); }
+        else if (depth == 0 && std::isspace(static_cast<unsigned char>(c))) {
+            if (!token.empty()) { tokens.push_back(std::move(token)); token.clear(); }
+        } else token.push_back(c);
+    }
+    if (quote || depth != 0 || escape) return std::nullopt;
+    if (!token.empty()) tokens.push_back(std::move(token));
+    if (tokens.size() < 2) return std::nullopt;
+    for (std::size_t i = 0; i + 1 < tokens.size(); ++i) {
+        const std::string part = tokens[i];
+        const std::size_t slash = part.find('/');
+        const std::string size = slash == std::string::npos ? part : part.substr(0, slash);
+        if (svg_font_size_value(size)) {
+            if (slash != std::string::npos && slash + 1 == part.size() && i + 2 >= tokens.size()) return std::nullopt;
+            if (i + 1 < tokens.size() && tokens[i + 1] == "/" && i + 3 >= tokens.size()) return std::nullopt;
+            if (i + 1 < tokens.size() && tokens[i + 1].size() > 1 && tokens[i + 1][0] == '/' &&
+                i + 2 >= tokens.size()) return std::nullopt;
+            return size;
+        }
+    }
+    return std::nullopt;
+}
+
+bool svg_shorthand_size_needs_longhand(std::string_view size) {
+    const std::string lower = to_lower_ascii(size);
+    if (lower == "inherit" || lower == "initial" || lower == "unset" || lower == "revert") return false;
+    char* end = nullptr;
+    const double number = std::strtod(lower.c_str(), &end);
+    if (end == lower.c_str()) return true;
+    const std::string unit(end);
+    if (unit.empty()) return number == 0.0;
+    return unit != "px" && unit != "em" && unit != "rem" && unit != "pt" && unit != "%" &&
+           unit != "vw" && unit != "vh" && unit != "dvh" && unit != "dvw";
+}
+
+Declaration svg_font_probe(const std::string& value, bool important) {
+    return {kSvgFontProbe, std::string(important ? "i:" : "n:") + value, important};
+}
+
+void svg_filter_font_declarations(std::vector<Declaration>& declarations, const std::string& layer) {
+    std::vector<Declaration> filtered;
+    const std::string bucket = svg_paint_bucket(layer);
+    for (auto& declaration : declarations) {
+        if (declaration.property == "font-size") {
+            auto value = svg_font_size_value(declaration.value);
+            if (!value) continue;
+            declaration.value = std::move(*value);
+            filtered.push_back(declaration);
+            filtered.push_back(svg_font_probe(declaration.value, declaration.important));
+            continue;
+        } else if (declaration.property == "font") {
+            auto size = svg_font_shorthand_size(declaration.value);
+            if (!size) continue;
+            filtered.push_back(declaration);
+            filtered.push_back({"font-size", *size, declaration.important});
+            filtered.push_back(svg_font_probe(*size, declaration.important));
+            continue;
+        } else if (svg_paint_property(declaration.property)) {
+            auto value = svg_paint_value(declaration.property, declaration.value);
+            if (!value) continue;
+            declaration.value = std::move(*value);
+            filtered.push_back(declaration);
+            svg_add_paint_probes(filtered, declaration, bucket);
+            continue;
+        } else if (const int property = svg_spacing_property(declaration.property); property >= 0) {
+            if (!svg_spacing_syntax(declaration.value)) continue;
+            filtered.push_back(declaration);
+            const std::string probe = std::string(declaration.important ? "i:" : "n:") + declaration.value;
+            filtered.push_back({svg_spacing_probe(property), probe, declaration.important});
+            filtered.push_back({svg_spacing_layer_probe(property, layer), probe, declaration.important});
+            continue;
+        } else if (declaration.property == "all" &&
+                   (svg_css_wide(declaration.value) || css_scan_var_functions(declaration.value) == CssVarScan::Present)) {
+            filtered.push_back(declaration);
+            for (const char* property : {"fill", "stroke", "color", "opacity", "fill-opacity", "stroke-opacity",
+                                         "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
+                                         "stroke-dashoffset", "fill-rule", "display", "visibility"}) {
+                Declaration part{property, declaration.value, declaration.important};
+                svg_add_paint_probes(filtered, part, bucket);
+            }
+            if (svg_spacing_wide(to_lower_ascii(trim_wsp(declaration.value)))) {
+                const std::string probe = std::string(declaration.important ? "i:" : "n:") + declaration.value;
+                for (int i = 0; i < 2; ++i) {
+                    filtered.push_back({svg_spacing_probe(i), probe, declaration.important});
+                    filtered.push_back({svg_spacing_layer_probe(i, layer), probe, declaration.important});
+                }
+            }
+            continue;
+        }
+        filtered.push_back(std::move(declaration));
+    }
+    declarations = std::move(filtered);
+}
+
+StyleSheet svg_font_sheet(std::string_view css) {
+    StyleSheet sheet = CssParser::parse(css);
+    for (auto& rule : sheet.rules) svg_filter_font_declarations(rule.declarations, rule.layer_name);
+    return sheet;
+}
+
+// The shared CSS parser accepts arbitrary values for font-size; its resolver
+// answers invalid ones as 16px. Filter it and the paint properties for SVG.
+// Inline declarations are read directly from the element by the shared resolver,
+// so temporarily inject paint probes and filter invalid values while it runs;
+// the original attribute is restored before returning and no DOM hooks run.
+class SvgInlineFontGuard {
+public:
+    explicit SvgInlineFontGuard(const std::shared_ptr<Element>& el) {
+        auto it = el->m_attributes.find("style");
+        if (it == el->m_attributes.end() || it->value.empty()) return;
+        const std::string& raw = it->value;
+        const std::string lower = to_lower_ascii(raw);
+        if (lower.find("font") == std::string::npos && lower.find("fill") == std::string::npos &&
+            lower.find("stroke") == std::string::npos && lower.find("color") == std::string::npos &&
+            lower.find("opacity") == std::string::npos && lower.find("display") == std::string::npos &&
+            lower.find("visibility") == std::string::npos && lower.find("all") == std::string::npos &&
+            lower.find('\\') == std::string::npos) return;
+        std::string clean;
+        bool changed = false;
+        auto paint_probes = [&](const Declaration& declaration) {
+            std::vector<Declaration> probes;
+            svg_add_paint_probes(probes, declaration, svg_paint_bucket({}, true));
+            for (const auto& probe : probes) {
+                clean += probe.property + ":" + probe.value + (probe.important ? "!important" : "") + ";";
+            }
+            changed = true;
+        };
+        for (std::size_t at = 0; at < raw.size();) {
+            const std::size_t after = declaration_end(raw, at);
+            const std::size_t end = after > at && raw[after - 1] == ';' ? after - 1 : after;
+            const std::string segment = raw.substr(at, end - at);
+            const auto parsed = CssParser::parse("*{" + segment + "}");
+            const auto* d = !parsed.rules.empty() && !parsed.rules[0].declarations.empty()
+                ? &parsed.rules[0].declarations.front() : nullptr;
+            if (d && d->property == "font-size") {
+                auto value = svg_font_size_value(d->value);
+                if (!value) changed = true;
+                else {
+                    (d->important ? m_important : m_normal) = *value;
+                    if (*value != d->value) {
+                        clean += "font-size:" + *value + (d->important ? "!important" : "") + ";";
+                        changed = true;
+                    } else clean += segment + ";";
+                }
+            } else if (d && d->property == "font") {
+                auto size = svg_font_shorthand_size(d->value);
+                if (!size) changed = true;
+                else {
+                    (d->important ? m_important : m_normal) = *size;
+                    clean += segment + ";";
+                    if (svg_shorthand_size_needs_longhand(*size)) {
+                        clean += "font-size:" + *size + (d->important ? "!important" : "") + ";";
+                        changed = true;
+                    }
+                }
+            } else if (d && svg_paint_property(d->property)) {
+                auto value = svg_paint_value(d->property, d->value);
+                if (!value) changed = true;
+                else {
+                    clean += segment + ";";
+                    Declaration paint{d->property, *value, d->important};
+                    paint_probes(paint);
+                }
+            } else if (d && d->property == "all" &&
+                       (svg_css_wide(d->value) || css_scan_var_functions(d->value) == CssVarScan::Present)) {
+                clean += segment + ";";
+                for (const char* property : {"fill", "stroke", "color", "opacity", "fill-opacity", "stroke-opacity",
+                                             "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
+                                             "stroke-dashoffset", "fill-rule", "display", "visibility"}) {
+                    Declaration paint{property, d->value, d->important};
+                    paint_probes(paint);
+                }
+            } else clean += segment + ";";
+            at = after;
+        }
+        if (changed) {
+            m_attribute = &*it;
+            m_original = raw;
+            m_attribute->value = std::move(clean);
+        }
+    }
+    ~SvgInlineFontGuard() { if (m_attribute) m_attribute->value = std::move(m_original); }
+    SvgInlineFontGuard(const SvgInlineFontGuard&) = delete;
+    SvgInlineFontGuard& operator=(const SvgInlineFontGuard&) = delete;
+    std::optional<std::string> winner(bool author_important) const {
+        if (m_important) return m_important;
+        if (!author_important && m_normal) return m_normal;
+        return std::nullopt;
+    }
+private:
+    Attribute* m_attribute{nullptr};
+    std::string m_original;
+    std::optional<std::string> m_normal, m_important;
+};
+
+// The stylesheet sources are document-wide, but a page can paint hundreds of
+// thousands of separate SVG roots. Keep the parsed sources (and their order)
+// across those roots without holding a document or its nodes alive. The SVG
+// hints and case-adjusted selectors still belong to each root's own cascade.
+class SvgDocumentSheets {
+    struct Owner {
+        std::weak_ptr<Node> node;
+        std::string source, css, media, type, rel;
+        bool disabled{false};
+
+        bool same(const Owner& other) const {
+            return source == other.source && css == other.css && media == other.media &&
+                   type == other.type && rel == other.rel && disabled == other.disabled;
+        }
+    };
+
+    static Owner owner_state(const std::shared_ptr<Node>& node, const Document& doc) {
+        Owner state;
+        state.node = node;
+        if (node->is_processing_instruction()) {
+            state.source = static_cast<const ProcessingInstruction&>(*node).data();
+        } else if (node->is_element()) {
+            const auto& el = static_cast<const Element&>(*node);
+            state.type = el.get_attribute("type");
+            state.media = el.get_attribute("media");
+            state.disabled = el.has_attribute("disabled");
+            if (el.tag_name() == "style") {
+                state.source = el.text_content();
+                const auto* cssom = doc.cssom_sheet(el, state.source);
+                if (cssom) {
+                    state.disabled = state.disabled || cssom->disabled;
+                    if (cssom->media_attribute == state.media) state.media = cssom->media;
+                }
+                state.css = cssom && cssom->serialize ? cssom->serialize() : state.source;
+            } else if (el.tag_name() == "link") {
+                state.source = el.get_attribute("href");
+                state.rel = el.get_attribute("rel");
+            }
+        }
+        return state;
+    }
+
+    struct Entry {
+        std::weak_ptr<Document> document;
+        uint64_t tree_version{0};
+        std::string url;
+        std::vector<Owner> owners;
+        std::vector<std::string> adopted;
+        std::vector<StyleSheet> sheets;
+        std::size_t cache_size{0}, external_fetches{0};
+
+        bool matches(Document& doc) const {
+            // Tree mutations cover insertion, removal and attributes. Character
+            // data, CSSOM serialization and adopted text can change without a
+            // tree-version bump, so compare those live sources as well.
+            if (tree_version != Node::tree_version() || url != doc.url()) return false;
+            const auto& cache = doc.stylesheet_cache();
+            if (cache_size != cache.by_url.size() || external_fetches != cache.external_fetches) return false;
+            const auto& current_adopted = doc.adopted_sheets();
+            if (adopted.size() != current_adopted.size()) return false;
+            for (std::size_t i = 0; i < adopted.size(); ++i) {
+                if (adopted[i] != (current_adopted[i] ? current_adopted[i]->text : std::string())) return false;
+            }
+            for (const auto& owner : owners) {
+                auto node = owner.node.lock();
+                if (!node || !owner.same(owner_state(node, doc))) return false;
+            }
+            return true;
+        }
+
+        void refresh(const std::shared_ptr<Document>& doc) {
+            document = doc;
+            tree_version = Node::tree_version();
+            url = doc->url();
+            owners.clear();
+            adopted.clear();
+            sheets.clear();
+            auto& cache = doc->stylesheet_cache();
+            std::optional<std::string> base;
+            auto base_url = [&]() -> const std::string& {
+                if (!base) base = DocumentStyles::document_base(*doc);
+                return *base;
+            };
+            auto add = [&](const std::string& css, const std::string& sheet_base, const std::string& media) {
+                std::unordered_set<std::string> visited;
+                if (!sheet_base.empty()) visited.insert(sheet_base);
+                const std::string expanded = svg_expand_imports(*doc, css, sheet_base, cache, visited, 0);
+                sheets.push_back(svg_font_sheet(svg_wrap_media(expanded, media)));
+            };
+            for_each_descendant(*doc, [&](Node& node) {
+                if (node.is_processing_instruction()) {
+                    const auto& pi = static_cast<const ProcessingInstruction&>(node);
+                    if (pi.target() != "xml-stylesheet") return true;
+                    const Owner state = owner_state(node.shared_from_this(), *doc);
+                    owners.push_back(state);
+                    if (!svg_css_type(svg_pi_attribute(state.source, "type")) ||
+                        to_lower_ascii(svg_pi_attribute(state.source, "alternate")) == "yes") return true;
+                    const std::string href = svg_pi_attribute(state.source, "href");
+                    if (href.empty()) return true;
+                    const std::string& document_base = base_url();
+                    std::string css, final_url;
+                    if (DocumentStyles::load_import_text(*doc, document_base, href, &cache, css, final_url)) {
+                        add(css, final_url.empty() ? ResourceLoader::resolve_url(document_base, href) : final_url,
+                            svg_pi_attribute(state.source, "media"));
+                    }
+                    return true;
+                }
+                if (!node.is_element()) return true;
+                const auto& el = static_cast<const Element&>(node);
+                if (el.tag_name() == "style") {
+                    const Owner state = owner_state(node.shared_from_this(), *doc);
+                    owners.push_back(state);
+                    if (state.disabled || !svg_css_type(state.type)) return true;
+                    if (state.css.find('@') == std::string::npos) add(state.css, {}, state.media);
+                    else add(state.css, base_url(), state.media);
+                } else if (el.tag_name() == "link") {
+                    const Owner state = owner_state(node.shared_from_this(), *doc);
+                    owners.push_back(state);
+                    std::string css, sheet_base;
+                    if (DocumentStyles::load_stylesheet_text(el, *doc, &cache, css, sheet_base))
+                        add(css, sheet_base, state.media);
+                }
+                return true;
+            });
+            for (const auto& sheet : doc->adopted_sheets()) {
+                const std::string text = sheet ? sheet->text : std::string();
+                adopted.push_back(text);
+                if (!text.empty()) sheets.push_back(svg_font_sheet(text));
+            }
+            cache_size = cache.by_url.size();
+            external_fetches = cache.external_fetches;
+        }
+    };
+
+public:
+    static const std::vector<StyleSheet>& get(const std::shared_ptr<Document>& doc) {
+        // Only the most recently used documents keep parsed rules. Weak owners
+        // let each document go away without leaving its tree in this cache.
+        static thread_local std::array<Entry, 4> entries;
+        static thread_local std::size_t next = 0;
+        Entry* free = nullptr;
+        for (auto& entry : entries) {
+            if (entry.document.expired()) {
+                entry = {};
+                if (!free) free = &entry;
+            } else if (entry.document.lock().get() == doc.get()) {
+                if (!entry.matches(*doc)) entry.refresh(doc);
+                return entry.sheets;
+            }
+        }
+        if (!free) { free = &entries[next]; next = (next + 1) % entries.size(); }
+        free->refresh(doc);
+        return free->sheets;
+    }
+};
+
+// Presentation hints are applied only after the author/inline cascade found
+// no font-size winner. Simple lengths need no second cascade; for functions
+// and keywords temporarily add one to the actual element so the shared
+// resolver still has its parent, custom properties and viewport for units.
+class SvgInlineFontHintGuard {
+public:
+    SvgInlineFontHintGuard(const std::shared_ptr<Element>& el, const std::string& value) : m_element(el) {
+        auto it = el->m_attributes.find("style");
+        if (it != el->m_attributes.end()) {
+            m_attribute = &*it;
+            m_original = it->value;
+            it->value = "font-size:" + value + ";" + it->value;
+        } else {
+            el->m_attributes.push_back("style", nullptr, 0, "font-size:" + value);
+            m_added = true;
+        }
+    }
+    ~SvgInlineFontHintGuard() {
+        if (m_attribute) m_attribute->value = std::move(m_original);
+        else if (m_added) {
+            auto it = m_element->m_attributes.find("style");
+            if (it != m_element->m_attributes.end()) m_element->m_attributes.erase(it);
+        }
+    }
+    SvgInlineFontHintGuard(const SvgInlineFontHintGuard&) = delete;
+    SvgInlineFontHintGuard& operator=(const SvgInlineFontHintGuard&) = delete;
+private:
+    std::shared_ptr<Element> m_element;
+    Attribute* m_attribute{nullptr};
+    std::string m_original;
+    bool m_added{false};
+};
+
+struct SvgCascadeResult {
+    std::shared_ptr<ComputedStyle> style;
+    SvgTextSpacing spacing;
+};
+
+class SvgFontCascade {
+public:
+    SvgFontCascade(const std::shared_ptr<Element>& root, float viewport_w, float viewport_h) {
+        auto doc = root->owner_document();
+        if (doc && doc->document_element() && doc->document_element()->tag_name() == "html") {
+            viewport_w = doc->viewport_width();
+            viewport_h = doc->viewport_height();
+        }
+        m_resolver.set_viewport(viewport_w, viewport_h);
+        m_resolver.set_device_viewport(viewport_w, viewport_h);
+        // The percentage basis of the stroke lengths (Phase 1521): the
+        // normalised viewport diagonal, as the painter computes ref_size.
+        // The cascade is built for the root viewport, so a nested <svg>'s
+        // own diagonal is not known here (finding 1521).
+        m_viewport_w = viewport_w;
+        m_viewport_h = viewport_h;
+        m_diagonal = std::hypot(viewport_w, viewport_h) / 1.41421356f;
+
+        StyleSheet probe_sheet;
+        probe_sheet.layers.push_back(kSvgFontProbeLayer);
+        Rule reset;
+        reset.layer_name = kSvgFontProbeLayer;
+        Selector universal;
+        universal.parts.emplace_back().tag_name = "*";
+        universal.finalize_metadata();
+        reset.selectors.push_back(std::move(universal));
+        reset.declarations.push_back({kSvgFontProbe, "initial", false});
+        reset.declarations.push_back({kSvgFillProbe, "initial", false});
+        reset.declarations.push_back({kSvgStrokeProbe, "initial", false});
+        reset.declarations.push_back({kSvgColorProbe, "initial", false});
+        reset.declarations.push_back({kSvgOpacityProbe, "initial", false});
+        reset.declarations.push_back({kSvgFillOpacityProbe, "initial", false});
+        reset.declarations.push_back({kSvgStrokeOpacityProbe, "initial", false});
+        reset.declarations.push_back({kSvgStrokeWidthProbe, "initial", false});
+        reset.declarations.push_back({kSvgStrokeLinecapProbe, "initial", false});
+        reset.declarations.push_back({kSvgStrokeLinejoinProbe, "initial", false});
+        reset.declarations.push_back({kSvgStrokeMiterlimitProbe, "initial", false});
+        reset.declarations.push_back({kSvgStrokeDashoffsetProbe, "initial", false});
+        reset.declarations.push_back({kSvgFillRuleProbe, "initial", false});
+        reset.declarations.push_back({kSvgDisplayProbe, "initial", false});
+        reset.declarations.push_back({kSvgVisibilityProbe, "initial", false});
+        reset.declarations.push_back({kSvgLetterProbe, "initial", false});
+        reset.declarations.push_back({kSvgWordProbe, "initial", false});
+        std::unordered_set<const Element*> seen;
+        auto note = [&](const std::shared_ptr<Element>& el) {
+            if (!el || !seen.insert(el.get()).second) return;
+            const std::string lower = to_lower_ascii(el->tag_name());
+            if (lower != el->tag_name()) m_svg_tags[lower] = el->tag_name();
+            std::string raw;
+            if (get_attr_ci(el, "font-size", raw)) {
+                auto value = svg_font_size_value(raw, true);
+                if (value) m_hints.emplace(el.get(), std::move(*value));
+            }
+            if (el->element_namespace() != ElementNamespace::SVG && lower != "svg") return;
+            std::array<std::optional<std::string>, 2> spacing;
+            for (int i = 0; i < 2; ++i) {
+                if (get_attr_ci(el, i == 0 ? "letter-spacing" : "word-spacing", raw) &&
+                    svg_spacing_syntax(raw, true)) spacing[i] = std::string(trim_wsp(raw));
+            }
+            if (spacing[0] || spacing[1]) m_spacing_hints.emplace(el.get(), std::move(spacing));
+        };
+        for (auto node = root->parent(); node; node = node->parent()) {
+            if (auto el = std::dynamic_pointer_cast<Element>(node)) {
+                if (el->element_namespace() == ElementNamespace::SVG || to_lower_ascii(el->tag_name()) == "svg") note(el);
+            }
+        }
+        std::vector<std::shared_ptr<Element>> open{root};
+        while (!open.empty()) {
+            auto el = std::move(open.back());
+            open.pop_back();
+            note(el);
+            if (to_lower_ascii(el->tag_name()) == "foreignobject") continue;
+            for (auto it = el->children().rbegin(); it != el->children().rend(); ++it) {
+                if (auto child = std::dynamic_pointer_cast<Element>(*it)) open.push_back(std::move(child));
+            }
+        }
+        StyleSheet layer_seed;
+        layer_seed.layers.push_back(kSvgFontProbeLayer);
+        m_resolver.add_stylesheet(layer_seed);
+        if (doc) {
+            for (const auto& sheet : SvgDocumentSheets::get(doc)) add_author_sheet(sheet);
+        } else {
+            std::vector<std::shared_ptr<Element>> open{root};
+            while (!open.empty()) {
+                auto el = std::move(open.back());
+                open.pop_back();
+                if (el->tag_name() == "style" && !el->has_attribute("disabled") && svg_css_type(el->get_attribute("type")))
+                    add_author_sheet(svg_font_sheet(svg_wrap_media(el->text_content(), el->get_attribute("media"))));
+                for (auto it = el->children().rbegin(); it != el->children().rend(); ++it) {
+                    if (auto child = std::dynamic_pointer_cast<Element>(*it)) open.push_back(std::move(child));
+                }
+            }
+        }
+
+        // The layer-specific probes must not inherit from an ancestor: an
+        // element's rollback can see its own earlier layer or hint, not a
+        // declaration matched only on its parent. The seed above gives this
+        // reset the lowest author-layer rank, regardless of sheet order.
+        for (int i = 0; i < 2; ++i) {
+            reset.declarations.push_back({svg_spacing_layer_probe(i, ""), "initial", false});
+            for (const auto& layer : m_spacing_layers)
+                reset.declarations.push_back({svg_spacing_layer_probe(i, layer), "initial", false});
+        }
+        probe_sheet.rules.push_back(std::move(reset));
+        m_resolver.add_stylesheet(probe_sheet);
+
+        // The shared cascade seeds rem from an HTML root. A standalone SVG is
+        // itself the document root, so seed the same basis without changing the
+        // shared CSS files: an inline important value on a temporary HTML node
+        // cannot lose to an author rule, and the real SVG is never mutated.
+        auto top = root;
+        for (auto parent = top->parent(); parent; parent = parent->parent()) {
+            if (auto el = std::dynamic_pointer_cast<Element>(parent)) top = std::move(el);
+        }
+        if (to_lower_ascii(top->tag_name()) == "svg") {
+            m_top = std::move(top);
+            const auto resolved = resolve_element(m_top, nullptr, {});
+            m_top_style = resolved.style;
+            m_top_spacing = resolved.spacing;
+            if (m_top_style->font_size != 16.0f) {
+                auto html = std::make_shared<Element>("html");
+                html->set_attribute("style", "font-size:" + std::to_string(m_top_style->font_size) + "px !important");
+                m_resolver.resolve_style(html);
+            }
+        }
+    }
+
+    SvgCascadeResult resolve(const std::shared_ptr<Element>& el,
+                             const std::shared_ptr<ComputedStyle>& parent, const SvgTextSpacing& parent_spacing) const {
+        if (!el) return {};
+        if (parent) return resolve_element(el, parent.get(), parent_spacing);
+        if (el == m_top && m_top_style) return {m_top_style, m_top_spacing};
+        std::vector<std::shared_ptr<Element>> ancestors;
+        for (auto node = el->parent(); node; node = node->parent()) {
+            if (auto ancestor = std::dynamic_pointer_cast<Element>(node)) ancestors.push_back(std::move(ancestor));
+        }
+        SvgCascadeResult inherited;
+        for (auto it = ancestors.rbegin(); it != ancestors.rend(); ++it) {
+            if (*it == m_top && m_top_style) inherited = {m_top_style, m_top_spacing};
+            else inherited = resolve_element(*it, inherited.style.get(), inherited.spacing);
+        }
+        return resolve_element(el, inherited.style.get(), inherited.spacing);
+    }
+
+private:
+    void normalize_paint_variables(ComputedStyle& style, const ComputedStyle* parent) const {
+        for (auto it = style.custom_properties.begin(); it != style.custom_properties.end();) {
+            if (svg_internal_paint_property(it->first)) { ++it; continue; }
+            const std::string keyword = to_lower_ascii(trim_wsp(it->second));
+            if (keyword == "initial") { it = style.custom_properties.erase(it); continue; }
+            if (keyword == "inherit" || keyword == "unset" || keyword == "revert" || keyword == "revert-layer") {
+                const auto found = parent ? parent->custom_properties.find(it->first) : style.custom_properties.end();
+                if (parent && found != parent->custom_properties.end()) { it->second = found->second; ++it; }
+                else it = style.custom_properties.erase(it);
+                continue;
+            }
+            ++it;
+        }
+    }
+
+    std::optional<std::string> paint_hint(const std::shared_ptr<Element>& el, std::string_view property) const {
+        if (!svg_paint_hint_element(el)) return std::nullopt;
+        std::string raw;
+        if (!get_attr_ci(el, property, raw)) return std::nullopt;
+        return svg_paint_value(property, raw);
+    }
+
+    std::optional<std::string> paint_substitute(const std::string& raw, const ComputedStyle& style) const {
+        if (css_scan_var_functions(raw) != CssVarScan::Present) return raw;
+        bool invalid = false;
+        std::string value = m_resolver.resolve_var_functions(raw, style.custom_properties, 0, &invalid);
+        if (invalid || trim_wsp(value).empty()) return std::nullopt;
+        return value;
+    }
+
+    std::vector<std::string> paint_rollback_buckets(const SvgPaintWinner& winner) const {
+        std::vector<std::string> out;
+        if (winner.bucket == "s") out.push_back("u");
+        if (winner.bucket == "u") {
+            if (winner.important) {
+                out.insert(out.end(), m_paint_layers.begin(), m_paint_layers.end());
+            } else {
+                out.insert(out.end(), m_paint_layers.rbegin(), m_paint_layers.rend());
+            }
+            return out;
+        }
+        if (winner.bucket == "s") {
+            if (winner.important) out.insert(out.end(), m_paint_layers.begin(), m_paint_layers.end());
+            else out.insert(out.end(), m_paint_layers.rbegin(), m_paint_layers.rend());
+            return out;
+        }
+        const auto it = std::find(m_paint_layers.begin(), m_paint_layers.end(), winner.bucket);
+        if (it == m_paint_layers.end()) return out;
+        if (winner.important) out.insert(out.end(), it + 1, m_paint_layers.end());
+        else {
+            for (auto below = it; below != m_paint_layers.begin();) out.push_back(*--below);
+        }
+        return out;
+    }
+
+    std::string paint_value(std::string_view property, const std::shared_ptr<Element>& el,
+                            const ComputedStyle& style, const std::string& inherited,
+                            const std::string& without_winner) const {
+        const auto hint = paint_hint(el, property);
+        // Display does not inherit: an explicit `inherit` reads the parent's
+        // value below, while `unset`, `revert` and an invalid computed value
+        // fall back to its initial value. Visibility does inherit.
+        const std::string fallback = property == "opacity" || property == "display"
+                                         ? svg_paint_initial(property) : inherited;
+        auto interpret = [&](const std::string& raw) -> std::optional<std::string> {
+            auto value = paint_substitute(raw, style);
+            if (!value) return std::nullopt;
+            const std::string lower = to_lower_ascii(trim_wsp(*value));
+            if (lower == "revert-layer") return lower;
+            if (lower == "inherit") return inherited;
+            if (lower == "unset" || lower == "revert") return fallback;
+            if (lower == "initial") return svg_paint_initial(property);
+            return svg_paint_value(property, *value);
+        };
+        auto winner = svg_paint_winner(style, property);
+        if (!winner) {
+            if (hint) return interpret(*hint).value_or(fallback);
+            return without_winner;
+        }
+        auto value = interpret(winner->value);
+        if (!value) return fallback;
+        if (*value != "revert-layer") return *value;
+        for (const auto& bucket : paint_rollback_buckets(*winner)) {
+            const auto found = style.custom_properties.find(svg_paint_bucket_property(property, winner->important, bucket));
+            if (found == style.custom_properties.end()) continue;
+            auto below = interpret(found->second);
+            if (!below) return fallback;
+            if (*below == "revert-layer") continue;
+            return *below;
+        }
+        if (hint) return interpret(*hint).value_or(fallback);
+        return fallback;
+    }
+
+    CalcContext opacity_context(const std::shared_ptr<Element>& el, const ComputedStyle& style) const {
+        CalcContext context;
+        context.em = style.font_size;
+        context.rem = m_resolver.length_value("1rem", 16.0f);
+        if (const auto parent = el ? el->parent() : nullptr) {
+            for (const auto& child : parent->children()) {
+                if (!child->is_element()) continue;
+                ++context.sibling_count;
+                if (child.get() == el.get()) context.sibling_index = context.sibling_count;
+            }
+        }
+        return context;
+    }
+
+    void resolve_paints(const std::shared_ptr<Element>& el, ComputedStyle& style,
+                        const ComputedStyle* parent) const {
+        normalize_paint_variables(style, parent);
+        const Color parent_color = parent ? parent->color : Color::black();
+        const std::string inherited_color = svg_color_value(parent_color);
+        const std::string color_raw = paint_value("color", el, style, inherited_color, svg_color_value(style.color));
+        Color color = parent_color;
+        if (!parse_svg_color(color_raw, color, parent_color, style.dark_color_scheme)) color = parent_color;
+        style.color = color;
+        style.custom_properties[kSvgColorValue] = svg_color_value(color);
+        for (const char* property : {"fill", "stroke"}) {
+            std::string inherited = svg_paint_initial(property);
+            if (parent) {
+                const auto found = parent->custom_properties.find(svg_paint_computed(property));
+                if (found != parent->custom_properties.end()) inherited = found->second;
+            }
+            std::string value = paint_value(property, el, style, inherited, inherited);
+            PaintServer parsed;
+            if (!parse_paint_server(value, parsed, color, style.dark_color_scheme)) value = inherited;
+            style.custom_properties[svg_paint_computed(property)] = std::move(value);
+        }
+        std::optional<CalcContext> opacity_math;
+        const auto opacity_value = [&](const std::string& raw) -> std::optional<float> {
+            if (raw.find('(') != std::string::npos) {
+                const std::string lower = to_lower_ascii(raw);
+                if (lower.find("sibling-index") != std::string::npos || lower.find("sibling-count") != std::string::npos ||
+                    lower.find("em") != std::string::npos) {
+                    if (!opacity_math) opacity_math = opacity_context(el, style);
+                    return svg_opacity_value(raw, *opacity_math);
+                }
+            }
+            return svg_opacity_value(raw);
+        };
+        for (const char* property : {"opacity", "fill-opacity", "stroke-opacity"}) {
+            std::string inherited = "1";
+            if (parent) {
+                const auto found = parent->custom_properties.find(svg_paint_computed(property));
+                if (found != parent->custom_properties.end()) inherited = found->second;
+                else if (std::string_view(property) == "opacity") inherited = std::to_string(parent->opacity);
+            }
+            const std::string value = paint_value(property, el, style, inherited,
+                                                   std::string_view(property) == "opacity" ? "1" : inherited);
+            const float resolved = opacity_value(value).value_or(std::string_view(property) == "opacity" ? 1.0f :
+                (parent ? opacity_value(inherited).value_or(1.0f) : 1.0f));
+            style.custom_properties[svg_paint_computed(property)] = std::to_string(resolved);
+            if (std::string_view(property) == "opacity") style.opacity = resolved;
+        }
+        // Phase 1521: stroke-width and stroke-dashoffset canonicalise to px
+        // against this element's font and the viewport diagonal, the
+        // miterlimit to a plain number, the three keywords stay keywords.
+        // All six inherit, so an unwon property takes the parent's computed
+        // string, exactly as fill does above.
+        // The calc context for the lengths, built lazily and without the
+        // sibling scan opacity_context does: that scan is O(siblings) per
+        // element, and past the parser's depth cap (HtmlTreeBuilder::
+        // kMaxTreeDepth) a deep nest's remaining elements are ~200k siblings
+        // under one parent, so scanning per element is quadratic and the
+        // deep dumps time out (measured: 221.8s locally at 200k against
+        // 6.1s before this phase; finding 1521). The scan runs only when a
+        // value actually names sibling-index()/sibling-count().
+        std::optional<CalcContext> geometry_math;
+        bool geometry_siblings = false;
+        const auto geometry_context = [&](const std::string& value) -> CalcContext& {
+            if (!geometry_math) {
+                geometry_math = CalcContext{};
+                geometry_math->em = style.font_size;
+                geometry_math->rem = m_resolver.length_value("1rem", 16.0f);
+                geometry_math->percent_basis = m_diagonal;
+            }
+            if (!geometry_siblings) {
+                const std::string lower = to_lower_ascii(value);
+                if (lower.find("sibling-index") != std::string::npos ||
+                    lower.find("sibling-count") != std::string::npos) {
+                    geometry_siblings = true;
+                    if (const auto parent = el ? el->parent() : nullptr) {
+                        for (const auto& child : parent->children()) {
+                            if (!child->is_element()) continue;
+                            ++geometry_math->sibling_count;
+                            if (child.get() == el.get())
+                                geometry_math->sibling_index = geometry_math->sibling_count;
+                        }
+                    }
+                }
+            }
+            return *geometry_math;
+        };
+        const auto inherited_of = [&](const char* property) {
+            std::string inherited = svg_paint_initial(property);
+            if (parent) {
+                const auto found = parent->custom_properties.find(svg_paint_computed(property));
+                if (found != parent->custom_properties.end()) inherited = found->second;
+            }
+            return inherited;
+        };
+        for (const char* property : {"stroke-width", "stroke-dashoffset"}) {
+            const std::string inherited = inherited_of(property);
+            const float inherited_px = std::strtof(inherited.c_str(), nullptr);
+            const std::string value = paint_value(property, el, style, inherited, inherited);
+            // A plain number, px length or percentage needs no calc context
+            // (the percentage basis is the diagonal alone); anything else --
+            // units against font or viewport, math functions -- goes through
+            // the evaluator with the lazily built context above.
+            std::optional<float> resolved;
+            {
+                const std::string trimmed = to_lower_ascii(trim_wsp(value));
+                double number = 0.0;
+                std::string unit;
+                if (svg_spacing_number(trimmed, number, unit) && (unit.empty() || unit == "px"))
+                    resolved = static_cast<float>(number);
+                else if (svg_spacing_number(trimmed, number, unit) && unit == "%")
+                    resolved = static_cast<float>(number * m_diagonal / 100.0);
+                else
+                    resolved = svg_geometry_length_value(value, geometry_context(value), m_viewport_w, m_viewport_h);
+            }
+            if (!resolved || (std::string_view(property) == "stroke-width" && *resolved < 0.0f))
+                resolved = inherited_px;
+            style.custom_properties[svg_paint_computed(property)] = std::to_string(*resolved);
+        }
+        {
+            const std::string inherited = inherited_of("stroke-miterlimit");
+            const float inherited_number = std::strtof(inherited.c_str(), nullptr);
+            const std::string value = paint_value("stroke-miterlimit", el, style, inherited, inherited);
+            std::optional<float> resolved;
+            {
+                const std::string trimmed = to_lower_ascii(trim_wsp(value));
+                double number = 0.0;
+                std::string unit;
+                if (svg_spacing_number(trimmed, number, unit) && unit.empty())
+                    resolved = static_cast<float>(number);
+                else
+                    resolved = svg_geometry_number_value(value, geometry_context(value));
+            }
+            if (!resolved || *resolved < 1.0f) resolved = inherited_number;
+            style.custom_properties[svg_paint_computed("stroke-miterlimit")] = std::to_string(*resolved);
+        }
+        for (const char* property : {"stroke-linecap", "stroke-linejoin", "fill-rule"}) {
+            const std::string inherited = inherited_of(property);
+            const std::string value = paint_value(property, el, style, inherited, inherited);
+            style.custom_properties[svg_paint_computed(property)] = to_lower_ascii(trim_wsp(value));
+        }
+        // Phase 1595: the shared resolver already understands these two CSS
+        // properties. The probes above tell us whether an author/inline
+        // declaration beat the SVG presentation hint; paint_value then applies
+        // variables, CSS-wide keywords and layer rollback in one place.
+        std::string inherited_display = svg_paint_initial("display");
+        if (parent) {
+            const auto found = parent->custom_properties.find(kSvgDisplayValue);
+            inherited_display = found != parent->custom_properties.end() ? found->second : svg_display_value(parent->display);
+        }
+        const std::string display = paint_value("display", el, style, inherited_display, svg_paint_initial("display"));
+        style.display = svg_display_from_value(display);
+        style.custom_properties[kSvgDisplayValue] = svg_display_value(style.display);
+
+        std::string inherited_visibility = svg_paint_initial("visibility");
+        if (parent) {
+            const auto found = parent->custom_properties.find(kSvgVisibilityValue);
+            inherited_visibility = found != parent->custom_properties.end() ? found->second : svg_visibility_value(parent->visibility);
+        }
+        const std::string visibility = paint_value("visibility", el, style, inherited_visibility, inherited_visibility);
+        style.visibility = svg_visibility_from_value(visibility);
+        style.custom_properties[kSvgVisibilityValue] = svg_visibility_value(style.visibility);
+
+        for (auto it = style.custom_properties.begin(); it != style.custom_properties.end();) {
+            if (it->first == kSvgFillProbe || it->first == kSvgStrokeProbe || it->first == kSvgColorProbe ||
+                it->first == kSvgOpacityProbe || it->first == kSvgFillOpacityProbe ||
+                it->first == kSvgStrokeOpacityProbe || it->first == kSvgStrokeWidthProbe ||
+                it->first == kSvgStrokeLinecapProbe || it->first == kSvgStrokeLinejoinProbe ||
+                it->first == kSvgStrokeMiterlimitProbe || it->first == kSvgStrokeDashoffsetProbe ||
+                it->first == kSvgFillRuleProbe || it->first == kSvgDisplayProbe || it->first == kSvgVisibilityProbe ||
+                svg_paint_bucket_name(it->first))
+                it = style.custom_properties.erase(it);
+            else ++it;
+        }
+    }
+
+    SvgCascadeResult resolve_element(const std::shared_ptr<Element>& el, const ComputedStyle* parent,
+                                     const SvgTextSpacing& parent_spacing) const {
+        const SvgInlineSpacing inline_spacing = svg_inline_spacing(el);
+        SvgInlineFontGuard guard(el);
+        const float old_zoom = el->effective_zoom();
+        auto style = std::make_shared<ComputedStyle>(m_resolver.resolve_style(el, parent));
+        el->set_effective_zoom(old_zoom);
+        auto probe = style->custom_properties.find(kSvgFontProbe);
+        std::optional<std::string> value;
+        if (probe != style->custom_properties.end() && probe->second.size() > 2 &&
+            (probe->second.starts_with("n:") || probe->second.starts_with("i:"))) {
+            value = probe->second.substr(2);
+        }
+        const bool author_important = probe != style->custom_properties.end() && probe->second.starts_with("i:");
+        if (auto inline_value = guard.winner(author_important)) value = std::move(inline_value);
+        bool presentation = false;
+        if (!value) {
+            auto hint = m_hints.find(el.get());
+            if (hint != m_hints.end()) { value = hint->second; presentation = true; }
+            else {
+                // A use instance is a fresh tree, not one of the originals
+                // indexed at construction. Its copied hints must still apply.
+                std::string raw;
+                if (get_attr_ci(el, "font-size", raw)) {
+                    value = svg_font_size_value(raw, true);
+                    presentation = value.has_value();
+                }
+            }
+        }
+        if (value && css_holds_variable_call(*value)) {
+            auto props = style->custom_properties;
+            props.erase(kSvgFontProbe);
+            bool invalid = false;
+            const std::string resolved = m_resolver.resolve_var_functions(*value, props, 0, &invalid);
+            if (invalid || !svg_font_size_value(resolved)) {
+                style->font_size = parent ? parent->font_size : 16.0f;
+                presentation = false;
+            } else if (presentation) value = resolved;
+        }
+        if (presentation && value) {
+            if (auto simple = svg_simple_font_hint(*value, m_resolver, parent)) {
+                style->font_size = *simple * style->effective_zoom;
+            } else {
+                SvgInlineFontHintGuard hint_guard(el, *value);
+                const float old_zoom = el->effective_zoom();
+                auto hinted = m_resolver.resolve_style(el, parent);
+                el->set_effective_zoom(old_zoom);
+                style->font_size = hinted.font_size;
+            }
+        }
+        // A custom property's bare CSS-wide keyword is not literal text for
+        // var(): initial is guaranteed-invalid, and the other keywords fall
+        // back to the inherited property when no earlier author layer says
+        // otherwise. The shared resolver stores those tokens verbatim.
+        for (auto it = style->custom_properties.begin(); it != style->custom_properties.end();) {
+            if (svg_internal_paint_property(it->first)) { ++it; continue; }
+            const std::string keyword = to_lower_ascii(trim_wsp(it->second));
+            if (!svg_spacing_wide(keyword)) { ++it; continue; }
+            if (keyword != "initial" && parent) {
+                const auto inherited = parent->custom_properties.find(it->first);
+                if (inherited != parent->custom_properties.end() && !svg_spacing_wide(to_lower_ascii(trim_wsp(inherited->second)))) {
+                    it->second = inherited->second;
+                    ++it;
+                    continue;
+                }
+            }
+            it = style->custom_properties.erase(it);
+        }
+        SvgTextSpacing spacing;
+        spacing.letter = resolve_spacing(0, el, *style, inline_spacing, parent_spacing.letter);
+        spacing.word = resolve_spacing(1, el, *style, inline_spacing, parent_spacing.word);
+        style->custom_properties.erase(kSvgFontProbe);
+        resolve_paints(el, *style, parent);
+        svg_erase_spacing_probes(style->custom_properties);
+        return {std::move(style), spacing};
+    }
+
+    std::optional<std::string> spacing_value(std::string raw, const ComputedStyle& style) const {
+        if (!css_holds_variable_call(raw)) return raw;
+        // CSS function names ignore ASCII case; custom-property names do not.
+        for (std::size_t i = 0; i + 3 < raw.size(); ++i) {
+            if ((raw[i] | 0x20) == 'v' && (raw[i + 1] | 0x20) == 'a' &&
+                (raw[i + 2] | 0x20) == 'r' && raw[i + 3] == '(') {
+                raw[i] = 'v'; raw[i + 1] = 'a'; raw[i + 2] = 'r';
+            }
+        }
+        auto properties = style.custom_properties;
+        properties.erase(kSvgFontProbe);
+        svg_erase_spacing_probes(properties);
+        bool invalid = false;
+        raw = m_resolver.resolve_var_functions(raw, properties, 0, &invalid);
+        if (invalid || trim_wsp(raw).empty()) return std::nullopt;
+        return raw;
+    }
+
+    std::optional<std::string> spacing_hint(int property, const std::shared_ptr<Element>& el) const {
+        auto hint = m_spacing_hints.find(el.get());
+        if (hint != m_spacing_hints.end()) return hint->second[property];
+        // A use instance is a fresh tree, not one of the originals indexed at
+        // construction. Its copied presentation hints must still apply.
+        if (!svg_paint_hint_element(el)) return std::nullopt;
+        std::string raw;
+        if (get_attr_ci(el, property == 0 ? "letter-spacing" : "word-spacing", raw) && svg_spacing_syntax(raw, true))
+            return std::string(trim_wsp(raw));
+        return std::nullopt;
+    }
+
+    struct SpacingCandidate { int tier; std::string layer; std::string value; };
+
+    bool spacing_layer_below(const std::string& x, const std::string& y) const {
+        if (x == y) return false;
+        auto path = [&](const std::string& name) {
+            std::vector<int> out;
+            for (std::size_t at = 0; at < name.size();) {
+                const std::size_t dot = name.find('.', at);
+                const std::size_t end = dot == std::string::npos ? name.size() : dot;
+                const std::string part = name.substr(0, end);
+                const auto it = std::find(m_spacing_layers.begin(), m_spacing_layers.end(), part);
+                if (it != m_spacing_layers.end()) out.push_back(static_cast<int>(it - m_spacing_layers.begin()));
+                if (dot == std::string::npos) break;
+                at = dot + 1;
+            }
+            return out;
+        };
+        const auto xp = path(x), yp = path(y);
+        for (std::size_t i = 0; i < std::min(xp.size(), yp.size()); ++i)
+            if (xp[i] != yp[i]) return xp[i] < yp[i];
+        return xp.size() > yp.size(); // a nested layer is below its parent's own declarations
+    }
+
+    std::vector<SpacingCandidate> spacing_candidates(int property, const ComputedStyle& style,
+                                                     const SvgInlineSpacing& inline_spacing) const {
+        std::vector<SpacingCandidate> candidates;
+        auto add_layer = [&](const std::string& name) {
+            const auto probe = style.custom_properties.find(svg_spacing_layer_probe(property, name));
+            if (probe == style.custom_properties.end() || probe->second.size() <= 2 ||
+                (!probe->second.starts_with("n:") && !probe->second.starts_with("i:"))) return;
+            const bool important = probe->second[0] == 'i';
+            const int tier = name.empty() ? (important ? 4 : 2) : (important ? 5 : 1);
+            candidates.push_back({tier, name, probe->second.substr(2)});
+        };
+        add_layer("");
+        for (const auto& layer : m_spacing_layers) add_layer(layer);
+        if (inline_spacing.important[property]) candidates.push_back({6, "", *inline_spacing.important[property]});
+        else if (inline_spacing.normal[property]) candidates.push_back({3, "", *inline_spacing.normal[property]});
+        std::sort(candidates.begin(), candidates.end(), [&](const SpacingCandidate& a, const SpacingCandidate& b) {
+            if (a.tier != b.tier) return a.tier > b.tier;
+            if (a.tier == 5) return spacing_layer_below(a.layer, b.layer);
+            if (a.tier == 1) return spacing_layer_below(b.layer, a.layer);
+            return false;
+        });
+        return candidates;
+    }
+
+    std::optional<std::string> spacing_rollback(int property, const std::shared_ptr<Element>& el,
+                                                const ComputedStyle& style, const SvgInlineSpacing& inline_spacing,
+                                                bool& presentation) const {
+        for (const auto& candidate : spacing_candidates(property, style, inline_spacing)) {
+            auto value = spacing_value(candidate.value, style);
+            if (!value) return std::nullopt; // a winning invalid variable inherits
+            if (to_lower_ascii(trim_wsp(*value)) == "revert-layer") continue;
+            return value;
+        }
+        auto hint = spacing_hint(property, el);
+        presentation = hint.has_value();
+        return hint;
+    }
+
+    SvgSpacing resolve_spacing(int property, const std::shared_ptr<Element>& el, const ComputedStyle& style,
+                               const SvgInlineSpacing& inline_spacing, const SvgSpacing& inherited) const {
+        std::optional<std::string> value;
+        const auto candidates = spacing_candidates(property, style, inline_spacing);
+        if (!candidates.empty()) value = candidates.front().value;
+        bool presentation = false;
+        if (!value) {
+            value = spacing_hint(property, el);
+            presentation = value.has_value();
+        }
+        if (!value) return inherited;
+        const bool variable = css_holds_variable_call(*value);
+        value = spacing_value(*value, style);
+        if (!value) return inherited;
+        if (variable) presentation = false;
+        if (to_lower_ascii(trim_wsp(*value)) == "revert-layer") {
+            presentation = false;
+            value = spacing_rollback(property, el, style, inline_spacing, presentation);
+            if (!value) return inherited;
+            if (css_holds_variable_call(*value)) {
+                value = spacing_value(*value, style);
+                if (!value) return inherited;
+                presentation = false;
+            }
+        }
+        const auto lower = to_lower_ascii(trim_wsp(*value));
+        if (lower == "inherit" || lower == "unset" || lower == "revert" || lower == "revert-layer") return inherited;
+        if (lower == "normal" || lower == "initial") return {};
+        auto pixels = svg_spacing_length(*value, style.font_size, m_resolver, presentation);
+        if (!pixels) return inherited; // invalid at computed-value time inherits
+        return SvgSpacing{*pixels, 0.0f}; // inheritance copies the absolute result
+    }
+
+    std::string svg_selector_case(std::string_view text) const {
+        std::string out;
+        bool type_position = true;
+        int brackets = 0;
+        char quote = 0;
+        for (std::size_t i = 0; i < text.size();) {
+            const char c = text[i];
+            if (c == '\\' && i + 1 < text.size()) {
+                out += c; out += text[i + 1]; i += 2; type_position = false; continue;
+            }
+            if (quote) {
+                out += c; ++i;
+                if (c == quote) quote = 0;
+                continue;
+            }
+            if (c == '\'' || c == '"') { quote = c; out += c; ++i; continue; }
+            if (c == '[') { ++brackets; type_position = false; out += c; ++i; continue; }
+            if (c == ']') { if (brackets > 0) --brackets; out += c; ++i; continue; }
+            if (brackets > 0) { out += c; ++i; continue; }
+            if (std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-' || static_cast<unsigned char>(c) >= 0x80) {
+                const std::size_t start = i++;
+                while (i < text.size() && (std::isalnum(static_cast<unsigned char>(text[i])) || text[i] == '_' ||
+                       text[i] == '-' || static_cast<unsigned char>(text[i]) >= 0x80)) ++i;
+                const std::string token(text.substr(start, i - start));
+                const auto found = type_position ? m_svg_tags.find(to_lower_ascii(token)) : m_svg_tags.end();
+                out += found == m_svg_tags.end() ? token : found->second;
+                type_position = false;
+                continue;
+            }
+            if (c == '(' || c == ',' || c == '>' || c == '+' || c == '~' || std::isspace(static_cast<unsigned char>(c)))
+                type_position = true;
+            else if (c == '.' || c == '#' || c == ':' || c == ')' || c == '*') type_position = false;
+            out += c; ++i;
+        }
+        return out;
+    }
+
+    std::string svg_simple_selector_text(const SimpleSelector& part) const {
+        std::string out = part.tag_name;
+        if (!part.id.empty()) out += "#" + css_escape_identifier(part.id);
+        for (const auto& cls : part.classes) out += "." + css_escape_identifier(cls);
+        for (const auto& attr : part.attribute_matches) {
+            out += '[' + attr.name;
+            if (!attr.op.empty()) {
+                out += attr.op;
+                out += '"';
+                for (char c : attr.value) { if (c == '\\' || c == '"') out += '\\'; out += c; }
+                out += '"';
+                if (attr.ignore_case) out += " i";
+                if (attr.case_sensitive) out += " s";
+            }
+            out += ']';
+        }
+        for (const auto& pseudo : part.pseudo_classes) {
+            out += pseudo.is_pseudo_element ? "::" : ":";
+            out += pseudo.name;
+            if (!pseudo.argument.empty() || pseudo.name == "is" || pseudo.name == "where" || pseudo.name == "matches")
+                out += '(' + pseudo.argument + ')';
+        }
+        return out;
+    }
+
+    void add_author_sheet(const StyleSheet& sheet) {
+        auto note_layer = [&](const std::string& layer) {
+            if (layer.empty() || layer == kSvgFontProbeLayer) return;
+            const std::string bucket = svg_paint_bucket(layer);
+            if (std::find(m_paint_layers.begin(), m_paint_layers.end(), bucket) == m_paint_layers.end())
+                m_paint_layers.push_back(bucket);
+            for (std::size_t at = 0; at < layer.size();) {
+                const std::size_t dot = layer.find('.', at);
+                const std::size_t end = dot == std::string::npos ? layer.size() : dot;
+                const std::string part = layer.substr(0, end);
+                if (std::find(m_spacing_layers.begin(), m_spacing_layers.end(), part) == m_spacing_layers.end())
+                    m_spacing_layers.push_back(part);
+                if (dot == std::string::npos) break;
+                at = dot + 1;
+            }
+        };
+        // The parser registers statement, block and anonymous layers in order.
+        for (const auto& layer : sheet.layers) note_layer(layer);
+        for (const auto& rule : sheet.rules) note_layer(rule.layer_name);
+        // The stylesheet parser folds type selectors; HTML's SVG names are
+        // case-adjusted (textPath, clipPath, ...). Keep the matching and index
+        // on the DOM spelling without changing the shared selector parser.
+        if (m_svg_tags.empty()) {
+            m_resolver.add_stylesheet(sheet);
+            return;
+        }
+        StyleSheet adjusted_sheet = sheet;
+        for (auto& rule : adjusted_sheet.rules) {
+            for (auto& selector : rule.selectors) {
+                for (auto& part : selector.parts) {
+                    const auto found = m_svg_tags.find(part.tag_name);
+                    if (found != m_svg_tags.end()) part.tag_name = found->second;
+                    for (auto& pseudo : part.pseudo_classes) {
+                        if (!pseudo.compiled_arg) continue;
+                        const std::string adjusted = svg_selector_case(pseudo.argument);
+                        if (adjusted == pseudo.argument) continue;
+                        pseudo.argument = adjusted;
+                        auto compiled = std::make_shared<SelectorList>();
+                        const bool wrapped = pseudo.name == "has" || pseudo.name == "nth-child" || pseudo.name == "nth-last-child";
+                        if (SelectorList::parse(wrapped ? ":" + pseudo.name + "(" + adjusted + ")" : adjusted, *compiled))
+                            pseudo.compiled_arg = std::move(compiled);
+                    }
+                    if (part.compiled) {
+                        const std::string text = svg_simple_selector_text(part);
+                        auto compiled = std::make_shared<SelectorList>();
+                        if (SelectorList::parse(text, *compiled)) part.compiled = std::move(compiled);
+                    }
+                }
+            }
+        }
+        m_resolver.add_stylesheet(adjusted_sheet);
+    }
+
+    StyleResolver m_resolver;
+    std::unordered_map<const Element*, std::string> m_hints;
+    std::unordered_map<const Element*, std::array<std::optional<std::string>, 2>> m_spacing_hints;
+    std::unordered_map<std::string, std::string> m_svg_tags;
+    std::vector<std::string> m_paint_layers;
+    std::vector<std::string> m_spacing_layers;
+    float m_viewport_w{0.0f}, m_viewport_h{0.0f}, m_diagonal{0.0f};
+    std::shared_ptr<Element> m_top;
+    std::shared_ptr<ComputedStyle> m_top_style;
+    SvgTextSpacing m_top_spacing;
+};
+
+void apply_svg_font_cascade(SvgStyle& style, const std::shared_ptr<Element>& el,
+                            const SvgStyle& parent_style, const SvgFontCascade* cascade) {
+    if (!cascade) return;
+    const auto resolved = cascade->resolve(el, parent_style.cascade_style,
+                                           {parent_style.letter_spacing, parent_style.word_spacing});
+    style.cascade_style = resolved.style;
+    style.letter_spacing = resolved.spacing.letter;
+    style.word_spacing = resolved.spacing.word;
+    if (!style.cascade_style) return;
+    style.font_size = style.cascade_style->font_size;
+    const auto& values = style.cascade_style->custom_properties;
+    style.color = style.cascade_style->color;
+    const auto fill = values.find(kSvgFillValue);
+    if (fill != values.end()) parse_paint_server(fill->second, style.fill, style.color, style.cascade_style->dark_color_scheme);
+    const auto stroke = values.find(kSvgStrokeValue);
+    if (stroke != values.end()) parse_paint_server(stroke->second, style.stroke, style.color, style.cascade_style->dark_color_scheme);
+    const auto opacity = values.find(kSvgOpacityValue);
+    if (opacity != values.end()) style.opacity = svg_opacity_value(opacity->second).value_or(1.0f);
+    const auto fill_opacity = values.find(kSvgFillOpacityValue);
+    if (fill_opacity != values.end()) style.fill_opacity = svg_opacity_value(fill_opacity->second).value_or(1.0f);
+    const auto stroke_opacity = values.find(kSvgStrokeOpacityValue);
+    if (stroke_opacity != values.end()) style.stroke_opacity = svg_opacity_value(stroke_opacity->second).value_or(1.0f);
+    // Phase 1521: the canonical strings resolve_paints computed. Lengths and
+    // the miterlimit are plain numbers of px by then; the keywords as written.
+    if (const auto width = values.find(kSvgStrokeWidthValue); width != values.end()) {
+        const float v = std::strtof(width->second.c_str(), nullptr);
+        if (v >= 0.0f && std::isfinite(v)) style.stroke_width = v;
+    }
+    if (const auto off = values.find(kSvgStrokeDashoffsetValue); off != values.end()) {
+        const float v = std::strtof(off->second.c_str(), nullptr);
+        if (std::isfinite(v)) style.stroke_dashoffset = v;
+    }
+    if (const auto miter = values.find(kSvgStrokeMiterlimitValue); miter != values.end()) {
+        const float v = std::strtof(miter->second.c_str(), nullptr);
+        if (v >= 1.0f && std::isfinite(v)) style.stroke_miterlimit = v;
+    }
+    if (const auto cap = values.find(kSvgStrokeLinecapValue); cap != values.end())
+        style.stroke_linecap = cap->second;
+    if (const auto join = values.find(kSvgStrokeLinejoinValue); join != values.end())
+        style.stroke_linejoin = join->second;
+    if (const auto rule = values.find(kSvgFillRuleValue); rule != values.end())
+        style.fill_rule = rule->second == "evenodd" ? FillRule::EvenOdd : FillRule::NonZero;
+    if (const auto display = values.find(kSvgDisplayValue); display != values.end())
+        style.display_none = display->second == "none";
+    if (const auto visibility = values.find(kSvgVisibilityValue); visibility != values.end())
+        style.visible = visibility->second == "visible";
+}
+
 SvgStyle resolve_element_style(
     const std::shared_ptr<Element>& el,
     const SvgStyle& parent_style,
-    float ref_size
+    float ref_size,
+    const SvgFontCascade* cascade = nullptr
 ) {
     SvgStyle style = parent_style;
+    style.opacity = 1.0f;
+    // Display is not inherited. Visibility is, and is copied from the parent
+    // above just as it is in the shared resolver.
+    style.display_none = false;
     static constexpr const char* kPresAttrs[] = {
         "color", "fill", "stroke", "stroke-width", "stroke-linecap",
         "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray",
@@ -494,13 +2792,15 @@ SvgStyle resolve_element_style(
     };
     std::string attr_val;
     for (const char* name : kPresAttrs) {
+        if (cascade && svg_paint_property(name)) continue;
         if (get_attr_ci(el, name, attr_val)) {
             apply_style_property(style, name, attr_val, ref_size);
         }
     }
     if (get_attr_ci(el, "style", attr_val)) {
-        parse_inline_style_attr(style, attr_val, ref_size);
+        parse_inline_style_attr(style, attr_val, ref_size, cascade != nullptr);
     }
+    apply_svg_font_cascade(style, el, parent_style, cascade);
     return style;
 }
 
@@ -1207,6 +3507,7 @@ private:
 
 struct SvgDocumentContext {
     std::unordered_map<std::string, std::shared_ptr<Element>> by_id;
+    const SvgFontCascade* font_cascade{nullptr};
     float viewport_w{300.0f};
     float viewport_h{150.0f};
 
@@ -1229,6 +3530,73 @@ struct SvgDocumentContext {
         }
     }
 };
+
+// SVG use instances have their own selector ancestry. The referenced subtree
+// is copied below a non-element boundary: document selectors still apply to
+// simple selectors and to relationships inside the copy, but cannot reach the
+// original defs/ancestors or the use host. A plain fragment is intentional:
+// the shared resolver treats a DOM ShadowRoot as an isolated stylesheet scope,
+// whereas SVG use instances are styled by the document's sheets. Inheritance
+// is separate and is passed explicitly from the use host by the painter.
+// The fragment owns the copy for this invocation; the live document and its
+// href/gradient index stay untouched, and distinct uses get distinct siblings.
+struct SvgUseInstance {
+    std::shared_ptr<Node> boundary{std::make_shared<Node>(NodeType::DocumentFragment)};
+    std::shared_ptr<Element> target;
+};
+
+SvgUseInstance svg_use_instance(const std::shared_ptr<Element>& target) {
+    SvgUseInstance result;
+    if (!target) return result;
+    auto clone = [](const std::shared_ptr<Node>& source) -> std::shared_ptr<Node> {
+        if (!source) return std::shared_ptr<Node>{};
+        if (auto el = std::dynamic_pointer_cast<Element>(source)) {
+            auto copy = std::make_shared<Element>(el->tag_name(), el->element_namespace());
+            copy->m_attributes = el->m_attributes;
+            if (!el->prefix().empty()) copy->set_prefix(el->prefix());
+            if (!el->other_namespace_uri().empty()) copy->set_other_namespace_uri(el->other_namespace_uri());
+            return copy;
+        }
+        if (auto text = std::dynamic_pointer_cast<Text>(source)) {
+            auto copy = std::make_shared<Text>(text->text());
+            copy->set_cdata_section(text->cdata_section());
+            return copy;
+        }
+        if (auto comment = std::dynamic_pointer_cast<Comment>(source)) {
+            return std::make_shared<Comment>(comment->data());
+        }
+        if (auto pi = std::dynamic_pointer_cast<ProcessingInstruction>(source)) {
+            return std::make_shared<ProcessingInstruction>(pi->target(), pi->data());
+        }
+        if (source->is_document_fragment()) return std::make_shared<Node>(NodeType::DocumentFragment);
+        return {};
+    };
+    struct Work {
+        std::shared_ptr<Node> source;
+        std::shared_ptr<Node> parent;
+    };
+    std::vector<Work> open{{target, result.boundary}};
+    while (!open.empty()) {
+        auto work = std::move(open.back());
+        open.pop_back();
+        auto copy = clone(work.source);
+        if (!copy) continue;
+        if (auto doc = work.source->owner_document()) copy->set_owner_document(doc);
+        // These are render-only nodes. Do not call append_child: it would
+        // notify DOM mutation hooks and mark a live document dirty.
+        work.parent->children().push_back(copy);
+        copy->set_parent(work.parent);
+        if (auto el = std::dynamic_pointer_cast<Element>(copy)) {
+            if (!result.target) result.target = el;
+            for (auto it = work.source->children().rbegin(); it != work.source->children().rend(); ++it)
+                open.push_back({*it, copy});
+        } else if (copy->is_document_fragment()) {
+            for (auto it = work.source->children().rbegin(); it != work.source->children().rend(); ++it)
+                open.push_back({*it, copy});
+        }
+    }
+    return result;
+}
 
 std::shared_ptr<CanvasGradient> build_svg_gradient(
     const SvgDocumentContext& doc_ctx,
@@ -1382,6 +3750,57 @@ std::shared_ptr<CanvasGradient> build_svg_gradient(
     return grad;
 }
 
+// SVG 2 §14.5: opacity composites the whole element once, not each child or
+// its fill and stroke separately. The canvas remains in its current coordinate
+// and clip state; only its pixel store is swapped, so the children are drawn
+// once and the result is composited in device space without reapplying a clip.
+class SvgOpacityLayer {
+public:
+    SvgOpacityLayer(CanvasRenderingContext2D& ctx, SvgStyle& style) : m_image(ctx.image_data()) {
+        const float opacity = style.opacity;
+        style.opacity = 1.0f;
+        if (opacity >= 1.0f || opacity <= 0.0f || !m_image) return;
+        const auto pixels = static_cast<std::int64_t>(m_image->pixels.size());
+        if (pixels == 0 || !m_budget.resize(pixels)) {
+            style.fallback_opacity *= opacity;
+            return;
+        }
+        try {
+            m_saved.resize(m_image->pixels.size());
+        } catch (const std::bad_alloc&) {
+            m_budget.resize(0);
+            style.fallback_opacity *= opacity;
+            return;
+        }
+        m_image->pixels.swap(m_saved);
+        m_opacity = opacity;
+        m_active = true;
+    }
+    ~SvgOpacityLayer() {
+        if (!m_active) return;
+        m_image->pixels.swap(m_saved);
+        const auto composite = detail::composite_pixel_function_for_name("source-over");
+        const detail::CanvasCompositePixelMetadata metadata{};
+        for (std::size_t i = 0; i < m_saved.size(); ++i) {
+            Color source = Color::from_argb(m_saved[i]);
+            if (source.a == 0) continue;
+            source.a = static_cast<uint8_t>(std::lround(static_cast<float>(source.a) * m_opacity));
+            if (source.a == 0) continue;
+            const Color destination = Color::from_argb(m_image->pixels[i]);
+            m_image->pixels[i] = composite(source, destination, nullptr, static_cast<float>(source.a),
+                                           false, false, metadata).to_argb();
+        }
+    }
+    SvgOpacityLayer(const SvgOpacityLayer&) = delete;
+    SvgOpacityLayer& operator=(const SvgOpacityLayer&) = delete;
+private:
+    std::shared_ptr<ImageData> m_image;
+    std::vector<uint32_t> m_saved;
+    RasterReservation m_budget;
+    float m_opacity{1.0f};
+    bool m_active{false};
+};
+
 // One answer for "what colour is this paint server", for shapes and for glyphs:
 // a solid colour, `currentColor`, a gradient built from the document, or the
 // fallback colour SVG puts after an unresolvable `url(#...)`.
@@ -1389,7 +3808,7 @@ bool resolve_svg_paint(const SvgDocumentContext& doc_ctx, const SvgStyle& style,
                        const PaintServer& ps, float paint_opacity, const BBox& bbox,
                        Color& out_color, std::shared_ptr<CanvasGradient>& out_grad) {
     out_grad = nullptr;
-    const float eff_op = std::clamp(style.opacity * paint_opacity, 0.0f, 1.0f);
+    const float eff_op = std::clamp(style.fallback_opacity * paint_opacity, 0.0f, 1.0f);
     if (eff_op <= 0.0f) return false;
 
     if (ps.kind == PaintServer::Kind::None) return false;
@@ -1408,6 +3827,9 @@ bool resolve_svg_paint(const SvgDocumentContext& doc_ctx, const SvgStyle& style,
         if (out_grad) return true;
         if (ps.has_fallback) {
             out_color = ps.fallback;
+            if (!ps.fallback_value.empty())
+                parse_svg_color(ps.fallback_value, out_color, style.color,
+                                style.cascade_style && style.cascade_style->dark_color_scheme);
             out_color.a = static_cast<uint8_t>(std::lround(static_cast<float>(out_color.a) * eff_op));
             return out_color.a > 0;
         }
@@ -1582,7 +4004,7 @@ void paint_shape(
         return resolve_svg_paint(doc_ctx, style, ps, paint_opacity, bbox, out_color, out_grad);
     };
 
-    ctx.global_alpha = 1.0f; // Opacity already folded into color/gradient alpha
+    ctx.global_alpha = 1.0f; // The element's opacity is an isolated layer; paint opacity is in the color.
 
     if (allow_fill) {
         Color fc;
@@ -1671,6 +4093,8 @@ struct TextGlyph {
     int style{0};       // index into TextLayoutData::styles
     int path{-1};       // index into TextLayoutData::paths, -1 for straight text
     int transform{-1};  // index into TextLayoutData::transforms, -1 for none
+    int adjust{-1};     // index into TextLayoutData::adjustments, -1 for none
+    const Element* owner{nullptr};  // the element whose text node this came from
     float x{0.0f}, y{0.0f};
     bool has_x{false}, has_y{false};
     float dx{0.0f}, dy{0.0f};
@@ -1686,10 +4110,20 @@ struct TextPathRef {
 };
 
 struct TextLayoutData {
+    // SVG 2 §10.3.4 `textLength`: the declared total advance of the run of
+    // glyphs the attribute names, and whether `lengthAdjust` spreads the
+    // glyphs apart (`spacing`, the default) or scales them (`spacingAndGlyphs`).
+    struct Adjustment {
+        float target{0.0f};
+        bool scale{false};
+    };
     std::vector<TextGlyph> glyphs;
     std::vector<SvgStyle> styles;
+    std::unordered_map<const Element*, int> element_styles;
+    const Element* root{nullptr};
     std::vector<TextPathRef> paths;
     std::vector<TransformMatrix2D> transforms;
+    std::vector<Adjustment> adjustments;
 };
 
 class TextCollector {
@@ -1699,19 +4133,41 @@ public:
 
     TextLayoutData collect(const std::shared_ptr<Element>& el, const SvgStyle& style) {
         TextLayoutData out;
+        out.root = el.get();
         out.styles.push_back(style);
         bool started = false, pending_space = false;
-        walk(el, style, 0, 0, started, pending_space, false, -1, -1, out);
+        walk(el, style, 0, 0, started, pending_space, false, -1, -1, -1, out);
         return out;
     }
 
 private:
     void walk(const std::shared_ptr<Element>& el, const SvgStyle& style, int style_id, int depth,
               bool& started, bool& pending_space, bool preserve_space, int path, int transform,
-              TextLayoutData& out) {
+              int adjust, TextLayoutData& out) {
         if (!el || depth > 256 || stack_is_exhausted() || style.display_none) return;
+        out.element_styles.emplace(el.get(), style_id);
 
         std::string attr;
+        // SVG 2 §10.3.4: an element's own `textLength` is the total advance
+        // its glyphs are adjusted to, and it applies to them and to the
+        // descendants until one names a `textLength` of its own. A value that
+        // does not parse, or that is not positive, is not an adjustment at
+        // all: Chromium renders such a run at its natural length.
+        int child_adjust = adjust;
+        if (get_attr_ci(el, "textlength", attr)) {
+            float len = 0.0f;
+            if (parse_float_value(attr, len, m_ref_w) && len > 0.0f) {
+                bool scale = false;
+                std::string length_adjust;
+                if (get_attr_ci(el, "lengthadjust", length_adjust) &&
+                    to_lower_ascii(trim_wsp(length_adjust)) == "spacingandglyphs") {
+                    scale = true;
+                }
+                out.adjustments.push_back(TextLayoutData::Adjustment{len, scale});
+                child_adjust = static_cast<int>(out.adjustments.size()) - 1;
+            }
+        }
+
         if (get_attr_ci(el, "xml:space", attr)) {
             if (attr == "preserve") preserve_space = true;
             else if (attr == "default") preserve_space = false;
@@ -1785,6 +4241,8 @@ private:
                     // characters it holds, not only to the ones below it.
                     glyph.path = child_path;
                     glyph.transform = child_transform;
+                    glyph.adjust = child_adjust;
+                    glyph.owner = el.get();
                     for (auto& pl : m_lists) {
                         const size_t i = pl.index;
                         if (i < pl.x.size()) { glyph.x = pl.x[i]; glyph.has_x = true; }
@@ -1805,7 +4263,7 @@ private:
             } else if (auto span = std::dynamic_pointer_cast<Element>(child)) {
                 const std::string tag = to_lower_ascii(span->tag_name());
                 if (tag != "tspan" && tag != "textpath") continue;
-                const SvgStyle span_style = resolve_element_style(span, style, ref_size);
+                const SvgStyle span_style = resolve_element_style(span, style, ref_size, m_doc_ctx.font_cascade);
                 if (span_style.display_none) continue;
                 out.styles.push_back(span_style);
                 const int child_style = static_cast<int>(out.styles.size()) - 1;
@@ -1813,7 +4271,7 @@ private:
                 // reference into it would then point at freed storage.
                 const SvgStyle child_style_value = out.styles[static_cast<size_t>(child_style)];
                 walk(span, child_style_value, child_style, depth + 1, started, pending_space,
-                     preserve_space, child_path, child_transform, out);
+                     preserve_space, child_path, child_transform, child_adjust, out);
             }
         }
 
@@ -1835,6 +4293,11 @@ struct TextSegment {
     bool has_transform{false};
     TransformMatrix2D transform{};
     float width{0.0f};
+    int glyphs{0};        // the code points this segment holds, for textLength
+    int adjust{-1};       // TextLayoutData::adjustments index of the run
+    float extra{0.0f};    // per-gap letter-spacing a textLength spacing adds
+    float ink_scale{1.0f};  // horizontal scale a `spacingAndGlyphs` run draws at
+    const Element* owner{nullptr};  // every glyph in the segment came from here
 };
 
 // The element's own spacing, resolved. CSS Text 3 §3.1 makes both inherited
@@ -1846,55 +4309,57 @@ void set_svg_canvas_font(CanvasRenderingContext2D& ctx, const SvgStyle& style) {
     ctx.font = style.font_style + " " + std::to_string(style.font_weight) + " " +
                std::to_string(style.font_size) + "px " + style.font_family;
     // The context shapes and paints, so it is the one that applies the spacing
-    // to the ink. Its rule is the Canvas 2D one — between characters — and
-    // `svg_text_advance` corrects the advance to the CSS one.
+    // to the ink. Since Phase 1483 its letter spacing is the CSS count too —
+    // after every character, the last one included — so `svg_text_advance` has
+    // only the word spacing's leading-space exception left to correct.
     ctx.letter_spacing_px = svg_letter_spacing(style);
     ctx.word_spacing_px = svg_word_spacing(style);
 }
 
 // The width a run of text leaves the pen at, as CSS Text 3 counts it: the
-// spacing comes after every typographic character, the last one included. A
-// Canvas 2D context applies it from the second character on, and never to a
-// first-character space, so the difference is exactly the last character's
-// spacing (letter spacing, and word spacing when that character is a space) and
-// a word spacing the context skipped on a leading space. The ink is unaffected:
-// spacing widens the distance after a character, not the character.
+// spacing comes after every typographic character, the last one included — and
+// the context counts it that way too since Phase 1483, so the letter spacing
+// needs no correction at all. The one difference left is the word spacing: the
+// context applies none throughout a string that opens with a space, which is
+// Chromium's answer for a canvas and not CSS's rule for a line, so those spaces
+// are counted back here. The ink is unaffected either way: spacing widens the
+// distance after a character, not the character.
 float svg_text_advance(CanvasRenderingContext2D& ctx, const SvgStyle& style, std::string_view text) {
     float width = ctx.measure_text(std::string(text)).width;
     if (!std::isfinite(width)) width = 0.0f;
     if (text.empty()) return width;
-    const std::vector<std::string> units = split_utf8_codepoints(text);
-    if (units.empty()) return width;
-    const float letter = svg_letter_spacing(style);
     const float word = svg_word_spacing(style);
-    if (letter != 0.0f) width += letter;
-    if (word != 0.0f) {
-        if (units.back() == " ") width += word;
-        // The context applies no word spacing after the first character; CSS
-        // has no such exception. When the text is one space it is the trailing
-        // term above that counts it, once.
-        if (units.size() > 1 && units.front() == " ") width += word;
+    if (word == 0.0f) return width;
+    const std::vector<std::string> units = split_utf8_codepoints(text);
+    if (units.empty() || units.front() != " ") return width;
+    for (const std::string& unit : units) {
+        if (unit == " ") width += word;
     }
     return width;
 }
 
 void paint_text_segment(CanvasRenderingContext2D& ctx, const SvgDocumentContext& doc_ctx,
                         const SvgStyle& style, const TextSegment& seg, const BBox& bbox) {
+    if (style.opacity <= 0.0f || style.fallback_opacity <= 0.0f) return;
+    const SvgStyle& painted = style;
     Color fill_color;
     std::shared_ptr<CanvasGradient> fill_gradient;
-    const bool filled = resolve_svg_paint(doc_ctx, style, style.fill, style.fill_opacity, bbox,
+    const bool filled = resolve_svg_paint(doc_ctx, painted, painted.fill, painted.fill_opacity, bbox,
                                           fill_color, fill_gradient);
     Color stroke_color;
     std::shared_ptr<CanvasGradient> stroke_gradient;
-    const bool stroked = style.stroke_width > 0.0f &&
-        resolve_svg_paint(doc_ctx, style, style.stroke, style.stroke_opacity, bbox,
+    const bool stroked = painted.stroke_width > 0.0f &&
+        resolve_svg_paint(doc_ctx, painted, painted.stroke, painted.stroke_opacity, bbox,
                           stroke_color, stroke_gradient);
     if (!filled && !stroked) return;
-    if (seg.text.empty()) return;
+    if (seg.text.empty() || painted.font_size <= 0.0f) return;
 
     ctx.save();
     // Each segment carries its own style: its face, its size and its spacing.
     set_svg_canvas_font(ctx, style);
+    // A `textLength` in `spacing` mode spreads the glyphs apart with the gap
+    // it adds, which the context draws as letter-spacing between them.
+    ctx.letter_spacing_px += seg.extra;
     if (seg.has_transform) {
         // A <tspan transform> applies to the run it wraps, exactly as the
         // element's own transform would.
@@ -1924,9 +4389,33 @@ void paint_text_segment(CanvasRenderingContext2D& ctx, const SvgDocumentContext&
 }
 
 // Measure a chunk's segments, then draw them shifted by the chunk's anchor.
-void paint_text(CanvasRenderingContext2D& ctx, const SvgDocumentContext& doc_ctx,
-                const TextLayoutData& layout) {
-    if (layout.glyphs.empty()) return;
+// Whether two styles shape text the same way: the same face and the same
+// two spacings. A `<tspan>` resolves a style index of its own even when
+// nothing about the font differs, and the browser still shapes across that
+// seam as one string — kern pair included.
+bool svg_style_shapes_alike(const SvgStyle& a, const SvgStyle& b) {
+    return a.font_size == b.font_size && a.font_weight == b.font_weight &&
+           a.font_family == b.font_family && a.font_style == b.font_style &&
+           a.letter_spacing.px == b.letter_spacing.px &&
+           a.letter_spacing.em == b.letter_spacing.em &&
+           a.word_spacing.px == b.word_spacing.px && a.word_spacing.em == b.word_spacing.em;
+}
+
+// One chunk's laid-out segments: where each run of glyphs is drawn after
+// `textLength` has adjusted it and `text-anchor` has shifted it, and the box
+// an `objectBoundingBox` gradient is resolved against.
+struct TextChunkLayout {
+    std::vector<TextSegment> segments;
+    BBox gradient_bbox;
+};
+
+// Measure a chunk's segments and apply the chunk's adjustments and anchor.
+// This is the geometry both the painter and `getBBox()` answer from, so the
+// two cannot drift apart.
+std::vector<TextChunkLayout> layout_text_chunks(const TextLayoutData& layout,
+                                                CanvasRenderingContext2D& ctx) {
+    std::vector<TextChunkLayout> chunks;
+    if (layout.glyphs.empty()) return chunks;
 
     std::unordered_map<int, PathSampler> samplers;
     for (size_t i = 0; i < layout.paths.size(); ++i) {
@@ -2001,6 +4490,9 @@ void paint_text(CanvasRenderingContext2D& ctx, const SvgDocumentContext& doc_ctx
                 seg.rotated = true;
                 seg.rotate = angle;
                 seg.width = width;
+                seg.glyphs = 1;
+                seg.adjust = glyph.adjust;
+                seg.owner = glyph.owner;
                 give_transform(seg);
                 segments.push_back(std::move(seg));
                 along += width;
@@ -2009,6 +4501,9 @@ void paint_text(CanvasRenderingContext2D& ctx, const SvgDocumentContext& doc_ctx
             float cursor_x = carry_x, cursor_y = carry_y;
             std::string open_text;
             int open_style = -1;
+            int open_adjust = -1;
+            int open_glyphs = 0;
+            const Element* open_owner = nullptr;
             float open_x = 0.0f, open_y = 0.0f;
 
             auto flush = [&]() {
@@ -2018,6 +4513,9 @@ void paint_text(CanvasRenderingContext2D& ctx, const SvgDocumentContext& doc_ctx
                 seg.text = open_text;
                 seg.x = open_x;
                 seg.y = open_y;
+                seg.glyphs = open_glyphs;
+                seg.adjust = open_adjust;
+                seg.owner = open_owner;
                 give_transform(seg);
                 const SvgStyle& seg_style = layout.styles[static_cast<size_t>(seg.style)];
                 set_svg_canvas_font(ctx, seg_style);
@@ -2028,6 +4526,9 @@ void paint_text(CanvasRenderingContext2D& ctx, const SvgDocumentContext& doc_ctx
                 segments.push_back(std::move(seg));
                 open_text.clear();
                 open_style = -1;
+                open_adjust = -1;
+                open_glyphs = 0;
+                open_owner = nullptr;
             };
 
             for (size_t i = begin; i < end; ++i) {
@@ -2051,6 +4552,9 @@ void paint_text(CanvasRenderingContext2D& ctx, const SvgDocumentContext& doc_ctx
                     seg.y = cursor_y;
                     seg.rotated = true;
                     seg.rotate = glyph.rotate;
+                    seg.glyphs = 1;
+                    seg.adjust = glyph.adjust;
+                    seg.owner = glyph.owner;
                     give_transform(seg);
                     const SvgStyle& seg_style = layout.styles[static_cast<size_t>(seg.style)];
                     set_svg_canvas_font(ctx, seg_style);
@@ -2060,21 +4564,139 @@ void paint_text(CanvasRenderingContext2D& ctx, const SvgDocumentContext& doc_ctx
                     segments.push_back(std::move(seg));
                     continue;
                 }
-                if (open_text.empty() || glyph.style != open_style) {
+                if (open_text.empty() || glyph.style != open_style ||
+                    glyph.adjust != open_adjust || glyph.owner != open_owner) {
                     flush();
                     open_style = glyph.style;
+                    open_adjust = glyph.adjust;
+                    open_owner = glyph.owner;
                     open_x = cursor_x;
                     open_y = cursor_y;
+                    // The browser shapes across this seam as one string, kern
+                    // pair across it included, while each segment here is
+                    // measured alone. The pair's own adjustment — the pair's
+                    // width minus the two singles' — is what the seam costs,
+                    // answered by the same `measure()` that gave the widths.
+                    // A run a `textLength` has adjusted is shaped on its own
+                    // and the seam after it gets no pair: Chromium puts the
+                    // follower of a scaled `AB` run exactly at the declared
+                    // total with no `A`+`C` pair in between.
+                    if (!segments.empty()) {
+                        const TextSegment& prev = segments.back();
+                        const SvgStyle& prev_style =
+                            layout.styles[static_cast<size_t>(prev.style)];
+                        const SvgStyle& glyph_style =
+                            layout.styles[static_cast<size_t>(glyph.style)];
+                        if (!prev.rotated && prev.adjust < 0 && !prev.text.empty() &&
+                            svg_style_shapes_alike(prev_style, glyph_style)) {
+                            const auto prev_units = split_utf8_codepoints(prev.text);
+                            if (!prev_units.empty()) {
+                                set_svg_canvas_font(ctx, prev_style);
+                                // The pen already carries the style's own
+                                // spacing — the previous segment's advance
+                                // ends after it — so the pair is measured
+                                // bare: what is wanted is the kern alone.
+                                ctx.letter_spacing_px = 0.0f;
+                                ctx.word_spacing_px = 0.0f;
+                                const std::string pair_text = prev_units.back() + glyph.utf8;
+                                const float pair = ctx.measure_text(pair_text).width;
+                                const float apart = ctx.measure_text(prev_units.back()).width +
+                                                    ctx.measure_text(glyph.utf8).width;
+                                open_x += pair - apart;
+                            }
+                        }
+                    }
                 }
                 open_text += glyph.utf8;
+                ++open_glyphs;
             }
             flush();
 
             if (segments.empty()) { begin = end; continue; }
 
+            // SVG 2 §10.3.4: each run of glyphs under one `textLength` is
+            // adjusted to the declared total. `spacing` — the default — adds
+            // the difference between the declared and the natural advances to
+            // the gaps between the glyphs, so the segment after the run starts
+            // where the adjusted pen left off, and `spacingAndGlyphs` scales
+            // the run about its start, glyphs and pen together. A run of one
+            // glyph has no gap to spread over and keeps its natural advance.
+            size_t run = 0;
+            while (run < segments.size()) {
+                const int adjust_id = segments[run].adjust;
+                size_t stop = run + 1;
+                while (stop < segments.size() && segments[stop].adjust == adjust_id) ++stop;
+                if (adjust_id >= 0) {
+                    const TextLayoutData::Adjustment& adj =
+                        layout.adjustments[static_cast<size_t>(adjust_id)];
+                    float natural = 0.0f;
+                    int glyphs = 0;
+                    for (size_t k = run; k < stop; ++k) {
+                        natural += segments[k].width;
+                        glyphs += segments[k].glyphs;
+                    }
+                    // `spacing` has no gap to spread over in a run of one
+                    // glyph and leaves it natural; `spacingAndGlyphs` scales
+                    // that one glyph like any longer run.
+                    if (natural > 0.0f && (adj.scale || glyphs > 1)) {
+                        const float run_start = segments[run].x;
+                        float shift_run = adj.target - natural;
+                        if (adj.scale) {
+                            const float factor = adj.target / natural;
+                            for (size_t k = run; k < stop; ++k) {
+                                segments[k].x = run_start + (segments[k].x - run_start) * factor;
+                                segments[k].width *= factor;
+                                segments[k].ink_scale *= factor;
+                                // The ink is scaled about the pen the segment
+                                // now starts at, so that pen does not move a
+                                // second time: the transform maps it to itself.
+                                if (!segments[k].rotated) {
+                                    const TransformMatrix2D ink =
+                                        TransformMatrix2D::translation(segments[k].x, 0.0f)
+                                            .multiply(TransformMatrix2D::scale(factor, 1.0f))
+                                            .multiply(
+                                                TransformMatrix2D::translation(-segments[k].x, 0.0f));
+                                    if (segments[k].has_transform) {
+                                        segments[k].transform =
+                                            segments[k].transform.multiply(ink);
+                                    } else {
+                                        segments[k].has_transform = true;
+                                        segments[k].transform = ink;
+                                    }
+                                }
+                            }
+                        } else {
+                            const float per_gap =
+                                (adj.target - natural) / static_cast<float>(glyphs - 1);
+                            int before = 0;
+                            for (size_t k = run; k < stop; ++k) {
+                                segments[k].x += per_gap * static_cast<float>(before);
+                                segments[k].width +=
+                                    per_gap * static_cast<float>(segments[k].glyphs - 1);
+                                segments[k].extra += per_gap;
+                                before += segments[k].glyphs;
+                            }
+                            // Chromium's pen takes a gap after the last glyph
+                            // of the run too: what follows the run starts one
+                            // `per_gap` past the declared total.
+                            shift_run += per_gap;
+                        }
+                        // Whatever the run gained or lost, every later
+                        // segment starts where the adjusted pen left off.
+                        for (size_t k = stop; k < segments.size(); ++k) {
+                            segments[k].x += shift_run;
+                        }
+                    }
+                }
+                run = stop;
+            }
+
             // text-anchor is measured over the whole chunk, which is why the
-            // segments are laid out before any of them is drawn.
-            const float extent = cursor_x - segments.front().x;
+            // segments are laid out before any of them is drawn. The extent is
+            // the adjusted one: a `textLength` has already said how wide the
+            // run it names is.
+            const float extent =
+                segments.back().x + segments.back().width - segments.front().x;
             const std::string& anchor =
                 layout.styles[static_cast<size_t>(layout.glyphs[begin].style)].text_anchor;
             float shift = 0.0f;
@@ -2082,7 +4704,7 @@ void paint_text(CanvasRenderingContext2D& ctx, const SvgDocumentContext& doc_ctx
             else if (anchor == "end") shift = -extent;
             for (auto& seg : segments) seg.x += shift;
 
-            carry_x = cursor_x + shift;
+            carry_x = segments.back().x + segments.back().width + shift;
             carry_y = cursor_y;
         }
 
@@ -2107,12 +4729,60 @@ void paint_text(CanvasRenderingContext2D& ctx, const SvgDocumentContext& doc_ctx
                 bbox.include(seg.x + seg.width, seg.y + descent);
             }
         }
-        for (const auto& seg : segments) {
-            paint_text_segment(ctx, doc_ctx, layout.styles[static_cast<size_t>(seg.style)], seg,
-                               bbox);
-        }
+        chunks.push_back(TextChunkLayout{std::move(segments), bbox});
         begin = end;
     }
+    return chunks;
+}
+
+void paint_text(CanvasRenderingContext2D& ctx, const SvgDocumentContext& doc_ctx,
+                const TextLayoutData& layout) {
+    struct OpacityFrame {
+        const Element* owner;
+        float fallback;
+        bool hidden;
+        std::unique_ptr<SvgOpacityLayer> layer;
+    };
+    std::vector<OpacityFrame> frames;
+    const float root_fallback = layout.styles.empty() ? 1.0f : layout.styles.front().fallback_opacity;
+    const auto fallback = [&]() { return frames.empty() ? root_fallback : frames.back().fallback; };
+    const auto hidden = [&]() { return !frames.empty() && frames.back().hidden; };
+    const std::vector<TextChunkLayout> chunks = layout_text_chunks(layout, ctx);
+    for (const TextChunkLayout& chunk : chunks) {
+        for (const TextSegment& seg : chunk.segments) {
+            // A tspan (and textPath) is a layer across all its runs, even when
+            // x/y lists split those runs into different chunks. The parent
+            // stays open while a nested span paints, and closes when leaving
+            // its subtree; siblings have separate layers, as in Chromium.
+            std::vector<const Element*> chain;
+            for (const Element* owner = seg.owner; owner && owner != layout.root; ) {
+                if (layout.element_styles.find(owner) == layout.element_styles.end()) break;
+                chain.push_back(owner);
+                const auto parent = owner->parent();
+                owner = parent ? dynamic_cast<const Element*>(parent.get()) : nullptr;
+            }
+            std::reverse(chain.begin(), chain.end());
+            std::size_t common = 0;
+            while (common < frames.size() && common < chain.size() && frames[common].owner == chain[common]) ++common;
+            while (frames.size() > common) frames.pop_back();
+            for (std::size_t i = common; i < chain.size(); ++i) {
+                const auto found = layout.element_styles.find(chain[i]);
+                if (found == layout.element_styles.end()) continue;
+                SvgStyle style = layout.styles[static_cast<std::size_t>(found->second)];
+                style.fallback_opacity = fallback();
+                const bool is_hidden = hidden() || style.opacity <= 0.0f || style.fallback_opacity <= 0.0f;
+                std::unique_ptr<SvgOpacityLayer> layer;
+                if (!is_hidden && style.opacity < 1.0f) layer = std::make_unique<SvgOpacityLayer>(ctx, style);
+                frames.push_back({chain[i], style.fallback_opacity, is_hidden, std::move(layer)});
+            }
+            if (hidden()) continue;
+            SvgStyle style = layout.styles[static_cast<std::size_t>(seg.style)];
+            style.opacity = 1.0f; // the owner frame already applied this element's opacity
+            style.fallback_opacity = fallback();
+            paint_text_segment(ctx, doc_ctx, style, seg, chunk.gradient_bbox);
+        }
+    }
+    while (!frames.empty()) frames.pop_back();
 }
 
 void render_element(
@@ -2137,10 +4807,11 @@ void render_element(
     }
 
     const float ref_size = std::hypot(ref_w, ref_h) / 1.41421356f;
-    SvgStyle style = resolve_element_style(el, parent_style, ref_size);
-    if (style.display_none || style.opacity <= 0.0f) return;
+    SvgStyle style = resolve_element_style(el, parent_style, ref_size, doc_ctx.font_cascade);
+    if (style.display_none || style.opacity <= 0.0f || style.fallback_opacity <= 0.0f) return;
 
     ctx.save();
+    SvgOpacityLayer opacity_layer(ctx, style);
 
     // Chromium ignores the transform attribute on nested SVG viewports,
     // including a referenced SVG instance, but applies it to their children.
@@ -2233,9 +4904,20 @@ void render_element(
                     if (ux != 0.0f || uy != 0.0f) ctx.translate(ux, uy);
 
                     active_use_ids.insert(target_id);
-                    auto target = it->second;
+                    const auto instance = svg_use_instance(it->second);
+                    const auto& target = instance.target;
                     std::string target_tag = to_lower_ascii(target->tag_name());
                     if (target_tag == "symbol") {
+                        // A symbol's own font size and paint are inherited by its
+                        // instance's children. Its opacity is a group of its own.
+                        SvgStyle symbol_style = style;
+                        apply_svg_font_cascade(symbol_style, target, style, doc_ctx.font_cascade);
+                        if (symbol_style.display_none || symbol_style.opacity <= 0.0f) {
+                            active_use_ids.erase(target_id);
+                            ctx.restore();
+                            return;
+                        }
+                        SvgOpacityLayer symbol_opacity(ctx, symbol_style);
                         float uw = ref_w, uh = ref_h;
                         if (get_attr_ci(el, "width", s)) parse_float_value(s, uw, ref_w);
                         if (get_attr_ci(el, "height", s)) parse_float_value(s, uh, ref_h);
@@ -2253,7 +4935,7 @@ void render_element(
                         }
                         for (const auto& ch : target->children()) {
                             if (auto ch_el = std::dynamic_pointer_cast<Element>(ch)) {
-                                render_element(ctx, doc_ctx, ch_el, style, sym_ref_w, sym_ref_h,
+                                render_element(ctx, doc_ctx, ch_el, symbol_style, sym_ref_w, sym_ref_h,
                                                use_depth + 1, active_use_ids);
                             }
                         }
@@ -2408,13 +5090,146 @@ BBox svg_map_bbox(const BBox& box, const TransformMatrix2D& matrix) {
     return mapped;
 }
 
+// Whether `owner` is `scope` or below it. A `<tspan>`'s box is the segments
+// its own text produced — and those of a deeper tspan inside it — while the
+// text on either side of it belongs to the parent alone.
+bool svg_owner_within(const Element* owner, const std::shared_ptr<Element>& scope) {
+    for (const Element* node = owner; node;) {
+        if (node == scope.get()) return true;
+        auto parent = std::dynamic_pointer_cast<Element>(node->parent());
+        node = parent.get();
+    }
+    return false;
+}
+
+// The style a referenced subtree inherits from its use instance, or the
+// ordinary style chain when the element is in the document itself. The
+// cascade's lifetime is local; resolved custom properties are shared in the
+// returned style, and spacing is already absolute.
+SvgStyle svg_bbox_element_style(const std::shared_ptr<Element>& el, float ref_w, float ref_h,
+                                const SvgStyle* inherited) {
+    std::vector<std::shared_ptr<Element>> chain;
+    for (std::shared_ptr<Node> node = el; node;) {
+        auto ancestor = std::dynamic_pointer_cast<Element>(node);
+        if (!ancestor) break;
+        chain.push_back(ancestor);
+        if (to_lower_ascii(ancestor->tag_name()) == "svg") break;
+        node = ancestor->parent();
+    }
+    if (chain.empty()) return {};
+    std::reverse(chain.begin(), chain.end());
+    SvgFontCascade cascade(chain.front(), ref_w, ref_h);
+    const float ref_size = std::hypot(ref_w, ref_h) / 1.41421356f;
+    SvgStyle style = inherited ? *inherited : SvgStyle{};
+    if (inherited) return resolve_element_style(el, style, ref_size, &cascade);
+    for (const auto& ancestor : chain) style = resolve_element_style(ancestor, style, ref_size, &cascade);
+    return style;
+}
+
+// The box a `<text>` or `<tspan>` draws: the union of its laid-out glyph
+// segments' boxes, exactly where the painter puts them — the font's rounded
+// ascent and descent above and below each baseline, and the segment's
+// `textLength`-adjusted advance across. `getBoundingClientRect` follows the
+// same geometry, so both answers come from the one layout. The layout is
+// always collected from the root `<text>`, because that is where the pen
+// starts: a tspan's own box is its share of that one run.
+BBox svg_text_box(const std::shared_ptr<Element>& el, float ref_w, float ref_h,
+                  const SvgStyle* inherited = nullptr) {
+    std::shared_ptr<Element> root = el;
+    while (root && to_lower_ascii(root->tag_name()) != "text") {
+        auto parent = std::dynamic_pointer_cast<Element>(root->parent());
+        if (!parent) break;
+        root = parent;
+    }
+    if (!root) return BBox();
+
+    // The style chain the painter resolves for the root: the nearest `<svg>`
+    // down to it, each resolving against its parent. A tspan's own style is
+    // resolved again inside the collector's walk, as the painter does.
+    std::vector<std::shared_ptr<Element>> chain;
+    for (std::shared_ptr<Node> node = root; node;) {
+        auto ancestor = std::dynamic_pointer_cast<Element>(node);
+        if (!ancestor) break;
+        chain.push_back(ancestor);
+        if (to_lower_ascii(ancestor->tag_name()) == "svg") break;
+        node = ancestor->parent();
+    }
+    std::reverse(chain.begin(), chain.end());
+    const float ref_size = std::hypot(ref_w, ref_h) / 1.41421356f;
+    SvgDocumentContext doc_ctx;
+    std::optional<SvgFontCascade> cascade;
+    if (!chain.empty()) {
+        doc_ctx.viewport_w = ref_w;
+        doc_ctx.viewport_h = ref_h;
+        cascade.emplace(chain.front(), ref_w, ref_h);
+        doc_ctx.font_cascade = &*cascade;
+        doc_ctx.index_tree(chain.front());
+    }
+    SvgStyle style = inherited ? *inherited : SvgStyle{};
+    if (inherited) style = resolve_element_style(root, style, ref_size, doc_ctx.font_cascade);
+    else for (const auto& ancestor : chain) {
+        style = resolve_element_style(ancestor, style, ref_size, doc_ctx.font_cascade);
+    }
+
+    // The same document context supplies `<textPath>` references and the
+    // cascade used by the painter, so a box and its ink cannot drift apart.
+    TextCollector collector(doc_ctx, ref_w, ref_h);
+    const TextLayoutData layout = collector.collect(root, style);
+    CanvasRenderingContext2D sink(1, 1);
+    const std::vector<TextChunkLayout> chunks = layout_text_chunks(layout, sink);
+
+    BBox box;
+    for (const TextChunkLayout& chunk : chunks) {
+        for (const TextSegment& seg : chunk.segments) {
+            if (seg.text.empty()) continue;
+            if (!svg_owner_within(seg.owner, el)) continue;
+            set_svg_canvas_font(sink, layout.styles[static_cast<size_t>(seg.style)]);
+            const auto metrics = sink.measure_text(seg.text);
+            const float ascent = std::round(metrics.font_bounding_box_ascent);
+            const float descent = std::round(metrics.font_bounding_box_descent);
+            if (seg.rotated && std::abs(seg.rotate) > 1e-5f) {
+                // A turned glyph can reach in any direction; its own advance
+                // and height are the reach, on both axes. A horizontal path
+                // also marks each glyph rotated, but at zero degrees it has
+                // exactly the ordinary glyph box; counting its spacing on both
+                // sides would widen it a second time.
+                const float reach = ascent + descent + seg.width;
+                box.include(seg.x - reach, seg.y - reach);
+                box.include(seg.x + reach, seg.y + reach);
+            } else {
+                // The box reaches as far as the ink when the ink reaches
+                // further than the advance — a glyph whose ink runs past its
+                // own advance, and a `textLength` run whose declared total
+                // lands before its ink does — and no further left than the
+                // ink starts. Chromium 158 answers this way: a single `A`
+                // whose ink ends at 28 measures 28 where its advance is
+                // 27.375, and an `E` whose ink stops short measures its
+                // advance.
+                const float ink_right = (metrics.actual_bounding_box_right +
+                                         seg.extra * (seg.glyphs - 1)) *
+                                        seg.ink_scale;
+                const float right = seg.x + std::max(seg.width, ink_right);
+                const float ink_left = -metrics.actual_bounding_box_left * seg.ink_scale;
+                const float left = seg.x + std::min(0.0f, ink_left);
+                box.include(left, seg.y - ascent);
+                box.include(right, seg.y + descent);
+            }
+        }
+    }
+    return box;
+}
+
 // The box of `el` and everything it draws below it, with every descendant's
 // `transform` applied and `el`'s own excluded.
 BBox svg_bbox_walk(const std::shared_ptr<Element>& el, float ref_w, float ref_h, int depth,
                    std::unordered_set<const Element*>& active, bool referenced_symbol = false,
-                   bool in_symbol_instance = false, bool in_svg_container = false) {
+                   bool in_symbol_instance = false, bool in_svg_container = false,
+                   const SvgStyle* inherited_style = nullptr) {
     if (!el || depth > 64) return BBox();
     const std::string tag = to_lower_ascii(el->tag_name());
+    std::optional<SvgStyle> scoped_style;
+    if (tag == "use" || (inherited_style && tag != "text" && tag != "tspan"))
+        scoped_style = svg_bbox_element_style(el, ref_w, ref_h, inherited_style);
     // `display: none` empties the element and everything below it, except
     // on a `<g>`, whose own display never counts in `getBBox()` (the rule
     // measured above applies to ancestors; this is the element itself and
@@ -2455,7 +5270,12 @@ BBox svg_bbox_walk(const std::shared_ptr<Element>& el, float ref_w, float ref_h,
             }
         }
     }
-    BBox box = svg_own_geometry(el, ref_w, ref_h);
+    BBox box;
+    if (tag == "text" || tag == "tspan") {
+        box = svg_text_box(el, ref_w, ref_h, inherited_style);
+    } else {
+        box = svg_own_geometry(el, ref_w, ref_h);
+    }
     // A zero-sided rectangle has a box when queried directly, but it does
     // not contribute geometry to an instanced symbol's container box.
     if ((in_symbol_instance || in_svg_container) && tag == "rect" && box.valid() &&
@@ -2487,7 +5307,8 @@ BBox svg_bbox_walk(const std::shared_ptr<Element>& el, float ref_w, float ref_h,
             if (get_attr_ci(target, "viewBox", value)) vb = parse_viewbox(value);
             const bool maps_viewbox = vb.valid && w > 0 && h > 0;
             if (vb.valid) { inner_w = vb.width; inner_h = vb.height; }
-            target_box = svg_bbox_walk(target, inner_w, inner_h, depth + 1, active, true, true);
+            target_box = svg_bbox_walk(target, inner_w, inner_h, depth + 1, active, true, true, false,
+                                       scoped_style ? &*scoped_style : nullptr);
             const bool zero_source = target_box.valid() && target_box.min_x == 0 && target_box.min_y == 0 &&
                                      target_box.max_x == 0 && target_box.max_y == 0;
             if (maps_viewbox) {
@@ -2507,7 +5328,8 @@ BBox svg_bbox_walk(const std::shared_ptr<Element>& el, float ref_w, float ref_h,
                 target_box.min_y += y; target_box.max_y += y;
             }
         } else {
-            target_box = svg_bbox_walk(target, ref_w, ref_h, depth + 1, active, false, in_symbol_instance);
+            target_box = svg_bbox_walk(target, ref_w, ref_h, depth + 1, active, false, in_symbol_instance, false,
+                                       scoped_style ? &*scoped_style : nullptr);
             if (get_attr_ci(target, "transform", value))
                 target_box = svg_map_bbox(target_box, parse_svg_transform(value));
         }
@@ -2521,11 +5343,17 @@ BBox svg_bbox_walk(const std::shared_ptr<Element>& el, float ref_w, float ref_h,
         }
         return target_box;
     }
+    // A text element's box is its own laid-out glyphs. A `<tspan>` below it
+    // is already part of that layout, and walking into it would answer the
+    // tspan's box on its own — with no pen before it — and union a phantom
+    // at the origin into the parent's box.
+    if (tag == "text" || tag == "tspan") return box;
     for (const auto& child : el->children()) {
         auto child_el = std::dynamic_pointer_cast<Element>(child);
         if (!child_el) continue;
         BBox child_box = svg_bbox_walk(child_el, child_w, child_h, depth + 1, active, false,
-                                       in_symbol_instance, in_svg_container || tag == "svg");
+                                       in_symbol_instance, in_svg_container || tag == "svg",
+                                       scoped_style ? &*scoped_style : inherited_style);
         if (!child_box.valid()) continue;
         std::string transform_text;
         // Chromium ignores a nested SVG viewport's transform, while its
@@ -2977,6 +5805,14 @@ std::shared_ptr<ImageData> SvgRenderer::render(
     SvgDocumentContext doc_ctx;
     doc_ctx.viewport_w = vb.valid ? vb.width : w;
     doc_ctx.viewport_h = vb.valid ? vb.height : h;
+    // No element child means nothing can paint text, and the root's own
+    // display/opacity are still resolved by the SVG-only path below.
+    std::optional<SvgFontCascade> font_cascade;
+    if (std::any_of(svg_element->children().begin(), svg_element->children().end(),
+                    [](const auto& child) { return child->is_element(); })) {
+        font_cascade.emplace(svg_element, doc_ctx.viewport_w, doc_ctx.viewport_h);
+        doc_ctx.font_cascade = &*font_cascade;
+    }
     doc_ctx.index_tree(svg_element);
 
     std::string par_str;
@@ -2988,10 +5824,11 @@ std::shared_ptr<ImageData> SvgRenderer::render(
     // Root <svg> can itself specify presentation attributes (fill, stroke, color, opacity, style)
     SvgStyle default_style;
     const float root_ref_size = std::hypot(doc_ctx.viewport_w, doc_ctx.viewport_h) / 1.41421356f;
-    SvgStyle root_style = resolve_element_style(svg_element, default_style, root_ref_size);
+    SvgStyle root_style = resolve_element_style(svg_element, default_style, root_ref_size, doc_ctx.font_cascade);
     if (root_style.display_none || root_style.opacity <= 0.0f) {
         return ctx.image_data();
     }
+    SvgOpacityLayer root_opacity(ctx, root_style);
 
     std::unordered_set<std::string> active_use_ids;
     for (const auto& child : svg_element->children()) {

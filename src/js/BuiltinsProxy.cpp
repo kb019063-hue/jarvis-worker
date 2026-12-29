@@ -643,7 +643,11 @@ bool js_proxy_define_descriptor(JsValue proxy, const std::string& key,
     if (!target_desc.get_property("configurable").is_truthy()) {
         const bool target_accessor = descriptor_is_accessor(target_desc);
         const bool target_writable = target_desc.get_property("writable").is_truthy();
-        if (wants_accessor != target_accessor) {
+        // A generic descriptor — neither accessor nor data fields, the
+        // { configurable: false } SetIntegrityLevel sends an accessor — is
+        // compatible with either kind: it asks only for the generic fields.
+        const bool wants_generic = !wants_accessor && !has_value && !has_writable;
+        if (!wants_generic && wants_accessor != target_accessor) {
             js_throw_type_error("'defineProperty' on proxy: trap returned truish for adding "
                                 "property '" + show_key(key) +
                                 "'  that is incompatible with the existing property in the proxy target");
@@ -802,7 +806,14 @@ JsValue js_proxy_construct(const JsValue& proxy, const std::vector<JsValue>& arg
     JsValue trap_result;
     if (run_trap(state, "construct", {state->target, argument_list, new_target_value},
                  trap_result) == TrapOutcome::Absent) {
-        return js_construct(state->target, args, new_target);
+        // §13.3.7.6's fall-through constructs the target with the **proxy** as
+        // new.target: the implicit one is F itself, never the target. The
+        // instance therefore takes `prototype` through the proxy's get trap,
+        // and a default prototype asked of a revoked F throws from
+        // GetFunctionRealm (§7.3.36 step 4.a) — test262's base-ctor-revoked
+        // pair. A named new.target passes through as it was.
+        const JsValue& effective = new_target ? *new_target : proxy;
+        return js_construct(state->target, args, &effective);
     }
     if (!trap_result.is_object_like()) {
         js_throw_type_error("'construct' on proxy: trap returned non-object ('" +
@@ -900,12 +911,32 @@ JsValue js_proxy_value_of_cell(JsObject* cell) { return ProxyExotic::proxy_of(ce
 
 /// §25.2.2.1 Array.isArray through a proxy: the target answers, and a target
 /// that is itself a proxy is unwrapped again, however deep the wrapping goes.
+/// A revoked proxy at any depth refuses, as IsArray does.
 bool js_is_proxy_target_array(const std::shared_ptr<ProxyData>& state) {
     if (!state) return false;
+    if (state->revoked) {
+        js_throw_type_error("Cannot perform 'IsArray' on a proxy that has been revoked");
+    }
     if (js_value_is_proxy(state->target)) {
         return js_is_proxy_target_array(js_proxy_data_of(state->target));
     }
     return state->target.is_array() && state->target.object_val->klass != ObjectClass::Arguments;
+}
+
+/// §7.2.2 IsArray, for the built-ins that ask it of a script value: a proxy
+/// unwraps to its target (each level's revoked handler is the `null` the
+/// standard reads and refuses — V8 words it `Cannot perform 'IsArray' on a
+/// proxy that has been revoked`), and only a genuine array counts (an
+/// arguments object keeps array storage but is not an array to this question).
+bool js_is_array_argument(const JsValue& value) {
+    if (js_value_is_proxy(value)) {
+        const std::shared_ptr<ProxyData>& state = js_proxy_data_of(value);
+        if (!state || state->revoked) {
+            js_throw_type_error("Cannot perform 'IsArray' on a proxy that has been revoked");
+        }
+        return js_is_array_argument(state->target);
+    }
+    return value.is_array() && value.object_val && value.object_val->klass != ObjectClass::Arguments;
 }
 
 /// [[Get]] reached from a chain walk, where the exotic hook's one-argument

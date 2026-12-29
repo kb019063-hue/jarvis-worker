@@ -1,8 +1,11 @@
 #include "litebird/js/VM.hpp"
 #include "litebird/common/TerminalText.hpp"
+#include "litebird/js/BigInt.hpp"
 #include "litebird/js/JsOps.hpp"
 #include "litebird/js/IterationCursor.hpp"
 #include "litebird/dom/Element.hpp"
+#include "litebird/js/CacheStorage.hpp"
+#include "litebird/js/ServiceWorker.hpp"
 #include "litebird/js/EventLoop.hpp"
 #include "litebird/js/Promise.hpp"
 #include "litebird/js/Json.hpp"
@@ -15,6 +18,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -25,6 +29,82 @@ namespace litebird {
 // stays in JsEval.cpp.
 void copy_data_properties(JsValue& target, const JsValue& source,
                           const std::vector<std::string>* excluded);
+std::string js_defined_name(const std::string& key, const JsValue* computed, const char* prefix);
+std::string js_delete_refusal_message(const JsValue& base, const std::string& key);
+
+namespace {
+
+JsValue vm_to_numeric(const JsValue& value) {
+    JsValue prim = js_to_primitive(value, JsPrimitiveHint::Number);
+    if (prim.is_bigint()) return prim;
+    return JsValue::make_number(js_to_number(prim));
+}
+
+JsValue vm_apply_numeric_binary(OpCode op, const JsValue& ln, const JsValue& rn) {
+    if (ln.is_bigint() || rn.is_bigint()) {
+        if (ln.is_bigint() && rn.is_bigint()) {
+            const BigIntData& l = *ln.big_int_value();
+            const BigIntData& r = *rn.big_int_value();
+            switch (op) {
+                case OpCode::OpSubtract: return bigint_sub(l, r);
+                case OpCode::OpMultiply: return bigint_mul(l, r);
+                case OpCode::OpDivide:   return bigint_divmod(l, r, nullptr);
+                case OpCode::OpModulo: {
+                    BigIntData remainder;
+                    bigint_divmod(l, r, &remainder);
+                    return bigint_make(remainder.negative, std::move(remainder.limbs));
+                }
+                case OpCode::OpPower:      return bigint_pow(l, r);
+                case OpCode::OpBitAnd:     return bigint_bit_and(l, r);
+                case OpCode::OpBitOr:      return bigint_bit_or(l, r);
+                case OpCode::OpBitXor:     return bigint_bit_xor(l, r);
+                case OpCode::OpShiftLeft:  return bigint_shift_left(l, r);
+                case OpCode::OpShiftRight: return bigint_shift_right(l, r);
+                case OpCode::OpShiftRightUnsigned:
+                    js_throw_type_error("BigInts have no unsigned right shift, use >> instead");
+                default: break;
+            }
+        }
+        js_throw_type_error("Cannot mix BigInt and other types, use explicit conversions");
+    }
+
+    const double nl = ln.number_val;
+    const double nr = rn.number_val;
+    switch (op) {
+        case OpCode::OpSubtract: return JsValue::make_number(nl - nr);
+        case OpCode::OpMultiply: return JsValue::make_number(nl * nr);
+        case OpCode::OpDivide:   return JsValue::make_number(nl / nr);
+        case OpCode::OpModulo:   return JsValue::make_number(std::fmod(nl, nr));
+        case OpCode::OpPower:
+            if (std::isnan(nr) || (std::fabs(nl) == 1.0 && std::isinf(nr))) {
+                return JsValue::make_number(std::numeric_limits<double>::quiet_NaN());
+            }
+            return JsValue::make_number(std::pow(nl, nr));
+        case OpCode::OpBitAnd: return JsValue::make_number(js_to_int32(nl) & js_to_int32(nr));
+        case OpCode::OpBitOr:  return JsValue::make_number(js_to_int32(nl) | js_to_int32(nr));
+        case OpCode::OpBitXor: return JsValue::make_number(js_to_int32(nl) ^ js_to_int32(nr));
+        case OpCode::OpShiftLeft: {
+            uint32_t value = js_to_uint32(nl);
+            uint32_t count = js_to_uint32(nr) & 31u;
+            return JsValue::make_number(static_cast<int32_t>(value << count));
+        }
+        case OpCode::OpShiftRight: {
+            int32_t value = js_to_int32(nl);
+            uint32_t count = js_to_uint32(nr) & 31u;
+            int32_t shifted = value < 0 ? ~(~value >> count) : value >> count;
+            return JsValue::make_number(shifted);
+        }
+        case OpCode::OpShiftRightUnsigned: {
+            uint32_t value = js_to_uint32(nl);
+            uint32_t count = js_to_uint32(nr) & 31u;
+            return JsValue::make_number(value >> count);
+        }
+        default:
+            return JsValue::make_undefined();
+    }
+}
+
+}  // namespace
 
 
 VM::VM(std::shared_ptr<Document> doc) : m_document(std::move(doc)) {
@@ -83,7 +163,38 @@ GCStats VM::collect_garbage() {
     for (auto& uv : m_open_upvalues) {
         roots.push_back(&uv.cell);
     }
+    if (m_global_object.is_object_like()) {
+        roots.push_back(&m_global_object);
+    }
     return Heap::default_heap().collect_garbage(roots);
+}
+
+bool VM::lookup_global_property(const std::string& name, JsValue& out_value) const {
+    if (JsObject* global = m_global_object.object_val) {
+        int guard = 0;
+        for (JsObject* obj = global; obj && guard < 128; obj = obj->prototype, ++guard) {
+            auto it = obj->properties.find(name);
+            if (it == obj->properties.end()) continue;
+            if (it->flags & PropertyMap::Accessor) {
+                out_value = it->second.is_function() ? it->second.call_with_this(m_global_object, {})
+                                                     : JsValue::make_undefined();
+                return true;
+            }
+            out_value = it->second;
+            return true;
+        }
+        if (global->exotic) {
+            JsValue computed;
+            if (global->exotic->get(global, name, computed) || global->exotic->get_last(global, name, computed)) {
+                out_value = std::move(computed);
+                return true;
+            }
+        }
+        if (global->lookup_fallback && (*global->lookup_fallback)(name, out_value)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 JsValue VM::capture_upvalue(size_t frame_idx, size_t stack_slot, uint8_t local_slot) {
@@ -384,12 +495,31 @@ void VM::init_builtins() {
         return context;
     };
     set_global("Headers", HeadersObject::create_constructor());
-    set_global("Response", ResponseObject::create_constructor());
+    set_global("Response", ResponseObject::create_constructor(request_context));
     set_global("Request", RequestObject::create_constructor(request_context));
     set_global("fetch", JsValue::make_native_function(
         [request_context](const std::vector<JsValue>& args) {
             return FetchAPI::fetch(args, request_context());
         }));
+
+    // The Cache Storage API (Phase 1491), as in the interpreter's realm.
+    {
+        auto cache_globals = make_cache_storage_globals(
+            cache_origin_key(request_context().document_url), request_context);
+        set_global("CacheStorage", cache_globals.storage_ctor);
+        set_global("Cache", cache_globals.cache_ctor);
+        set_global("caches", cache_globals.caches);
+        win_obj.set_property("CacheStorage", cache_globals.storage_ctor);
+        win_obj.set_property("Cache", cache_globals.cache_ctor);
+        win_obj.set_property("caches", cache_globals.caches);
+    }
+    {
+        auto sw_globals = install_service_worker_builtins();
+        set_global("ServiceWorkerRegistration", sw_globals.registration_ctor);
+        set_global("ServiceWorker", sw_globals.worker_ctor);
+        win_obj.set_property("ServiceWorkerRegistration", sw_globals.registration_ctor);
+        win_obj.set_property("ServiceWorker", sw_globals.worker_ctor);
+    }
 
     // URL & URLSearchParams built-ins
     set_global("URLSearchParams", dom::current_realm().ctor("URLSearchParams"));
@@ -575,6 +705,7 @@ JsValue VM::interpret(std::shared_ptr<BytecodeFunction> function) {
     m_open_upvalues.clear();
     m_iterators.clear();
     m_object_patterns.clear();
+    m_for_in_states.clear();
     m_handlers.clear();
 
     struct VmRootGuard {
@@ -584,6 +715,7 @@ JsValue VM::interpret(std::shared_ptr<BytecodeFunction> function) {
                 for (auto& v : vm.m_stack) roots.push_back(&v);
                 for (auto& state : vm.m_object_patterns) roots.push_back(&state.source);
                 for (auto& uv : vm.m_open_upvalues) roots.push_back(&uv.cell);
+                if (vm.m_global_object.is_object_like()) roots.push_back(&vm.m_global_object);
             });
         }
         ~VmRootGuard() { Heap::default_heap().remove_root_provider(this); }
@@ -591,8 +723,32 @@ JsValue VM::interpret(std::shared_ptr<BytecodeFunction> function) {
 
     // Script vars exist before execution, including declarations in skipped
     // blocks and empty loops. Never overwrite an existing global value.
-    for (const auto& name : function->global_vars)
+    m_lexical_globals = m_prior_lexical_globals;
+    for (const auto& [name, is_const] : function->global_lexicals) {
+        (void)is_const;
+        m_lexical_globals[name] = false;
         m_globals.try_emplace(name, JsValue::make_undefined());
+    }
+    for (const auto& name : function->global_vars) {
+        if (JsObject* global = m_global_object.object_val) {
+            bool owned_in_env = false;
+            if (global->own_property_hook) {
+                (*global->own_property_hook)(name, /*remove=*/false, owned_in_env);
+            }
+            if (owned_in_env) continue;
+            auto existing = global->properties.find(name);
+            const bool moved_member = existing != global->properties.end() &&
+                (existing->flags & PropertyMap::FromGlobalInterface);
+            if (moved_member || existing == global->properties.end()) {
+                m_global_object.define_property(name, JsValue::make_undefined(),
+                                                PropertyMap::Writable | PropertyMap::Enumerable);
+            }
+        } else {
+            m_nonconfigurable_globals.insert(name);
+            if (m_globals.find(name) != m_globals.end()) continue;
+            m_globals.try_emplace(name, JsValue::make_undefined());
+        }
+    }
 
     push(JsValue::make_undefined()); // slot 0 for main
     CallFrame frame;
@@ -611,10 +767,12 @@ JsValue VM::interpret(std::shared_ptr<BytecodeFunction> function) {
         JsValue result = run();
         close_upvalues(0);
         m_open_upvalues.clear();
+        m_lexical_globals = m_prior_lexical_globals;
         return result;
     } catch (...) {
         close_upvalues(0);
         m_open_upvalues.clear();
+        m_lexical_globals = m_prior_lexical_globals;
         while (!m_iterators.empty()) {
             auto cursor = std::move(m_iterators.back());
             m_iterators.pop_back();
@@ -623,6 +781,7 @@ JsValue VM::interpret(std::shared_ptr<BytecodeFunction> function) {
             if (!cursor->next_threw()) cursor->close_quietly();
         }
         m_object_patterns.clear();
+        m_for_in_states.clear();
         m_stack.clear();
         m_frames.clear();
         m_handlers.clear();
@@ -634,7 +793,7 @@ JsValue VM::interpret(std::shared_ptr<BytecodeFunction> function) {
 // through JsValue. Re-enter the same VM, preserving the suspended frame and
 // its iterators, instead of running a compiled function in the AST environment.
 JsValue VM::call_compiled(const JsValue& function, const std::vector<JsValue>& args,
-                          const JsValue* this_val) {
+                          const JsValue* this_val, const JsValue* new_target) {
     const auto& code = function.function_bytecode();
     if (!code || !running()) throw std::runtime_error("No active bytecode function");
     if (m_frames.size() >= 64) throw std::runtime_error("Stack overflow (Call frame limit 64 exceeded)");
@@ -642,19 +801,23 @@ JsValue VM::call_compiled(const JsValue& function, const std::vector<JsValue>& a
     const size_t stack_size = m_stack.size();
     const size_t iterator_count = m_iterators.size();
     const size_t object_pattern_count = m_object_patterns.size();
+    const size_t for_in_count = m_for_in_states.size();
     const size_t handler_count = m_handlers.size();
     push(function);
     for (const auto& arg : args) push(arg);
     m_stack.resize(stack_size + 1 + static_cast<size_t>(code->arity), JsValue::make_undefined());
+    if (!code->is_arrow) {
+        JsValue raw_this = this_val ? *this_val : JsValue::make_undefined();
+        JsValue bound_this = (code->is_strict || raw_this.is_object_like())
+            ? std::move(raw_this)
+            : (raw_this.is_nullish() ? get_global("this") : js_to_object(raw_this));
+        push(std::move(bound_this));
+        push(new_target ? *new_target : JsValue::make_undefined());
+    }
     m_frames.push_back({code.get(), code->chunk.code.data(), stack_size});
-    const JsValue saved_this = get_global("this");
-    if (this_val && !this_val->is_nullish()) set_global("this", *this_val);
     try {
-        JsValue result = run(depth);
-        set_global("this", saved_this);
-        return result;
+        return run(depth);
     } catch (...) {
-        set_global("this", saved_this);
         close_upvalues(stack_size);
         while (m_iterators.size() > iterator_count) {
             auto cursor = std::move(m_iterators.back());
@@ -662,6 +825,7 @@ JsValue VM::call_compiled(const JsValue& function, const std::vector<JsValue>& a
             if (!cursor->next_threw()) cursor->close_quietly();
         }
         m_object_patterns.resize(object_pattern_count);
+        m_for_in_states.resize(for_in_count);
         m_handlers.resize(handler_count);
         m_frames.resize(depth);
         m_stack.resize(stack_size);
@@ -744,6 +908,15 @@ JsValue VM::run(size_t stop_depth) {
                 double number = js_to_number(value);
                 pop();
                 push(JsValue::make_number(number));
+                frame = &m_frames.back();
+                break;
+            }
+            case OpCode::OpToNumeric: {
+                JsValue value = peek(0);
+                JsValue numeric = vm_to_numeric(value);
+                pop();
+                push(std::move(numeric));
+                frame = &m_frames.back();
                 break;
             }
 
@@ -808,12 +981,22 @@ JsValue VM::run(size_t stop_depth) {
                 frame->set_const(slot, true);
                 break;
             }
+            case OpCode::OpInitConstGlobal: {
+                const std::string name = read_constant().string_val.str();
+                m_lexical_globals[name] = true;
+                break;
+            }
             case OpCode::OpGetGlobal: {
                 const std::string name = read_constant().string_val.str();
                 auto it = m_globals.find(name);
+                JsValue global_val;
                 if (it != m_globals.end()) {
                     push(it->second);
+                } else if (lookup_global_property(name, global_val)) {
+                    frame = &m_frames.back();
+                    push(std::move(global_val));
                 } else {
+                    frame = &m_frames.back();
                     // The quiet answer, for the operand of `typeof` only
                     // (§13.5.3 forbids that from throwing).
                     push(JsValue::make_undefined());
@@ -823,9 +1006,14 @@ JsValue VM::run(size_t stop_depth) {
             case OpCode::OpGetGlobalChecked: {
                 const std::string name = read_constant().string_val.str();
                 auto it = m_globals.find(name);
+                JsValue global_val;
                 if (it != m_globals.end()) {
                     push(it->second);
+                } else if (lookup_global_property(name, global_val)) {
+                    frame = &m_frames.back();
+                    push(std::move(global_val));
                 } else {
+                    frame = &m_frames.back();
                     // ECMA-262 §6.2.5.5: GetValue on an unresolvable Reference is
                     // a `ReferenceError`, which is what the tree-walker raises
                     // (`JsEval.cpp`) and what this pushes `undefined` for
@@ -836,7 +1024,29 @@ JsValue VM::run(size_t stop_depth) {
             }
             case OpCode::OpSetGlobal: {
                 const std::string name = read_constant().string_val.str();
-                m_globals[name] = peek(0);
+                auto lex_it = m_lexical_globals.find(name);
+                if (lex_it != m_lexical_globals.end()) {
+                    if (lex_it->second) {
+                        js_throw_type_error("Assignment to constant variable.");
+                    }
+                    m_globals[name] = peek(0);
+                } else if (m_global_object.is_object_like()) {
+                    const bool is_strict = frame->function && frame->function->is_strict;
+                    if (is_strict) {
+                        const bool exists = m_global_object.has_property(name);
+                        frame = &m_frames.back();
+                        if (!exists) {
+                            js_throw_error(JsErrorKind::ReferenceError, name + " is not defined");
+                        }
+                    }
+                    const bool wrote = m_global_object.set_property(name, peek(0));
+                    frame = &m_frames.back();
+                    if (!wrote && is_strict) {
+                        js_throw_type_error(m_global_object.set_refusal_text(name, name));
+                    }
+                } else {
+                    m_globals[name] = peek(0);
+                }
                 break;
             }
             case OpCode::OpGetProperty: {
@@ -846,22 +1056,26 @@ JsValue VM::run(size_t stop_depth) {
                     js_throw_type_error(std::string("Cannot read properties of ") +
                         (obj.type == JsType::Null ? "null" : "undefined") + " (reading '" + prop + "')");
                 }
-                JsValue value = obj.get_property(prop);
-                // OpCall has no receiver operand, and built-in methods now read
-                // `this`; bind it here so `array.push(x)` still works on the VM.
-                if (value.is_function() && !obj.is_nullish()) value = js_bind_this(value, obj);
-                push(std::move(value));
+                JsValue result = obj.get_property(prop);
+                frame = &m_frames.back();
+                push(std::move(result));
                 break;
             }
             case OpCode::OpSetProperty: {
                 const std::string prop = read_constant().string_val.str();
-                JsValue obj = pop();
-                JsValue val = peek(0);
+                JsValue obj = peek(0);
+                JsValue val = peek(1);
                 if (obj.is_nullish()) {
                     js_throw_type_error(std::string("Cannot set properties of ") +
                         (obj.type == JsType::Null ? "null" : "undefined") + " (setting '" + prop + "')");
                 }
-                obj.set_property(prop, val);
+                const bool is_strict = frame->function && frame->function->is_strict;
+                const bool wrote = obj.set_property(prop, val);
+                frame = &m_frames.back();
+                if (!wrote && is_strict) {
+                    js_throw_type_error(obj.set_refusal_text(prop, prop));
+                }
+                pop();
                 break;
             }
             case OpCode::OpGetIndex: {
@@ -879,7 +1093,9 @@ JsValue VM::run(size_t stop_depth) {
                 }
                 // Symbol.iterator is a symbol, not its display string.
                 std::string prop = js_to_property_key(idx);
-                push(obj.get_property(prop));
+                JsValue result = obj.get_property(prop);
+                frame = &m_frames.back();
+                push(std::move(result));
                 break;
             }
             case OpCode::OpSetIndex: {
@@ -895,7 +1111,12 @@ JsValue VM::run(size_t stop_depth) {
                     js_throw_type_error(message);
                 }
                 std::string prop = js_to_property_key(idx);
-                obj.set_property(prop, val);
+                const bool is_strict = frame->function && frame->function->is_strict;
+                const bool wrote = obj.set_property(prop, val);
+                frame = &m_frames.back();
+                if (!wrote && is_strict) {
+                    js_throw_type_error(obj.set_refusal_text(prop, prop));
+                }
                 pop(); // key
                 pop(); // base; leave the assignment value
                 break;
@@ -907,6 +1128,30 @@ JsValue VM::run(size_t stop_depth) {
                     elems[i] = pop();
                 }
                 push(JsValue::make_array(elems));
+                break;
+            }
+            case OpCode::OpArrayPush: {
+                JsValue value = pop();
+                m_stack.back().array_elements().push_back(std::move(value));
+                break;
+            }
+            case OpCode::OpArrayHole: {
+                JsValue& target = m_stack.back();
+                target.set_array_hole(target.array_elements().size());
+                break;
+            }
+            case OpCode::OpArraySpread: {
+                // Keep both the target array and the iterable on the stack so
+                // GC roots them during iterator calls, and re-index by slot
+                // because a compiled iterator's `next()` may reallocate m_stack/m_frames.
+                const size_t target_idx = m_stack.size() - 2;
+                JsValue iterable = m_stack.back();
+                js_iterate(iterable, [&](const JsValue& item) {
+                    m_stack[target_idx].array_elements().push_back(item);
+                    return true;
+                });
+                pop();
+                frame = &m_frames.back();
                 break;
             }
             case OpCode::OpNewObject: {
@@ -926,28 +1171,129 @@ JsValue VM::run(size_t stop_depth) {
             }
             case OpCode::OpObjectDefine: {
                 JsValue value = pop();
-                JsValue key = pop();
-                // The object being built sits below the operands; it stays on
-                // the stack for the rest of the literal (peek is const-only).
+                JsValue key_val = pop();
+                JsValue target = m_stack.back();
+                const std::string key =
+                    key_val.type == JsType::String ? key_val.string_val.str()
+                                                   : js_to_property_key(key_val);
+                target.define_property(key, std::move(value), PropertyMap::Default);
+                frame = &m_frames.back();
+                break;
+            }
+            case OpCode::OpObjectDefineNamed: {
+                JsValue fn = peek(0);
+                JsValue key_val = peek(1);
+                JsValue target = peek(2);
+                const std::string key =
+                    key_val.type == JsType::String ? key_val.string_val.str()
+                                                   : js_to_property_key(key_val);
+                const std::string func_name = js_defined_name(
+                    key, key_val.type == JsType::Symbol ? &key_val : nullptr, "");
+                if (fn.type == JsType::Function) {
+                    if (auto* fd = const_cast<JsValue::FunctionData*>(fn.function_data())) {
+                        fd->name = func_name;
+                    }
+                    if (JsObject* cell = fn.property_cell()) {
+                        auto& entry = cell->properties.entry("name");
+                        entry.second = JsValue::make_string(func_name);
+                        entry.flags = PropertyMap::Configurable;
+                    }
+                }
+                target.define_property(key, std::move(fn), PropertyMap::Default);
+                pop();
+                pop();
+                frame = &m_frames.back();
+                break;
+            }
+            case OpCode::OpObjectDefineAccessor: {
+                const uint8_t is_setter = read_byte();
+                JsValue fn = peek(0);
+                JsValue key_val = peek(1);
+                JsValue target = peek(2);
+                const std::string key =
+                    key_val.type == JsType::String ? key_val.string_val.str()
+                                                   : js_to_property_key(key_val);
+                const std::string func_name = js_defined_name(
+                    key, key_val.type == JsType::Symbol ? &key_val : nullptr,
+                    is_setter ? "set " : "get ");
+                if (fn.type == JsType::Function) {
+                    if (auto* fd = const_cast<JsValue::FunctionData*>(fn.function_data())) {
+                        fd->name = func_name;
+                    }
+                    if (JsObject* cell = fn.property_cell()) {
+                        auto& entry = cell->properties.entry("name");
+                        entry.second = JsValue::make_string(func_name);
+                        entry.flags = PropertyMap::Configurable;
+                    }
+                }
+                JsValue getter;
+                JsValue setter;
+                if (target.object_val) {
+                    auto existing = target.object_val->properties.find(key);
+                    if (existing != target.object_val->properties.end() &&
+                        (existing->flags & PropertyMap::Accessor)) {
+                        getter = existing->second;
+                        if (existing->setter) setter = *existing->setter;
+                    }
+                }
+                if (is_setter) setter = std::move(fn);
+                else getter = std::move(fn);
+                target.define_accessor(key, getter, setter,
+                                       PropertyMap::Enumerable | PropertyMap::Configurable);
+                pop();
+                pop();
+                frame = &m_frames.back();
+                break;
+            }
+            case OpCode::OpObjectSetProto: {
+                JsValue proto = pop();
                 JsValue& target = m_stack.back();
-                target.define_property(key.string_val.str(), std::move(value), PropertyMap::Default);
+                if (target.object_val) {
+                    if (proto.is_object_like()) {
+                        if (JsObject* p = proto.as_prototype()) target.object_val->prototype = p;
+                    } else if (proto.type == JsType::Null) {
+                        target.object_val->prototype = nullptr;
+                    }
+                }
                 break;
             }
             case OpCode::OpObjectSpread: {
-                JsValue source = pop();
-                // As with OpObjectDefine, the object under construction is
-                // the value just below the source.
-                JsValue& target = m_stack.back();
+                // Keep both target and source on the VM stack so GC cannot
+                // reclaim `source` if an own enumerable getter collects.
+                JsValue source = peek(0);
+                JsValue target = peek(1);
                 copy_data_properties(target, source, nullptr);
+                pop();
+                frame = &m_frames.back();
                 break;
             }
-            case OpCode::OpDefineTemplateRaw: {
+            case OpCode::OpToPropertyKey: {
+                if (peek(0).type != JsType::Symbol && peek(0).type != JsType::String) {
+                    std::string key = js_to_property_key(peek(0));
+                    pop();
+                    push(JsValue::make_string(std::move(key)));
+                    frame = &m_frames.back();
+                }
+                break;
+            }
+            case OpCode::OpTemplateObject: {
+                // Stack: ... tag, text key, offset key, strings, raw. The
+                // object comes from js_template_object_for, keyed by the
+                // site's text and offset -- the same helper the tree-walker
+                // asks, so one call site is one frozen object in both paths.
                 JsValue raw = pop();
-                // The tagged template's strings array sits below the raw one;
-                // `raw` is not enumerable (PropertyMap::Hidden), matching the
-                // tree-walker's eval_tagged_template.
-                JsValue& strings = m_stack.back();
-                strings.define_property("raw", std::move(raw), PropertyMap::Hidden);
+                JsValue strings = pop();
+                double offset_number = pop().to_number();
+                double text_number = pop().to_number();
+                std::vector<JsValue> cooked;
+                std::vector<JsValue> raw_items;
+                for (const auto& v : strings.array_elements()) cooked.push_back(v);
+                for (const auto& v : raw.array_elements()) raw_items.push_back(v);
+                const void* site_text = reinterpret_cast<const void*>(
+                    static_cast<uintptr_t>(text_number));
+                push(js_template_object_for(site_text, static_cast<uint32_t>(offset_number),
+                                            cooked, raw_items, nullptr));
+                frame = &m_frames.back();
                 break;
             }
 
@@ -962,11 +1308,13 @@ JsValue VM::run(size_t stop_depth) {
             case OpCode::OpIteratorNext: {
                 if (m_iterators.empty()) throw std::runtime_error("OP_ITERATOR_NEXT without OP_ITERATOR_INIT");
                 push(m_iterators.back()->pull());
+                frame = &m_frames.back();
                 break;
             }
             case OpCode::OpIteratorSkip: {
                 if (m_iterators.empty()) throw std::runtime_error("OP_ITERATOR_SKIP without OP_ITERATOR_INIT");
                 m_iterators.back()->pull(/*for_of=*/false, /*elision=*/true);
+                frame = &m_frames.back();
                 break;
             }
             case OpCode::OpIteratorStep: {
@@ -985,6 +1333,7 @@ JsValue VM::run(size_t stop_depth) {
                 const bool yielded = !cursor->done();
                 push(std::move(value));
                 push(JsValue::make_boolean(yielded));
+                frame = &m_frames.back();
                 break;
             }
             case OpCode::OpIteratorDrain: {
@@ -996,6 +1345,7 @@ JsValue VM::run(size_t stop_depth) {
                     rest.push_back(std::move(item));
                 }
                 push(JsValue::make_array(std::move(rest)));
+                frame = &m_frames.back();
                 break;
             }
             case OpCode::OpIteratorClose: {
@@ -1005,6 +1355,30 @@ JsValue VM::run(size_t stop_depth) {
                 // tree-walker's bind_pattern does after the last element.
                 m_iterators.back()->close();
                 m_iterators.pop_back();
+                frame = &m_frames.back();
+                break;
+            }
+            case OpCode::OpForInInit: {
+                JsValue subject = pop();
+                m_for_in_states.push_back({js_for_in_keys(subject), 0});
+                frame = &m_frames.back();
+                break;
+            }
+            case OpCode::OpForInStep: {
+                if (m_for_in_states.empty()) throw std::runtime_error("OP_FOR_IN_STEP without OP_FOR_IN_INIT");
+                ForInState& state = m_for_in_states.back();
+                if (state.index < state.keys.size()) {
+                    push(JsValue::make_string(state.keys[state.index++]));
+                    push(JsValue::make_boolean(true));
+                } else {
+                    push(JsValue::make_undefined());
+                    push(JsValue::make_boolean(false));
+                }
+                break;
+            }
+            case OpCode::OpForInClose: {
+                if (m_for_in_states.empty()) throw std::runtime_error("OP_FOR_IN_CLOSE without OP_FOR_IN_INIT");
+                m_for_in_states.pop_back();
                 break;
             }
             case OpCode::OpObjectPatternInit:
@@ -1034,6 +1408,7 @@ JsValue VM::run(size_t stop_depth) {
                 JsValue value = source.get_property(prop_key);
                 pop();
                 push(std::move(value));
+                frame = &m_frames.back();
                 break;
             }
             case OpCode::OpObjectRest: {
@@ -1048,6 +1423,7 @@ JsValue VM::run(size_t stop_depth) {
                 // stack reallocation in a getter cannot dangle `target`.
                 push(rest);
                 copy_data_properties(rest, source, &excluded);
+                frame = &m_frames.back();
                 break;
             }
             case OpCode::OpObjectPatternClose: {
@@ -1060,58 +1436,71 @@ JsValue VM::run(size_t stop_depth) {
             case OpCode::OpIsUndefined:
                 push(JsValue::make_boolean(peek(0).is_undefined()));
                 break;
+            case OpCode::OpIsNullish:
+                push(JsValue::make_boolean(peek(0).is_nullish()));
+                break;
 
             case OpCode::OpAdd: {
-                JsValue b = pop();
-                JsValue a = pop();
-                if (a.type == JsType::String || b.type == JsType::String) {
-                    push(JsValue::make_string(a.to_string() + b.to_string()));
+                // Keep both operands rooted on m_stack while ToPrimitive runs.
+                JsValue a = peek(1);
+                JsValue b = peek(0);
+                JsValue result = js_add(a, b);
+                pop();
+                pop();
+                push(std::move(result));
+                frame = &m_frames.back();
+                break;
+            }
+            case OpCode::OpSubtract:
+            case OpCode::OpMultiply:
+            case OpCode::OpDivide:
+            case OpCode::OpModulo:
+            case OpCode::OpPower:
+            case OpCode::OpBitAnd:
+            case OpCode::OpBitOr:
+            case OpCode::OpBitXor:
+            case OpCode::OpShiftLeft:
+            case OpCode::OpShiftRight:
+            case OpCode::OpShiftRightUnsigned: {
+                // Convert the left operand to numeric completely before touching
+                // the right operand (ECMA-262 §13.5.5–§13.5.14), keeping all
+                // operands rooted on m_stack across hooks and allocations.
+                JsValue lhs_raw = m_stack[m_stack.size() - 2];
+                JsValue ln = vm_to_numeric(lhs_raw);
+                m_stack[m_stack.size() - 2] = ln;
+                JsValue rhs_raw = m_stack.back();
+                JsValue rn = vm_to_numeric(rhs_raw);
+                m_stack.back() = rn;
+                JsValue result = vm_apply_numeric_binary(op, ln, rn);
+                pop();
+                pop();
+                push(std::move(result));
+                frame = &m_frames.back();
+                break;
+            }
+            case OpCode::OpIncrement:
+            case OpCode::OpDecrement: {
+                JsValue val = pop();
+                if (val.is_bigint()) {
+                    JsValue one = bigint_make(false, {1});
+                    push(op == OpCode::OpIncrement
+                             ? bigint_add(*val.big_int_value(), *one.big_int_value())
+                             : bigint_sub(*val.big_int_value(), *one.big_int_value()));
                 } else {
-                    push(JsValue::make_number(a.to_number() + b.to_number()));
+                    push(JsValue::make_number(
+                        val.number_val + (op == OpCode::OpIncrement ? 1.0 : -1.0)));
                 }
                 break;
             }
-            case OpCode::OpSubtract: {
-                JsValue b = pop();
-                JsValue a = pop();
-                push(JsValue::make_number(a.to_number() - b.to_number()));
-                break;
-            }
-            case OpCode::OpMultiply: {
-                JsValue b = pop();
-                JsValue a = pop();
-                push(JsValue::make_number(a.to_number() * b.to_number()));
-                break;
-            }
-            case OpCode::OpDivide: {
-                JsValue b = pop();
-                JsValue a = pop();
-                push(JsValue::make_number(a.to_number() / b.to_number()));
-                break;
-            }
-            case OpCode::OpModulo: {
-                JsValue b = pop();
-                JsValue a = pop();
-                push(JsValue::make_number(std::fmod(a.to_number(), b.to_number())));
-                break;
-            }
-            case OpCode::OpEqual: {
-                JsValue b = pop();
-                JsValue a = pop();
-                if (a.type == b.type) {
-                    if (a.type == JsType::Number) push(JsValue::make_boolean(a.number_val == b.number_val));
-                    else if (a.type == JsType::String) push(JsValue::make_boolean(a.string_val == b.string_val));
-                    else if (a.type == JsType::Boolean) push(JsValue::make_boolean(a.bool_val == b.bool_val));
-                    else push(JsValue::make_boolean(a.to_string() == b.to_string()));
-                } else {
-                    push(JsValue::make_boolean(a.to_string() == b.to_string()));
-                }
-                break;
-            }
+            case OpCode::OpEqual:
             case OpCode::OpNotEqual: {
-                JsValue b = pop();
-                JsValue a = pop();
-                push(JsValue::make_boolean(a.to_string() != b.to_string()));
+                JsValue a = peek(1);
+                JsValue b = peek(0);
+                bool equal = js_loose_equals(a, b);
+                pop();
+                pop();
+                push(JsValue::make_boolean(op == OpCode::OpEqual ? equal : !equal));
+                frame = &m_frames.back();
                 break;
             }
             case OpCode::OpStrictEqual: {
@@ -1126,28 +1515,45 @@ JsValue VM::run(size_t stop_depth) {
                 push(JsValue::make_boolean(!strict_equals(a, b)));
                 break;
             }
-            case OpCode::OpGreater: {
-                JsValue b = pop();
-                JsValue a = pop();
-                push(JsValue::make_boolean(a.to_number() > b.to_number()));
-                break;
-            }
-            case OpCode::OpGreaterEqual: {
-                JsValue b = pop();
-                JsValue a = pop();
-                push(JsValue::make_boolean(a.to_number() >= b.to_number()));
-                break;
-            }
-            case OpCode::OpLess: {
-                JsValue b = pop();
-                JsValue a = pop();
-                push(JsValue::make_boolean(a.to_number() < b.to_number()));
-                break;
-            }
+            case OpCode::OpGreater:
+            case OpCode::OpGreaterEqual:
+            case OpCode::OpLess:
             case OpCode::OpLessEqual: {
-                JsValue b = pop();
-                JsValue a = pop();
-                push(JsValue::make_boolean(a.to_number() <= b.to_number()));
+                JsValue a = peek(1);
+                JsValue b = peek(0);
+                int cmp = (op == OpCode::OpLess || op == OpCode::OpGreaterEqual)
+                              ? js_less_than(a, b)
+                              : js_less_than(b, a);
+                bool result = (op == OpCode::OpLess || op == OpCode::OpGreater) ? (cmp == 1) : (cmp == 0);
+                pop();
+                pop();
+                push(JsValue::make_boolean(result));
+                frame = &m_frames.back();
+                break;
+            }
+            case OpCode::OpIn: {
+                JsValue right = peek(0);
+                JsValue left = peek(1);
+                if (!right.is_object_like()) {
+                    js_throw_type_error("Cannot use 'in' operator to search for a key in " +
+                                        js_describe_thrown(right));
+                }
+                const std::string key = js_to_property_key(left);
+                const bool has = right.has_property(key);
+                pop();
+                pop();
+                frame = &m_frames.back();
+                push(JsValue::make_boolean(has));
+                break;
+            }
+            case OpCode::OpInstanceOf: {
+                JsValue right = peek(0);
+                JsValue left = peek(1);
+                const bool ok = js_instance_of(left, right);
+                pop();
+                pop();
+                frame = &m_frames.back();
+                push(JsValue::make_boolean(ok));
                 break;
             }
             case OpCode::OpNot: {
@@ -1155,9 +1561,26 @@ JsValue VM::run(size_t stop_depth) {
                 push(JsValue::make_boolean(!val.is_truthy()));
                 break;
             }
+            case OpCode::OpBitNot: {
+                JsValue value = peek(0);
+                JsValue prim = js_to_primitive(value, JsPrimitiveHint::Number);
+                JsValue result = prim.is_bigint()
+                                     ? bigint_bit_not(*prim.big_int_value())
+                                     : JsValue::make_number(~js_to_int32(js_to_number(prim)));
+                pop();
+                push(std::move(result));
+                frame = &m_frames.back();
+                break;
+            }
             case OpCode::OpNegate: {
-                JsValue val = pop();
-                push(JsValue::make_number(-val.to_number()));
+                JsValue value = peek(0);
+                JsValue prim = js_to_primitive(value, JsPrimitiveHint::Number);
+                JsValue result = prim.is_bigint()
+                                     ? bigint_negate(*prim.big_int_value())
+                                     : JsValue::make_number(-js_to_number(prim));
+                pop();
+                push(std::move(result));
+                frame = &m_frames.back();
                 break;
             }
             case OpCode::OpTypeOf: {
@@ -1165,6 +1588,60 @@ JsValue VM::run(size_t stop_depth) {
                 // cannot drift apart for any value that reaches both.
                 JsValue val = pop();
                 push(js_typeof_value(val));
+                break;
+            }
+            case OpCode::OpDeleteProperty: {
+                const std::string prop = read_constant().string_val.str();
+                JsValue base = peek(0);
+                if (base.is_nullish()) {
+                    js_throw_type_error("Cannot convert undefined or null to object");
+                }
+                const bool is_strict = frame->function && frame->function->is_strict;
+                const bool ok = base.delete_property(prop);
+                pop();
+                frame = &m_frames.back();
+                if (!ok && is_strict) {
+                    js_throw_type_error(js_delete_refusal_message(base, prop));
+                }
+                push(JsValue::make_boolean(ok));
+                break;
+            }
+            case OpCode::OpDeleteIndex: {
+                JsValue key_val = peek(0);
+                JsValue base = peek(1);
+                if (base.is_nullish()) {
+                    js_throw_type_error("Cannot convert undefined or null to object");
+                }
+                const bool is_strict = frame->function && frame->function->is_strict;
+                const std::string key = js_to_property_key(key_val);
+                const bool ok = base.delete_property(key);
+                pop();
+                pop();
+                frame = &m_frames.back();
+                if (!ok && is_strict) {
+                    js_throw_type_error(js_delete_refusal_message(base, key));
+                }
+                push(JsValue::make_boolean(ok));
+                break;
+            }
+            case OpCode::OpDeleteGlobal: {
+                const std::string name = read_constant().string_val.str();
+                bool ok = true;
+                if (is_lexical_global(name)) {
+                    ok = false;
+                } else if (m_global_object.is_object_like()) {
+                    ok = m_global_object.delete_property(name);
+                    frame = &m_frames.back();
+                } else if (m_globals.find(name) != m_globals.end()) {
+                    if (name == "undefined" || name == "NaN" || name == "Infinity" ||
+                        m_nonconfigurable_globals.find(name) != m_nonconfigurable_globals.end()) {
+                        ok = false;
+                    } else {
+                        m_globals.erase(name);
+                        ok = true;
+                    }
+                }
+                push(JsValue::make_boolean(ok));
                 break;
             }
 
@@ -1189,12 +1666,17 @@ JsValue VM::run(size_t stop_depth) {
             case OpCode::OpTry: {
                 uint16_t offset = read_short();
                 m_handlers.push_back({m_frames.size(), m_stack.size(), m_iterators.size(),
-                                      m_object_patterns.size(), frame->ip + offset});
+                                      m_object_patterns.size(), m_for_in_states.size(),
+                                      frame->ip + offset});
                 break;
             }
             case OpCode::OpEndTry:
                 m_handlers.pop_back();
                 break;
+            case OpCode::OpThrowTypeError: {
+                const std::string message = read_constant().string_val.str();
+                js_throw_type_error(message);
+            }
             case OpCode::OpDeleteSuper:
                 js_throw_error(JsErrorKind::ReferenceError, "Unsupported reference to 'super'");
 
@@ -1203,33 +1685,61 @@ JsValue VM::run(size_t stop_depth) {
                 const uint8_t upval_count = read_byte();
                 JsValue closure;
                 closure.type = JsType::Function;
-                if (const auto* fd = fn_proto.function_data()) {
-                    closure.ensure_function_data() = *fd;
+                auto& fd = closure.ensure_function_data();
+                if (const auto* proto_fd = fn_proto.function_data()) {
+                    fd = *proto_fd;
                 }
-                closure.set_property("__fn_ptr__", fn_proto.get_property("__fn_ptr__"));
-                closure.set_property("__fn_name__", fn_proto.get_property("__fn_name__"));
-                if (fn_proto.has_own_property("name")) {
-                    closure.define_property("name", fn_proto.get_property("name"), PropertyMap::Configurable);
-                }
-                const size_t cur_frame_idx = m_frames.size() - 1;
-                const size_t cur_base = m_frames[cur_frame_idx].slots_offset;
-                JsValue parent_upvals = m_stack[cur_base].get_property("__upvalues__");
+                fd.realm = &JsIntrinsics::get();
+
                 std::vector<JsValue> captured;
-                captured.reserve(upval_count);
-                for (uint8_t i = 0; i < upval_count; ++i) {
-                    const uint8_t is_local = read_byte();
-                    const uint8_t index = read_byte();
-                    if (is_local) {
-                        captured.push_back(capture_upvalue(cur_frame_idx, cur_base + index, index));
-                    } else {
-                        if (!parent_upvals.is_array() || index >= parent_upvals.array_elements().size()) {
-                            throw std::runtime_error("Parent closure missing forwarded upvalue");
+                if (upval_count > 0) {
+                    const size_t cur_frame_idx = m_frames.size() - 1;
+                    const size_t cur_base = m_frames[cur_frame_idx].slots_offset;
+                    JsValue parent_upvals = m_stack[cur_base].get_property("__upvalues__");
+                    captured.reserve(upval_count);
+                    for (uint8_t i = 0; i < upval_count; ++i) {
+                        const uint8_t is_local = read_byte();
+                        const uint8_t index = read_byte();
+                        if (is_local) {
+                            captured.push_back(capture_upvalue(cur_frame_idx, cur_base + index, index));
+                        } else {
+                            if (!parent_upvals.is_array() || index >= parent_upvals.array_elements().size()) {
+                                throw std::runtime_error("Parent closure missing forwarded upvalue");
+                            }
+                            captured.push_back(parent_upvals.array_elements()[index]);
                         }
-                        captured.push_back(parent_upvals.array_elements()[index]);
                     }
                 }
-                closure.define_property("__upvalues__", JsValue::make_array(captured), 0);
                 push(std::move(closure));
+                JsValue& closure_slot = m_stack.back();
+                if (JsObject* cell = closure_slot.property_cell(/*create=*/true)) {
+                    cell->properties.entry("length").second = JsValue::make_number(fd.length);
+                    cell->properties.entry("length").flags = PropertyMap::Configurable;
+                    cell->properties.entry("name").second = JsValue::make_string(fd.name);
+                    cell->properties.entry("name").flags = PropertyMap::Configurable;
+                    const BytecodeFunction* bfn = fd.bytecode_fn.get();
+                    const bool sloppy_ordinary = fd.is_constructor && !fd.is_class_constructor &&
+                                                 !(bfn && (bfn->is_method || bfn->is_arrow ||
+                                                           bfn->is_generator || bfn->is_async)) &&
+                                                 !fd.is_strict;
+                    if (sloppy_ordinary) {
+                        for (const char* key : {"arguments", "caller"}) {
+                            auto& entry = cell->properties.entry(key);
+                            entry.second = JsValue::make_null();
+                            entry.flags = 0;
+                        }
+                        auto& proto_entry = cell->properties.entry("prototype");
+                        JsValue proto = JsValue::make_object();
+                        proto.define_property("constructor", closure_slot, PropertyMap::Hidden);
+                        proto_entry.second = proto;
+                        proto_entry.flags = PropertyMap::Writable;
+                    }
+                    if (!captured.empty()) {
+                        auto& uv_entry = cell->properties.entry("__upvalues__");
+                        uv_entry.second = JsValue::make_array(captured);
+                        uv_entry.flags = 0;
+                    }
+                }
                 break;
             }
             case OpCode::OpGetUpvalue: {
@@ -1265,45 +1775,36 @@ JsValue VM::run(size_t stop_depth) {
 
             case OpCode::OpCall: {
                 uint8_t arg_count = read_byte();
-                JsValue callee = peek(arg_count);
+                const size_t callee_idx = m_stack.size() - arg_count - 1;
+                JsValue callee = m_stack[callee_idx];
 
-                if (callee.type == JsType::NativeFunction && callee.native_function()) {
-                    std::vector<JsValue> args;
-                    args.reserve(arg_count);
-                    for (int i = arg_count - 1; i >= 0; --i) {
-                        args.push_back(peek(i));
-                    }
-                    // Every other path reaches a native through
-                    // JsValue::call_with_this, which establishes the call
-                    // context a payload-reading native needs
-                    // (JsValue::current_captured(), current_this()). Calling
-                    // the std::function directly left the previous call's
-                    // context standing, so Phase 168's bind, Phase 765's
-                    // preventDefault and the bound property read (finding
-                    // 792) saw captures that were not theirs.
-                    static const JsValue undefined_this;
-                    JsValue result = callee.call_with_this(undefined_this, args);
-                    // Pop arguments and callee
-                    for (size_t i = 0; i <= arg_count; ++i) pop();
-                    push(std::move(result));
-                } else if (callee.type == JsType::Function) {
-                    auto fn_ptr_val = callee.get_property("__fn_ptr__");
-                    auto* sub_fn = reinterpret_cast<const BytecodeFunction*>(static_cast<uintptr_t>(fn_ptr_val.number_val));
-
+                if (callee.type == JsType::Function && callee.function_bytecode()) {
+                    const BytecodeFunction* sub_fn = callee.function_bytecode().get();
                     if (m_frames.size() >= 64) {
                         throw std::runtime_error("Stack overflow (Call frame limit 64 exceeded)");
                     }
-
                     CallFrame next_frame;
                     next_frame.function = sub_fn;
                     next_frame.ip = sub_fn->chunk.code.data();
-                    next_frame.slots_offset = m_stack.size() - arg_count - 1;
+                    next_frame.slots_offset = callee_idx;
                     // Slots after the callee are parameters; ensure missing
                     // arguments and extra arguments do not shift local slots.
-                    m_stack.resize(next_frame.slots_offset + 1 + static_cast<size_t>(sub_fn->arity),
+                    m_stack.resize(callee_idx + 1 + static_cast<size_t>(sub_fn->arity),
                                    JsValue::make_undefined());
+                    if (!sub_fn->is_arrow) {
+                        push(sub_fn->is_strict ? JsValue::make_undefined() : get_global("this"));
+                        push(JsValue::make_undefined());
+                    }
                     m_frames.push_back(next_frame);
                     frame = &m_frames.back();
+                } else if (callee.is_function()) {
+                    std::vector<JsValue> args(m_stack.begin() + static_cast<std::ptrdiff_t>(callee_idx + 1),
+                                              m_stack.end());
+                    static const JsValue undefined_this;
+                    JsValue result = callee.call_with_this(undefined_this, args);
+                    frame = &m_frames.back();
+                    m_stack.resize(callee_idx);
+                    push(std::move(result));
                 } else {
                     // The arguments have already run. Reject the value without
                     // converting it: object conversion can invoke user code,
@@ -1311,6 +1812,168 @@ JsValue VM::run(size_t stop_depth) {
                     // VM catch/finally and iterator cleanup see the right value.
                     js_throw_type_error("expression is not a function");
                 }
+                break;
+            }
+
+            case OpCode::OpCallSpread: {
+                const size_t callee_idx = m_stack.size() - 2;
+                JsValue callee = m_stack[callee_idx];
+                JsValue args_arr = m_stack.back();
+
+                if (callee.type == JsType::Function && callee.function_bytecode()) {
+                    const BytecodeFunction* sub_fn = callee.function_bytecode().get();
+                    if (m_frames.size() >= 64) {
+                        throw std::runtime_error("Stack overflow (Call frame limit 64 exceeded)");
+                    }
+                    const auto& elems = args_arr.array_elements();
+                    const size_t keep = std::min<size_t>(elems.size(), static_cast<size_t>(sub_fn->arity));
+                    pop(); // args_arr
+                    for (size_t i = 0; i < keep; ++i) {
+                        push(elems[i]);
+                    }
+                    m_stack.resize(callee_idx + 1 + static_cast<size_t>(sub_fn->arity),
+                                   JsValue::make_undefined());
+                    if (!sub_fn->is_arrow) {
+                        push(sub_fn->is_strict ? JsValue::make_undefined() : get_global("this"));
+                        push(JsValue::make_undefined());
+                    }
+                    CallFrame next_frame;
+                    next_frame.function = sub_fn;
+                    next_frame.ip = sub_fn->chunk.code.data();
+                    next_frame.slots_offset = callee_idx;
+                    m_frames.push_back(next_frame);
+                    frame = &m_frames.back();
+                } else if (callee.is_function()) {
+                    const auto& elems = args_arr.array_elements();
+                    std::vector<JsValue> args(elems.begin(), elems.end());
+                    static const JsValue undefined_this;
+                    JsValue result = callee.call_with_this(undefined_this, args);
+                    frame = &m_frames.back();
+                    m_stack.resize(callee_idx);
+                    push(std::move(result));
+                } else {
+                    js_throw_type_error("expression is not a function");
+                }
+                break;
+            }
+
+            case OpCode::OpCallMethod: {
+                uint8_t arg_count = read_byte();
+                const size_t recv_idx = m_stack.size() - arg_count - 2;
+                const size_t callee_idx = recv_idx + 1;
+                JsValue callee = m_stack[callee_idx];
+
+                if (callee.type == JsType::Function && callee.function_bytecode()) {
+                    const BytecodeFunction* sub_fn = callee.function_bytecode().get();
+                    if (m_frames.size() >= 64) {
+                        throw std::runtime_error("Stack overflow (Call frame limit 64 exceeded)");
+                    }
+                    JsValue receiver = std::move(m_stack[recv_idx]);
+                    const size_t keep = std::min<size_t>(arg_count, static_cast<size_t>(sub_fn->arity));
+                    for (size_t i = 0; i <= keep; ++i) {
+                        m_stack[recv_idx + i] = std::move(m_stack[callee_idx + i]);
+                    }
+                    m_stack.resize(recv_idx + 1 + keep);
+                    m_stack.resize(recv_idx + 1 + static_cast<size_t>(sub_fn->arity),
+                                   JsValue::make_undefined());
+                    if (!sub_fn->is_arrow) {
+                        JsValue bound_this = (sub_fn->is_strict || receiver.is_object_like())
+                            ? std::move(receiver)
+                            : (receiver.is_nullish() ? get_global("this") : js_to_object(receiver));
+                        push(std::move(bound_this));
+                        push(JsValue::make_undefined());
+                    }
+                    CallFrame next_frame;
+                    next_frame.function = sub_fn;
+                    next_frame.ip = sub_fn->chunk.code.data();
+                    next_frame.slots_offset = recv_idx;
+                    m_frames.push_back(next_frame);
+                    frame = &m_frames.back();
+                } else if (callee.is_function()) {
+                    JsValue receiver = m_stack[recv_idx];
+                    std::vector<JsValue> args(m_stack.begin() + static_cast<std::ptrdiff_t>(callee_idx + 1),
+                                              m_stack.end());
+                    JsValue result = callee.call_with_this(receiver, args);
+                    frame = &m_frames.back();
+                    m_stack.resize(recv_idx);
+                    push(std::move(result));
+                } else {
+                    js_throw_type_error("expression is not a function");
+                }
+                break;
+            }
+
+            case OpCode::OpCallMethodSpread: {
+                const size_t recv_idx = m_stack.size() - 3;
+                const size_t callee_idx = recv_idx + 1;
+                JsValue callee = m_stack[callee_idx];
+                JsValue args_arr = m_stack.back();
+
+                if (callee.type == JsType::Function && callee.function_bytecode()) {
+                    const BytecodeFunction* sub_fn = callee.function_bytecode().get();
+                    if (m_frames.size() >= 64) {
+                        throw std::runtime_error("Stack overflow (Call frame limit 64 exceeded)");
+                    }
+                    JsValue receiver = std::move(m_stack[recv_idx]);
+                    m_stack[recv_idx] = std::move(callee);
+                    m_stack.resize(recv_idx + 1);
+                    const auto& elems = args_arr.array_elements();
+                    const size_t keep = std::min<size_t>(elems.size(), static_cast<size_t>(sub_fn->arity));
+                    for (size_t i = 0; i < keep; ++i) {
+                        push(elems[i]);
+                    }
+                    m_stack.resize(recv_idx + 1 + static_cast<size_t>(sub_fn->arity),
+                                   JsValue::make_undefined());
+                    if (!sub_fn->is_arrow) {
+                        JsValue bound_this = (sub_fn->is_strict || receiver.is_object_like())
+                            ? std::move(receiver)
+                            : (receiver.is_nullish() ? get_global("this") : js_to_object(receiver));
+                        push(std::move(bound_this));
+                        push(JsValue::make_undefined());
+                    }
+                    CallFrame next_frame;
+                    next_frame.function = sub_fn;
+                    next_frame.ip = sub_fn->chunk.code.data();
+                    next_frame.slots_offset = recv_idx;
+                    m_frames.push_back(next_frame);
+                    frame = &m_frames.back();
+                } else if (callee.is_function()) {
+                    JsValue receiver = m_stack[recv_idx];
+                    const auto& elems = args_arr.array_elements();
+                    std::vector<JsValue> args(elems.begin(), elems.end());
+                    JsValue result = callee.call_with_this(receiver, args);
+                    frame = &m_frames.back();
+                    m_stack.resize(recv_idx);
+                    push(std::move(result));
+                } else {
+                    js_throw_type_error("expression is not a function");
+                }
+                break;
+            }
+
+            case OpCode::OpConstruct: {
+                uint8_t arg_count = read_byte();
+                const size_t ctor_idx = m_stack.size() - arg_count - 1;
+                JsValue ctor = m_stack[ctor_idx];
+                std::vector<JsValue> args(m_stack.begin() + static_cast<std::ptrdiff_t>(ctor_idx + 1),
+                                          m_stack.end());
+                JsValue result = js_construct(ctor, args);
+                frame = &m_frames.back();
+                m_stack.resize(ctor_idx);
+                push(std::move(result));
+                break;
+            }
+
+            case OpCode::OpConstructSpread: {
+                const size_t ctor_idx = m_stack.size() - 2;
+                JsValue ctor = m_stack[ctor_idx];
+                JsValue args_arr = m_stack.back();
+                const auto& elems = args_arr.array_elements();
+                std::vector<JsValue> args(elems.begin(), elems.end());
+                JsValue result = js_construct(ctor, args);
+                frame = &m_frames.back();
+                m_stack.resize(ctor_idx);
+                push(std::move(result));
                 break;
             }
 
@@ -1347,6 +2010,9 @@ JsValue VM::run(size_t stop_depth) {
             }
             if (m_object_patterns.size() > handler.object_pattern_count) {
                 m_object_patterns.resize(handler.object_pattern_count);
+            }
+            if (m_for_in_states.size() > handler.for_in_count) {
+                m_for_in_states.resize(handler.for_in_count);
             }
             m_frames.resize(handler.frame_depth);
             m_stack.resize(handler.stack_size);

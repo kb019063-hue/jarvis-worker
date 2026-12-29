@@ -10,6 +10,7 @@
 #include "litebird/render/ImageFilter.hpp"
 #include "litebird/render/RasterBudget.hpp"
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cctype>
 #include <cmath>
@@ -115,12 +116,16 @@ uint32_t canvas_utf8_next(std::string_view s, std::size_t& pos) {
     return cp;
 }
 
-struct ParsedCanvasFont {
-    float size_px{10.0f};
-    int weight{400};
-    std::string style{"normal"};
-    std::string family{"sans-serif"};
-};
+inline bool canvas_is_space(unsigned char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
+}
+
+inline std::string canvas_lower(std::string s) {
+    for (auto& c : s) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
+    }
+    return s;
+}
 
 /// The nine Canvas `fontStretch` keywords correspond directly to the nine
 /// OpenType `OS/2.usWidthClass` values. Invalid direct member writes retain the
@@ -146,193 +151,614 @@ float canvas_text_baseline_offset(const std::string& baseline, float ascent, flo
     return 0.0f;
 }
 
-inline bool canvas_is_space(unsigned char c) {
-    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
-}
+struct ParsedCanvasFont {
+    float size_px{10.0f};
+    int weight{400};
+    std::string style{"normal"};
+    std::string family{"sans-serif"};
+};
 
-inline std::string canvas_trim(const std::string& s) {
-    std::size_t b = 0, e = s.size();
-    while (b < e && canvas_is_space(static_cast<unsigned char>(s[b]))) ++b;
-    while (e > b && canvas_is_space(static_cast<unsigned char>(s[e - 1]))) --e;
-    return s.substr(b, e - b);
-}
+// The canvas `font` shorthand, parsed the way Chromium parses it (Phase
+// 1484): the CSS font grammar with its style, variant, weight and stretch
+// components in any order, each at most once (`normal` may fill any of the
+// four), a required size, an optional line-height, and a required family
+// list. Chromium serialises the parsed font back — `italic` only for the
+// italic style (a bare `oblique`, whose default angle is 14deg, serialises
+// as `italic` too; an oblique with any other angle serialises as nothing),
+// the weight as `bold` or a number (400 omitted), `small-caps`, the size
+// resolved to px and clamped to 10000, line-height and stretch dropped, and
+// the family list re-serialised (generic families lower-case, a name quoted
+// when it is not a single identifier or is a generic/CSS-wide keyword).
+// Relative sizes resolve against the reference sizes the caller passes (the
+// canvas element's computed font-size and the root's, §4.12.5.1.1-style — see
+// CanvasRenderingContext2D::font_references); viewport and font-relative
+// units (vw, ch, ex, lh, ...) and calc() are not resolved and make the value
+// invalid here, where Chromium accepts them (still open).
 
-inline std::string canvas_lower(std::string s) {
-    for (auto& c : s) {
-        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
+enum class CanvasFontStyle { Normal, Italic, Oblique };
+
+struct CanvasFontFamilyItem {
+    std::string name;    // unescaped; unquoted generics are already lower-case
+    bool generic{false};
+    bool quoted{false};
+};
+
+struct CanvasFontParse {
+    float size_px{10.0f};
+    int weight{400};
+    CanvasFontStyle style{CanvasFontStyle::Normal};
+    float oblique_degrees{14.0f};
+    bool small_caps{false};
+    bool system_font{false};
+    std::vector<CanvasFontFamilyItem> families;
+};
+
+struct CanvasFontToken {
+    enum Kind { End, Ident, Number, Dimension, Percentage, String, Comma, Slash, Delim } kind{End};
+    std::string text;      // ident text, dimension unit, string contents, delim char
+    double number{0.0};
+};
+
+void canvas_font_append_utf8(unsigned cp, std::string& out) {
+    if (cp < 0x80) out += static_cast<char>(cp);
+    else if (cp < 0x800) {
+        out += static_cast<char>(0xC0 | (cp >> 6));
+        out += static_cast<char>(0x80 | (cp & 0x3F));
+    } else if (cp < 0x10000) {
+        out += static_cast<char>(0xE0 | (cp >> 12));
+        out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (cp & 0x3F));
+    } else {
+        out += static_cast<char>(0xF0 | (cp >> 18));
+        out += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
+        out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (cp & 0x3F));
     }
-    return s;
 }
 
-// Consumes the next whitespace-separated word from the front of `work`.
-bool canvas_next_word(std::string& work, std::string& word) {
-    std::size_t i = 0;
-    while (i < work.size() && canvas_is_space(static_cast<unsigned char>(work[i]))) ++i;
-    if (i == work.size()) return false;
+// One CSS escape at the backslash s[i]. False for a backslash-newline (the
+// bad-string/bad-ident case) or a trailing backslash.
+bool canvas_font_consume_escape(const std::string& s, std::size_t& i, std::string& out) {
+    ++i; // the backslash
+    if (i >= s.size()) return false;
+    const unsigned char c = static_cast<unsigned char>(s[i]);
+    if (c == '\n' || c == '\r' || c == '\f') return false;
+    auto hex_value = [](unsigned char h) -> int {
+        if (h >= '0' && h <= '9') return h - '0';
+        if (h >= 'a' && h <= 'f') return h - 'a' + 10;
+        if (h >= 'A' && h <= 'F') return h - 'A' + 10;
+        return -1;
+    };
+    if (hex_value(c) >= 0) {
+        unsigned cp = 0;
+        int count = 0;
+        while (i < s.size() && count < 6) {
+            const int v = hex_value(static_cast<unsigned char>(s[i]));
+            if (v < 0) break;
+            cp = cp * 16 + static_cast<unsigned>(v);
+            ++i;
+            ++count;
+        }
+        if (i < s.size() && (s[i] == ' ' || s[i] == '\t')) ++i;
+        else if (i + 1 < s.size() && s[i] == '\r' && s[i + 1] == '\n') i += 2;
+        else if (i < s.size() && (s[i] == '\n' || s[i] == '\r' || s[i] == '\f')) ++i;
+        if (cp == 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) cp = 0xFFFD;
+        canvas_font_append_utf8(cp, out);
+        return true;
+    }
+    out += static_cast<char>(c);
+    ++i;
+    return true;
+}
+
+bool canvas_font_is_name_start(unsigned char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c >= 0x80;
+}
+bool canvas_font_is_name_char(unsigned char c) {
+    return canvas_font_is_name_start(c) || (c >= '0' && c <= '9') || c == '-';
+}
+
+// A CSS number at s[i]: [+-]? (digits [.digits] | .digits) with an exponent
+// only when e[+-]digit follows (so `1em` is 1 with unit em, `1e2px` is 100px).
+bool canvas_font_consume_number(const std::string& s, std::size_t& i, double& value) {
     std::size_t j = i;
-    while (j < work.size() && !canvas_is_space(static_cast<unsigned char>(work[j]))) ++j;
-    word = work.substr(i, j - i);
-    work.erase(0, j);
+    if (j < s.size() && (s[j] == '+' || s[j] == '-')) ++j;
+    bool digits = false;
+    while (j < s.size() && std::isdigit(static_cast<unsigned char>(s[j]))) { ++j; digits = true; }
+    if (j + 1 < s.size() && s[j] == '.' && std::isdigit(static_cast<unsigned char>(s[j + 1]))) {
+        ++j;
+        while (j < s.size() && std::isdigit(static_cast<unsigned char>(s[j]))) { ++j; digits = true; }
+    }
+    if (!digits) return false;
+    if (j < s.size() && (s[j] == 'e' || s[j] == 'E')) {
+        std::size_t k = j + 1;
+        if (k < s.size() && (s[k] == '+' || s[k] == '-')) ++k;
+        if (k < s.size() && std::isdigit(static_cast<unsigned char>(s[k]))) {
+            while (k < s.size() && std::isdigit(static_cast<unsigned char>(s[k]))) ++k;
+            j = k;
+        }
+    }
+    value = std::strtod(s.substr(i, j - i).c_str(), nullptr);
+    i = j;
     return true;
 }
 
-inline bool canvas_digits(const std::string& s, std::size_t b, std::size_t e) {
-    if (b >= e) return false;
-    for (std::size_t i = b; i < e; ++i) {
-        if (!std::isdigit(static_cast<unsigned char>(s[i]))) return false;
+// Whether s[i..] starts an identifier (CSS ident token, escapes included).
+bool canvas_font_starts_ident(const std::string& s, std::size_t i) {
+    if (i >= s.size()) return false;
+    unsigned char c = static_cast<unsigned char>(s[i]);
+    if (canvas_font_is_name_start(c) || c == '\\') return true;
+    if (c == '-') {
+        if (i + 1 >= s.size()) return false;
+        unsigned char d = static_cast<unsigned char>(s[i + 1]);
+        return canvas_font_is_name_start(d) || d == '-' || d == '\\';
     }
-    return true;
+    return false;
 }
 
-// Parses a CSS font shorthand for the canvas `font` attribute. Returns false
-// when the input is invalid; per spec the assignment must then be ignored.
-// The family is validated (it must be present and non-empty) but not used for
-// rasterisation: the engine has a single system regular/bold font.
-bool parse_canvas_font(const std::string& input, ParsedCanvasFont& out) {
-    std::string work = canvas_trim(input);
-    if (work.empty()) return false;
-    std::string word;
-
-    // style
-    if (canvas_next_word(work, word)) {
-        const std::string w = canvas_lower(word);
-        if (w == "normal" || w == "italic" || w == "oblique") {
-            out.style = w;
-        } else {
-            work = canvas_trim(word + " " + work);
-        }
-    }
-    // font-variant
-    if (canvas_next_word(work, word)) {
-        const std::string w = canvas_lower(word);
-        if (w == "normal" || w == "small-caps") {
-            // Small caps is accepted and ignored.
-        } else {
-            work = canvas_trim(word + " " + work);
-        }
-    }
-    // weight
-    {
-        int weight = -1;
-        if (canvas_next_word(work, word)) {
-            const std::string w = canvas_lower(word);
-            if (w == "normal") weight = 400;
-            else if (w == "bold") weight = 700;
-            else if (w == "bolder") weight = 700; // no parent weight context here
-            else if (w == "lighter") weight = 300;
-            else if (canvas_digits(w, 0, w.size())) {
-                const long v = std::strtol(w.c_str(), nullptr, 10);
-                if (v >= 1 && v <= 1000) weight = static_cast<int>(v);
+bool canvas_font_tokenise(const std::string& input, std::vector<CanvasFontToken>& out) {
+    std::size_t i = 0;
+    const std::size_t n = input.size();
+    auto at = [&]() -> unsigned char { return i < n ? static_cast<unsigned char>(input[i]) : 0; };
+    while (true) {
+        while (i < n && canvas_is_space(at())) ++i;
+        CanvasFontToken tok;
+        if (i >= n) { tok.kind = CanvasFontToken::End; out.push_back(tok); return true; }
+        const unsigned char c = at();
+        if (c == ',') { tok.kind = CanvasFontToken::Comma; tok.text = ","; ++i; out.push_back(tok); continue; }
+        if (c == '/') { tok.kind = CanvasFontToken::Slash; tok.text = "/"; ++i; out.push_back(tok); continue; }
+        if (c == '"' || c == '\'') {
+            const char quote = static_cast<char>(c);
+            ++i;
+            std::string text;
+            bool closed = false;
+            while (i < n) {
+                const unsigned char d = at();
+                if (d == quote) { ++i; closed = true; break; }
+                if (d == '\n' || d == '\r' || d == '\f') return false; // bad-string
+                if (d == '\\') {
+                    if (i + 1 < n && (input[i + 1] == '\n' || input[i + 1] == '\r' || input[i + 1] == '\f')) {
+                        ++i; // escaped newline: line continuation, contributes nothing
+                        if (input[i] == '\r' && i + 1 < n && input[i + 1] == '\n') ++i;
+                        ++i;
+                        continue;
+                    }
+                    if (!canvas_font_consume_escape(input, i, text)) return false;
+                    continue;
+                }
+                text += static_cast<char>(d);
+                ++i;
             }
+            (void)closed; // EOF also ends a string token, as in CSS
+            tok.kind = CanvasFontToken::String;
+            tok.text = text;
+            out.push_back(tok);
+            continue;
         }
-        if (weight > 0) {
-            out.weight = weight;
-        } else if (!word.empty()) {
-            work = canvas_trim(word + " " + work);
-            out.weight = 400;
+        // Number, percentage or dimension?
+        bool number_start = std::isdigit(c) ||
+            ((c == '+' || c == '-') && i + 1 < n &&
+             (std::isdigit(static_cast<unsigned char>(input[i + 1])) ||
+              (input[i + 1] == '.' && i + 2 < n && std::isdigit(static_cast<unsigned char>(input[i + 2]))))) ||
+            (c == '.' && i + 1 < n && std::isdigit(static_cast<unsigned char>(input[i + 1])));
+        if (number_start) {
+            double value = 0.0;
+            if (!canvas_font_consume_number(input, i, value)) return false;
+            if (i < n && input[i] == '%') {
+                ++i;
+                tok.kind = CanvasFontToken::Percentage;
+                tok.number = value;
+                out.push_back(tok);
+                continue;
+            }
+            if (canvas_font_starts_ident(input, i)) {
+                std::string unit;
+                while (i < n) {
+                    const unsigned char d = at();
+                    if (d == '\\') { if (!canvas_font_consume_escape(input, i, unit)) return false; continue; }
+                    if (d == 0) { unit += "\xEF\xBF\xBD"; ++i; continue; }
+                    if (!canvas_font_is_name_char(d)) break;
+                    unit += static_cast<char>(d);
+                    ++i;
+                }
+                tok.kind = CanvasFontToken::Dimension;
+                tok.number = value;
+                tok.text = canvas_lower(unit);
+                out.push_back(tok);
+                continue;
+            }
+            tok.kind = CanvasFontToken::Number;
+            tok.number = value;
+            out.push_back(tok);
+            continue;
         }
+        if (canvas_font_starts_ident(input, i)) {
+            std::string text;
+            if (at() == '-') { text += '-'; ++i; }
+            while (i < n) {
+                const unsigned char d = at();
+                if (d == '\\') { if (!canvas_font_consume_escape(input, i, text)) return false; continue; }
+                if (d == 0) { text += "\xEF\xBF\xBD"; ++i; continue; }
+                if (!canvas_font_is_name_char(d)) break;
+                text += static_cast<char>(d);
+                ++i;
+            }
+            tok.kind = CanvasFontToken::Ident;
+            tok.text = text;
+            out.push_back(tok);
+            continue;
+        }
+        tok.kind = CanvasFontToken::Delim;
+        tok.text = std::string(1, static_cast<char>(c));
+        ++i;
+        out.push_back(tok);
     }
-    // stretch
-    if (canvas_next_word(work, word)) {
-        static const char* const kStretch[] = {"ultra-condensed", "extra-condensed", "condensed",
-                                               "semi-condensed",  "normal",          "semi-expanded",
-                                               "expanded",        "extra-expanded",  "ultra-expanded"};
-        const std::string w = canvas_lower(word);
+}
+
+bool canvas_font_is_generic_family(const std::string& lower_name) {
+    static const char* const kGenerics[] = {"serif", "sans-serif", "monospace", "cursive", "fantasy",
+                                            "system-ui", "ui-serif", "ui-sans-serif", "ui-monospace",
+                                            "ui-rounded", "math", "emoji", "fangsong"};
+    for (const char* g : kGenerics) if (lower_name == g) return true;
+    return false;
+}
+
+bool canvas_font_is_css_wide(const std::string& lower_name) {
+    return lower_name == "inherit" || lower_name == "initial" || lower_name == "unset" ||
+           lower_name == "revert" || lower_name == "revert-layer";
+}
+
+// Blink's bolder/lighter steps against the inherited (element) weight.
+int canvas_font_bolder(int weight) {
+    if (weight < 350) return 400;
+    if (weight < 550) return 700;
+    if (weight < 900) return 900;
+    return weight;
+}
+int canvas_font_lighter(int weight) {
+    if (weight < 550) return 100;
+    if (weight < 750) return 400;
+    return 700;
+}
+
+// The sizes and inherited weight relative units resolve against, filled in
+// lazily by the caller: plain px assignments never pay for a style resolve.
+struct CanvasFontReferences {
+    float em_px{10.0f};
+    float rem_px{16.0f};
+    float pct_px{10.0f};
+    int parent_weight{400};
+};
+
+// Which references a shorthand needs (see CanvasRenderingContext2D::font_references).
+constexpr int kFontRefEm = 1;
+constexpr int kFontRefRem = 2;
+constexpr int kFontRefPct = 4;
+constexpr int kFontRefWeight = 8;
+
+bool parse_canvas_font_full(const std::string& input, const std::function<void(int)>& ensure_references,
+                            CanvasFontReferences& references, CanvasFontParse& out) {
+    std::vector<CanvasFontToken> toks;
+    if (!canvas_font_tokenise(input, toks)) return false;
+    for (const CanvasFontToken& t : toks)
+        if (t.kind == CanvasFontToken::Delim && t.text == "!") return false; // !important never parses
+    std::size_t p = 0;
+    auto peek = [&]() -> const CanvasFontToken& { return toks[p]; };
+    auto take = [&]() -> CanvasFontToken { return toks[p++]; };
+
+    // A lone system-font keyword is a whole shorthand of its own.
+    if (toks.size() == 2 && toks[0].kind == CanvasFontToken::Ident) {
+        const std::string w = canvas_lower(toks[0].text);
+        if (w == "caption" || w == "icon" || w == "menu" || w == "message-box" ||
+            w == "small-caption" || w == "status-bar") {
+            out = CanvasFontParse{};
+            out.system_font = true;
+            out.size_px = 16.0f;
+            out.families.push_back(CanvasFontFamilyItem{"Arial", false, false});
+            return true;
+        }
+        return false;
+    }
+
+    enum Slot { Unset, NormalSlot, ValueSlot };
+    Slot style_slot = Unset, variant_slot = Unset, weight_slot = Unset, stretch_slot = Unset;
+    auto fill_normal = [&]() -> bool {
+        if (style_slot == Unset) style_slot = NormalSlot;
+        else if (variant_slot == Unset) variant_slot = NormalSlot;
+        else if (weight_slot == Unset) weight_slot = NormalSlot;
+        else if (stretch_slot == Unset) stretch_slot = NormalSlot;
+        else return false;
+        return true;
+    };
+    static const char* const kStretchWords[] = {"ultra-condensed", "extra-condensed", "condensed",
+                                                "semi-condensed", "semi-expanded", "expanded",
+                                                "extra-expanded", "ultra-expanded"};
+    // The four components, in any order, each at most once.
+    while (true) {
+        const CanvasFontToken& tok = peek();
+        if (tok.kind == CanvasFontToken::Number) {
+            if (weight_slot != ValueSlot && tok.number >= 1.0 && tok.number <= 1000.0) {
+                weight_slot = ValueSlot;
+                out.weight = static_cast<int>(tok.number);
+                take();
+                continue;
+            }
+            break;
+        }
+        if (tok.kind != CanvasFontToken::Ident) break;
+        const std::string w = canvas_lower(tok.text);
+        if (w == "normal") {
+            if (!fill_normal()) break;
+            take();
+            continue;
+        }
+        if (w == "italic" || w == "oblique") {
+            if (style_slot == ValueSlot) return false;
+            style_slot = ValueSlot;
+            out.style = w == "italic" ? CanvasFontStyle::Italic : CanvasFontStyle::Oblique;
+            take();
+            if (w == "oblique" && peek().kind == CanvasFontToken::Dimension) {
+                const std::string& unit = peek().text;
+                double factor = 0.0;
+                if (unit == "deg") factor = 1.0;
+                else if (unit == "grad") factor = 0.9;
+                else if (unit == "rad") factor = 57.29577951308232;
+                else if (unit == "turn") factor = 360.0;
+                if (factor != 0.0) {
+                    const double degrees = peek().number * factor;
+                    if (degrees >= -90.0 && degrees <= 90.0) {
+                        out.oblique_degrees = static_cast<float>(degrees);
+                        take();
+                    }
+                }
+            }
+            continue;
+        }
+        if (w == "small-caps") {
+            if (variant_slot == ValueSlot) return false;
+            variant_slot = ValueSlot;
+            out.small_caps = true;
+            take();
+            continue;
+        }
+        if (w == "bold" || w == "bolder" || w == "lighter") {
+            if (weight_slot == ValueSlot) return false;
+            weight_slot = ValueSlot;
+            if (w != "bold") ensure_references(kFontRefWeight);
+            out.weight = w == "bold" ? 700 : w == "bolder" ? canvas_font_bolder(references.parent_weight)
+                                                           : canvas_font_lighter(references.parent_weight);
+            take();
+            continue;
+        }
         bool stretch = false;
-        for (const char* s : kStretch) {
-            if (w == s) {
-                stretch = true;
-                break;
-            }
+        for (const char* s : kStretchWords) if (w == s) stretch = true;
+        if (stretch) {
+            if (stretch_slot == ValueSlot) return false;
+            stretch_slot = ValueSlot;
+            take();
+            continue;
         }
-        if (!stretch) work = canvas_trim(word + " " + work);
+        break;
     }
-    // size (required), with optional /line-height
-    if (!canvas_next_word(work, word)) return false;
+
+    // The size (required): a length, a percentage, a size keyword, or a bare 0.
     {
-        std::string size_tok = word;
-        std::string line_height;
-        const std::size_t slash = size_tok.find('/');
-        if (slash != std::string::npos) {
-            line_height = size_tok.substr(slash + 1);
-            size_tok = size_tok.substr(0, slash);
-        } else if (!work.empty() && work.front() == '/') {
-            // "/ line-height" may arrive as the next word
-            std::string slash_tok;
-            const std::string rest = canvas_trim(work);
-            if (canvas_next_word(work, slash_tok) && !slash_tok.empty() && slash_tok.front() == '/') {
-                std::string after = canvas_trim(slash_tok.substr(1));
-                if (after.empty()) {
-                    std::string lh_tok;
-                    if (canvas_next_word(work, lh_tok)) line_height = lh_tok;
-                } else {
-                    line_height = after;
-                }
-            } else {
-                return false;
-            }
+        const CanvasFontToken size_tok = take();
+        auto resolve = [&](double value, double factor) -> bool {
+            if (value < 0.0) return false;
+            const double px = value * factor;
+            if (!std::isfinite(px)) { out.size_px = 10000.0f; return true; }
+            out.size_px = px > 10000.0 ? 10000.0f : static_cast<float>(px);
+            return true;
+        };
+        if (size_tok.kind == CanvasFontToken::Number) {
+            if (size_tok.number != 0.0) return false;
+            out.size_px = 0.0f;
+        } else if (size_tok.kind == CanvasFontToken::Percentage) {
+            ensure_references(kFontRefPct);
+            if (!resolve(size_tok.number, static_cast<double>(references.pct_px) / 100.0)) return false;
+        } else if (size_tok.kind == CanvasFontToken::Dimension) {
+            const std::string& unit = size_tok.text;
+            double factor = 0.0;
+            if (unit == "px") factor = 1.0;
+            else if (unit == "pt") factor = 96.0 / 72.0;
+            else if (unit == "pc") factor = 16.0;
+            else if (unit == "in") factor = 96.0;
+            else if (unit == "cm") factor = 96.0 / 2.54;
+            else if (unit == "mm") factor = 96.0 / 25.4;
+            else if (unit == "q") factor = 96.0 / 101.6;
+            else if (unit == "em") { ensure_references(kFontRefEm); factor = references.em_px; }
+            else if (unit == "rem") { ensure_references(kFontRefRem); factor = references.rem_px; }
+            else return false;
+            if (!resolve(size_tok.number, factor)) return false;
+        } else if (size_tok.kind == CanvasFontToken::Ident) {
+            const std::string& w = canvas_lower(size_tok.text);
+            struct Keyword { const char* name; float px; };
+            static const Keyword kKeywords[] = {{"xx-small", 9.0f}, {"x-small", 10.0f}, {"small", 13.0f},
+                                                {"medium", 16.0f}, {"large", 18.0f}, {"x-large", 24.0f},
+                                                {"xx-large", 32.0f}, {"xxx-large", 48.0f}};
+            bool found = false;
+            for (const Keyword& k : kKeywords)
+                if (w == k.name) { out.size_px = k.px; found = true; break; }
+            if (!found && w == "larger") { ensure_references(kFontRefPct); out.size_px = std::min(references.pct_px * 1.2f, 10000.0f); found = true; }
+            if (!found && w == "smaller") { ensure_references(kFontRefPct); out.size_px = references.pct_px / 1.2f; found = true; }
+            if (!found) return false;
+        } else {
+            return false;
         }
-        // line-height is parsed for validity and ignored for rendering.
-        if (!line_height.empty()) {
-            std::size_t i = 0;
-            bool lh_dot = false, lh_any_digit = false;
-            while (i < line_height.size()) {
-                const unsigned char c = static_cast<unsigned char>(line_height[i]);
-                if (std::isdigit(c)) {
-                    lh_any_digit = true;
-                    ++i;
-                    continue;
-                }
-                if (c == '.' && !lh_dot) {
-                    lh_dot = true;
-                    ++i;
-                    continue;
-                }
-                break;
-            }
-            const std::string lh_unit = canvas_lower(line_height.substr(i));
-            const bool lh_unit_ok = lh_unit.empty() || lh_unit == "px" || lh_unit == "%" || lh_unit == "em" ||
-                                    lh_unit == "rem" || lh_unit == "pt";
-            if (!lh_any_digit || !lh_unit_ok) return false;
-        }
-        // number part of the size
-        std::size_t i = 0;
-        while (i < size_tok.size() && std::isdigit(static_cast<unsigned char>(size_tok[i]))) ++i;
-        bool dot = false;
-        if (i < size_tok.size() && size_tok[i] == '.') {
-            dot = true;
-            ++i;
-            while (i < size_tok.size() && std::isdigit(static_cast<unsigned char>(size_tok[i]))) ++i;
-        } else if (size_tok.rfind(".", 0) == 0) {
-            // ".5px": leading dot form
-            ++i;
-            while (i < size_tok.size() && std::isdigit(static_cast<unsigned char>(size_tok[i]))) ++i;
-            dot = true;
-        }
-        if (i == 0) return false; // no digits at all
-        bool any_digit = false;
-        for (char c : size_tok.substr(0, i)) {
-            if (std::isdigit(static_cast<unsigned char>(c))) any_digit = true;
-        }
-        if (!any_digit) return false;
-        const float value = std::strtof(size_tok.substr(0, i).c_str(), nullptr);
-        if (!std::isfinite(value)) return false;
-        const std::string unit = canvas_lower(size_tok.substr(i));
-        float scale = -1.0f;
-        if (unit == "px") scale = 1.0f;
-        else if (unit == "pt") scale = 96.0f / 72.0f;
-        else if (unit == "em" || unit == "rem") scale = 16.0f;
-        else if (unit == "%") scale = 16.0f / 100.0f;
-        else if (unit.empty() && value == 0.0f) scale = 1.0f; // "0" without unit is valid
-        if (scale < 0.0f) return false;
-        const float size_px = value * scale;
-        if (!std::isfinite(size_px) || size_px < 0.0f) return false;
-        out.size_px = std::min(size_px, 1600.0f);
     }
-    // family: everything that is left, must be non-empty
-    const std::string family = canvas_trim(work);
-    if (family.empty()) return false;
-    out.family = family;
+
+    // Optional /line-height: validated, then dropped (Chromium serialises
+    // the canvas font without one). Any CSS length unit is accepted here.
+    if (peek().kind == CanvasFontToken::Slash) {
+        take();
+        const CanvasFontToken lh = take();
+        static const char* const kLengthUnits[] = {
+            "px", "pt", "pc", "in", "cm", "mm", "q", "em", "rem", "ex", "ch", "cap", "ic", "lh", "rlh",
+            "vw", "vh", "vmin", "vmax", "svw", "svh", "svmin", "svmax", "lvw", "lvh", "lvmin", "lvmax",
+            "dvw", "dvh", "dvmin", "dvmax", "rch", "rex", "rcap", "ric"};
+        bool ok = false;
+        if (lh.kind == CanvasFontToken::Ident && canvas_lower(lh.text) == "normal") ok = true;
+        else if ((lh.kind == CanvasFontToken::Number || lh.kind == CanvasFontToken::Percentage) &&
+                 lh.number >= 0.0) ok = true;
+        else if (lh.kind == CanvasFontToken::Dimension && lh.number >= 0.0) {
+            for (const char* u : kLengthUnits) if (lh.text == u) ok = true;
+        }
+        if (!ok) return false;
+    }
+
+    // The family list (required): comma-separated items, each one string or
+    // a sequence of identifiers. A generic family must stand alone in its
+    // item, and a lone CSS-wide keyword is not a family name.
+    while (true) {
+        const CanvasFontToken& tok = peek();
+        CanvasFontFamilyItem item;
+        if (tok.kind == CanvasFontToken::String) {
+            item.name = tok.text;
+            item.quoted = true;
+            take();
+        } else if (tok.kind == CanvasFontToken::Ident) {
+            std::vector<std::string> idents;
+            while (peek().kind == CanvasFontToken::Ident) {
+                idents.push_back(take().text);
+            }
+            const std::string first = canvas_lower(idents.front());
+            if (canvas_font_is_generic_family(first)) {
+                if (idents.size() != 1) return false;
+                item.name = first;
+                item.generic = true;
+            } else {
+                if (idents.size() == 1 && canvas_font_is_css_wide(first)) return false;
+                for (const std::string& id : idents) {
+                    if (!item.name.empty()) item.name += ' ';
+                    item.name += id;
+                }
+            }
+        } else {
+            return false;
+        }
+        out.families.push_back(item);
+        if (peek().kind == CanvasFontToken::End) break;
+        if (peek().kind != CanvasFontToken::Comma) return false;
+        take();
+        if (peek().kind == CanvasFontToken::End) return false;
+    }
+    return !out.families.empty();
+}
+
+// Chromium formats the font size with six significant digits, in ordinary
+// decimal notation (never an exponent): 8.33333px, 0.000001px, 10000px.
+std::string canvas_font_format_size(float value) {
+    if (value == 0.0f) return "0";
+    char buffer[64];
+    std::snprintf(buffer, sizeof buffer, "%.6g", static_cast<double>(value));
+    std::string text = buffer;
+    const std::size_t epos = text.find('e');
+    if (epos == std::string::npos) return text;
+    // Expand the exponent form into plain decimal.
+    const int exponent = std::stoi(text.substr(epos + 1));
+    std::string mantissa = text.substr(0, epos);
+    bool negative = false;
+    if (!mantissa.empty() && mantissa[0] == '-') { negative = true; mantissa.erase(0, 1); }
+    std::string digits;
+    int point = 0;
+    const std::size_t dot = mantissa.find('.');
+    if (dot == std::string::npos) {
+        digits = mantissa;
+        point = static_cast<int>(digits.size());
+    } else {
+        digits = mantissa.substr(0, dot) + mantissa.substr(dot + 1);
+        point = static_cast<int>(dot);
+    }
+    point += exponent;
+    std::string out = negative ? "-" : "";
+    if (point <= 0) {
+        out += "0.";
+        out.append(static_cast<std::size_t>(-point), '0');
+        out += digits;
+    } else if (static_cast<std::size_t>(point) >= digits.size()) {
+        out += digits;
+        out.append(static_cast<std::size_t>(point) - digits.size(), '0');
+    } else {
+        out += digits.substr(0, static_cast<std::size_t>(point));
+        out += '.';
+        out += digits.substr(static_cast<std::size_t>(point));
+    }
+    return out;
+}
+
+bool canvas_font_is_serialisable_ident(const std::string& name) {
+    if (name.empty()) return false;
+    std::size_t i = 0;
+    if (name[0] == '-') {
+        if (name.size() < 2) return false;
+        const unsigned char d = static_cast<unsigned char>(name[1]);
+        if (!canvas_font_is_name_start(d)) return false;
+        i = 1;
+    }
+    if (!canvas_font_is_name_start(static_cast<unsigned char>(name[i]))) return false;
+    for (std::size_t j = i + 1; j < name.size(); ++j)
+        if (!canvas_font_is_name_char(static_cast<unsigned char>(name[j]))) return false;
+    return true;
+}
+
+std::string canvas_font_serialise_family(const CanvasFontFamilyItem& item) {
+    if (item.generic) return item.name;
+    const std::string lower = canvas_lower(item.name);
+    const bool needs_quotes = !canvas_font_is_serialisable_ident(item.name) ||
+        canvas_font_is_generic_family(lower) || canvas_font_is_css_wide(lower);
+    if (!needs_quotes) return item.name;
+    std::string out = "\"";
+    for (const char c : item.name) {
+        if (c == '"' || c == '\\') out += '\\';
+        out += c;
+    }
+    out += '"';
+    return out;
+}
+
+std::string serialise_canvas_font(const CanvasFontParse& parsed) {
+    if (parsed.system_font) return "16px Arial";
+    std::string out;
+    auto add = [&out](const std::string& part) {
+        if (!out.empty()) out += ' ';
+        out += part;
+    };
+    if (parsed.style == CanvasFontStyle::Italic ||
+        (parsed.style == CanvasFontStyle::Oblique && parsed.oblique_degrees == 14.0f))
+        add("italic");
+    if (parsed.weight != 400)
+        add(parsed.weight == 700 ? "bold" : std::to_string(parsed.weight));
+    if (parsed.small_caps) add("small-caps");
+    add(canvas_font_format_size(std::min(parsed.size_px, 10000.0f)) + "px");
+    std::string families;
+    for (const CanvasFontFamilyItem& item : parsed.families) {
+        if (!families.empty()) families += ", ";
+        families += canvas_font_serialise_family(item);
+    }
+    add(families);
+    return out;
+}
+
+// Parses a CSS font shorthand for the canvas `font` attribute, as the
+// renderer reads it back: the stored value is the serialised shorthand (or a
+// direct member write), so the 16px references only matter for the latter.
+bool parse_canvas_font(const std::string& input, ParsedCanvasFont& out) {
+    CanvasFontParse parsed;
+    CanvasFontReferences references{16.0f, 16.0f, 16.0f, 400};
+    if (!parse_canvas_font_full(input, [](int) {}, references, parsed)) return false;
+    out.size_px = std::min(parsed.size_px, 1600.0f);
+    if (out.size_px < 0.0f) out.size_px = 0.0f;
+    out.weight = parsed.weight;
+    out.style = parsed.style == CanvasFontStyle::Italic    ? "italic"
+                : parsed.style == CanvasFontStyle::Oblique ? "oblique"
+                                                           : "normal";
+    out.family.clear();
+    for (const CanvasFontFamilyItem& item : parsed.families) {
+        if (!out.family.empty()) out.family += ", ";
+        out.family += item.name;
+    }
+    if (out.family.empty()) out.family = "sans-serif";
     return true;
 }
 
@@ -967,20 +1393,32 @@ void CanvasRenderingContext2D::set_line_dash(const std::vector<float>& segments)
 // ---------------------------------------------------------------------------
 
 // §4.12.5.1's spacing rules, in the one place both the measurer and the painter
-// go through. The rule, as the standard puts it, is that a letter space follows
-// every typographic character unit and a word space additionally follows each
-// word-separator character — with the exception that neither applies to the first
-// character of the string, so `letterSpacing: 8px` on "ab" adds 8 and not 16.
+// go through. A letter space follows **every** character, the last one included:
+// Chromium 158 measures "a" 10px wider at `letterSpacing: 10px` and "abc" 30px
+// wider, and its `actualBoundingBoxRight` does not move, which is what says the
+// gap belongs in the advance rather than in the ink. A word space additionally
+// follows every U+0020 — a trailing one and a space between spaces too — unless
+// the string opens with a space, where Chromium measures no word spacing at all
+// (" b" at `wordSpacing: 20px` is the same 95.264 as at zero, and " b c" the
+// same 182.031).
 //
-// A `run` may hold several glyphs for one character (a base and its marks, or a
-// ligature). The space goes after the **last** of them, which is where the pen
-// really leaves the character: putting it after every glyph would space a base
-// away from its own accent, a visible break in Arabic and Devanagari.
-void CanvasRenderingContext2D::apply_text_spacing(std::vector<FontRenderer::ShapedGlyph>& run,
-                                                  const std::string& text,
-                                                  float letter_px, float word_px) {
-    if (run.empty()) return;
-    if (letter_px == 0.0f && word_px == 0.0f) return;
+// A `run` may hold several glyphs for one character (a base and its marks). The
+// space goes after the **last** of them, which is where the pen really leaves the
+// character: putting it after every glyph would space a base away from its own
+// accent, a visible break in Arabic and Devanagari.
+//
+// What is returned is the gap after the last character. No glyph follows it, so
+// it moves no ink and is not applied to one: the caller adds it to the advance,
+// which is Chromium's `measureText` width and nothing else.
+float CanvasRenderingContext2D::apply_text_spacing(std::vector<FontRenderer::ShapedGlyph>& run,
+                                                   const std::string& text,
+                                                   float letter_px, float word_px) {
+    if (run.empty()) return 0.0f;
+    if (letter_px == 0.0f && word_px == 0.0f) return 0.0f;
+    // Chromium 158 measures no word spacing in a string whose first character is
+    // a space: " b" and " b " are the widths they are at zero word spacing, while
+    // "b " and "a  " take it. The letter spacing is unaffected.
+    const bool word_spacing_applies = !text.empty() && text.front() != ' ';
 
     // The characters of `text`, so a space can be recognised. Only the number of
     // entries matters here, plus which are U+0020.
@@ -1023,6 +1461,7 @@ void CanvasRenderingContext2D::apply_text_spacing(std::vector<FontRenderer::Shap
     // of letters paints with no gap at all.
     std::size_t previous_end = std::string::npos;
     float previous_add = 0.0f;
+    float pending_after_last = 0.0f;
     for (std::size_t i = 0; i < run.size(); ++i) {
         // Is this glyph the end of its character? Yes unless the next glyph is a
         // mark that belongs to it.
@@ -1045,13 +1484,14 @@ void CanvasRenderingContext2D::apply_text_spacing(std::vector<FontRenderer::Shap
         const bool is_space = counts_agree ? (cps[i] == 0x20)
                                            : (char_index < cps.size() && cps[char_index] == 0x20);
         ++char_index;
-        // A space in the first position is not a word separator for this
-        // purpose: it takes the letter spacing and no word spacing. The last
-        // character of the run has no gap after it at all.
+        // Every character ends with a letter space; a U+0020 ends with the word
+        // space too unless the string opened with one.
         previous_end = i;
         previous_add = letter_px;
-        if (is_space && char_index > 1) previous_add += word_px;
+        if (is_space && word_spacing_applies) previous_add += word_px;
+        pending_after_last = previous_add;
     }
+    return pending_after_last;
 }
 
 namespace {
@@ -1074,13 +1514,11 @@ bool composite_op_reads_the_destination(const std::string& op) {
 // covered pixels and stopped, which is the Canvas 2D reading and not the
 // browser's.
 CanvasRenderingContext2D::DestinationReadGuard::DestinationReadGuard(
-    CanvasRenderingContext2D* context) {
+    CanvasRenderingContext2D* context, bool shadow_replay) {
     if (!context || !context->has_backing_store()) return;
-    // A shadow capture records the primitive instead of painting it, and its
-    // replay would compose against the snapshot the shadow itself should have
-    // been under; a shadowed draw keeps the covered-pixels-only behaviour, as
-    // it did before this phase.
-    if (context->m_capture_depth > 0 || context->shadow_color.a != 0) return;
+    // A captured shadow and its source are separate composition operations.
+    // Their guards are installed during replay, not around the capture.
+    if (context->m_capture_depth > 0 || (context->shadow_color.a != 0 && !shadow_replay)) return;
     if (context->m_dst_snapshot_active) return;
     if (!composite_op_reads_the_destination(context->global_composite_operation)) return;
     const int w = context->m_width;
@@ -1144,6 +1582,17 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
     // slant in it all along; this is the first thing to use it.
     const bool italic = parsed.style == "italic" || parsed.style == "oblique";
     const int width_class = canvas_width_class(font_stretch);
+    // The Canvas attribute uses the same CSS caps feature mapping as layout.
+    // An unknown direct member write, like "normal", asks for no feature.
+    uint8_t caps = TrueTypeFont::kCapsNone;
+    if (font_variant_caps == "small-caps") caps = TrueTypeFont::kCapsSmallCaps;
+    else if (font_variant_caps == "all-small-caps")
+        caps = TrueTypeFont::kCapsSmallCaps | TrueTypeFont::kCapsCapsToSmallCaps;
+    else if (font_variant_caps == "petite-caps") caps = TrueTypeFont::kCapsPetiteCaps;
+    else if (font_variant_caps == "all-petite-caps")
+        caps = TrueTypeFont::kCapsPetiteCaps | TrueTypeFont::kCapsCapsToPetiteCaps;
+    else if (font_variant_caps == "unicase") caps = TrueTypeFont::kCapsUnicase;
+    else if (font_variant_caps == "titling-caps") caps = TrueTypeFont::kCapsTitlingCaps;
     const auto metrics = FontRenderer::instance().em_ascent_descent(
         size_px, parsed.weight, parsed.family, italic, width_class);
     layout.ascent = metrics.first;
@@ -1159,6 +1608,25 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
     const bool kern = font_kerning == "none" ? false
         : font_kerning == "normal" ? true
         : text_rendering != "optimizeSpeed";
+    // CSS Text 3 §3.1, which Canvas 2D's spacing follows: a non-zero
+    // `letterSpacing` means the characters are not a ligature's to join, so
+    // the optional groups are not asked for. Chromium 158 does the same:
+    // `fi` at 100px is 82.988 with `letterSpacing: 10px`, two glyphs and two
+    // spaces, where the engine kept the ligature and answered 62.988.
+    //
+    // `textRendering: "optimizeSpeed"` asks for fewer glyphs too, and Phase
+    // 1529 is the ligature half of what Phase 717 did for kerning: SVG 2
+    // §11.3's "disable optional ligatures". The optional group is `liga` and
+    // `clig` (`kLigCommon`); `calt` and the required features stay on, which
+    // is why this is `kLigContextual` and not `kLigNone` — the Arabic joining
+    // forms are contextual, and a canvas that unjoined them would be a
+    // different bug. Chromium 158 on `tests/font/977-space.ttf` at 20px: `AB`
+    // is 32px (the fixture's `AB` ligature) under `auto` and 44 under
+    // `optimizeSpeed`, 20 + 24, and an Arabic word is the same 31.494 either
+    // way.
+    const uint8_t lig = letter_spacing_px != 0.0f     ? 0u
+                        : text_rendering == "optimizeSpeed" ? TrueTypeFont::kLigContextual
+                                                            : TrueTypeFont::kLigNormal;
     // Canvas plain text breaks shaping runs on Blink's
     // `TreatAsZeroWidthSpaceInComplexScript` set (`00AD`, `180E`, `200B`, `200E`,
     // `200F`, `202A..202E`, `FEFF`) and on UAX #9 bidi run boundaries when
@@ -1203,7 +1671,8 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
         }
         if (!has_non_ascii && !has_sep) {
             return FontRenderer::instance().shape_text(
-                text, size_px, parsed.weight, parsed.family, italic, kern, true, false, width_class);
+                text, size_px, parsed.weight, parsed.family, italic, kern, true, false, width_class,
+                lig, 0u, kSyntheticObliqueSkew, caps);
         }
 
         const int base_level = text_direction_is_rtl() ? 1 : 0;
@@ -1288,7 +1757,7 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
                 const std::string_view slice(text.data() + b0, b1 - b0);
                 return FontRenderer::instance().shape_text(
                     slice, size_px, parsed.weight, parsed.family, italic, kern, false, false,
-                    width_class, TrueTypeFont::kLigNormal, script_ctx);
+                    width_class, lig, script_ctx, kSyntheticObliqueSkew, caps);
             }
             // Bidi odd-level runs pass codepoints in visual (reversed) order with
             // `pre_reversed=true` so FontRenderer restores logical order for RTL
@@ -1301,7 +1770,7 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
             }
             return FontRenderer::instance().shape_text(
                 rev, size_px, parsed.weight, parsed.family, italic, kern, true, true, width_class,
-                TrueTypeFont::kLigNormal, script_ctx);
+                lig, script_ctx, kSyntheticObliqueSkew, caps);
         };
 
         auto run_script_context = [&](std::size_t cp0, std::size_t cp1) -> uint32_t {
@@ -1347,7 +1816,7 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
     std::vector<FontRenderer::ShapedGlyph> shaped = shape_canvas_runs();
     // And the spacing, after shaping and before anything is measured: one call
     // for both, which is what keeps `measureText` and the painter in step.
-    apply_text_spacing(shaped, text, letter_spacing_px, word_spacing_px);
+    const float trailing = apply_text_spacing(shaped, text, letter_spacing_px, word_spacing_px);
     float advance = 0.0f;
     float min_x = 0.0f;
     float max_x = 0.0f;
@@ -1365,7 +1834,9 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
         if (-sg.y_offset > max_y_down) max_y_down = -sg.y_offset;
     }
     max_x = std::max(max_x, advance);
-    layout.advance = advance;
+    // The last character's gap: in the advance, which is what `measureText`
+    // answers and what `textAlign` centres on, and out of `max_x`, which is ink.
+    layout.advance = advance + trailing;
     const float condensable = (max_width > 0.0f && layout.advance > max_width && layout.advance > 0.0f)
                                   ? std::clamp(max_width / layout.advance, 0.02f, 1.0f)
                                   : 1.0f;
@@ -1398,7 +1869,14 @@ CanvasRenderingContext2D::TextLayout CanvasRenderingContext2D::layout_text(const
     // and GPOS / legacy kerning + mark offsets are already baked into each
     // `ShapedGlyph`.
     for (std::size_t si = 0; si < shaped.size(); ++si) {
-        const GlyphBitmap& g = FontRenderer::instance().get_glyph_shaped(shaped[si], px_size, parsed.weight);
+        // A synthesised small capital is drawn at its own pixel size; every
+        // other glyph at the run's — the size the shapes measured, which is
+        // what the painter of an element already draws it at (FontRenderer's
+        // `draw_text_run`). Phase 1506: the rasteriser here was handed the
+        // run's size, so the ink of a synthesised capital came out as wide as
+        // the full glyph over a 0.7 em advance.
+        const int glyph_px = shaped[si].synth_px > 0 ? shaped[si].synth_px : px_size;
+        const GlyphBitmap& g = FontRenderer::instance().get_glyph_shaped(shaped[si], glyph_px, parsed.weight);
         const float pen_rel = pen - layout.pad_x + shaped[si].x_offset;
         if (g.width > 0 && g.height > 0) {
             const int gx0 = static_cast<int>(std::lround(pen + shaped[si].x_offset)) + g.bearing_x;
@@ -1454,7 +1932,7 @@ void CanvasRenderingContext2D::record_captured_off_pixel(long long x, long long 
     // Fold the paint alpha, the coverage and the global alpha into the pixel
     // exactly as `set_pixel_safe`'s capture branch does on-canvas. The whole
     // pixel survives: a shadow's blur consumes its alpha, a filter its colour.
-    const float ga = std::clamp(global_alpha, 0.0f, 1.0f);
+    const float ga = static_cast<float>(std::clamp(global_alpha, 0.0, 1.0));
     Color recorded = c;
     recorded.a = static_cast<uint8_t>(std::clamp(
         std::lround(static_cast<float>(recorded.a) * ga * (static_cast<float>(coverage) / 255.0f)), 0l, 255l));
@@ -2242,7 +2720,7 @@ Color compose_source_over_with_coverage(
     };
     const float shape_share = static_cast<float>(metadata.shape_coverage) / 255.0f;
     const float clip_factor = static_cast<float>(metadata.clip_coverage) / 255.0f;
-    const float global_alpha = std::clamp(metadata.global_alpha, 0.0f, 1.0f);
+    const float global_alpha = static_cast<float>(std::clamp(metadata.global_alpha, 0.0, 1.0));
     const float source_alpha = (static_cast<float>(metadata.original_alpha) * kInv255f) *
                                global_alpha * shape_share;
     const int sa = round_byte(source_alpha * 255.0f);
@@ -3103,11 +3581,20 @@ void CanvasRenderingContext2D::replay_captured() {
     // The source alpha includes paint alpha, glyph/shape coverage, and global
     // alpha. Geometry coverage alone would cast an opaque shadow even for a
     // transparent gradient (or a transparent image).
-    const float saved_global_alpha = global_alpha;
+    const double saved_global_alpha = global_alpha;
     global_alpha = 1.0f; // capture has already applied it to each pixel
-    if (m_captured_pixels.size() == size) {
-        paint_shadow();
-    }
+    // A single opacity filter changes the alpha from which a shadow is cast;
+    // a single pointwise colour filter changes its RGB but preserves alpha.
+    // Spatial filters and chains keep their previous path.
+    const bool single_filter = filter_list.size() == 1;
+    const bool opacity_only = single_filter && filter_list[0].type == FilterType::Opacity;
+    const bool color_only = single_filter &&
+        (filter_list[0].type == FilterType::Brightness || filter_list[0].type == FilterType::Contrast ||
+         filter_list[0].type == FilterType::Grayscale || filter_list[0].type == FilterType::Sepia ||
+         filter_list[0].type == FilterType::Invert || filter_list[0].type == FilterType::HueRotate ||
+         filter_list[0].type == FilterType::Saturate);
+    const bool shadow_passes = shadow_color.a != 0 && (!filter_is_active() || opacity_only || color_only);
+    const bool paints_shadow = shadow_blur != 0.0 || shadow_offset_x != 0.0 || shadow_offset_y != 0.0;
     // Replay the primitive through the normal compositing path. The captured
     // alpha already incorporates the source alpha, coverage and global alpha.
     // A filter applies to the primitive as a whole — a blur reads the pixels
@@ -3206,6 +3693,30 @@ void CanvasRenderingContext2D::replay_captured() {
                                        filter_list);
         }
     }
+    // The source has already been filtered into `pixels` above. For the
+    // opacity-only case, filter the captured alpha used by paint_shadow too,
+    // including the off-canvas pixels that can cast back onto the bitmap.
+    if (opacity_only && shadow_color.a != 0) {
+        const float opacity = std::clamp(filter_list[0].amount, 0.0f, 1.0f);
+        const auto scale_alpha = [opacity](uint32_t pixel) {
+            Color c = Color::from_argb(pixel);
+            c.a = static_cast<uint8_t>(std::round(static_cast<float>(c.a) * opacity));
+            return c.to_argb();
+        };
+        for (auto& pixel : m_captured_pixels) pixel = scale_alpha(pixel);
+        for (auto& [key, pixel] : m_captured_off_pixels) {
+            (void)key;
+            pixel.pixel = scale_alpha(pixel.pixel);
+        }
+    }
+    // Without a filter Chromium's copy path omits the shadow pass. With an
+    // pointwise filter the two clip operations remain distinct at partial clips.
+    if (m_captured_pixels.size() == size &&
+        !(shadow_passes && !filter_is_active() && global_composite_operation == "copy")) {
+        DestinationReadGuard shadow_guard(shadow_passes && paints_shadow ? this : nullptr, true);
+        paint_shadow();
+    }
+    DestinationReadGuard source_guard(shadow_passes ? this : nullptr, true);
     for (std::size_t i = 0; i < m_captured_coverage.size(); ++i) {
         // The coverage gate is right for a shadow — an untouched pixel must not
         // repaint the background — and wrong for a filter: `drop-shadow` puts
@@ -3474,7 +3985,7 @@ void CanvasRenderingContext2D::composite_pixel_at(long long x, long long y, Colo
         // Inside a ShadowCapture: the primitive is not painted yet. Its colour
         // and coverage are kept, and the capture paints the shadow and then the
         // primitive when the primitive's own call returns.
-        const float ga_c = std::clamp(global_alpha, 0.0f, 1.0f);
+        const float ga_c = static_cast<float>(std::clamp(global_alpha, 0.0, 1.0));
         Color recorded = c;
         recorded.a = static_cast<uint8_t>(std::clamp(
             std::lround(static_cast<float>(recorded.a) * ga_c * (static_cast<float>(eff_cov) / 255.0f)), 0l, 255l));
@@ -3488,7 +3999,7 @@ void CanvasRenderingContext2D::composite_pixel_at(long long x, long long y, Colo
     }
 
     const uint8_t original_alpha = c.a;
-    const float ga = std::clamp(global_alpha, 0.0f, 1.0f);
+    const float ga = static_cast<float>(std::clamp(global_alpha, 0.0, 1.0));
     // Under a `DestinationReadGuard` the destination is the pixel as it was
     // before this primitive; the bitmap already holds the empty-source result.
     Color dst = Color::from_argb(m_image->pixels[idx]);
@@ -3806,6 +4317,8 @@ static Color tile_color(const std::string& repetition, int width, int height,
     return Color::from_argb(argb);
 }
 
+static bool footprint_is_sheared(double ux, double uy, double vx, double vy);
+
 Color CanvasPattern::sample_at_device(float x, float y,
                                       const TransformMatrix2D& inverse_placement,
                                       bool smooth, const std::string& quality) const {
@@ -3894,7 +4407,12 @@ Color CanvasPattern::sample_at_device(float x, float y,
     // out instead of aliasing); `high` bicubic-filters an upscale, where the
     // bilinear tent creases. The box covers the footprint per axis.
     const bool downscaling = fw > 1.0f || fh > 1.0f;
-    if (downscaling && (quality == "medium" || quality == "high")) return sample_box(x, y, fw, fh);
+    if (downscaling && (quality == "medium" || quality == "high")) {
+        if (footprint_is_sheared(inverse_placement.a, inverse_placement.b,
+                                 inverse_placement.c, inverse_placement.d))
+            return sample_sheared_box(x, y, inverse_placement, fw, fh);
+        return sample_box(x, y, fw, fh);
+    }
     if (!downscaling && quality == "high") return sample_bicubic(x, y);
     return sample_bilinear(x, y);
 }
@@ -3925,6 +4443,157 @@ static Color filtered_color(double pr, double pg, double pb, double a) {
     };
     return Color(channel(pr), channel(pg), channel(pb),
                  static_cast<uint8_t>(std::clamp(std::floor(alpha + 0.5), 0.0, 255.0)));
+}
+
+// A device pixel's footprint in source space is the parallelogram spanned by
+// the two columns of the inverse placement. The axis-aligned box walk is exact
+// for an axis-aligned footprint, but for a shear it includes the corners of
+// its bounding rectangle that the device pixel does not cover. Clip the
+// parallelogram to each texel instead: every intersection is convex, so four
+// half-plane clips and a shoelace area give its exact weight.
+struct ParallelogramPoint {
+    double x{0.0}, y{0.0};
+};
+struct ParallelogramPolygon {
+    // A parallelogram clipped by a rectangle has at most eight vertices. The
+    // extra room also keeps boundary duplicates from ever overflowing the
+    // fixed storage while the four clips are in progress.
+    std::array<ParallelogramPoint, 16> points{};
+    int size{0};
+};
+
+enum class ParallelogramClipEdge { left, right, top, bottom };
+
+static ParallelogramPolygon clip_parallelogram_edge(const ParallelogramPolygon& input,
+                                                     ParallelogramClipEdge edge, double bound) {
+    ParallelogramPolygon output;
+    auto distance = [&](const ParallelogramPoint& p) {
+        switch (edge) {
+        case ParallelogramClipEdge::left: return p.x - bound;
+        case ParallelogramClipEdge::right: return bound - p.x;
+        case ParallelogramClipEdge::top: return p.y - bound;
+        case ParallelogramClipEdge::bottom: return bound - p.y;
+        }
+        return 0.0;
+    };
+    auto append = [&](const ParallelogramPoint& p) {
+        if (output.size < static_cast<int>(output.points.size()))
+            output.points[static_cast<size_t>(output.size++)] = p;
+    };
+    for (int i = 0; i < input.size; ++i) {
+        const ParallelogramPoint& a = input.points[static_cast<size_t>(i)];
+        const ParallelogramPoint& b = input.points[static_cast<size_t>((i + 1) % input.size)];
+        const double da = distance(a);
+        const double db = distance(b);
+        const bool a_inside = da >= 0.0;
+        const bool b_inside = db >= 0.0;
+        if (a_inside) append(a);
+        if (a_inside != b_inside) {
+            // The signed distances have opposite signs, so their difference
+            // is nonzero and this is the segment's crossing of the clip line.
+            const double t = da / (da - db);
+            append({a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t});
+        }
+    }
+    return output;
+}
+
+static double parallelogram_polygon_area(const ParallelogramPolygon& polygon) {
+    if (polygon.size < 3) return 0.0;
+    double twice_area = 0.0;
+    for (int i = 0; i < polygon.size; ++i) {
+        const ParallelogramPoint& a = polygon.points[static_cast<size_t>(i)];
+        const ParallelogramPoint& b = polygon.points[static_cast<size_t>((i + 1) % polygon.size)];
+        twice_area += a.x * b.y - a.y * b.x;
+    }
+    return std::abs(twice_area) * 0.5;
+}
+
+static double parallelogram_texel_area(const ParallelogramPolygon& footprint, long long px,
+                                       long long py) {
+    ParallelogramPolygon clipped = footprint;
+    clipped = clip_parallelogram_edge(clipped, ParallelogramClipEdge::left, static_cast<double>(px));
+    clipped = clip_parallelogram_edge(clipped, ParallelogramClipEdge::right,
+                                      static_cast<double>(px) + 1.0);
+    clipped = clip_parallelogram_edge(clipped, ParallelogramClipEdge::top, static_cast<double>(py));
+    clipped = clip_parallelogram_edge(clipped, ParallelogramClipEdge::bottom,
+                                      static_cast<double>(py) + 1.0);
+    return parallelogram_polygon_area(clipped);
+}
+
+// True only for a non-orthogonal pair of source-space columns. Pure rotations
+// and axis-aligned transforms retain their established box-walk arithmetic;
+// the tolerance only excludes round-off in an otherwise orthogonal matrix.
+static bool footprint_is_sheared(double ux, double uy, double vx, double vy) {
+    const double dot = ux * vx + uy * vy;
+    const double norm = std::hypot(ux, uy) * std::hypot(vx, vy);
+    return std::isfinite(dot) && std::isfinite(norm) && norm > 0.0 &&
+           std::abs(dot) > 1e-6 * norm;
+}
+
+// Area-average the source texels under one parallelogram footprint. `at` reads
+// a texel through the image's clamp or the pattern's repetition rule and takes
+// wide indices so a translated repeating pattern need not narrow its coordinate
+// before the repetition rule gets a chance to wrap it.
+template <typename At>
+static Color sample_parallelogram_box(float x, float y, float ux, float uy, float vx, float vy,
+                                      At at) {
+    const double cx = x, cy = y;
+    const double dux = ux, duy = uy, dvx = vx, dvy = vy;
+    if (!std::isfinite(cx) || !std::isfinite(cy) || !std::isfinite(dux) ||
+        !std::isfinite(duy) || !std::isfinite(dvx) || !std::isfinite(dvy))
+        return Color(0, 0, 0, 0);
+
+    const ParallelogramPoint hu{dux * 0.5, duy * 0.5};
+    const ParallelogramPoint hv{dvx * 0.5, dvy * 0.5};
+    ParallelogramPolygon footprint;
+    footprint.points[0] = {cx - hu.x - hv.x, cy - hu.y - hv.y};
+    footprint.points[1] = {cx + hu.x - hv.x, cy + hu.y - hv.y};
+    footprint.points[2] = {cx + hu.x + hv.x, cy + hu.y + hv.y};
+    footprint.points[3] = {cx - hu.x + hv.x, cy - hu.y + hv.y};
+    footprint.size = 4;
+
+    double min_x = footprint.points[0].x, max_x = min_x;
+    double min_y = footprint.points[0].y, max_y = min_y;
+    for (int i = 1; i < footprint.size; ++i) {
+        const auto& p = footprint.points[static_cast<size_t>(i)];
+        min_x = std::min(min_x, p.x);
+        max_x = std::max(max_x, p.x);
+        min_y = std::min(min_y, p.y);
+        max_y = std::max(max_y, p.y);
+    }
+    // Keep every narrowing and loop bound in the long long domain. This bound
+    // is far beyond a canvas coordinate and leaves room for px + 1 as well.
+    if (!std::isfinite(min_x) || !std::isfinite(max_x) || !std::isfinite(min_y) ||
+        !std::isfinite(max_y) || min_x < -9.0e18 || max_x > 9.0e18 ||
+        min_y < -9.0e18 || max_y > 9.0e18 || cx < -9.0e18 || cx > 9.0e18 ||
+        cy < -9.0e18 || cy > 9.0e18)
+        return Color(0, 0, 0, 0);
+
+    const long long ix0 = static_cast<long long>(std::floor(min_x));
+    const long long ix1 = static_cast<long long>(std::ceil(max_x));
+    const long long iy0 = static_cast<long long>(std::floor(min_y));
+    const long long iy1 = static_cast<long long>(std::ceil(max_y));
+    double r = 0.0, g = 0.0, b = 0.0, a = 0.0, total = 0.0;
+    for (long long py = iy0; py < iy1; ++py) {
+        for (long long px = ix0; px < ix1; ++px) {
+            const double weight = parallelogram_texel_area(footprint, px, py);
+            if (!(weight > 0.0) || !std::isfinite(weight)) continue;
+            const Color c = at(px, py);
+            const double af = static_cast<double>(c.a) * (1.0 / 255.0);
+            r += static_cast<double>(c.r) * af * weight;
+            g += static_cast<double>(c.g) * af * weight;
+            b += static_cast<double>(c.b) * af * weight;
+            a += static_cast<double>(c.a) * weight;
+            total += weight;
+        }
+    }
+    if (!(total > 0.0) || !std::isfinite(total)) {
+        const long long px = static_cast<long long>(std::floor(cx));
+        const long long py = static_cast<long long>(std::floor(cy));
+        return at(px, py);
+    }
+    return filtered_color(r / total, g / total, b / total, a / total);
 }
 
 Color CanvasPattern::sample_bilinear(float x, float y) const {
@@ -3984,17 +4653,7 @@ static int mip_level_for(float fx, float fy, int level_count) {
     return level;
 }
 
-Color CanvasPattern::sample_box(float x, float y, float fw, float fh) const {
-    // The mean of the tile pixels under the footprint centred at (x, y) —
-    // `fw` by `fh` tile pixels across, each weighted by the area of it that
-    // falls inside, and read through the repetition rule so a repeating axis
-    // takes the neighbour tile's pixels at an edge. A footprint wider than
-    // 64 tile pixels on an axis — the walk's bound, Phase 701's and Phase
-    // 752's — took the clamped window from here down, a mean of *part* of
-    // the footprint; it takes a mip level now (Phase 885), the whole
-    // footprint averaged over the halved tile, so the mean no longer
-    // depends on where the clamp cut it. Footprints inside the bound keep
-    // the clamped walk verbatim; its recorded answers stay.
+void CanvasPattern::ensure_mips(float fw, float fh) const {
     if (m_mips.empty() && !m_mips_started && (fw > 64.0f || fh > 64.0f)) {
         // The chain goes down to 1x1, so any later, wider footprint is
         // covered too; a one-pixel tile has no levels and needs none.
@@ -4038,6 +4697,69 @@ Color CanvasPattern::sample_box(float x, float y, float fw, float fh) const {
         }
         m_mips = std::move(built);
     }
+}
+
+Color CanvasPattern::sample_sheared_box(float x, float y,
+                                        const TransformMatrix2D& inverse_placement,
+                                        float fw, float fh) const {
+    if (width <= 0 || height <= 0 || !std::isfinite(fw) || !std::isfinite(fh))
+        return Color(0, 0, 0, 0);
+    // Read a wide integer texel through the same repetition/clamping rule as
+    // tile_color, after wrapping or clamping it to the level's own dimensions.
+    auto read_tile = [&](int w, int h, const std::vector<uint32_t>& source,
+                         long long px, long long py) {
+        auto wrap = [](long long v, int n) {
+            long long r = v % n;
+            if (r < 0) r += n;
+            return static_cast<int>(r);
+        };
+        auto clamp = [](long long v, int n) {
+            if (v < 0) return 0;
+            if (v >= n) return n - 1;
+            return static_cast<int>(v);
+        };
+        const bool rx = repetition == "repeat" || repetition == "repeat-x";
+        const bool ry = repetition == "repeat" || repetition == "repeat-y";
+        return tile_color(repetition, w, h, source,
+                          rx ? wrap(px, w) : clamp(px, w),
+                          ry ? wrap(py, h) : clamp(py, h));
+    };
+
+    const bool wide = fw > 64.0f || fh > 64.0f;
+    ensure_mips(fw, fh);
+    if (wide && !m_mips.empty()) {
+        const int level = mip_level_for(fw, fh, static_cast<int>(m_mips.size()));
+        const ImageMip& mip = m_mips[std::max(0, level - 1)];
+        const float kx = static_cast<float>(mip.width) / static_cast<float>(width);
+        const float ky = static_cast<float>(mip.height) / static_cast<float>(height);
+        return sample_parallelogram_box(
+            x * kx, y * ky,
+            inverse_placement.a * kx, inverse_placement.b * ky,
+            inverse_placement.c * kx, inverse_placement.d * ky,
+            [&](long long px, long long py) {
+                return read_tile(mip.width, mip.height, mip.pixels, px, py);
+            });
+    }
+    return sample_parallelogram_box(
+        x, y, inverse_placement.a, inverse_placement.b,
+        inverse_placement.c, inverse_placement.d,
+        [&](long long px, long long py) {
+            return read_tile(width, height, pixels, px, py);
+        });
+}
+
+Color CanvasPattern::sample_box(float x, float y, float fw, float fh) const {
+    // The mean of the tile pixels under the footprint centred at (x, y) —
+    // `fw` by `fh` tile pixels across, each weighted by the area of it that
+    // falls inside, and read through the repetition rule so a repeating axis
+    // takes the neighbour tile's pixels at an edge. A footprint wider than
+    // 64 tile pixels on an axis — the walk's bound, Phase 701's and Phase
+    // 752's — took the clamped window from here down, a mean of *part* of
+    // the footprint; it takes a mip level now (Phase 885), the whole
+    // footprint averaged over the halved tile, so the mean no longer
+    // depends on where the clamp cut it. Footprints inside the bound keep
+    // the clamped walk verbatim; its recorded answers stay.
+    ensure_mips(fw, fh);
     if (!m_mips.empty() && (fw > 64.0f || fh > 64.0f)) {
         const int level = mip_level_for(fw, fh, static_cast<int>(m_mips.size()));
         const ImageMip& mip = m_mips[std::max(0, level - 1)];
@@ -6438,6 +7160,26 @@ static Color sample_mip_box(const ImageMip& mip, float cx, float cy, float scale
     return filtered_color(r / total, g / total, b / total, a / total);
 }
 
+static Color sample_image_parallelogram(const ImageData& img, float cx, float cy,
+                                        float ux, float uy, float vx, float vy) {
+    return sample_parallelogram_box(cx, cy, ux, uy, vx, vy,
+                                    [&](long long px, long long py) {
+        const int x = static_cast<int>(std::clamp(px, 0LL, static_cast<long long>(img.width - 1)));
+        const int y = static_cast<int>(std::clamp(py, 0LL, static_cast<long long>(img.height - 1)));
+        return img.get_pixel_color(x, y);
+    });
+}
+
+static Color sample_mip_parallelogram(const ImageMip& mip, float cx, float cy,
+                                      float ux, float uy, float vx, float vy) {
+    return sample_parallelogram_box(cx, cy, ux, uy, vx, vy,
+                                    [&](long long px, long long py) {
+        const int x = static_cast<int>(std::clamp(px, 0LL, static_cast<long long>(mip.width - 1)));
+        const int y = static_cast<int>(std::clamp(py, 0LL, static_cast<long long>(mip.height - 1)));
+        return mip.at(x, y);
+    });
+}
+
 static Color sample_image_box(const ImageData& img, float cx, float cy, float scalex, float scaley) {
     const int w = img.width;
     const int h = img.height;
@@ -6810,6 +7552,12 @@ void CanvasRenderingContext2D::draw_image(const std::shared_ptr<ImageData>& img,
     const float sy_scale = axis_aligned
         ? std::abs(inv.d) * static_cast<float>(img->height) / dest_hf
         : std::hypot(jx * inv.c, jy * inv.d);
+    const float footprint_ux = jx * inv.a;
+    const float footprint_uy = jy * inv.b;
+    const float footprint_vx = jx * inv.c;
+    const float footprint_vy = jy * inv.d;
+    const bool sheared = footprint_is_sheared(footprint_ux, footprint_uy,
+                                               footprint_vx, footprint_vy);
     // The box sampler walks its footprint; bound its work and int conversions
     // for tiny transforms or huge images. Larger footprints keep the previous
     // bilinear path until a bounded large-footprint sampler is available.
@@ -6861,9 +7609,24 @@ void CanvasRenderingContext2D::draw_image(const std::shared_ptr<ImageData>& img,
                         const ImageMip& mip = draw_mips.back();
                         const float kx = static_cast<float>(mip.width) / static_cast<float>(img->width);
                         const float ky = static_cast<float>(mip.height) / static_cast<float>(img->height);
-                        color = sample_mip_box(mip, ix * kx, iy * ky, sx_scale * kx, sy_scale * ky);
+                        if (sheared) {
+                            color = sample_mip_parallelogram(
+                                mip, ix * kx, iy * ky,
+                                footprint_ux * kx, footprint_uy * ky,
+                                footprint_vx * kx, footprint_vy * ky);
+                        } else {
+                            color = sample_mip_box(mip, ix * kx, iy * ky,
+                                                   sx_scale * kx, sy_scale * ky);
+                        }
                     }
-                    else if (use_box) color = sample_image_box(*img, ix, iy, sx_scale, sy_scale);
+                    else if (use_box) {
+                        if (sheared)
+                            color = sample_image_parallelogram(
+                                *img, ix, iy, footprint_ux, footprint_uy,
+                                footprint_vx, footprint_vy);
+                        else
+                            color = sample_image_box(*img, ix, iy, sx_scale, sy_scale);
+                    }
                     else if (use_bicubic) color = sample_image_bicubic(*img, ix, iy);
                     else color = sample_image_bilinear(*img, ix, iy, image_smoothing_enabled);
                     set_pixel_safe(px, py, color, 255, true);
@@ -6903,6 +7666,61 @@ static FillRule parse_fill_rule_arg(const std::vector<JsValue>& args, size_t idx
 /// on the initial values (black, 16px). Where there is no element at all — an
 /// OffscreenCanvas, a context made bare — §4.12.5.1.1's fallback is the same
 /// initial values, so one resolver serves every context.
+void CanvasRenderingContext2D::font_references(int need, float& em_px, float& rem_px, float& pct_px,
+                                               int& parent_weight) const {
+    // Chromium resolves the font shorthand's relative sizes against the
+    // canvas element's computed style when the element is in a document.
+    // A detached HTML canvas has no style to ask: em, % and the parent
+    // weight fall back to 10px/10px/400 (no style resolve needed), rem to
+    // the document root's size. An offscreen context has no element at
+    // all: em and rem are 10px, and percentages with larger/smaller
+    // resolve against zero. Measured in Chromium 158 (Phase 1484).
+    const std::shared_ptr<const Node> element = m_owner_element.lock();
+    if (!element) {
+        if (need & kFontRefEm) em_px = 10.0f;
+        if (need & kFontRefRem) rem_px = 10.0f;
+        if (need & kFontRefPct) pct_px = 0.0f;
+        if (need & kFontRefWeight) parent_weight = 400;
+        return;
+    }
+    if (!element->is_connected()) {
+        if (need & kFontRefEm) em_px = 10.0f;
+        if (need & kFontRefPct) pct_px = 10.0f;
+        if (need & kFontRefWeight) parent_weight = 400;
+        if (need & kFontRefRem) {
+            rem_px = 16.0f;
+            if (const std::shared_ptr<Document> doc = element->owner_document()) {
+                if (const std::shared_ptr<Element> root = doc->document_element()) {
+                    StyleResolver resolver = DocumentStyles::build_resolver(
+                        *doc, &doc->stylesheet_cache(), doc->viewport_width(), doc->viewport_height());
+                    rem_px = resolver.resolve_style(root, nullptr).font_size;
+                }
+            }
+        }
+        return;
+    }
+    const FilterEnvironment env = filter_environment();
+    if (need & kFontRefEm) em_px = env.font_size;
+    if (need & kFontRefPct) pct_px = env.font_size;
+    if (need & kFontRefRem) rem_px = env.root_font_size;
+    if (need & kFontRefWeight) parent_weight = env.font_weight;
+}
+
+bool CanvasRenderingContext2D::set_font(const std::string& value) {
+    CanvasFontReferences references;
+    int resolved = 0;
+    auto ensure_references = [&](int need) {
+        need &= ~resolved;
+        if (!need) return;
+        resolved |= need;
+        font_references(need, references.em_px, references.rem_px, references.pct_px, references.parent_weight);
+    };
+    CanvasFontParse parsed;
+    if (!parse_canvas_font_full(value, ensure_references, references, parsed)) return false;
+    font = serialise_canvas_font(parsed);
+    return true;
+}
+
 FilterEnvironment CanvasRenderingContext2D::filter_environment() const {
     FilterEnvironment env;
     const std::shared_ptr<const Node> element = m_owner_element.lock();
@@ -7307,7 +8125,7 @@ JsValue CanvasRenderingContext2D::to_js_value(std::shared_ptr<CanvasRenderingCon
             if (!args.empty()) {
                 const double v = args[0].to_number();
                 if (std::isfinite(v) && v >= 0.0 && v <= 1.0) {
-                    get_ctx()->global_alpha = static_cast<float>(v);
+                    get_ctx()->global_alpha = v;
                 }
             }
             return JsValue::make_undefined();
@@ -7520,12 +8338,7 @@ JsValue CanvasRenderingContext2D::to_js_value(std::shared_ptr<CanvasRenderingCon
             return JsValue::make_string(get_ctx()->font);
         }),
         JsValue::make_native_function([get_ctx](const std::vector<JsValue>& args) {
-            if (!args.empty()) {
-                const std::string v = args[0].to_string();
-                ParsedCanvasFont parsed;
-                // Per spec, an invalid font string is ignored (previous value kept).
-                if (parse_canvas_font(v, parsed)) get_ctx()->font = canvas_trim(v);
-            }
+            if (!args.empty()) get_ctx()->set_font(args[0].to_string());
             return JsValue::make_undefined();
         }),
         kAccFlags

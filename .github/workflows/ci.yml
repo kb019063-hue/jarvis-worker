@@ -225,6 +225,10 @@ jobs:
         run: make shaping-oracle-self-test
       - name: Bidi conformance (Unicode's own two suites)
         run: make bidi-conformance
+      - name: Sentence boundaries (Unicode's own SentenceBreakTest.txt)
+        # The 512 cases in tests/sentence, run against the UAX #29 rules and the
+        # generated Sentence_Break table. Offline, and a second.
+        run: make sentence-conformance
       - name: Encoding tables match whatwg/encoding's own index files
         # The tool behind `verify-encoding-tables` asks each decoder whether it
         # agrees with the table it reads, and a decoder and its table can be
@@ -647,7 +651,7 @@ jobs:
         # Raise the floor as the engine improves; it exists to catch regressions.
         run: |
           set -euo pipefail
-          python3 tools/conformance/run_js_conformance.py --quiet --json build/js-conformance.json --min-pass 1201
+          python3 tools/conformance/run_js_conformance.py --quiet --json build/js-conformance.json --min-pass 1202
       - name: String-heavy scripts against Node.js
         # Each script does work in step with its input (read a long string once,
         # append to one many times). The limit is 3 s and the slowest takes a
@@ -766,6 +770,8 @@ jobs:
         # with. The floor in the Makefile is the number that pass today; the
         # rest are host names outside ASCII (see tests/url/README.md).
         run: make url-conformance
+      - name: WebAssembly (the specification's scripts, web-platform-tests)
+        run: make wasm-conformance
       - uses: actions/upload-artifact@v4
         with:
           name: dom-conformance-report
@@ -987,7 +993,7 @@ jobs:
   sanitizers-unit:
     name: "Sanitizers: unit suites"
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     # Not in the short run of a pull request. After the last merge of a lot it
     # builds and keeps the objects, and leaves the suites out (the top of this
     # file).

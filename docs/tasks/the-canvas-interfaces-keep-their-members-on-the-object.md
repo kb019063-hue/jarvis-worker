@@ -99,6 +99,130 @@ same own-accessor conversion defects, the missing offscreen `reset` and
 other members remain open; native dash storage, save/restore and stroking
 are unchanged.
 
+**Shared reset in Phase 1401**
+([phase](../phases/1401-both-contexts-reset.md),
+[finding](../findings/1401-reset-kept-a-captured-context.md))
+moves `reset` to both context prototypes as one shared receiver-checked
+method, replacing the HTML-only own installed closure and giving offscreen
+contexts the operation Chromium exposes there. The method brand-checks the
+actual receiver (`Illegal invocation` in the operation's realm, including
+cross-interface receivers), then runs the already-exact native reset:
+bitmap, path, clip and transform cleared, state stack discarded, every
+drawing-state field restored. A retained removed-frame context still
+resets, and no native Realm is captured. The 78-reading browser trial mends
+43 with zero LOST and zero wrong, and Phase 1139's long-open
+`off snapshot survives reset` reading now matches Chromium. `globalAlpha`,
+`direction` and `font` keep the same own-accessor conversion defects and
+other members remain open.
+
+**Shared alpha in Phase 1424**
+([phase](../phases/1424-both-contexts-global-alpha.md),
+[finding](../findings/1424-global-alpha-kept-its-own-accessor.md))
+moves `globalAlpha` to both branded context prototypes as a shared
+accessor pair with unrestricted-double conversion: brand checks on both
+halves before any conversion, Phase 1345's number-hint item conversion with
+this property's prefix, retention of the previous alpha on any failure,
+non-finite and out-of-range results ignored, and accepted values stored as
+doubles for exact readback (`0.1` stays `0.1`, `5e-324` survives) — closing
+the "`globalAlpha` semantics" Phases 1359 and 1401 left open. There is no
+document-lifetime rejection. The 164-reading browser trial mends 96 with
+zero LOST and zero wrong. `direction` and `font` keep the same
+own-accessor conversion defects and other members remain open; painting
+clamps the stored double as before, so raster output is unchanged.
+
+**Shared direction in Phase 1456**
+([phase](../phases/1456-both-contexts-direction.md),
+[finding](../findings/1456-direction-kept-its-own-accessor.md))
+moves `direction` to both branded context prototypes as a shared
+accessor pair with DOMString conversion: brand checks on both halves
+before any conversion, the string-hint
+`@@toPrimitive`/`toString`/`valueOf` order with this property's prefix,
+retention of the previous value on any failure, and only the exact
+`"ltr"`/`"rtl"`/`"inherit"` strings assigned — closing the
+"`direction` semantics" Phases 1359, 1401 and 1424 left open. There is
+no document-lifetime rejection. The 160-reading browser trial mends 60
+with zero LOST and zero wrong. `font` keeps the same own-accessor
+conversion defects and other members remain open; native storage,
+save/restore, `reset` and resize behaviour are unchanged.
+
+**Shared font in Phase 1484**
+([phase](../phases/1484-both-contexts-font.md),
+[finding](../findings/1484-font-kept-its-own-accessor.md))
+moves `font` to both branded context prototypes as a shared
+accessor pair with DOMString conversion, and replaces the raw-string
+renderer parser with a full CSS shorthand parse and serialise:
+brand checks on both halves before any conversion, retention of the
+previous font on any failure, any-order-once components with the
+oblique/weight/size-keyword/family rules, system fonts, the 10000px
+cap, and Chromium's per-owner relative references (connected
+computed style, detached 10px with root rem, offscreen percentages
+against 0px), resolved lazily by kind — closing the "`font`
+semantics" Phases 1359, 1401, 1424 and 1456 left open. After the
+owner document is discarded an HTML context's `font` reads the
+default and ignores sets while conversions still throw. The
+368-reading browser trial mends 239 with zero LOST and zero wrong.
+Viewport units, `ch`/`ex`/`lh` and `calc()` sizes, and other members
+remain open; native storage holds the serialised form, and
+`measureText` and rendering are unchanged.
+
+**Shared save/restore in Phase 1526**
+([phase](../phases/1526-both-contexts-save-restore.md),
+[finding](../findings/1526-save-and-restore-kept-their-own-closures.md))
+completes the pair's move to both branded context prototypes: HTML's
+already were prototype methods, and offscreen's move from
+per-context closures (keeping their paint-mirror stack, now keyed
+off the receiver verbatim — valid ordinary mirrors only, direct
+mirror writes on restore, deleted slots capturing the native value),
+with brand checks and `Illegal invocation` on both halves and no
+argument conversion. A discarded document's HTML pair is inert,
+like `font`; offscreen is unaffected — closing the
+"`save`/`restore` prototype placement" Phases 1359–1484 left open.
+The 99-reading browser trial mends 21 with zero LOST and zero wrong.
+Discarded-document state reads, offscreen paint accessors'
+placement and other members remain open; native stack behaviour and
+rendering are unchanged.
+
+**Shared textAlign/textBaseline in Phase 1544**
+([phase](../phases/1544-both-contexts-text-align-baseline.md),
+[finding](../findings/1544-text-align-and-text-baseline-kept-their-own-accessors.md))
+moves both to both branded context prototypes as shared accessor
+pairs with DOMString conversion (the Phase 1456 machinery): brand
+checks on both halves before any conversion, the string-hint
+`@@toPrimitive`/`toString`/`valueOf` order with each property's
+prefix, retention of the previous value on any failure, and only
+the exact enum strings assigned. There is no document-lifetime
+rejection, like `direction`. The 157-reading browser trial mends 69
+with zero LOST and zero wrong. Discarded-document untouched reads,
+the `textBaseline: "top"` measure ascent divergence (pre-existing
+on main) and other members remain open; native storage,
+save/restore, `reset`, resize and `measureText` behaviour are
+unchanged.
+
+**Shared smoothing in Phase 1602**
+([phase](../phases/1602-both-contexts-canvas-smoothing.md),
+[finding](../findings/1602-canvas-smoothing-kept-its-own-accessors.md))
+puts `imageSmoothingEnabled` and `imageSmoothingQuality` on both branded
+context prototypes. The boolean never coerces objects; quality uses
+DOMString conversion with a string hint and only `low`, `medium` and `high`
+are accepted. HTML document disposal resets only these two fields; later
+setters still work, and offscreen state is independent. Native sampling,
+`drawImage` and the other context members are unchanged.
+
+**Shared line style in Phase 1580**
+([phase](../phases/1580-both-contexts-line-cap-join-miter.md),
+[finding](../findings/1580-line-cap-line-join-and-miter-limit-kept-their-own-accessors.md))
+moves `lineCap`, `lineJoin` and `miterLimit` to both branded context
+prototypes as shared accessor pairs: DOMString conversion and exact
+enum assignment for the two strings, unrestricted-double conversion
+with finite-positive admission and saturating float narrowing
+(tiny positives underflow to float `0`) for `miterLimit`, brand
+checks before conversion on both halves, retention on failure, and
+operation-realm errors. There is no document-lifetime rejection,
+like `direction`. The 386-reading browser trial mends 213 with zero
+LOST and zero wrong. Discarded-document untouched reads and other
+members remain open; native storage, save/restore, `reset`, resize
+and stroke rendering are unchanged.
+
 **Path boundaries in Phase 1154**
 ([phase](../phases/1154-both-contexts-bound-paths.md),
 [finding](../findings/1154-path-boundaries-kept-a-captured-context.md))

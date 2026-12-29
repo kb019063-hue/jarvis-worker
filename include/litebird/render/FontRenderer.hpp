@@ -13,6 +13,15 @@
 
 namespace litebird {
 
+/// The OpenType language-system tags a BCP-47 language subtag asks for, in
+/// priority order (Phase 1350): `sr` answers `SRB `, `ro-md` answers `MOL `
+/// then `ROM `, `zh-hant` answers `ZHT `. The mapping is the registry's
+/// common half — a language with no entry answers the empty list, which
+/// selects the script's `defaultLangSys`, the fallback the standard asks for.
+/// Locale and script subtags are matched longest-prefix, case-insensitively.
+std::vector<uint32_t> ot_language_tags(std::string_view bcp47);
+
+
 struct GlyphBitmap {
     int width{0};
     int height{0};
@@ -70,6 +79,13 @@ public:
 
     /// True when this face's `GSUB` defines any lookups across any script.
     bool has_gsub() const { return !m_gsub_lookups.empty() || !m_ligature_sets.empty(); }
+
+    /// Which of CSS Fonts 4 §6.2's caps features this face's `GSUB` actually
+    /// applies, as `CapsFlags` bits. A face that names `smcp` in its feature
+    /// list but gives it no lookup draws nothing for it, and a caller that
+    /// asked for small capitals then has to synthesise them: this answers what
+    /// the face can do, not what it says it does.
+    uint8_t caps_feature_mask() const;
 
     /// True when this face's `GSUB` has a common- or required-ligature
     /// substitution for Latin, so a caller can skip the question entirely for
@@ -145,7 +161,8 @@ public:
                                               bool visual_rtl = false,
                                               uint8_t ligature_flags = kLigNormal,
                                               std::span<const uint32_t> pre_itemized_scripts = {},
-                                              uint8_t caps_flags = kCapsNone) const;
+                                              uint8_t caps_flags = kCapsNone,
+                                              std::span<const uint32_t> language_tags = {}) const;
 
     GlyphBitmap rasterize_glyph(uint32_t codepoint, int pixel_size) const;
 
@@ -547,8 +564,27 @@ private:
     };
 
     struct GsubScriptPlan {
+        /// One named language system's resolved feature lookups (`LangSys`
+        /// record, Phase 1350): the run's language selects among these, and a
+        /// language with no record falls back to `lookups` below.
+        struct LangLookups {
+            uint32_t lang_tag{0};
+            std::vector<std::pair<uint16_t, uint32_t>> lookups;
+            // `rlig` lookups that HarfBuzz applies after the final Indic
+            // reorder. A lookup shared with an earlier feature stays early.
+            std::vector<uint16_t> post_reorder_lookups;
+        };
         uint32_t script_tag{0};
+        /// `defaultLangSys`'s feature lookups.
         std::vector<std::pair<uint16_t, uint32_t>> lookups;
+        std::vector<uint16_t> post_reorder_lookups;
+        std::vector<LangLookups> langs;
+        /// The first `langs` entry whose tag is in `language_tags`, else
+        /// `lookups` (the script's default language system).
+        const std::vector<std::pair<uint16_t, uint32_t>>*
+        lookups_for(std::span<const uint32_t> language_tags) const;
+        const std::vector<uint16_t>*
+        post_reorder_lookups_for(std::span<const uint32_t> language_tags) const;
     };
 
     struct GposSubRef {
@@ -572,8 +608,17 @@ private:
             GposLookup::Feature feature{GposLookup::Feature::Other};
             uint32_t feature_mask{kGsubFeatGlobal};
         };
+        /// One named language system's resolved entries, as in `GsubScriptPlan`.
+        struct LangLookups {
+            uint32_t lang_tag{0};
+            std::vector<Entry> lookups;
+        };
         uint32_t script_tag{0};
+        /// `defaultLangSys`'s feature entries.
         std::vector<Entry> lookups;
+        std::vector<LangLookups> langs;
+        const std::vector<Entry>*
+        lookups_for(std::span<const uint32_t> language_tags) const;
     };
 
     struct ShapingGlyph {
@@ -590,6 +635,13 @@ private:
         int32_t cursive_dx{0};
         int32_t cursive_dy{0};
         int32_t mark_base{-1};
+        // Private Indic reordering metadata.  GSUB copies these with the
+        // first component, just as HarfBuzz retains the glyph-info vars.
+        // Zero syllable means that this glyph was not in an active Dev2
+        // pre-base-matra syllable; 0xFF means an inactive visual position.
+        uint32_t indic_prop_cp{0};
+        uint8_t indic_position{0xFF};
+        uint32_t indic_syllable{0};
     };
 
     /// Reads `GSUB`'s script, feature, and lookup lists (`Type 1..7`) across all
@@ -625,7 +677,7 @@ private:
                               int depth,
                               std::size_t max_glyphs,
                               std::size_t& out_next_pos) const;
-    void apply_gsub_plan(const GsubScriptPlan* plan,
+    void apply_gsub_plan(const std::vector<std::pair<uint16_t, uint32_t>>* lookups,
                          std::vector<ShapingGlyph>& run,
                          uint16_t& next_lig_id) const;
     bool apply_gpos_lookup_at(uint16_t lookup_index,
@@ -655,6 +707,7 @@ private:
     std::vector<OtfContextSubtable> m_gsub_contexts;
     std::vector<GsubLookup> m_gsub_lookups;
     std::vector<GsubScriptPlan> m_gsub_scripts;
+    mutable int m_caps_feature_cache{-1};  ///< -1 until `caps_feature_mask()` is asked
 
     bool m_has_gpos_kern{false};
     bool m_has_gpos_cursive{false};
@@ -916,6 +969,12 @@ public:
         uint32_t cluster{0};
         bool shear{false};
         bool is_mark{false};
+        /// The pixel size this glyph is rasterized at when it is not the run's
+        /// own: Chromium draws a face's missing small capitals by taking the
+        /// uppercase glyph at 7/10 of the size, and `advance` above is already
+        /// the advance at *this* size. Zero means the run's size, which is
+        /// every glyph of a face that has the feature it was asked for.
+        int16_t synth_px{0};
     };
 
     /// Measures exact horizontal advance of UTF-8 text in pixels.
@@ -987,7 +1046,8 @@ public:
                        uint8_t ligature_flags = TrueTypeFont::kLigNormal,
                        uint32_t script_context = 0u,
                        float letter_spacing = 0.0f, float word_spacing = 0.0f,
-                       uint8_t caps_flags = TrueTypeFont::kCapsNone);
+                       uint8_t caps_flags = TrueTypeFont::kCapsNone,
+                       std::string_view language = {});
 
     /// Scaled em metrics for `font_size` px: the ascent above the baseline and
     /// the descent below it (positive). Uses the bold font when one is loaded
@@ -1082,7 +1142,8 @@ public:
                                         uint8_t ligature_flags = TrueTypeFont::kLigNormal,
                                         uint32_t script_context = 0u,
                                         float oblique_skew = kSyntheticObliqueSkew,
-                                        uint8_t caps_flags = TrueTypeFont::kCapsNone) const;
+                                        uint8_t caps_flags = TrueTypeFont::kCapsNone,
+                                        std::string_view language = {}) const;
 
     /// `shape_text` for a caller that has a `font-family` list rather than an
     /// id -- the canvas does, because it parses its own `ctx.font`.
@@ -1093,7 +1154,8 @@ public:
                                         uint8_t ligature_flags = TrueTypeFont::kLigNormal,
                                         uint32_t script_context = 0u,
                                         float oblique_skew = kSyntheticObliqueSkew,
-                                        uint8_t caps_flags = TrueTypeFont::kCapsNone) const;
+                                        uint8_t caps_flags = TrueTypeFont::kCapsNone,
+                                        std::string_view language = {}) const;
 
     /// The `kern` adjustment between two shaped glyphs, in px. Zero across a
     /// face boundary: a pair split between two fonts is not a pair.
@@ -1132,7 +1194,8 @@ public:
         float oblique_skew = kSyntheticObliqueSkew,
         float letter_spacing = 0.0f,
         float word_spacing = 0.0f,
-        uint8_t caps_flags = TrueTypeFont::kCapsNone
+        uint8_t caps_flags = TrueTypeFont::kCapsNone,
+        std::string_view language = {}
     );
 
     /// The rasterized glyph, cached by (family, size, weight, width class,
@@ -1199,6 +1262,10 @@ private:
         uint8_t caps;
         bool italic, kerning, visual_rtl, pre_reversed;
         float letter_spacing, word_spacing;
+        /// The run's BCP-47 language (Phase 1350): two runs that differ only
+        /// in language can measure differently, the `locl` forms being of
+        /// different widths in some faces.
+        std::string language;
         bool operator==(const MeasureKey&) const = default;
     };
     struct MeasureHash {
@@ -1210,6 +1277,7 @@ private:
             mix(key.caps);
             mix(key.italic); mix(key.kerning); mix(key.visual_rtl); mix(key.pre_reversed);
             mix(std::hash<float>{}(key.letter_spacing)); mix(std::hash<float>{}(key.word_spacing));
+            if (!key.language.empty()) mix(std::hash<std::string>{}(key.language));
             return h;
         }
     };

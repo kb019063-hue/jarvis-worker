@@ -98,6 +98,12 @@ const std::vector<EventClass>& event_classes() {
         {"ToggleEvent", "Event", {f_string("oldState"), f_string("newState")}},
         {"DeviceMotionEvent", "Event", {f_double("interval")}},
         {"DeviceOrientationEvent", "Event", {f_bool("absolute")}},
+        // The Gamepad spec's `GamepadEvent` (gamepad.spec.whatwg.org/#gamepadevent-interface):
+        // one init member, `Gamepad? gamepad`, null when no device is passed.
+        // Phase 1549 takes it because `Event-timestamp-high-resolution.https.html`
+        // constructs one to ask the shared clock about its `timeStamp`; the
+        // devices themselves are another row of the table.
+        {"GamepadEvent", "Event", {f_object("gamepad")}},
     };
     return s_classes;
 }
@@ -979,6 +985,15 @@ struct ListenerStore : JsExotic {
     /// Handlers compiled from an `on…` attribute, with the source they were
     /// compiled from.
     std::unordered_map<std::string, std::string> compiled_from;
+    /// For the window's store only: the body or frameset element whose `on…`
+    /// content attribute supplies each handler type. HTML keeps those attributes on
+    /// the element and the handler on the Window, so the read of the window's
+    /// handler needs an element to ask — and the standard's answer is the one the
+    /// attribute was written on, not the document's own body, which is a different
+    /// element for `document.createElement("body")` (Phase 1525). Recorded when the
+    /// attribute changes, and only while that element stands; with nothing recorded
+    /// the document's body is the source, which is what parsing leaves behind.
+    std::unordered_map<std::string, std::weak_ptr<Element>> attribute_owner;
 
     void trace(Heap& heap) override {
         for (const auto& listener : items) heap.mark_value(listener->callback);
@@ -1004,10 +1019,37 @@ JsValue event_target_receiver(Realm& realm) {
     return self;
 }
 
+// DOM §"default passive value", which the HTML spec's note on passive event
+// listeners is written for: four event types are passive by default, but only
+// on the objects whose scroll the page would cancel — the Window, an HTML
+// Document, and that document's root element and body element. On a `div`, on a
+// plain `EventTarget`, or for any other event type the ordinary default of
+// `false` stands, and so the rule needs both the type and the target.
+bool default_passive_for(Realm& realm, const JsValue& target, const std::string& type) {
+    if (type != "wheel" && type != "mousewheel" && type != "touchstart" && type != "touchmove") {
+        return false;
+    }
+    if (realm.window.is_object() && target.object_val == realm.window.object_val) return true;
+    Node* node = node_ptr(target);
+    if (!node) return false;
+    if (node->is_document()) return true;
+    if (!node->is_element()) return false;
+    auto document = node->owner_document();
+    if (!document) return false;
+    Node* root = document->document_element().get();
+    Node* body = document->body().get();
+    return node == root || node == body;
+}
+
 struct ListenerOptions {
     bool capture{false};
     bool once{false};
     bool passive{false};
+    /// Whether the page wrote `passive` at all. An absent member, an
+    /// `undefined` one and a `null` one are not a decision: the WebIDL member
+    /// is `boolean? passive = null`, and DOM then asks the target for its
+    /// default. Only a value that converts answers for the listener.
+    bool passive_explicit{false};
     JsValue signal;
 };
 
@@ -1017,7 +1059,9 @@ ListenerOptions read_options(const JsValue& value, bool for_removal) {
         options.capture = to_bool(value.get_property("capture"));
         if (!for_removal) {
             options.once = to_bool(value.get_property("once"));
-            options.passive = to_bool(value.get_property("passive"));
+            const JsValue passive = value.get_property("passive");
+            options.passive_explicit = !passive.is_nullish();
+            options.passive = options.passive_explicit && to_bool(passive);
             options.signal = value.get_property("signal");
         }
     } else {
@@ -1046,11 +1090,18 @@ void setup_event_target(Iface& I) {
         require_args(args, 2, "EventTarget.addEventListener");
         const std::string type = to_str(args[0]);
         const JsValue& callback = args[1];
-        if (callback.is_nullish()) return undefined();
-        if (!callback.is_object_like()) {
+        // The callback is Argument 1, so it is converted first: a listener that
+        // is neither callable nor null throws before the dictionary is read at
+        // all, which is what Chromium and `main` both do. The dictionary is
+        // converted next, and still before the algorithm looks at the callback —
+        // so a page's `passive`, `once` and `signal` getters run, and a `signal`
+        // that is not an AbortSignal throws, for
+        // `addEventListener(type, null, options)` too.
+        if (!callback.is_nullish() && !callback.is_object_like()) {
             js_throw_type_error("Failed to execute 'addEventListener' on 'EventTarget': parameter 2 is not of type 'Object'.");
         }
         ListenerOptions options = read_options(js_arg(args, 2), false);
+        if (!options.passive_explicit) options.passive = default_passive_for(r, target, type);
         if (!options.signal.is_undefined()) {
             bool aborted = false;
             if (!on_abort(options.signal, nullptr, aborted)) {
@@ -1058,6 +1109,7 @@ void setup_event_target(Iface& I) {
             }
             if (aborted) return undefined();
         }
+        if (callback.is_nullish()) return undefined();
         ListenerStore& store = *listeners_of(r, target, true);
         for (const auto& existing : store.items) {
             if (!existing->is_handler && existing->type == type && existing->capture == options.capture &&
@@ -1092,8 +1144,15 @@ void setup_event_target(Iface& I) {
         require_args(args, 2, "EventTarget.removeEventListener");
         const std::string type = to_str(args[0]);
         const JsValue& callback = args[1];
+        // The same order: the callback's type first, then the dictionary, so the
+        // `capture` getter runs for a callback that is `null` and not for one
+        // that is a number. `passive` and `once` are not members of
+        // EventListenerOptions, so removing reads neither.
+        if (!callback.is_nullish() && !callback.is_object_like()) {
+            js_throw_type_error("Failed to execute 'removeEventListener' on 'EventTarget': parameter 2 is not of type 'Object'.");
+        }
+        ListenerOptions options = read_options(js_arg(args, 2), true);
         if (callback.is_nullish()) return undefined();
-        const ListenerOptions options = read_options(js_arg(args, 2), true);
         ListenerStore* store = listeners_of(r, target, false);
         if (!store) return undefined();
         for (const auto& existing : store->items) {
@@ -1145,6 +1204,34 @@ const char* const kWindowHandlers[] = {
     "unload",
 };
 
+// HTML's legacy prefixed animation event handlers. The attribute is written all
+// lowercase — `onwebkitanimationend` — while the event type it names keeps its
+// capitals, `webkitAnimationEnd` (HTML §"event handlers on elements, Document
+// objects, and Window objects", the table of legacy-prefixed names). They are
+// not aliases of the unprefixed handler: DOM's listener filtering answers a
+// prefixed name to an unprefixed event only when the event is trusted, and an
+// event the page dispatches itself never is.
+struct PrefixedHandler {
+    const char* attribute;
+    const char* event_type;
+};
+
+const PrefixedHandler kLegacyPrefixedHandlers[] = {
+    {"onwebkitanimationstart", "webkitAnimationStart"},
+    {"onwebkitanimationiteration", "webkitAnimationIteration"},
+    {"onwebkitanimationend", "webkitAnimationEnd"},
+    {"onwebkittransitionend", "webkitTransitionEnd"},
+};
+
+// The attribute a handler of this event type is written in. Every other name is
+// the type with `on` in front of it, capitals and all.
+std::string handler_attribute_name(const std::string& type) {
+    for (const auto& legacy : kLegacyPrefixedHandlers) {
+        if (type == legacy.event_type) return legacy.attribute;
+    }
+    return "on" + type;
+}
+
 // Handlers that, written on <body>, belong to the window.
 bool is_window_reflecting(const std::string& type) {
     static const char* const kReflecting[] = {"blur", "error", "focus", "load", "resize", "scroll"};
@@ -1165,7 +1252,14 @@ bool is_body_like(const Node* node) {
 Element* handler_attribute_source(Realm& realm, const JsValue& target, const std::string& type) {
     if (Node* node = node_ptr(target)) {
         if (!node->is_element()) return nullptr;
-        if (is_body_like(node) && is_window_reflecting(type)) return nullptr;       // that one is the window's
+        // The window's handler, and the window's own body element is the source —
+        // but only for a body element of this document, which is the condition
+        // `handler_target` forwards under. A body element of another document (a
+        // template's, `createHTMLDocument`'s) is nobody's body here and keeps its
+        // own attribute as its source.
+        if (is_body_like(node) && is_window_reflecting(type) && document_of(realm, *node) == realm.document) {
+            return nullptr;
+        }
         return static_cast<Element*>(node);
     }
     if (realm.window.is_object() && target.object_val == realm.window.object_val && realm.document &&
@@ -1197,14 +1291,15 @@ JsValue compile_handler(Realm& realm, const std::string& type, const std::string
     if (!realm.window.is_object()) return null();
     JsValue eval_function = realm.window.get_property("eval");
     if (!eval_function.is_function()) return null();
-    const std::string program = "(function on" + type + "(event) {\n" + source + "\n})";
+    const std::string program = "(function " + handler_attribute_name(type) + "(event) {\n" + source + "\n})";
     JsValue compiled = null();
     JsValue thrown;
+    JsIntrinsics* raised_in = nullptr;
     const bool ok = js_capture_throw([&] {
         compiled = js_call(eval_function, JsValue(), {str(program)});
-    }, thrown);
+    }, thrown, &raised_in);
     if (!ok) {
-        js_report_uncaught(thrown);
+        js_report_uncaught(thrown, raised_in);
         return null();
     }
     return compiled;
@@ -1225,7 +1320,20 @@ JsValue frozen_ports(std::vector<JsValue> ports) {
 JsValue get_event_handler(Realm& realm, const JsValue& target, const std::string& type) {
     ListenerStore* store = listeners_of(realm, target, false);
     Element* source = handler_attribute_source(realm, target, type);
-    const std::string* text = source ? source->attribute("on" + type) : nullptr;
+    const std::string* text = source ? source->attribute(handler_attribute_name(type)) : nullptr;
+    if (store) {
+        auto home = store->attribute_owner.find(type);
+        if (home != store->attribute_owner.end()) {
+            std::shared_ptr<Element> owner = home->second.lock();
+            if (!owner) store->attribute_owner.erase(home);
+            else {
+                // The element that was written is the source, whatever the
+                // document's own body holds beside it.
+                source = nullptr;
+                text = owner->attribute(handler_attribute_name(type));
+            }
+        }
+    }
     if (store) {
         auto found = store->handlers.find(type);
         if (found != store->handlers.end()) {
@@ -1255,13 +1363,44 @@ void event_handler_attribute_changed(Realm& realm, Element& element, const std::
     if (name.size() < 3 || name.compare(0, 2, "on") != 0) return;
     const std::string type = name.substr(2);
     JsValue target;
-    if (is_body_like(&element) && is_window_reflecting(type)) target = realm.window;
-    else if (element.script_object()) target = wrap(realm, element);
+    // The same condition `handler_target` reads the attribute under: a body or
+    // frameset element of *this* document, whose handler is the window's. A body
+    // element of another document is no window's body, and must not reach into
+    // this realm's window store.
+    if (is_body_like(&element) && is_window_reflecting(type) && document_of(realm, element) == realm.document) {
+        target = realm.window;
+    } else if (element.script_object()) {
+        target = wrap(realm, element);
+    }
     if (!target.is_object()) return;
-    if (ListenerStore* store = listeners_of(realm, target, false)) {
-        // The attribute is the handler from now on, whatever a script had set.
-        store->handlers.erase(type);
-        store->compiled_from.erase(type);
+    const bool window_target = realm.window.is_object() && target.object_val == realm.window.object_val;
+    // The window's store is made here if it does not exist yet: the record is the
+    // only place a detached body element's attribute can be remembered, and an
+    // element whose attribute is written before anything has ever listened on the
+    // window is exactly the case `Body-FrameSet-Event-Handlers.html` opens with.
+    ListenerStore* store = listeners_of(realm, target, window_target);
+    if (!store) return;
+    // The attribute is the handler from now on, whatever a script had set.
+    store->handlers.erase(type);
+    store->compiled_from.erase(type);
+    if (window_target) {
+        // ... and it is *this* element's attribute from now on (Phase 1525). An
+        // attribute set at parse time, before any store existed, needs no record:
+        // the document's body is the source then, as it has always been. A removal
+        // takes the record back, so the document's own body answers again.
+        if (std::shared_ptr<Node> held = element.weak_from_this().lock(); element.has_attribute(name) && held) {
+            store->attribute_owner[type] = std::static_pointer_cast<Element>(held);
+            // The attribute installs the handler, and does not wait for a read of it:
+            // `ensure_handler_listener` only says that this object has a handler of
+            // this type, and the program is still compiled by the dispatch that runs
+            // it (or by a read, whichever comes first).
+            ensure_handler_listener(*store, type, true);
+        } else if (auto held = store->attribute_owner.find(type); held != store->attribute_owner.end()
+                   && held->second.lock().get() == &element) {
+            // Only the element that was written takes the record back: another body
+            // element losing its attribute leaves the one in force where it is.
+            store->attribute_owner.erase(held);
+        }
     }
 }
 
@@ -1278,9 +1417,10 @@ JsValue handler_target(Realm& realm, const std::string& type) {
     return self;
 }
 
-void define_handler(Iface& I, const char* type) {
-    const std::string name = std::string("on") + type;
-    const std::string event_type = type;
+// The accessor for one event handler attribute, named as HTML names it and
+// keyed by the event type it listens for. The two differ only for the four
+// legacy prefixed animation handlers.
+void define_handler_as(Iface& I, const std::string& name, const std::string& event_type) {
     Realm& realm = I.realm;
     define_accessor_value(I.proto, name.c_str(),
         make_function(realm, name.c_str(), 0, [event_type](Realm& r, Args) -> JsValue {
@@ -1295,9 +1435,14 @@ void define_handler(Iface& I, const char* type) {
 } // namespace
 
 void define_event_handlers(Iface& I, bool window_reflecting) {
-    for (const char* type : kGlobalHandlers) define_handler(I, type);
+    for (const char* type : kGlobalHandlers) {
+        define_handler_as(I, std::string("on") + type, type);
+    }
+    for (const auto& legacy : kLegacyPrefixedHandlers) {
+        define_handler_as(I, legacy.attribute, legacy.event_type);
+    }
     if (window_reflecting) {
-        for (const char* type : kWindowHandlers) define_handler(I, type);
+        for (const char* type : kWindowHandlers) define_handler_as(I, std::string("on") + type, type);
     }
 }
 
@@ -1330,6 +1475,7 @@ void call_listener(Realm& realm, EventState& state, const JsValue& event, const 
 
     JsValue result;
     JsValue thrown;
+    JsIntrinsics* raised_in = nullptr;
     const bool ok = js_capture_throw([&] {
         JsScriptScope scope;
         if (listener->is_handler) {
@@ -1352,10 +1498,10 @@ void call_listener(Realm& realm, EventState& state, const JsValue& event, const 
             if (!handle.is_function()) js_throw_type_error("The listener's handleEvent is not a function");
             js_call(handle, callback, {event});
         }
-    }, thrown);
+    }, thrown, &raised_in);
     state.in_passive_listener = false;
     part.current_event = previous_event;
-    if (!ok) js_report_uncaught(thrown);
+    if (!ok) js_report_uncaught(thrown, raised_in);
 }
 
 // Runs the listeners of one object on the path. `capture_pass` says which of
@@ -1386,7 +1532,7 @@ void invoke_listeners(Realm& realm, EventState& state, const JsValue& event, con
 
     // A handler written as an attribute is a listener from the start.
     if (Element* source = handler_attribute_source(realm, entry.object, state.type)) {
-        if (source->has_attribute("on" + state.type)) {
+        if (source->has_attribute(handler_attribute_name(state.type))) {
             ensure_handler_listener(*listeners_of(realm, entry.object, true), state.type, true);
         }
     }
@@ -1474,6 +1620,30 @@ bool dispatch(Realm& realm, const JsValue& target, const JsValue& event, bool tr
         state.layer_fixed = false;
     }
 
+    // A removed frame's realm is kept detached (Phase 1182), and Chromium 158
+    // runs no listener of its retained tree: a dispatch on its element,
+    // document or window fires nothing, though the objects answer as they
+    // did (finding 1182's lost lines). The path above is still built, so the
+    // event's target reads as it does on any dispatch; only the invocation
+    // is skipped. Whether a click's activation is skipped with it is
+    // unmeasured (finding 1498). A windowless document
+    // (DOMParser's, an XML tree) is no detached frame and keeps its
+    // listeners: `document_is_detached_frame` asks for the realm itself.
+    bool detached_target = false;
+    if (Node* at = node_ptr(target)) {
+        std::shared_ptr<Document> owner = at->is_document() ? nullptr : at->owner_document();
+        const Document* doc = at->is_document() ? static_cast<const Document*>(at) : owner.get();
+        detached_target = doc && document_is_detached_frame(*doc);
+    } else if (target.is_object() && target.object_val) {
+        for (Realm* owner : live_realms()) {
+            if (owner->window.is_object() && owner->window.object_val.get() == target.object_val.get()
+                && owner->document && document_is_detached_frame(*owner->document)) {
+                detached_target = true;
+                break;
+            }
+        }
+    }
+
     // What a click does: a checkbox changes before its listeners run.
     Activation activation;
     const bool is_click = state.type == "click" && state.field("button") != nullptr;
@@ -1485,12 +1655,14 @@ bool dispatch(Realm& realm, const JsValue& target, const JsValue& event, bool tr
     }
 
     std::shared_ptr<Event> native;
-    for (std::size_t i = path.size(); i-- > 0;) {
-        invoke_listeners(realm, state, event, path[i], true, native);
-    }
-    for (std::size_t i = 0; i < path.size(); ++i) {
-        if (!path[i].at_target && !state.bubbles) continue;
-        invoke_listeners(realm, state, event, path[i], false, native);
+    if (!detached_target) {
+        for (std::size_t i = path.size(); i-- > 0;) {
+            invoke_listeners(realm, state, event, path[i], true, native);
+        }
+        for (std::size_t i = 0; i < path.size(); ++i) {
+            if (!path[i].at_target && !state.bubbles) continue;
+            invoke_listeners(realm, state, event, path[i], false, native);
+        }
     }
 
     state.phase = 0;
@@ -1595,19 +1767,44 @@ JsValue current_event(Realm& realm) {
     return realm.part<EventsPart>().current_event;
 }
 
+// The realm's clock: milliseconds since its time origin, on the grid every
+// readable timestamp of the platform is asked to fall on.
+//
+// DOM's `Event.timeStamp` and hr-time's `performance.now()` are the same
+// quantity — a `DOMHighResTimeStamp` relative to the relevant global object's
+// time origin — so they read one function here rather than two clocks that
+// agree by luck (finding 1549: the interpreter had its own origin, taken when
+// the script started, and this part had its own, taken when the first event was
+// made, so a constructed event read about `0` while `performance.now()` read
+// about `2`, and `Event-timestamp-high-resolution.html` asked for the first to
+// lie between two samples of the second).
+//
+// The grid is the coarsening the platform puts on every timestamp a page can
+// read — a time is rounded *down* to a multiple of 5 microseconds, which is what
+// keeps a page measuring milliseconds rather than nanoseconds and is what
+// `Event-timestamp-safe-resolution.html` measures: it takes the greatest common
+// divisor of a thousand deltas between constructed events and asks that it not
+// come out under 5. Rounding *down* rather than to the nearest keeps this
+// monotonic, which is what makes `before <= event.timeStamp <= after` hold for
+// three reads of this one function. The wider grid of a cross-origin-isolated
+// cluster is not taken: the engine has no `crossOriginIsolated`, so no agent
+// cluster of it is isolated, and that stays a row of the table.
 double time_now(Realm& realm) {
     const auto elapsed = EventLoop::default_loop().now() - realm.part<EventsPart>().origin;
-    return std::chrono::duration<double, std::milli>(elapsed).count();
+    const double ms = std::chrono::duration<double, std::milli>(elapsed).count();
+    constexpr double kTicksPerMilli = 200.0; // 200 * 5 us = 1 ms
+    return std::floor(ms * kTicksPerMilli) / kTicksPerMilli;
 }
 
 JsValue call_reporting(Realm&, const JsValue& fn, const JsValue& this_value, const std::vector<JsValue>& args) {
     JsValue result;
     JsValue thrown;
+    JsIntrinsics* raised_in = nullptr;
     const bool ok = js_capture_throw([&] {
         JsScriptScope scope;
         result = js_call(fn, this_value, args);
-    }, thrown);
-    if (!ok) js_report_uncaught(thrown);
+    }, thrown, &raised_in);
+    if (!ok) js_report_uncaught(thrown, raised_in);
     return result;
 }
 
@@ -1753,6 +1950,15 @@ bool on_abort(const JsValue& signal, std::function<void()> algorithm, bool& abor
     aborted = state->aborted;
     if (!aborted && algorithm) state->algorithms.push_back(std::move(algorithm));
     return true;
+}
+
+JsValue new_abort_signal(Realm& realm) { return new_signal(realm); }
+
+void abort_signal(Realm& realm, const JsValue& signal, const JsValue& reason) { signal_abort(realm, signal, reason); }
+
+JsValue abort_signal_reason(const JsValue& signal) {
+    const AbortSignalState* state = state_of<AbortSignalState>(signal);
+    return state ? state->reason : JsValue::make_undefined();
 }
 
 void register_event_interfaces() {

@@ -1,5 +1,8 @@
 # A flow-root box's auto height does not grow to its floats
 
+**Done in Phase 1397** ([phase](../phases/1397-flow-root-float-containment.md),
+[finding](../findings/1397-flow-root-float-containment.md)).
+
 Found by Phase 1335 while probing what a ratio's height is the box's own
 against
 ([finding](../findings/1335-the-layout-sized-a-ratio-box-as-if-the-property-were-not-there.md)):
@@ -15,7 +18,8 @@ missing, and
 `LayoutBox::establishes_bfc()` (`src/layout/FloatTableLayout.cpp`) is where
 the road looks: it names floats, out-of-flow boxes, non-visible `overflow`,
 flex and grid containers, table boxes and cells, inline-blocks and flex
-items, and not a box whose style contains its layout, which `flow-root` is.
+items, and did not recognize `flow-root`. The parser had also collapsed
+`flow-root` to `Display::Block`, so layout could not recover that identity.
 The probe is kept beside Phase 1335
 ([probe-1335](../probe-1335/flow-root-auto.html), with
 `flow-root-definite.html` the control).
@@ -24,21 +28,25 @@ The same gap is why a ratio's flow-root box holding a float could not be
 pinned on that phase's page: the browser grows the ratio's 112.5 to the
 float's 300, here the ratio's answer stands alone at 112.5.
 
-**Still open:** the containment itself. `flow-root` sets
-`ComputedStyle::contains_layout`, and the row this one is akin to
-([task 1156](1156-a-box-with-a-height-of-its-own-grows-to-its-lowest-float.md))
-is about the opposite over-answer — the engine growing a float, an
-`overflow` box and an inline-block to their lowest float although they have
-a height of their own — so whoever claims one should hold the other's
-controls.
+**Done:** Phase 1397 preserves `flow-root` as `Display::FlowRoot`, makes it
+establish a BFC, and stops the empty-block self-collapse path from bypassing
+float growth. The earlier note that it set `ComputedStyle::contains_layout`
+was inaccurate; CSS layout containment is separate. The row this one is akin
+to ([task 1156](1156-a-box-with-a-height-of-its-own-grows-to-its-lowest-float.md))
+is about the opposite over-answer, and its definite-height controls remain
+unchanged. Nothing of this task's is still open.
 
 ## Files
 
-`src/layout/FloatTableLayout.cpp` (`establishes_bfc`)
+`include/litebird/css/StyleResolver.hpp`, `src/css/StyleResolver.cpp`,
+`src/layout/FloatTableLayout.cpp` (`establishes_bfc`),
+`src/layout/LayoutBox.cpp`, and
+`tests/suites/1397-flow-root-float-containment.cpp`.
 
 ## Described in
 
-CSS Display 3 §2.2 (`flow-root` establishes an independent formatting
+Phase 1397 ([phase](../phases/1397-flow-root-float-containment.md),
+[finding](../findings/1397-flow-root-float-containment.md)); CSS Display 3 §2.2 (`flow-root` establishes an independent formatting
 context); CSS 2.1 §10.6.6 (the auto height of a block formatting context
 grows to the lowest float); Chromium 158.0.8127.0 through
 `tools/watch/chrome.sh`.

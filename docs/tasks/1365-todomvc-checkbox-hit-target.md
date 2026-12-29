@@ -2,7 +2,9 @@
 
 **TodoMVC's completion checkbox center hits its sibling label.** On the December 23, 2026 rerun of the frozen November holdout-01 H4, typing `Buy mangoes` and pressing Enter added exactly one visible item and cleared the input. The frozen driver then found `.todo-list .toggle` at `(145, 225.4)`, but the hit was `label#`, not the checkbox. It refused to click a different target and stopped before the completion and `0 items left` assertions. The driver exited 0; this is a gate failure, not a crash. Chromium 131 passed the whole task; Litebird's H4 remains failed (holdout-01: 3/4).
 
-**Still open:** the checkbox center must hit the checkbox, and the frozen completion and visible-count gates must pass without changing the driver or redirecting a click on a label. The pinned TodoMVC template has an unassociated sibling `<label>` (no `for` and it does not contain the checkbox), so forwarding that label click to the checkbox would be incorrect HTML. Phase 251 fixed a separate label-activation guard for genuinely associated labels; it does not explain or fix this hit-target mismatch. Investigate checkbox/label geometry and hit testing separately from label activation.
+**Phase 1394:** fixed hit testing to separate positioned auto/zero boxes from normal flow and to choose the topmost eligible candidate at a point. The checkbox center now hits `input#` and toggles; the frozen completion and `0 items left` gates pass. The unassociated sibling `<label>` (no `for`, and it does not contain the checkbox) remains unassociated; a click on the label itself still does not toggle the checkbox. Phase 251's separate associated-label guard is unchanged. See [Phase 1394](../phases/1394-november-holdout-interactions.md) and [finding 1394](../findings/1394-holdout-interaction-state-and-targets.md).
+
+**Still open:** no frozen checkbox gate remains open. The historical pixel differences are not part of this fix.
 
 ## Files
 

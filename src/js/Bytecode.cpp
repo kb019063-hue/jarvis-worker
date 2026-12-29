@@ -1,6 +1,8 @@
 #include "litebird/js/Bytecode.hpp"
 #include "litebird/common/TerminalText.hpp"
+#include "litebird/js/BigInt.hpp"
 #include "litebird/js/JsOps.hpp"
+#include <cmath>
 #include <iomanip>
 
 namespace litebird {
@@ -16,11 +18,20 @@ size_t Chunk::write_opcode(OpCode op, int line) {
 }
 
 size_t Chunk::add_constant(JsValue value) {
-    // Deduplicate simple constants
+    // Deduplicate simple constants without collapsing signed zeroes.
     for (size_t i = 0; i < constants.size(); ++i) {
         if (constants[i].type == value.type) {
-            if (value.type == JsType::Number && constants[i].number_val == value.number_val) return i;
+            if (value.type == JsType::Number &&
+                constants[i].number_val == value.number_val &&
+                std::signbit(constants[i].number_val) == std::signbit(value.number_val)) {
+                return i;
+            }
             if (value.type == JsType::String && constants[i].string_val == value.string_val) return i;
+            if (value.type == JsType::BigInt &&
+                constants[i].big_int_value() && value.big_int_value() &&
+                bigint_equal(*constants[i].big_int_value(), *value.big_int_value())) {
+                return i;
+            }
         }
     }
     constants.push_back(std::move(value));
@@ -56,11 +67,26 @@ size_t Chunk::disassemble_instruction(std::ostream& os, size_t offset) const {
         case OpCode::OpGetGlobal:
         case OpCode::OpGetGlobalChecked:
         case OpCode::OpSetGlobal:
+        case OpCode::OpInitConstGlobal:
+        case OpCode::OpDeleteGlobal:
         case OpCode::OpGetProperty:
-        case OpCode::OpSetProperty: {
+        case OpCode::OpSetProperty:
+        case OpCode::OpDeleteProperty:
+        case OpCode::OpThrowTypeError: {
             uint8_t const_idx = code[offset + 1];
             os << " '" << terminal_safe(js_output_text(constants[const_idx].to_string()))
                << "' (idx=" << (int)const_idx << ")\n";
+            return offset + 2;
+        }
+        case OpCode::OpSetLiteralSlot: {
+            uint8_t slot = code[offset + 1];
+            uint8_t tag = code[offset + 2];
+            os << " slot=" << (int)slot << " tag=" << (int)tag << "\n";
+            return offset + 3;
+        }
+        case OpCode::OpObjectDefineAccessor: {
+            uint8_t is_setter = code[offset + 1];
+            os << (is_setter ? " set\n" : " get\n");
             return offset + 2;
         }
         case OpCode::OpGetLocal:
@@ -93,7 +119,9 @@ size_t Chunk::disassemble_instruction(std::ostream& os, size_t offset) const {
             os << " -> " << (offset + 3 - jump) << "\n";
             return offset + 3;
         }
-        case OpCode::OpCall: {
+        case OpCode::OpCall:
+        case OpCode::OpCallMethod:
+        case OpCode::OpConstruct: {
             uint8_t arg_count = code[offset + 1];
             os << " args=" << (int)arg_count << "\n";
             return offset + 2;

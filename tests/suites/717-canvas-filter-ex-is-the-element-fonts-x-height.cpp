@@ -22,8 +22,11 @@ TEST(canvas_filter_ex_is_the_element_fonts_x_height) {
     js.eval("var probe = document.createElement('canvas'); probe.width = 300; probe.height = 60;"
             "var pctx = probe.getContext('2d');"
             "pctx.font = '64px sans-serif';"
-            "var pb = (function(){ pctx.letterSpacing = '0px'; return pctx.measureText('ab').width; })();"
-            "var px_ = (function(){ pctx.letterSpacing = '1ex'; return pctx.measureText('ab').width; })();"
+            // One character, because since Phase 1483 the canvas spaces every
+            // character the last one included: `a` at `1ex` is exactly one gap,
+            // where `ab` would be two and this reading double the x-height.
+            "var pb = (function(){ pctx.letterSpacing = '0px'; return pctx.measureText('a').width; })();"
+            "var px_ = (function(){ pctx.letterSpacing = '1ex'; return pctx.measureText('a').width; })();"
             "window.xh = px_ - pb;"
             "var ctx = document.getElementById('cv').getContext('2d');"
             "var draw = function () { ctx.filter = 'none'; ctx.clearRect(0,0,120,80);"

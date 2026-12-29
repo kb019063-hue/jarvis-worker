@@ -304,6 +304,16 @@ struct ArrayBufferData {
     bool resizable{false};
     bool immutable{false};
     bool detached{false};
+    /// A WebAssembly memory works on these bytes ([[ArrayBufferDetachKey]] is
+    /// not undefined): only the memory detaches the buffer.
+    bool external{false};
+    /// A resizable external buffer grows its WebAssembly memory through this
+    /// hook instead of resizing the vector behind the memory's back.
+    ExternalBufferResize external_resize{nullptr};
+    void* external_resize_context{nullptr};
+    /// The owner that keeps an external memory (or its instance) alive while
+    /// this buffer is reachable. The hook's context is owned by that object.
+    JsObject* external_owner{nullptr};
     /// The one script object for these bytes, once one has been made: a buffer
     /// and the `buffer` of a view of it are the same object, as they are in a
     /// browser. Marked by every view that can still reach it, so the cell
@@ -612,6 +622,7 @@ public:
 
     void trace(Heap& heap) override {
         if (m_data->owner_object) heap.mark_object(m_data->owner_object);
+        if (m_data->external_owner) heap.mark_object(m_data->external_owner);
     }
 
     bool get(JsObject* self, const std::string& name, JsValue& out) override {
@@ -1418,6 +1429,8 @@ JsValue array_buffer_copy_and_detach(const JsValue& receiver, Args args,
         js_throw_type_error(std::string(what) + ": the buffer is already detached");
     if (buffer->immutable)
         js_throw_type_error(std::string(what) + ": the buffer is immutable");
+    if (buffer->external)
+        js_throw_type_error(std::string(what) + ": the buffer of a WebAssembly.Memory cannot be detached");
     const std::size_t new_byte_length = has_new_length ? parsed_length : buffer->bytes.size();
     const bool new_resizable = !make_immutable && preserve_resizability && buffer->resizable;
     const std::size_t new_max_byte_length =
@@ -1559,6 +1572,12 @@ void install_array_buffer(JsIntrinsics& intrinsics, JsEnvironment& global) {
             js_throw_type_error("ArrayBuffer.prototype.resize: the buffer is immutable");
         if (new_byte_length > buffer->max_byte_length)
             js_throw_range_error("ArrayBuffer.prototype.resize: newByteLength exceeds maxByteLength");
+        if (buffer->external) {
+            if (!buffer->external_resize)
+                js_throw_type_error("ArrayBuffer.prototype.resize: the external buffer cannot be resized");
+            buffer->external_resize(buffer->external_resize_context, new_byte_length);
+            return JsValue::make_undefined();
+        }
         buffer->bytes.resize(new_byte_length, 0);
         return JsValue::make_undefined();
     });
@@ -2329,24 +2348,27 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
         // must be a typed array, so `call(42)`, `call({length:1,0:5})`, an
         // ArrayBuffer and a DataView are TypeErrors where Array's boxes the
         // primitive and joins it.
-        js_define_hidden(proto, "toLocaleString", js_make_method("toLocaleString", 0, [](Args) {
+        js_define_hidden(proto, "toLocaleString", js_make_method("toLocaleString", 0, [](Args args) {
             auto data = require_view(JsValue::current_this(), "TypedArray.prototype.toLocaleString");
             // [[ArrayLength]], the internal slot, never a `length` property a
             // script may have redefined (test262's
             // get-length-uses-internal-arraylength).
+            const JsValue locales = js_arg(args, 0);
+            const JsValue options = js_arg(args, 1);
             const std::size_t len = effective_length(*data);
             std::string out;
             for (std::size_t i = 0; i < len; ++i) {
                 if (i) out += ",";
-                // Invoke boxes the element, so a method that answers
-                // `typeof this` sees "number" and not "object".
-                JsValue boxed = js_to_object(read_live(*data, i));
-                JsValue method = boxed.get_property("toLocaleString");
+                const JsValue element = read_live(*data, i);
+                // If a shrinking RAB made this index out of bounds, ECMA-262
+                // treats the missing element as undefined -> "".
+                if (element.is_nullish()) continue;
+                JsValue method = element.get_property("toLocaleString");
                 if (!method.is_function()) {
                     js_throw_type_error(
                         "TypedArray.prototype.toLocaleString: the element has no toLocaleString");
                 }
-                out += js_to_string(method.call_with_this(boxed, {}));
+                out += js_to_string(method.call_with_this(element, {locales, options}));
             }
             return JsValue::make_string(out);
         }));
@@ -3334,7 +3356,7 @@ JsObject* typed_array_prototype_for(int element_type) {
 
 bool array_buffer_is_transferable(const JsValue& value) {
     const auto buffer = buffer_of(value);
-    return buffer && !buffer->detached && !buffer->immutable;
+    return buffer && !buffer->detached && !buffer->immutable && !buffer->external;
 }
 
 bool value_is_array_buffer(const JsValue& value) {
@@ -3344,7 +3366,7 @@ bool value_is_array_buffer(const JsValue& value) {
 bool array_buffer_transfer_into(const JsValue& source, const JsValue& target) {
     const auto from = buffer_of(source);
     const auto to = buffer_of(target);
-    if (!from || !to || from == to || from->detached || from->immutable) return false;
+    if (!from || !to || from == to || from->detached || from->immutable || from->external) return false;
     to->bytes = std::move(from->bytes);
     to->max_byte_length = from->max_byte_length;
     to->resizable = from->resizable;
@@ -3357,7 +3379,7 @@ bool array_buffer_transfer_into(const JsValue& source, const JsValue& target) {
 
 bool array_buffer_transfer(const JsValue& value, JsValue& out) {
     auto buffer = buffer_of(value);
-    if (!buffer || buffer->detached || buffer->immutable) return false;
+    if (!buffer || buffer->detached || buffer->immutable || buffer->external) return false;
     auto next = std::make_shared<ArrayBufferData>();
     next->bytes = std::move(buffer->bytes);
     next->max_byte_length = next->bytes.size();
@@ -3367,6 +3389,43 @@ bool array_buffer_transfer(const JsValue& value, JsValue& out) {
     out = make_buffer_object(next);
     return true;
 }
+
+JsValue array_buffer_over_external(std::shared_ptr<std::vector<std::uint8_t>>& bytes, bool resizable,
+                                   std::size_t max_byte_length, ExternalBufferResize resize,
+                                   void* resize_context, JsObject* external_owner) {
+    auto data = std::make_shared<ArrayBufferData>();
+    data->bytes = std::move(*bytes);
+    data->resizable = resizable;
+    data->max_byte_length = resizable ? max_byte_length : data->bytes.size();
+    if (resizable && data->max_byte_length < data->bytes.size())
+        js_throw_range_error("ArrayBuffer: maximum is below its byte length");
+    data->external = true;
+    data->external_resize = resize;
+    data->external_resize_context = resize_context;
+    data->external_owner = external_owner;
+    bytes = std::shared_ptr<std::vector<std::uint8_t>>(data, &data->bytes);
+    return make_buffer_object(data);
+}
+
+void array_buffer_release_external(const JsValue& buffer, std::shared_ptr<std::vector<std::uint8_t>>& bytes) {
+    const auto data = buffer_of(buffer);
+    if (!data || !data->external) return;
+    bytes = std::make_shared<std::vector<std::uint8_t>>(std::move(data->bytes));
+    data->bytes.clear();
+    data->max_byte_length = 0;
+    data->external_resize = nullptr;
+    data->external_resize_context = nullptr;
+    data->external_owner = nullptr;
+    data->detached = true;
+}
+
+bool array_buffer_is_resizable(const JsValue& value) {
+    const auto data = buffer_of(value);
+    return data && data->resizable;
+}
+
+JsValue bigint_from_raw64(std::uint64_t raw, bool is_signed) { return raw_to_bigint_js(raw, is_signed); }
+std::uint64_t bigint_to_raw64(const JsValue& value) { return bigint_to_uint64(to_bigint_element(value)); }
 
 void install_typed_array_builtins(JsEnvironment& global) {
     JsIntrinsics& intrinsics = JsIntrinsics::get();

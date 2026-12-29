@@ -50,7 +50,10 @@ function roots1638(){
   customElements.define('after-shadow-1638-'+n,After1638);var e2=document.createElement('after-shadow-1638-'+n);line(mode+' root after internals',[e2.before1638,e2.seen1638,e2.i1638.shadowRoot===e2.root1638]);
   var late=document.createElement('late-shadow-1638-'+n);var lateRoot=late.attachShadow({mode:mode});document.body.appendChild(late);
   class Late1638 extends HTMLElement{constructor(){super();this.i1638=this.attachInternals();this.seen1638=this.i1638.shadowRoot===lateRoot;}}
-  customElements.define('late-shadow-1638-'+n,Late1638);line(mode+' root before upgrade',[late instanceof Late1638,late.seen1638,late.i1638.shadowRoot===lateRoot,late.i1638.shadowRoot===null]);
+  customElements.define('late-shadow-1638-'+n,Late1638);line(mode+' root before upgrade',[late instanceof Late1638,late.seen1638,late.i1638.shadowRoot===lateRoot,late.i1638.shadowRoot===null,late.shadowRoot===lateRoot]);
+  var fresh=document.createElement('fresh-upgrade-shadow-1638-'+n);document.body.appendChild(fresh);
+  class Fresh1638 extends HTMLElement{constructor(){super();this.i1638=this.attachInternals();this.before1638=this.i1638.shadowRoot===null;this.root1638=this.attachShadow({mode:mode});this.seen1638=this.i1638.shadowRoot===this.root1638;}}
+  customElements.define('fresh-upgrade-shadow-1638-'+n,Fresh1638);line(mode+' root during upgrade',[fresh instanceof Fresh1638,fresh.before1638,fresh.seen1638,fresh.i1638.shadowRoot===fresh.root1638]);
  });
  first.role='button';first.ariaLabel='unchanged';line('ARIA defaults preserved',[first.role,first.ariaLabel,first.shadowRoot===firstRoot]);
  return result;
@@ -116,11 +119,55 @@ own property shadows not state => ["expando",true]
 delete own restores getter => true
 open root before internals => [true,true]
 open root after internals => [true,true,true]
-open root before upgrade => [true,false,false,true]
+open root before upgrade => [true,false,false,true,true]
+open root during upgrade => [true,true,true,true]
 closed root before internals => [true,true]
 closed root after internals => [true,true,true]
-closed root before upgrade => [true,false,false,true]
+closed root before upgrade => [true,false,false,true,false]
+closed root during upgrade => [true,true,true,true]
 ARIA defaults preserved => ["button","unchanged",true])EXPECTED";
     if (actual != expected) std::cerr << "internals shadow snapshots:\n" << actual << "\n";
     assert(actual == expected);
+
+    // A root with availability false is not exposed even if its host later
+    // becomes custom. Nor does the getter cache an earlier null or root.
+    {
+        JsValue target = page.js.eval("document.createElement('root-host-1638')");
+        auto element = std::static_pointer_cast<Element>(target.object_val->dom_node);
+        JsValue internals = target.get_property("attachInternals").call_with_this(target, {});
+        auto root = element->attach_shadow("closed");
+        assert(!root->available_to_element_internals());
+        assert(internals.get_property("shadowRoot").is_nullish());
+        root->set_available_to_element_internals(true);
+        JsValue exposed = internals.get_property("shadowRoot");
+        assert(exposed.object_val && exposed.object_val->dom_node == root);
+        root->set_available_to_element_internals(false);
+        assert(internals.get_property("shadowRoot").is_nullish());
+        auto* home = dom::realm_if_any(*element);
+        assert(home);
+        element->set_custom_state(CustomElementState::FailedUpgrade);
+        assert(!dom::custom_element_has_internals_state(*home, *element));
+        element->set_custom_state(CustomElementState::Custom);
+        assert(dom::custom_element_has_internals_state(*home, *element));
+        assert(internals.get_property("shadowRoot").is_nullish());
+    }
+    // Internals retains target -> closed root through collector tracing, but
+    // dropping the last script handle releases both, without native cycles.
+    std::weak_ptr<Node> weak_host, weak_root;
+    JsValue held;
+    {
+        JsValue target = page.js.eval("(function(){var e=document.createElement('root-host-1638');e.attachShadow({mode:'closed'});return e;})()");
+        weak_host = target.object_val->dom_node;
+        held = target.get_property("attachInternals").call_with_this(target, {});
+        JsValue root = held.get_property("shadowRoot");
+        weak_root = root.object_val->dom_node;
+    }
+    auto& heap = Heap::default_heap();
+    heap.register_root(&held);
+    heap.collect_garbage();
+    assert(!weak_host.expired() && !weak_root.expired());
+    held = JsValue::make_undefined();
+    heap.unregister_root(&held);
+    heap.collect_garbage();
+    assert(weak_host.expired() && weak_root.expired());
 }

@@ -46,7 +46,10 @@ function roots1638(){
   customElements.define('after-shadow-1638-'+n,After1638);var e2=document.createElement('after-shadow-1638-'+n);line(mode+' root after internals',[e2.before1638,e2.seen1638,e2.i1638.shadowRoot===e2.root1638]);
   var late=document.createElement('late-shadow-1638-'+n);var lateRoot=late.attachShadow({mode:mode});document.body.appendChild(late);
   class Late1638 extends HTMLElement{constructor(){super();this.i1638=this.attachInternals();this.seen1638=this.i1638.shadowRoot===lateRoot;}}
-  customElements.define('late-shadow-1638-'+n,Late1638);line(mode+' root before upgrade',[late instanceof Late1638,late.seen1638,late.i1638.shadowRoot===lateRoot,late.i1638.shadowRoot===null]);
+  customElements.define('late-shadow-1638-'+n,Late1638);line(mode+' root before upgrade',[late instanceof Late1638,late.seen1638,late.i1638.shadowRoot===lateRoot,late.i1638.shadowRoot===null,late.shadowRoot===lateRoot]);
+  var fresh=document.createElement('fresh-upgrade-shadow-1638-'+n);document.body.appendChild(fresh);
+  class Fresh1638 extends HTMLElement{constructor(){super();this.i1638=this.attachInternals();this.before1638=this.i1638.shadowRoot===null;this.root1638=this.attachShadow({mode:mode});this.seen1638=this.i1638.shadowRoot===this.root1638;}}
+  customElements.define('fresh-upgrade-shadow-1638-'+n,Fresh1638);line(mode+' root during upgrade',[fresh instanceof Fresh1638,fresh.before1638,fresh.seen1638,fresh.i1638.shadowRoot===fresh.root1638]);
  });
  first.role='button';first.ariaLabel='unchanged';line('ARIA defaults preserved',[first.role,first.ariaLabel,first.shadowRoot===firstRoot]);
  return result;

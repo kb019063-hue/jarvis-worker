@@ -1,0 +1,65 @@
+# Phase 1577: five more Element ARIA reference arrays
+
+Agent: Bramble. Pull request #1577. Roadmap row 34, following Phases 1421,
+1511 and 1533.
+
+## Scope
+
+Add `ariaDescribedByElements`, `ariaDetailsElements`,
+`ariaErrorMessageElements`, `ariaFlowToElements` and `ariaLabelledByElements`.
+They use the same reflected nullable FrozenArray contract as
+`ariaControlsElements`, but each relationship has independent explicit state,
+content-attribute invalidation and snapshot identity. The existing controls
+API and single-element active-descendant API must remain unchanged.
+
+The initial claim included `ariaOwnsElements`; an independent Chromium 158
+probe showed it has no accessor (assignments are expandos) despite current
+WAI-ARIA IDL listing it. It remains open. This phase seeks no standard-leading
+exception, and does not silently implement a browser-absent property.
+ElementInternals, accessible role/name/tree construction, notification delivery
+and assistive-technology integration are also outside scope.
+
+## Independent reference
+
+`tests/computed/1577-aria-arrays.{html,js}` parameterizes the independent
+Phase 1533 page across the five new relationships and controls, with isolated
+page content and per-run custom element definitions. An additional same-source
+lane checks all relationships together: cache objects must not alias, changing
+one content attribute must not clear another explicit list, and ID target
+movement must refresh each cache independently. Chromium 158.0.0 supplies
+795 snapshots before implementation.
+
+The probes cover missing/null versus present-empty, ASCII IDREFS splitting,
+order and duplicate IDs, native attributes/Attr/namespaces, frozen descriptors
+and mutation refusal, snapshot/cache identity, weak/scope behavior, moves,
+adoption, fragments and nested/closed shadow roots, clones, XML/SVG/MathML,
+CE reactions and mutation records, true Array versus arguments/custom
+iterables, conversion atomicity, authored throws and GC during conversion.
+
+Sources: [WAI-ARIA ARIAMixin](https://github.com/w3c/aria/blob/7c5538393f1653df2170e16c5912f1e4ba4bc71b/index.html)
+lists the nullable FrozenArray members; [WHATWG HTML](https://github.com/whatwg/html/blob/dfb63a41172a0a91253f9165cf6db69cd6a396ca/source)
+defines reflected FrozenArray and attribute-change algorithms.
+
+On main `d8a47738d`, the browser trial reports 795 questions, 601 differences.
+The existing controls lane agrees; the five additional accessors are absent.
+The baseline was built and preserved before implementation.
+
+As in Phase 1533, the browser collapses duplicates in explicit assignments
+but retains repeated IDREFS, true Arrays bypass a replaced iterator, and
+failed iterable conversion does not invoke iterator.return. These measured
+interoperability choices are inherited, not claimed as literal specification
+coverage where the text differs. No semantic accessibility is inferred from
+raw reflection.
+
+## Implementation and verification
+
+Pending. The independent browser reference is complete; baseline negative
+control, implementation, native suite, browser trial, plain regressions,
+focused sanitizer, exclusive fuzz and costs are not yet claimed complete.
+
+## Still open
+
+`ariaOwnsElements` remains browser-absent, despite appearing in WAI-ARIA IDL.
+ElementInternals and actual accessibility semantics/integration remain in the
+Phase 1421 task. The Phase 1533 style-only control/follow-up is unrelated and
+must not be folded into this work.

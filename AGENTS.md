@@ -712,7 +712,7 @@ was when the last watch ended.
 | | | | |
 | [Accessibility beyond Element’s ARIA string reflection](docs/tasks/1421-accessibility-beyond-aria-strings.md) | `src/js/DomElementBindings.cpp`, `src/js/DomHtmlBindings.cpp`, `include/litebird/dom/Element.hpp` | Phase 1421 | L |
 | | | | |
-| **A CSSOM rewrite after restoring style keeps the rounded integer** ([task](docs/tasks/1533-a-cssom-rewrite-after-restoring-style-keeps-the-rounded-integer.md)) | | | |
+| ~~**A CSSOM rewrite after restoring style keeps the rounded integer**~~ **Done in Phase 1599** ([phase](docs/phases/1599-a-cssom-rewrite-after-restoring-style-keeps-the-rounded-integer.md), [finding](docs/findings/1599-the-style-wrapper-kept-a-block-the-attribute-had-lost.md)) ([task](docs/tasks/1533-a-cssom-rewrite-after-restoring-style-keeps-the-rounded-integer.md)) | | | |
 | | | | |
 | **`font-variant`'s other components are dropped** ([task](docs/tasks/1349-small-caps-a-font-does-not-have.md)) | | [phase 1349](docs/phases/1349-font-variant-caps-asks-the-font-for-its-caps.md), [phase 1395](docs/phases/1395-small-caps-a-font-does-not-have-are-synthesized.md), [phase 1487](docs/phases/1487-font-feature-settings-asks-the-font-for-its-caps.md) (the raw tags), [phase 1506](docs/phases/1506-canvas-synthesised-caps-paint-at-the-size-they-measure.md) | found by 1349 |
 | | | | |

@@ -18321,7 +18321,23 @@ bool parse_inserted_rule(const std::string& text, SheetRulePtr& out, const Selec
     // would refuse it. `@layer a, b;` is a rule the references take at the
     // top of a sheet or inside a group, and `@import url(x.css);` at the
     // front of a sheet: the position is the caller's to have checked.
-    if (trimmed[first] == '@' && trimmed.find('{') == std::string::npos) {
+    // A brace inside a quoted string (`@import url("data:text/css,p{}")`) does
+    // not open a block: only a brace outside the quotes makes it a block rule.
+    auto has_block_brace = [&]() {
+        char quote = 0;
+        for (std::size_t k = first; k < trimmed.size(); ++k) {
+            const char c = trimmed[k];
+            if (quote) {
+                if (c == '\\' && k + 1 < trimmed.size()) ++k;
+                else if (c == quote) quote = 0;
+                continue;
+            }
+            if (c == '"' || c == '\'') quote = c;
+            else if (c == '{') return true;
+        }
+        return false;
+    };
+    if (trimmed[first] == '@' && !has_block_brace()) {
         const std::string lower = ascii_lower(trimmed.substr(first));
         auto keyword_is = [&](const char* name) {
             const std::string keyword(name);

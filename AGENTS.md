@@ -787,7 +787,7 @@ was when the last watch ended.
 | | | | |
 | **What a function is, in small** ([task](docs/tasks/what-a-function-is-in-small.md)) | | | |
 | | | | |
-| ~~**Date's GMT and UTC names denote the same function since Phase 566**~~ **Done in Phase 566** ([phase](docs/phases/566-date-gmt-alias.md), [finding](docs/findings/566-date-gmt-was-a-wrapper.md)) ([task](docs/tasks/dates-gmt-and-utc-names-denote-the-same-function-since.md)) | | | |
+| **Date's GMT and UTC names denote the same function since Phase 566** ([task](docs/tasks/dates-gmt-and-utc-names-denote-the-same-function-since.md)) | | | |
 | | | | |
 | ~~**The legacy Date year setter exists since Phase 576**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/the-legacy-date-year-setter-exists-since-phase-576.md)) | | | |
 | | | | |
@@ -854,7 +854,7 @@ was when the last watch ended.
 | | | | |
 | **A float that comes after text on its line stands a line down and the text after it wraps, and since Phase 940 that reaches a floated `span`, link or inline-block too; an absolutely positioned element with no offsets stands at the start of its line** ([task](docs/tasks/957-a-float-after-text-on-its-line-stands-a-line-down.md)) | | | |
 | | | | |
-| ~~**A multi-layer `background` keeps its relative urls, and a `border-image` shorthand is not read back in full**~~ **Done in Phases 963 and 1522** ([task](docs/tasks/963-a-layered-background-and-a-border-image-keep-their-text.md)) | | | |
+| **A multi-layer `background` keeps its relative urls, and a `border-image` shorthand is not read back in full** ([task](docs/tasks/963-a-layered-background-and-a-border-image-keep-their-text.md)) | | | |
 | | | | |
 | **Images are sampled bilinearly since Phase 382, and the two properties that choose it exist; since Phase 885 a footprint wider than the 64-tile-pixel bound takes a mip level, for `drawImage` and patterns alike, and a parallelogram-aware sampler for a shear's box remains open.** ([task](docs/tasks/images-are-sampled-bilinearly-since-phase-382-and-the-two.md)) | | | |
 | | | | |
@@ -902,7 +902,7 @@ was when the last watch ended.
 | | | | |
 | **The record of a written sheet ends when the browser's sheet does** ([task](docs/tasks/1107-the-record-of-a-written-sheet-ends-when-the-browsers-does.md)) | | | |
 | | | | |
-| ~~**An `inline-flex` or `inline-grid` box is laid out as a block-level box: it is as wide as its containing block**~~ **Done in Phase 1181** ([task](docs/tasks/990-an-inline-flex-or-inline-grid-box-is-laid-out-as-a-block-level-box.md)) | | | |
+| **An `inline-flex` or `inline-grid` box is laid out as a block-level box: it is as wide as its containing block** ([task](docs/tasks/990-an-inline-flex-or-inline-grid-box-is-laid-out-as-a-block-level-box.md)) | | | |
 | | | | |
 | **`font: inherit` on a `button` is not applied by the layout: the user-agent font stays** ([task](docs/tasks/990-font-inherit-on-a-button-is-not-applied-by-the-layout.md)) | | | |
 | | | | |
@@ -912,13 +912,13 @@ was when the last watch ended.
 | | | | |
 | **The widest word is estimated at 0.55em a character, so a min-content width is narrower than the word** ([task](docs/tasks/990-the-widest-word-is-estimated-at-0-55em-a-character.md)) | | | |
 | | | | |
-| ~~**An inline generated box collapses the text that `white-space: pre` keeps**~~ **Done in Phase 1217** ([phase](docs/phases/1217-a-generated-runs-white-space-is-kept.md), [finding](docs/findings/1217-a-generated-runs-text-was-always-collapsed.md)) ([task](docs/tasks/990-an-inline-generated-box-collapses-white-space-pre-text.md)) | | | |
+| **An inline generated box collapses the text that `white-space: pre` keeps** ([task](docs/tasks/990-an-inline-generated-box-collapses-white-space-pre-text.md)) | | | |
 | | | | |
 | **A generated box's used size is not answered for `counter()`, `counters()`, `open-quote` or `var()` content, nor for `pre-line` text** ([task](docs/tasks/990-a-generated-boxs-used-size-is-not-answered-for-counter-content.md)) | | | |
 | | | | |
-| ~~**A grid container lays its raw text out at `line-height: normal`**~~ **Done in Phases 1135 and 1276** ([task](docs/tasks/990-a-flex-or-grid-container-lays-raw-text-out-at-line-height-normal.md)) | | | |
+| **A grid container lays its raw text out at `line-height: normal`** ([task](docs/tasks/990-a-flex-or-grid-container-lays-raw-text-out-at-line-height-normal.md)) | | | |
 | | | | |
-| ~~**An inline box's rectangle is as tall as its line-height, where Chromium 158 gives the font's own height**~~ **Done in Phases 1212, 1253 and 1422** ([task](docs/tasks/990-an-inline-boxs-rectangle-is-a-line-height-tall.md)) | | | |
+| **An inline box's rectangle is as tall as its line-height, where Chromium 158 gives the font's own height** ([task](docs/tasks/990-an-inline-boxs-rectangle-is-a-line-height-tall.md)) | | | |
 | | | | |
 | **A line box is as tall as its strut's line-height, not as the face's ink that spills out of it; since Phase 1503 a short replaced inline no longer shortens the line — a 4px picture in `font:16px/8px monospace` is 9 tall, as Chromium 158 answers, and 22 of 22 ladder rows agree** ([task](docs/tasks/a-line-box-is-as-tall-as-its-struts-line-height-not-as-the.md)) | | | |
 | | | | |
@@ -979,9 +979,9 @@ was when the last watch ended.
 | | | | |
 | **A native called from another realm runs in the caller's realm** ([task](docs/tasks/1530-a-native-called-from-another-realm-runs-in-the-callers.md)) | src/js/JsValue.cpp | | the page's `JSON.parse` and `Object.assign` throw the frame's error when a frame calls them, found and not fixed by Phase 1530; the other direction is fixed and measured |
 | | | | |
-| ~~**A private name minted in another realm is the same slot**~~ **Done in Phase 1490** ([phase](docs/phases/1490-private-brand-is-not-shared-between-realms.md), [finding](docs/findings/1490-the-serial-reset-in-every-realm-so-two-realms-minted-one-brand.md)) ([task](docs/tasks/1490-a-private-name-minted-in-another-realm-is-the-same-slot.md)) | | | |
+| **A private name minted in another realm is the same slot** ([task](docs/tasks/1490-a-private-name-minted-in-another-realm-is-the-same-slot.md)) | include/litebird/js/JsInterpreter.hpp | [phase 1490](docs/phases/1490-private-brand-is-not-shared-between-realms.md), [finding 1490](docs/findings/1490-the-serial-reset-in-every-realm-so-two-realms-minted-one-brand.md) | 10 test262 realm brand-check tests gained; each realm's first class minted serial 1, so two realms' `#m` were one slot and the brand check waved foreign instances through |
 | | | | |
-| ~~**A field named `get` or `set` before a generator did not parse**~~ **Done in Phase 1510** ([task](docs/tasks/1510-a-field-named-get-or-set-before-a-generator-did-not-parse.md)) | | | |
+| **A field named `get` or `set` before a generator did not parse** ([task](docs/tasks/1510-a-field-named-get-or-set-before-a-generator-did-not-parse.md)) | src/js/JsParser.cpp | [phase 1510](docs/phases/1510-a-field-named-get-or-set-before-a-generator-parses.md), [finding 1510](docs/findings/1510-get-was-an-accessor-modifier-unless-a-name-followed.md) | 2 test262 grammar tests gained; `get` was taken as a getter modifier before `*`, which cannot start a ClassElementName, so the field name needs the line break ASI gives it |
 | | | | |
 | **`apply` throws the caller's realm's TypeError** ([task](docs/tasks/1540-apply-throws-the-callers-realms-typeerror.md)) | src/js/BuiltinsObject.cpp | [phase 1540](docs/phases/1540-apply-and-call-throw-their-own-realms-typeerror.md), [finding 1540](docs/findings/1540-the-current-realm-was-asked-for-the-error.md) | 2 test262 cross-realm apply tests gained (`built-ins/Function` 507/509); the installing realm's %TypeError.prototype% is captured at the call/apply definitions, as the stack setter captures its home |
 | | | | |

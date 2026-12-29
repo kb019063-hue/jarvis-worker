@@ -1,7 +1,7 @@
-# Finding 1570: a worker's reply went to the wrong page
+# Finding 1576: a worker's reply went to the wrong page
 
-- **Phase:** [1570](../phases/1570-service-workers-exchange-messages-with-their-pages.md)
-- **Suite:** `tests/suites/1570-service-workers-exchange-messages.cpp`
+- **Phase:** [1576](../phases/1576-service-workers-exchange-messages-with-their-pages.md)
+- **Suite:** `tests/suites/1576-service-workers-exchange-messages.cpp`
 - **Date:** 2026-12-29
 
 ## What a page saw
@@ -47,7 +47,7 @@ page's messages were attributed to it.
    their malloc arenas) for the remaining ~900 suites of `make
    test`, which in a small sandbox is enough to OOM-kill the run
    near the end -- and to starve timing-sensitive suites on the
-   way. `registration.unregister()` now exists (Phase 1570), the
+   way. `registration.unregister()` now exists (Phase 1576), the
    suite calls it at the end of every block, and it also drops the
    registration's GC root provider, without which the registration
    and its wrapper would be rooted for the life of the process.

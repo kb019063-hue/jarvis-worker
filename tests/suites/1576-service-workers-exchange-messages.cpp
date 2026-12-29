@@ -1,4 +1,4 @@
-// Phase 1570, finding 1570: service workers exchange messages with
+// Phase 1576, finding 1576: service workers exchange messages with
 // their clients (step 5 of
 // docs/tasks/1368-service-workers-do-not-exist.md). A page postMessages
 // its worker (ServiceWorker.postMessage; the worker's message event

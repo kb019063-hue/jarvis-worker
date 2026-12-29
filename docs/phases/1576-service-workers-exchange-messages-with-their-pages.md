@@ -1,6 +1,6 @@
-# Phase 1570: service workers exchange messages with their pages
+# Phase 1576: service workers exchange messages with their pages
 
-[Finding 1570](../findings/1570-a-workers-reply-went-to-the-wrong-page.md).
+[Finding 1576](../findings/1576-a-workers-reply-went-to-the-wrong-page.md).
 What is left is [its task](../tasks/1368-service-workers-do-not-exist.md).
 
 ## What was wrong
@@ -63,7 +63,7 @@ Then the disk is the last step of
 
 ## Measured
 
-The new suite, `tests/suites/1570-service-workers-exchange-messages.cpp`,
+The new suite, `tests/suites/1576-service-workers-exchange-messages.cpp`,
 serves scripts in-process, in five blocks: page-to-worker and
 worker-to-page echo (`data` and `origin` both ways, `source.url`,
 `source.type`, `source.id`, empty `ports`, and the container event's

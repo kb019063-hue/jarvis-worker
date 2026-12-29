@@ -101,6 +101,8 @@ TEST(svg_stroke_dasharray_follows_the_document_cascade) {
     assert(ink(negative_percentage, 27, 40) && ink(negative_percentage, 37, 40));
     const auto negative_mixed = render(sheet("line{stroke-dasharray:calc(10px - 100%)}"), dashed);
     assert(ink(negative_mixed, 27, 40) && ink(negative_mixed, 37, 40));
+    const auto negative_literal_calc = render(sheet("line{stroke-dasharray:calc(-10px)}"), dashed);
+    assert(ink(negative_literal_calc, 27, 40) && ink(negative_literal_calc, 37, 40));
 
     // `all` expands to dasharray too. Restore the other paint properties
     // after the shorthand so these probes isolate the dash list.

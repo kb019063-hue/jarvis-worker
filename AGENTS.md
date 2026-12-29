@@ -699,7 +699,7 @@ was when the last watch ended.
 | | | | |
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
 | | | | |
-| **A url token that holds a parenthesis ends the declaration that holds it, and an unclosed `var(` at the end of a value** ([task](docs/tasks/1656-a-url-token-that-holds-a-paren-is-refused.md)) | | | |
+| **A url token that holds a parenthesis ends the declaration that holds it** ([task](docs/tasks/1656-a-url-token-that-holds-a-paren-is-refused.md)) | | | |
 | | | | |
 | **Comment token boundaries outside concrete margin separators** ([task](docs/tasks/1315-comment-token-boundaries.md)) | | | |
 | | | | |

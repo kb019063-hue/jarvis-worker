@@ -7,8 +7,8 @@ CSS Syntax 3 §4.3.6 makes a `url(` whose unquoted value holds a `(`, a quote, o
 whitespace followed by anything but `)` a **bad url token**, and §4.3.7 leaves a
 function call that never closes. Finding 1514 measured what Phase 1555 left open:
 `--x: url(var(--y))` is refused by both references at every door and kept here, and
-the unterminated `--x: var(--y` written to a `style` attribute is kept by both and
-refused here. `css_url_token_end` (`include/litebird/css/CssText.hpp:226`) already
+the unterminated `margin-top: var(--y` written to a `style` attribute is a declaration
+for both (`style.length` 3, computed `5px`) and dropped here. `css_url_token_end` (`include/litebird/css/CssText.hpp:226`) already
 marks the first bad, so the question is what the doors do with the mark.
 
 Each shape is read at eight doors, and the run is graded by the machinery of
@@ -87,6 +87,13 @@ SHAPES = [
     ("eof-nested", "--x", "url(a(b)", "margin-top"),
     ("closed-fb", "--x", "var(--nope, url(a(b)))", "margin-top"),
     ("closed-fb-mt", "margin-top", "var(--y, url(a(b)))", ""),
+    # a url that never finds its `)`: nothing is left over, so the declaration stands
+    ("eof-open", "--x", "url(a", ""),
+    ("eof-ws", "--x", "url(a b", ""),
+    ("eof-quote", "--x", 'url("a.png', ""),
+    ("eof-paren", "--x", "url(a(b", ""),
+    # the row's `g`: a bad url that swallows the declarations written after it
+    ("open-color", "--x", "url(a; color: red", ""),
 ]
 
 DOORS = ["sp", "cx", "txt", "cssText", "len", "rule", "api", "use"]
@@ -125,7 +132,11 @@ def build_case(index: int, name: str, prop: str, value: str, use: str) -> dict:
 
 def main() -> int:
     cases = [build_case(i + 1, *shape) for i, shape in enumerate(SHAPES)]
-    args = argparse.Namespace(binary=str(REPO / "build" / "litebird"),
+    ap = argparse.ArgumentParser(prog="1656-bad-url-token-probe.py", add_help=True)
+    ap.add_argument("--binary", default=str(REPO / "build" / "litebird"),
+                    help="the engine to ask; pass main's binary to measure what the row mends")
+    opts = ap.parse_args()
+    args = argparse.Namespace(binary=opts.binary,
                               jsdom=str(REPO / "build" / "jsdom"),
                               reference=str(REPO / "build" / "reference"),
                               jobs=2, timeout=60)

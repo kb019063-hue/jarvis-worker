@@ -4,8 +4,9 @@ Phase 1555 made one scan answer where a `var()` call is written, and finding 151
 substitution scanner was the whole of what was left. It was not. The trial page #1613 put in
 the tree still reported nine of its 296 lines apart from Chromium 158.0.8127.0 on the landed
 tree, five of them `--x: url(var(--y))`; and `tools/computed/1656-bad-url-token-probe.py`,
-which asks the same shapes of jsdom 31.0.0 and Chromium 158.0.8127.0 as well, found **63 of
-311 graded reads where both references agree and this engine differed**. The finding's own
+which asks the same shapes of jsdom 31.0.0 and Chromium 158.0.8127.0 as well, found **116 of
+346 graded reads where both references agree and this engine differed** (45 shapes, measured on
+main `6ac3139`); after this branch the same instrument reports **2**. The finding's own
 line — that the two references "part company over the unterminated one" and that an escaped
 parenthesis is the reason `--x: url(a\28 b)` was held back — was a wrong measurement: they
 agree on both, and the second one this engine refused because of how the url scan read a
@@ -15,13 +16,16 @@ backslash.
 
 `url(` is no function of the value's own. CSS Syntax 3 §4.3.6 makes an unquoted url whose text
 holds a `(`, a quote, or whitespace followed by anything but `)` a **bad url token**, §4.3.7
-consumes its remnants to the next `)` and reconsumes that character, and the closer left over
-at the top level is one §5.4.1 will not have: the declaration is none. So `--x: url(var(--y))`
-is the token `url(var(--y)` and a `)` — refused at the attribute, in the computed read, in
-`cssText`, in a sheet rule and through `setProperty`, with `style.length` saying 3 where this
-engine said 4. The refusal carries `url(a(b)c)`, `url((a))`, `url((a)b)`, `url( var(--y) )`,
-`url(data:x(y)z)`, `url(a b)`, `url(a` (whose remnant runs to the end and takes the
-declarations after it along), a bad url in a fallback, and a bad url in a regular property:
+consumes such a token's remnants to the next `)` (reconsuming that character) or to the end of
+the input, and §5.4.1 gives no `<declaration-value>` to a declaration that holds one — a
+`<bad-url-token>` is in the list of tokens a declaration value may not contain, so the answer
+does not depend on what stands after it: the declaration is none. So `--x: url(var(--y))` is the
+token `url(var(--y)` and a `)` — refused at the attribute, in the computed read, in `cssText`,
+in a sheet rule and through `setProperty`, with `style.length` saying 3 where this engine said
+4. The refusal carries `url(a(b)c)`, `url((a))`, `url((a)b)`, `url( var(--y) )`,
+`url(data:x(y)z)`, `url(a b)`, `url(a b`, `url(a(b` and `url(a; color: red` (whose remnant runs
+to the end of the input and takes the declarations after it along, so the `color` is gone with
+it), a bad url in a fallback, and a bad url in a regular property:
 `background-image: url(image-set(a))`, `background-image: url(var(--y))`,
 `margin-top: var(--y, url(a(b)))`, `color: url(var(--y))`.
 
@@ -29,13 +33,18 @@ declarations after it along), a bad url in a fallback, and a bad url in a regula
 the tokenizer's own `css_opens_ident`, `css_consume_ident`, `css_consume_number`,
 `css_consume_escape` and `css_url_token_end`, so a `\75 rl(a(b)` is a url while `@url(a(b))`,
 `#url(a(b))`, `url("a(b")` and `url(a)` are not, and a url inside another function
-(`func(url(a(b)))`) is still read. Four doors ask it: `CssParser::parse_declaration` (a sheet),
+(`func(url(a(b)))`) is still read. What makes a url bad is §4.3.6's own list, and nothing else:
+the addresses that never meet it are `<url-token>`s however they end — `url(a`, `url(a.png` and
+`url("a.png` reach the end of the input without a `(` in the text and without whitespace before
+anything but `)`, so they are values, which is what `tests/suites/1136-a-mask-image-that-is-no-image-is-refused.cpp`
+has recorded since Phase 1136 and what both references do — and the ones that meet it are bad
+whether or not a `)` follows. Four doors ask it: `CssParser::parse_declaration` (a sheet),
 `CssParser::supports_declaration` (`CSS.supports`), the style-attribute and `cssText` list door
 and the `setProperty` door in `src/js/DomStyleBindings.cpp`. `css_is_declaration_value` had said
 as much since Phase 1514 — but inside its own walk, and only for a value that also holds a
 `var()` call, which is why `--x: url(var(--y))` got through and `--x: url(var(--y)) ]` did not.
 
-## Two readings that had to be corrected first
+## Three readings that had to be corrected first
 
 **An escape is one character.** `css_url_token_end` skipped a backslash and one character.
 §4.3.8 gives an escape up to six hex digits *and the one whitespace that may end them*, so
@@ -53,6 +62,17 @@ now — the ident test of §4.3.6, with an at-keyword, a hash and a leading esca
 is why `--x: @url(a(b))` and `--x: #url(a(b))` stay values and `--x: url(a(b))` does not — and
 the remnant's `)` closes the frame the url stood in, because §4.3.7 reconsumes it. The same rule
 went into the rule-body scanner, which decides where a sheet's `{…}` ends.
+
+**A bad url is refused by what it is, not by what it leaves.** The first draft of this row
+refused a declaration only when the bad url's remnants ended at a `)` — the reasoning being that
+§4.3.7 reconsumes the closer and §5.4.1 will not have a parenthesis standing at the top level
+that closes nothing. That is a wrong reading of §5.4.1, and two things said so at once: the
+sentence lists `<bad-url-token>` among the token types a declaration value may not hold, without
+condition; and `make test` failed `tests/suites/1136-a-mask-image-that-is-no-image-is-refused.cpp`
+because that draft had gone the other way too, keeping `url(a b` as a value at the property doors and kept `url(a(b)` as one at the attribute door,
+where the references refuse both. The condition is now simply `if (bad) return true`, and the
+shapes on both sides of it are in the suite and in the probe (`eof-open`, `eof-quote` against
+`eof-ws`, `eof-paren`, `open-color`), each measured at jsdom, Chromium and this engine.
 
 ## Gates, on this head
 
@@ -77,7 +97,7 @@ went into the rule-body scanner, which decides where a sheet's `{…}` ends.
 ## The trial page
 
 `tools/computed/1656-bad-url-token-page.py` writes `tests/computed/1656-bad-url-token.{html,js}`:
-40 shapes, up to 8 doors, **one element per shape and none of them removed before it is read** —
+45 shapes, up to 8 doors, **one element per shape and none of them removed before it is read** —
 the 1555 page deleted its element and then asked `getComputedStyle` of it, and a detached
 element's computed value is the initial one, which is how `url: rule` came to print the previous
 shape's answer. Graded by
@@ -87,12 +107,12 @@ python3 tools/computed/1656-bad-url-token-page.py
 WATCH_STATE=/tmp/watch TRY_LOT=build/litebird bash tools/watch/try.sh --cases ': ' tests/computed/1656-bad-url-token
 ```
 
-against the tree it was branched from (`6a524ddb8`, main's binary built in
-`git worktree add --detach /tmp/m origin/main`), Chromium 158.0.8127.0 the voice:
+against main's head (`6ac3139`, its binary built in `git worktree add /tmp/m origin/main` and
+installed as `$WATCH_STATE/pm/litebird`), Chromium 158 the voice:
 
 ```
-1656-bad-url-token: 311 lines; differ from the browser: main 104, with it 5; mended 99, LOST 0
-1656-bad-url-token: 40 cases; as the browser has them: main 21, with it 39; LOST 0 case(s)
+1656-bad-url-token: 346 lines; differ from the browser: main 119, with it 5; mended 114, LOST 0
+1656-bad-url-token: 45 cases; as the browser has them: main 23, with it 44; LOST 0 case(s)
 ```
 
 and the same instrument re-run on the page #1613 committed, which is the check that the row
@@ -116,6 +136,7 @@ attribute is a declaration in both (`style.length` 3, computed `5px`) and is dro
 `unclosed_calc_source`, which covers `calc(` and the math functions and no other call; and the
 value both references would store is itself a split — jsdom writes `var(--y)`, Chromium
 `var(--y` — so the mending can only be graded on the count and the computed read. That, plus the
-13 reads the references disagree on (`--x: var(--y` after `setProperty`, and a computed
+23 reads the references disagree on (`--x: var(--y` after `setProperty`, the unterminated
+addresses above, and a computed
 `width: url(20px)` that jsdom leaves `auto` and Blink makes `784px`), is what
 `docs/tasks/1656-a-url-token-that-holds-a-paren-is-refused.md` carries on.

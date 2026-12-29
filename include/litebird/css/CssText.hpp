@@ -234,7 +234,12 @@ inline std::size_t css_url_token_end(std::string_view text, std::size_t at, bool
             if (text[k] == '\\' && k + 1 < text.size()) ++k;
             ++k;
         }
-        if (k >= text.size()) { bad = true; return text.size(); }
+        // An unterminated quote reaches the end of the input without the tokenizer
+        // ever seeing what §4.3.7 calls "non-printable characters, `"`, `'`, `(` or
+        // whitespace" — so the token is a `<url-token>` whose address is the text, and
+        // both references keep it (`--x: url("a.png` reads back). Only a quote that
+        // closes and is followed by something other than `)` is bad.
+        if (k >= text.size()) return text.size();
         ++k;
         while (k < text.size() && css_is_space(text[k])) ++k;
         if (k < text.size() && text[k] == ')') return k + 1;
@@ -586,6 +591,15 @@ inline bool css_holds_bad_url_token(std::string_view text) {
                 if (ident == "url") {
                     bool bad = false;
                     const std::size_t end = css_url_token_end(text, j, bad);
+                    // A url that is bad on its own terms is the whole of this question:
+                    // §4.3.6 calls `url(a b)` and `url(a(b)` `<bad-url-token>`s, §4.3.7
+                    // consumes such a token's remnants to the next `)` — or to the end of
+                    // the input, if there is no `)` — and §5.4.1 gives no
+                    // `<declaration-value>` to a declaration that holds one. The addresses
+                    // that are not bad are not refused here either, however they end:
+                    // `url(a.png` and `url("a.png` close as `<url-token>`s, which is what
+                    // `tests/suites/1136-a-mask-image-that-is-no-image-is-refused.cpp` has
+                    // held since Phase 1136 and what both references do.
                     if (bad) return true;
                     i = end;
                     continue;

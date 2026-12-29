@@ -127,11 +127,12 @@ gone from `src/` with it.
 **#1656 measured the shapes this finding left open after Phase 1555 and found the
 references did agree on most of them.** `--x: url(var(--y))` and its eleven siblings are
 refused by both, at the attribute, in the computed read, in `cssText`, in a sheet rule and
-through `setProperty`, because a url token whose text holds a `(` is bad (§4.3.6), its
-remnants consume to the next `)` (§4.3.7) and the closer left over stands where
-§5.4.1 will not have it; `css_holds_bad_url_token` is that question now, read by the four
+through `setProperty`, because a url token whose text holds a `(` is bad (§4.3.6) and
+§5.4.1 gives no `<declaration-value>` to a declaration that holds a `<bad-url-token>` —
+whether or not a `)` follows it, which is a reading this row had to correct;
+`css_holds_bad_url_token` is that question now, read by the four
 doors that keep a declaration, and the probe
-(`tools/computed/1656-bad-url-token-probe.py`) counts **63 of 311 graded reads** where the
+(`tools/computed/1656-bad-url-token-probe.py`) counts **116 of 346 graded reads** where the
 references agreed and this engine did not, and **2** after it: `css_holds_bad_url_token` at
 the four doors that keep a declaration, the escape reading in `css_url_token_end`, and
 `css_ends_in_url_function` in the two scanners that find where a declaration ends — the last

@@ -5,12 +5,12 @@
 // url whose text holds a `(`, a quote, or whitespace followed by anything but `)` a
 // *bad* url token, and §4.3.7 consumes its remnants to the next `)` or to the end of
 // the input. So `url(var(--y))` is one bad url token `url(var(--y)` and a `)` left
-// over, standing at the top level of the declaration, which §5.4.1 does not allow in a
-// `<declaration-value>`: the declaration is none. jsdom 31.0.0 and Chromium 158.0.0
-// refuse it alike, at the attribute, in a sheet, through `setProperty` and in the
-// computed read; `tools/computed/1656-bad-url-token-probe.py` measured 31 shapes at 8
-// doors, 240 graded reads, and found 63 of them where both references agree and this
-// engine differed. `css_holds_bad_url_token` in `include/litebird/css/CssText.hpp` is
+// over, and §5.4.1 puts `<bad-url-token>` among the tokens a `<declaration-value>` may
+// not hold: the declaration is none, whatever stands after the token. jsdom 31.0.0 and
+// Chromium 158.0.0 refuse it alike, at the attribute, in a sheet, through `setProperty`
+// and in the computed read; `tools/computed/1656-bad-url-token-probe.py` measured
+// 45 shapes at 8 doors, 346 graded reads, and found 116 of them where both references
+// agree and this engine differed (main `6ac3139`); 2 are left after this row. `css_holds_bad_url_token` in `include/litebird/css/CssText.hpp` is
 // now the one answer to that question, and the doors read it.
 //
 // What stays a value is what the references keep: `url(a)`, a *quoted* `url("a(b")`,
@@ -90,10 +90,12 @@ TEST(a_url_token_holding_a_paren_ends_its_declaration) {
             assert(count(id) == "2");
             assert(colour(id) == "rgb(255, 0, 0)");
         }
-        // The remnants of a bad url token run to the end of the input, so `url(a`
-        // takes the `; color: red` with it: one declaration, refused, and the colour
-        // the page has without it. Both references do this, and `--y` survives because
-        // it was closed before the url opened.
+        // `url(a` on its own is a whole `<url-token>` and a value (the probe's `eof-open`,
+        // which the references keep); this one is bad, because §4.3.6 puts whitespace
+        // before anything but `)` in the list. §4.3.7 then runs its remnants to the end of
+        // the input, so `; color: red` is inside the token: one declaration — `--y`, closed
+        // before the url opened — the value refused, and the colour the page asked for gone
+        // with the text that took it. Measured alike by jsdom 31.0.0 and Chromium 158.
         assert(declared("--x", "g").empty());
         assert(count("g") == "1");
         assert(colour("g") == "rgb(0, 0, 0)");
@@ -216,14 +218,26 @@ TEST(a_url_token_holding_a_paren_ends_its_declaration) {
         assert(litebird::css_holds_bad_url_token("url(var(--y))"));
         assert(litebird::css_holds_bad_url_token("url(a(b)c)"));
         assert(litebird::css_holds_bad_url_token("url(data:x(y)z)"));
-        // An unquoted url runs to the end of the value and holds no closer of its own,
-        // so `url(a` is not a *bad* url token: `setProperty('--x','url(a')` keeps it in
-        // both references and here. What the attribute does with the same text is the
-        // other question — `--x: url(a; color: red` is refused, because the `;` and the
-        // text after it are the address, and the closer the next declaration's `var(--x)`
-        // leaves stands at the top level (`unclosed` in #1656's trial page).
+        // An address that holds none of §4.3.6's characters is a whole `<url-token>` even
+        // without its `)`, so `url(a` is not a *bad* url token: `setProperty('--x','url(a')`
+        // keeps it in both references and here, and so does the attribute (the probe's
+        // `eof-open`). The text written above it is what the row's `g` element holds, and
+        // that one is bad — see below.
         assert(!litebird::css_holds_bad_url_token("url(a"));
         assert(!litebird::css_holds_bad_url_token("url(a;b)"));  // `;` is a url code point
+        // Reaching the end of the input without a `)` is not what makes a url bad; §4.3.6's
+        // characters are. `url(a b` holds whitespace before a `b` and `url(a(b` a
+        // parenthesis, so both are bad and end their declaration — which is what both
+        // references do with them, and the row's `eof-ws` and `eof-paren`.
+        assert(litebird::css_holds_bad_url_token("url(a b"));
+        assert(litebird::css_holds_bad_url_token("url(a(b"));
+        // And an address that holds none of them is a `<url-token>` however it ends:
+        // `url("a.png` never closed its string, `url(a\)b)` no more than that, and both are
+        // values — as `tests/suites/1136-a-mask-image-that-is-no-image-is-refused.cpp` has
+        // held at the same doors since Phase 1136.
+        assert(!litebird::css_holds_bad_url_token("url(\"a.png"));
+        assert(!litebird::css_holds_bad_url_token("url(a\)b"));
+        assert(!litebird::css_holds_bad_url_token("url(a.png"));
         assert(!litebird::css_holds_bad_url_token("url(a)"));
         assert(litebird::css_holds_bad_url_token("func(url(a(b)))"));
         // Whitespace before the url's own `)` is allowed; whitespace before anything

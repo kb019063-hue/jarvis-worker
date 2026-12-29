@@ -6,22 +6,31 @@ draft said the substitution scanner was the whole of what was left, and that
 `--x: url(var(--y))` was held by nothing because the oracles split. It was measured wrong:
 the trial page #1613 put in the tree reported nine of its 296 lines apart from Chromium
 158.0.8127.0 on the landed tree, five of them that shape, and
-`tools/computed/1656-bad-url-token-probe.py`, which asks 40 shapes at 8 doors of jsdom
-31.0.0, Chromium 158.0.8127.0 and this engine, found **63 of 311 graded reads where both
-references agree and this engine differs**. They agree because a url token that is bad takes
-its declaration with it.
+`tools/computed/1656-bad-url-token-probe.py`, which asks 45 shapes at 8 doors of jsdom
+31.0.0, Chromium 158 and this engine, found **116 of 346 graded reads where both references
+agree and this engine differs** (measured on main `6ac3139`). They agree because a url token
+that is bad takes its declaration with it.
 
 **Done by Phase 1656.** CSS Syntax 3 §4.3.6 makes an unquoted `url(` whose text holds a `(`,
 a quote, or whitespace followed by anything but `)` a **bad url token**, §4.3.7 consumes its
 remnants to the next `)` — which is then reconsumed, so it closes whatever the url stood in —
-and the closer left over at the top level of a declaration is what §5.4.1 will not have. Three
-things follow and all three are in the tree:
+or to the end of the input, and §5.4.1 gives no `<declaration-value>` to a declaration that
+holds such a token: it is in the list of tokens a declaration value may not contain, so a bad
+url ends its declaration whatever stands after it. Three things follow and all three are in the
+tree:
 
 * `css_holds_bad_url_token` (`include/litebird/css/CssText.hpp`) is the question, asked with
   the tokenizer's own `css_opens_ident`, `css_consume_ident`, `css_consume_number`,
   `css_consume_escape` and `css_url_token_end`, so `\75 rl(a(b)` is a url, `@url(a(b))` and
   `#url(a(b))` are an at-keyword and a hash with a block, `url("a(b")` holds no bad token, and
-  `func(url(a(b)))` is still read. Four doors ask it: `CssParser::parse_declaration`,
+  `func(url(a(b)))` is still read. What makes the answer is §4.3.6's list and nothing else:
+  `url(a b`, `url(a(b)` and `url(a; color: red` hold one of its characters and are refused
+  wherever they are written, while `url(a`, `url(a.png` and `url("a.png` reach the end of the
+  input with nothing of the kind, close as `<url-token>`s, and are values — which is what
+  `tests/suites/1136-a-mask-image-that-is-no-image-is-refused.cpp` has recorded since Phase 1136.
+  (A draft of this row refused on the closer the remnant left behind instead, which is not what
+  §5.4.1 says, and got both sides wrong. The phase document tells it.) Four doors ask it:
+  `CssParser::parse_declaration`,
   `CssParser::supports_declaration`, the style-attribute and `cssText` list door and the
   `setProperty` door in `src/js/DomStyleBindings.cpp`.
 * `css_url_token_end` read a backslash as two characters, so the digits of a hex escape and
@@ -35,8 +44,8 @@ things follow and all three are in the tree:
   escape set apart — and the remnant's `)` closes the outer frame as well. That half was the
   larger half: it is why `--x: url(a(b); color: red` is two declarations and not one.
 
-After it, **2 reads of 311** are left where the references agree, and the 13 where they split
-are the same 13 as before, so nothing was lost. `make diff-vars` (2,981 graded answers),
+After it, **2 reads of 346** are left where the references agree, and the 23 where they split
+are the same 23 as before, so nothing was lost. `make diff-vars` (2,981 graded answers),
 `make diff-style-api` (4,403) and `make diff-declarations` (6,017) all run 0 disagreements
 with their ledgers exact, and **no corpus case and no ledger line was written by this row** —
 the references' answers were already recorded there, which is the check that the refusal
@@ -56,7 +65,7 @@ shape is #997's EOF recovery (`eof_length_math_property` and `unclosed_calc_sour
 other name; and the value that would be stored is a split, jsdom writing `var(--y)` where
 Chromium writes `var(--y`, so there is nothing to record in a corpus and the mending has to be
 graded on the count and the computed read alone. `--x: var(--y` at a custom property is already
-kept, and `setProperty` on an unclosed call is in the 13 splits with `width: url(20px)`, which
+kept, and `setProperty` on an unclosed call is in the 23 splits with `width: url(20px)`, which
 jsdom leaves `auto` and Blink computes `784px`.
 
 This row is *not* the substitution scanner — Phase 1555 is that, landed.
@@ -90,8 +99,8 @@ python3 tools/computed/1656-bad-url-token-page.py
 WATCH_STATE=/tmp/watch TRY_LOT=build/litebird bash tools/watch/try.sh --cases ': ' tests/computed/1656-bad-url-token
 ```
 
-Measured on `6a524ddb8`, Chromium 158.0.8127.0 the voice: **311 lines, differ from the browser
-main 104, with it 5, mended 99, LOST 0**; 40 cases read whole, main 21, with it 39, **LOST 0**.
+Measured on main `6ac3139`, Chromium 158 the voice: **346 lines, differ from the browser
+main 119, with it 5, mended 114, LOST 0**; 45 cases read whole, main 23, with it 44, **LOST 0**.
 The five lines left are one shape — `margin-top: var(--y` unclosed at the end of an attribute —
 in the table above. The 1555 page re-run says 9 → 5, mended 4, LOST 0.
 

@@ -24,22 +24,51 @@ said 137 open of 151. Eleven of those have nothing left in them:
 Rows 118 and 121 say in their own files that their strike "waits for room" in
 `AGENTS.md`. There is room: 77,281 of 80,000 bytes.
 
+**The strikes landed under #1594** (29 December 2026), with each row checked
+again on `main` `786f5e2` before it was struck: Date's GMT/UTC identity and
+shared mutation, the `border-image` computed read-back and the layered
+`background` (the `border-image: inherit` door Phase 1522 left in the row now
+answers the parent's composed value, as Chromium 158 does — probed through
+`tools/watch/chrome.sh`), the `inline-flex`/`inline-grid` width and the grid
+raw text (the `span` in the grid has Phase 1276's rectangle and answers `40px`
+where the file recorded `12.5px`), the pre run, the inline rectangle
+(`line-height: 8px` reports `8.00x…`, and the short-line clause is the strut
+row's), the private-name serial and the `get`/`set` grammar shapes. **Eight of
+the eleven are struck. Three are not, because the audit's table was wrong
+about them:**
+
+- **service workers, step 5** — the audit named Phase 1497, which is a
+  gradient phase, and half of what it cited is not there: `clients.claim`,
+  `clients.matchAll` and `clients.get` are in `ServiceWorker.cpp`, but
+  `postMessage` both ways is not (the task file still lists step 5 open). The
+  row stays.
+- **a float inside an inline box** — Phase 1196's headline holds (the float is
+  laid out and the text stands beside it), but the row's own file lists
+  remainders of its own question (the shrink-to-fit box too wide, the float as
+  a direct child counted in its width, four hosts where Chromium stands the
+  float elsewhere) and says the row stays open until it has room. It has room
+  now and still no strike: the remainders are real, and they are the row's.
+- **the widest word** — the estimate is gone since Phase 1164, but the file's
+  remainder ("the minimum is not a full line-breaking implementation:
+  Unicode opportunities, grapheme clusters, nowrap/pre whitespace, style
+  boundaries and spacing") names no other row to hold it, so striking the row
+  would orphan it. It stays until that remainder has a row of its own or
+  lands.
+
+The audit's row numbers were the table of 28 December 2026; the table
+renumbered since, and the rows above are found by title.
+
 **Still open:**
 
-1. **The strikes.** Eleven rows, one pull request, no phase and no finding,
-   once the rule above it is on `main`: a document-only pull request may strike
-   a row whose work is in the tree, when the strike is the only change to it and
-   every phase it names has a write-up. The gate a watch runs is `main`'s, so
-   the rule has to land before the strikes can.
-2. **The reason there were eleven.** A row is struck by the pull request that
-   lands its work, in that pull request's own number. When the work lands under
-   one number and the strike is impossible — no room in `AGENTS.md`, or the
-   clause closes two phases later — no later pull request may strike it. The
-   rows then rot, and each one costs an agent an hour. The rule is the mend;
-   the audit is the measure of what it was worth.
-3. **Whatever else the eleven hold.** Rows 46 and 113 were only spot-checked:
-   `clients` exists and `inline-flex` measures right, and neither was tried
-   against its whole row.
+1. **Three of the eleven** (above): the rows that the audit counted done and
+   are not. Each needs its own piece of work, not a strike.
+2. **The reason there were eleven** is mended: the document-only strike rule
+   is on `main` (`AGENTS.md`, "The files every pull request changes", point 4;
+   `docs/rules/files.md`; `check_pr.py`'s `struck_only`), and #1594 is its
+   first user.
+3. **Whatever else the eleven hold** — none was found: the eight struck rows
+   were checked against their whole files, and the three that stay open are
+   said above in so many words.
 
 ## Files
 

@@ -8,6 +8,7 @@
 #include "litebird/render/OggContainer.hpp"
 #include "litebird/render/WebmContainer.hpp"
 #include "litebird/render/Mp3Container.hpp"
+#include "litebird/render/MpegTsContainer.hpp"
 #include "litebird/render/Av1Decoder.hpp"
 #include "litebird/render/ImageDecoder.hpp"
 #include "litebird/render/SvgRenderer.hpp"
@@ -78,7 +79,7 @@ int main(int argc, char** argv) {
     const std::string mode = argv[1];
 
     if (mode == "--fuzz-batch") {
-        // Usage: media_check --fuzz-batch <jpeg|gif|webp|vp8|avif|mp4|ogg|webm|mp3|svg> <file1> [file2 ...]
+        // Usage: media_check --fuzz-batch <jpeg|gif|webp|vp8|avif|mp4|ogg|webm|mp3|ts|svg> <file1> [file2 ...]
         if (argc < 4) return 2;
         const std::string kind = argv[2];
         for (int i = 3; i < argc; ++i) {
@@ -121,6 +122,8 @@ int main(int argc, char** argv) {
                 (void)litebird::WebmContainer::parse(b.data(), b.size());
             } else if (kind == "mp3") {
                 (void)litebird::Mp3Container::parse(b.data(), b.size());
+            } else if (kind == "ts") {
+                (void)litebird::MpegTsContainer::parse(b.data(), b.size());
             } else if (kind == "svg") {
                 std::string markup(reinterpret_cast<const char*>(b.data()), b.size());
                 auto doc = litebird::HtmlParser::parse(markup);
@@ -530,6 +533,67 @@ int main(int argc, char** argv) {
                           << "', which is a compressed codec, and no compressed codec is read here\n";
                 break;
             }
+        }
+        return 0;
+    }
+
+    if (litebird::MpegTsContainer::looks_like_mpegts(bytes.data(), bytes.size())) {
+        const auto file = litebird::MpegTsContainer::parse(bytes.data(), bytes.size());
+        const char* ts_status = "Unknown";
+        switch (file.status) {
+            case litebird::MpegTsContainer::Status::Ok: ts_status = "Ok"; break;
+            case litebird::MpegTsContainer::Status::NotMpegTs: ts_status = "NotMpegTs"; break;
+            case litebird::MpegTsContainer::Status::Malformed: ts_status = "Malformed"; break;
+            case litebird::MpegTsContainer::Status::Unsupported: ts_status = "Unsupported"; break;
+        }
+        std::cout << "container=mpegts\n";
+        std::cout << "status=" << ts_status << "\n";
+        std::cout << "packets=" << file.packet_count << "\n";
+        std::cout << "programmes=" << file.programmes.size() << "\n";
+        for (std::size_t p = 0; p < file.programmes.size() && p < 4; ++p) {
+            const auto& prog = file.programmes[p];
+            std::cout << "program" << p << "_number=" << prog.program_number << "\n";
+            std::cout << "program" << p << "_pmt_pid=" << prog.pmt_pid << "\n";
+            std::cout << "program" << p << "_pcr_pid=" << prog.pcr_pid << "\n";
+            std::cout << "program" << p << "_tracks=" << prog.tracks.size() << "\n";
+            for (std::size_t t = 0; t < prog.tracks.size() && t < 4; ++t) {
+                const auto& track = prog.tracks[t];
+                std::cout << "track" << t << "_pid=" << track.pid << "\n";
+                std::cout << "track" << t << "_stream_type=" << unsigned(track.stream_type) << "\n";
+                std::cout << "track" << t << "_codec=" << track.codec_name << "\n";
+                std::cout << "track" << t << "_kind="
+                          << (track.kind == litebird::MpegTsContainer::TrackKind::Audio ? "audio"
+                              : track.kind == litebird::MpegTsContainer::TrackKind::Video ? "video"
+                                                                                          : "data")
+                          << "\n";
+                std::cout << "track" << t << "_samples=" << track.samples.size() << "\n";
+                if (!track.samples.empty()) {
+                    std::cout << "track" << t << "_sample0_offset=" << track.samples[0].offset << "\n";
+                    std::cout << "track" << t << "_sample0_pes_size=" << track.samples[0].pes_size << "\n";
+                    std::cout << "track" << t << "_sample0_payload_size=" << track.samples[0].payload_size << "\n";
+                    std::cout << "track" << t << "_sample0_has_pts="
+                              << (track.samples[0].has_pts ? 1 : 0) << "\n";
+                    if (track.samples[0].has_pts)
+                        std::cout << "track" << t << "_sample0_pts=" << track.samples[0].pts << "\n";
+                    if (track.samples[0].has_dts)
+                        std::cout << "track" << t << "_sample0_dts=" << track.samples[0].dts << "\n";
+                    std::cout << "track" << t << "_sampleN_pts="
+                              << (track.samples.back().has_pts ? 1 : 0) << "\n";
+                    if (track.samples.back().has_pts)
+                        std::cout << "track" << t << "_sampleN_pts_value=" << track.samples.back().pts << "\n";
+                }
+            }
+        }
+        std::cout << "reason=" << file.error << "\n";
+        // Every codec a TS carries is a compressed codec: refused, by name.
+        const char* first_codec = nullptr;
+        for (const auto& prog : file.programmes)
+            for (const auto& track : prog.tracks)
+                if (!track.samples.empty() && first_codec == nullptr) first_codec = track.codec_name.c_str();
+        if (first_codec != nullptr && file.status == litebird::MpegTsContainer::Status::Ok) {
+            std::cout << "pcm_written=" << 0 << "\n";
+            std::cout << "pcm_refused=the track's codec is '" << first_codec
+                      << "', which is a compressed codec, and no compressed codec is read here\n";
         }
         return 0;
     }

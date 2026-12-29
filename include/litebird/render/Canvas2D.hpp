@@ -137,6 +137,17 @@ public:
     /// filter a downscale wants, bounded at 64 tile pixels an axis the way
     /// `drawImage`'s area walk is.
     Color sample_box(float x, float y, float fw, float fh) const;
+    /// The same box filter over the actual parallelogram made by the inverse
+    /// placement's two columns. This is the sheared-footprint path: an
+    /// axis-aligned rectangle cannot represent it without including texels
+    /// outside the device pixel. Large footprints use the same mip levels as
+    /// `sample_box`, with the columns scaled into the selected level.
+    Color sample_sheared_box(float x, float y, const TransformMatrix2D& inverse_placement,
+                             float fw, float fh) const;
+    /// Build the halved levels only when a footprint asks for one. Keeping the
+    /// construction in one place lets the axis-aligned and sheared box walks
+    /// share exactly the same mip chain.
+    void ensure_mips(float fw, float fh) const;
     /// The Catmull-Rom bicubic over the 4x4 neighbourhood — the upscale filter
     /// at `imageSmoothingQuality: "high"`.
     Color sample_bicubic(float x, float y) const;

@@ -16,6 +16,7 @@ struct CspSource {
         Wildcard,
         UnsafeInline,
         UnsafeEval,
+        UnsafeHashes,
         StrictDynamic,
         Nonce,
         Hash,
@@ -47,6 +48,10 @@ struct CspViolation {
 struct CspPolicy {
     std::string original_policy;
     std::vector<std::pair<std::string, std::vector<CspSource>>> directives;
+    std::vector<std::string> report_uris;
+    std::vector<std::string> report_to_groups;
+    std::vector<std::string> sandbox_tokens;
+    bool has_sandbox{false};
 
     const std::vector<CspSource>* find(std::string_view name) const;
 };
@@ -151,6 +156,44 @@ public:
     /// `upgrades_insecure_requests()` is true; otherwise returns `url`
     /// unchanged.
     std::string upgrade_insecure_url(std::string_view url) const;
+
+    /// Checks whether every enforced policy allows an inline event-handler
+    /// (`"script-src-attr"`) or inline style attribute (`"style-src-attr"`)
+    /// with body `content`. Matching CSP3 hashes allow the attribute only when
+    /// `'unsafe-hashes'` is also present (CSP3 §6.7.2.3).
+    bool allows_inline_attr_content(std::string_view directive,
+                                    std::string_view content,
+                                    std::vector<CspViolation>* violations = nullptr) const;
+
+    /// Checks whether every enforced policy allows `document_url` to be framed
+    /// by `ancestor_url` (`frame-ancestors`, CSP3 §6.5). Does not fall back to
+    /// `default-src` and is ignored in `<meta>` policies.
+    bool allows_frame_ancestor(std::string_view ancestor_url,
+                               std::string_view document_url,
+                               std::vector<CspViolation>* violations = nullptr) const;
+
+    /// Checks every ancestor URL in `ancestor_urls` against `frame-ancestors`.
+    bool allows_frame_ancestors(const std::vector<std::string_view>& ancestor_urls,
+                                std::string_view document_url,
+                                std::vector<CspViolation>* violations = nullptr) const;
+
+    /// Returns all `report-uri` targets declared by enforced policies.
+    std::vector<std::string> report_uris() const;
+
+    /// Returns all `report-to` group names declared by enforced policies.
+    std::vector<std::string> report_to_groups() const;
+
+    /// True when any enforced policy specifies a `sandbox` directive (CSP3 §6.6).
+    bool has_sandbox() const;
+
+    /// Returns the lowercased `sandbox` allowance tokens from enforced policies.
+    std::vector<std::string> sandbox_tokens() const;
+
+    /// Serializes a `CspViolation` as a W3C CSP Level 3 `{"csp-report": {...}}`
+    /// JSON payload (CSP3 §5.5).
+    static std::string format_violation_report_json(const CspViolation& violation,
+                                                    std::string_view referrer = {},
+                                                    int status_code = 0);
 
 private:
     std::vector<CspPolicy> m_policies;

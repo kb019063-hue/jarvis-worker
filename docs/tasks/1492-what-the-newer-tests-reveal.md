@@ -8,7 +8,16 @@ Files: `src/css/CssParser.cpp` (the `flex` shorthand), the grid computed-value p
 (`WPT_FLOOR`)
 No phase, no finding: filed by Phase 1492 as the work its re-vendor uncovered.
 
-## Three pieces, in the order they are worth doing
+## Three pieces, in the order they are worth doing — one of them is done
+
+**Done in Phase 1572** (and in #1572): the lone surrogate in a URL, which was the
+fourth of the defects this file listed and is not one of the three below — the
+URL parser's input is a scalar value string, so an unpaired surrogate in it is
+U+FFFD. Six rows came off the list and the suite reads 19,618 of 20,800. It was
+the one that could be taken at once: `src/net/UrlParser.cpp` was claimed by
+nobody, while the two files the three below live in were held by other pull
+requests on 28 December.
+
 
 1. **`flex-negative-number-accepted` (5 rows) and `flex-component-after-length-accepted`
    (3 rows)** — one file, `flex-invalid.html`, two defects in the `flex` shorthand's

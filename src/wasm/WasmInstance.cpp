@@ -383,6 +383,7 @@ void run(ThreadState& here, Func& entry, Cell* fp) {
     uint8_t* memory = nullptr;
     uint64_t memory_size = 0;
     const Func* callee = &entry;
+    uint32_t return_count = 0;  // `return`, and a tail call into a host function
 
     const auto reload_memory = [&] {
         if (!instance->memory) return;
@@ -432,10 +433,12 @@ op_BranchTable: {
     ip += std::min(which, ins->a);
     NEXT();
 }
-op_Return: {
-    const uint32_t count = ins->a;
-    std::copy(sp - count, sp, fp);
-    sp = fp + count;
+op_Return:
+    return_count = ins->a;
+    goto return_with;
+return_with: {
+    std::copy(sp - return_count, sp, fp);
+    sp = fp + return_count;
     if (--here.depth == base_depth) return;
     const Frame& frame = frames[here.depth - 1];
     fp = frame.fp;
@@ -450,6 +453,39 @@ op_Return: {
 op_Call:
     callee = instance->funcs[ins->a];
     goto call;
+op_ReturnCall:
+    callee = instance->funcs[ins->a];
+    goto tail_call;
+op_ReturnCallIndirect: {
+    const RefSlots& slots = instance->tables[ins->a]->slots;
+    const uint32_t index = static_cast<uint32_t>(*--sp);
+    if (index >= slots.size()) trap(TrapKind::TableOutOfBounds);
+    callee = as_func(slots.get(index));
+    if (!callee) trap(TrapKind::NullFunction);
+    const FuncType& type = instance->module->types[ins->b];
+    if (callee->type != &type && !(*callee->type == type)) trap(TrapKind::SignatureMismatch);
+    if (callee->instance != instance) Activation::keep_owner(callee->owner);
+    goto tail_call;
+}
+// A tail call reuses the frame it was made in: the arguments move down to this
+// frame's base, the frame is popped, and `enter` pushes the callee's frame into
+// the slot it just freed. Nothing grows, so a chain of these is constant stack.
+tail_call: {
+    const uint32_t count = static_cast<uint32_t>(callee->type->params.size());
+    std::copy(sp - count, sp, fp);
+    sp = fp + count;
+    if (callee->code) {
+        --here.depth;
+        goto enter;
+    }
+    // A host function cannot be entered here: it is called, and its results are
+    // already where our caller expects them, so this returns instead.
+    here.top = static_cast<size_t>(fp - cells) + code->max_cells;
+    call_host(*const_cast<Func*>(callee), fp);
+    return_count = static_cast<uint32_t>(callee->type->results.size());
+    sp = fp + return_count;
+    goto return_with;
+}
 op_CallIndirect: {
     const RefSlots& slots = instance->tables[ins->a]->slots;
     const uint32_t index = static_cast<uint32_t>(*--sp);

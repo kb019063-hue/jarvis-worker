@@ -1139,6 +1139,10 @@ private:
     Realm& m_realm;
     Node* m_previous;
 };
+/// Attach the branded internal-defaults object to an eligible autonomous
+/// custom element. Enforces definition, disabled-feature and one-attachment gates.
+JsValue attach_element_internals(Realm& realm, Element& element);
+
 /// `window.customElements`.
 JsValue custom_elements_object(Realm& realm);
 /// Asks for `element` to be upgraded if a definition for it exists. Like

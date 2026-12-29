@@ -931,6 +931,14 @@ constexpr char kSvgStrokeLinejoinValue[] = "--litebird-svg-stroke-linejoin-value
 constexpr char kSvgStrokeMiterlimitValue[] = "--litebird-svg-stroke-miterlimit-value-1521";
 constexpr char kSvgStrokeDashoffsetValue[] = "--litebird-svg-stroke-dashoffset-value-1521";
 constexpr char kSvgFillRuleValue[] = "--litebird-svg-fill-rule-value-1521";
+// Phase 1595: display and visibility use the same cascade probes as the
+// other SVG properties. They are not paint servers, but they need the same
+// origin, layer, inline and rollback bookkeeping before the painter reads
+// them.
+constexpr char kSvgDisplayProbe[] = "--litebird-svg-display-probe-1595";
+constexpr char kSvgVisibilityProbe[] = "--litebird-svg-visibility-probe-1595";
+constexpr char kSvgDisplayValue[] = "--litebird-svg-display-value-1595";
+constexpr char kSvgVisibilityValue[] = "--litebird-svg-visibility-value-1595";
 
 // The Phase 1521 family: every property it admits to the cascade.
 bool svg_geometry_property(std::string_view property) {
@@ -938,9 +946,14 @@ bool svg_geometry_property(std::string_view property) {
            property == "stroke-miterlimit" || property == "stroke-dashoffset" || property == "fill-rule";
 }
 
+bool svg_display_or_visibility(std::string_view property) {
+    return property == "display" || property == "visibility";
+}
+
 bool svg_paint_property(std::string_view property) {
     return property == "fill" || property == "stroke" || property == "color" ||
-           svg_opacity_property(property) || svg_geometry_property(property);
+           svg_opacity_property(property) || svg_geometry_property(property) ||
+           svg_display_or_visibility(property);
 }
 
 bool svg_paint_bucket_name(std::string_view name) {
@@ -955,7 +968,9 @@ bool svg_paint_bucket_name(std::string_view name) {
            name.starts_with("--litebird-svg-stroke-linejoin-bucket-1521-") ||
            name.starts_with("--litebird-svg-stroke-miterlimit-bucket-1521-") ||
            name.starts_with("--litebird-svg-stroke-dashoffset-bucket-1521-") ||
-           name.starts_with("--litebird-svg-fill-rule-bucket-1521-");
+           name.starts_with("--litebird-svg-fill-rule-bucket-1521-") ||
+           name.starts_with("--litebird-svg-display-bucket-1595-") ||
+           name.starts_with("--litebird-svg-visibility-bucket-1595-");
 }
 
 bool svg_internal_paint_property(std::string_view name) {
@@ -963,11 +978,12 @@ bool svg_internal_paint_property(std::string_view name) {
            name == kSvgOpacityProbe || name == kSvgFillOpacityProbe || name == kSvgStrokeOpacityProbe ||
            name == kSvgStrokeWidthProbe || name == kSvgStrokeLinecapProbe || name == kSvgStrokeLinejoinProbe ||
            name == kSvgStrokeMiterlimitProbe || name == kSvgStrokeDashoffsetProbe || name == kSvgFillRuleProbe ||
+           name == kSvgDisplayProbe || name == kSvgVisibilityProbe ||
            name == kSvgFillValue || name == kSvgStrokeValue || name == kSvgColorValue ||
            name == kSvgOpacityValue || name == kSvgFillOpacityValue || name == kSvgStrokeOpacityValue ||
            name == kSvgStrokeWidthValue || name == kSvgStrokeLinecapValue || name == kSvgStrokeLinejoinValue ||
            name == kSvgStrokeMiterlimitValue || name == kSvgStrokeDashoffsetValue || name == kSvgFillRuleValue ||
-           svg_paint_bucket_name(name);
+           name == kSvgDisplayValue || name == kSvgVisibilityValue || svg_paint_bucket_name(name);
 }
 
 struct SvgPaintWinner {
@@ -1009,6 +1025,8 @@ std::string svg_color_value(const Color& color) {
 }
 
 std::string svg_paint_initial(std::string_view property) {
+    if (property == "display") return "inline";
+    if (property == "visibility") return "visible";
     if (svg_opacity_property(property)) return "1";
     if (property == "stroke-width") return "1";
     if (property == "stroke-dashoffset") return "0";
@@ -1017,6 +1035,67 @@ std::string svg_paint_initial(std::string_view property) {
     if (property == "stroke-linejoin") return "miter";
     if (property == "fill-rule") return "nonzero";
     return property == "stroke" ? "none" : "black";
+}
+
+std::string svg_display_value(Display display) {
+    switch (display) {
+    case Display::Inline: return "inline";
+    case Display::Block: return "block";
+    case Display::Flex: return "flex";
+    case Display::Grid: return "grid";
+    case Display::None: return "none";
+    case Display::InlineBlock: return "inline-block";
+    case Display::InlineFlex: return "inline-flex";
+    case Display::InlineGrid: return "inline-grid";
+    case Display::Table: return "table";
+    case Display::InlineTable: return "inline-table";
+    case Display::TableRow: return "table-row";
+    case Display::TableCell: return "table-cell";
+    case Display::TableRowGroup: return "table-row-group";
+    case Display::TableColumn: return "table-column";
+    case Display::TableColumnGroup: return "table-column-group";
+    case Display::TableCaption: return "table-caption";
+    case Display::Contents: return "contents";
+    case Display::ListItem: return "list-item";
+    case Display::FlowRoot: return "flow-root";
+    }
+    return "inline";
+}
+
+Display svg_display_from_value(std::string_view raw) {
+    const std::string value = to_lower_ascii(trim_wsp(raw));
+    if (value == "none") return Display::None;
+    if (value == "block" || value == "block flow" || value == "block ruby" || value == "block list-item") return Display::Block;
+    if (value == "flex" || value == "block flex") return Display::Flex;
+    if (value == "grid" || value == "block grid") return Display::Grid;
+    if (value == "inline-block" || value == "inline flow-root") return Display::InlineBlock;
+    if (value == "inline-flex" || value == "inline flex") return Display::InlineFlex;
+    if (value == "inline-grid" || value == "inline grid") return Display::InlineGrid;
+    if (value == "table" || value == "block table") return Display::Table;
+    if (value == "inline-table" || value == "inline table") return Display::InlineTable;
+    if (value == "table-row") return Display::TableRow;
+    if (value == "table-cell") return Display::TableCell;
+    if (value == "table-row-group" || value == "table-header-group" || value == "table-footer-group") return Display::TableRowGroup;
+    if (value == "table-column") return Display::TableColumn;
+    if (value == "table-column-group") return Display::TableColumnGroup;
+    if (value == "table-caption") return Display::TableCaption;
+    if (value == "contents") return Display::Contents;
+    if (value == "list-item") return Display::ListItem;
+    if (value == "flow-root" || value == "block flow-root") return Display::FlowRoot;
+    return Display::Inline;
+}
+
+std::string svg_visibility_value(Visibility visibility) {
+    if (visibility == Visibility::Hidden) return "hidden";
+    if (visibility == Visibility::Collapse) return "collapse";
+    return "visible";
+}
+
+Visibility svg_visibility_from_value(std::string_view raw) {
+    const std::string value = to_lower_ascii(trim_wsp(raw));
+    if (value == "hidden") return Visibility::Hidden;
+    if (value == "collapse") return Visibility::Collapse;
+    return Visibility::Visible;
 }
 
 bool svg_css_wide(std::string_view value) {
@@ -1031,6 +1110,11 @@ std::optional<std::string> svg_paint_value(std::string_view property, std::strin
     if (svg_css_wide(value)) return value;
     const CssVarScan vars = css_scan_var_functions(value);
     if (vars == CssVarScan::Broken) return std::nullopt;
+    if (svg_display_or_visibility(property)) {
+        if (vars == CssVarScan::Present) return value;
+        if (!css_keyword_value_is_valid(property, value)) return std::nullopt;
+        return to_lower_ascii(value);
+    }
     if (svg_opacity_property(property))
         return svg_opacity_syntax(value) ? std::optional<std::string>(value) : std::nullopt;
     if (svg_geometry_property(property)) {
@@ -1061,6 +1145,8 @@ std::optional<std::string> svg_paint_value(std::string_view property, std::strin
 }
 
 const char* svg_paint_probe(std::string_view property) {
+    if (property == "display") return kSvgDisplayProbe;
+    if (property == "visibility") return kSvgVisibilityProbe;
     if (property == "fill") return kSvgFillProbe;
     if (property == "stroke") return kSvgStrokeProbe;
     if (property == "opacity") return kSvgOpacityProbe;
@@ -1076,6 +1162,8 @@ const char* svg_paint_probe(std::string_view property) {
 }
 
 const char* svg_paint_computed(std::string_view property) {
+    if (property == "display") return kSvgDisplayValue;
+    if (property == "visibility") return kSvgVisibilityValue;
     if (property == "fill") return kSvgFillValue;
     if (property == "stroke") return kSvgStrokeValue;
     if (property == "opacity") return kSvgOpacityValue;
@@ -1100,7 +1188,9 @@ std::string svg_paint_bucket(std::string_view layer, bool inline_style = false) 
 }
 
 std::string svg_paint_bucket_property(std::string_view property, bool important, const std::string& bucket) {
-    const char* stamp = svg_opacity_property(property) ? "1471" : svg_geometry_property(property) ? "1521" : "1431";
+    const char* stamp = svg_opacity_property(property) ? "1471" :
+                        svg_geometry_property(property) ? "1521" :
+                        svg_display_or_visibility(property) ? "1595" : "1431";
     return "--litebird-svg-" + std::string(property) + "-bucket-" + stamp + "-" +
            (important ? "i-" : "n-") + bucket;
 }
@@ -1565,7 +1655,7 @@ void svg_filter_font_declarations(std::vector<Declaration>& declarations, const 
             filtered.push_back(declaration);
             for (const char* property : {"fill", "stroke", "color", "opacity", "fill-opacity", "stroke-opacity",
                                          "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
-                                         "stroke-dashoffset", "fill-rule"}) {
+                                         "stroke-dashoffset", "fill-rule", "display", "visibility"}) {
                 Declaration part{property, declaration.value, declaration.important};
                 svg_add_paint_probes(filtered, part, bucket);
             }
@@ -1603,7 +1693,8 @@ public:
         const std::string lower = to_lower_ascii(raw);
         if (lower.find("font") == std::string::npos && lower.find("fill") == std::string::npos &&
             lower.find("stroke") == std::string::npos && lower.find("color") == std::string::npos &&
-            lower.find("opacity") == std::string::npos && lower.find("all") == std::string::npos &&
+            lower.find("opacity") == std::string::npos && lower.find("display") == std::string::npos &&
+            lower.find("visibility") == std::string::npos && lower.find("all") == std::string::npos &&
             lower.find('\\') == std::string::npos) return;
         std::string clean;
         bool changed = false;
@@ -1656,7 +1747,7 @@ public:
                 clean += segment + ";";
                 for (const char* property : {"fill", "stroke", "color", "opacity", "fill-opacity", "stroke-opacity",
                                              "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
-                                             "stroke-dashoffset", "fill-rule"}) {
+                                             "stroke-dashoffset", "fill-rule", "display", "visibility"}) {
                     Declaration paint{property, d->value, d->important};
                     paint_probes(paint);
                 }
@@ -1916,6 +2007,8 @@ public:
         reset.declarations.push_back({kSvgStrokeMiterlimitProbe, "initial", false});
         reset.declarations.push_back({kSvgStrokeDashoffsetProbe, "initial", false});
         reset.declarations.push_back({kSvgFillRuleProbe, "initial", false});
+        reset.declarations.push_back({kSvgDisplayProbe, "initial", false});
+        reset.declarations.push_back({kSvgVisibilityProbe, "initial", false});
         reset.declarations.push_back({kSvgLetterProbe, "initial", false});
         reset.declarations.push_back({kSvgWordProbe, "initial", false});
         std::unordered_set<const Element*> seen;
@@ -2079,7 +2172,11 @@ private:
                             const ComputedStyle& style, const std::string& inherited,
                             const std::string& without_winner) const {
         const auto hint = paint_hint(el, property);
-        const std::string fallback = property == "opacity" ? "1" : inherited;
+        // Display does not inherit: an explicit `inherit` reads the parent's
+        // value below, while `unset`, `revert` and an invalid computed value
+        // fall back to its initial value. Visibility does inherit.
+        const std::string fallback = property == "opacity" || property == "display"
+                                         ? svg_paint_initial(property) : inherited;
         auto interpret = [&](const std::string& raw) -> std::optional<std::string> {
             auto value = paint_substitute(raw, style);
             if (!value) return std::nullopt;
@@ -2264,13 +2361,36 @@ private:
             const std::string value = paint_value(property, el, style, inherited, inherited);
             style.custom_properties[svg_paint_computed(property)] = to_lower_ascii(trim_wsp(value));
         }
+        // Phase 1595: the shared resolver already understands these two CSS
+        // properties. The probes above tell us whether an author/inline
+        // declaration beat the SVG presentation hint; paint_value then applies
+        // variables, CSS-wide keywords and layer rollback in one place.
+        std::string inherited_display = svg_paint_initial("display");
+        if (parent) {
+            const auto found = parent->custom_properties.find(kSvgDisplayValue);
+            inherited_display = found != parent->custom_properties.end() ? found->second : svg_display_value(parent->display);
+        }
+        const std::string display = paint_value("display", el, style, inherited_display, svg_paint_initial("display"));
+        style.display = svg_display_from_value(display);
+        style.custom_properties[kSvgDisplayValue] = svg_display_value(style.display);
+
+        std::string inherited_visibility = svg_paint_initial("visibility");
+        if (parent) {
+            const auto found = parent->custom_properties.find(kSvgVisibilityValue);
+            inherited_visibility = found != parent->custom_properties.end() ? found->second : svg_visibility_value(parent->visibility);
+        }
+        const std::string visibility = paint_value("visibility", el, style, inherited_visibility, inherited_visibility);
+        style.visibility = svg_visibility_from_value(visibility);
+        style.custom_properties[kSvgVisibilityValue] = svg_visibility_value(style.visibility);
+
         for (auto it = style.custom_properties.begin(); it != style.custom_properties.end();) {
             if (it->first == kSvgFillProbe || it->first == kSvgStrokeProbe || it->first == kSvgColorProbe ||
                 it->first == kSvgOpacityProbe || it->first == kSvgFillOpacityProbe ||
                 it->first == kSvgStrokeOpacityProbe || it->first == kSvgStrokeWidthProbe ||
                 it->first == kSvgStrokeLinecapProbe || it->first == kSvgStrokeLinejoinProbe ||
                 it->first == kSvgStrokeMiterlimitProbe || it->first == kSvgStrokeDashoffsetProbe ||
-                it->first == kSvgFillRuleProbe || svg_paint_bucket_name(it->first))
+                it->first == kSvgFillRuleProbe || it->first == kSvgDisplayProbe || it->first == kSvgVisibilityProbe ||
+                svg_paint_bucket_name(it->first))
                 it = style.custom_properties.erase(it);
             else ++it;
         }
@@ -2646,6 +2766,10 @@ void apply_svg_font_cascade(SvgStyle& style, const std::shared_ptr<Element>& el,
         style.stroke_linejoin = join->second;
     if (const auto rule = values.find(kSvgFillRuleValue); rule != values.end())
         style.fill_rule = rule->second == "evenodd" ? FillRule::EvenOdd : FillRule::NonZero;
+    if (const auto display = values.find(kSvgDisplayValue); display != values.end())
+        style.display_none = display->second == "none";
+    if (const auto visibility = values.find(kSvgVisibilityValue); visibility != values.end())
+        style.visible = visibility->second == "visible";
 }
 
 SvgStyle resolve_element_style(
@@ -2656,6 +2780,9 @@ SvgStyle resolve_element_style(
 ) {
     SvgStyle style = parent_style;
     style.opacity = 1.0f;
+    // Display is not inherited. Visibility is, and is copied from the parent
+    // above just as it is in the shared resolver.
+    style.display_none = false;
     static constexpr const char* kPresAttrs[] = {
         "color", "fill", "stroke", "stroke-width", "stroke-linecap",
         "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray",
@@ -4785,7 +4912,7 @@ void render_element(
                         // instance's children. Its opacity is a group of its own.
                         SvgStyle symbol_style = style;
                         apply_svg_font_cascade(symbol_style, target, style, doc_ctx.font_cascade);
-                        if (symbol_style.opacity <= 0.0f) {
+                        if (symbol_style.display_none || symbol_style.opacity <= 0.0f) {
                             active_use_ids.erase(target_id);
                             ctx.restore();
                             return;

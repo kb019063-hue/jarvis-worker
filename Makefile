@@ -54,6 +54,7 @@ SRCS = src/common/Color.cpp \
        src/render/WebmContainer.cpp \
        src/render/Mp3Container.cpp \
        src/render/MpegTsContainer.cpp \
+       src/render/MpegPsContainer.cpp \
        src/render/Av1CdfTables.cpp \
        src/render/Av1EntropyDecoder.cpp \
        src/render/Av1TileEntropyDecoder.cpp \
@@ -117,6 +118,7 @@ SRCS = src/common/Color.cpp \
        src/js/Storage.cpp \
        src/js/EventLoop.cpp \
        src/js/CacheStorage.cpp \
+       src/js/IndexedDb.cpp \
        src/js/Worker.cpp \
        src/js/ServiceWorker.cpp \
        src/js/DomBindings.cpp \
@@ -176,7 +178,7 @@ XML_FLOOR ?= 1718
 # Subtests of the web-platform-tests in tests/wpt that must pass. Each of the
 # others is listed with its reason in tests/wpt/expected-failures.txt; the
 # runner also fails on one that fails and is not listed.
-WPT_FLOOR ?= 19729
+WPT_FLOOR ?= 19735
 # The same corpus in the sanitizer build is a second measurement, the way
 # JS_ASAN_FLOOR is a second floor beside the JS one: under ASan the runner
 # reports 12,486 subtests rather than 12,630 — a page whose first `promise_test`
@@ -1167,7 +1169,8 @@ sentence-conformance: $(SENTENCE_CHECK_TARGET)
 wpt: $(TARGET)
 	@$(WPT) --min-pass $(WPT_FLOOR) --max-pin-age $(WPT_PIN_AGE)
 
-## WebAssembly: the specification's own test scripts (tests/wasm-spec) and the
+## WebAssembly: the specification's own test scripts (tests/wasm-spec, which is
+## 2.0's 87 and the tail-call proposal's two since Phase 1606) and the
 ## web-platform-tests of its JavaScript and Web interfaces (tests/wpt-wasm).
 ## Fails on any failure that is not listed, and on a listed one that passes.
 .PHONY: wasm-conformance

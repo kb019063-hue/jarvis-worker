@@ -595,10 +595,15 @@ JsValue JsInterpreter::run_program(const Program& program, const std::shared_ptr
     // with `configurable: false`) before hoisting or mutating anything.
     // (Cross-`js.eval()` lexical re-declarations stay REPL-like because existing
     // `TestPage` unit suites reuse names like `class C {}` across calls.)
+    // §16.1.7 step 3 (HasLexicalDeclaration): a lexical declaration of a
+    // *second* script refuses the name a previous script declared lexically.
+    // The check was once left to the REPL's tastes because unit suites reused
+    // names like `class C {}` across calls; the suites say so now, and Node
+    // v22.22.3 (vm.runInThisContext) refuses with this sentence.
     if (!eval_mode && body == m_global_env) {
         for (const auto& decl : program.lexical_decls) {
             if (auto* b = m_global_env->find_own(decl.name)) {
-                if (!b->is_lexical && !m_global_env->is_configurable_binding(*b)) {
+                if (b->is_lexical || (!b->is_lexical && !m_global_env->is_configurable_binding(*b))) {
                     js_throw_error(JsErrorKind::SyntaxError,
                                    "Identifier '" + decl.name + "' has already been declared");
                 }
@@ -625,7 +630,10 @@ JsValue JsInterpreter::run_program(const Program& program, const std::shared_ptr
             if (!m_global_env->has_own(name) && global_cell) {
                 auto it = global_cell->properties.find(name);
                 if (it == global_cell->properties.end() && !global_cell->extensible) {
-                    js_throw_type_error("Cannot define property " + name + ", object is not extensible");
+                    // Node v22.22.3 words the *creation* refusal "Cannot add
+                    // property": a global binding is a store-shaped define, not
+                    // Object.defineProperty's.
+                    js_throw_type_error("Cannot add property " + name + ", object is not extensible");
                 }
             }
         }
@@ -648,7 +656,9 @@ JsValue JsInterpreter::run_program(const Program& program, const std::shared_ptr
                         js_throw_type_error("Cannot redefine property: " + name);
                     }
                 } else if (!global_cell->extensible) {
-                    js_throw_type_error("Cannot define property " + name + ", object is not extensible");
+                    // The same store-shaped wording Node v22.22.3 uses for a
+                    // fresh function binding on a non-extensible global.
+                    js_throw_type_error("Cannot add property " + name + ", object is not extensible");
                 }
             }
         }
@@ -909,7 +919,7 @@ void JsInterpreter::exec_annex_b_function_decl(const FunctionDeclStmt* decl, con
 /// evaluated to, which is the only way the key can be a symbol. Both are
 /// needed: the string form is what a symbol's opaque internal text looks like,
 /// and it is the whole answer for every other kind of key.
-static std::string defined_name(const std::string& key, const JsValue* computed, const char* prefix) {
+std::string js_defined_name(const std::string& key, const JsValue* computed, const char* prefix) {
     std::string name = prefix;
     if (computed && computed->type == JsType::Symbol) {
         // The description, not `toString()`: a symbol with none contributes
@@ -926,6 +936,10 @@ static std::string defined_name(const std::string& key, const JsValue* computed,
         return name;
     }
     return name + key;
+}
+
+static std::string defined_name(const std::string& key, const JsValue* computed, const char* prefix) {
+    return js_defined_name(key, computed, prefix);
 }
 
 /// `fd.name`, overridden by the definition that made the function.
@@ -3287,6 +3301,10 @@ bool with_object_has_binding(const JsValue& obj, const std::string& name) {
 }
 
 } // namespace
+
+std::string js_delete_refusal_message(const JsValue& base, const std::string& key) {
+    return delete_refusal_message(base, key);
+}
 
 bool JsInterpreter::try_lookup_global_property(const std::string& name, JsValue& out_value) const {
     if (JsObject* global = m_global_object.object_val) {

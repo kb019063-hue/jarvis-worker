@@ -1804,7 +1804,76 @@ def staleness_problems(claim: dict, main_sha: str) -> list[tuple[bool, str]]:
     return [(False, f"{behind} commit(s) behind main, and it still merges")]
 
 
-def rows_of_others(base_text: str, head_text: str, number: int) -> list[str]:
+# A row whose title is struck through and whose work landed under another
+# number. The rules let a pull request strike such a row when it takes no phase
+# and no finding of its own ("The files every pull request changes", point 4),
+# and this is what keeps that from being a licence to rewrite any row: take the
+# strike marks off, take the **Done in Phases N** and the links it brought away,
+# and the row has to be `main`'s, word for word. Every phase it names has to be
+# one `main` has a write-up for.
+#
+# #1562, 28 December 2026: eleven rows of the table were finished and could not
+# be struck. Two of them — 118 and 121 — have said in their own files since 10
+# and 11 December that "the strike waits for room"; `AGENTS.md` has room, and
+# the rows still cannot be struck, because a later pull request may not change a
+# row which does not name its own number.
+DONE_IN = re.compile(r"\s*\*\*Done in Phases? (?P<phases>[0-9][0-9, ]*(?:and [0-9]+)?)\*\*")
+
+
+def struck_only(before: str, after: str) -> tuple[bool, list[int]]:
+    """(whether the only change to the row is its strike, the phases it names).
+
+    `before` is the row on `main`, `after` the row here. The shape the rules
+    ask for is
+    `| ~~**The title**~~ **Done in Phase N** ([phase](...)) ([task](...)) |`;
+    a strike that also changes a word of the row is not a strike, and the row
+    is somebody else's to change.
+    """
+    first = after.find("~~")
+    second = after.find("~~", first + 2) if first >= 0 else -1
+    if first < 0 or second < 0:
+        return False, []
+    unwrapped = after[:first] + after[first + 2:second] + after[second + 2:]
+    done = DONE_IN.search(unwrapped)
+    if not done:
+        return False, []
+    phases = [int(number) for number in re.findall(r"\d+", done.group("phases"))]
+    head, tail = unwrapped[:done.start()], unwrapped[done.end():]
+    if head + tail == before:
+        return True, phases         # a strike and nothing else
+    if not tail.startswith(" ("):
+        return False, []
+    depth, opened = 0, False
+    for index, character in enumerate(tail):
+        if character == "(":
+            depth, opened = depth + 1, True
+        elif character == ")":
+            depth -= 1
+            if opened and depth == 0:
+                group, rest = tail[:index + 1], tail[index + 1:]
+                break
+    else:
+        return False, []
+    targets = re.findall(r"\]\(([^)]+)\)", group)
+    numbers = [int(number) for target in targets
+               for number in re.findall(r"docs/(?:phases|findings)/(\d+)-", target)]
+    allowed = all(target.startswith(("docs/phases/", "docs/findings/", "docs/tasks/")) for target in targets)
+    if not allowed or not set(numbers) <= set(phases):
+        return False, []            # a link to a write-up the strike does not name
+    return head + rest == before, phases
+
+
+def landed_phases(sha: str) -> set[int]:
+    """The phases `main` at `sha` has a write-up for: a strike may name these
+    and no other, so no row is struck for work that is not in the tree."""
+    listed = git("ls-tree", "-r", "--name-only", sha, "docs/phases")
+    if listed.returncode != 0:
+        return set()
+    return {int(found.group(1)) for name in listed.stdout.split("\n")
+            if (found := re.match(r"docs/phases/(\d+)-", name))}
+
+def rows_of_others(base_text: str, head_text: str, number: int,
+                    landed: set[int] | None = None) -> list[str]:
     """The rows of "Open tasks" that a pull request changes and that are not
     its own: for each, what to tell its agent, with the place where the row
     differs. `base_text` is AGENTS.md where the branch left `main`, and
@@ -1821,7 +1890,12 @@ def rows_of_others(base_text: str, head_text: str, number: int) -> list[str]:
 
     A row is the pull request's own when it names its number after the
     change: `Phase N` (or `Phases M and N`), `finding N`, `#N`, or a file
-    `N-...` of docs/phases/ or docs/findings/. So a row that an agent updates
+    `N-...` of docs/phases/ or docs/findings/. A row struck for a phase that
+    is not the change's own is not its own either, unless the strike is the
+    only change to the row and every phase it names is one `main` has a
+    write-up for (`struck_only`): the rule that lets a document-only pull
+    request strike a row whose work landed under another number (#1562, and
+    rows 118 and 121, held open by `AGENTS.md`'s budget since 10 December). So a row that an agent updates
     for its task passes as soon as it carries the link to what was written,
     which the rules ask for anyway; the bare number does not do, since
     `609/634` was the fault. A row is known by its title in bold; one whose
@@ -1858,6 +1932,9 @@ def rows_of_others(base_text: str, head_text: str, number: int) -> list[str]:
         after = head.get((title, which))
         if after is None or after == before or own.search(after):
             continue
+        struck, phases = struck_only(before, after)
+        if struck and phases and (landed is None or all(phase in landed for phase in phases)):
+            continue     # struck for a phase `main` has, and nothing else changed
         first = next((i for i, (a, b) in enumerate(zip(before, after)) if a != b), min(len(before), len(after)))
         last = next((i for i, (a, b) in enumerate(zip(reversed(before), reversed(after))) if a != b),
                     min(len(before), len(after)))
@@ -1883,7 +1960,8 @@ def others_rows(number: int, head: str, main_sha: str) -> list[str]:
     if before is None or before.returncode != 0 or after.returncode != 0:
         return []
     added = git("diff", "--name-only", "--diff-filter=A", fork, head, "--", *NUMBERED_DIRECTORIES)
-    return (rows_of_others(before.stdout, after.stdout, number) + files_of_others(number, fork, head)
+    return (rows_of_others(before.stdout, after.stdout, number, landed_phases(main_sha))
+            + files_of_others(number, fork, head)
             + unnumbered(number, added.stdout.splitlines() if added.returncode == 0 else []))
 
 
@@ -4767,6 +4845,14 @@ def self_test() -> int:
     whole_and_made = dict(claim("Task: other\nFiles: `src/render/`\nPhase and finding: this pull request's number\nAgent: Heron\n",
                                 changed=("src/render/Woff.cpp",)), number=661, phase=661, finding=661)
     twice = table.replace("\n\n## After\n", "\n| **Dates have two names** since Phase 566: the older text. | `src/a.cpp` | §1 | Go on. |\n\n## After\n")
+    filed_row = table.replace(
+        "| **Slots are properties**: names that begin with `%`. | `src/b.cpp` | §2 | Move them. |",
+        "| **Slots are properties** ([task](docs/tasks/slots.md)) | | | |")
+    struck_elsewhere = filed_row.replace(
+        "| **Slots are properties** ([task](docs/tasks/slots.md)) | | | |",
+        "| ~~**Slots are properties**~~ **Done in Phase 609** "
+        "([phase](docs/phases/609-slots.md), [finding](docs/findings/609-slots.md)) "
+        "([task](docs/tasks/slots.md)) | | | |")
     finished = table.replace("| **Slots are properties**: names that begin with `%`.",
                              "| ~~**Slots are properties**: names that begin with `%`.~~ **Done in Phase 609** "
                              "([phase](docs/phases/609-slots.md)).")
@@ -4849,6 +4935,18 @@ def self_test() -> int:
           done_on_main("Dates have two names, and Slots are properties", done_rows, [])],
          [([("Slots are properties", "609")], False), ([("Slots are properties", "609")], False), ([], False), ([], False),
           ([("Slots are properties", "609")], True)]),
+        ("a row struck for a phase another pull request landed is not that pull request's to change (#1562)",
+         rows_of_others(filed_row, struck_elsewhere, 700, {609}), []),
+        ("...but a strike that names a phase `main` has no write-up for is a change to the row",
+         [text.split(": where")[0] for text in rows_of_others(filed_row, struck_elsewhere, 700, {608})],
+         ['the row "Slots are properties" of "Open tasks" is changed and does not name Phase 700']),
+        ("...and a strike that also changes a cell of the row is a change to it",
+         len(rows_of_others(filed_row, struck_elsewhere.replace("| | | |", "| `src/z.cpp` | | |"), 700, {609})), 1),
+        ("a strike and nothing else, undone: the row `main` has, word for word",
+         [struck_only(filed_row.split("\n")[7], struck_elsewhere.split("\n")[7]),
+          struck_only(filed_row.split("\n")[7], struck_elsewhere.split("\n")[7].replace("Phase 609", "Phases 609 and 700")),   # a strike may name two
+          struck_only(filed_row.split("\n")[7], struck_elsewhere.split("\n")[7].replace("| | | |", "| `src/z.cpp` | | |"))],
+         [(True, [609]), (True, [609, 700]), (False, [609])]),
         ("a pull request that changes no row changes none of the others'", rows_of_others(table, table, 609), []),
         ("its own row, struck through and with its phase, is its own", rows_of_others(table, finished, 609), []),
         ("a number replaced through the whole file changes another task's row",

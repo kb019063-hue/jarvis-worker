@@ -60,16 +60,18 @@ clock gave 3 µs, 4 µs and 7 µs, whose divisor is 1.
 
 ## Measured
 
-`make wpt` on this head: **19,693 of 20,800** subtests pass in 507 files, **1,107** fail as
-listed and 0 fail unlisted; `WPT_FLOOR` moves 19,685 → 19,693 with the merge of the
-lot that carried #1513.
+`make wpt` on this head: **19,729 of 20,800** subtests pass in 507 files, **1,071** fail as
+listed and 0 fail unlisted; `WPT_FLOOR` moves 19,721 → 19,729 with the merge of the lot
+that carried #1539.
 
-The phase was first measured at `main fe1c678`, before that lot landed, and every figure here is
-the one taken after `6178b96` was merged in: #1513 took 73 rows of `no-body-form-data` off the
-list (19,612 → 19,685) and #1530 changed `src/js/DomEventBindings.cpp` and
-`src/js/DomWindowBindings.cpp` beside this phase's own edits, merging with them cleanly. The
-family's own figures did not move across that merge — `dom/events` reads 615 of 869 either side
-of it — and **1,350 unit suites passed on the merged head, 0 failures**.
+Two lots landed while this phase waited. The first, on 28 December, carried #1513 (73 rows of
+`no-body-form-data` off, 19,612 → 19,685) and #1530, whose edits sit in
+`src/js/DomEventBindings.cpp` and `src/js/DomWindowBindings.cpp` beside this phase's own and
+merged with them cleanly. The second, on 29 December, carried #1539 (36 rows of
+`setter-no-strip-c0-control` off `url/`, 19,685 → 19,721); the numbers in this write-up are the
+ones measured on that merge, `786f5e2` in. What did not move across either merge is the family's
+own figure: `dom/events` reads **615 of 869** either side of all of it, with 254 listed in 248
+rows under eleven words.
 
 The eight rows that leave
 `tests/wpt/expected-failures.txt` are all of both words —

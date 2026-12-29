@@ -1402,7 +1402,7 @@ TEST(intl_relativetimeformat_formats_en_as_node_does) {
             eq('string options are ignored', new Intl.RelativeTimeFormat('en', 'long').format(1, 'day'), 'in 1 day');
             eq('undefined options', new Intl.RelativeTimeFormat('en', undefined).format(1, 'day'), 'in 1 day');
             eq('refuses de', threw(RangeError, () => new Intl.RelativeTimeFormat('de')), 'ok');
-            eq('refuses en-GB', threw(RangeError, () => new Intl.RelativeTimeFormat('en-GB')), 'ok');
+            eq('refuses fr', threw(RangeError, () => new Intl.RelativeTimeFormat('fr')), 'ok');
 
             // ---- resolvedOptions and the tags ----
             const def = new Intl.RelativeTimeFormat().resolvedOptions();

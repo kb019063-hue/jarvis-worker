@@ -53,6 +53,7 @@ SRCS = src/common/Color.cpp \
        src/render/OggContainer.cpp \
        src/render/WebmContainer.cpp \
        src/render/Mp3Container.cpp \
+       src/render/MpegTsContainer.cpp \
        src/render/Av1CdfTables.cpp \
        src/render/Av1EntropyDecoder.cpp \
        src/render/Av1TileEntropyDecoder.cpp \
@@ -173,7 +174,7 @@ XML_FLOOR ?= 1718
 # Subtests of the web-platform-tests in tests/wpt that must pass. Each of the
 # others is listed with its reason in tests/wpt/expected-failures.txt; the
 # runner also fails on one that fails and is not listed.
-WPT_FLOOR ?= 19693
+WPT_FLOOR ?= 19729
 # The same corpus in the sanitizer build is a second measurement, the way
 # JS_ASAN_FLOOR is a second floor beside the JS one: under ASan the runner
 # reports 12,486 subtests rather than 12,630 — a page whose first `promise_test`
@@ -206,6 +207,11 @@ WPT_ASAN_ABSENT ?= 120
 # nothing else here notices a copy that is right and old at once (Phase
 # 1357 found one a week older than the standard it was measured against).
 WPT_PIN_AGE ?= 60
+# The same clock on the second vendored copy: the head of
+# tests/wpt-reftests/MANIFEST.txt carries its pin's date (written by
+# tools/reftests/vendor.py), and `make reftests` fails past this many days
+# for the reason Phase 1357 found on the first copy.
+REFTTESTS_PIN_AGE ?= 60
 # Generated documents for `make diff-xml`, and trees for its round trip; the
 # sanitizer build runs fewer of each.
 XML_DIFF_COUNT ?= 4000
@@ -748,9 +754,11 @@ render-conformance: $(TARGET)
 ## `make reftests-write` refreshes tests/wpt-reftests/ledger.txt, the list of
 ## pairs this engine paints apart, from a run — which is the only way a line
 ## enters or leaves it, as `make reference-diff-write` is for the layout ledger.
+## Every run also says how old this copy is (its pin's date is in
+## MANIFEST.txt's head) and `make reftests` fails past REFTTESTS_PIN_AGE days.
 .PHONY: reftests reftests-write
 reftests: $(TARGET)
-	@python3 tools/reftests/run_reftests.py --binary $(TARGET)
+	@python3 tools/reftests/run_reftests.py --binary $(TARGET) --max-pin-age $(REFTTESTS_PIN_AGE)
 
 reftests-write: $(TARGET)
 	@python3 tools/reftests/run_reftests.py --binary $(TARGET) --write

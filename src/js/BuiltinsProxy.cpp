@@ -790,6 +790,19 @@ bool js_proxy_prevent_extensions(const JsValue& proxy) {
 JsValue js_proxy_apply(const JsValue& proxy, const JsValue& this_val, const std::vector<JsValue>& args) {
     const std::shared_ptr<ProxyData>& state = js_proxy_data_of(proxy);
     JsValue argument_list = JsValue::make_array(args);
+    // §10.5.16 step 5 builds the trap's argument list with
+    // CreateArrayFromList (§7.3.18) in the realm that is running — the
+    // caller's, before the trap is called in its own — but this entry is
+    // a native function, so Phase 1530's call scope has already made the
+    // proxy's own realm current and make_array stamped that realm's
+    // %Array.prototype%. Chromium 158 answers the caller's realm for a
+    // cross-realm proxy called from either side (probed); js_caller_realm
+    // is that realm. The construct trap needs no stamp: its entry runs
+    // before the switch. (Phase 1647.)
+    if (JsIntrinsics* caller = js_caller_realm()) {
+        if (caller->array_proto && argument_list.object_val)
+            argument_list.object_val->prototype = caller->array_proto;
+    }
     JsValue trap_result;
     if (run_trap(state, "apply", {state->target, this_val, argument_list}, trap_result) ==
         TrapOutcome::Absent) {

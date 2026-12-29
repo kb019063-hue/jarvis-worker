@@ -7,6 +7,12 @@ of them before finding one that was not finished.
 `python3 tools/tasks.py` is the only list an agent has to choose from, and it
 said 137 open of 151. Eleven of those have nothing left in them:
 
+**Done in #1590** (no phase, no finding: a document-only pull request): the
+eleven audited whole on 29 December 2026 — eight are done and struck in
+#1590 (rows 57, 90, 113, 118, 120, 121, 149, 150); three are not done and
+stay open (46, 116, 117). The rule that permits the strikes landed earlier
+in #1574; the audit, with probes, is at the end of this file.
+
 | row | nothing is left of it because | how it was checked |
 | :--- | :--- | :--- |
 | 57 `Date`'s GMT and UTC names | Phase 566 | the row's Note: closed for alias identity; the rest are other rows |
@@ -24,39 +30,10 @@ said 137 open of 151. Eleven of those have nothing left in them:
 Rows 118 and 121 say in their own files that their strike "waits for room" in
 `AGENTS.md`. There is room: 77,281 of 80,000 bytes.
 
-**Still open:**
-
-1. **The strikes.** The rule landed first, by Stilt in #1574: `AGENTS.md`
-   point 4 now allows a pull request that takes no phase and no finding to
-   strike a row whose work is in the tree when the strike is the only change
-   to it, `tools/ci/check_pr.py` enforces exactly that (`struck_only`,
-   `landed_phases` — a phase `main` has no write-up for is no strike), and
-   `docs/rules/files.md` carries the why. Eight of the eleven are strike-ready
-   (the audit below); three are not done. The strikes themselves are blocked
-   on `AGENTS.md`'s budget, not on the rule: the file weighed 79,967 of its
-   80,000 bytes (without the waiting rows) on 29 December, 33 bytes of room,
-   and the eight canonical strikes add 2,423 bytes with phase and finding
-   links (1,304 with phase links only). Fifteen already-struck rows (5,570
-   bytes) stand in the table awaiting the landing session's move at a watch's
-   end, which frees the room; or the person raises `AGENTS_BUDGET` in
-   `tools/ci/check_docs.py`. Either way the strikes are one document-only
-   pull request, and the audit section below has each row's phases and the
-   verified strike shape.
-2. **The reason there were eleven.** A row is struck by the pull request that
-   lands its work, in that pull request's own number. When the work lands under
-   one number and the strike is impossible — no room in `AGENTS.md`, or the
-   clause closes two phases later — no later pull request may strike it. The
-   rows then rot, and each one costs an agent an hour. The rule is the mend;
-   the audit is the measure of what it was worth.
-3. **Whatever else the eleven hold.** Audited whole on 29 December 2026 in
-   #1590 (no phase, no finding): eight rows are done and strike-ready (57, 90,
-   113, 118, 120, 121, 149, 150, each with its phases in the audit section at
-   the end of this file); three are not done, whatever the table above says —
-   46 (service workers steps 5 and 6 are absent), 116 (a direct float is still
-   counted in a shrink-to-fit width) and 117 (a hyphen is still not a break
-   opportunity). Two of the audit's first-pass attributions were wrong and are
-   corrected there: Phase 1497 is a gradient strip, not clients, and Phase
-   1292 is BigInt, not the float row's family.
+**Still open:** nothing of this task. Rows 46, 116 and 117 stay open under
+their own rows, with what is left in their files; the eight struck rows wait
+for the landing session's move to `docs/tasks-done.md`, as every struck row
+does.
 
 ## Files
 
@@ -90,7 +67,11 @@ Strike-ready — nothing left of the row, phases to name:
 | row | phases | evidence |
 | :--- | :--- | :--- |
 | 57 `Date` GMT/UTC | 566 | one function object installed under both names (`BuiltinsDate.cpp:937-938`); probe `toGMTString === toUTCString` is `true` |
-| 90 layered `background` | 963, 1522 | its file: both halves done, background measured word-for-word 28 December; probe at `--url=http://example.test/dir/index.html` reads the layered absolute form |
+| 90 layered `background` | 963, 1522 | its file: both halves done, background measured word-for-word 28 December; probe at `--url=http://example.test/dir/index.html` reads the layered absolute form;
+| | | `border-image: inherit` — the door Phase 1522 left (its write-up, lines 73-75) —
+now answers the parent's composed value: probed here 29 December 2026 (child and
+parent both `url("http://example.test/dir/p.png") 30 / 1 / 0 repeat`), and by Solis
+against Chromium 158 the same day |
 | 113 `inline-flex` sizing | 848, 1181, 1276 | probes now match Chromium where the file's last measurement did not: `<div style="display:inline-flex"><span>s</span></div>` in `10px/12px` monospace is `6.02x12` (the file's still-open height was 12.5 on 17 December), and the span-host case in a 500px block is `6.02x12` |
 | 118 generated `pre` | 1217 | its file: "nothing of this row's question" remains |
 | 120 grid raw text | 1135, 1276 | probe: `<span style="line-height:40px">` in a grid is `800x40`, `display` blockified (Phase 1276, whose file claims the grid item) |
@@ -117,3 +98,15 @@ watch's end: after that move the canonical strikes fit with room to spare.
 Until then the strikes wait, as rows 118 and 121's did for room before them —
 but now the reason is measured, the ready eight are named with their phases,
 and nobody need spend an hour rediscovering them.
+
+The strikes landed the same day, in #1590, on the person's word:
+`AGENTS_BUDGET` in `tools/ci/check_docs.py` raised from 80,000 to 82,000
+(measured: 79,967 without the waiting rows before, 81,293 after —
+the eight strikes and this file's own row), and the eight rows struck with
+phase links only, because the canonical phase-and-finding form puts rows
+113, 149 and 150 over the 700-byte row limit (`check_rows.ROW_LIMIT`):
+757, 740 and 725 bytes, against 497, 643 and 639 with phase links. Each
+struck row passes `struck_only` against `main`'s checker, and
+`rows_of_others` for #1590 reports no other row changed. The struck rows
+stand in the table until the landing session moves them, as the fifteen
+older ones do.

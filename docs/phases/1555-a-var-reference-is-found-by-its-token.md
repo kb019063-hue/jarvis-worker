@@ -130,6 +130,34 @@ vartoken: 296 lines; differ from the browser: main 102, with it 50; mended 52, L
 vartoken: 37 cases; as the browser has them: main 0, with it 0; LOST 0 case(s)
 ```
 
+The two lines below were taken on a page that lived in `/tmp/watch/pgs/1555/` and died with the
+sandbox it was written in; the shapes it asked are in `docs/findings/1514-*.md` and were never in
+the tree. **#1613 puts the instrument there**: `tools/computed/1555-var-token-page.py` writes
+`tests/computed/1555-var-token.{html,js}` — the same 37 spellings at the same 8 doors, 296 lines —
+and a re-run needs only `git worktree add /tmp/pre <main from before this phase>`, built once as
+`$WATCH_STATE/pm/litebird`:
+
+```
+WATCH_STATE=/tmp/watch TRY_LOT=build/litebird \
+  bash tools/watch/try.sh --cases ': ' tests/computed/1555-var-token
+```
+
+Measured that way on 29 December, with `pm` = `786f5e22e` (the `main` this phase landed into) and
+the lot's binary from the tree that holds it, Chromium 158 as the third voice:
+
+```
+1555-var-token: 296 lines; differ from the browser: main 31, with it 9; mended 22, LOST 0
+1555-var-token: 37 cases; as the browser has them: main 24, with it 34; LOST 0 case(s)
+```
+
+**LOST 0 again**, and the 9 that stay `left` are the same shapes the section below lists —
+`url(var(--y))` at the four value doors (the browser refuses the declaration, which is why the
+rule door still carries the previous case's value: a refused `setProperty` changes nothing), the
+comment token stream at `rule` and `api`, and `.var(--y)`. It differs from the 296 lines above in
+its two `differ` counts, because this page asks the attribute round-trip through
+`getAttribute('style')` and holds no shape whose serialisation the two references split on; 31 and
+9 are the numbers to re-take from the tree, 102 and 50 are what the lost page measured.
+
 **LOST 0**, by the line and by the case, which is what task 847 row 14 asks the trial to prove:
 nothing an agreement was keeps being given after the scan replaces it. The lines that stay
 `left` are the shapes below, plus nine `txt` lines that differ because a `\7` in my own page was

@@ -18,7 +18,8 @@ jamo joined (GB7), and the Indic conjunct rule (GB9c, Unicode 15.1) was missing.
   and `options`, `segment(string)` returning a Segments object with
   `containing(index)` and `[Symbol.iterator]`, `resolvedOptions()` and
   `supportedLocalesOf`. The iterator's tag is `Segmenter String Iterator`.
-  `granularity: "word"` and `"sentence"` throw a RangeError until they are built.
+  `granularity: "word"` (built in [phase 1551](1551-intl-segmenter-segments-words.md))
+  and `"sentence"` throw a RangeError until they are built.
 - `src/render/GraphemeBounds.cpp` and `include/litebird/render/GraphemeBounds.hpp`:
   the UAX #29 walk, moved out of `src/js/DomTraversalBindings.cpp`, so the caret
   and `Intl.Segmenter` read one function. The Hangul rules are now written as

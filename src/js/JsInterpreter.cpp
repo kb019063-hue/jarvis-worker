@@ -2,6 +2,7 @@
 #include "litebird/common/TerminalText.hpp"
 #include "litebird/js/BuiltinsIntl.hpp"
 #include "litebird/js/CacheStorage.hpp"
+#include "litebird/js/ServiceWorker.hpp"
 #include "litebird/js/TypedArray.hpp"
 #include "litebird/wasm/Wasm.hpp"
 #include "litebird/dom/Element.hpp"
@@ -396,7 +397,7 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
             }
             const std::string source = script->text_content();
             if (source.empty()) return;
-            if (!document->csp().allows_inline("script-src-elem", script->get_attribute("nonce"))) {
+            if (!document->csp().allows_inline_content("script-src-elem", source, script->get_attribute("nonce"))) {
                 return;
             }
             if (script->has_attribute("async")) {
@@ -445,7 +446,7 @@ void JsInterpreter::load_page(std::string_view html, bool scripting,
 
         const std::string source = script->text_content();
         if (source.empty()) return;
-        if (!document->csp().allows_inline("script-src-elem", script->get_attribute("nonce"))) {
+        if (!document->csp().allows_inline_content("script-src-elem", source, script->get_attribute("nonce"))) {
             return;
         }
         ScriptOrModuleRecord inline_record = make_inline_script_record(*script);
@@ -755,7 +756,7 @@ bool JsInterpreter::load_xml_page(std::string_view xml_bytes, const std::string&
             }
             const std::string source = script->text_content();
             if (source.empty()) continue;
-            if (!document->csp().allows_inline("script-src-elem", script->get_attribute("nonce"))) {
+            if (!document->csp().allows_inline_content("script-src-elem", source, script->get_attribute("nonce"))) {
                 continue;
             }
             if (script->has_attribute("async")) {
@@ -801,7 +802,7 @@ bool JsInterpreter::load_xml_page(std::string_view xml_bytes, const std::string&
 
         const std::string source = script->text_content();
         if (source.empty()) continue;
-        if (!document->csp().allows_inline("script-src-elem", script->get_attribute("nonce"))) {
+        if (!document->csp().allows_inline_content("script-src-elem", source, script->get_attribute("nonce"))) {
             continue;
         }
         ScriptOrModuleRecord inline_record = make_inline_script_record(*script);
@@ -938,7 +939,7 @@ JsValue JsInterpreter::eval_ast(std::string_view source) {
         // before the error.
         js_report_uncaught(error);
     } catch (const JsThrow& thrown) {
-        js_report_uncaught(thrown.value);
+        js_report_uncaught(thrown);
     } catch (const GeneratorAbortException&) {
         throw;
     } catch (const std::exception& ex) {
@@ -1342,6 +1343,15 @@ void JsInterpreter::init_builtins() {
         win_obj.set_property("CacheStorage", cache_globals.storage_ctor);
         win_obj.set_property("Cache", cache_globals.cache_ctor);
         win_obj.set_property("caches", cache_globals.caches);
+    }
+    // ServiceWorkerRegistration and ServiceWorker (Phase 1516): illegal
+    // constructors whose prototypes the container's objects are made with.
+    {
+        auto sw_globals = install_service_worker_builtins();
+        m_global_env->define("ServiceWorkerRegistration", sw_globals.registration_ctor);
+        m_global_env->define("ServiceWorker", sw_globals.worker_ctor);
+        win_obj.set_property("ServiceWorkerRegistration", sw_globals.registration_ctor);
+        win_obj.set_property("ServiceWorker", sw_globals.worker_ctor);
     }
 
     // URL, URLSearchParams, Blob, and File. A window finds every interface by

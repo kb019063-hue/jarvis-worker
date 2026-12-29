@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -77,6 +78,18 @@ struct CalcTriple {
 inline std::string calc_num_text(double value) {
     char buffer[40];
     std::snprintf(buffer, sizeof(buffer), "%.6g", value == 0.0 ? 0.0 : value);
+    return buffer;
+}
+
+// The internal number of a calculation whose public CSSOM text is rounded.
+// This shortest round-tripping spelling lets a later cascade read or a clone
+// retain the value without exposing it in the declaration. It is not the
+// public number writer above (Phase 1473).
+inline std::string calc_exact_num_text(double value) {
+    char buffer[64];
+    const auto result = std::to_chars(buffer, buffer + sizeof(buffer), value == 0.0 ? 0.0 : value);
+    if (result.ec == std::errc()) return std::string(buffer, result.ptr);
+    std::snprintf(buffer, sizeof(buffer), "%.17g", value == 0.0 ? 0.0 : value);
     return buffer;
 }
 

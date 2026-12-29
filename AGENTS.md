@@ -656,9 +656,15 @@ was when the last watch ended.
 | :--- | :--- | :--- | :--- |
 | **Relative links in docs/ are written from the repo root and break on GitHub** ([task](docs/tasks/1404-relative-links-in-docs-are-written-from-the-root.md)) | | | |
 | | | | |
-| **`ARCHITECTURE.md`'s Known gaps contradicts the tree in four clauses** ([task](docs/tasks/1443-the-frozen-known-gaps-list-contradicts-the-tree.md)) | | | |
+| ~~**`ARCHITECTURE.md`'s Known gaps contradicts the tree in four clauses**~~ **Done in #1479** ([task](docs/tasks/1443-the-frozen-known-gaps-list-contradicts-the-tree.md)) | | | |
+| | | | |
+| **The newer WPT files reveal three defects now that they are vendored** ([task](docs/tasks/1492-what-the-newer-tests-reveal.md)) | | | |
 | | | | |
 | **Pixels are measured since Phase 120** ([task](docs/tasks/pixels-are-measured-since-phase-120.md)) | | | |
+| | | | |
+| ~~**The private JSON parser answers what `JSON.parse` answers**~~ **Done in Phase 1509** — the parser behind `fetch().json()`, a JSON module and an import map takes numbers by the grammar, refuses an unnamed escape and a raw control character, refuses content after the value, and defines `__proto__` as an own key ([phase](docs/phases/1509-the-private-json-parser-answers-what-json-parse-answers.md), [finding](docs/findings/1509-the-parser-had-a-language-of-its-own.md)) ([task](docs/tasks/1509-the-private-json-parser-answers-what-json-parse-answers.md)) | | | |
+| | | | |
+| ~~**A rule may not be inserted in front of an `@import`**~~ **Done in Phase 1541** — a style rule, a media rule, a `@supports`, a `@keyframes`, a `@font-face` or a `@container` asked for where an `@import` would end up behind it throws `HierarchyRequestError`; a `@layer` statement and another `@import` may still come first ([phase](docs/phases/1541-a-rule-may-not-be-inserted-in-front-of-an-import.md), [finding](docs/findings/1541-the-import-side-of-the-ordering-was-unchecked.md)) ([task](docs/tasks/1541-a-rule-may-not-be-inserted-in-front-of-an-import.md)) | | | |
 | | | | |
 | ~~**A JSON escape above U+007F is the character it names**~~ **Done in Phase 1488** — the private parser behind `fetch().json()`, a JSON module and an import map read `\uXXXX` as `?` above U+007F and `??` for a pair; a code point now, with the pair joined ([phase](docs/phases/1488-a-json-escape-above-u007f-is-the-character-it-names.md), [finding](docs/findings/1488-the-parser-wrote-a-question-mark.md)) ([task](docs/tasks/1488-a-json-escape-above-u007f-is-the-character-it-names.md)) | | | |
 | | | | |
@@ -673,10 +679,6 @@ was when the last watch ended.
 | **An absolutely positioned box among text: an inline one is never painted, a block one breaks its line** ([task](docs/tasks/873-an-absolutely-positioned-box-among-text.md)) | | | |
 | | | | |
 | ~~**A sticky box sticks to its scrollport**~~ **Done in Phase 1367** — `position: sticky` is a `Position`, in flow and a layer, shifted into its scrollport's view rectangle and clamped to its containing block ([phase](docs/phases/1367-a-sticky-box-sticks-to-its-scrollport.md), [finding](docs/findings/1367-sticky-was-a-word-the-cascade-dropped.md)) ([task](docs/tasks/1367-a-sticky-box-sticks-to-its-scrollport.md)) | | | |
-| | | | |
-| ~~**A sticky box is clamped to its containing block's content box, not its padding box**~~ **Done in Phase 1468** — the clamp reads the containing block's content box, as Chromium does ([phase](docs/phases/1468-a-sticky-box-is-clamped-to-its-content-box.md), [finding](docs/findings/1468-the-clamp-read-the-padding-box.md)) ([task](docs/tasks/1468-a-sticky-box-is-clamped-to-its-content-box.md)) | | | |
-| | | | |
-| ~~**The page's scroll height keeps the root element's bottom padding when the page overflows**~~ **Done in Phase 1495** — the root scrolls on its block axis, so its bottom padding joins the page's overflow as a scroll container's does ([phase](docs/phases/1495-the-page-keeps-the-root-s-bottom-padding-in-its-scroll-height.md), [finding](docs/findings/1495-the-root-is-a-scroller-on-its-block-axis.md)) ([task](docs/tasks/1495-the-page-keeps-the-root-s-bottom-padding-in-its-scroll-height.md)) | | | |
 | | | | |
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
 | | | | |
@@ -696,7 +698,9 @@ was when the last watch ended.
 | | | | |
 | [Accessibility beyond Element’s ARIA string reflection](docs/tasks/1421-accessibility-beyond-aria-strings.md) | `src/js/DomElementBindings.cpp`, `src/js/DomHtmlBindings.cpp`, `include/litebird/dom/Element.hpp` | Phase 1421 | L |
 | | | | |
-| **`font-variant`'s other components are dropped, and the Canvas side has the caps features (Phase 1392) but not the synthesis** ([task](docs/tasks/1349-small-caps-a-font-does-not-have.md)) | | [phase 1349](docs/phases/1349-font-variant-caps-asks-the-font-for-its-caps.md), [phase 1395](docs/phases/1395-small-caps-a-font-does-not-have-are-synthesized.md) (the synthesis), [phase 1487](docs/phases/1487-font-feature-settings-asks-the-font-for-its-caps.md) (the raw tags) | found by 1349 |
+| **A CSSOM rewrite after restoring style keeps the rounded integer** ([task](docs/tasks/1533-a-cssom-rewrite-after-restoring-style-keeps-the-rounded-integer.md)) | | | |
+| | | | |
+| **`font-variant`'s other components are dropped** ([task](docs/tasks/1349-small-caps-a-font-does-not-have.md)) | | [phase 1349](docs/phases/1349-font-variant-caps-asks-the-font-for-its-caps.md), [phase 1395](docs/phases/1395-small-caps-a-font-does-not-have-are-synthesized.md), [phase 1487](docs/phases/1487-font-feature-settings-asks-the-font-for-its-caps.md) (the raw tags), [phase 1506](docs/phases/1506-canvas-synthesised-caps-paint-at-the-size-they-measure.md) | found by 1349 |
 | | | | |
 | **The objects a tree hands out, by three implementations** ([task](docs/tasks/913-the-objects-a-tree-hands-out.md)) | | | |
 | | | | |
@@ -836,15 +840,15 @@ was when the last watch ended.
 | | | | |
 | **Images are sampled bilinearly since Phase 382, and the two properties that choose it exist; since Phase 885 a footprint wider than the 64-tile-pixel bound takes a mip level, for `drawImage` and patterns alike, and a parallelogram-aware sampler for a shear's box remains open.** ([task](docs/tasks/images-are-sampled-bilinearly-since-phase-382-and-the-two.md)) | | | |
 | | | | |
+| **`object-position` reads back the text that was written instead of a position: `center` where Chromium answers `center center` and `50% 50%`** ([task](docs/tasks/1552-object-position-is-read-back-as-a-position.md)) | | | |
+| | | | |
 | **AVIF still pictures read their alpha auxiliary item since Phase 1441; grids, animations and `irot`/`imir`/`clap` stay refused** ([task](docs/tasks/1441-avif-still-pictures-alpha-grids-animations.md)) | `src/render/AvifContainer.cpp`, `src/render/ImageDecoder.cpp` | [phase 1441](docs/phases/1441-avif-alpha-auxiliary-item.md) | The alpha channel matched libheif sample for sample on every fixture; the trailing-bit strictness defect the fixtures route around is recorded in the phase file for a future pull request |
 | | | | |
 | **Canvas `filter` exists since Phase 406** ([task](docs/tasks/canvas-filter-exists-since-phase-406.md)) | | | |
 | | | | |
-| **Canvas text styles exist since Phase 417; since Phase 717 an `ex` is the font's measured x-height in both length parsers and `textRendering`'s `optimizeSpeed` unkerns when `fontKerning` is `auto`; since Phase 1483 `letterSpacing` spaces every character (the last one's gap in the advance, not the ink) and a non-zero one turns the optional ligatures off, 70 of 70 fresh-canvas Chromium readings within 0.02px; `fontStretch`/`fontVariantCaps` still select no face and the ligature half of `optimizeSpeed` waits on a shaper parameter.** ([task](docs/tasks/canvas-text-styles-exist-since-phase-417.md)) | | | |
+| **Canvas text styles exist since Phase 417; since Phase 717 an `ex` is the font's measured x-height in both length parsers and `textRendering`'s `optimizeSpeed` unkerns when `fontKerning` is `auto`; since Phase 1483 `letterSpacing` spaces every character (the last one's gap in the advance, not the ink) and a non-zero one turns the optional ligatures off, 70 of 70 fresh-canvas Chromium readings within 0.02px; since Phase 1529 `optimizeSpeed` drops the optional ligatures (`AB` 32 -> 44 on the `977-space` fixture) and keeps `calt`; `fontVariantCaps` asks the face for its features since Phase 1392.** ([task](docs/tasks/canvas-text-styles-exist-since-phase-417.md)) | | | |
 | | | | |
 | **`Path2D` exists since Phase 426** ([task](docs/tasks/path2d-exists-since-phase-426.md)) | | | |
-| | | | |
-| **OffscreenCanvas.getContext accepts an invalid context type** ([task](docs/tasks/1489-offscreen-context-type-is-an-enum.md)) | | | |
 | | | | |
 | **A `Path2D` preserves all four `roundRect` radii since Phase 443** ([task](docs/tasks/a-path2d-preserves-all-four-roundrect-radii-since-phase-443.md)) | | | |
 | | | | |
@@ -852,7 +856,7 @@ was when the last watch ended.
 | | | | |
 | **Canvas shadows exist since Phase 391; since Phase 677 the capture keeps off-canvas pixels and the blur buffer is the capture's bounding box plus the blur's reach; since Phase 693 the filter reads the same off-canvas sources over a plane covering canvas and every source band.** ([task](docs/tasks/canvas-shadows-exist-since-phase-391.md)) | | | |
 | | | | |
-| **Audio/Video (`HTMLMediaElement`, `MediaSource`, Web Audio), WebCodecs, and WebGL 1/2 — measured by CI oracle since Phase 229; MP4 and Ogg demux to sample tables since Phase 1464** ([task](docs/tasks/audio-video-htmlmediaelement-mediasource-web-audio.md)) | `src/render/Mp4Container.cpp`, `src/render/OggContainer.cpp` | [phase 1464](docs/phases/1464-media-container-demux.md) | The engine's PCM decode matches ffmpeg's decode md5 exactly; the compressed codecs stay refused with recorded reasons |
+| **Audio/Video (`HTMLMediaElement`, `MediaSource`, Web Audio), WebCodecs, and WebGL 1/2 — measured by CI oracle since Phase 229; MP4 and Ogg demux to sample tables since Phase 1464, WebM to tracks and blocks since Phase 1505, and MP3 to frames and durations since Phase 1537** ([task](docs/tasks/audio-video-htmlmediaelement-mediasource-web-audio.md)) | `src/render/Mp4Container.cpp`, `src/render/OggContainer.cpp`, `src/render/WebmContainer.cpp`, `src/render/Mp3Container.cpp` | [phase 1464](docs/phases/1464-media-container-demux.md) | The engine's PCM decode matches ffmpeg's decode md5 exactly; the compressed codecs stay refused with recorded reasons |
 | | | | |
 | **WebRTC does not exist** ([task](docs/tasks/1368-webrtc-does-not-exist.md)) | | | |
 | | | | |
@@ -874,7 +878,7 @@ was when the last watch ended.
 | | | | |
 | **A shadow tree's `:host` rules do not reach the host element's own style** ([task](docs/tasks/799-a-shadow-trees-host-rules-do-not-reach-the-host-elements-own-style.md)) | | | |
 | | | | |
-| **A generated box's used size is not answered for a flex item that grows, a vertical writing mode or a legacy display keyword** ([task](docs/tasks/930-a-generated-boxs-used-size-is-not-answered-where-the-layout-decides-it.md)) | | | |
+| **A generated box's used size is not answered for a flex item that grows, a vertical writing mode or a legacy display keyword** ([task](docs/tasks/930-a-generated-boxs-used-size-is-not-answered-where-the-layout-decides-it.md)); the size bounds' two spellings and the min sizes' initial `auto` since Phases 1504, 1547 | | | |
 | | | | |
 | **`getComputedStyle` answers the element's own style for `::first-line` and every other pseudo-element** ([task](docs/tasks/930-getcomputedstyle-answers-the-elements-own-style-for-every-other.md)) | | | |
 | | | | |
@@ -898,7 +902,7 @@ was when the last watch ended.
 | | | | |
 | **An inline box's rectangle is as tall as its line-height, where Chromium 158 gives the font's own height** ([task](docs/tasks/990-an-inline-boxs-rectangle-is-a-line-height-tall.md)) | | | |
 | | | | |
-| **A line box is as tall as its strut's line-height, not as the face's ink that spills out of it** ([task](docs/tasks/a-line-box-is-as-tall-as-its-struts-line-height-not-as-the.md)) | | | |
+| **A line box is as tall as its strut's line-height, not as the face's ink that spills out of it; since Phase 1503 a short replaced inline no longer shortens the line — a 4px picture in `font:16px/8px monospace` is 9 tall, as Chromium 158 answers, and 22 of 22 ladder rows agree** ([task](docs/tasks/a-line-box-is-as-tall-as-its-struts-line-height-not-as-the.md)) | | | |
 | | | | |
 | **Atomic inline placement across wrapped bidi lines still differs from Chromium** ([task](docs/tasks/1446-atomic-inline-placement-across-wrapped-bidi-lines.md)) | | | |
 | | | | |
@@ -940,8 +944,6 @@ was when the last watch ended.
 | | | | |
 | **`aspect-ratio` had no grammar: `red`, `-1`, `16/` and `50%` were declarations, `16/9` was never `16 / 9`, and `CSS.supports` said true to `red`** ([task](docs/tasks/1267-aspect-ratio-is-a-ratio-with-spaces.md)) | | | |
 | | | | |
-| **A calculated number with a repeating fraction prints seventeen digits where Chromium prints six: `calc(1/3)` is `0.3333333333333333` here, `0.333333` there** **Phase 1284** ([phase](docs/phases/1284-six-significant-digits.md)) ([task](docs/tasks/1267-a-calculated-number-with-a-repeating-fraction-prints-seventeen-digits.md)) | | | |
-| | | | |
 | **`letter-spacing` and `word-spacing` do not reach the terminal grid; SVG `<text>` does since Phase 1352, and since Phase 1465 a non-zero `letter-spacing` turns off the optional ligatures, so `fi` at `10px` is two glyphs and two spaces as Chromium puts it** ([phase](docs/phases/1465-a-non-zero-letter-spacing-turns-off-the-ligatures.md), [finding](docs/findings/1465-the-ligature-outlived-the-spacing.md)) ([phase](docs/phases/1352-letter-spacing-and-word-spacing-reach-svg-text.md)) ([task](docs/tasks/1320-the-rest-of-the-two-word-separations.md)) | | | |
 | | | | |
 | **SVG presentation properties do not see the cascade: a `<style>` rule for `letter-spacing`, `font-size` or `fill` reaches no SVG element** ([task](docs/tasks/1352-svg-presentation-properties-do-not-see-the-cascade.md)) | | | |
@@ -953,4 +955,12 @@ was when the last watch ended.
 | | | | |
 | **The `Error.prototype.stack` setter does not ask a proxy receiver, and compares against the wrong realm's prototype** ([task](docs/tasks/1448-the-error-stack-setter-does-not-ask-a-proxy-receiver.md)) | src/js/JsOps.cpp | [phase 1448](docs/phases/1448-the-stack-setter-asks-the-receiver-first.md), [finding 1448](docs/findings/1448-the-stack-setter-compared-against-the-wrong-realm-and-skipped-the-proxy.md) | 5 test262 tests in built-ins/Error gained (93/93); realm A's setter on realm B's Error.prototype recursed to a RangeError, and a proxy receiver's traps never fired |
 | | | | |
+| **An error a built-in throws belongs to the built-in's realm, and a call gives the caller's realm back** ([task](docs/tasks/1530-an-error-a-built-in-throws-belongs-to-the-built-ins-realm.md)) | src/js/JsValue.cpp, include/litebird/js/JsOps.hpp | [phase 1530](docs/phases/1530-a-call-runs-in-the-realm-of-the-function-it-calls.md), [finding 1530](docs/findings/1530-the-realm-a-call-ran-in-was-whichever-ran-last.md) | 4 test262 tests in the graded set gained (15,639 → 15,643), 0 lost: a built-in never made its own realm current, and a script function's was never given back |
+| | | | |
+| **A native called from another realm runs in the caller's realm** ([task](docs/tasks/1530-a-native-called-from-another-realm-runs-in-the-callers.md)) | src/js/JsValue.cpp | | the page's `JSON.parse` and `Object.assign` throw the frame's error when a frame calls them, found and not fixed by Phase 1530; the other direction is fixed and measured |
+| | | | |
 | **A private name minted in another realm is the same slot** ([task](docs/tasks/1490-a-private-name-minted-in-another-realm-is-the-same-slot.md)) | include/litebird/js/JsInterpreter.hpp | [phase 1490](docs/phases/1490-private-brand-is-not-shared-between-realms.md), [finding 1490](docs/findings/1490-the-serial-reset-in-every-realm-so-two-realms-minted-one-brand.md) | 10 test262 realm brand-check tests gained; each realm's first class minted serial 1, so two realms' `#m` were one slot and the brand check waved foreign instances through |
+| | | | |
+| **A field named `get` or `set` before a generator did not parse** ([task](docs/tasks/1510-a-field-named-get-or-set-before-a-generator-did-not-parse.md)) | src/js/JsParser.cpp | [phase 1510](docs/phases/1510-a-field-named-get-or-set-before-a-generator-parses.md), [finding 1510](docs/findings/1510-get-was-an-accessor-modifier-unless-a-name-followed.md) | 2 test262 grammar tests gained; `get` was taken as a getter modifier before `*`, which cannot start a ClassElementName, so the field name needs the line break ASI gives it |
+| | | | |
+| **`apply` throws the caller's realm's TypeError** ([task](docs/tasks/1540-apply-throws-the-callers-realms-typeerror.md)) | src/js/BuiltinsObject.cpp | [phase 1540](docs/phases/1540-apply-and-call-throw-their-own-realms-typeerror.md), [finding 1540](docs/findings/1540-the-current-realm-was-asked-for-the-error.md) | 2 test262 cross-realm apply tests gained (`built-ins/Function` 507/509); the installing realm's %TypeError.prototype% is captured at the call/apply definitions, as the stack setter captures its home |

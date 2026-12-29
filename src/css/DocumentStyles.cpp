@@ -589,15 +589,24 @@ void collect_css_chunks(
 
         std::size_t media_start = i;
         while (i < n && css[i] != ';' && css[i] != '{') ++i;
-        std::string_view import_media = trim_ascii(std::string_view(css).substr(media_start, i - media_start));
+        // `layer`, `layer(name)`, `supports(...)` and then the media list
+        // (CSS Cascading 5 §4.1). A prelude the grammar refuses loads nothing.
+        CssParser::ImportConditions conditions;
+        const bool conditions_ok = CssParser::parse_import_conditions(
+            std::string_view(css).substr(media_start, i - media_start), conditions);
         if (i < n && css[i] == ';') ++i;
         skip_ws_and_comments();
         body_start = i;
         consumed_any_import = true;
 
-        if (!href.empty()) {
+        if (!href.empty() && conditions_ok) {
             std::string wrapped_media;
-            if (media_matches_or_needs_wrapper(import_media, wrapped_media)) {
+            // An import whose `supports()` does not hold loads nothing that
+            // applies, as one whose media does not match; the cascade keeps
+            // none of its rules either way.
+            const bool supports_holds = !conditions.supported ||
+                CssParser::supports_condition_holds(CssParser::import_supports_condition(conditions.supports));
+            if (supports_holds && media_matches_or_needs_wrapper(conditions.media, wrapped_media)) {
                 // Referrer Policy §7.3 + Fetch `#main-fetch` step 2.7 (and
                 // Chromium `StyleRuleImport::RequestStyleSheet` -> `SetReferrer`):
                 // an `@import` carries its importing sheet's URL (or the
@@ -643,6 +652,16 @@ void collect_css_chunks(
                             for (std::size_t k = before; k < chunks_out.size(); ++k) {
                                 chunks_out[k].css_text =
                                     "@media " + wrapped_media + " {\n" + chunks_out[k].css_text + "\n}";
+                            }
+                        }
+                        // `layer` and `layer(name)` put the sheet in a layer of its own:
+                        // an anonymous one for the bare keyword, as `@layer { }` is.
+                        if (conditions.layered) {
+                            const std::string layer_prelude =
+                                conditions.layer.empty() ? std::string("@layer") : "@layer " + conditions.layer;
+                            for (std::size_t k = before; k < chunks_out.size(); ++k) {
+                                chunks_out[k].css_text =
+                                    layer_prelude + " {\n" + chunks_out[k].css_text + "\n}";
                             }
                         }
                         if (inserted_final) visited.erase(sub_final_url);
@@ -841,7 +860,7 @@ StyleResolver DocumentStyles::build_resolver(
             std::string css_text = el.text_content();
             const auto* cssom = doc.cssom_sheet(el, css_text);
             if (cssom && cssom->disabled) return true;
-            if (!doc.csp().allows_inline("style-src-elem", el.get_attribute("nonce"))) return true;
+            if (!doc.csp().allows_inline_content("style-src-elem", css_text, el.get_attribute("nonce"))) return true;
             const std::string media = cssom && cssom->media_attribute == el.get_attribute("media")
                 ? cssom->media : el.get_attribute("media");
             std::string wrapped_media;
@@ -949,8 +968,9 @@ bool DocumentStyles::load_stylesheet_text(
     css_out.clear();
     base_out.clear();
     if (element.tag_name() == "style") {
-        if (!doc.csp().allows_inline("style-src-elem", element.get_attribute("nonce"))) return false;
-        css_out = element.text_content();
+        std::string text = element.text_content();
+        if (!doc.csp().allows_inline_content("style-src-elem", text, element.get_attribute("nonce"))) return false;
+        css_out = std::move(text);
         base_out = document_base(doc);
         return true;
     }

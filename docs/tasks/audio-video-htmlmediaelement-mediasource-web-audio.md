@@ -13,9 +13,33 @@ HEVC, Opus, Vorbis, FLAC, ALAC) and fragmented MP4 is refused with its
 recorded reason; the oracle's demux half grades ten fixtures three ways
 (manifest, independent spec parsers, and ffmpeg's own demux through the
 PyAV wheel — the engine's PCM decode matches ffmpeg's decode md5 exactly),
-plus six refusals and fuzz. WebM/Matroska, MPEG streams, and the compressed
-codecs themselves are still open, as is the HTMLMediaElement wiring for
-these containers.
+plus six refusals and fuzz. **#1505** (27 December 2026) lands the WebM piece of the same open list:
+the EBML/Matroska layer (RFC 8794 + Matroska) demuxes to tracks and
+blocks — DocType, Info's scale and duration, Tracks' entries, Clusters'
+SimpleBlocks/BlockGroups with Xiph, fixed and EBML lacing, every frame
+located, counted and timestamped
+([`docs/phases/1505-webm-demux.md`](docs/phases/1505-webm-demux.md),
+[finding 1505](docs/findings/1505-the-muxer-holds-a-frame-the-file-does-not.md));
+every codec WebM carries stays refused at decode; the oracle's demux half
+grows to 60/60 with eight WebM fixtures graded three ways (manifest,
+independent EBML parser, ffmpeg's own demux through the PyAV wheel).
+every codec WebM carries stays refused at decode; the oracle's demux half
+grows to 60/60 with eight WebM fixtures graded three ways (manifest,
+independent EBML parser, ffmpeg's own demux through the PyAV wheel).
+**#1537** (28 December 2026) lands the MP3 piece — the open list's last
+container: the MPEG audio stream as its own container demuxes to frames
+and durations — ID3v2 preambles skipped by syncsafe size, the MPEG audio
+frame tables per version group, every frame located, counted and
+sample-accurately timestamped, Xing/Info and VBRI read for the muxer's
+own counts
+([`docs/phases/1537-mp3-demux.md`](docs/phases/1537-mp3-demux.md),
+[finding 1537](docs/findings/1537-the-muxer-counts-its-frames-before-the-flush.md));
+every layer MPEG audio carries stays refused at decode; the oracle's
+demux half grows to 153/153 with eight MP3 fixtures graded three ways,
+in the file's own manifest `tests/conformance/media_demux_mp3.json`.
+The MPEG program and transport streams (PS/TS), the compressed codecs
+themselves, and the HTMLMediaElement wiring for these containers are
+still open.
 
 ## Files
 

@@ -3348,106 +3348,12 @@ struct OffscreenPaintMirrors : JsExotic {
     }
 };
 
-void install_offscreen_canvas_save_restore(Realm& r, JsValue object) {
-    auto mirrors = std::make_shared<OffscreenPaintMirrors>();
-    object.property_cell()->exotic = mirrors;
-    object.set_property("save", make_function(r, "save", 0,
-        [](Realm& r, Args) {
-            JsValue self = JsValue::current_this();
-            auto* mirrors = state_of<OffscreenPaintMirrors>(self);
-            auto context = self.canvas_context();
-            if (!mirrors || !context) throw_dom(r, "TypeError", "OffscreenCanvasRenderingContext2D.save: invalid receiver");
-            const size_t depth = context->dbg_stack();
-            mirrors->saved.resize(depth); // a resize/reset may have cleared it
-            context->save();
-            if (context->dbg_stack() == depth) return undefined(); // stack cap
-            std::array<JsValue, 4> frame = {context->fill_paint, context->stroke_paint};
-            const auto& properties = self.property_cell()->properties;
-            // The renderer's legacy setters accept invalid values. Do not
-            // synchronize from those corrupted fields: the intervening mirror
-            // can coincidentally be the browser's correct answer. Only save a
-            // value when its ordinary mirror is valid and is not an author
-            // shadow. Object paints retain their established identity path.
-            for (size_t i = 0; i < frame.size(); ++i) {
-                if (!frame[i].is_undefined()) continue;
-                auto own = properties.find(mirrors->names[i]);
-                if (own == properties.end() || mirrors->author_defined[i] ||
-                    own->flags != PropertyMap::Default) continue;
-                if (i < 2) {
-                    if (own->second.type == JsType::String) {
-                        const auto text = own->second.to_string();
-                        const Color colour = i == 0 ? context->fill_style : context->stroke_style;
-                        // The overwhelmingly common canonical opaque form is
-                        // already the correct answer. Avoid reparsing it on
-                        // every save in a drawing loop, but only when it still
-                        // agrees with the native field.
-                        static constexpr char hex[] = "0123456789abcdef";
-                        if (text.size() == 7 && colour.a == 255 && text[0] == '#' &&
-                            text[1] == hex[colour.r >> 4] && text[2] == hex[colour.r & 15] &&
-                            text[3] == hex[colour.g >> 4] && text[4] == hex[colour.g & 15] &&
-                            text[5] == hex[colour.b >> 4] && text[6] == hex[colour.b & 15]) {
-                            frame[i] = own->second;
-                        } else {
-                            CssColor parsed;
-                            if (CssColor::parse(text, parsed) && parsed.legacy_srgb && !parsed.is_currentcolor)
-                                frame[i] = HtmlPaintMirrors::colour(colour);
-                        }
-                    }
-                } else if (i == 2 && (own->second.type == JsType::Number ||
-                                      own->second.type == JsType::String ||
-                                      own->second.type == JsType::Boolean)) {
-                    // The legacy setter stores its original value in the
-                    // mirror, even when it converted a string or boolean to
-                    // the native width. Only use it when both conversions
-                    // agree: the legacy parser accepts e.g. "3px", which
-                    // Web IDL's number conversion rejects. No object is
-                    // converted here, so save() cannot call valueOf again.
-                    const double width = js_to_number(own->second);
-                    const float native = context->line_width;
-                    if (std::isfinite(width) && width >= 0 && std::isfinite(native) &&
-                        native >= 0 && static_cast<float>(width) == native)
-                        frame[i] = num(native);
-                } else if (i == 3 && own->second.type == JsType::String) {
-                    static const std::array<const char*, 26> operations = {
-                        "source-over", "source-in", "source-out", "source-atop",
-                        "destination-over", "destination-in", "destination-out", "destination-atop",
-                        "lighter", "copy", "xor", "multiply", "screen", "overlay", "darken", "lighten",
-                        "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion",
-                        "hue", "saturation", "color", "luminosity"};
-                    const auto& op = context->global_composite_operation;
-                    if (std::find(operations.begin(), operations.end(), op) != operations.end())
-                        frame[i] = str(op);
-                }
-            }
-            mirrors->saved.push_back(std::move(frame));
-            return undefined();
-        }));
-    object.set_property("restore", make_function(r, "restore", 0,
-        [](Realm& r, Args) {
-            JsValue self = JsValue::current_this();
-            auto* mirrors = state_of<OffscreenPaintMirrors>(self);
-            auto context = self.canvas_context();
-            if (!mirrors || !context) throw_dom(r, "TypeError", "OffscreenCanvasRenderingContext2D.restore: invalid receiver");
-            const size_t depth = context->dbg_stack();
-            mirrors->saved.resize(depth);
-            if (!depth) return undefined(); // an empty restore is a true no-op
-            auto frame = std::move(mirrors->saved.back());
-            mirrors->saved.pop_back();
-            context->restore();
-            auto& properties = self.property_cell()->properties;
-            for (size_t i = 0; i < frame.size(); ++i) {
-                if (frame[i].is_undefined()) continue;
-                const char* name = OffscreenPaintMirrors::names[i];
-                auto own = properties.find(name);
-                if (own == properties.end() || mirrors->author_defined[i] ||
-                    own->flags != PropertyMap::Default) continue;
-                // Direct mirror write, not [[Set]]: no author setter and no
-                // second parse/mutation of the renderer's restored colour.
-                // An absent own slot stays absent; the live getter answers it.
-                own->second = std::move(frame[i]);
-            }
-            return undefined();
-        }));
+// The offscreen paint mirrors' per-context state, made with the context.
+// Their stack is driven by the prototype save/restore in
+// setup_canvas_2d_context, which read it off the receiver; the methods
+// themselves are no longer installed per context (Phase 1526).
+void initialize_offscreen_paint_mirrors(JsValue object) {
+    object.property_cell()->exotic = std::make_shared<OffscreenPaintMirrors>();
 }
 
 // --- WebGL 1.0 / 2.0 WebIDL bindings (Khronos WebGL 1.0 §5 / 2.0 §3) --------
@@ -5055,23 +4961,37 @@ void setup_canvas_2d_context(Iface& I) {
     const char* owner_slot = offscreen ? "offscreen2dCanvas" : "html2dCanvas";
     const char* interface_name = I.def.name;
 
+    // Whether the owner document was discarded (the coordinate lifetimes'
+    // death, as the font accessor below reads it): Chromium resets a
+    // discarded HTML context's drawing state, and its save/restore are
+    // inert there, while brand checks still throw. Measured in
+    // Chromium 158 (Phase 1526).
+    auto canvas_document_lost = [](const JsValue& receiver) {
+        const JsValue* value = slot(receiver, "canvasCoordinateLifetime");
+        auto state = value && value->property_cell() ?
+            std::dynamic_pointer_cast<CanvasCoordinateLifetime>(value->property_cell()->exotic) : nullptr;
+        return state && state->lost;
+    };
+
     if (!offscreen) {
         // HTML's drawing-state methods are interface methods, not closures
         // captured by the context that happened to create them. The native
         // stack is the only drawing-state stack. Restoring also refreshes the
         // internal readback values from native state, without calling script
         // setters or touching own/authored prototype properties.
-        I.method("save", 0, [owner_slot, interface_name](Realm&, Args) {
+        I.method("save", 0, [owner_slot, interface_name, canvas_document_lost](Realm&, Args) {
             JsValue self = JsValue::current_this();
             auto context = self.canvas_context();
             if (!context || !slot(self, owner_slot)) throw_illegal_invocation(interface_name);
+            if (canvas_document_lost(self)) return undefined();
             context->save();
             return undefined();
         });
-        I.method("restore", 0, [owner_slot, interface_name](Realm&, Args) {
+        I.method("restore", 0, [owner_slot, interface_name, canvas_document_lost](Realm&, Args) {
             JsValue self = JsValue::current_this();
             auto context = self.canvas_context();
             if (!context || !slot(self, owner_slot)) throw_illegal_invocation(interface_name);
+            if (canvas_document_lost(self)) return undefined();
             context->restore();
             sync_html_canvas_mirrors(self, *context);
             return undefined();
@@ -5092,6 +5012,125 @@ void setup_canvas_2d_context(Iface& I) {
                     self.set_canvas_state_property(name, converted);
                 });
         }
+    } else {
+        // Offscreen save/restore are prototype methods acting on the actual
+        // receiver, as HTML's are above (Phase 1526); formerly each context
+        // carried its own closures. The paint mirrors keep their stack
+        // alongside the native one, read off the receiver's exotic: a frame
+        // is captured only from a valid ordinary mirror (never an author
+        // shadow), and restore writes mirrors back directly, never [[Set]].
+        I.method("save", 0, [owner_slot, interface_name](Realm&, Args) {
+            JsValue self = JsValue::current_this();
+            auto context = self.canvas_context();
+            if (!context || !slot(self, owner_slot)) throw_illegal_invocation(interface_name);
+            auto* mirrors = state_of<OffscreenPaintMirrors>(self);
+            size_t depth = 0;
+            if (mirrors) {
+                depth = context->dbg_stack();
+                mirrors->saved.resize(depth); // a resize/reset may have cleared it
+            }
+            context->save();
+            if (!mirrors || context->dbg_stack() == depth) return undefined(); // stack cap
+            std::array<JsValue, 4> frame = {context->fill_paint, context->stroke_paint};
+            const auto& properties = self.property_cell()->properties;
+            // The renderer's legacy setters accept invalid values. Do not
+            // synchronize from those corrupted fields: the intervening mirror
+            // can coincidentally be the browser's correct answer. Only save a
+            // value when its ordinary mirror is valid and is not an author
+            // shadow. Object paints retain their established identity path.
+            for (size_t i = 0; i < frame.size(); ++i) {
+                if (!frame[i].is_undefined()) continue;
+                auto own = properties.find(mirrors->names[i]);
+                if (own != properties.end() && (mirrors->author_defined[i] ||
+                    own->flags != PropertyMap::Default)) continue;
+                if (i < 2) {
+                    if (own == properties.end()) {
+                        // No mirror slot (the author deleted one, Phase
+                        // 1526): capture the native colour, as Chromium's
+                        // prototype accessors read native state. Restore
+                        // writes it back only if a slot exists again by then.
+                        frame[i] = HtmlPaintMirrors::colour(
+                            i == 0 ? context->fill_style : context->stroke_style);
+                    } else if (own->second.type == JsType::String) {
+                        const auto text = own->second.to_string();
+                        const Color colour = i == 0 ? context->fill_style : context->stroke_style;
+                        // The overwhelmingly common canonical opaque form is
+                        // already the correct answer. Avoid reparsing it on
+                        // every save in a drawing loop, but only when it still
+                        // agrees with the native field.
+                        static constexpr char hex[] = "0123456789abcdef";
+                        if (text.size() == 7 && colour.a == 255 && text[0] == '#' &&
+                            text[1] == hex[colour.r >> 4] && text[2] == hex[colour.r & 15] &&
+                            text[3] == hex[colour.g >> 4] && text[4] == hex[colour.g & 15] &&
+                            text[5] == hex[colour.b >> 4] && text[6] == hex[colour.b & 15]) {
+                            frame[i] = own->second;
+                        } else {
+                            CssColor parsed;
+                            if (CssColor::parse(text, parsed) && parsed.legacy_srgb && !parsed.is_currentcolor)
+                                frame[i] = HtmlPaintMirrors::colour(colour);
+                        }
+                    }
+                } else if (i == 2 && (own == properties.end() ||
+                                      own->second.type == JsType::Number ||
+                                      own->second.type == JsType::String ||
+                                      own->second.type == JsType::Boolean)) {
+                    // The legacy setter stores its original value in the
+                    // mirror, even when it converted a string or boolean to
+                    // the native width. Only use it when both conversions
+                    // agree: the legacy parser accepts e.g. "3px", which
+                    // Web IDL's number conversion rejects. No object is
+                    // converted here, so save() cannot call valueOf again.
+                    const double width = own == properties.end() ?
+                        static_cast<double>(context->line_width) : js_to_number(own->second);
+                    const float native = context->line_width;
+                    if (std::isfinite(width) && width >= 0 && std::isfinite(native) &&
+                        native >= 0 && static_cast<float>(width) == native)
+                        frame[i] = num(native);
+                } else if (i == 3 && (own == properties.end() ||
+                                      own->second.type == JsType::String)) {
+                    static const std::array<const char*, 26> operations = {
+                        "source-over", "source-in", "source-out", "source-atop",
+                        "destination-over", "destination-in", "destination-out", "destination-atop",
+                        "lighter", "copy", "xor", "multiply", "screen", "overlay", "darken", "lighten",
+                        "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "exclusion",
+                        "hue", "saturation", "color", "luminosity"};
+                    const auto& op = context->global_composite_operation;
+                    if (std::find(operations.begin(), operations.end(), op) != operations.end())
+                        frame[i] = str(op);
+                }
+            }
+            mirrors->saved.push_back(std::move(frame));
+            return undefined();
+        });
+        I.method("restore", 0, [owner_slot, interface_name](Realm&, Args) {
+            JsValue self = JsValue::current_this();
+            auto context = self.canvas_context();
+            if (!context || !slot(self, owner_slot)) throw_illegal_invocation(interface_name);
+            auto* mirrors = state_of<OffscreenPaintMirrors>(self);
+            if (!mirrors) {
+                context->restore();
+                return undefined();
+            }
+            const size_t depth = context->dbg_stack();
+            mirrors->saved.resize(depth);
+            if (!depth) return undefined(); // an empty restore is a true no-op
+            auto frame = std::move(mirrors->saved.back());
+            mirrors->saved.pop_back();
+            context->restore();
+            auto& properties = self.property_cell()->properties;
+            for (size_t i = 0; i < frame.size(); ++i) {
+                if (frame[i].is_undefined()) continue;
+                const char* name = OffscreenPaintMirrors::names[i];
+                auto own = properties.find(name);
+                if (own == properties.end() || mirrors->author_defined[i] ||
+                    own->flags != PropertyMap::Default) continue;
+                // Direct mirror write, not [[Set]]: no author setter and no
+                // second parse/mutation of the renderer's restored colour.
+                // An absent own slot stays absent; the live getter answers it.
+                own->second = std::move(frame[i]);
+            }
+            return undefined();
+        });
     }
 
     I.getter("canvas", [owner_slot, interface_name](Realm&) {
@@ -5422,6 +5461,77 @@ void setup_canvas_2d_context(Iface& I) {
         define_accessor_value(I.proto, "direction", getter, setter);
     }
     {
+        // textAlign is a shared prototype accessor like direction:
+        // brand-checked before any conversion, converting its value as a
+        // DOMString with this property's prefix. Only the exact enum
+        // strings are taken; anything else is ignored and the previous
+        // value retained. Errors carry the operation realm's traced
+        // TypeError prototype; and there is no document-lifetime
+        // rejection, like direction: a removed frame's retained context
+        // still takes a textAlign (Chromium 158, Phase 1544).
+        const std::string textAlign_prefix = std::string("Failed to set the 'textAlign' property on '") + interface_name + "': ";
+        JsValue getter = js_make_method("get textAlign", 0,
+            [owner_slot, interface_name](Args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            return JsValue::make_string(context->text_align);
+        });
+        JsValue setter = js_make_method("set textAlign", 1,
+            [owner_slot, textAlign_prefix](Args args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            const std::string value = dom_string_value_to_string(args.size() ? args[0] : undefined(), error_prototype, textAlign_prefix);
+            if (value == "start" || value == "end" || value == "left" || value == "right" || value == "center")
+                context->text_align = value;
+            return undefined();
+        });
+        const JsValue type_error_prototype = JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
+        getter.set_payload_captured({type_error_prototype});
+        setter.set_payload_captured({type_error_prototype});
+        define_accessor_value(I.proto, "textAlign", getter, setter);
+    }
+    {
+        // textBaseline is textAlign's twin: the same shared prototype
+        // accessor, DOMString conversion, exact enum strings only
+        // (top, hanging, middle, alphabetic, ideographic, bottom),
+        // retention on failure, operation-realm errors, and no
+        // document-lifetime rejection (Phase 1544).
+        const std::string textBaseline_prefix = std::string("Failed to set the 'textBaseline' property on '") + interface_name + "': ";
+        JsValue getter = js_make_method("get textBaseline", 0,
+            [owner_slot, interface_name](Args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            return JsValue::make_string(context->text_baseline);
+        });
+        JsValue setter = js_make_method("set textBaseline", 1,
+            [owner_slot, textBaseline_prefix](Args args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            const std::string value = dom_string_value_to_string(args.size() ? args[0] : undefined(), error_prototype, textBaseline_prefix);
+            if (value == "top" || value == "hanging" || value == "middle" || value == "alphabetic" || value == "ideographic" || value == "bottom")
+                context->text_baseline = value;
+            return undefined();
+        });
+        const JsValue type_error_prototype = JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
+        getter.set_payload_captured({type_error_prototype});
+        setter.set_payload_captured({type_error_prototype});
+        define_accessor_value(I.proto, "textBaseline", getter, setter);
+    }
+    {
         // font is a shared prototype accessor like direction: brand-checked
         // before any conversion, converting its value as a DOMString with
         // this property's prefix. The native setter then parses the CSS
@@ -5532,12 +5642,13 @@ void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& ca
     // The renderer's standalone JS bridge still supplies its legacy methods;
     // DOM contexts expose only the realm's shared operations, never those
     // captured-owner closures. Do not disturb other legacy context members.
-    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "setLineDash", "lineDashOffset", "globalAlpha", "direction", "font", "reset", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse", "roundRect"})
+    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "setLineDash", "lineDashOffset", "globalAlpha", "direction", "font", "reset", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse", "roundRect", "save", "restore", "textAlign", "textBaseline"})
         context.property_cell()->properties.erase(name);
     if (!offscreen) {
-        // These four attributes and save/restore are now prototype members.
-        // The other legacy members remain untouched in this bounded repair.
-        for (const char* name : {"fillStyle", "strokeStyle", "lineWidth", "globalCompositeOperation", "save", "restore"})
+        // These four attributes are now prototype members (save/restore are
+        // erased above for both interfaces). The other legacy members
+        // remain untouched in this bounded repair.
+        for (const char* name : {"fillStyle", "strokeStyle", "lineWidth", "globalCompositeOperation"})
             context.property_cell()->properties.erase(name);
         initialize_html_canvas_mirrors(context, *context.canvas_context());
     }
@@ -5860,8 +5971,18 @@ void setup_offscreen_canvas(Iface& I) {
     I.method("getContext", 1, [](Realm& r, Args args) {
         require_args(args, 1, "OffscreenCanvas.getContext");
         auto& st = this_state<OffscreenCanvasState>("OffscreenCanvas");
-        const std::string type = normalize_canvas_context_type(to_str(args[0]));
-        if (type.empty()) return null();
+        // OffscreenRenderingContextType is a Web IDL enum, unlike the
+        // DOMString accepted by HTMLCanvasElement.getContext. Conversion is
+        // case-sensitive and happens even after a context has been selected.
+        const std::string type = to_str(args[0]);
+        if (type != "2d" && type != "webgl" && type != "webgl2" &&
+            type != "bitmaprenderer" && type != "webgpu") {
+            js_throw_type_error("Failed to execute 'getContext' on 'OffscreenCanvas': The provided value '" +
+                                type + "' is not a valid enum value of type OffscreenRenderingContextType.");
+        }
+        // These enum members are valid but their interfaces are not provided;
+        // refusing one must not reserve a rendering context for the canvas.
+        if (type == "bitmaprenderer" || type == "webgpu") return null();
         if (!st.context_kind.empty() && st.context_kind != type) return null();
         if (!st.context) {
             using CtxPtr = decltype(st.context);
@@ -5872,7 +5993,7 @@ void setup_offscreen_canvas(Iface& I) {
                 associate_canvas_2d(r, object, JsValue::current_this(), true);
                 install_image_data_methods(r, object, st.context);
                 install_draw_image(r, object, st.context);
-                install_offscreen_canvas_save_restore(r, object);
+                initialize_offscreen_paint_mirrors(object);
                 st.context_obj = object;
             } else {
                 const bool is_gl2 = (type == "webgl2");

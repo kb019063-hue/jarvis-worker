@@ -43,6 +43,11 @@ each word means). A name that starts with "glob:" is a pattern for many
 subtests of the file (fnmatch, case-sensitive); every subtest it matches has
 to fail, and it has to match one.
 
+The summary also gives pass, total and file counts for each directory below
+the suite root. A directory's counts include its subdirectories, so the rows
+for `dom/nodes`, `domparsing` and `encoding` can be added without overlap.
+`--json` writes the same rows as `directories`.
+
 Usage:
     python3 tools/conformance/run_wpt.py [options]
 
@@ -151,6 +156,40 @@ SCRIPT_SRC = re.compile(
 HARNESS_ROW = "(harness)"
 CRASH_ROW = "(does not crash)"
 
+# What `--shim-body-json` puts in front of every page. The engine's `Body.json()`
+# turns a `\uXXXX` escape above U+007F into U+003F, which is what `body-json-escape-lossy`
+# in expected-failures.txt counts (Phase 1457, board #1378); `JSON.parse` and
+# `Response.text()` on the same bytes are correct. A run with this shim on answers
+# the one question the list cannot: how much of a family is that defect and how much
+# is the engine. It is a measurement only — `make wpt` never passes this flag, and no
+# number a shim produces belongs in docs/metrics.json or the Makefile's floor.
+SHIM_BODY_JSON = False
+
+BODY_JSON_SHIM = (
+    "<script>(function(){var p=(typeof Response!=='undefined')&&Response.prototype;"
+    "if(p&&p.json){p.json=function(){return this.text().then(JSON.parse)};}"
+    "var q=(typeof Request!=='undefined')&&Request.prototype;"
+    "if(q&&q.json){q.json=function(){return this.text().then(JSON.parse)};}})();</script>"
+)
+
+
+def add_body_json_shim(raw: bytes, is_xml: bool) -> bytes:
+    """The page with the shim in front of its first script; unchanged if it has none.
+
+    Placed before the first `<script` so it runs before testharness or any test reads
+    a body. In an XML document the same element goes in the same place with the body
+    wrapped in a CDATA section, as `inline_scripts` does for the scripts it inlines.
+    """
+    match = re.search(rb"<script\b", raw, re.IGNORECASE)
+    if not match:
+        return raw
+    shim = BODY_JSON_SHIM
+    if is_xml:
+        inner = shim[shim.index(">") + 1:shim.rindex("<")].replace("]]>", "]]]]><![CDATA[>")
+        head = shim[:shim.index(">") + 1]
+        shim = head + "<![CDATA[" + inner + "]]>" + shim[shim.rindex("<"):]
+    return raw[:match.start()] + shim.encode("utf-8") + b"\n" + raw[match.start():]
+
 # A test whose page wptrunner makes from the script itself: `foo.any.js` runs in
 # whatever global the file's `// META: global=` names, in a page that includes
 # the harness. There is no page in the tree to run, so one is made here.
@@ -170,6 +209,34 @@ class FileResult:
     path: str
     subtests: list[Subtest] = field(default_factory=list)
     note: str = ""
+
+
+def directory_totals(results: list[FileResult]) -> list[dict[str, int | str]]:
+    """Pass, total and file counts for every directory containing a test.
+
+    A directory's total includes its subdirectories. Thus ``dom/nodes``,
+    ``domparsing`` and ``encoding`` are disjoint groups that can be added for
+    the known-gaps measurement, while ``encoding`` also includes
+    ``encoding/streams``. The same rows are written to ``--json`` as
+    ``directories``.
+    """
+    counts: dict[str, list[int]] = {}
+    for result in results:
+        parts = result.path.split("/")
+        directories = ["/".join(parts[:i]) for i in range(1, len(parts))]
+        if not directories:
+            directories = ["."]
+        passed = sum(subtest.status == "PASS" for subtest in result.subtests)
+        for directory in directories:
+            row = counts.setdefault(directory, [0, 0, 0])
+            row[0] += passed
+            row[1] += len(result.subtests)
+            row[2] += 1
+    return [
+        {"directory": directory, "passed": counts[directory][0],
+         "total": counts[directory][1], "files": counts[directory][2]}
+        for directory in sorted(counts)
+    ]
 
 
 # The head of MANIFEST.txt: `# <repo> at <sha>:` is the pin (the same line
@@ -414,6 +481,8 @@ def run_file(binary: str, suite: Path, page: Path, workdir: Path, timeout: float
         staged.write_bytes(generated)
         source = staged
     raw, uses_harness = inline_scripts(source, suite, harness_timeout_multiplier(timeout))
+    if SHIM_BODY_JSON:
+        raw = add_body_json_shim(raw, page.suffix == ".xhtml")
     staged.write_bytes(raw)
     empty = workdir / "empty.js"
     command = [
@@ -490,6 +559,19 @@ def self_test() -> int:
         text = html.decode("utf-8") if html else ""
         checks.append(("a .any.js file is a test file", is_test_file(page, suite), ""))
         checks.append(("a file under resources/ is not", not is_test_file(suite / "encoding" / "resources" / "encodings.js", suite), ""))
+        shimmed = add_body_json_shim(b"<html><head><script src=a.js></script></head></html>", False)
+        checks.append(("the shim runs before the page's first script",
+                       0 < shimmed.index(b"Response.prototype") < shimmed.index(b"src=a.js"),
+                       shimmed.decode("utf-8", "replace")[:150]))
+        checks.append(("the shim says nothing when there is no script",
+                       add_body_json_shim(b"<html><body>x</body></html>", False) == b"<html><body>x</body></html>",
+                       "no script, no place for it"))
+        xml_page = add_body_json_shim(b"<html><head><script src=a.js></script></head></html>", True)
+        checks.append(("the shim keeps an XML document well-formed",
+                       b"<![CDATA[" in xml_page and b"]]>" in xml_page and xml_page.count(b"<![CDATA[") == 1,
+                       xml_page.decode("ascii", "replace")[:170]))
+        checks.append(("the shim is one script element", BODY_JSON_SHIM.count("</script>") == 1, BODY_JSON_SHIM[:60]))
+        checks.append(("nothing shims unless asked", SHIM_BODY_JSON is False, "make wpt runs the engine"))
         checks.append(("the page includes the harness", '<script src="/resources/testharness.js"></script>' in text, why))
         checks.append(("the page includes the reporter", '<script src="/resources/testharnessreport.js"></script>' in text, why))
         checks.append(("a relative META script is from the file's directory",
@@ -561,6 +643,25 @@ def self_test() -> int:
                        and age_in_days("2026-11-14", datetime.date(2026, 11, 14)) == 0
                        and age_in_days("") is None, ""))
 
+        totals = directory_totals([
+            FileResult("dom/nodes/probe.html", [Subtest("pass", "PASS"), Subtest("fail", "FAIL")]),
+            FileResult("domparsing/probe.html", [Subtest("pass", "PASS")]),
+            FileResult("encoding/streams/probe.any.js", [Subtest("pass", "PASS"), Subtest("fail", "FAIL")]),
+        ])
+        by_directory = {row["directory"]: row for row in totals}
+        checks.append(("directory totals include subdirectories",
+                       by_directory["encoding"]["passed"] == 1
+                       and by_directory["encoding"]["total"] == 2
+                       and by_directory["encoding"]["files"] == 1
+                       and by_directory["encoding/streams"]["total"] == 2, ""))
+        checks.append(("directory totals count files and subtests separately",
+                       by_directory["dom"]["files"] == 1
+                       and by_directory["dom/nodes"]["passed"] == 1
+                       and by_directory["dom/nodes"]["total"] == 2, ""))
+        checks.append(("the known-gaps directories are disjoint",
+                       sum(by_directory[name]["passed"] for name in ("dom/nodes", "domparsing", "encoding")) == 3
+                       and sum(by_directory[name]["total"] for name in ("dom/nodes", "domparsing", "encoding")) == 5
+                       and sum(by_directory[name]["files"] for name in ("dom/nodes", "domparsing", "encoding")) == 3, ""))
         # The listing's three states, on a file of its own: a name the run
         # reports is a listed failure, a name it reports and passes is an error,
         # and a name no run reports is a line that clock cannot see. Which lines
@@ -695,6 +796,11 @@ def main() -> int:
                         help="fail when the copy is more days old than this; 0 leaves age alone")
     parser.add_argument("--json")
     parser.add_argument("--quiet", action="store_true")
+    parser.add_argument("--shim-body-json", action="store_true",
+                        help="DIAGNOSTIC ONLY: answer Body.json() with text() + JSON.parse, so a run can "
+                             "separate the engine's defects from the one decode defect this suite's data "
+                             "files lean on (expected-failures.txt, body-json-escape-lossy). Nothing a run "
+                             "with this flag on produced is a score; make wpt does not use it.")
     parser.add_argument("--self-test", action="store_true",
                         help="check what a .any.js test becomes, on fixed texts; no engine")
     args = parser.parse_args()
@@ -717,6 +823,11 @@ def main() -> int:
             print(f"error: {suite.name}: {problem}", file=sys.stderr)
         print("error: the tests are not the copy MANIFEST.txt describes", file=sys.stderr)
         return 2
+    global SHIM_BODY_JSON
+    SHIM_BODY_JSON = args.shim_body_json
+    if SHIM_BODY_JSON:
+        print("diagnostic run: Body.json() is shimmed, so these figures are not the engine's "
+              "score and belong in no ledger (see --shim-body-json)")
     expectations_path = Path(args.expectations) if args.expectations else suite / "expected-failures.txt"
     expected = Expectations(expectations_path)
 
@@ -758,12 +869,21 @@ def main() -> int:
     # A line that matches no subtest is a stale line.
     stale = expected.unused(args.filter)
     total = sum(count for _, _, count in rows)
+    directories = directory_totals(results)
 
     if not args.quiet:
         width = max(len(path) for path, _, _ in rows)
         for path, file_pass, count in rows:
             mark = " " if file_pass == count else "*"
             print(f" {mark} {path:<{width}}  {file_pass:>4}/{count:<4}")
+        print()
+
+    if directories:
+        print("WPT directories (each total includes its subdirectories):")
+        width = max(len(row["directory"]) for row in directories)
+        for row in directories:
+            print(f"  {row['directory']:<{width}}  {row['passed']:>4}/{row['total']:<4} "
+                  f"subtests pass in {row['files']} files")
         print()
 
     if args.list_failures:
@@ -809,6 +929,7 @@ def main() -> int:
     if args.json:
         Path(args.json).write_text(json.dumps({
             "passed": passed, "total": total, "files": len(rows),
+            "directories": directories,
             "expected_failures": failed_expected, "unexpected_failures": len(unexpected),
             "expected_failures_by_reason": by_reason,
             "pin": {"repo": pin.repo, "commit": pin.commit, "date": pin.date,

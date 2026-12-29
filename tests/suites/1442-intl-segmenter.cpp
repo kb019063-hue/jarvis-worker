@@ -132,7 +132,8 @@ TEST(intl_segmenter_segments_graphemes_as_node_does) {
             // ---- granularity: grapheme is the one that works ----------------
             eq('grapheme resolves', new Intl.Segmenter('en', { granularity: 'grapheme' }).resolvedOptions().granularity, 'grapheme');
             eq('default granularity', new Intl.Segmenter().resolvedOptions().granularity, 'grapheme');
-            eq('word throws RangeError', threw(RangeError, () => new Intl.Segmenter('en', { granularity: 'word' })), 'ok');
+            // Phase 1551 added `word`; before it this row said RangeError.
+            eq('word resolves', new Intl.Segmenter('en', { granularity: 'word' }).resolvedOptions().granularity, 'word');
             eq('sentence throws RangeError', threw(RangeError, () => new Intl.Segmenter('en', { granularity: 'sentence' })), 'ok');
             eq('unknown throws RangeError', threw(RangeError, () => new Intl.Segmenter('en', { granularity: 'bogus' })), 'ok');
             eq('non-object options throw TypeError', threw(TypeError, () => new Intl.Segmenter('en', 5)), 'ok');

@@ -729,6 +729,25 @@ void JsValue::record_realm(JsIntrinsics* realm) {
     mutable_extra().realm = realm;
 }
 
+namespace {
+/// §10.2.4 `[[Realm]]`, asked for the length of a call.
+///
+/// `function_realm()` is GetFunctionRealm, and §7.3.36 step 4.a makes *that*
+/// throw for a proxy whose handler slot is null. That is the right answer
+/// where the standard asks what a proxy's realm is, and the wrong one on the
+/// way into a call: a revoked proxy's refusal carries the operation's own
+/// words ("Cannot perform 'apply' ..."), decided a moment later by the call
+/// itself. So a revoked proxy answers no realm here, and the call refuses in
+/// its own sentence.
+JsIntrinsics* call_realm(const JsValue& callee) {
+    if (callee.type == JsType::NativeFunction) {
+        const std::shared_ptr<ProxyData>& state = js_proxy_data_of(callee);
+        if (state && state->revoked) return nullptr;
+    }
+    return callee.function_realm();
+}
+}  // namespace
+
 JsIntrinsics* JsValue::default_proto_realm() {
     // §10.1.14 step 4.a: the realm GetFunctionRealm answers for the
     // newTarget. The context's newTarget is null when it is the callee, so
@@ -771,6 +790,7 @@ JsValue JsValue::call_with_this(const JsValue& this_val, const std::vector<JsVal
     // toString calling join, with no script function in between for the
     // evaluator's own guard to see.
     if (stack_is_exhausted()) throw JsStackOverflow();
+    CallRealmScope realm_scope(call_realm(*this));
     const NativeFn& fn = native_function();
     if (fn) {
         CallContextScope scope(this_val, false, this);
@@ -787,6 +807,7 @@ JsValue JsValue::construct(const std::vector<JsValue>& args, const JsValue* this
                            const JsValue* new_target) const {
     static const JsValue undefined_this;
     if (stack_is_exhausted()) throw JsStackOverflow();
+    CallRealmScope realm_scope(call_realm(*this));
     const NativeFn& fn = native_function();
     if (fn) {
         CallContextScope scope(this_val ? *this_val : undefined_this, true, this);
@@ -803,6 +824,7 @@ JsValue JsValue::construct_as_super(const std::vector<JsValue>& args, const JsVa
                                     const JsValue* new_target, JsValue* in_place) const {
     static const JsValue undefined_this;
     if (stack_is_exhausted()) throw JsStackOverflow();
+    CallRealmScope realm_scope(call_realm(*this));
     const NativeFn& fn = native_function();
     if (fn) {
         JsValue taken;      // what the native built on, when that was not derived_this
@@ -820,6 +842,7 @@ JsValue JsValue::construct_as_super(const std::vector<JsValue>& args, const JsVa
 JsValue JsValue::construct_for(const std::vector<JsValue>& args, const JsValue& new_target, JsValue& made) const {
     static const JsValue undefined_this;
     if (stack_is_exhausted()) throw JsStackOverflow();
+    CallRealmScope realm_scope(call_realm(*this));
     const NativeFn& fn = native_function();
     if (!fn) return construct(args, nullptr, &new_target);
     CallContextScope scope(undefined_this, true, this);
@@ -2840,8 +2863,14 @@ bool JsValue::set_property(const std::string& name, JsValue val) {
     // HTML canvas state attributes live on the interface prototype. Let
     // ordinary [[Set]] select an own or authored prototype descriptor before
     // touching native state; the prototype accessor calls the helper above.
-    const bool html_canvas_context = canvas_context() && dom::slot(*this, "html2dCanvas");
-    if (canvas_context() && !html_canvas_context && set_canvas_state_property(name, val)) return true;
+    // A canvas context lives only in a value's extra block, and plain
+    // writes land on values without one: asking for the block inline first
+    // keeps the two out-of-line reads (and the guarded static they return)
+    // off every ordinary write, with the answer unchanged.
+    if (m_extra) {
+        const bool html_canvas_context = canvas_context() && dom::slot(*this, "html2dCanvas");
+        if (canvas_context() && !html_canvas_context && set_canvas_state_property(name, val)) return true;
+    }
 
     if (type == JsType::String || type == JsType::Number || type == JsType::Boolean || type == JsType::Symbol) {
         return false;     // assigning to a primitive's property is refused

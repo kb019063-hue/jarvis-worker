@@ -1743,14 +1743,23 @@ JsValue JsInterpreter::invoke_sync_function_slow(const FunctionNode& node, const
 }
 
 JsValue JsInterpreter::finalize_derived_constructor(const EnvPtr& env, JsValue result) {
+    // These two checks are §10.2.1.4's own steps after the body, not the
+    // body's: the running execution context is the caller's again by the time
+    // they run, so the error is made in the caller's realm even when the
+    // constructor is another realm's (test262's `derived-*-realm`). The body's
+    // own ReferenceError for an uninitialized `this` is a different one, and
+    // is thrown in the realm the body runs in (`throw_tdz_error`).
+    JsIntrinsics* caller_realm = js_caller_realm();
     if (!result.is_object_like()) {
         if (!result.is_undefined()) {
-            js_throw_type_error("Derived constructors may only return object or undefined");
+            js_throw_error_in_realm(JsErrorKind::TypeError,
+                                    "Derived constructors may only return object or undefined", caller_realm);
         }
         if (env->this_binding == JsEnvironment::ThisBinding::Unbound) {
-            js_throw_error(JsErrorKind::ReferenceError,
-                           "Must call super constructor in derived class before accessing 'this' or returning from "
-                           "derived constructor");
+            js_throw_error_in_realm(JsErrorKind::ReferenceError,
+                                    "Must call super constructor in derived class before accessing 'this' or returning from "
+                                    "derived constructor",
+                                    caller_realm);
         }
         if (env->this_binding == JsEnvironment::ThisBinding::BoundToAnother) {
             if (const auto* self = env->find_own("this"); self && self->value.is_object_like()) return self->value;
@@ -3058,7 +3067,23 @@ void JsInterpreter::initialize_fields(const JsValue& ctor, const JsValue& instan
         // parent constructor closed — stop the construction with a TypeError
         // instead of taking the field silently. `create_data_property` is that
         // operation, and answers false exactly where §10.1.9.2 refuses.
-        if (!target.create_data_property(key, value)) {
+        //
+        // A proxy receiver is the one place the two operations part: §10.1.9.3
+        // CreateDataPropertyOrThrow is [[DefineOwnProperty]] with the full
+        // data descriptor, so the proxy's defineProperty trap is asked —
+        // and its throw propagates, its falsish answer is the proxy
+        // TypeError. `create_data_property` writes the proxy's own cell
+        // instead: no trap fires, and the field lands where a [[Get]]
+        // through the proxy, which answers from the target, cannot see it
+        // (Phase 1512).
+        if (js_value_is_proxy(target)) {
+            JsValue descriptor = JsValue::make_object();
+            descriptor.set_property("value", value);
+            descriptor.set_property("writable", JsValue::make_boolean(true));
+            descriptor.set_property("enumerable", JsValue::make_boolean(true));
+            descriptor.set_property("configurable", JsValue::make_boolean(true));
+            define_from_descriptor(target, key, descriptor, /*should_throw=*/true);
+        } else if (!target.create_data_property(key, value)) {
             js_throw_type_error("Cannot add a field, object is not extensible");
         }
     }

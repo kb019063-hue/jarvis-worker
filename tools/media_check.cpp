@@ -6,6 +6,8 @@
 #include "litebird/render/Mp4Container.hpp"
 #include "litebird/render/MediaAudioCodecs.hpp"
 #include "litebird/render/OggContainer.hpp"
+#include "litebird/render/WebmContainer.hpp"
+#include "litebird/render/Mp3Container.hpp"
 #include "litebird/render/Av1Decoder.hpp"
 #include "litebird/render/ImageDecoder.hpp"
 #include "litebird/render/SvgRenderer.hpp"
@@ -76,7 +78,7 @@ int main(int argc, char** argv) {
     const std::string mode = argv[1];
 
     if (mode == "--fuzz-batch") {
-        // Usage: media_check --fuzz-batch <jpeg|gif|webp|vp8|avif|mp4|ogg|svg> <file1> [file2 ...]
+        // Usage: media_check --fuzz-batch <jpeg|gif|webp|vp8|avif|mp4|ogg|webm|mp3|svg> <file1> [file2 ...]
         if (argc < 4) return 2;
         const std::string kind = argv[2];
         for (int i = 3; i < argc; ++i) {
@@ -115,6 +117,10 @@ int main(int argc, char** argv) {
                 }
             } else if (kind == "ogg") {
                 (void)litebird::OggContainer::parse(b.data(), b.size());
+            } else if (kind == "webm") {
+                (void)litebird::WebmContainer::parse(b.data(), b.size());
+            } else if (kind == "mp3") {
+                (void)litebird::Mp3Container::parse(b.data(), b.size());
             } else if (kind == "svg") {
                 std::string markup(reinterpret_cast<const char*>(b.data()), b.size());
                 auto doc = litebird::HtmlParser::parse(markup);
@@ -478,10 +484,104 @@ int main(int argc, char** argv) {
             }
             return 0;
         }
-        std::cout << "container=none\n";
-        std::cout << "status=NotMp4\n";
+    if (litebird::WebmContainer::looks_like_webm(bytes.data(), bytes.size())) {
+        const auto file = litebird::WebmContainer::parse(bytes.data(), bytes.size());
+        const char* status_name = "Unknown";
+        switch (file.status) {
+            case litebird::WebmContainer::Status::Ok: status_name = "Ok"; break;
+            case litebird::WebmContainer::Status::NotWebm: status_name = "NotWebm"; break;
+            case litebird::WebmContainer::Status::Malformed: status_name = "Malformed"; break;
+            case litebird::WebmContainer::Status::Unsupported: status_name = "Unsupported"; break;
+        }
+        std::cout << "container=webm\n";
+        std::cout << "status=" << status_name << "\n";
+        std::cout << "doc_type=" << file.doc_type << "\n";
+        std::cout << "doc_type_version=" << file.doc_type_version << "\n";
+        std::cout << "timecode_scale=" << file.timecode_scale_ns << "\n";
+        std::cout << "duration_ns=" << file.duration_ns << "\n";
+        std::cout << "tracks=" << file.tracks.size() << "\n";
+        std::cout << "reason=" << file.error << "\n";
+        for (std::size_t i = 0; i < file.tracks.size(); ++i) {
+            const auto& t = file.tracks[i];
+            std::cout << "track" << i << "_number=" << t.number << "\n";
+            std::cout << "track" << i << "_kind=" << (t.is_audio ? "soun" : (t.is_video ? "vide" : "other")) << "\n";
+            std::cout << "track" << i << "_codec=" << t.codec_id << "\n";
+            std::cout << "track" << i << "_rate=" << t.sampling_frequency << "\n";
+            std::cout << "track" << i << "_channels=" << t.channels << "\n";
+            std::cout << "track" << i << "_width=" << t.pixel_width << "\n";
+            std::cout << "track" << i << "_height=" << t.pixel_height << "\n";
+            std::cout << "track" << i << "_frames=" << t.frame_count << "\n";
+        }
+        std::cout << "frames=" << file.frames.size() << "\n";
+        for (std::size_t i = 0; i < file.frames.size() && i < 4; ++i) {
+            const auto& f = file.frames[i];
+            std::cout << "frame" << i << "_track=" << f.track_number << "\n";
+            std::cout << "frame" << i << "_timestamp=" << f.timestamp_ns << "\n";
+            std::cout << "frame" << i << "_offset=" << f.offset << "\n";
+            std::cout << "frame" << i << "_size=" << f.size << "\n";
+            std::cout << "frame" << i << "_keyframe=" << (f.keyframe ? 1 : 0) << "\n";
+        }
+        // WebM carries no plain PCM, so the decode is refused with the
+        // codec's name: the same honest refusal the other containers give.
+        for (const auto& t : file.tracks) {
+            if (t.is_audio) {
+                std::cout << "pcm_written=" << 0 << "\n";
+                std::cout << "pcm_refused=the track's codec is '" << t.codec_id
+                          << "', which is a compressed codec, and no compressed codec is read here\n";
+                break;
+            }
+        }
         return 0;
     }
+
+    if (litebird::Mp3Container::looks_like_mp3(bytes.data(), bytes.size())) {
+        const auto file = litebird::Mp3Container::parse(bytes.data(), bytes.size());
+        const char* status_name = "Unknown";
+        switch (file.status) {
+            case litebird::Mp3Container::Status::Ok: status_name = "Ok"; break;
+            case litebird::Mp3Container::Status::NotMp3: status_name = "NotMp3"; break;
+            case litebird::Mp3Container::Status::Malformed: status_name = "Malformed"; break;
+            case litebird::Mp3Container::Status::Unsupported: status_name = "Unsupported"; break;
+        }
+        std::cout << "container=mp3\n";
+        std::cout << "status=" << status_name << "\n";
+        std::cout << "id3_size=" << file.id3_size << "\n";
+        std::cout << "id3_version=" << file.id3_version << "\n";
+        std::cout << "version=" << file.version_name << "\n";
+        std::cout << "layer=" << file.layer << "\n";
+        std::cout << "bitrate=" << file.bitrate_kbps << "\n";
+        std::cout << "rate=" << file.sample_rate << "\n";
+        std::cout << "channels=" << file.num_channels << "\n";
+        std::cout << "mode=" << file.channel_mode << "\n";
+        std::cout << "samples_per_frame=" << file.samples_per_frame << "\n";
+        std::cout << "frames=" << file.frames.size() << "\n";
+        std::cout << "duration_ns=" << file.duration_ns << "\n";
+        std::cout << "xing_frames=" << file.xing_frames << "\n";
+        std::cout << "xing_bytes=" << file.xing_bytes << "\n";
+        std::cout << "vbri_frames=" << file.vbri_frames << "\n";
+        std::cout << "reason=" << file.error << "\n";
+        if (!file.frames.empty()) {
+            std::cout << "frame0_offset=" << file.frames[0].offset << "\n";
+            std::cout << "frame0_size=" << file.frames[0].size << "\n";
+            if (file.frames.size() >= 2) {
+                std::cout << "frame1_size=" << file.frames[1].size << "\n";
+                std::cout << "frame1_sample=" << file.frames[1].sample_index << "\n";
+            }
+            std::cout << "frameN_offset=" << file.frames.back().offset << "\n";
+            std::cout << "frameN_size=" << file.frames.back().size << "\n";
+            std::cout << "frameN_sample=" << file.frames.back().sample_index << "\n";
+        }
+        // Every MPEG audio layer is a compressed codec: refused, by name.
+        std::cout << "pcm_written=" << 0 << "\n";
+        std::cout << "pcm_refused=the stream's codec is MPEG audio layer "
+                  << file.layer << ", which is a compressed codec, and no compressed codec is read here\n";
+        return 0;
+    }
+
+    std::cout << "container=none\n";
+    std::cout << "status=NotMp4\n";
+    return 0;
+}
 
     if (mode == "--decode-avif") {
         if (argc < 4) return 2;

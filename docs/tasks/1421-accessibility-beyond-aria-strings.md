@@ -8,9 +8,19 @@ tree or a claim that assistive technology can read the page.
 
 ## Still open
 
-- Element-reference-valued ARIA properties (`ariaActiveDescendantElement`
-  and the `aria*Elements` arrays), including explicit-reference storage,
-  scope/ancestor rules and frozen-array identity.
+- Array-valued ARIA properties other than `ariaControlsElements`, including
+  their explicit-reference storage, scope/ancestor rules and frozen-array
+  identity. `ariaControlsElements` is implemented in
+  [Phase 1533](../phases/1533-element-controls-reference-array.md): ordered
+  IDREFS, explicit weak references, tree-scope filtering and cached frozen
+  snapshots, measured by 130 Chromium snapshots (118 mended, 0 lost),
+  including style/ARIA mutation-hook integration after merging main. The
+  phase records the browser's explicit-duplicate and conversion semantics
+  rather than claiming literal specification coverage for those details. The single-element
+  `ariaActiveDescendantElement` is implemented in
+  [Phase 1511](../phases/1511-element-active-descendant-reference.md): ID lookup,
+  explicit weak references, current tree-scope checks and null-namespace
+  mutation invalidation, measured by 95 Chromium snapshots (0 lost).
 - ARIA defaults and reflection through `ElementInternals`.
 - Computed semantic roles, accessible-name/description computation, tree
   exclusion and platform accessibility-tree construction. A native button's

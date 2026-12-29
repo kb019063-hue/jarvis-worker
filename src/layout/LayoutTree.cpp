@@ -1511,14 +1511,16 @@ void LayoutTree::build_boxes(
         }
 
         // Synthesize visual content for void/form controls (<input>, <select>, dirty <textarea>).
+        // Checkbox/radio ASCII is the terminal fallback for native appearance;
+        // appearance:none removes it without removing the control's box.
         if (!element->is_foreign() && tag == "input") {
             const std::string itype = forms::input_type(*element);
             SharedComputedStyle ctrl_style = pool.inherited_only(style, Display::Inline);
             std::string label;
             if (itype == "checkbox") {
-                label = forms::checked(*element) ? "[x]" : "[ ]";
+                if (style->appearance != Appearance::None) label = forms::checked(*element) ? "[x]" : "[ ]";
             } else if (itype == "radio") {
-                label = forms::checked(*element) ? "(*)" : "( )";
+                if (style->appearance != Appearance::None) label = forms::checked(*element) ? "(*)" : "( )";
             } else if (itype == "submit" || itype == "reset" || itype == "button") {
                 label = forms::value(*element);
                 if (label.empty()) {
@@ -2248,12 +2250,14 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                                 // the box has a fragment on, rather than
                                 // counting a painted spacer twice.
                                 const ComputedStyle& is = *cur->style;
+                                // The used border (a width under a style that draws nothing is no edge).
+                                const EdgeSizes is_bdr = used_border(is.border_width, is.border_style);
                                 const bool spacer_painted =
                                     (is.is_visible() && !is.background_color.is_transparent()) ||
-                                    (is.is_visible() && (is.border_width.left > 0.0f ||
-                                                         is.border_width.top > 0.0f ||
-                                                         is.border_width.right > 0.0f ||
-                                                         is.border_width.bottom > 0.0f));
+                                    (is.is_visible() && (is_bdr.left > 0.0f ||
+                                                         is_bdr.top > 0.0f ||
+                                                         is_bdr.right > 0.0f ||
+                                                         is_bdr.bottom > 0.0f));
                                 Rect border_rect = frag.rect;
                                 border_rect.x -= descendant_shift_x;
                                 border_rect.y -= descendant_shift_y;
@@ -2306,8 +2310,8 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                                 // over, painted spacer or not. The horizontal
                                 // edges are the ones a painted spacer already
                                 // carries.
-                                border_rect.y -= is.border_width.top + is.padding.top;
-                                border_rect.height += is.border_width.top + is.border_width.bottom +
+                                border_rect.y -= is_bdr.top + is.padding.top;
+                                border_rect.height += is_bdr.top + is_bdr.bottom +
                                                       is.padding.top + is.padding.bottom;
                                 if (!spacer_painted) {
                                     // The horizontal edges do not stand
@@ -2317,8 +2321,8 @@ std::shared_ptr<LayoutBox> LayoutTree::build(
                                     // -- so they wait for the flush below.
                                     PendingEdgeRect entry;
                                     entry.rect = border_rect;
-                                    entry.grow_left = is.border_width.left + is.padding.left;
-                                    entry.grow_right = is.border_width.right + is.padding.right;
+                                    entry.grow_left = is_bdr.left + is.padding.left;
+                                    entry.grow_right = is_bdr.right + is.padding.right;
                                     pending_edges[cur->node->as_element()].push_back(entry);
                                 } else {
                                     cur->node->as_element()->union_layout_box(border_rect);

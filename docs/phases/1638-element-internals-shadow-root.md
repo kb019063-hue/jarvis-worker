@@ -36,7 +36,7 @@ custom/precustomized hosts. HTML's Internals getter checks that flag.
 In progress. Browser oracle complete: baseline `f9b09149a` differs on 55 of
 66 independent Chromium answers. The original 64-answer native negative
 control failed its expected-answer assertion before implementation (signal 6,
-make exit 2). 
+make exit 2).
 The implementation adds one initially-false native boolean. The script
 attachShadow path sets it only when the host is custom or in a taken upgrade
 construction-stack entry. The exact predicate is shared with Internals
@@ -79,7 +79,14 @@ No timeout, expectation or suite selection is weakened.
 
 The measured separate blocker is filed as
 [worker startup after the full suite](../tasks/1638-worker-startup-fails-after-the-full-suite.md).
-No worker fix is included in this bounded shadow-root task. PR #1638 remains
+The subsequent requested diagnosis found that the same instrumented full-run
+binary passes all 1,392 suites and 114 cross-origin checks with glibc's
+`MALLOC_ARENA_MAX=2`, while default-allocator diagnostic runs failed at varying
+worker startup waits. This is an allocator-sensitive lead, not a proved root
+cause, an uninstrumented/current-head verification pass, or a worker fix;
+the linked task records exact traces, caveats and the next controlled check.
+Current main was merged at `216bc4d31` to resolve task-board drift and needs
+its own verification. No worker fix is included in this bounded shadow-root task. PR #1638 remains
 draft/WIP and is not ready. The corpus/differential commands after make test
 were not run because the fail-fast chain stopped. A complete ordinary run,
 then the remaining checks below, are still required before handoff.

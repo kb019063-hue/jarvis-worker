@@ -90,6 +90,11 @@ python3 tools/computed/1656-bad-url-token-page.py
 WATCH_STATE=/tmp/watch TRY_LOT=build/litebird bash tools/watch/try.sh --cases ': ' tests/computed/1656-bad-url-token
 ```
 
+Measured on `6a524ddb8`, Chromium 158.0.8127.0 the voice: **311 lines, differ from the browser
+main 104, with it 5, mended 99, LOST 0**; 40 cases read whole, main 21, with it 39, **LOST 0**.
+The five lines left are one shape — `margin-top: var(--y` unclosed at the end of an attribute —
+in the table above. The 1555 page re-run says 9 → 5, mended 4, LOST 0.
+
 `tools/watch/try.sh` needs main's binary at `$WATCH_STATE/pm/litebird`
 (`git worktree add --detach /tmp/m origin/main`, built once) and Chromium, which
 `tools/watch/chrome.sh` installs into `build/reference` the first time it runs.

@@ -50,6 +50,11 @@ TEST(a_url_token_holding_a_paren_ends_its_declaration) {
                   "<div id='g' style='--y: 5px; --x: url(a; color: red'>t</div>"
                   "<div id='h' style='--y: 5px; --x: var(--nope, url(a(b))); color: red'>t</div>"
                   "<div id='i' style='--y: 5px; margin-top: var(--y, url(a(b))); color: red'>t</div>"
+                  "<div id='j' style='--y: 5px; --x: url(var(--y)) !important; color: red'>t</div>"
+                  "<div id='k' style='--y: 5px; --x: URL(var(--y)); color: red'>t</div>"
+                  "<div id='l' style='--y: 5px; --x: func(url(a(b))); color: red'>t</div>"
+                  "<div id='m' style='--y: 5px; --x: @url(a(b)); color: red'>t</div>"
+                  "<div id='n' style='--y: 5px; --x: #url(a(b)); color: red'>t</div>"
                   "</body></html>");
         auto read = [&](const char* prop, const char* id) {
             return page.js.eval("getComputedStyle(document.getElementById('" + std::string(id) +
@@ -96,6 +101,25 @@ TEST(a_url_token_holding_a_paren_ends_its_declaration) {
         // so the longhand keeps the value the page has without it.
         assert(declared("margin-top", "i").empty());
         assert(read("margin-top", "i") == "0px");
+        // The priority is no help, and neither is another name for the function: the
+        // `!important` of `--x: url(var(--y)) !important` is a priority on a declaration
+        // that is none, and `URL(` is the same url token read without regard to case.
+        for (const char* id : {"j", "k", "l"}) {
+            assert(declared("--x", id).empty());
+            assert(read("--x", id).empty());
+            assert(count(id) == "2");
+            assert(colour(id) == "rgb(255, 0, 0)");
+        }
+        assert(declared("--x", "j").empty());
+        assert(read("color", "j") == "rgb(255, 0, 0)");
+        // An at-keyword and a hash carry a name of their own, so the bracket after them
+        // opens a block and its parentheses pair: both references keep these two values,
+        // and §4.3.6's rule is about a url token, which these are not.
+        assert(declared("--x", "m") == "@url(a(b))");
+        assert(read("--x", "m") == "@url(a(b))");
+        assert(count("m") == "3");
+        assert(declared("--x", "n") == "#url(a(b))");
+        assert(count("n") == "3");
     }
 
     // What the references keep: a whole url token, a quoted one whose parenthesis is
@@ -153,15 +177,20 @@ TEST(a_url_token_holding_a_paren_ends_its_declaration) {
                   "#s { --y: 5px; --x: url(var(--y)); background-image: url(image-set(a)) }"
                   "#t { --y: 5px; --x: url(a\\28 b) }"
                   "</style></head><body><div id='s'></div><div id='t'></div></body></html>");
-        auto rule_read = [&](const char* id, const char* prop) {
-            return page.js.eval("document.styleSheets[0].cssRules[" +
-                                std::string(id[1] == 's' ? "0" : "1") + "].style"
-                                ".getPropertyValue('" + prop + "')")
+        // Found by its selector, not by an index: a harness that has a sheet of its
+        // own would otherwise be read instead.
+        auto rule_read = [&](const char* sel, const char* prop) {
+            return page.js.eval(std::string("(function(){var ss=document.styleSheets;"
+                                "for(var i=0;i<ss.length;i++){var rs=ss[i].cssRules;"
+                                "for(var j=0;j<rs.length;j++){if(rs[j].selectorText==='") + sel +
+                                "'){return rs[j].style.getPropertyValue('" + prop + "');}}}"
+                                "return 'NORULE';})()")
                 .to_string();
         };
-        assert(rule_read("s", "--x").empty());
-        assert(rule_read("s", "background-image").empty());
-        assert(rule_read("t", "--x") == "url(a\\28 b)");
+        assert(rule_read("#s", "--x").empty());
+        assert(rule_read("#s", "background-image").empty());
+        assert(rule_read("#s", "--y") == "5px");
+        assert(rule_read("#t", "--x") == "url(a\\28 b)");
         page.js.eval("var s = document.getElementById('s').style;");
         auto set_read = [&](const char* prop, const char* value) {
             page.js.eval(std::string("s.cssText = ''; s.setProperty('") + prop + "', '" + value + "');");
@@ -172,7 +201,10 @@ TEST(a_url_token_holding_a_paren_ends_its_declaration) {
         assert(set_read("--x", "url(a(b)c)") == "|0");
         assert(set_read("background-image", "url(var(--y))") == "|0");
         assert(set_read("--x", "url(a)") == "url(a)|1");
-        assert(set_read("--x", "url(a\\28 b)") == "url(a\\28 b)|1");
+        // The argument travels through a JS string literal, so its backslash is written
+        // twice there and once in the text; what comes back is the eleven characters
+        // `url(a\28 b)`, one backslash.
+        assert(set_read("--x", "url(a\\\\28 b)") == "url(a\\28 b)|1");
         // A value the grammar refuses for its own reason is refused the same way, and
         // this is not that row: `url(red)` is a whole url token, and `color` refuses it.
         assert(set_read("color", "url(red)") == "|0");
@@ -184,7 +216,14 @@ TEST(a_url_token_holding_a_paren_ends_its_declaration) {
         assert(litebird::css_holds_bad_url_token("url(var(--y))"));
         assert(litebird::css_holds_bad_url_token("url(a(b)c)"));
         assert(litebird::css_holds_bad_url_token("url(data:x(y)z)"));
-        assert(litebird::css_holds_bad_url_token("url(a"));         // the remnant runs to the end
+        // An unquoted url runs to the end of the value and holds no closer of its own,
+        // so `url(a` is not a *bad* url token: `setProperty('--x','url(a')` keeps it in
+        // both references and here. What the attribute does with the same text is the
+        // other question — `--x: url(a; color: red` is refused, because the `;` and the
+        // text after it are the address, and the closer the next declaration's `var(--x)`
+        // leaves stands at the top level (`unclosed` in #1656's trial page).
+        assert(!litebird::css_holds_bad_url_token("url(a"));
+        assert(!litebird::css_holds_bad_url_token("url(a;b)"));  // `;` is a url code point
         assert(!litebird::css_holds_bad_url_token("url(a)"));
         assert(litebird::css_holds_bad_url_token("func(url(a(b)))"));
         // Whitespace before the url's own `)` is allowed; whitespace before anything

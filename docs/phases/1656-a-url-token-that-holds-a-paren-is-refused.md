@@ -83,8 +83,30 @@ element's computed value is the initial one, which is how `url: rule` came to pr
 shape's answer. Graded by
 
 ```
+python3 tools/computed/1656-bad-url-token-page.py
 WATCH_STATE=/tmp/watch TRY_LOT=build/litebird bash tools/watch/try.sh --cases ': ' tests/computed/1656-bad-url-token
 ```
+
+against the tree it was branched from (`6a524ddb8`, main's binary built in
+`git worktree add --detach /tmp/m origin/main`), Chromium 158.0.8127.0 the voice:
+
+```
+1656-bad-url-token: 311 lines; differ from the browser: main 104, with it 5; mended 99, LOST 0
+1656-bad-url-token: 40 cases; as the browser has them: main 21, with it 39; LOST 0 case(s)
+```
+
+and the same instrument re-run on the page #1613 committed, which is the check that the row
+mend's finding 1514's leftovers without disturbing anything Phase 1555 settled:
+
+```
+1555-var-token: 296 lines; differ from the browser: main 9, with it 5; mended 4, LOST 0
+1555-var-token: 37 cases; as the browser has them: main 34, with it 35; LOST 0 case(s)
+```
+
+Four of that page's nine lines were the url shapes this row closed. Five are left and none of
+them is this row's: `dot-var` at `cx`/`mt`/`wd` (`.var(--y)` is not a reference, and what a
+value's serialization does with a leading `.` is a token-boundary question) and `comment` at
+`rule`/`api`, which are task 1315's rows. Both runs say **LOST 0**.
 
 ## What this row did not close
 

@@ -42,10 +42,13 @@ three cases, the rows above.
 
 Run on this checkout after the change:
 
-- `make -j2 all`, then the suite: `make suite SUITE=tests/suites/1667-a-flex-container-places-its-items-in-document-order.cpp`.
-- `make -j2 test`, `reference-diff`, `reftests`, `render-conformance`, `diff-trees`:
-  results recorded in the pull request's last comment.
-- `python3 tools/ci/check_docs.py --base origin/main` and `python3 tools/ci/check_suites.py`.
+- `make -j2 all`, then the suite `make suite SUITE=tests/suites/1667-a-flex-container-places-its-items-in-document-order.cpp`: PASSED.
+- `make -j2 test`: every suite passes (1263 `PASSED` lines, exit 0).
+- `make -j2 reference-diff`: 36 pages measured, 321 boxes graded, 0 boxes disagree.
+- `make -j2 reftests`: 502 pairs from 808 pages, 373 agree, 129 disagree, 0 ungraded; the ledger holds exactly those 129, nothing marked FIXED.
+- `make -j2 render-conformance`: canvas toDataURL 45016/45016 checks agree; exit 0.
+- `make -j2 diff-trees`: 1500 random pages in each of three modes, 0 trees differ.
+- `python3 tools/ci/check_docs.py --base origin/main` and `python3 tools/ci/check_suites.py`: both exit 0.
 
 Not run here: the AddressSanitizer suite. A cold sanitizer build has run out of memory in
 this sandbox before. CI's sanitizer jobs are where it runs, after a push.

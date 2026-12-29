@@ -342,6 +342,13 @@ the same time will both have changed them. So:
      by hand beside another task's row;
    - a row whose task is finished stays where it is, struck through. The
      landing session moves it. Do not take one out yourself.
+   - **a row whose work is in the tree and which no open pull request holds
+     may be struck by a pull request that takes no phase and no finding of its
+     own**, when the strike is the only change to that row: its title in `~~`,
+     then `**Done in Phases N**` naming the phase or phases that landed it,
+     with links to their write-ups. `check_pr.py claim N` and `merge N` take
+     no other change to another task's row, and a phase `main` has no
+     write-up for is no strike at all;
 5. **A task's text is a file of `docs/tasks/`, and its row is the title and
    a link**: `| **The title** ([task](docs/tasks/NAME.md)) | | | |`. The
    landing session moves a row's text to its file when no open pull request
@@ -655,6 +662,8 @@ was when the last watch ended.
 | Task | Files | Described in | Note |
 | :--- | :--- | :--- | :--- |
 | **Relative links in docs/ are written from the repo root and break on GitHub** ([task](docs/tasks/1404-relative-links-in-docs-are-written-from-the-root.md)) | | | |
+| | | | |
+| **Eleven rows of "Open tasks" are done, and the table still says open** ([task](docs/tasks/1574-eleven-rows-of-open-tasks-are-done.md)) | | | |
 | | | | |
 | ~~**`ARCHITECTURE.md`'s Known gaps contradicts the tree in four clauses**~~ **Done in #1479** ([task](docs/tasks/1443-the-frozen-known-gaps-list-contradicts-the-tree.md)) | | | |
 | | | | |

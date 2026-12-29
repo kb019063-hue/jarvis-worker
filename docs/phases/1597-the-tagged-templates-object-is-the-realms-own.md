@@ -66,7 +66,7 @@ $ make verify-bytecode
 
 The graded default directories are **15,667 on both binaries, nothing moved**
 (`built-ins/Object` … `language/expressions/property-accessors`),
-`make test` 925 suites, js-conformance 1,202/1,203, dom-conformance 678/678.
+`make test` passes whole, js-conformance 1,202/1,203, dom-conformance 678/678.
 `tests/suites/1597-the-tagged-templates-object.cpp` pins the cache (same site,
 different site, two closures, the top-level loop, the re-parsed eval), the
 descriptors of `raw`, an index and `length`, the silent and strict refusals,

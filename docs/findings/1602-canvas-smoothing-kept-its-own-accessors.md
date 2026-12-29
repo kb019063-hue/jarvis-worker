@@ -31,7 +31,9 @@ Chromium 158. The native suite `tests/suites/1602-both-contexts-canvas-smoothing
 passes; it checks receiver brands, exact conversion and errors, native
 fields, state, prototype mutation, realm identity and HTML disposal. The
 full `make -j2 test` passes 1,364 suites and 114 cross-origin checks, zero
-failures. The cost fixture separates equivalent primitive work (+14.33%)
+failures. HTML/JS/DOM/URL/XML conformance and WPT also pass their recorded
+floors (WPT 19,721/20,800, 1,079 listed and zero unlisted). The cost fixture
+separates equivalent primitive work (+14.33%)
 from the added conversion work (+566.06%, including previously missing
 Symbol throws), with a byte-identical baseline control within 1.02% and RSS
 equal at 40,460 KiB.

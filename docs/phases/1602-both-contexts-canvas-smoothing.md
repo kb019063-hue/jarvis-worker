@@ -62,7 +62,11 @@ code, image filter or sampling algorithm changed. The dedicated page's
 `drawImage` control reports identical 1:1 pixels and distinct smoothed versus
 nearest 8×8 output on both interfaces. `make -j2 test` passes **1,364 engine
 suites and 114 cross-origin checks, 0 failures**; its monolithic run finished
-in 341 seconds.
+in 341 seconds. `make conformance js-conformance dom-conformance
+url-conformance xml-conformance wpt` passes HTML 1,973/1,973, JS 1,202/1,203
+(the existing iteration failure), DOM 678/678, URL 1,188/1,188, XML
+1,718/1,718 (261 canonical forms; 2,585 documents), and WPT 19,721/20,800
+in 507 files (1,079 listed failures, zero unlisted).
 
 ## Cost
 

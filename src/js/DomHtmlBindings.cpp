@@ -6859,17 +6859,12 @@ void discard_canvas_document(const Document& document) {
             // authored conversion that discards it may write the new value).
             // Only these fields are touched; offscreen and other members are
             // independent of this bounded change.
-            if (auto context = state->context.lock()) {
+            if (auto context = canvas->canvas_context()) {
                 context->image_smoothing_enabled = true;
                 context->image_smoothing_quality = "low";
             }
         }
         return false;
-    });
-}
-
-} // namespace dom
-} // namespace litebird
     });
 }
 

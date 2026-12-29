@@ -71,11 +71,18 @@ size_t Chunk::disassemble_instruction(std::ostream& os, size_t offset) const {
         case OpCode::OpDeleteGlobal:
         case OpCode::OpGetProperty:
         case OpCode::OpSetProperty:
-        case OpCode::OpDeleteProperty: {
+        case OpCode::OpDeleteProperty:
+        case OpCode::OpThrowTypeError: {
             uint8_t const_idx = code[offset + 1];
             os << " '" << terminal_safe(js_output_text(constants[const_idx].to_string()))
                << "' (idx=" << (int)const_idx << ")\n";
             return offset + 2;
+        }
+        case OpCode::OpSetLiteralSlot: {
+            uint8_t slot = code[offset + 1];
+            uint8_t tag = code[offset + 2];
+            os << " slot=" << (int)slot << " tag=" << (int)tag << "\n";
+            return offset + 3;
         }
         case OpCode::OpObjectDefineAccessor: {
             uint8_t is_setter = code[offset + 1];

@@ -41,6 +41,7 @@
 #include <sstream>
 #include <functional>
 #include <limits>
+#include <string_view>
 #include <map>
 #include <unordered_map>
 #include <unordered_set>
@@ -313,7 +314,8 @@ bool svg_opacity_property(const std::string& property) {
 }
 
 bool svg_hint_property(const std::string& property) {
-    return property == "letter-spacing" || property == "word-spacing" || svg_opacity_property(property);
+    return property == "letter-spacing" || property == "word-spacing" || svg_opacity_property(property) ||
+           property == "display" || property == "visibility";
 }
 
 bool svg_opacity_math(const std::string& lower) {
@@ -3436,6 +3438,13 @@ std::string content_with_spaced_slash(const std::string& value) {
     return l + " / " + r;
 }
 
+// The length arithmetic the `<position>` doors below need, declared here
+// because their definitions stand further down this file: a computed length is
+// px (Phase 1611).
+class Block;
+std::string px_text(double value);
+bool length_px(Realm& realm, const Element& from, const std::string& lower, double& px, const Block* own);
+
 // Phase 1552. `object-position` is one `<position>` (CSS Images 3 §4.3) and it
 // was read back as the text that was written: `center` where Chromium 158
 // answers `center center` for the declaration and `50% 50%` for the computed
@@ -3445,7 +3454,10 @@ std::string content_with_spaced_slash(const std::string& value) {
 // is asking: the stored (declared) form keeps keywords and the two-edge form,
 // the computed one folds each keyword to its percentage and each far edge to
 // `100%` minus its length.
-bool object_position_text(const std::string& text, bool written, std::string& out);
+bool object_position_text(const std::string& text, bool written, std::string& out,
+                          Realm* realm = nullptr, const Element* from = nullptr,
+                          const Block* block = nullptr,
+                          const litebird::CalcContext* context = nullptr);
 
 // Checks `text` against what `property` accepts and gives it back the way
 // it is stored. False when the declaration must be dropped. EOF recovery is
@@ -4218,10 +4230,49 @@ std::string position_far(const std::string& text) {
     return "calc(100% - " + text + ")";
 }
 
+// One component of a computed `<position>`, the way Chromium 158 computes a
+// `<length-percentage>` (measured 29 December 2026, the table in
+// docs/phases/1611-the-computed-position-collapses.md):
+//
+//   calc(5%)               5%              a percentage-only calc() collapses
+//   calc(5% + 0px)         5%              a zero-length term drops
+//   calc(10px + 5px)       15px            a calc() of lengths is its length
+//   calc(10% + 5px)        calc(10% + 5px) both terms stay, percentage first
+//   calc(0% + 0px)         0%              a zero of a percentage-typed calc()
+//   2em / 1rem / 1cm / 1in -32px / 16px / 37.7953px / 96px   a length is px
+//   1vw / 1ch / 1lh        1vw / 1ch / 1lh  units the engine cannot resolve
+//
+// A unit the engine has no number for -- a viewport's, a font's own metrics --
+// keeps its text, as it does for every other computed length in the engine.
+std::string position_resolved(const std::string& text, Realm& realm, const Element& from, const Block& block,
+                              const litebird::CalcContext& context) {
+    const std::string lower = ascii_lower(text);
+    bool math = false;
+    for (const char* fn : {"calc", "min", "max", "clamp", "abs", "sign"}) {
+        if (is_function_value(lower, fn)) { math = true; break; }
+    }
+    if (math) {
+        litebird::CalcTriple triple;
+        if (!litebird::calc_eval_text(lower, context, triple) || !triple.dimension) return text;
+        const bool typed_percentage = lower.find('%') != std::string::npos;
+        if (triple.percent == 0.0 && triple.px == 0.0) return typed_percentage ? "0%" : "0px";
+        if (triple.px == 0.0) return format_number(triple.percent) + "%";
+        if (triple.percent == 0.0) return px_text(triple.px);
+        return "calc(" + format_number(triple.percent) + "%" + (triple.px < 0 ? " - " : " + ") +
+               px_text(std::fabs(triple.px)) + ")";
+    }
+    if (!lower.empty() && lower.back() == '%') return text;
+    double px = 0;
+    if (length_px(realm, from, lower, px, &block)) return px_text(px);
+    return text;
+}
+
 // One `<position>` as the stored value (keywords kept, `center` filling the
 // axis a lone word leaves) or as the computed one (every keyword a percentage,
 // every far edge folded).
-bool object_position_one(const std::vector<std::string>& words, bool written, std::string& out) {
+bool object_position_one(const std::vector<std::string>& words, bool written, std::string& out,
+                         Realm* realm = nullptr, const Element* from = nullptr,
+                         const Block* block = nullptr, const litebird::CalcContext* context = nullptr) {
     // One component as the length or percentage it is. An offset is a
     // `<length-percentage>` with no floor -- `-10px -20%` is a position
     // Chromium 158 keeps -- so it is canonicalised as a length, not through
@@ -4229,6 +4280,13 @@ bool object_position_one(const std::vector<std::string>& words, bool written, st
     const auto canonical = [](const std::string& word, std::string& text) {
         if (!normalize_length(word, text)) return false;
         return true;
+    };
+    // And, computed, as the length or percentage a computed value is (Phase
+    // 1611): a declaration keeps `2em` and `calc(5%)`, a computed value is
+    // `32px` and `5%`.
+    const auto computed = [&](const std::string& text) {
+        if (!context) return text;
+        return position_resolved(text, *realm, *from, *block, *context);
     };
     const std::size_t count = words.size();
     if (count == 1) {
@@ -4246,6 +4304,7 @@ bool object_position_one(const std::vector<std::string>& words, bool written, st
         }
         std::string value;
         if (!canonical(words[0], value)) return false;
+        if (!written) value = computed(value);
         out = written ? value + " center" : value + " 50%";
         return true;
     }
@@ -4295,6 +4354,7 @@ bool object_position_one(const std::vector<std::string>& words, bool written, st
             if (first_axis == PositionAxis::Vertical) return false;
             std::string value;
             if (!canonical(words[1], value)) return false;
+            if (!written) value = computed(value);
             out = written ? words[0] + " " + value
                           : (first_axis == PositionAxis::Centre ? "50% " + value
                                                                 : first_percent + " " + value);
@@ -4303,6 +4363,7 @@ bool object_position_one(const std::vector<std::string>& words, bool written, st
         if (!first_word && second_word) {
             std::string value;
             if (!canonical(words[0], value)) return false;
+            if (!written) value = computed(value);
             out = written ? value + " " + words[1]
                           : (second_axis == PositionAxis::Centre ? value + " 50%"
                                                                  : value + " " + second_percent);
@@ -4310,6 +4371,10 @@ bool object_position_one(const std::vector<std::string>& words, bool written, st
         }
         std::string x, y;
         if (!canonical(words[0], x) || !canonical(words[1], y)) return false;
+        if (!written) {
+            x = computed(x);
+            y = computed(y);
+        }
         out = x + " " + y;
         return true;
     }
@@ -4325,6 +4390,7 @@ bool object_position_one(const std::vector<std::string>& words, bool written, st
             if (!position_word(words[i], axis, far, percent) || axis == PositionAxis::Centre) return false;
             std::string value;
             if (!canonical(words[i + 1], value)) return false;
+            if (!written) value = computed(value);
             const std::string resolved = written ? words[i] + " " + value
                                                  : (far ? position_far(value) : value);
             if (axis == PositionAxis::Horizontal) {
@@ -4344,13 +4410,15 @@ bool object_position_one(const std::vector<std::string>& words, bool written, st
 
 }  // namespace
 
-bool object_position_text(const std::string& text, bool written, std::string& out) {
+bool object_position_text(const std::string& text, bool written, std::string& out,
+                          Realm* realm, const Element* from, const Block* block,
+                          const litebird::CalcContext* context) {
     const std::vector<std::string> words = split_components(trim(text));
     if (words.empty() || words.size() > 4) return false;
     std::vector<std::string> lowered;
     lowered.reserve(words.size());
     for (const auto& word : words) lowered.push_back(ascii_lower(word));
-    return object_position_one(lowered, written, out);
+    return object_position_one(lowered, written, out, realm, from, block, context);
 }
 
 // Splits a value on whitespace that is not inside parentheses or quotes.
@@ -11888,21 +11956,24 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         for (const auto& hint : table_hints) matched.push_back({1, -1, &hint});
     }
 
-    // SVG's text-spacing and opacity presentation attributes are a layer below
-    // author declarations, but a `revert-layer` can restore the element's hint.
-    // Unitless nonzero spacing numbers are SVG user units (pixels here); a bare
-    // number in a stylesheet is not a CSS length. Keep hints raw for variables
-    // and CSS-wide keywords so the normal computed path answers them.
+    // SVG's presentation attributes are a layer below author declarations,
+    // but a `revert-layer` can restore the element's hint. Unitless nonzero
+    // spacing numbers are SVG user units (pixels here); a bare number in a
+    // stylesheet is not a CSS length. Keep hints raw for variables and
+    // CSS-wide keywords so the normal computed path answers them.
     std::vector<RawDeclaration> svg_hints;
     if (pseudo_element.empty() && element.element_namespace() == ElementNamespace::SVG) {
-        svg_hints.reserve(5);
-        for (const char* name : {"letter-spacing", "word-spacing", "opacity", "fill-opacity", "stroke-opacity"}) {
+        svg_hints.reserve(7);
+        for (const char* name : {"letter-spacing", "word-spacing", "opacity", "fill-opacity", "stroke-opacity",
+                                 "display", "visibility"}) {
             const std::string* attr = element.attribute(name);
             if (!attr) continue;
             const std::string raw = trim(*attr);
             const std::string lower = ascii_lower(raw);
             std::string value;
-            if (svg_opacity_property(name)) {
+            if (std::string_view(name) == "display" || std::string_view(name) == "visibility") {
+                if (!normalize_value(name, raw, value)) continue;
+            } else if (svg_opacity_property(name)) {
                 if (!normalize_value(name, raw, value)) continue;
             } else if (lower == "normal" || is_global_keyword(lower) || css_holds_var_function(raw)) {
                 value = raw;
@@ -12423,7 +12494,8 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                                 block.entries.end());
             block.set("all", keyword, declaration.important);
             if (keyword == "revert-layer" && element.element_namespace() == ElementNamespace::SVG) {
-                for (const char* name : {"letter-spacing", "word-spacing", "opacity", "fill-opacity", "stroke-opacity"})
+                for (const char* name : {"letter-spacing", "word-spacing", "opacity", "fill-opacity",
+                                         "stroke-opacity", "display", "visibility"})
                     rolls_back_to_a_layer_below(name, keyword, entry);
                 for (auto it = placed.begin(); it != placed.end();) {
                     if (!svg_hint_property(it->first)) it = placed.erase(it);
@@ -14499,7 +14571,9 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         if (!lowered.empty() && lowered != "inherit" && lowered != "initial" && lowered != "unset" &&
             lowered != "revert" && lowered != "revert-layer") {
             std::string computed;
-            if (object_position_text(lowered, false, computed)) return computed;
+            if (object_position_text(lowered, false, computed, &realm, &from, &block, &ensure_calc_ctx())) {
+                return computed;
+            }
             return std::string("50% 50%");
         }
     }
@@ -18332,7 +18406,23 @@ bool parse_inserted_rule(const std::string& text, SheetRulePtr& out, const Selec
     // would refuse it. `@layer a, b;` is a rule the references take at the
     // top of a sheet or inside a group, and `@import url(x.css);` at the
     // front of a sheet: the position is the caller's to have checked.
-    if (trimmed[first] == '@' && trimmed.find('{') == std::string::npos) {
+    // A brace inside a quoted string (`@import url("data:text/css,p{}")`) does
+    // not open a block: only a brace outside the quotes makes it a block rule.
+    auto has_block_brace = [&]() {
+        char quote = 0;
+        for (std::size_t k = first; k < trimmed.size(); ++k) {
+            const char c = trimmed[k];
+            if (quote) {
+                if (c == '\\' && k + 1 < trimmed.size()) ++k;
+                else if (c == quote) quote = 0;
+                continue;
+            }
+            if (c == '"' || c == '\'') quote = c;
+            else if (c == '{') return true;
+        }
+        return false;
+    };
+    if (trimmed[first] == '@' && !has_block_brace()) {
         const std::string lower = ascii_lower(trimmed.substr(first));
         auto keyword_is = [&](const char* name) {
             const std::string keyword(name);

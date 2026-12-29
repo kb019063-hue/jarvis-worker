@@ -5,9 +5,17 @@
 disagreements of the control, and the fourth of its no-read branch, are gone. The cause was the
 style wrapper's cached block, not the same-value write alone, and both are changed there.
 
-**Still open:** after removing/restoring a serialized style attribute,
+**Done in #1632** (no phase, no finding: a document-only strike): nothing was left open of the
+row, so the strike of its table row is the whole of #1632, with the residual above re-measured
+on `origin/main` and its task file's clause struck.
+
+~~**Still open:**~~ after removing/restoring a serialized style attribute,
 reassigning the original precise integer calculation through CSSOM can keep
-the rounded public value rather than restore the authored integer.
+the rounded public value rather than restore the authored integer. The engine
+now agrees with Chromium 158 on all 13 of the control page's answers (re-run
+on 29 December 2026 on `origin/main`, three of them the open ones, each
+`1234570` where the browser reads `1234567`), so the residual this row
+recorded is answered.
 
 Found while integrating Phase 1533 with Phase 1473's style-precision hooks.
 It is already present on `main` `deec6231c`, without reading or writing any

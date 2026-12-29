@@ -37,7 +37,9 @@ same values ([phase](../phases/1471-svg-opacity-follows-the-document-cascade.md)
 
 **Phase 1521 routes the stroke geometry and `fill-rule`** ([phase](../phases/1521-svg-stroke-geometry-follows-the-cascade.md), [finding](../findings/1521-svg-stroke-geometry-ignored-the-stylesheet.md)): `stroke-width`, `stroke-dashoffset` (lengths canonicalised to px against font, root and the viewport diagonal), `stroke-miterlimit` (a number), `stroke-linecap`, `stroke-linejoin` and `fill-rule` (keywords) join the probe machinery — hints below author rules, `all:` expanded, inheritance and rollback as for fill. Suite 1471's two `all:` cases pin `stroke-width:6` after the `all:`, since `all:` now honestly resets the width to 1px under them.
 
-**Still open:** `stroke-dasharray` (its list grammar wants canonicalisation as a list), `display` and `visibility` on SVG elements (still attribute-and-inline only in the painter), and percentage stroke lengths under a nested `<svg>`, which resolve against the root viewport's diagonal.
+**Phase 1595 routes `display` and `visibility`** ([phase](../phases/1595-svg-display-visibility-follow-the-cascade.md), [finding](../findings/1595-svg-display-visibility-ignored-the-stylesheet.md)): both properties join the painter's probe cascade and the script-facing SVG hint cascade, with non-inherited `display`, inherited `visibility`, layer rollback, root SVG and `<use>`/`<symbol>` coverage.
+
+**Still open:** `stroke-dasharray` (its list grammar wants canonicalisation as a list) and percentage stroke lengths under a nested `<svg>`, which resolve against the root viewport's diagonal.
 
 ## Files
 
@@ -52,7 +54,9 @@ same values ([phase](../phases/1471-svg-opacity-follows-the-document-cascade.md)
 `docs/phases/1366-svg-font-size-follows-the-document-cascade.md`,
 `docs/phases/1428-svg-text-spacing-follows-the-document-cascade.md`,
 `docs/phases/1431-svg-fill-and-stroke-follow-the-document-cascade.md`,
-`docs/phases/1471-svg-opacity-follows-the-document-cascade.md`, SVG 2 §6.4
+`docs/phases/1471-svg-opacity-follows-the-document-cascade.md`,
+`docs/phases/1595-svg-display-visibility-follow-the-cascade.md`,
+`docs/findings/1595-svg-display-visibility-ignored-the-stylesheet.md`, SVG 2 §6.4
 (Styling), §14.5 (opacity), CSS Cascade 5 §6.1.
 
 ## Note

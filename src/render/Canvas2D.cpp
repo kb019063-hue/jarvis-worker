@@ -10,6 +10,7 @@
 #include "litebird/render/ImageFilter.hpp"
 #include "litebird/render/RasterBudget.hpp"
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cctype>
 #include <cmath>
@@ -3582,11 +3583,17 @@ void CanvasRenderingContext2D::replay_captured() {
     // transparent gradient (or a transparent image).
     const double saved_global_alpha = global_alpha;
     global_alpha = 1.0f; // capture has already applied it to each pixel
-    // A single opacity filter changes the source alpha before a shadow is
-    // cast. Other filter chains keep their previous behavior until their
-    // off-canvas and neighbour-reading interactions can be measured.
-    const bool opacity_only = filter_list.size() == 1 && filter_list[0].type == FilterType::Opacity;
-    const bool shadow_passes = shadow_color.a != 0 && (!filter_is_active() || opacity_only);
+    // A single opacity filter changes the alpha from which a shadow is cast;
+    // a single pointwise colour filter changes its RGB but preserves alpha.
+    // Spatial filters and chains keep their previous path.
+    const bool single_filter = filter_list.size() == 1;
+    const bool opacity_only = single_filter && filter_list[0].type == FilterType::Opacity;
+    const bool color_only = single_filter &&
+        (filter_list[0].type == FilterType::Brightness || filter_list[0].type == FilterType::Contrast ||
+         filter_list[0].type == FilterType::Grayscale || filter_list[0].type == FilterType::Sepia ||
+         filter_list[0].type == FilterType::Invert || filter_list[0].type == FilterType::HueRotate ||
+         filter_list[0].type == FilterType::Saturate);
+    const bool shadow_passes = shadow_color.a != 0 && (!filter_is_active() || opacity_only || color_only);
     const bool paints_shadow = shadow_blur != 0.0 || shadow_offset_x != 0.0 || shadow_offset_y != 0.0;
     // Replay the primitive through the normal compositing path. The captured
     // alpha already incorporates the source alpha, coverage and global alpha.
@@ -3703,9 +3710,9 @@ void CanvasRenderingContext2D::replay_captured() {
         }
     }
     // Without a filter Chromium's copy path omits the shadow pass. With an
-    // opacity filter the two clip operations remain distinct at partial clips.
+    // pointwise filter the two clip operations remain distinct at partial clips.
     if (m_captured_pixels.size() == size &&
-        !(shadow_passes && !opacity_only && global_composite_operation == "copy")) {
+        !(shadow_passes && !filter_is_active() && global_composite_operation == "copy")) {
         DestinationReadGuard shadow_guard(shadow_passes && paints_shadow ? this : nullptr, true);
         paint_shadow();
     }
@@ -4310,6 +4317,8 @@ static Color tile_color(const std::string& repetition, int width, int height,
     return Color::from_argb(argb);
 }
 
+static bool footprint_is_sheared(double ux, double uy, double vx, double vy);
+
 Color CanvasPattern::sample_at_device(float x, float y,
                                       const TransformMatrix2D& inverse_placement,
                                       bool smooth, const std::string& quality) const {
@@ -4398,7 +4407,12 @@ Color CanvasPattern::sample_at_device(float x, float y,
     // out instead of aliasing); `high` bicubic-filters an upscale, where the
     // bilinear tent creases. The box covers the footprint per axis.
     const bool downscaling = fw > 1.0f || fh > 1.0f;
-    if (downscaling && (quality == "medium" || quality == "high")) return sample_box(x, y, fw, fh);
+    if (downscaling && (quality == "medium" || quality == "high")) {
+        if (footprint_is_sheared(inverse_placement.a, inverse_placement.b,
+                                 inverse_placement.c, inverse_placement.d))
+            return sample_sheared_box(x, y, inverse_placement, fw, fh);
+        return sample_box(x, y, fw, fh);
+    }
     if (!downscaling && quality == "high") return sample_bicubic(x, y);
     return sample_bilinear(x, y);
 }
@@ -4429,6 +4443,157 @@ static Color filtered_color(double pr, double pg, double pb, double a) {
     };
     return Color(channel(pr), channel(pg), channel(pb),
                  static_cast<uint8_t>(std::clamp(std::floor(alpha + 0.5), 0.0, 255.0)));
+}
+
+// A device pixel's footprint in source space is the parallelogram spanned by
+// the two columns of the inverse placement. The axis-aligned box walk is exact
+// for an axis-aligned footprint, but for a shear it includes the corners of
+// its bounding rectangle that the device pixel does not cover. Clip the
+// parallelogram to each texel instead: every intersection is convex, so four
+// half-plane clips and a shoelace area give its exact weight.
+struct ParallelogramPoint {
+    double x{0.0}, y{0.0};
+};
+struct ParallelogramPolygon {
+    // A parallelogram clipped by a rectangle has at most eight vertices. The
+    // extra room also keeps boundary duplicates from ever overflowing the
+    // fixed storage while the four clips are in progress.
+    std::array<ParallelogramPoint, 16> points{};
+    int size{0};
+};
+
+enum class ParallelogramClipEdge { left, right, top, bottom };
+
+static ParallelogramPolygon clip_parallelogram_edge(const ParallelogramPolygon& input,
+                                                     ParallelogramClipEdge edge, double bound) {
+    ParallelogramPolygon output;
+    auto distance = [&](const ParallelogramPoint& p) {
+        switch (edge) {
+        case ParallelogramClipEdge::left: return p.x - bound;
+        case ParallelogramClipEdge::right: return bound - p.x;
+        case ParallelogramClipEdge::top: return p.y - bound;
+        case ParallelogramClipEdge::bottom: return bound - p.y;
+        }
+        return 0.0;
+    };
+    auto append = [&](const ParallelogramPoint& p) {
+        if (output.size < static_cast<int>(output.points.size()))
+            output.points[static_cast<size_t>(output.size++)] = p;
+    };
+    for (int i = 0; i < input.size; ++i) {
+        const ParallelogramPoint& a = input.points[static_cast<size_t>(i)];
+        const ParallelogramPoint& b = input.points[static_cast<size_t>((i + 1) % input.size)];
+        const double da = distance(a);
+        const double db = distance(b);
+        const bool a_inside = da >= 0.0;
+        const bool b_inside = db >= 0.0;
+        if (a_inside) append(a);
+        if (a_inside != b_inside) {
+            // The signed distances have opposite signs, so their difference
+            // is nonzero and this is the segment's crossing of the clip line.
+            const double t = da / (da - db);
+            append({a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t});
+        }
+    }
+    return output;
+}
+
+static double parallelogram_polygon_area(const ParallelogramPolygon& polygon) {
+    if (polygon.size < 3) return 0.0;
+    double twice_area = 0.0;
+    for (int i = 0; i < polygon.size; ++i) {
+        const ParallelogramPoint& a = polygon.points[static_cast<size_t>(i)];
+        const ParallelogramPoint& b = polygon.points[static_cast<size_t>((i + 1) % polygon.size)];
+        twice_area += a.x * b.y - a.y * b.x;
+    }
+    return std::abs(twice_area) * 0.5;
+}
+
+static double parallelogram_texel_area(const ParallelogramPolygon& footprint, long long px,
+                                       long long py) {
+    ParallelogramPolygon clipped = footprint;
+    clipped = clip_parallelogram_edge(clipped, ParallelogramClipEdge::left, static_cast<double>(px));
+    clipped = clip_parallelogram_edge(clipped, ParallelogramClipEdge::right,
+                                      static_cast<double>(px) + 1.0);
+    clipped = clip_parallelogram_edge(clipped, ParallelogramClipEdge::top, static_cast<double>(py));
+    clipped = clip_parallelogram_edge(clipped, ParallelogramClipEdge::bottom,
+                                      static_cast<double>(py) + 1.0);
+    return parallelogram_polygon_area(clipped);
+}
+
+// True only for a non-orthogonal pair of source-space columns. Pure rotations
+// and axis-aligned transforms retain their established box-walk arithmetic;
+// the tolerance only excludes round-off in an otherwise orthogonal matrix.
+static bool footprint_is_sheared(double ux, double uy, double vx, double vy) {
+    const double dot = ux * vx + uy * vy;
+    const double norm = std::hypot(ux, uy) * std::hypot(vx, vy);
+    return std::isfinite(dot) && std::isfinite(norm) && norm > 0.0 &&
+           std::abs(dot) > 1e-6 * norm;
+}
+
+// Area-average the source texels under one parallelogram footprint. `at` reads
+// a texel through the image's clamp or the pattern's repetition rule and takes
+// wide indices so a translated repeating pattern need not narrow its coordinate
+// before the repetition rule gets a chance to wrap it.
+template <typename At>
+static Color sample_parallelogram_box(float x, float y, float ux, float uy, float vx, float vy,
+                                      At at) {
+    const double cx = x, cy = y;
+    const double dux = ux, duy = uy, dvx = vx, dvy = vy;
+    if (!std::isfinite(cx) || !std::isfinite(cy) || !std::isfinite(dux) ||
+        !std::isfinite(duy) || !std::isfinite(dvx) || !std::isfinite(dvy))
+        return Color(0, 0, 0, 0);
+
+    const ParallelogramPoint hu{dux * 0.5, duy * 0.5};
+    const ParallelogramPoint hv{dvx * 0.5, dvy * 0.5};
+    ParallelogramPolygon footprint;
+    footprint.points[0] = {cx - hu.x - hv.x, cy - hu.y - hv.y};
+    footprint.points[1] = {cx + hu.x - hv.x, cy + hu.y - hv.y};
+    footprint.points[2] = {cx + hu.x + hv.x, cy + hu.y + hv.y};
+    footprint.points[3] = {cx - hu.x + hv.x, cy - hu.y + hv.y};
+    footprint.size = 4;
+
+    double min_x = footprint.points[0].x, max_x = min_x;
+    double min_y = footprint.points[0].y, max_y = min_y;
+    for (int i = 1; i < footprint.size; ++i) {
+        const auto& p = footprint.points[static_cast<size_t>(i)];
+        min_x = std::min(min_x, p.x);
+        max_x = std::max(max_x, p.x);
+        min_y = std::min(min_y, p.y);
+        max_y = std::max(max_y, p.y);
+    }
+    // Keep every narrowing and loop bound in the long long domain. This bound
+    // is far beyond a canvas coordinate and leaves room for px + 1 as well.
+    if (!std::isfinite(min_x) || !std::isfinite(max_x) || !std::isfinite(min_y) ||
+        !std::isfinite(max_y) || min_x < -9.0e18 || max_x > 9.0e18 ||
+        min_y < -9.0e18 || max_y > 9.0e18 || cx < -9.0e18 || cx > 9.0e18 ||
+        cy < -9.0e18 || cy > 9.0e18)
+        return Color(0, 0, 0, 0);
+
+    const long long ix0 = static_cast<long long>(std::floor(min_x));
+    const long long ix1 = static_cast<long long>(std::ceil(max_x));
+    const long long iy0 = static_cast<long long>(std::floor(min_y));
+    const long long iy1 = static_cast<long long>(std::ceil(max_y));
+    double r = 0.0, g = 0.0, b = 0.0, a = 0.0, total = 0.0;
+    for (long long py = iy0; py < iy1; ++py) {
+        for (long long px = ix0; px < ix1; ++px) {
+            const double weight = parallelogram_texel_area(footprint, px, py);
+            if (!(weight > 0.0) || !std::isfinite(weight)) continue;
+            const Color c = at(px, py);
+            const double af = static_cast<double>(c.a) * (1.0 / 255.0);
+            r += static_cast<double>(c.r) * af * weight;
+            g += static_cast<double>(c.g) * af * weight;
+            b += static_cast<double>(c.b) * af * weight;
+            a += static_cast<double>(c.a) * weight;
+            total += weight;
+        }
+    }
+    if (!(total > 0.0) || !std::isfinite(total)) {
+        const long long px = static_cast<long long>(std::floor(cx));
+        const long long py = static_cast<long long>(std::floor(cy));
+        return at(px, py);
+    }
+    return filtered_color(r / total, g / total, b / total, a / total);
 }
 
 Color CanvasPattern::sample_bilinear(float x, float y) const {
@@ -4488,17 +4653,7 @@ static int mip_level_for(float fx, float fy, int level_count) {
     return level;
 }
 
-Color CanvasPattern::sample_box(float x, float y, float fw, float fh) const {
-    // The mean of the tile pixels under the footprint centred at (x, y) —
-    // `fw` by `fh` tile pixels across, each weighted by the area of it that
-    // falls inside, and read through the repetition rule so a repeating axis
-    // takes the neighbour tile's pixels at an edge. A footprint wider than
-    // 64 tile pixels on an axis — the walk's bound, Phase 701's and Phase
-    // 752's — took the clamped window from here down, a mean of *part* of
-    // the footprint; it takes a mip level now (Phase 885), the whole
-    // footprint averaged over the halved tile, so the mean no longer
-    // depends on where the clamp cut it. Footprints inside the bound keep
-    // the clamped walk verbatim; its recorded answers stay.
+void CanvasPattern::ensure_mips(float fw, float fh) const {
     if (m_mips.empty() && !m_mips_started && (fw > 64.0f || fh > 64.0f)) {
         // The chain goes down to 1x1, so any later, wider footprint is
         // covered too; a one-pixel tile has no levels and needs none.
@@ -4542,6 +4697,69 @@ Color CanvasPattern::sample_box(float x, float y, float fw, float fh) const {
         }
         m_mips = std::move(built);
     }
+}
+
+Color CanvasPattern::sample_sheared_box(float x, float y,
+                                        const TransformMatrix2D& inverse_placement,
+                                        float fw, float fh) const {
+    if (width <= 0 || height <= 0 || !std::isfinite(fw) || !std::isfinite(fh))
+        return Color(0, 0, 0, 0);
+    // Read a wide integer texel through the same repetition/clamping rule as
+    // tile_color, after wrapping or clamping it to the level's own dimensions.
+    auto read_tile = [&](int w, int h, const std::vector<uint32_t>& source,
+                         long long px, long long py) {
+        auto wrap = [](long long v, int n) {
+            long long r = v % n;
+            if (r < 0) r += n;
+            return static_cast<int>(r);
+        };
+        auto clamp = [](long long v, int n) {
+            if (v < 0) return 0;
+            if (v >= n) return n - 1;
+            return static_cast<int>(v);
+        };
+        const bool rx = repetition == "repeat" || repetition == "repeat-x";
+        const bool ry = repetition == "repeat" || repetition == "repeat-y";
+        return tile_color(repetition, w, h, source,
+                          rx ? wrap(px, w) : clamp(px, w),
+                          ry ? wrap(py, h) : clamp(py, h));
+    };
+
+    const bool wide = fw > 64.0f || fh > 64.0f;
+    ensure_mips(fw, fh);
+    if (wide && !m_mips.empty()) {
+        const int level = mip_level_for(fw, fh, static_cast<int>(m_mips.size()));
+        const ImageMip& mip = m_mips[std::max(0, level - 1)];
+        const float kx = static_cast<float>(mip.width) / static_cast<float>(width);
+        const float ky = static_cast<float>(mip.height) / static_cast<float>(height);
+        return sample_parallelogram_box(
+            x * kx, y * ky,
+            inverse_placement.a * kx, inverse_placement.b * ky,
+            inverse_placement.c * kx, inverse_placement.d * ky,
+            [&](long long px, long long py) {
+                return read_tile(mip.width, mip.height, mip.pixels, px, py);
+            });
+    }
+    return sample_parallelogram_box(
+        x, y, inverse_placement.a, inverse_placement.b,
+        inverse_placement.c, inverse_placement.d,
+        [&](long long px, long long py) {
+            return read_tile(width, height, pixels, px, py);
+        });
+}
+
+Color CanvasPattern::sample_box(float x, float y, float fw, float fh) const {
+    // The mean of the tile pixels under the footprint centred at (x, y) —
+    // `fw` by `fh` tile pixels across, each weighted by the area of it that
+    // falls inside, and read through the repetition rule so a repeating axis
+    // takes the neighbour tile's pixels at an edge. A footprint wider than
+    // 64 tile pixels on an axis — the walk's bound, Phase 701's and Phase
+    // 752's — took the clamped window from here down, a mean of *part* of
+    // the footprint; it takes a mip level now (Phase 885), the whole
+    // footprint averaged over the halved tile, so the mean no longer
+    // depends on where the clamp cut it. Footprints inside the bound keep
+    // the clamped walk verbatim; its recorded answers stay.
+    ensure_mips(fw, fh);
     if (!m_mips.empty() && (fw > 64.0f || fh > 64.0f)) {
         const int level = mip_level_for(fw, fh, static_cast<int>(m_mips.size()));
         const ImageMip& mip = m_mips[std::max(0, level - 1)];
@@ -6942,6 +7160,26 @@ static Color sample_mip_box(const ImageMip& mip, float cx, float cy, float scale
     return filtered_color(r / total, g / total, b / total, a / total);
 }
 
+static Color sample_image_parallelogram(const ImageData& img, float cx, float cy,
+                                        float ux, float uy, float vx, float vy) {
+    return sample_parallelogram_box(cx, cy, ux, uy, vx, vy,
+                                    [&](long long px, long long py) {
+        const int x = static_cast<int>(std::clamp(px, 0LL, static_cast<long long>(img.width - 1)));
+        const int y = static_cast<int>(std::clamp(py, 0LL, static_cast<long long>(img.height - 1)));
+        return img.get_pixel_color(x, y);
+    });
+}
+
+static Color sample_mip_parallelogram(const ImageMip& mip, float cx, float cy,
+                                      float ux, float uy, float vx, float vy) {
+    return sample_parallelogram_box(cx, cy, ux, uy, vx, vy,
+                                    [&](long long px, long long py) {
+        const int x = static_cast<int>(std::clamp(px, 0LL, static_cast<long long>(mip.width - 1)));
+        const int y = static_cast<int>(std::clamp(py, 0LL, static_cast<long long>(mip.height - 1)));
+        return mip.at(x, y);
+    });
+}
+
 static Color sample_image_box(const ImageData& img, float cx, float cy, float scalex, float scaley) {
     const int w = img.width;
     const int h = img.height;
@@ -7314,6 +7552,12 @@ void CanvasRenderingContext2D::draw_image(const std::shared_ptr<ImageData>& img,
     const float sy_scale = axis_aligned
         ? std::abs(inv.d) * static_cast<float>(img->height) / dest_hf
         : std::hypot(jx * inv.c, jy * inv.d);
+    const float footprint_ux = jx * inv.a;
+    const float footprint_uy = jy * inv.b;
+    const float footprint_vx = jx * inv.c;
+    const float footprint_vy = jy * inv.d;
+    const bool sheared = footprint_is_sheared(footprint_ux, footprint_uy,
+                                               footprint_vx, footprint_vy);
     // The box sampler walks its footprint; bound its work and int conversions
     // for tiny transforms or huge images. Larger footprints keep the previous
     // bilinear path until a bounded large-footprint sampler is available.
@@ -7365,9 +7609,24 @@ void CanvasRenderingContext2D::draw_image(const std::shared_ptr<ImageData>& img,
                         const ImageMip& mip = draw_mips.back();
                         const float kx = static_cast<float>(mip.width) / static_cast<float>(img->width);
                         const float ky = static_cast<float>(mip.height) / static_cast<float>(img->height);
-                        color = sample_mip_box(mip, ix * kx, iy * ky, sx_scale * kx, sy_scale * ky);
+                        if (sheared) {
+                            color = sample_mip_parallelogram(
+                                mip, ix * kx, iy * ky,
+                                footprint_ux * kx, footprint_uy * ky,
+                                footprint_vx * kx, footprint_vy * ky);
+                        } else {
+                            color = sample_mip_box(mip, ix * kx, iy * ky,
+                                                   sx_scale * kx, sy_scale * ky);
+                        }
                     }
-                    else if (use_box) color = sample_image_box(*img, ix, iy, sx_scale, sy_scale);
+                    else if (use_box) {
+                        if (sheared)
+                            color = sample_image_parallelogram(
+                                *img, ix, iy, footprint_ux, footprint_uy,
+                                footprint_vx, footprint_vy);
+                        else
+                            color = sample_image_box(*img, ix, iy, sx_scale, sy_scale);
+                    }
                     else if (use_bicubic) color = sample_image_bicubic(*img, ix, iy);
                     else color = sample_image_bilinear(*img, ix, iy, image_smoothing_enabled);
                     set_pixel_safe(px, py, color, 255, true);

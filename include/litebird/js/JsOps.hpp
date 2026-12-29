@@ -381,6 +381,7 @@ void js_append_code_point(std::string& out, uint32_t code_point);
 /// js_iterates_as_builtin().
 void js_iterate(const JsValue& iterable, const std::function<bool(const JsValue&)>& visit);
 std::vector<JsValue> js_iterable_to_vector(const JsValue& iterable);
+std::vector<std::string> js_for_in_keys(const JsValue& subject);
 
 /// The read a transfer list gets in Node (v22.22.3, measured in Phase 851):
 /// `method` is what `iterable[Symbol.iterator]` answered, read once by the

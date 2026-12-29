@@ -26,9 +26,9 @@
 // 2026 through `tools/watch/chrome.sh`): the rule `@container (min-width:
 // 400px) { #a { color: rgb(1,2,3) } }` paints `#010203` and reads
 // `rgb(1, 2, 3)` wherever the container's inline size reaches 400px, and
-// paints `#222222` / reads `rgb(0, 0, 0)` where it does not. The painted
-// floor differs from the script's (a UA body colour of `#222222`, which the
-// DOM reader has not), so each reader keeps its own.
+// reads and paints `rgb(0, 0, 0)` where it does not (Phase 1481 removed the
+// UA sheet's invented `body { color: #222222; }` floor, so both cascades
+// answer the initial black, as the browser's does).
 
 TEST(a_query_container_is_found_however_its_rule_names_it) {
     using namespace litebird;
@@ -69,8 +69,7 @@ TEST(a_query_container_is_found_however_its_rule_names_it) {
         std::string html;
     };
     const std::string applied = "rgb(1, 2, 3)";      // both readers, matched
-    const std::string paint_floor = "rgb(34, 34, 34)";  // painted, unmatched
-    const std::string js_floor = "rgb(0, 0, 0)";        // the script's floor
+    const std::string unmatched = "rgb(0, 0, 0)";       // painted and read, unmatched
 
     const std::string query = "@container (min-width: 400px) { #a { color: rgb(1,2,3); } }";
 
@@ -145,13 +144,13 @@ TEST(a_query_container_is_found_however_its_rule_names_it) {
     for (const Case& c : negatives) {
         const std::string paint = paint_color_of(c.html, "a");
         const std::string js = js_color_of(c.html, "a");
-        if (paint != paint_floor) {
-            std::fprintf(stderr, "%s: painted %s, expected %s\n", c.what.c_str(), paint.c_str(), paint_floor.c_str());
+        if (paint != unmatched) {
+            std::fprintf(stderr, "%s: painted %s, expected %s\n", c.what.c_str(), paint.c_str(), unmatched.c_str());
         }
-        assert(paint == paint_floor);
-        if (js != js_floor && js != paint_floor) {
-            std::fprintf(stderr, "%s: getComputedStyle %s, expected the script's floor\n", c.what.c_str(), js.c_str());
+        assert(paint == unmatched);
+        if (js != unmatched) {
+            std::fprintf(stderr, "%s: getComputedStyle %s, expected %s\n", c.what.c_str(), js.c_str(), unmatched.c_str());
         }
-        assert(js == js_floor || js == paint_floor);
+        assert(js == unmatched);
     }
 }

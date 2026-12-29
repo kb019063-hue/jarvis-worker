@@ -1294,6 +1294,27 @@ void resolve_in_flow_horizontal_margins(LayoutBox& box, float containing_width) 
     if (s.is_atomic_inline() || s.is_out_of_flow() || s.is_floated()) return;
     if (auto p = box.parent.lock()) {
         if (p->box_type == BoxType::FlexNode || p->box_type == BoxType::GridNode) return;
+        // CSS Writing Modes 3 §7.1: in a box whose parent is in a vertical
+        // writing mode the page's horizontal axis is the block axis, so the two
+        // margins this equation solves are block-axis margins, which CSS 2.1
+        // §10.3.3 does not solve against the containing block: they are the
+        // lengths declared (`auto` one is 0) and no leftover goes into the
+        // end one. Chromium 158 gives a 40px box inside a 300px `vertical-rl`
+        // box `margin-right: 0px` and puts it at 260; the equation gave it 260
+        // of margin and the box at 0.
+        if (p->style) {
+            const std::string& parent_mode = p->style->writing_mode;
+            if (parent_mode == "vertical-rl" || parent_mode == "vertical-lr") {
+                if (s.margin_left_auto) box.dimensions.margin.left = 0.0f;
+                if (s.margin_right_auto) box.dimensions.margin.right = 0.0f;
+                if (box.node && box.node->is_element()) {
+                    box.node->as_element()->set_used_margins(
+                        box.dimensions.margin.left, box.dimensions.margin.top,
+                        box.dimensions.margin.right, box.dimensions.margin.bottom);
+                }
+                return;
+            }
+        }
     }
     const float h_padding_border =
         box.dimensions.border.left + box.dimensions.border.right +
@@ -1708,6 +1729,13 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
     // vertical-rl"><div style="margin:5px 0">x</div>host</div>` a top of 0,
     // where the collapsed margin moved the host itself down to 5.
     const bool inline_axis_margins = s.writing_mode != "horizontal-tb";
+    // The two modes whose block axis is the page's horizontal one (CSS Writing
+    // Modes 3 §3.1): `vertical-rl` stacks its block-level children from the
+    // right edge, `vertical-lr` from the left. The `sideways-` modes and the
+    // SVG spelling leave this false for now.
+    const bool block_axis_vertical =
+        s.writing_mode == "vertical-rl" || s.writing_mode == "vertical-lr";
+    const bool block_start_is_right = s.writing_mode == "vertical-rl";
     const bool parent_inline_axis_margins = [&]() {
         if (auto p = parent.lock()) return p->style && p->style->writing_mode != "horizontal-tb";
         return false;
@@ -2219,7 +2247,13 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
         // on a 40 wide picture in a 300px block centres it at 130, which is
         // what Chromium 158 does. `ImageNode` was not in this list, so the two
         // auto margins stayed 0 and the picture sat at 0.
-        if ((child->box_type == BoxType::FlexNode || child->box_type == BoxType::GridNode ||
+        // ... and not across a vertical mode's block axis, where `margin-left`
+        // and `margin-right` are the block-axis margins and are not solved
+        // against this box's inline size (CSS Writing Modes 3 §7.1): Chromium
+        // 158 puts a 40px box with `margin-left: auto; margin-right: auto` in a
+        // 300px `vertical-rl` box at 260, with both used margins 0.
+        if (!block_axis_vertical &&
+            (child->box_type == BoxType::FlexNode || child->box_type == BoxType::GridNode ||
              child->box_type == BoxType::BlockNode || child->box_type == BoxType::ImageNode) &&
             (child->style->margin_left_auto || child->style->margin_right_auto ||
              child->style->margin_top_auto || child->style->margin_bottom_auto)) {
@@ -2426,6 +2460,64 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
         float min_h = (s.box_sizing == BoxSizing::BorderBox) ?
             std::max(0.0f, s.min_height - v_padding_border) : s.min_height;
         dimensions.content.height = std::max(dimensions.content.height, min_h);
+    }
+
+    // CSS Writing Modes 3 §3.1 and §6.5: in a vertical writing mode the block
+    // axis runs across the page, so the block-level boxes in this box's flow
+    // are stacked from its block-start edge -- the right edge for `vertical-rl`,
+    // the left one for `vertical-lr` -- and each one sits at this box's inline
+    // start, which is the top. Chromium 158 lays
+    // `<div style="width:300px;height:100px;writing-mode:vertical-rl">
+    // <div style="width:40px;height:20px"></div><div style="width:30px;
+    // height:10px"></div></div>` out with the children's left edges at 260 and
+    // 230, both at the top; this engine had them at 0 and 0, 0 and 20, one
+    // under the other, because the loop above stacks every box down the page.
+    //
+    // Everything above resolved this box's own sizes and the block stacking
+    // that the horizontal axis would give the children, so the placement is
+    // done again here, over the same children, along the other axis: each
+    // child's block-start margin is the physical one on its block-start side
+    // (§7.1 -- `margin-right` in `vertical-rl`), and the cursor advances by the
+    // child's margin box across.
+    //
+    // What this phase covers, and what it does not: a box that states both of
+    // its sizes -- `width`/`height`, or `block-size`/`inline-size`, which the
+    // cascade maps onto them -- and holds no float of its own. A box in the
+    // mode whose block size is `auto` still takes the size its containing block
+    // gives it here, where Chromium shrinks it to its content, and one whose
+    // inline size is `auto` keeps the height the vertical stacking above found;
+    // a float inside the mode, the lines of a box that holds text (the inline
+    // formatting context still sets them along the horizontal axis, and the
+    // painter still draws every run to the right), and the `sideways-` modes
+    // are row 990's next phases.
+    if (block_axis_vertical && !has_floats && s.width >= 0.0f && s.height >= 0.0f) {
+        const float block_start = block_start_is_right
+                                      ? dimensions.content.x + dimensions.content.width
+                                      : dimensions.content.x;
+        float block_cursor = block_start;
+        for (auto& child : children) {
+            if (!child->style) continue;
+            const ComputedStyle& ccs = *child->style;
+            if (child->is_marker || ccs.is_out_of_flow() || ccs.is_floated() ||
+                ccs.is_table_column() || ccs.is_table_column_group()) {
+                continue;  // not in this box's flow; placed by their own pass
+            }
+            const Rect child_border = child->dimensions.border_box();
+            const float border_x =
+                block_start_is_right
+                    ? block_cursor - child->dimensions.margin.right - child_border.width
+                    : block_cursor + child->dimensions.margin.left;
+            const float inline_start =
+                dimensions.content.y + child->dimensions.margin.top;
+            const float content_x = border_x + child->dimensions.border.left +
+                                    child->dimensions.padding.left;
+            const float content_y = inline_start + child->dimensions.border.top +
+                                    child->dimensions.padding.top;
+            child->shift_position(content_x - child->dimensions.content.x,
+                                  content_y - child->dimensions.content.y);
+            block_cursor += (block_start_is_right ? -1.0f : 1.0f) *
+                            child->dimensions.margin_box().width;
+        }
     }
 }
 

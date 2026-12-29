@@ -23,32 +23,32 @@ bool is_shadow_root(const Node& node) {
 }
 
 // ---------------------------------------------------------------------------
-// ariaControlsElements: conversion and frozen snapshot identity
+// ARIA reference arrays: conversion and per-relationship frozen identity
 // ---------------------------------------------------------------------------
 
-struct ControlsConversionRoots {
-    ControlsConversionRoots(std::initializer_list<const JsValue*> values, std::vector<JsValue>& converted)
+struct AriaArrayConversionRoots {
+    AriaArrayConversionRoots(std::initializer_list<const JsValue*> values, std::vector<JsValue>& converted)
         : values(values), converted(converted) {
         Heap::default_heap().add_root_provider(this, [this](std::vector<JsValue*>& roots) {
             for (const JsValue* value : this->values) roots.push_back(const_cast<JsValue*>(value));
             for (JsValue& value : this->converted) roots.push_back(&value);
         });
     }
-    ~ControlsConversionRoots() { Heap::default_heap().remove_root_provider(this); }
-    ControlsConversionRoots(const ControlsConversionRoots&) = delete;
-    ControlsConversionRoots& operator=(const ControlsConversionRoots&) = delete;
+    ~AriaArrayConversionRoots() { Heap::default_heap().remove_root_provider(this); }
+    AriaArrayConversionRoots(const AriaArrayConversionRoots&) = delete;
+    AriaArrayConversionRoots& operator=(const AriaArrayConversionRoots&) = delete;
     std::vector<const JsValue*> values;
     std::vector<JsValue>& converted;
 };
 
-std::vector<std::shared_ptr<Element>> controls_input(const JsValue& input) {
-    if (!input.is_object_like()) js_throw_type_error("ariaControlsElements requires an iterable object.");
+std::vector<std::shared_ptr<Element>> aria_array_input(const JsValue& input, const char* property) {
+    if (!input.is_object_like()) js_throw_type_error(std::string(property) + " requires an iterable object.");
     JsValue method, iterator, next, step, item;
     std::vector<JsValue> converted;
-    ControlsConversionRoots roots({&input, &method, &iterator, &next, &step, &item}, converted);
+    AriaArrayConversionRoots roots({&input, &method, &iterator, &next, &step, &item}, converted);
     const auto append = [&]() {
         Node* node = node_ptr(item);
-        if (!node || !node->is_element()) js_throw_type_error("ariaControlsElements entries must be Elements.");
+        if (!node || !node->is_element()) js_throw_type_error(std::string(property) + " entries must be Elements.");
         converted.push_back(item);
     };
     if (input.is_array() && input.object_val->klass == ObjectClass::Array) {
@@ -60,7 +60,7 @@ std::vector<std::shared_ptr<Element>> controls_input(const JsValue& input) {
             append();
         }
     } else {
-        if (!js_iterator_method(input, method)) js_throw_type_error("ariaControlsElements requires an iterable object.");
+        if (!js_iterator_method(input, method)) js_throw_type_error(std::string(property) + " requires an iterable object.");
         iterator = method.call_with_this(input, {});
         if (!iterator.is_object_like()) js_throw_type_error("Iterator result must be an object.");
         next = iterator.get_property("next");
@@ -81,11 +81,18 @@ std::vector<std::shared_ptr<Element>> controls_input(const JsValue& input) {
     return targets;
 }
 
-JsValue controls_array(Realm& realm, Element& element) {
-    static const std::string key = "%aria-controls:array";
+JsValue aria_array(Realm& realm, Element& element, Element::AriaReferenceArray relationship) {
+    static const auto keys = [] {
+        std::array<std::string, Element::aria_reference_array_count> result;
+        for (std::size_t i = 0; i < result.size(); ++i) {
+            result[i] = std::string("%") + Element::aria_reference_array_attribute(static_cast<Element::AriaReferenceArray>(i)) + ":array";
+        }
+        return result;
+    }();
+    const std::string& key = keys[static_cast<std::size_t>(relationship)];
     const JsValue owner = wrap(realm, element);
     std::vector<std::shared_ptr<Element>> elements;
-    if (!element.aria_controls_elements(elements)) {
+    if (!element.aria_reference_elements(relationship, elements)) {
         set_slot(owner, key, null());
         return null();
     }
@@ -97,7 +104,7 @@ JsValue controls_array(Realm& realm, Element& element) {
         if (same) return *previous;
     }
     std::vector<JsValue> values;
-    ControlsConversionRoots roots({&owner}, values);
+    AriaArrayConversionRoots roots({&owner}, values);
     values.reserve(elements.size());
     for (const auto& element : elements) values.push_back(wrap(realm, element));
     JsValue array = JsValue::make_array(std::move(values));
@@ -808,16 +815,30 @@ void setup_element(Iface& I) {
             }
             el.set_aria_active_descendant_element(std::static_pointer_cast<Element>(target->shared_from_this()));
         });
-    E.accessor("ariaControlsElements", controls_array,
-        [](Realm&, Element& el, const JsValue& value) {
-            if (value.is_nullish()) {
-                el.set_aria_controls_elements(nullptr);
-                return;
-            }
-            // Finish the complete conversion before touching native state.
-            const auto targets = controls_input(value);
-            el.set_aria_controls_elements(&targets);
-        });
+    using AriaArray = Element::AriaReferenceArray;
+    static constexpr struct { const char* property; AriaArray relationship; } arrays[] = {
+        {"ariaControlsElements", AriaArray::Controls},
+        {"ariaDescribedByElements", AriaArray::DescribedBy},
+        {"ariaDetailsElements", AriaArray::Details},
+        {"ariaErrorMessageElements", AriaArray::ErrorMessage},
+        {"ariaFlowToElements", AriaArray::FlowTo},
+        {"ariaLabelledByElements", AriaArray::LabelledBy}
+    };
+    for (const auto& entry : arrays) {
+        const auto relationship = entry.relationship;
+        const char* property = entry.property;
+        E.accessor(property,
+            [relationship](Realm& r, Element& el) { return aria_array(r, el, relationship); },
+            [relationship, property](Realm&, Element& el, const JsValue& value) {
+                if (value.is_nullish()) {
+                    el.set_aria_reference_elements(relationship, nullptr);
+                    return;
+                }
+                // Conversion completes before any relationship is mutated.
+                const auto targets = aria_array_input(value, property);
+                el.set_aria_reference_elements(relationship, &targets);
+            });
+    }
     E.string("id");
     E.string("className", "class");
     E.string("slot");

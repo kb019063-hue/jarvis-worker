@@ -5398,8 +5398,76 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
         }
         return std::nullopt;
     };
+    // The first line of a box, in the same terms as `last_line_in_flow`.
+    auto first_line_in_flow = [](const LayoutBox& box, auto& self) -> std::optional<FlowLine> {
+        if (!box.line_boxes.empty()) return FlowLine{&box.line_boxes.front(), 0.0f};
+        if (stack_is_exhausted()) return std::nullopt;
+        for (const auto& ch : box.children) {
+            if (!ch || !ch->style) continue;
+            if (ch->style->is_out_of_flow() || ch->style->is_floated()) continue;
+            if (auto found = self(*ch, self)) {
+                found->shift_y += ch->relative_offset_y;
+                return found;
+            }
+        }
+        return std::nullopt;
+    };
     auto inline_block_baseline = [&](const LayoutBox& box) {
         const auto& d = box.dimensions;
+        // An `inline-flex` box is aligned by the baseline of its FIRST in-flow
+        // item (CSS Flexbox 1 §8.5, the first main-axis baseline set): not its
+        // last, which is what the `inline-block` rule below would read. The
+        // first item is taken as it is, even when it has no line, so that an
+        // empty first item does not hand the baseline to a later one; then the
+        // box's own font decides, as it does for a box with no line at all.
+        // (Phase 1546; the item's own line is the one `first_line_in_flow`
+        // finds in it.)
+        if (box.style->is_inline_flex()) {
+            // The items in order-modified order (`order`, then document order),
+            // reversed for `row-reverse` (Phase 1546; CSS Flexbox 1 §8.5 and the
+            // browser's answer on that direction). The baseline is that of the
+            // first item participating in baseline alignment (`align-self:
+            // baseline`) when one has a baseline, and otherwise of the first item
+            // that has one: its first line, or an image's bottom edge. A block
+            // with no line has no baseline and is passed over.
+            std::vector<const LayoutBox*> items;
+            for (const auto& ch : box.children) {
+                if (!ch || !ch->style) continue;
+                if (ch->style->is_out_of_flow() || ch->style->is_floated()) continue;
+                items.push_back(ch.get());
+            }
+            std::stable_sort(items.begin(), items.end(), [](const LayoutBox* a, const LayoutBox* b) {
+                return a->style->flex_order < b->style->flex_order;
+            });
+            if (box.style->flex_direction == FlexDirection::RowReverse) {
+                std::reverse(items.begin(), items.end());
+            }
+            auto baseline_of_item = [&](const LayoutBox* ch) -> std::optional<float> {
+                if (const auto found = first_line_in_flow(*ch, first_line_in_flow)) {
+                    const float shift = found->shift_y + ch->relative_offset_y;
+                    return (found->line->rect.y - d.content.y - shift) + found->line->baseline;
+                }
+                if (ch->box_type == BoxType::ImageNode) {
+                    const auto border = ch->dimensions.border_box();
+                    // The box's relative offset moves its dimensions as painted; the
+                    // baseline is read from where the normal flow put it.
+                    return (border.y + border.height - ch->relative_offset_y - d.content.y);
+                }
+                return std::nullopt;
+            };
+            for (const LayoutBox* ch : items) {
+                if (!ch->style->align_self_baseline) continue;
+                if (const auto at = baseline_of_item(ch)) {
+                    return d.margin.top + d.border.top + d.padding.top + *at;
+                }
+            }
+            for (const LayoutBox* ch : items) {
+                if (const auto at = baseline_of_item(ch)) {
+                    return d.margin.top + d.border.top + d.padding.top + *at;
+                }
+            }
+            return d.margin.top + d.border.top + d.padding.top + text_baseline(*box.style);
+        }
         // The bottom edge is the baseline of an `inline-block` whose overflow is
         // not visible. A flex or grid container (an `inline-flex` or
         // `inline-grid`, Phase 1158) keeps its baseline whatever its overflow.
@@ -6227,7 +6295,14 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
     }
     break_lines(items, false);
 
-    if (s.is_inline_block() && s.width < 0.0f) {
+    // The same blockification guard as step 1 applies after breaking lines:
+    // a flex row or stretched grid/column item already has its assigned width.
+    // Shrinking it again would give `text-align:center` the wrong available
+    // width (the Rust Book's `h1.menu-title`), even when its parent later
+    // restores the outer box width. `ignore_own_width` also protects the
+    // flex algorithm's second pass, when it has settled a width of its own.
+    if (s.is_inline_block() && s.width < 0.0f && !ignore_own_width &&
+        !is_flex_or_grid_item) {
         // CSS 2.1 §10.3.9: the shrink-to-fit width is
         // min(max-content, max(min-content, available)). The lines were
         // wrapped at the available width, so the widest of them is the

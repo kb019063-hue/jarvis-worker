@@ -347,19 +347,24 @@ int svg_opacity_classify(const litebird::CalcNode& node) {
     return litebird::calc_classify(copy);
 }
 
-bool svg_opacity_calc_units(const litebird::CalcNode& node, bool length = false) {
+bool svg_opacity_calc_units(const litebird::CalcNode& node, bool length = false, bool sign_argument = false) {
     if (svg_opacity_classify(node) == 2) return false;
     if (node.kind == litebird::CalcNode::Dimension && node.unit != "%") {
         std::string key;
         double factor = 0.0;
         if (!length || !litebird::calc_detail::folded_unit(node.unit, key, factor)) return false;
-        return key != "s" && key != "deg";
+        return (key != "s" && key != "deg") || sign_argument;
     }
     if (node.kind == litebird::CalcNode::Function) {
         if (node.function == "sibling-index" || node.function == "sibling-count") return node.children.empty();
         if (node.function == "calc" || node.function == "abs" || node.function == "sign") {
             if (node.children.size() != 1) return false;
-            if (node.function == "sign") length = true; // sign() returns a number even for a length
+            if (node.function == "sign") {
+                if (litebird::calc_detail::type_mask(node.children.front()) == 0 &&
+                    svg_opacity_classify(node.children.front()) != 0) return false;
+                length = true; // sign() returns a number even for a typed argument
+                sign_argument = true;
+            }
         } else if (node.function == "min" || node.function == "max") {
             if (node.children.empty()) return false;
         } else if (node.function == "clamp") {
@@ -368,7 +373,7 @@ bool svg_opacity_calc_units(const litebird::CalcNode& node, bool length = false)
     }
     if (node.kind == litebird::CalcNode::Product && svg_opacity_classify(node) == 0 &&
         litebird::has_dimension_quotient(node)) length = true;
-    for (const auto& child : node.children) if (!svg_opacity_calc_units(child, length)) return false;
+    for (const auto& child : node.children) if (!svg_opacity_calc_units(child, length, sign_argument)) return false;
     return true;
 }
 
@@ -379,6 +384,9 @@ bool svg_opacity_eval(const std::string& text, double& number, const litebird::C
     // Check types before making percentages a share of one: mixing `50%` and
     // `.25` is invalid, but min()/max()/clamp()/sign() of percentages is valid.
     const auto percentages = [](auto&& self, litebird::CalcNode& node) -> void {
+        // In sign(), a percentage stays dimensional: `sign(1px - 50%)` is
+        // evaluated against 100, not a subtraction of a number from a length.
+        if (node.kind == litebird::CalcNode::Function && node.function == "sign") return;
         if (node.kind == litebird::CalcNode::Product && svg_opacity_classify(node) == 0 &&
             litebird::has_dimension_quotient(node)) return;
         if (node.kind == litebird::CalcNode::Dimension && node.unit == "%") {
@@ -395,6 +403,14 @@ bool svg_opacity_eval(const std::string& text, double& number, const litebird::C
     if (!litebird::calc_eval(root, opacity_ctx, result) || result.dimension) return false;
     number = result.number;
     return true;
+}
+
+// Number slots give percentages in sign() the fixed 100-point hint that
+// Chromium 158 uses, independent of layout (Phase 1570).
+litebird::CalcContext number_slot_calc_context(const litebird::CalcContext& ctx) {
+    litebird::CalcContext number = ctx;
+    number.percent_basis = 100.0;
+    return number;
 }
 
 bool is_function_value(const std::string& lower, const char* name) {
@@ -502,7 +518,7 @@ bool unclosed_calc_source(const std::string& source) {
 bool eof_existing_var_path(const std::string& source) {
     if (!unclosed_calc_source(source)) return false;
     const std::string decoded = ascii_lower(trim(css_decode_escapes(source)));
-    return decoded.starts_with("calc(") && decoded.ends_with(')') && decoded.find("var(") != std::string::npos;
+    return decoded.starts_with("calc(") && decoded.ends_with(')') && css_holds_variable_call(decoded);
 }
 
 // Locate the declaration separator in its original source, where a comment
@@ -632,7 +648,7 @@ std::string fold_math_functions(const std::string& property, const std::string& 
     // `margin: calc(10px + 2em) var(--m)` reads back as it was written in
     // Chromium 158 and in jsdom 31 (Virel's `p1211`, 6 LOST lines, sent back
     // on 19 December).
-    if (lower.find("var(") != std::string::npos || lower.find("env(") != std::string::npos) return value;
+    if (css_holds_variable_call(lower) || lower.find("env(") != std::string::npos) return value;
     if (lower.find("calc(") == std::string::npos && lower.find("min(") == std::string::npos &&
         lower.find("max(") == std::string::npos && lower.find("clamp(") == std::string::npos) {
         return value;
@@ -727,7 +743,7 @@ bool normalize_length(const std::string& text, std::string& out) {
             // number an exponent would write — the text is kept as it was
             // written. (Depth is not asked here: a calc() nested past the
             // parser's limit keeps its text.)
-            const bool unresolved = lower.find("var(") != std::string::npos || lower.find("env(") != std::string::npos;
+            const bool unresolved = css_holds_variable_call(lower) || lower.find("env(") != std::string::npos;
             if (!unresolved && litebird::calc_refused(lower)) return false;
             out = text;
         }
@@ -982,7 +998,7 @@ bool ratio_side(const std::string& text, std::string& declared, bool& known, dou
         // A calculation waiting on a `var()` or an `env()` is kept as it was
         // written, as Chromium 158 keeps it; what it makes is known at
         // computed-value time, not here.
-        if (lower.find("var(") != std::string::npos || lower.find("env(") != std::string::npos) {
+        if (css_holds_variable_call(lower) || lower.find("env(") != std::string::npos) {
             declared = text;
             known = false;
             return true;
@@ -2284,6 +2300,9 @@ bool normalize_mask_layer(const std::string& layer) {
 // `var()`, `env()`, `if()` or `light-dark()` — and so cannot be judged before
 // it is resolved. A string and the address of a `url()` hold no such token.
 bool has_unresolvable_token(const std::string& text) {
+    // A reference first, by the one scan that knows what a `var()` token is — an
+    // escaped name, a name that is only part of a longer one, a string, a url.
+    if (css_holds_variable_call(text)) return true;
     std::size_t at = 0;
     while (at < text.size()) {
         const char c = text[at];
@@ -2313,7 +2332,7 @@ bool has_unresolvable_token(const std::string& text) {
             at = end + 1;
             continue;
         }
-        for (const char* name : {"var(", "env(", "if(", "light-dark("}) {
+        for (const char* name : {"env(", "if(", "light-dark("}) {
             if (same_function(text, at, name) && (at == 0 || !continues_token(text[at - 1]))) return true;
         }
         ++at;
@@ -2932,7 +2951,7 @@ bool plain_negative_token(const std::string& token) {
 // commas that are not inside `rgb(...)` and friends.
 bool normalize_box_shadow(const std::string& value, std::string& out) {
     const std::string lower = ascii_lower(value);
-    if (lower.find("var(") != std::string::npos) {
+    if (css_holds_variable_call(lower)) {
         out = value;
         return true;
     }
@@ -3001,7 +3020,7 @@ bool normalize_box_shadow(const std::string& value, std::string& out) {
 // answer the accepted values as written (Phase 962, finding 962).
 bool normalize_text_size_adjust(const std::string& value, std::string& out) {
     const std::string lower = ascii_lower(value);
-    if (lower.find("var(") != std::string::npos) {
+    if (css_holds_variable_call(lower)) {
         out = value;
         return true;
     }
@@ -3026,7 +3045,7 @@ bool normalize_text_size_adjust(const std::string& value, std::string& out) {
 // serialised name.
 bool normalize_line_clamp(const std::string& value, std::string& out) {
     const std::string lower = ascii_lower(value);
-    if (lower.find("var(") != std::string::npos) {
+    if (css_holds_variable_call(lower)) {
         out = value;
         return true;
     }
@@ -3655,7 +3674,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     }
     auto found = property_rules().find(property);
     if (found == property_rules().end()) {
-        if (!inline_mode || lower.find("var(") != std::string::npos) {
+        if (!inline_mode || css_holds_variable_call(lower)) {
             out = value;
         } else {
             out = canonicalize_css_value(property, value);
@@ -3731,7 +3750,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
     }
     switch (rule.kind) {
         case ValueKind::Any:
-            out = (inline_mode && lower.find("var(") == std::string::npos)
+            out = (inline_mode && !css_holds_variable_call(lower))
                       ? canonicalize_css_value(property, value)
                       : value;
             return true;
@@ -3835,6 +3854,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                 // written, as the references keep it: `line-height: calc(10px /
                 // 2em)` reads back as written and computes `5px` (Phase 1463,
                 // and Phase 3691's `length_over_length` before it).
+                if (litebird::canonicalize_number_abs_sign(lower, out)) return true;
                 if (keeps_quotient(lower, litebird::calc_detail::kNumber)) {
                     out = value;
                     return true;
@@ -3920,26 +3940,19 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                     if (!svg_opacity_operator_spacing(lower) || !litebird::calc_parse(lower, root) ||
                         !svg_opacity_calc_units(root)) return false;
                 }
+                if (!svg_opacity_property(property)) {
+                    // A calculation that makes a length or a percentage is no
+                    // number: only opacity also takes a percentage. `sign()`
+                    // itself returns a number, even when its argument is a
+                    // percentage, length, time or angle (Phase 1570).
+                    litebird::CalcNode tree;
+                    if (litebird::calc_parse(lower, tree) &&
+                        litebird::calc_detail::type_mask(tree) != litebird::calc_detail::kNumber) return false;
+                }
+                if (litebird::canonicalize_number_abs_sign(lower, out)) return true;
                 if (keeps_quotient(lower, litebird::calc_detail::kNumber)) {
                     out = value;
                     return true;
-                }
-                if (!svg_opacity_property(property)) {
-                    // A calculation that makes a length is no number: the slot
-                    // refuses it, where the text used to be kept as written
-                    // (`opacity: calc(2px / 1em * 1px)` is `""` and `1` in
-                    // Chromium 158, Phase 1475).
-                    litebird::CalcNode tree;
-                    if (litebird::calc_parse(lower, tree)) {
-                        const unsigned mask = litebird::calc_detail::type_mask(tree);
-                        // A number, or the percentage `opacity` also takes; a
-                        // length, a time or an angle is no number at all.
-                        if (mask == 0u ||
-                            (mask & ~(litebird::calc_detail::kNumber |
-                                      litebird::calc_detail::kPercent)) != 0u) {
-                            return false;
-                        }
-                    }
                 }
                 litebird::CalcTriple triple;
                 if (litebird::calc_eval_text(lower, litebird::CalcContext{}, triple) && !triple.dimension) {
@@ -3987,7 +4000,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                     }
                     return false;
                 }
-                if (math.find("var(") != std::string::npos || math.find("env(") != std::string::npos) {
+                if (css_holds_variable_call(math) || math.find("env(") != std::string::npos) {
                     out = value;
                     return true;
                 }
@@ -4041,6 +4054,8 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                 // (CSS Values 4 §10.1): `calc( 1+2 )` is refused.
                 if (!litebird::calc_detail::operator_spacing_ok(math)) return false;
                 const unsigned mask = litebird::calc_detail::type_mask(root);
+                if ((mask == litebird::calc_detail::kNumber || mask == litebird::calc_detail::kPercent) &&
+                    litebird::canonicalize_number_abs_sign(math, out)) return true;
                 if (mask == litebird::calc_detail::kNumber && litebird::has_dimension_quotient(root)) {
                     out = value;
                     return true;
@@ -4061,7 +4076,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                     out = "calc(" + litebird::calc_num_text(triple.percent == 0 ? 0.0 : triple.percent) + "%)";
                     return true;
                 }
-                if (math.find("var(") != std::string::npos || math.find("env(") != std::string::npos) {
+                if (css_holds_variable_call(math) || math.find("env(") != std::string::npos) {
                     out = value;
                     return true;
                 }
@@ -4134,7 +4149,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                 // it was written, as Chromium 158 keeps it: it is invalid at
                 // computed-value time, and the property then takes its initial
                 // value. Anything else that will not resolve is no integer.
-                if (math.find("var(") != std::string::npos || math.find("env(") != std::string::npos) {
+                if (css_holds_variable_call(math) || math.find("env(") != std::string::npos) {
                     out = value;
                     return true;
                 }
@@ -4184,15 +4199,22 @@ std::string position_decimal(double value) {
 }
 
 // What a far edge computes to: `right 10px` is `calc(100% - 10px)`, `right 50%`
-// is `50%` and `right 0px` is `100%` (Chromium 158, measured).
+// is `50%` and `right 0px` is `100%` (Chromium 158, measured). A length is
+// subtracted inside a `calc()` and that `calc()` is folded, so the subtraction
+// reaches a percentage the offset already holds -- `calc(10px + 5%)` is
+// `calc(95% - 10px)` -- and a negative length flips the sign:
+// `right -10px bottom -20px` is `calc(100% + 10px) calc(100% + 20px)`
+// (Chromium 158, measured; Phase 1582).
 std::string position_far(const std::string& text) {
     double value = 0;
     bool percent = false;
     if (position_number(text, value, percent)) {
         if (value == 0) return "100%";
         if (percent) return position_decimal(100.0 - value) + "%";
-        return "calc(100% - " + text + ")";
     }
+    std::string folded;
+    if (litebird::canonicalize_calc_folded("calc(100% - (" + text + "))", folded, /*require_length=*/true))
+        return folded;
     return "calc(100% - " + text + ")";
 }
 
@@ -4200,10 +4222,12 @@ std::string position_far(const std::string& text) {
 // axis a lone word leaves) or as the computed one (every keyword a percentage,
 // every far edge folded).
 bool object_position_one(const std::vector<std::string>& words, bool written, std::string& out) {
+    // One component as the length or percentage it is. An offset is a
+    // `<length-percentage>` with no floor -- `-10px -20%` is a position
+    // Chromium 158 keeps -- so it is canonicalised as a length, not through
+    // `width`, whose range is not an offset's (Phase 1582).
     const auto canonical = [](const std::string& word, std::string& text) {
-        std::string value;
-        if (!normalize_value("width", word, value)) return false;
-        text = value;
+        if (!normalize_length(word, text)) return false;
         return true;
     };
     const std::size_t count = words.size();
@@ -4479,7 +4503,7 @@ bool normalize_math_value(const std::string& text, std::string& out, bool time_u
         !is_function_value(lower, "max") && !is_function_value(lower, "clamp")) {
         return false;
     }
-    if (lower.find("var(") != std::string::npos || lower.find("env(") != std::string::npos) {
+    if (css_holds_variable_call(lower) || lower.find("env(") != std::string::npos) {
         out = trimmed;
         return true;
     }
@@ -4614,7 +4638,7 @@ bool canonical_easing_function(const std::string& text, std::string& out) {
             const std::string arg = trim(parts[i]);
             // Complex CSS math is taken on trust, like lengths are; this
             // narrow check does not claim to evaluate it.
-            if (ascii_lower(arg).rfind("calc(", 0) == 0 || ascii_lower(arg).rfind("var(", 0) == 0) {
+            if (ascii_lower(arg).rfind("calc(", 0) == 0 || css_begins_with_variable_call(arg)) {
                 canon.push_back(arg);
                 continue;
             }
@@ -4635,7 +4659,7 @@ bool canonical_easing_function(const std::string& text, std::string& out) {
         if (parts.empty() || parts.size() > 2) return false;
         const std::string count = trim(parts[0]);
         double value = 0;
-        if (ascii_lower(count).rfind("calc(", 0) != 0 && ascii_lower(count).rfind("var(", 0) != 0) {
+        if (ascii_lower(count).rfind("calc(", 0) != 0 && !css_begins_with_variable_call(count)) {
             std::size_t at = 0;
             if (!parse_css_number(count, at, value) || at != count.size()) return false;
             if (value < 1 || value != static_cast<long long>(value)) return false;
@@ -4918,7 +4942,7 @@ bool single_animation_valid(const std::string& text) {
 bool normalize_transform_value(const std::string& text, std::string& out) {
     const std::string trimmed = trim(text);
     const std::string lower = ascii_lower(trimmed);
-    if (lower.find("var(") != std::string::npos) {
+    if (css_holds_variable_call(lower)) {
         out = trimmed;
         return true;
     }
@@ -4942,7 +4966,7 @@ bool normalize_transform_value(const std::string& text, std::string& out) {
 // `transition`: the `<single-transition>` list (CSS Transitions 1 §2).
 bool normalize_transition_value(const std::string& text, std::string& out) {
     const std::string trimmed = trim(text);
-    if (ascii_lower(trimmed).find("var(") != std::string::npos) {
+    if (css_holds_variable_call(trimmed)) {
         out = trimmed;
         return true;
     }
@@ -4959,7 +4983,7 @@ bool normalize_transition_value(const std::string& text, std::string& out) {
 // `animation`: the `<single-animation>` list (CSS Animations 1 §3).
 bool normalize_animation_value(const std::string& text, std::string& out) {
     const std::string trimmed = trim(text);
-    if (ascii_lower(trimmed).find("var(") != std::string::npos) {
+    if (css_holds_variable_call(trimmed)) {
         out = trimmed;
         return true;
     }
@@ -4979,7 +5003,7 @@ bool normalize_animation_value(const std::string& text, std::string& out) {
 bool normalize_ident_list(const std::string& text, std::string& out, bool allow_all, bool preserve_case,
                           bool allow_string) {
     const std::string trimmed = trim(text);
-    if (ascii_lower(trimmed).find("var(") != std::string::npos) {
+    if (css_holds_variable_call(trimmed)) {
         out = trimmed;
         return true;
     }
@@ -5033,7 +5057,7 @@ bool normalize_ident_list(const std::string& text, std::string& out, bool allow_
 // which both references keep (CSS Animations 2's scroll-driven form).
 bool normalize_time_list(const std::string& text, std::string& out, bool non_negative, bool allow_auto) {
     const std::string trimmed = trim(text);
-    if (ascii_lower(trimmed).find("var(") != std::string::npos) {
+    if (css_holds_variable_call(trimmed)) {
         out = trimmed;
         return true;
     }
@@ -5175,7 +5199,7 @@ std::string computed_easing_function(const std::string& text) {
 // of easing functions.
 bool normalize_easing_list(const std::string& text, std::string& out) {
     const std::string trimmed = trim(text);
-    if (ascii_lower(trimmed).find("var(") != std::string::npos) {
+    if (css_holds_variable_call(trimmed)) {
         out = trimmed;
         return true;
     }
@@ -5196,7 +5220,7 @@ bool normalize_easing_list(const std::string& text, std::string& out) {
 // numbers (CSS Animations 1 §3.3).
 bool normalize_count_list(const std::string& text, std::string& out) {
     const std::string trimmed = trim(text);
-    if (ascii_lower(trimmed).find("var(") != std::string::npos) {
+    if (css_holds_variable_call(trimmed)) {
         out = trimmed;
         return true;
     }
@@ -5227,7 +5251,7 @@ bool normalize_count_list(const std::string& text, std::string& out) {
 bool normalize_keyword_list(const std::string& text, std::string& out,
                             std::initializer_list<const char*> options) {
     const std::string trimmed = trim(text);
-    if (ascii_lower(trimmed).find("var(") != std::string::npos) {
+    if (css_holds_variable_call(trimmed)) {
         out = trimmed;
         return true;
     }
@@ -6861,7 +6885,7 @@ public:
     // `''`, while cssText writes the shorthand.
     bool pending_transition(const Entry& entry) const {
         return entry.name == "transition" && !entry.implicit &&
-               ascii_lower(entry.value).find("var(") != std::string::npos;
+               css_holds_variable_call(entry.value);
     }
 
     std::size_t listed_count() const {
@@ -7603,7 +7627,7 @@ public:
             {
                 const std::string trimmed = trim(text);
                 if (trimmed.empty()) return false;
-                if (ascii_lower(trimmed).find("var(") != std::string::npos) {
+                if (css_holds_variable_call(trimmed)) {
                     entries.erase(std::remove_if(entries.begin(), entries.end(), [&](const Entry& e) {
                         return inline_covers(*def, e.name);
                     }), entries.end());
@@ -7657,7 +7681,7 @@ public:
                 // A var() the grammar cannot look through is kept as it came,
                 // like any longhand with a var() in it; its longhands are not
                 // known. Everything else is invalid.
-                if (ascii_lower(trim(text)).find("var(") == std::string::npos) return false;
+                if (!css_holds_variable_call(trim(text))) return false;
                 raw = trim(text);
                 kept_whole = true;
             }
@@ -7703,7 +7727,7 @@ public:
         if (parts_of(name)) {
             Parts decomposed;
             const bool understood = take_apart(name, trimmed, decomposed);
-            const bool kept_whole = !understood && ascii_lower(trimmed).find("var(") != std::string::npos;
+            const bool kept_whole = !understood && css_holds_variable_call(trimmed);
             if (!understood && !kept_whole) return false;
             entries.erase(std::remove_if(entries.begin(), entries.end(),
                                          [&](const Entry& kept) {
@@ -7976,7 +8000,7 @@ public:
                 if (block_has_var_known) return block_has_var;
                 block_has_var_known = true;
                 for (const auto& listed : entries) {
-                    if (listed.value.find("var(") != std::string::npos) { block_has_var = true; break; }
+                    if (css_holds_variable_call(listed.value)) { block_has_var = true; break; }
                 }
                 return block_has_var;
             };
@@ -8163,7 +8187,7 @@ public:
                             // A shorthand kept whole because its value is a
                             // `var()` the grammar cannot look through: its own
                             // text is the only true answer.
-                            if (ascii_lower(entry.value).find("var(") != std::string::npos) {
+                            if (css_holds_variable_call(entry.value)) {
                                 write(entry.name, entry.value, entry.important);
                                 emitted.insert(entry.name);
                             }
@@ -10981,7 +11005,9 @@ bool flex_number(const std::string& part, std::string& word) {
         word = part;
         return true;
     }
-    if (litebird::calc_classify(ast) != 0) return false; // a <length-percentage> calc is not a number
+    if (litebird::calc_classify(ast) != 0 ||
+        litebird::calc_detail::type_mask(ast) != litebird::calc_detail::kNumber) return false;
+    if (litebird::canonicalize_number_abs_sign(part, word)) return true;
     litebird::CalcTriple triple;
     if (litebird::calc_eval(ast, litebird::CalcContext{}, triple) && !triple.dimension) {
         word = "calc(" + litebird::calc_num_text(triple.number) + ")";
@@ -10995,7 +11021,7 @@ bool decompose(const std::string& name, const std::string& value, Parts& out) {
     const std::vector<std::string>* longhands = parts_of(name);
     if (!longhands) return false;
     const std::string lower = ascii_lower(trim(value));
-    if (lower.empty() || lower.find("var(") != std::string::npos) return false;
+    if (lower.empty() || css_holds_variable_call(lower)) return false;
     const std::vector<std::string> parts = split_components(trim(value));
     if (parts.empty()) return false;
     if (parts.size() == 1 && is_global_keyword(lower)) {
@@ -11353,6 +11379,9 @@ struct Matched {
     /// before the specificity is compared; for the author origin's
     /// `!important` declarations the order is the other way round.
     std::vector<int> css_layer;
+    /// True for a `::part()` rule of the host's tree (CSS Shadow Parts §3): an
+    /// outer context to the element's own rules (CSS Scoping 1 §3.3).
+    bool from_outer_tree{false};
 };
 
 // ---------------------------------------------------------------------------
@@ -11648,10 +11677,19 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     // A generic lambda that calls itself, not a std::function: this runs once
     // per rule of every sheet for every element, and the indirection of a
     // std::function was most of what the cascade cost over a flat sheet.
+    // `::part()` (CSS Shadow Parts §3): while `outer_parts_mode` is set, the
+    // sheets walked are the host's tree, and the only rules that count are the
+    // ones whose subject is a `::part()` of one of `outer_part_names`, matched
+    // by the shadow host `outer_part_host` (in its own tree `outer_part_tree`).
+    bool outer_parts_mode = false;
+    std::vector<std::string> outer_part_names;
+    const Element* outer_part_host = nullptr;
+    const Element* outer_part_tree = nullptr;
     auto consider_style = [&](auto& self, const SheetRule& rule, int layer, const std::vector<int>& css_layer) -> void {
         // A nested at-rule group is asked here as the sheet's own are below:
         // its condition decides, and its children are looked into where it
         // was written. A group nested in a group is asked the same way.
+        const Element& query_element = outer_parts_mode ? *outer_part_host : element;
         if (rule.is_media()) {
             if (media_rule_matches(rule, owner_doc, viewport_width, viewport_height,
                                    device_width, device_height)) {
@@ -11668,9 +11706,24 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
             return;
         }
         if (rule.is_container()) {
-            if (container_rule_matches(realm, rule, element)) {
+            if (container_rule_matches(realm, rule, query_element)) {
                 for (const auto& child : rule.children)
                     if (child) self(self, *child, layer, css_layer);
+            }
+            return;
+        }
+        if (outer_parts_mode) {
+            const long specificity = rule.selector.matching_specificity_for_part(
+                *outer_part_host, outer_part_names, nullptr, outer_part_tree, true);
+            if (specificity >= 0) {
+                for (const auto& declaration : rule.declarations) {
+                    matched.push_back({declaration.important ? layer + 3 : layer, specificity, &declaration});
+                    matched.back().css_layer = css_layer;
+                    matched.back().from_outer_tree = true;
+                }
+            }
+            for (const auto& nested : rule.nested) {
+                if (nested) self(self, *nested, layer, css_layer);
             }
             return;
         }
@@ -11927,6 +11980,45 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         }
     }
 
+    // `::part()` (CSS Shadow Parts §3): an element of a shadow tree whose
+    // `part` names a part is styled by the rules of the host's tree that name
+    // it. Those sheets are the host's own tree's, collected the way the tree of
+    // the element was, and walked in `outer_parts_mode` only.
+    if (pseudo_element.empty() && !element.is_foreign() && element.has_attribute("part")) {
+        const auto* shadow = dynamic_cast<const ShadowRoot*>(root);
+        const std::shared_ptr<Element> host = shadow ? shadow->host() : nullptr;
+        const Node* outer_root = host ? tree_root_of(*host) : nullptr;
+        if (outer_root) {
+            std::string token;
+            for (const char c : element.get_attribute("part") + " ") {
+                if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') {
+                    if (!token.empty()) outer_part_names.push_back(token);
+                    token.clear();
+                } else {
+                    token += c;
+                }
+            }
+            if (!outer_part_names.empty()) {
+                outer_part_host = host.get();
+                outer_part_tree = tree_host_of(*host);
+                outer_parts_mode = true;
+                style_elements_of(realm, *outer_root);
+                for (std::size_t i = 0; i < part.style_sheets.size(); ++i) {
+                    const Element* owner = i < part.style_elements.size() ? part.style_elements[i].get() : nullptr;
+                    if (owner) {
+                        if (const std::string* type = owner->attribute("type")) {
+                            if (!DocumentStyles::is_css_type_attr(*type)) continue;
+                        }
+                        if (part.is_disabled(part.style_sheets[i].get())) continue;
+                        if (!media_text_matches(part.style_sheets[i]->media_text, owner_doc)) continue;
+                    }
+                    collect(*part.style_sheets[i], 1);
+                }
+                outer_parts_mode = false;
+            }
+        }
+    }
+
     // What a script adopted (`document.adoptedStyleSheets`), after the
     // document's own sheets, which is the order CSSOM gives them: a later
     // adopted rule beats an earlier one at equal specificity, and both beat
@@ -12107,14 +12199,19 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
             if (important ? layer_below(a.css_layer, b.css_layer) : layer_below(b.css_layer, a.css_layer))
                 return false;
         }
-        if (a.from_host_tree != b.from_host_tree) {
-            // CSS Scoping 1 §3.3, at an equal layer: for a normal
-            // declaration the outer tree wins, for an `!important` one the
-            // inner tree wins — the host-tree rule sorts first in the one
-            // case and last in the other, and every other comparison is as
-            // it was.
+        if (a.from_host_tree != b.from_host_tree || a.from_outer_tree != b.from_outer_tree) {
+            // CSS Scoping 1 §3.3, at an equal layer: for a normal declaration
+            // the outer tree wins and for an `!important` one the inner tree
+            // wins. A `:host` rule of the element's own tree ranks as the
+            // inner tree and a `::part()` rule of the host's tree as the outer
+            // one; every other comparison is as it was.
             const bool important = a.layer >= 3;
-            return important ? b.from_host_tree : a.from_host_tree;
+            const auto context = [important](const Matched& m) {
+                if (m.from_host_tree) return important ? 2 : 0;
+                if (m.from_outer_tree) return important ? 0 : 2;
+                return 1;
+            };
+            if (context(a) != context(b)) return context(a) < context(b);
         }
         return a.specificity < b.specificity;
     });
@@ -12122,7 +12219,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     const bool inline_may_revert_layer = (cell_padding_hint || !table_hints.empty()) &&
         std::any_of(inline_declarations.begin(), inline_declarations.end(), [](const RawDeclaration& d) {
             const std::string value = ascii_lower(d.value);
-            return value.find("revert-layer") != std::string::npos || value.find("var(") != std::string::npos;
+            return value.find("revert-layer") != std::string::npos || css_holds_variable_call(value);
         });
     std::optional<Block> before_normal_inline;
     std::optional<Block> before_important_inline;
@@ -12299,7 +12396,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
             // restores, a cycle -- leaves the property invalid at
             // computed-value time, which is `unset` (§3.1): inherited
             // properties take the parent's, the rest their initial value.
-            if (keyword.find("var(") != std::string::npos) {
+            if (css_holds_variable_call(keyword)) {
                 block.entries.erase(std::remove_if(block.entries.begin(), block.entries.end(),
                                                    [](const Entry& kept) {
                                                        return kept.name != "direction" &&
@@ -12402,6 +12499,13 @@ std::string px_text(double value) {
     std::string text = buffer;
     if (text == "-0") text = "0";
     return text + "px";
+}
+
+// A line-height number/percentage is converted to pixels, but Chromium 158
+// still serializes that result as a CSS number (1.6e+07px, not 16000000px).
+std::string line_height_number_px(double value) {
+    if (std::isfinite(value) && std::fabs(value) >= 1e6) return format_number(value) + "px";
+    return px_text(value);
 }
 
 // A length whose size does not depend on anything else, in px.
@@ -12728,7 +12832,7 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
             // (CSS Variables 1 §3), so `font-size: var(--s)` with `--s: 12px` is
             // a 12px step, not a missing one. A substitution that cannot be made
             // leaves the property unset, which the chain reads as nothing.
-            if (lower.find("var(") != std::string::npos) {
+            if (css_holds_variable_call(lower)) {
                 // Substituted, and then well formed: an empty custom property in
                 // a `calc()` leaves an operator with no operand, and the size is
                 // then unset rather than that smaller number.
@@ -12743,7 +12847,7 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
             // A `font` shorthand holding a `var()` was never taken apart, so the
             // size is only known once the reference is substituted.
             const Entry* font = source.find("font");
-            if (font && ascii_lower(font->value).find("var(") != std::string::npos) {
+            if (font && css_holds_variable_call(font->value)) {
                 std::string text;
                 if (declared_value(realm, at, source, "font-size", 0, text) == Found::Yes) {
                     lower = ascii_lower(trim(text));
@@ -13086,53 +13190,6 @@ bool same_function(const std::string& text, std::size_t at, const char* name) {
     return true;
 }
 
-/// The next `var(` in `text` at or after `from` that is the function token: not
-/// inside a string, not the tail of a name or a number, and not inside a `url()`.
-std::size_t find_var_function(const std::string& text, std::size_t from) {
-    std::size_t at = from;
-    while (at < text.size()) {
-        const char c = text[at];
-        // A string is one token and holds no function; skip it whole.
-        if (c == '"' || c == '\'') {
-            std::size_t end = at + 1;
-            while (end < text.size() && text[end] != c) {
-                if (text[end] == '\\' && end + 1 < text.size()) ++end;
-                ++end;
-            }
-            at = end + 1;
-            continue;
-        }
-        // A `url()` is an address, however it is written, and the letters in it
-        // are not a reference either.
-        if (same_function(text, at, "url(") && (at == 0 || !continues_token(text[at - 1]))) {
-            std::size_t end = at + 4;
-            int parens = 1;
-            char quote = '\0';
-            for (; end < text.size(); ++end) {
-                const char q = text[end];
-                if (quote) {
-                    if (q == quote) quote = '\0';
-                    continue;
-                }
-                if (q == '"' || q == '\'') quote = q;
-                else if (q == '(') ++parens;
-                else if (q == ')' && --parens == 0) break;
-            }
-            at = end + 1;
-            continue;
-        }
-        if (same_function(text, at, "var(")) {
-            if (at > 0 && continues_token(text[at - 1])) {
-                ++at;
-                continue;
-            }
-            return at;
-        }
-        ++at;
-    }
-    return std::string::npos;
-}
-
 /// Whether every math function in `text` is well formed. A substituted value can
 /// leave an operator with no operand — `calc(var(--a, 1px) + 1px)` with `--a`
 /// empty is `calc( + 1px)` — and the declaration is then invalid at
@@ -13286,11 +13343,18 @@ bool substitute_vars(Realm& realm, const Element& subject, const Block& block,
         return true;
     };
     while (at < text.size()) {
-        const std::size_t open = find_var_function(text, at);
-        if (open == std::string::npos) return app(text.substr(at));
-        if (!app(text.substr(at, open - at))) return false;
+        // The reference is the function token, and `next_variable_call` is the one
+        // scan that knows what a token is: a name character, an escape, a string, a
+        // comment and a url(`) all say whether the letters in front of a `(` name a
+        // function at all, and which one. It is the same rule the declaration is
+        // read by (`variable_call_invalid`), which is why the two doors cannot fall
+        // out of step with each other again.
+        std::size_t named = 0;
+        std::size_t open = 0;
+        if (!css_variable_call_at(text, at, named, open)) return app(text.substr(at));
+        if (!app(text.substr(at, named - at))) return false;
         // The matching `)` of this `var(`, parens and quotes respected.
-        std::size_t close = open + 4;
+        std::size_t close = open + 1;
         int parens = 1;
         char quote = '\0';
         for (; close < text.size(); ++close) {
@@ -13308,7 +13372,7 @@ bool substitute_vars(Realm& realm, const Element& subject, const Block& block,
             }
         }
         if (close >= text.size()) return false;          // an unclosed `var(`
-        const std::string inner = text.substr(open + 4, close - open - 4);
+        const std::string inner = text.substr(open + 1, close - open - 1);
         // The name, and the fallback from the first comma at this depth.
         std::size_t comma = std::string::npos;
         int inner_parens = 0;
@@ -13324,7 +13388,10 @@ bool substitute_vars(Realm& realm, const Element& subject, const Block& block,
             else if (c == ')') --inner_parens;
             else if (c == ',' && inner_parens == 0) { comma = i; break; }
         }
-        const std::string name = trim(inner.substr(0, comma));
+        // The name is the identifier the text spells, escapes and all: a declaration
+        // is kept under its decoded name, so `var(--\79)` names the `--y` that
+        // `--\79: 5px` declares and nothing else.
+        const std::string name = css_decoded_ident(trim(inner.substr(0, comma)));
         if (!is_custom_property(name)) return false;      // `var(x)` names no custom property
         // The custom property's computed value: its own declaration, or the one
         // it inherits. A custom property's value is a token stream, and may hold
@@ -13403,7 +13470,7 @@ Found declared_value(Realm& realm, const Element& subject, const Block& block,
                      const std::string& name, int depth, std::string& value) {
     const Found found = declared_in(block, name, value);
     if (found == Found::No) return Found::No;
-    if (found == Found::Yes && ascii_lower(value).find("var(") == std::string::npos) return found;
+    if (found == Found::Yes && !css_holds_variable_call(value)) return found;
     // A `var()` is substituted before the property's grammar is asked, so the
     // value the cascade handed over — a longhand's own text, or one token the
     // cascade took out of a shorthand — is not the value the property gets.
@@ -13448,7 +13515,7 @@ Found declared_value(Realm& realm, const Element& subject, const Block& block,
         if (entry.value.empty() || entry.name == name) continue;
         const InlineShorthandDef* def = find_inline_shorthand(entry.name);
         if (!def || !inline_covers(*def, name)) continue;
-        if (ascii_lower(entry.value).find("var(") == std::string::npos) continue;
+        if (!css_holds_variable_call(entry.value)) continue;
         std::string substituted;
         if (!substitute_vars(realm, subject, block, entry.value, depth, substituted)) return Found::No;
         if (!math_syntax_ok(substituted)) return Found::No;
@@ -13621,7 +13688,7 @@ struct ExpansionScope {
 bool expanded_longhand(const Entry& entry, const std::string& name, std::string& value) {
     const InlineShorthandDef* def = find_inline_shorthand(entry.name);
     if (!def || !inline_covers(*def, name)) return false;
-    if (ascii_lower(entry.value).find("var(") != std::string::npos) return false;
+    if (css_holds_variable_call(entry.value)) return false;
     const std::vector<std::pair<std::string, std::string>>* expanded_p = nullptr;
     std::vector<std::pair<std::string, std::string>> expanded;
     if (active_expansion_cache) {
@@ -13948,7 +14015,7 @@ std::string absolute_url_tokens(Realm& realm, const Element& subject, const std:
 // (font-size, font-weight) take an empty text as the parent's value, which is
 // what an inherited property with an invalid value takes.
 std::string substituted_declared_text(Realm& realm, const Element& at, const Block& source, const std::string& text) {
-    if (ascii_lower(text).find("var(") == std::string::npos) return text;
+    if (!css_holds_variable_call(text)) return text;
     std::string out;
     if (!substitute_vars(realm, at, source, text, 0, out)) return std::string();
     return trim(out).empty() ? std::string() : out;
@@ -14089,7 +14156,7 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         // reads as `--b`'s value. A reference that cannot be substituted leaves
         // the property invalid at computed-value time — the empty string, which
         // is what both references answer of a cycle.
-        if (ascii_lower(value).find("var(") == std::string::npos) return value;
+        if (!css_holds_variable_call(value)) return value;
         std::string substituted;
         if (!substitute_vars(realm, subject, block, value, depth, substituted, false, true)) return std::string();
         return substituted;
@@ -14608,7 +14675,8 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         }
         if (!litebird::grid_calc_family(lower).empty()) {
             litebird::CalcTriple triple;
-            if (litebird::calc_eval_text(lower, ensure_calc_ctx(), triple) && !triple.dimension) {
+            if (litebird::calc_eval_text(lower, number_slot_calc_context(ensure_calc_ctx()), triple) &&
+                !triple.dimension) {
                 return format_number(std::max(0.0, triple.number));
             }
             return value;
@@ -14686,7 +14754,7 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         const std::string& text = value;
         if (!litebird::grid_calc_family(ascii_lower(text)).empty()) {
             litebird::CalcTriple triple;
-            if (litebird::calc_eval_text(ascii_lower(text), ensure_calc_ctx(), triple) &&
+            if (litebird::calc_eval_text(ascii_lower(text), number_slot_calc_context(ensure_calc_ctx()), triple) &&
                 !triple.dimension) {
                 const double clamped = std::min(1000.0, std::max(1.0, triple.number));
                 return litebird::calc_num_text(std::floor(clamped * 4.0) / 4.0);
@@ -14770,7 +14838,9 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         // block — is left to the rest of this function, which knows the
         // bases a `line-height` has and the pieces of a length.
         litebird::CalcTriple triple;
-        if (litebird::calc_eval_text(lower, ensure_calc_ctx(), triple)) {
+        const litebird::CalcContext& context = ensure_calc_ctx();
+        const bool number_sign = name == "line-height" && lower.find("sign(") != std::string::npos;
+        if (litebird::calc_eval_text(lower, number_sign ? number_slot_calc_context(context) : context, triple)) {
             // A `line-height` that a math function reduces to a bare number
             // computes to the length that number makes of the element's own
             // font size (CSS 2.1 §10.8.1), as a bare number does: `min(1,
@@ -14782,7 +14852,10 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
             // it is multiplied.
             if (!triple.dimension && name == "line-height") {
                 const double size = font_size_px(realm, subject, &block);
-                return px_text(std::max(0.0, triple.number * size));
+                return line_height_number_px(std::max(0.0, triple.number * size));
+            }
+            if (triple.dimension && triple.percent != 0 && triple.px == 0 && name == "line-height") {
+                return line_height_number_px(std::max(0.0, triple.percent / 100.0 * font_size_px(realm, from, &block)));
             }
             if (triple.dimension && triple.percent == 0) {
                 text = (name == "flex-basis" && triple.px < 0) ? "0px" : px_text(triple.px);
@@ -14794,12 +14867,14 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         // stays as written — the plain-number paths handle those, save in a
         // `line-height`, where a number is a length.
         litebird::CalcTriple triple;
-        if (!litebird::calc_eval_text(lower, ensure_calc_ctx(), triple)) return value;
+        const litebird::CalcContext& context = ensure_calc_ctx();
+        const bool number_sign = name == "line-height" && lower.find("sign(") != std::string::npos;
+        if (!litebird::calc_eval_text(lower, number_sign ? number_slot_calc_context(context) : context, triple)) return value;
         if (!triple.dimension) {
             if (name == "line-height") {
                 // A number line-height is inherited as a number, so the
                 // recipient's own font size is the basis.
-                return px_text(std::max(0.0, triple.number * font_size_px(realm, subject, &block)));
+                return line_height_number_px(std::max(0.0, triple.number * font_size_px(realm, subject, &block)));
             }
             return value;
         }
@@ -14816,7 +14891,7 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         // getComputedStyle went on quoting the declaration.
         if (name == "line-height" && triple.percent != 0) {
             const double length = triple.px + triple.percent / 100.0 * font_size_px(realm, subject, &block);
-            if (length >= 0.0) return px_text(length);
+            if (length >= 0.0) return line_height_number_px(length);
             return value;  // a negative line-height is not a length anybody can use
         }
         if (triple.percent != 0) {
@@ -14838,8 +14913,8 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         // A bare number is inherited as a number and multiplies the font
         // size of whoever has it; a percentage is of the font size where it
         // was declared, and is inherited as that length.
-        if (unit.empty()) return px_text(number * font_size_px(realm, subject, &block));
-        if (unit == "%") return px_text(number / 100 * font_size_px(realm, from, &block));
+        if (unit.empty()) return line_height_number_px(number * font_size_px(realm, subject, &block));
+        if (unit == "%") return line_height_number_px(number / 100 * font_size_px(realm, from, &block));
     }
     if (name == "line-height") {
         // `calc()`, `min()`, `max()` and `clamp()` in a `line-height` are
@@ -15453,7 +15528,7 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
     // it names there. A reference to a property that is not set, with no
     // fallback, makes the value invalid at computed-value time, and the
     // property takes its initial value.
-    if (ascii_lower(value).find("var(") != std::string::npos) {
+    if (css_holds_variable_call(value)) {
         std::string substituted;
         const bool valid = substitute_var_functions(realm, *from, *from_block, value, depth + 1, substituted,
                                                     !is_custom_property(name));
@@ -15719,10 +15794,12 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
             if (lower == "normal") {
                 number = 1.0;
                 known = true;
-            } else if (lower.find("calc(") != std::string::npos) {
+            } else if (!litebird::grid_calc_family(lower).empty()) {
                 litebird::CalcTriple triple;
+                const auto context = make_calc_context(realm, element, font_size_px(realm, element, &block),
+                                                       root_font_size(realm, element), block.orphan);
                 if (litebird::calc_detail::operator_spacing_ok(lower) &&
-                    litebird::calc_eval_text(lower, litebird::CalcContext{}, triple)) {
+                    litebird::calc_eval_text(lower, number_slot_calc_context(context), triple)) {
                     if (!triple.dimension) {
                         number = triple.number;
                         known = true;
@@ -16385,7 +16462,7 @@ bool generated_used_size(Realm& realm, const Element& element, const Block& bloc
     {
         std::string declared;
         if (declared_in(block, "content", declared) == Found::Yes &&
-            ascii_lower(declared).find("var(") != std::string::npos) {
+            css_holds_variable_call(declared)) {
             content = declared;
         }
     }
@@ -16406,6 +16483,51 @@ bool generated_used_size(Realm& realm, const Element& element, const Block& bloc
         if (weight == "bold") font.weight = 700;
         else if (!weight.empty() && weight != "normal") font.weight = std::atoi(weight.c_str());
         font.family = value("font-family");
+        // The face layout measures this box's text in, which is not always
+        // the string the computed readout serializes. With no family
+        // declared anywhere -- not on this box's own block, not inherited
+        // from the element or an ancestor, by longhand, `font` shorthand
+        // or `all`, in the author entries or the user-agent layer --
+        // layout's style carries none (empty) and measurement takes the
+        // default face, while the readout answers the initial value,
+        // "serif": a different face here, and a floated `::before` read
+        // 10.6719px wide where Chromium 158 and a real floated element
+        // read 10.0781px (finding 1305, Phase 1575). `initial` stops the
+        // walk with none declared, as layout takes it; `inherit` and
+        // `unset` walk on, as they cascade.
+        if (font.family == "serif") {
+            // 1: a family is declared here; -1: `initial` (or a `revert`
+            // the user-agent layer does not answer) stops the walk with
+            // none declared; 0: keep walking to the parent.
+            const auto family_here = [](const Block& at) {
+                std::string declared_value;
+                if (declared_in(at, "font-family", declared_value) == Found::Yes) {
+                    const std::string keyword = ascii_lower(trim(declared_value));
+                    if (keyword == "initial") return -1;
+                    if (!keyword.empty() && keyword != "inherit" && keyword != "unset" &&
+                        keyword != "revert") {
+                        return 1;
+                    }
+                    if (keyword != "revert") return 0;
+                    const auto ua = at.user_agent.find("font-family");
+                    return ua != at.user_agent.end() && !ua->second.empty() ? 1 : -1;
+                }
+                const auto ua = at.user_agent.find("font-family");
+                return ua != at.user_agent.end() && !ua->second.empty() ? 1 : 0;
+            };
+            int outcome = family_here(block);
+            if (outcome == 0) outcome = family_here(own);
+            const Element* at = &element;
+            std::shared_ptr<Node> keep;
+            while (outcome == 0 && at) {
+                at = parent_element_of(*at, keep);
+                if (!at) break;
+                Block above;
+                compute_block(realm, *at, above, root);
+                outcome = family_here(above);
+            }
+            if (outcome <= 0) font.family.clear();
+        }
         const std::string style = value("font-style");
         font.italic = style == "italic" || style == "oblique";
         font.kerning = value("font-kerning") != "none";
@@ -16484,8 +16606,13 @@ bool generated_used_size(Realm& realm, const Element& element, const Block& bloc
         const std::string white_space = value("white-space");
         font.wrap = white_space != "nowrap" && white_space != "pre";
         font.newlines = white_space == "pre-line" || white_space == "pre-wrap" || white_space == "break-spaces";
-        // `normal` is what the layout takes it for (LayoutBox.cpp).
-        font.line_height = font.size * 1.25;
+        // `normal` is the face's own line height, what the layout takes
+        // it for (`effective_line_height` asks `normal_line_height` the
+        // same way, Phase 1198): 19px at 16px in the default face, where
+        // the flat 1.25em this fallback said read 20 -- on every face, not
+        // only the default (finding 1305, Phase 1575).
+        font.line_height = FontRenderer::instance().normal_line_height(
+            static_cast<float>(font.size), font.weight, font.family, font.italic, 5);
         const std::string line_height = value("line-height");
         std::size_t at = 0;
         double number = 0;
@@ -17018,7 +17145,14 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
             }
         }
     }
-    if (depth == 0 && (name == "width" || name == "height")) {
+    // The used size of a box, asked under any of the four names a page can
+    // use: `width` and `height`, and the logical pair, which the writing mode's
+    // axes map onto them -- `inlineSize` is the used width in `horizontal-tb`
+    // and the used height in a vertical mode, `blockSize` the other way round
+    // (Chromium 158, CSS Logical 1 §4). A generated box's size is worked out
+    // from the declaration where the layout keeps none.
+    const bool logical_size_name = name == "inline-size" || name == "block-size";
+    if (depth == 0 && (name == "width" || name == "height" || logical_size_name)) {
         const std::string computed = computed_longhand(realm, element, block, name, depth + 1);
         // A value that is still a `calc()` after the cascade is left as text,
         // and for two different reasons. One is that a percentage in it needs
@@ -17032,8 +17166,15 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
         // A generated box's size is worked out from the declaration itself, so a
         // `calc()` in it is no reason to stop short of the used value.
         if (!block.generated && ascii_lower(computed).find("calc(") != std::string::npos) return computed;
+        bool width_axis = name == "width";
+        if (logical_size_name) {
+            const std::string mode = ascii_lower(trim(
+                computed_longhand(realm, element, block, "writing-mode", depth + 1)));
+            const bool horizontal = mode.empty() || one_of(mode, {"horizontal-tb", "lr", "lr-tb", "rl", "rl-tb"});
+            width_axis = (name == "inline-size") == horizontal;
+        }
         float used = 0.0f;
-        if (used_content_size(realm, element, block, name == "width", used)) return px_text(used);
+        if (used_content_size(realm, element, block, width_axis, used)) return px_text(used);
         return computed;
     }
     // `mask` is put together from the computed values of its longhands, the
@@ -17140,7 +17281,7 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
         const std::string value = computed_longhand(realm, element, block, name, depth);
         if (!value.empty()) return value;
         const Entry* kept = block.find("transition");
-        if (kept && !kept->value.empty() && ascii_lower(kept->value).find("var(") != std::string::npos) {
+        if (kept && !kept->value.empty() && css_holds_variable_call(kept->value)) {
             return name == "transition-property" ? "all" : "normal";
         }
         return value;
@@ -17150,14 +17291,14 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
         const std::string value = computed_longhand(realm, element, block, name, depth);
         if (!value.empty()) return computed_time_list(value);
         const Entry* kept = block.find("transition");
-        if (kept && !kept->value.empty() && ascii_lower(kept->value).find("var(") != std::string::npos) return "0s";
+        if (kept && !kept->value.empty() && css_holds_variable_call(kept->value)) return "0s";
         return value;
     }
     if (name == "transition-timing-function" || name == "animation-timing-function") {
         const std::string value = computed_longhand(realm, element, block, name, depth);
         if (value.empty()) {
             const Entry* kept = block.find("transition");
-            if (kept && !kept->value.empty() && ascii_lower(kept->value).find("var(") != std::string::npos) return "ease";
+            if (kept && !kept->value.empty() && css_holds_variable_call(kept->value)) return "ease";
             return value;
         }
         const auto items = split_top_level_commas(value);
@@ -17403,7 +17544,7 @@ bool font_face_value(const std::string& name, const std::string& text, std::stri
         if (lower != "normal" && lower != "italic" && lower != "oblique" && lower.rfind("oblique ", 0) != 0) return false;
         out = lower; return true;
     }
-    if (is_global_keyword(lower) || lower.find("var(") != std::string::npos) return false;
+    if (is_global_keyword(lower) || css_holds_variable_call(lower)) return false;
     out = value; return true;
 }
 
@@ -17438,6 +17579,13 @@ struct StyleState : JsExotic {
     Block block;
     /// Inline: the attribute text `block` was parsed from.
     std::string source;
+    /// Inline: the text the cascade reads for that attribute, the precise
+    /// snapshot when the element holds one (Phase 1473) and the attribute
+    /// otherwise. `block` is current only while both still hold: the public
+    /// text can match `source` after the snapshot was lost (a restored
+    /// attribute), and the block then holds the precise value a stale cache
+    /// still answers with (task 1533).
+    std::string cascade_source;
     bool has_source{false};
     /// Computed: the tree version `block` was computed at. A rule: the
     /// sheet's `generation` it was built at.
@@ -17547,12 +17695,15 @@ struct StyleState : JsExotic {
             block.clear();
             has_source = false;
             source.clear();
+            cascade_source.clear();
             return;
         }
-        if (has_source && *attribute == source) return;
+        const std::string& cascade = element->style_attribute_for_cascade();
+        if (has_source && *attribute == source && cascade == cascade_source) return;
         block.clear();
-        apply_declarations(block, element->style_attribute_for_cascade(), true);
+        apply_declarations(block, cascade, true);
         source = *attribute;
+        cascade_source = cascade;
         has_source = true;
     }
 
@@ -17595,6 +17746,7 @@ struct StyleState : JsExotic {
         has_source = true;
         element->set_attribute("style", source);
         element->set_style_attribute_precision(precise);
+        cascade_source = element->style_attribute_for_cascade();
     }
 
     void refuse_write() const {

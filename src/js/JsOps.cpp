@@ -48,6 +48,13 @@ JsValue species_constructor(const JsValue& obj, const JsValue& default_ctor) {
 namespace {
 
 std::atomic<int> g_uncaught_errors{0};
+/// The uncaught *exceptions* among them. An unhandled rejection is
+/// reported (`js_report_unhandled_rejection`) and counted in the total
+/// above — suite 522 reads that count — but the script that rejected
+/// the promise ran to completion: it is a host report about a value,
+/// not an abrupt completion of the script, so `--run-js`/`--run-script`
+/// exit on this count alone (Phase 1535).
+std::atomic<int> g_uncaught_exceptions{0};
 
 // Diagnostics may contain script-controlled bytes. Like the shell and worker
 // diagnostic boundaries, retain printable ASCII and replace every other byte;
@@ -196,7 +203,9 @@ JsValue js_make_bare_error(JsErrorKind kind, JsIntrinsics* realm) {
     // gone cannot answer — its intrinsics were freed with its interpreter and
     // the pointer to them outlived it (a remembered caller, the realm an
     // error was raised in, a half-built derived object's `[[Construct]]`) —
-    // so the current one does, which is what a null asks for.
+    // so the current one does, which is what a null asks for. (Phase 1535
+    // mended the same read from the current-realm side in `get()`; the two
+    // arrived in one lot and were resolved into this one guard.)
     if (realm && !js_intrinsics_alive(realm)) realm = nullptr;
     JsIntrinsics* intrinsics = realm ? realm : &JsIntrinsics::get();
     cell->prototype = intrinsics->error_protos[static_cast<int>(kind)];
@@ -337,6 +346,7 @@ void js_report_uncaught(const JsValue& value, JsIntrinsics* realm) {
     struct Restore { JsIntrinsics* p; ~Restore() { reported_realm_slot() = p; } } restore{outer};
     if (js_uncaught_handler && js_uncaught_handler(value)) return;
     g_uncaught_errors.fetch_add(1);
+    g_uncaught_exceptions.fetch_add(1);
     std::cerr << "Uncaught " << terminal_diagnostic(js_output_text(js_describe_uncaught(value))) << std::endl;
 }
 
@@ -348,14 +358,18 @@ void js_report_uncaught(const std::exception& ex) {
     if (dynamic_cast<const JsSyntaxError*>(&ex)) {
         if (js_uncaught_handler && js_uncaught_handler(js_make_error(JsErrorKind::SyntaxError, ex.what()))) return;
         g_uncaught_errors.fetch_add(1);
+        g_uncaught_exceptions.fetch_add(1);
         std::cerr << "Uncaught SyntaxError: " << terminal_diagnostic(ex.what()) << std::endl;
         return;
     }
     g_uncaught_errors.fetch_add(1);
+    g_uncaught_exceptions.fetch_add(1);
     std::cerr << "Uncaught " << terminal_diagnostic(ex.what()) << std::endl;
 }
 
 void js_report_unhandled_rejection(const JsValue& reason) {
+    // Counted in the total (suite 522 reads it) but not in the exception
+    // count: the script completed; this is a report, not a failure of it.
     g_uncaught_errors.fetch_add(1);
     std::cerr << "Uncaught (in promise) " << terminal_diagnostic(js_output_text(js_describe_uncaught(reason))) << std::endl;
 }
@@ -377,6 +391,10 @@ JsScriptScope::~JsScriptScope() {
 
 int js_uncaught_error_count() {
     return g_uncaught_errors.load();
+}
+
+int js_uncaught_exception_count() {
+    return g_uncaught_exceptions.load();
 }
 
 bool js_is_internal_unwind(const std::exception& ex) {
@@ -1101,6 +1119,58 @@ bool js_instance_of(const JsValue& value, const JsValue& constructor) {
 JsValue js_call(const JsValue& fn, const JsValue& this_val, const std::vector<JsValue>& args) {
     if (!fn.is_function()) js_throw_type_error(js_describe_thrown(fn) + " is not a function");
     return fn.call_with_this(this_val, args);
+}
+
+/// §13.2.8 GetTemplateObject. The engine built the strings array fresh on
+/// every evaluation and left it open: `raw` took writes, the strings took
+/// writes, and two evaluations of one call site handed the tag two objects
+/// (test262 template-object.js, template-object-frozen-*, template-map and
+/// the three cache-* files all read this one paragraph). The object is built
+/// once per call site per realm: the strings array is an array (frozen), its
+/// `raw` is {writable: false, enumerable: false, configurable: false} and
+/// frozen as an array of its own, and the cache hands the same object back
+/// for the same site for as long as the realm exists.
+JsValue js_template_object_for(const void* site_text, uint32_t site_start,
+                               const std::vector<JsValue>& cooked,
+                               const std::vector<JsValue>& raw,
+                               std::shared_ptr<const std::string> keep_text) {
+    JsIntrinsics& realm = JsIntrinsics::get();
+    const std::pair<const void*, uint32_t> key{site_text, site_start};
+    if (auto it = realm.template_cache.find(key); it != realm.template_cache.end()) {
+        return it->second.object;
+    }
+    JsValue strings = JsValue::make_array(cooked);
+    JsValue raw_array = JsValue::make_array(raw);
+    // The freeze each array gets is SetIntegrityLevel's: every index keeps
+    // its enumerability and loses writable and configurable, and the cell
+    // takes the integrity bits. The indexes go through the descriptor path —
+    // define_array_index_descriptor — because a dense slot carries no
+    // attribute bits (the map entry is where the bits live; the read prefers
+    // the dense element, so the define marks the slot a hole). `raw` itself
+    // is defined hidden before the strings are frozen, so its descriptor is
+    // the one template-object.js reads back.
+    auto freeze_array = [](JsValue& array) {
+        const size_t count = array.object_val->array_elements.size();
+        for (size_t i = 0; i < count; ++i) {
+            JsValue descriptor = JsValue::make_object();
+            descriptor.define_property("value", array.object_val->array_elements[i], PropertyMap::Default);
+            descriptor.define_property("writable", JsValue::make_boolean(false), PropertyMap::Default);
+            descriptor.define_property("enumerable", JsValue::make_boolean(true), PropertyMap::Default);
+            descriptor.define_property("configurable", JsValue::make_boolean(false), PropertyMap::Default);
+            (void)define_from_descriptor(array, std::to_string(i), descriptor, /*should_throw=*/false);
+        }
+        if (JsObject* cell = array.property_cell(true)) {
+            cell->frozen = true;
+            cell->sealed = true;
+            cell->extensible = false;
+        }
+    };
+    strings.define_property("raw", raw_array, PropertyMap::Hidden);
+    freeze_array(raw_array);
+    freeze_array(strings);
+    realm.template_cache.emplace(key,
+                                 JsIntrinsics::TemplateCacheEntry{strings, std::move(keep_text)});
+    return strings;
 }
 
 bool js_is_constructor(const JsValue& value) {
@@ -2770,6 +2840,7 @@ JsIntrinsics::JsIntrinsics() {
         for (auto& value : m_roots) roots.push_back(&value);
         for (auto& value : intl_roots) roots.push_back(&value);
         for (auto& entry : globals) roots.push_back(&entry.second);
+        for (auto& entry : template_cache) roots.push_back(&entry.second.object);
         roots.push_back(&array_iterator_method);
         roots.push_back(&string_iterator_method);
     });
@@ -2868,7 +2939,14 @@ JsIntrinsics* js_caller_realm() {
 }
 
 JsIntrinsics& JsIntrinsics::get() {
-    if (t_current_realm) return *t_current_realm;
+    // A realm can be made current again after it died — a call scope
+    // restoring the realm it remembered, a saved native operation entered
+    // from C++ after its interpreter went (suite 1345) — and the
+    // destructor's clearing above cannot see a resurrection that happens
+    // after it ran. So current is asked, not trusted: a dead one is
+    // dropped and the default realm stands in, as a null has always meant.
+    if (t_current_realm && js_intrinsics_alive(t_current_realm)) return *t_current_realm;
+    t_current_realm = nullptr;
     JsIntrinsics& realm = default_realm();
     if (!realm.m_ready.load(std::memory_order_acquire)) realm.install();
     return realm;

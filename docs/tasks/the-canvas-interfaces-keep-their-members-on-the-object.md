@@ -198,6 +198,31 @@ on main) and other members remain open; native storage,
 save/restore, `reset`, resize and `measureText` behaviour are
 unchanged.
 
+**Shared smoothing in Phase 1602**
+([phase](../phases/1602-both-contexts-canvas-smoothing.md),
+[finding](../findings/1602-canvas-smoothing-kept-its-own-accessors.md))
+puts `imageSmoothingEnabled` and `imageSmoothingQuality` on both branded
+context prototypes. The boolean never coerces objects; quality uses
+DOMString conversion with a string hint and only `low`, `medium` and `high`
+are accepted. HTML document disposal resets only these two fields; later
+setters still work, and offscreen state is independent. Native sampling,
+`drawImage` and the other context members are unchanged.
+
+**Shared line style in Phase 1580**
+([phase](../phases/1580-both-contexts-line-cap-join-miter.md),
+[finding](../findings/1580-line-cap-line-join-and-miter-limit-kept-their-own-accessors.md))
+moves `lineCap`, `lineJoin` and `miterLimit` to both branded context
+prototypes as shared accessor pairs: DOMString conversion and exact
+enum assignment for the two strings, unrestricted-double conversion
+with finite-positive admission and saturating float narrowing
+(tiny positives underflow to float `0`) for `miterLimit`, brand
+checks before conversion on both halves, retention on failure, and
+operation-realm errors. There is no document-lifetime rejection,
+like `direction`. The 386-reading browser trial mends 213 with zero
+LOST and zero wrong. Discarded-document untouched reads and other
+members remain open; native storage, save/restore, `reset`, resize
+and stroke rendering are unchanged.
+
 **Path boundaries in Phase 1154**
 ([phase](../phases/1154-both-contexts-bound-paths.md),
 [finding](../findings/1154-path-boundaries-kept-a-captured-context.md))

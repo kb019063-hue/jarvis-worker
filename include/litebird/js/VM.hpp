@@ -50,6 +50,14 @@ public:
     void set_global(const std::string& name, JsValue value);
     JsValue get_global(const std::string& name) const;
     void set_global_object(JsValue obj) { m_global_object = std::move(obj); }
+    void clear_lexical_globals() {
+        m_prior_lexical_globals.clear();
+        m_lexical_globals.clear();
+    }
+    void add_prior_lexical_global(const std::string& name, bool is_const) {
+        m_prior_lexical_globals[name] = is_const;
+        m_lexical_globals[name] = is_const;
+    }
     bool is_lexical_global(const std::string& name) const {
         return m_lexical_globals.find(name) != m_lexical_globals.end();
     }
@@ -110,7 +118,9 @@ private:
     /// picked property keys off the operand stack while patterns bind locals.
     std::vector<ObjectPatternState> m_object_patterns;
     std::unordered_map<std::string, JsValue> m_globals;
-    std::unordered_set<std::string> m_lexical_globals;
+    std::unordered_map<std::string, bool> m_lexical_globals;
+    std::unordered_map<std::string, bool> m_prior_lexical_globals;
+    std::unordered_set<std::string> m_nonconfigurable_globals;
     JsValue m_global_object;
     std::shared_ptr<Document> m_document;
 };

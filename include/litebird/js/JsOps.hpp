@@ -18,6 +18,8 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <map>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -76,6 +78,16 @@ JsValue js_make_error(JsErrorKind kind, const std::string& message, JsIntrinsics
 std::string js_error_stack_text(const JsValue& error);
 /// Installs the `get`/`set` accessor pair `Error.prototype.stack` is made of.
 void install_error_stack_accessor(JsIntrinsics& realm);
+/// Whether `intrinsics` still names a living realm. A realm's intrinsics
+/// are freed with their interpreter, and pointers to them are kept past
+/// that in more than one place (a function's recorded realm, a realm a
+/// step was handed). The set lives in `JsOps.cpp`, beside the constructor
+/// and destructor that maintain it; the pointer is only ever compared,
+/// never dereferenced, so asking is safe where reading `error_protos`
+/// would not be (Phase 1535, mending the fault #1530's call scopes made
+/// reachable in suite 1345).
+bool js_intrinsics_alive(const JsIntrinsics* intrinsics);
+
 /// §9.4's current Realm Record, made to follow a call: a call runs in the
 /// realm of the function whose code it is (`[[Realm]]`, §10.2.4), and the
 /// realm that was current before it is current again when it returns.
@@ -167,7 +179,12 @@ void js_report_uncaught(const std::exception& ex);
 /// it (a page's `error` listener cancelled the event): it is then neither
 /// printed nor counted. Null when no host is listening.
 extern bool (*js_uncaught_handler)(const JsValue& value);
+/// Every uncaught report: exceptions and unhandled rejections together.
 int js_uncaught_error_count();
+/// Only the uncaught exceptions. An unhandled rejection is reported and
+/// counted above, but the script that rejected ran to completion, so the
+/// CLI's exit status follows this count (Phase 1535).
+int js_uncaught_exception_count();
 
 /// Reports a promise that was rejected with nothing listening.
 void js_report_unhandled_rejection(const JsValue& reason);
@@ -306,6 +323,15 @@ bool js_ordinary_has_instance(const JsValue& function, const JsValue& value);
 
 /// Calls `fn` with `this`. Throws TypeError when `fn` is not callable.
 JsValue js_call(const JsValue& fn, const JsValue& this_val, const std::vector<JsValue>& args);
+
+/// §13.2.8 GetTemplateObject: the frozen strings array with its `raw`, one
+/// object per call site per realm. `site` is the address of the tagged
+/// template's AST node; the tree-walker and the VM pass the same one, so the
+/// two paths hand the tag the same object for the same site.
+JsValue js_template_object_for(const void* site_text, uint32_t site_start,
+                               const std::vector<JsValue>& cooked,
+                               const std::vector<JsValue>& raw,
+                               std::shared_ptr<const std::string> keep_text);
 /// What `new` can be used on, a class can extend and `super(...)` can call:
 /// a function that is not an arrow function, a method, an async or a
 /// generator function, and not Function.prototype. Of the built-in functions
@@ -659,6 +685,19 @@ struct JsIntrinsics {
     /// the script heap points to (the Segmenter prototypes). Traced with the
     /// realm, so the collector keeps them for as long as it exists.
     std::vector<JsValue> intl_roots;
+
+    /// §13.2.8 GetTemplateObject: the tagged template's object, one per call
+    /// site for as long as the realm exists. The key is the site's source
+    /// text and its offset in it, so one script's loop shares its object and
+    /// a re-parse of the same text is a new location (what
+    /// cache-eval-inner-function grades). The entry keeps the text alive, so
+    /// no later parse can land on a dead site's key; the values are rooted
+    /// with the realm below.
+    struct TemplateCacheEntry {
+        JsValue object;
+        std::shared_ptr<const std::string> keep;
+    };
+    std::map<std::pair<const void*, uint32_t>, TemplateCacheEntry> template_cache;
 
     /// `AggregateError.prototype`, made the first time one is needed: the
     /// error types above are made in the constructor of this class, and this

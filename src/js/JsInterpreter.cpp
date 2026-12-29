@@ -16,6 +16,7 @@
 #include "litebird/xml/XmlParser.hpp"
 #include "litebird/dom/ShadowRoot.hpp"
 #include "litebird/js/EventLoop.hpp"
+#include "litebird/js/IndexedDb.hpp"
 #include "litebird/js/Json.hpp"
 #include "litebird/js/Promise.hpp"
 #include "litebird/js/Streams.hpp"
@@ -875,9 +876,14 @@ JsValue JsInterpreter::eval_bytecode(std::string_view source) {
     } restore_guard{prev_intrinsics};
 
     m_vm.globals().clear();
+    m_vm.clear_lexical_globals();
     m_vm.set_global_object(m_global_object);
+    m_vm.set_global("this", m_global_object);
     for (const auto& binding : m_global_env->bindings()) {
-        m_vm.set_global(binding.name, binding.value);
+        if (binding.is_lexical) {
+            m_vm.add_prior_lexical_global(binding.name, binding.is_const);
+            m_vm.set_global(binding.name, binding.value);
+        }
     }
     auto fn = compile_to_bytecode(source);
     JsValue result = JsValue::make_undefined();
@@ -906,7 +912,7 @@ JsValue JsInterpreter::eval_bytecode(std::string_view source) {
             if (js_is_internal_unwind(error)) throw;
             pending = std::current_exception();
         }
-        // Microtasks can execute tree-walker functions, so publish VM globals
+        // Microtasks can execute tree-walker functions, so publish VM lexicals
         // before the outermost script checkpoint, including after a throw.
         for (const auto& [name, is_const] : fn->global_lexicals) {
             auto it = m_vm.globals().find(name);
@@ -915,11 +921,10 @@ JsValue JsInterpreter::eval_bytecode(std::string_view source) {
             }
         }
         for (const auto& [k, v] : m_vm.globals()) {
+            if (k == "this") continue;
             if (auto* existing = m_global_env->find_own(k); existing && existing->is_lexical) {
                 if (!existing->is_readonly) existing->value = v;
-                continue;
             }
-            m_global_env->define(k, v);
         }
     }
     if (pending) std::rethrow_exception(pending);
@@ -981,6 +986,21 @@ JsObject* kind_prototype_of(const JsValue& fn, JsIntrinsics& realm) {
 } // namespace
 
 void JsInterpreter::init_builtins() {
+    // The runner's script runner: test262's $262.evalScript contract says
+    // "run source as a script", which indirect eval is not -- a script's vars
+    // are non-configurable global properties and its lexical declarations
+    // collide with the ones a previous script made (ECMA-262 §16.1.7), where
+    // an eval's var is configurable and confined to the call (§19.2.1.2).
+    // It sits beside `gc` as shell surface: non-enumerable (the bindings
+    // init_builtins defines are marked builtin below), resolved by name, and
+    // described like any library global. The test262 runner is the caller.
+    m_global_env->define("__litebird_run_script__", JsValue::make_native_function([this](const std::vector<JsValue>& args) {
+        if (args.empty()) return JsValue::make_undefined();
+        const std::string source = js_to_string(args[0]);
+        JsScriptScope script_scope;
+        return run(source);
+    }));
+
     // gc function
     m_global_env->define("gc", JsValue::make_native_function([this](const std::vector<JsValue>&) {
         // Everything this interpreter can reach is reported by its root
@@ -1072,6 +1092,14 @@ void JsInterpreter::init_builtins() {
         m_global_env->define("sessionStorage", session_store);
         win_obj.set_property("localStorage", local_store);
         win_obj.set_property("sessionStorage", session_store);
+
+        // The clock, for a realm with no window of its own: a worker, or a script the
+        // host runs on its own. A page reads the same interface off its window, and the
+        // plain object the interpreter used to build here — `now` from a clock of its
+        // own, no interface, not an EventTarget — is gone with Phase 1549.
+        JsValue perf = dom::performance_object(dom_realm());
+        m_global_env->define("performance", perf);
+        win_obj.set_property("performance", perf);
 
         m_window_listeners = std::make_shared<WindowListeners>();
         auto window_listeners = m_window_listeners;
@@ -1172,13 +1200,24 @@ void JsInterpreter::init_builtins() {
 
     // requestAnimationFrame(callback): there is no compositor to synchronise
     // with, so a frame is a 16 ms timer. The callback receives the time since
-    // this interpreter started, like performance.now().
+    // this page's clock began, like `performance.now()`.
     constexpr int kFrameIntervalMs = 16;
     const auto time_origin = EventLoop::default_loop().now();
     auto elapsed_ms = [time_origin]() {
         const auto elapsed = EventLoop::default_loop().now() - time_origin;
         return std::chrono::duration<double, std::milli>(elapsed).count();
     };
+    // The realm's clock starts at the same moment this one does, and not at the
+    // first event the page makes, which is where it started until Phase 1549:
+    // the reading is what creates the part that holds the origin, so a page that
+    // waited before it dispatched anything had a `timeStamp` origin later than its
+    // `performance.now()` origin by however long it waited, and the two clocks were
+    // two clocks (finding 1549, and the four subtests of
+    // `Event-timestamp-high-resolution.html`, which put samples of one on either
+    // side of the construction of the other). `time_origin` a few microseconds
+    // above is the frame clock, still its own arithmetic for the moment: what it
+    // owes the page is one timestamp per frame, which is findings 1030 and 1049.
+    dom::time_now(dom_realm());
     auto timer_alive = m_alive;
     auto* timer_realm = m_realm.get();
     auto timer_doc = m_document;
@@ -1227,13 +1266,16 @@ void JsInterpreter::init_builtins() {
     m_global_env->define("cancelAnimationFrame", caf);
     win_obj.set_property("cancelAnimationFrame", caf);
 
-    // performance.now(): milliseconds since this interpreter started.
-    JsValue performance = JsValue::make_object();
-    js_define_method(performance, "now", 0, [elapsed_ms](const std::vector<JsValue>&) {
-        return JsValue::make_number(elapsed_ms());
-    });
-    performance.set_property("timeOrigin", JsValue::make_number(js_current_time_ms()));
-    m_global_env->define("performance", performance);
+    // Nothing is defined for a page's `performance` here. It is the window's own
+    // property — the `Performance` interface of hr-time, bound in
+    // `DomWindowBindings.cpp` as an `EventTarget` with the realm's clock behind it —
+    // and a bare name reaches it the way a bare name reaches `screen` and `navigator`.
+    // A binding is defined above, for the realms that have no window (a worker's, a
+    // host script's), because the clock belongs to the realm either way. What stood
+    // here until Phase 1549 was a plain object with a `now` of its own for every realm,
+    // and the var binding it took with it, which is why `performance.addEventListener` threw, why
+    // `Object.prototype.toString.call(performance)` said `[object Object]`, and why a
+    // constructed event's `timeStamp` could fall outside two samples of `now()`.
 
     m_global_env->define("window", win_obj);
 
@@ -1355,6 +1397,24 @@ void JsInterpreter::init_builtins() {
         win_obj.set_property("CacheStorage", cache_globals.storage_ctor);
         win_obj.set_property("Cache", cache_globals.cache_ctor);
         win_obj.set_property("caches", cache_globals.caches);
+    }
+    // IndexedDB, step 1 (docs/tasks/1368-indexeddb-does-not-exist.md): the
+    // factory and the interfaces its objects are made with, in memory, for
+    // this document's origin.
+    {
+        auto idb_globals = make_indexed_db_globals(cache_origin_key(request_context().document_url));
+        for (const auto& [name, value] : std::initializer_list<std::pair<const char*, JsValue>>{
+                 {"indexedDB", idb_globals.factory},
+                 {"IDBFactory", idb_globals.factory_ctor},
+                 {"IDBDatabase", idb_globals.database_ctor},
+                 {"IDBTransaction", idb_globals.transaction_ctor},
+                 {"IDBObjectStore", idb_globals.store_ctor},
+                 {"IDBRequest", idb_globals.request_ctor},
+                 {"IDBOpenDBRequest", idb_globals.open_request_ctor},
+                 {"IDBVersionChangeEvent", idb_globals.version_change_event_ctor}}) {
+            m_global_env->define(name, value);
+            win_obj.set_property(name, value);
+        }
     }
     // ServiceWorkerRegistration and ServiceWorker (Phase 1516): illegal
     // constructors whose prototypes the container's objects are made with.
@@ -1869,14 +1929,7 @@ void JsInterpreter::init_language_builtins() {
                 if (!scope || !alive->load()) return false;
                 auto* binding = scope->find_own(name);
                 if (binding && binding->is_lexical) return false;
-                if (m_vm.running()) {
-                    if (m_vm.is_lexical_global(name)) return false;
-                    auto it = m_vm.globals().find(name);
-                    if (it != m_vm.globals().end()) {
-                        out = it->second;
-                        return true;
-                    }
-                }
+                if (m_vm.running() && m_vm.is_lexical_global(name)) return false;
                 if (!binding) return false;
                 out = binding->value;
                 return true;
@@ -1889,14 +1942,7 @@ void JsInterpreter::init_language_builtins() {
                 auto* binding = scope->find_own(name);
                 if (binding && binding->is_lexical) return false;
                 if (binding && (binding->is_const || binding->is_readonly)) return false;
-                if (m_vm.running()) {
-                    if (m_vm.is_lexical_global(name)) return false;
-                    auto it = m_vm.globals().find(name);
-                    if (it != m_vm.globals().end()) {
-                        it->second = value;
-                        return true;
-                    }
-                }
+                if (m_vm.running() && m_vm.is_lexical_global(name)) return false;
                 if (!binding) return false;
                 binding->value = value;
                 return true;

@@ -57,8 +57,10 @@ error whichever side of the boundary its caller is on. The measurement before
 the phase — `main` at `9142b32`, in this file's first version — was
 `isA: false isB: true`: the frame's error, as written above.
 
-`tests/suites/1530-an-error-a-built-in-throws-is-its-own-realms.cpp` holds it
-now (its checks 7 and 8). With the scope's `t_current_realm = realm` disabled
+Phase 1585 adds the measurement above to this file and the two checks to
+`tests/suites/1530-an-error-a-built-in-throws-is-its-own-realms.cpp` (its 7
+and 8) ([phase](../phases/1585-the-mirror-of-the-call-realm-rule.md),
+[finding](../findings/1585-the-scope-that-fixed-the-mirror-too.md)). With the scope's `t_current_realm = realm` disabled
 and the suite rebuilt, check 7 fails — so the check is the direction and not a
 coincidence of the run. The row in AGENTS.md still says open: striking a row is
 the landing session's while no rule lets a later pull request do it

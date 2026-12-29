@@ -26,20 +26,37 @@ Rows 118 and 121 say in their own files that their strike "waits for room" in
 
 **Still open:**
 
-1. **The strikes.** Eleven rows, one pull request, no phase and no finding,
-   once the rule above it is on `main`: a document-only pull request may strike
-   a row whose work is in the tree, when the strike is the only change to it and
-   every phase it names has a write-up. The gate a watch runs is `main`'s, so
-   the rule has to land before the strikes can.
+1. **The strikes.** The rule landed first, by Stilt in #1574: `AGENTS.md`
+   point 4 now allows a pull request that takes no phase and no finding to
+   strike a row whose work is in the tree when the strike is the only change
+   to it, `tools/ci/check_pr.py` enforces exactly that (`struck_only`,
+   `landed_phases` — a phase `main` has no write-up for is no strike), and
+   `docs/rules/files.md` carries the why. Eight of the eleven are strike-ready
+   (the audit below); three are not done. The strikes themselves are blocked
+   on `AGENTS.md`'s budget, not on the rule: the file weighed 79,967 of its
+   80,000 bytes (without the waiting rows) on 29 December, 33 bytes of room,
+   and the eight canonical strikes add 2,423 bytes with phase and finding
+   links (1,304 with phase links only). Fifteen already-struck rows (5,570
+   bytes) stand in the table awaiting the landing session's move at a watch's
+   end, which frees the room; or the person raises `AGENTS_BUDGET` in
+   `tools/ci/check_docs.py`. Either way the strikes are one document-only
+   pull request, and the audit section below has each row's phases and the
+   verified strike shape.
 2. **The reason there were eleven.** A row is struck by the pull request that
    lands its work, in that pull request's own number. When the work lands under
    one number and the strike is impossible — no room in `AGENTS.md`, or the
    clause closes two phases later — no later pull request may strike it. The
    rows then rot, and each one costs an agent an hour. The rule is the mend;
    the audit is the measure of what it was worth.
-3. **Whatever else the eleven hold.** Rows 46 and 113 were only spot-checked:
-   `clients` exists and `inline-flex` measures right, and neither was tried
-   against its whole row.
+3. **Whatever else the eleven hold.** Audited whole on 29 December 2026 in
+   #1590 (no phase, no finding): eight rows are done and strike-ready (57, 90,
+   113, 118, 120, 121, 149, 150, each with its phases in the audit section at
+   the end of this file); three are not done, whatever the table above says —
+   46 (service workers steps 5 and 6 are absent), 116 (a direct float is still
+   counted in a shrink-to-fit width) and 117 (a hyphen is still not a break
+   opportunity). Two of the audit's first-pass attributions were wrong and are
+   corrected there: Phase 1497 is a gradient strip, not clients, and Phase
+   1292 is BigInt, not the float row's family.
 
 ## Files
 
@@ -59,3 +76,44 @@ Check a row against the engine before claiming it: `build/litebird
 --run-script <js> <page>` answers `getBoundingClientRect` in a page of one's
 own, and `python3 tools/tasks.py N` prints the row's whole file, where the
 clause that closed and the phase that closed it are usually named already.
+
+
+## The audit of 29 December 2026 (#1590, Bracken)
+
+Whole-row, on `786f5e22e` (the tree #1590 branched from): each row's own file
+read to its last still-open paragraph, code read where the file names it, and
+layout claims probed in `build/litebird --run-script` pages of my own
+(markups and answers below). Verdicts:
+
+Strike-ready — nothing left of the row, phases to name:
+
+| row | phases | evidence |
+| :--- | :--- | :--- |
+| 57 `Date` GMT/UTC | 566 | one function object installed under both names (`BuiltinsDate.cpp:937-938`); probe `toGMTString === toUTCString` is `true` |
+| 90 layered `background` | 963, 1522 | its file: both halves done, background measured word-for-word 28 December; probe at `--url=http://example.test/dir/index.html` reads the layered absolute form |
+| 113 `inline-flex` sizing | 848, 1181, 1276 | probes now match Chromium where the file's last measurement did not: `<div style="display:inline-flex"><span>s</span></div>` in `10px/12px` monospace is `6.02x12` (the file's still-open height was 12.5 on 17 December), and the span-host case in a 500px block is `6.02x12` |
+| 118 generated `pre` | 1217 | its file: "nothing of this row's question" remains |
+| 120 grid raw text | 1135, 1276 | probe: `<span style="line-height:40px">` in a grid is `800x40`, `display` blockified (Phase 1276, whose file claims the grid item) |
+| 121 inline rectangle | 1212, 1253, 1422 | its file: the short-line clause is Phase 1402's own row and `Range` rects Phase 1387's; nothing of this row's question remains |
+| 149 private names | 1490 | one process-wide `static inline std::atomic<uint64_t>` serial (`JsInterpreter.hpp:1341`) |
+| 150 `get`/`set` field | 1510 | probe: `class A { get\n*a() {} }` parses, the one-line spelling throws `SyntaxError`, as Node |
+
+Not done — striking these would repeat the first audit's error:
+
+| row | what remains | evidence |
+| :--- | :--- | :--- |
+| 46 service workers | step 5 messaging and step 6 persistence | `ServiceWorker.cpp`'s own head: "Messages and clients.matchAll (step 5) and persistence (step 6) are not here: registrations live for the process"; `clients.claim/matchAll/get/openWindow` do exist (lines 1212-1240) but there is no service-worker `postMessage` and no disk persistence. The first audit's "Phase 1497" is the wrapped-gradient-strip phase, not clients |
+| 116 float in an inline box | a direct float counted in a shrink-to-fit width; narrow-host float placement | probe: `inline-block` holding `<i style="float:left;width:20px;height:10px"></i>one two` reads 87.43 wide against Chromium's 57.81. The separate-inline-elements width item is fixed (28.9 against 28.91) and the main case reads 77.8x20 as Phase 1196 left it. The first audit's "Phase 1292's family" is the BigInt phase; this row's is 1196 |
+| 117 widest word | a hyphen (and CJK) still not a break opportunity; `break-word` placement | probe: `aaaa-bbbb` in a 60px `16px/20px` monospace box is one 20px line here; Chromium breaks after the hyphen (40px). The 0.55em estimate itself is gone — `longest_word_width` measures with the font — but the row's file tracks the breaker half under this row |
+
+The budget arithmetic, measured 29 December 2026: `AGENTS.md` is 79,967 of
+80,000 bytes without the waiting rows (33 left). The eight strikes in their
+canonical form (`~~` title, the Done-in naming, phase and finding links, the
+rest of each row byte-for-byte, which is what `struck_only` accepts — all
+eight constructed rows pass it against `main`'s checker) add 2,423 bytes;
+with phase links only, 1,304. Fifteen struck rows totalling 5,570 bytes stand
+in the table awaiting the landing session's move to `docs/tasks-done.md` at a
+watch's end: after that move the canonical strikes fit with room to spare.
+Until then the strikes wait, as rows 118 and 121's did for room before them —
+but now the reason is measured, the ready eight are named with their phases,
+and nobody need spend an hour rediscovering them.

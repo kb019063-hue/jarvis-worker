@@ -356,8 +356,7 @@ NumberFormatState* number_format_of(const char* what) {
     return state;
 }
 
-int read_int_option(const JsValue& options, const char* name, int fallback, int low, int high) {
-    const JsValue value = options.get_property(name);
+int read_int_option_value(const JsValue& value, const char* name, int fallback, int low, int high) {
     if (value.is_undefined()) return fallback;
     const double number = js_to_number(value);
     if (std::isnan(number)) {
@@ -368,6 +367,68 @@ int read_int_option(const JsValue& options, const char* name, int fallback, int 
         js_throw_range_error(std::string("Value ") + name + " is out of range");
     }
     return static_cast<int>(truncated);
+}
+
+int read_int_option(const JsValue& options, const char* name, int fallback, int low, int high) {
+    return read_int_option_value(options.get_property(name), name, fallback, low, high);
+}
+
+/// ECMA-402 `GetOption` (string type, value list): one read, a `ToString`
+/// when the value is present, a `RangeError` outside the list, and the empty
+/// string when the option is absent. The constructors read their options in
+/// the standard's fixed sequence because the sequence is observable — every
+/// read is a `[[Get]]` a getter or proxy can see — so the mends that add a
+/// missing read go through here rather than open-coding another copy.
+std::string read_enum_option(const JsValue& options, const char* name,
+                             std::initializer_list<const char*> values, const char* context) {
+    const JsValue value = options.get_property(name);
+    if (value.is_undefined()) return std::string();
+    const std::string text = js_to_string(value);
+    for (const char* allowed : values) {
+        if (text == allowed) return text;
+    }
+    js_throw_range_error("Value " + text + " out of range for Intl." + context +
+                         " options property " + name);
+}
+
+/// The `localeMatcher` read every constructor opens with (`GetOptionsObject`
+/// then this `GetOption`): `lookup` or `best fit`, `RangeError` otherwise.
+void read_locale_matcher_option(const JsValue& options, const char* context) {
+    const JsValue matcher = options.get_property("localeMatcher");
+    if (!matcher.is_undefined()) {
+        const std::string text = js_to_string(matcher);
+        if (text != "lookup" && text != "best fit") {
+            js_throw_range_error("Value " + text + " out of range for Intl." + context +
+                                 " options property localeMatcher");
+        }
+    }
+}
+
+/// A well-formed numbering system: three to eight alphanumerics, segments
+/// joined by single dashes (`(3*8alphanum) *("-" (3*8alphanum))`).
+bool numbering_system_well_formed(const std::string& text) {
+    std::size_t segment = 0;
+    for (std::size_t i = 0; i <= text.size(); ++i) {
+        if (i == text.size() || text[i] == '-') {
+            const std::size_t length = i - segment;
+            if (length < 3 || length > 8) return false;
+            segment = i + 1;
+        } else if (!is_alnum(text[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// The `numberingSystem` read, validated as the standard validates it.
+std::string read_numbering_system_option(const JsValue& options) {
+    const JsValue value = options.get_property("numberingSystem");
+    if (value.is_undefined()) return std::string();
+    const std::string text = js_to_string(value);
+    if (!numbering_system_well_formed(text)) {
+        js_throw_range_error("Invalid numbering system: " + text);
+    }
+    return text;
 }
 
 /// The decimal text of a non-negative `double`: the shortest string that reads
@@ -568,6 +629,8 @@ void apply_options(const JsValue& options_in, NumberFormatState& state) {
         }
     }
 
+    (void)read_numbering_system_option(options);
+
     const JsValue style = options.get_property("style");
     if (!style.is_undefined()) {
         const std::string text = js_to_string(style);
@@ -582,26 +645,48 @@ void apply_options(const JsValue& options_in, NumberFormatState& state) {
         }
     }
 
+    // SetNumberFormatUnitOptions reads the currency and unit options in
+    // this order whether or not the style uses them: `currency` is required
+    // only under style currency, and the rest are validated here and used
+    // only there (`unit` styles are refused at `style` above).
+    const JsValue currency = options.get_property("currency");
+    std::string currency_code;
+    if (!currency.is_undefined()) currency_code = js_to_string(currency);
+    std::string currency_display;
+    {
+        const JsValue display = options.get_property("currencyDisplay");
+        if (!display.is_undefined()) {
+            currency_display = js_to_string(display);
+            if (currency_display != "code" && currency_display != "symbol" &&
+                currency_display != "narrowSymbol" && currency_display != "name") {
+                js_throw_range_error("Value " + currency_display +
+                                     " out of range for Intl.NumberFormat options property currencyDisplay");
+            }
+        }
+    }
+    (void)read_enum_option(options, "currencySign", {"standard", "accounting"}, "NumberFormat");
+    {
+        const JsValue unit = options.get_property("unit");
+        if (!unit.is_undefined()) (void)js_to_string(unit);
+        const JsValue unit_display = options.get_property("unitDisplay");
+        if (!unit_display.is_undefined()) (void)js_to_string(unit_display);
+    }
+    (void)read_enum_option(options, "notation", {"standard", "scientific", "engineering", "compact"}, "NumberFormat");
+
     if (state.style == NumberStyle::Currency) {
-        const JsValue currency = options.get_property("currency");
         if (currency.is_undefined()) {
             js_throw_type_error("Currency code is required with currency style.");
         }
-        const std::string code = js_to_string(currency);
-        if (code.size() != 3 || !std::all_of(code.begin(), code.end(), is_alpha)) {
-            js_throw_range_error("Invalid currency code : " + code);
+        if (currency_code.size() != 3 || !std::all_of(currency_code.begin(), currency_code.end(), is_alpha)) {
+            js_throw_range_error("Invalid currency code : " + currency_code);
         }
-        state.currency = code;
+        state.currency = currency_code;
         for (char& c : state.currency) c = upper(c);
-        const JsValue display = options.get_property("currencyDisplay");
-        if (!display.is_undefined()) {
-            const std::string text = js_to_string(display);
-            if (text == "code") {
-                state.currency_as_code = true;
-            } else if (text != "symbol") {
-                js_throw_range_error("Value " + text +
-                                     " out of range for Intl.NumberFormat options property currencyDisplay");
-            }
+        if (currency_display == "code") {
+            state.currency_as_code = true;
+        } else if (!currency_display.empty() && currency_display != "symbol") {
+            js_throw_range_error("Value " + currency_display +
+                                 " out of range for Intl.NumberFormat options property currencyDisplay");
         }
         const int minor = currency_fraction_digits(state.currency);
         state.min_fraction = minor;
@@ -613,9 +698,6 @@ void apply_options(const JsValue& options_in, NumberFormatState& state) {
         state.max_fraction = 0;
     }
 
-    const JsValue grouping = options.get_property("useGrouping");
-    if (!grouping.is_undefined()) state.grouping = grouping.is_truthy();
-
     state.min_integer = read_int_option(options, "minimumIntegerDigits", state.min_integer, 1, 21);
     state.min_fraction = read_int_option(options, "minimumFractionDigits", state.min_fraction, 0, 100);
     state.max_fraction = read_int_option(options, "maximumFractionDigits", state.max_fraction, 0, 100);
@@ -623,6 +705,25 @@ void apply_options(const JsValue& options_in, NumberFormatState& state) {
         js_throw_range_error(
             "Value minimumFractionDigits is greater than maximumFractionDigits");
     }
+
+    // The significant-digit and rounding options are read and validated in
+    // the standard's order; the rounding they ask for is not implemented and
+    // the fraction digits above still format, which the finding records.
+    (void)read_int_option(options, "minimumSignificantDigits", 1, 1, 21);
+    (void)read_int_option(options, "maximumSignificantDigits", 21, 1, 21);
+    {
+        const JsValue rounding_increment = options.get_property("roundingIncrement");
+        if (!rounding_increment.is_undefined()) (void)js_to_number(rounding_increment);
+    }
+    (void)read_enum_option(options, "roundingMode",
+                           {"ceil", "floor", "expand", "trunc", "halfCeil", "halfFloor", "halfExpand", "halfTrunc", "halfEven"},
+                           "NumberFormat");
+    (void)read_enum_option(options, "roundingPriority", {"auto", "morePrecision", "lessPrecision"}, "NumberFormat");
+    (void)read_enum_option(options, "trailingZeroDisplay", {"auto", "stripIfInteger"}, "NumberFormat");
+    (void)read_enum_option(options, "compactDisplay", {"short", "long"}, "NumberFormat");
+
+    const JsValue grouping = options.get_property("useGrouping");
+    if (!grouping.is_undefined()) state.grouping = grouping.is_truthy();
 
     const JsValue sign = options.get_property("signDisplay");
     if (!sign.is_undefined()) {
@@ -1345,6 +1446,18 @@ void apply_date_options(const JsValue& options_in, DateFormatState& state) {
                     "Value " + text + " out of range for Intl.DateTimeFormat options property localeMatcher");
             }
         }
+    }
+
+    if (object) {
+        // `calendar` and `numberingSystem` are read here, between
+        // `localeMatcher` and `hour12`, as CreateDateTimeFormat orders them:
+        // their getters fire and their abrupt completions land at this
+        // point. Applying either (canonicalising the calendar, numbering
+        // from the system) is task 1311's remaining work, so the values are
+        // read — and `numberingSystem` validated — and then let go.
+        const JsValue calendar = options.get_property("calendar");
+        if (!calendar.is_undefined()) (void)js_to_string(calendar);
+        (void)read_numbering_system_option(options);
     }
 
     const JsValue zone = object ? options.get_property("timeZone") : JsValue::make_undefined();
@@ -2125,6 +2238,11 @@ const char* plural_range(const PluralRulesState& state, const std::string& start
 
 void apply_plural_options(const JsValue& options, PluralRulesState& state) {
     if (options.is_undefined()) return;
+    // InitializePluralRules' read order: `localeMatcher`, `type`, `notation`,
+    // `compactDisplay`, then the digit options. The notation pair is read
+    // and validated here and let go — `resolvedOptions` does not carry them
+    // yet — which is still another program than never reading them.
+    read_locale_matcher_option(options, "PluralRules");
     const JsValue type = options.get_property("type");
     if (!type.is_undefined()) {
         const std::string text = js_to_string(type);
@@ -2136,23 +2254,14 @@ void apply_plural_options(const JsValue& options, PluralRulesState& state) {
             js_throw_range_error("Value " + text + " out of range for Intl.PluralRules options property type");
         }
     }
-
-    // The six rounding options of the number format this engine has no
-    // machinery for are refused by name rather than read and dropped: a
-    // category computed from a rounding the page asked for and did not get is
-    // a wrong answer, and one that says it cannot answer is not.
-    for (const char* refused : {"roundingIncrement", "roundingMode", "roundingPriority", "trailingZeroDisplay",
-                                "minimumSignificantDigits", "maximumSignificantDigits"}) {
-        if (!options.get_property(refused).is_undefined()) {
-            js_throw_range_error(std::string("Intl.PluralRules option ") + refused +
-                                 " is not implemented in this engine: see docs/tasks/1311-the-rest-of-intl.md");
-        }
-    }
+    (void)read_enum_option(options, "notation", {"standard", "compact"}, "PluralRules");
+    (void)read_enum_option(options, "compactDisplay", {"short", "long"}, "PluralRules");
 
     state.min_integer = read_int_option(options, "minimumIntegerDigits", 1, 1, 21);
     state.min_fraction = read_int_option(options, "minimumFractionDigits", 0, 0, 100);
-    const bool has_max = !options.get_property("maximumFractionDigits").is_undefined();
-    state.max_fraction = read_int_option(options, "maximumFractionDigits", 3, 0, 100);
+    const JsValue max_fraction_value = options.get_property("maximumFractionDigits");
+    const bool has_max = !max_fraction_value.is_undefined();
+    state.max_fraction = read_int_option_value(max_fraction_value, "maximumFractionDigits", 3, 0, 100);
     // A minimum widens the maximum unless the caller set one smaller, which the
     // standard calls out of range: `{minimumFractionDigits: 5}` reads back
     // `5, 5`, while `{5, 2}` is a `RangeError`.
@@ -2160,6 +2269,19 @@ void apply_plural_options(const JsValue& options, PluralRulesState& state) {
         js_throw_range_error("maximumFractionDigits value is out of range.");
     }
     if (!has_max && state.max_fraction < state.min_fraction) state.max_fraction = state.min_fraction;
+
+    // The six rounding options of the number format this engine has no
+    // machinery for are refused by name at their standard positions rather
+    // than read and dropped: a category computed from a rounding the page
+    // asked for and did not get is a wrong answer, and one that says it
+    // cannot answer is not.
+    for (const char* refused : {"minimumSignificantDigits", "maximumSignificantDigits", "roundingIncrement",
+                                "roundingMode", "roundingPriority", "trailingZeroDisplay"}) {
+        if (!options.get_property(refused).is_undefined()) {
+            js_throw_range_error(std::string("Intl.PluralRules option ") + refused +
+                                 " is not implemented in this engine: see docs/tasks/1311-the-rest-of-intl.md");
+        }
+    }
 }
 
 JsValue construct_plural_rules(Args args, JsObject* fallback) {
@@ -2446,6 +2568,9 @@ JsValue construct_segmenter(Args args, JsObject* fallback) {
 
     SegmenterState state;
     const std::vector<std::string> requested = canonical_locales(locales_arg);
+    if (options_arg.is_object_like()) {
+        read_locale_matcher_option(options_arg, "Segmenter");
+    }
     state.granularity = read_segmenter_granularity(options_arg);
     state.locale = resolve_locale(requested);
 
@@ -3654,6 +3779,10 @@ JsValue construct_relative_time_format(Args args, JsObject* fallback) {
         js_throw_type_error("Intl.RelativeTimeFormat options must be an object");
     }
     if (options_arg.is_object_like()) {
+        // InitializeRelativeTimeFormat reads `localeMatcher`, then
+        // `numberingSystem`, ahead of `style` and `numeric`.
+        read_locale_matcher_option(options_arg, "RelativeTimeFormat");
+        (void)read_numbering_system_option(options_arg);
         const JsValue style = options_arg.get_property("style");
         if (!style.is_undefined()) {
             const std::string text = js_to_string(style);

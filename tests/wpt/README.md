@@ -194,10 +194,11 @@ with `--quiet`.
 The runner fails when a subtest fails that is not listed, and when a listed
 one passes, so the list stays what is true today.
 
-**19,735 of 20,800 subtests pass in 507 files. 1,065 are listed:** the 7 below from the DOM
-suites, these 247 from the CSS parsing suites, the 254 in the section on `dom/events` below,
-and the 554 in the section on `url/` after it (Phase 1457 vendored it, Phase 1539 took 36 of
-its rows out as a rule). The 73 rows that waited for `formData()` are gone from the list in Phase 1513, which
+**20,185 of 20,800 subtests pass in 507 files. 615 are listed,** counted from this head by
+family: 255 from the CSS parsing suites below, 255 from `dom/` — 254 of them the
+`dom/events` section after it — 98 from the `url/` section after that (Phase 1457 vendored
+`url/`, Phase 1539 took 36 of its rows out as a rule, and Phase 1625 the 450 that
+`url/failure.html` asks of two window APIs), and the 7 below from `domparsing`. The 73 rows that waited for `formData()` are gone from the list in Phase 1513, which
 taught the engine to read a `multipart/form-data` body back: the 3 of `fetch/api/response`
 (`no-body-form-data`) and the 70 of `url/urlencoded-parser.any.js` (35 inputs, each through a
 Request and a Response). The encoding suite's
@@ -306,7 +307,7 @@ and not 522; a fourth, `body-handler-own-attribute`, came with Phase 1525 and is
 | `shadow-retarget-related-target` | 2 | The `relatedTarget` and `offsetX` of a mouse event are not adjusted as the event crosses a shadow boundary, which the two files read out of a closed tree's `composedPath()` |
 | `is-trusted-not-an-own-accessor` | 1 | `isTrusted` should be an own accessor of the instance the UA created; `Object.getOwnPropertyDescriptor(new Event(''), 'isTrusted')` is `undefined` here because the engine puts it on the prototype |
 
-### `url/`: 548 subtests, and the two defects that hid most of them
+### `url/`: 98 subtests left, and the two defects that hid most of them
 
 Phase 1457 vendored `url/` at the pin — 35 files, 44 blobs checked against the
 upstream tree, plus `common/subset-tests-by-key.js`, which `url-constructor`,
@@ -336,10 +337,12 @@ every `\uXXXX` escape above U+007F and ignoring surrogate pairs, while
 failed **588 subtests in 530 rows** and the suite read **19,001 of 20,137, 0
 unlisted** — measured on the merged tree, and equal to what `--shim-body-json` had
 predicted on the unfixed one, subtest for subtest, which is the diagnostic's whole
-reason for existing. **Today it is 548 failing subtests in 490 rows, and 19,735 of 20,800
-for the suite.** Three things moved since that 588: Phase 1492 took this family from 7,509
+reason for existing. **Today it is 98 failing subtests in 98 rows, and 20,185 of 20,800
+for the suite.** Four things moved since that 588: Phase 1492 took this family from 7,509
 subtests to 8,032, Phase 1513 taught the engine to read a `multipart/form-data` body back and
-removed all 70 of the family's `no-body-form-data` rows with it, and Phase 1539 retired 36
+removed all 70 of the family's `no-body-form-data` rows with it, Phase 1625 made
+`window.open()` and `navigator.sendBeacon()` parse the URL they were handed and took 450 of
+the family's subtests out with the two words they were listed under, and Phase 1539 retired 36
 rows as a rule instead of a listing. **Those 36 held to the subtest across both corpus
 changes**, which is what checking the blob is for: `url/url-setters-stripping.any.js` is the
 same file at `9af3c02fff5c` as at `f2b7b7add0`, so the rows were never an artefact of one
@@ -347,8 +350,6 @@ corpus. The table below is counted from this head.
 
 | Reason | Subtests | What it is |
 | :--- | ---: | :--- |
-| `send-beacon-no-url-check` | 225 | `navigator.sendBeacon(<invalid>)` does not throw the `SyntaxError` the URL parser's failure calls for. `failure.html`'s inputs are inline JavaScript literals, so these were never the decode defect |
-| `no-window-open` | 225 | `window.open(<invalid>)` returns `null` instead of throwing, so the test's `.close()` on it raises a `TypeError` that is not the `SyntaxError` asked for |
 | `idna-uts46-not-implemented` | 93 | Real UTS#46 work in `IdnaTestV2.any.js`: mappings, the STD3 and bidi rules. This is the whole of what looked like 696 IDNA failures before the parser was fixed — a useful reminder that a corpus measured through a defect describes the defect |
 | `anchor-reflection-url-data` | 1 | Five `a-element` rows still differ once the data arrives whole: href and origin reflection through the element, which is where the URL parser meets the DOM |
 | `variant-not-run` | 2 | The `(harness)` rows of `url-constructor` and `url-setters`, refused for their `META: variant=` |

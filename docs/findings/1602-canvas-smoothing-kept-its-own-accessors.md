@@ -19,9 +19,9 @@ shared accessor pairs per interface, removes the renderer bridge's own
 properties at association and checks the actual receiver first. Boolean
 conversion is ToBoolean without calling object hooks; quality is DOMString
 conversion with a string hint and exact `low`/`medium`/`high` matching.
-The existing native state remains authoritative. A weak context in the HTML
-lifetime observer resets only these fields once at disposal; setters still
-operate afterward, and offscreen is independent.
+The existing native state remains authoritative. The HTML lifetime observer
+uses its existing weak canvas owner to reset only these fields once at
+disposal; setters still operate afterward, and offscreen is independent.
 
 ## Evidence
 

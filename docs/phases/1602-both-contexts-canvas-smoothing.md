@@ -31,11 +31,12 @@ realm. The native bool/string remain authoritative and keep their existing
 save/restore, reset, resize and sampling behavior.
 
 The HTML context lifetime observer already knows when its current document
-is discarded. It now holds a weak reference to the native context and resets
-only these two fields once at that point; it does not retain the context or
-change other members. Later setters still work, offscreen is independent,
-and conversion that discards the frame can set the converted value afterward.
-Adopting a canvas out of a document before disposal preserves its state.
+is discarded. It uses its existing weak canvas owner to reach the native
+context and resets only these two fields once at that point; it does not
+retain the context or change other members. Later setters still work,
+offscreen is independent, and conversion that discards the frame can set the
+converted value afterward. Adopting a canvas out of a document before
+disposal preserves its state.
 
 ## Verification
 

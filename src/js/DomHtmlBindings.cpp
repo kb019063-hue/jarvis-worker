@@ -4586,7 +4586,6 @@ JsValue canvas_create_pattern(Realm&, Args, const char*, const char*);
 // it after disposal does not revive the lost drawing state.
 struct CanvasCoordinateLifetime : JsExotic {
     std::weak_ptr<Element> canvas;
-    std::weak_ptr<CanvasRenderingContext2D> context;
     bool lost{false};
 };
 thread_local std::vector<std::weak_ptr<CanvasCoordinateLifetime>> canvas_coordinate_lifetimes;
@@ -5671,7 +5670,6 @@ void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& ca
         auto state = std::make_shared<CanvasCoordinateLifetime>();
         auto element = element_of(canvas);
         state->canvas = element;
-        state->context = context.canvas_context();
         if (auto document = element ? element->owner_document() : nullptr)
             state->lost = document->has_window() && !browsing_realm_of(*document);
         JsValue value = JsValue::make_object();
@@ -6867,6 +6865,11 @@ void discard_canvas_document(const Document& document) {
             }
         }
         return false;
+    });
+}
+
+} // namespace dom
+} // namespace litebird
     });
 }
 

@@ -1552,7 +1552,7 @@ std::size_t ComputedStyle::hash() const {
     if (is_flex() || is_grid() ||
         flex_grow != 0.0f || flex_shrink != 1.0f ||
         flex_basis >= 0.0f || gap != 0.0f ||
-        align_self != AlignSelf::Auto ||
+        align_self != AlignSelf::Auto || align_self_baseline || flex_order != 0 ||
         justify_items != AlignItems::Stretch ||
         justify_self != AlignSelf::Auto) {
         hash_combine(h, static_cast<std::size_t>(flex_direction));
@@ -1561,6 +1561,8 @@ std::size_t ComputedStyle::hash() const {
         hash_combine(h, static_cast<std::size_t>(align_items));
         hash_combine(h, static_cast<std::size_t>(align_content));
         hash_combine(h, static_cast<std::size_t>(align_self));
+        hash_combine(h, static_cast<std::size_t>(align_self_baseline ? 1 : 0));
+        hash_combine(h, static_cast<std::size_t>(static_cast<unsigned>(flex_order)));
         hash_combine(h, static_cast<std::size_t>(justify_items));
         hash_combine(h, static_cast<std::size_t>(justify_self));
         hash_combine(h, hash_float(gap));
@@ -6032,7 +6034,13 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         } else if (prop == "align-content" || prop == "-webkit-align-content") {
             parse_ac(strip_overflow_pos(val), style.align_content);
         } else if (prop == "align-self" || prop == "-webkit-align-self") {
-            parse_as(strip_overflow_pos(val), style.align_self);
+            // `baseline` is kept as a flag: layout places the item as before (Phase 1546).
+            const std::string as_val = strip_overflow_pos(val);
+            if (as_val == "baseline" || as_val == "first baseline") {
+                style.align_self_baseline = true;
+            } else if (parse_as(as_val, style.align_self)) {
+                style.align_self_baseline = false;
+            }
         } else if (prop == "justify-items") {
             parse_ai(strip_overflow_pos(val), style.justify_items);
         } else if (prop == "justify-self") {
@@ -6210,6 +6218,8 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     } else if (prop == "row-gap" || prop == "grid-row-gap") {
         style.grid_row_gap = std::max(0.0f, parse_length(val, 0.0f));   // Snipe: no gap is negative
         style.grid_row_gap_percent = gap_percent_of(val);
+    } else if (prop == "order") {
+        try { style.flex_order = std::stoi(val); } catch (...) {}
     } else if (prop == "flex-grow") {
         try { style.flex_grow = std::stof(val); } catch (...) {}
     } else if (prop == "flex-shrink") {

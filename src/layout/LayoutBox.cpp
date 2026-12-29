@@ -5423,25 +5423,47 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
         // (Phase 1546; the item's own line is the one `first_line_in_flow`
         // finds in it.)
         if (box.style->is_inline_flex()) {
-            // The first item that has a baseline: its first line, or an image's
-            // bottom edge (a replaced item has no line, and its baseline is
-            // that edge). A block with no line has no baseline and is passed
-            // over, as the browser passes it over.
+            // The items in order-modified order (`order`, then document order),
+            // reversed for `row-reverse` (Phase 1546; CSS Flexbox 1 §8.5 and the
+            // browser's answer on that direction). The baseline is that of the
+            // first item participating in baseline alignment (`align-self:
+            // baseline`) when one has a baseline, and otherwise of the first item
+            // that has one: its first line, or an image's bottom edge. A block
+            // with no line has no baseline and is passed over.
+            std::vector<const LayoutBox*> items;
             for (const auto& ch : box.children) {
                 if (!ch || !ch->style) continue;
                 if (ch->style->is_out_of_flow() || ch->style->is_floated()) continue;
+                items.push_back(ch.get());
+            }
+            std::stable_sort(items.begin(), items.end(), [](const LayoutBox* a, const LayoutBox* b) {
+                return a->style->flex_order < b->style->flex_order;
+            });
+            if (box.style->flex_direction == FlexDirection::RowReverse) {
+                std::reverse(items.begin(), items.end());
+            }
+            auto baseline_of_item = [&](const LayoutBox* ch) -> std::optional<float> {
                 if (const auto found = first_line_in_flow(*ch, first_line_in_flow)) {
                     const float shift = found->shift_y + ch->relative_offset_y;
-                    return d.margin.top + d.border.top + d.padding.top +
-                           (found->line->rect.y - d.content.y - shift) +
-                           found->line->baseline;
+                    return (found->line->rect.y - d.content.y - shift) + found->line->baseline;
                 }
                 if (ch->box_type == BoxType::ImageNode) {
                     const auto border = ch->dimensions.border_box();
                     // The box's relative offset moves its dimensions as painted; the
                     // baseline is read from where the normal flow put it.
-                    return d.margin.top + d.border.top + d.padding.top +
-                           (border.y + border.height - ch->relative_offset_y - d.content.y);
+                    return (border.y + border.height - ch->relative_offset_y - d.content.y);
+                }
+                return std::nullopt;
+            };
+            for (const LayoutBox* ch : items) {
+                if (!ch->style->align_self_baseline) continue;
+                if (const auto at = baseline_of_item(ch)) {
+                    return d.margin.top + d.border.top + d.padding.top + *at;
+                }
+            }
+            for (const LayoutBox* ch : items) {
+                if (const auto at = baseline_of_item(ch)) {
+                    return d.margin.top + d.border.top + d.padding.top + *at;
                 }
             }
             return d.margin.top + d.border.top + d.padding.top + text_baseline(*box.style);

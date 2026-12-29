@@ -9,15 +9,17 @@ it sits on: the line is as high as the baseline is far from the box's top and bo
 Chromium 158.0.8127.0 with a `16px/20px serif` body and `line-height: 20px` on the
 block: `<span style="font-size:30px">a</span><span>b</span>` as the items of an
 `inline-flex` puts the block after at 25px, and the engine at 20px. Reversed, the
-browser has 20 and the engine 25. A block with no line is passed over; an image
-first is aligned by its bottom edge; a relatively positioned image is read where
-the normal flow put it.
+browser has 20 and the engine 25.
 
-Phase 1546 takes the baseline from the first in-flow item that has one: its first
-line, or an image's bottom edge. An `inline-flex` with no such item keeps the box's
-own font's baseline, as it did before.
+Phase 1546 takes the baseline from the first item in order-modified order (`order`, then
+document order), reversed for `row-reverse`, that has one: its first line, or an image's
+bottom edge. An item that participates in baseline alignment (`align-self: baseline`)
+and has a baseline gives it first. The three rules were found by the landing session's
+trial (Virel, 28 December 2026): `order`, `row-reverse` and the `align-self: baseline`
+sibling, each of which the first version answered wrong where `main` had them right.
 
-Still open, each its own row: `align-items: baseline` on the items of an `inline-flex`
-(the box is 20px where the browser has 25px); the rectangle of a span that is a flex
-item (35px where the browser has 20px, on `main` as here); and an empty `inline-flex`,
-which the browser aligns by its bottom edge and the engine by its own font's baseline.
+What the finding does not settle: layout does not place items by `order`, and does not
+baseline-align items for `align-self: baseline` or `align-items: baseline`, so those
+items are not where the browser has them, though the baseline reported is the browser's.
+A span that is a flex item has a 35px rectangle where the browser has 20px, and an empty
+`inline-flex` is not yet placed as the browser has it. These are not part of phase 1546.

@@ -24,8 +24,10 @@ spans is right too (25 in both).
 
 ## Files
 
-`src/layout/LayoutBox.cpp` (`inline_block_baseline`, and `first_line_in_flow`
-beside `last_line_in_flow`), `tests/suites/`
+`src/layout/LayoutBox.cpp` (`inline_block_baseline`, `first_line_in_flow` beside
+`last_line_in_flow`), `src/css/StyleResolver.cpp` and
+`include/litebird/css/StyleResolver.hpp` (`order` and `align-self: baseline` read as
+values, not placed), `tests/suites/`
 
 ## Described in
 
@@ -36,9 +38,9 @@ whose baseline Phase 1158 gave an `inline-flex` box
 
 ## Note
 
-Found while probing the remainder of row 1151, two inline items of an
-`inline-flex` in a line. Phase 1546 changes the baseline and nothing else; the
-pieces it leaves are named in its finding. `order` is parsed and not applied by layout, so the
-first item here is the first in document order, as the engine lays items out.
-`inline-grid` has the same shape of question (the first item of a grid's
-first row) and is not in this task.
+The landing session's trial of the first version (Virel, 28 December 2026) found three
+cases that `main` answered as the browser does and the first version did not: `order`,
+`row-reverse`, and a sibling with `align-self: baseline`. The second version reads those
+three values for the choice of baseline. It does not place items by them, which is
+[the task](1546-a-flex-containers-order-and-baseline-alignment-are-not-placed.md)'s
+work; this phase changes the baseline and what it reads, nothing else.

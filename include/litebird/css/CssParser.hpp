@@ -84,8 +84,14 @@ std::size_t declaration_end(std::string_view text, std::size_t from);
 /// it, and that frame has to be a `var(` call — so `func(a; b)` and
 /// `--x: { a: b }` stay (a block, a bracket and a plain parenthesis are not
 /// `var`), while `(var(a; b))`, `{ var(a; b) }` and `url(var(a;b))` do not. The
-/// name has to be `var` exactly — `varx(a; b)` and `myvar(a; b)` are ordinary
-/// functions — and it is read whichever way the page spells its case.
+/// name has to be `var` exactly, and it is read as a token: whichever way the page
+/// spells its case, with an escape spelling the character it stands for, and with
+/// the bracket standing at the end of the run and not after a number, an at-keyword
+/// or a hash — so `V\41R(a; b)` is `VAR(a; b)` and is refused, while `1var(a; b)`,
+/// `@var(a; b)` and `#var(a; b)` are ordinary text and are kept. It is the scan of
+/// `css_variable_call_at` in `litebird/css/CssText.hpp`, which the substitution
+/// reads through too: a value cannot be refused at one door for a reference that
+/// the same letters make at another.
 bool variable_call_invalid(std::string_view text);
 
 /// CSS Nesting: the prelude of a nested at-rule, written `@keyword rest` with

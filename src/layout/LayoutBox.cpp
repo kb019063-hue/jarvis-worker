@@ -2863,6 +2863,12 @@ void LayoutBox::layout_flex(float containing_width) {
         }
         in_flow.push_back(child);
     }
+    // CSS Flexbox 1 §5.4: the items are placed in `order`-modified document
+    // order. The sort is stable, so items with equal `order` keep their
+    // document order.
+    std::stable_sort(in_flow.begin(), in_flow.end(), [](const auto& a, const auto& b) {
+        return a->style->flex_order < b->style->flex_order;
+    });
 
     if (in_flow.empty()) {
         float h = (s.height >= 0.0f) ? s.height : std::max(0.0f, stretched_cross);

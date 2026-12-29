@@ -57,11 +57,15 @@ was the object itself:
 
 ## How it was verified
 
-- **`make wpt`: 19,952 of 21,080 subtests in 521 files, 1,128 listed, 0
-  unlisted.** The family reads **210 of 274 with 64 listed**: 33 `needs-server`
-  and 31 `no-xmlhttprequest`, in the three files that fetch a URL or open an
-  `XMLHttpRequest` — this runner serves no HTTP and has no XHR. `WPT_FLOOR` and
-  the ledger moved 19,735 → 19,952.
+- **`make wpt` on the merged tree: 20,080 of 21,117 subtests in 527 files, 1,037
+  listed, 0 unlisted.** Written first as 19,952 of 21,080 in 521 files on main
+  `6a524ddb8`, re-measured as 20,045 of 21,080 after the merge that kept main's
+  `Immutable` guard, and measured again at this head once the lot of seven landed
+  on main (`dom/abort` ahead of this family, 128 commits). The family reads **210
+  of 274 with 64 listed**: 33 `needs-server` and 31 `no-xmlhttprequest`, in the
+  three files that fetch a URL or open an `XMLHttpRequest` — this runner serves no
+  HTTP and has no XHR. `WPT_FLOOR` and the ledger moved 19,863 → 20,080, and the
+  rows main's `dom/abort` family added are still there beside this family's 64.
 - `tests/suites/1635-headers-object.cpp`: **31 cases pass**, and the subject of
   the suite did not exist before it (no `getSetCookie`, no iterators).
 - `make -j2 test`: the suites this change touches pass — the Streams API's leak

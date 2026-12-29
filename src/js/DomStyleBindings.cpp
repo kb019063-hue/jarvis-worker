@@ -16140,6 +16140,51 @@ bool generated_used_size(Realm& realm, const Element& element, const Block& bloc
         if (weight == "bold") font.weight = 700;
         else if (!weight.empty() && weight != "normal") font.weight = std::atoi(weight.c_str());
         font.family = value("font-family");
+        // The face layout measures this box's text in, which is not always
+        // the string the computed readout serializes. With no family
+        // declared anywhere -- not on this box's own block, not inherited
+        // from the element or an ancestor, by longhand, `font` shorthand
+        // or `all`, in the author entries or the user-agent layer --
+        // layout's style carries none (empty) and measurement takes the
+        // default face, while the readout answers the initial value,
+        // "serif": a different face here, and a floated `::before` read
+        // 10.6719px wide where Chromium 158 and a real floated element
+        // read 10.0781px (finding 1305, Phase 1575). `initial` stops the
+        // walk with none declared, as layout takes it; `inherit` and
+        // `unset` walk on, as they cascade.
+        if (font.family == "serif") {
+            // 1: a family is declared here; -1: `initial` (or a `revert`
+            // the user-agent layer does not answer) stops the walk with
+            // none declared; 0: keep walking to the parent.
+            const auto family_here = [](const Block& at) {
+                std::string declared_value;
+                if (declared_in(at, "font-family", declared_value) == Found::Yes) {
+                    const std::string keyword = ascii_lower(trim(declared_value));
+                    if (keyword == "initial") return -1;
+                    if (!keyword.empty() && keyword != "inherit" && keyword != "unset" &&
+                        keyword != "revert") {
+                        return 1;
+                    }
+                    if (keyword != "revert") return 0;
+                    const auto ua = at.user_agent.find("font-family");
+                    return ua != at.user_agent.end() && !ua->second.empty() ? 1 : -1;
+                }
+                const auto ua = at.user_agent.find("font-family");
+                return ua != at.user_agent.end() && !ua->second.empty() ? 1 : 0;
+            };
+            int outcome = family_here(block);
+            if (outcome == 0) outcome = family_here(own);
+            const Element* at = &element;
+            std::shared_ptr<Node> keep;
+            while (outcome == 0 && at) {
+                at = parent_element_of(*at, keep);
+                if (!at) break;
+                Block above;
+                compute_block(realm, *at, above, root);
+                outcome = family_here(above);
+            }
+            if (outcome <= 0) font.family.clear();
+        }
         const std::string style = value("font-style");
         font.italic = style == "italic" || style == "oblique";
         font.kerning = value("font-kerning") != "none";
@@ -16218,8 +16263,13 @@ bool generated_used_size(Realm& realm, const Element& element, const Block& bloc
         const std::string white_space = value("white-space");
         font.wrap = white_space != "nowrap" && white_space != "pre";
         font.newlines = white_space == "pre-line" || white_space == "pre-wrap" || white_space == "break-spaces";
-        // `normal` is what the layout takes it for (LayoutBox.cpp).
-        font.line_height = font.size * 1.25;
+        // `normal` is the face's own line height, what the layout takes
+        // it for (`effective_line_height` asks `normal_line_height` the
+        // same way, Phase 1198): 19px at 16px in the default face, where
+        // the flat 1.25em this fallback said read 20 -- on every face, not
+        // only the default (finding 1305, Phase 1575).
+        font.line_height = FontRenderer::instance().normal_line_height(
+            static_cast<float>(font.size), font.weight, font.family, font.italic, 5);
         const std::string line_height = value("line-height");
         std::size_t at = 0;
         double number = 0;

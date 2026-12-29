@@ -6,8 +6,11 @@ constructor exists, and `Response.error()`, `Response.redirect(url, status)` and
 where Chromium answers a network-error response, a redirect with a Location header, and a JSON
 response.
 
-**Still open:** the three static methods of Fetch §5.5, with the headers guard "immutable" that the
-first and second answer with (a change of their headers throws a `TypeError`, as Chromium's does).
+**Done in Phase 1627** ([phase](../phases/1627-response-error-redirect-and-json-answer-what-the-browser-does.md),
+[finding](../findings/1627-response-statics-were-not-functions.md)): the three statics, and the
+immutable headers of the first two (a change throws a `TypeError`, as Chromium's does). What stays
+open is named in the phase: a relative URL in `Response.redirect` needs a page with a base, and the
+status range of the constructor's own `status`.
 
 ## Files
 

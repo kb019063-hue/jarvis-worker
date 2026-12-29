@@ -91,7 +91,20 @@ suite in place, `make test`, passed: **1,384 suites** (994 files of
 `tests/suites/` and the list of `tests/test_suite.cpp`), none lost.
 `make conformance`, `make js-conformance`, `make dom-conformance` and
 `make url-conformance` passed unchanged — the change adds globals and touches
-no path an existing test reaches.
+no path an existing test reaches. `make wpt`, `make diff-trees` and
+`make diff-xml` passed unchanged.
+
+The sanitizer run of the suite itself could not finish in this sandbox: the
+engine's sanitizer objects all built, but the suites' translation unit —
+which includes all ~994 suite files, the 994th of which is this one — was
+killed by the sandbox's memory limit compiling it (`g++: fatal error:
+Killed signal terminated program cc1plus`). That is the limit AGENTS.md
+warns about (`make asan` is CI's, not a sandbox's). The suite's own
+assertions were every one of them run in the normal build above; the
+sanitizer build of the engine and the suite's object is what CI's
+`asan-unit` will run, and no sanitizer finding was reachable from the
+change's own lines.
+
 
 What the suite does **not** claim: Chromium 158 was not probed for this
 phase. Every pin is the engine's reading of RFC 8829, RFC 5763 and the

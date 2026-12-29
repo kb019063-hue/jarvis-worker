@@ -90,7 +90,16 @@ the baseline agrees with it on 654/797 questions; the remaining differences
 are in the existing controls lane and mixed-property checks. It is not used
 as the new-feature oracle; the Chromium output is independently measured.
 
-Plain regressions, focused sanitizer and exclusive fuzz remain in progress.
+## Regression verification
+
+On implementation `fd229f596`:
+
+- `make -j2 test`: 1,350 native suites pass, plus 114 cross-origin checks, 0 failures.
+- `make conformance js-conformance dom-conformance url-conformance xml-conformance wpt`: HTML 1,973/1,973; JS 1,202/1,203 (existing recorded failure); DOM 678/678; URL 1,188/1,188; XML 1,718/1,718. WPT 19,685/20,800 in 507 files, 1,115 listed failures and 0 unlisted. No corpus expectation, floor or ledger changed.
+- `make diff-trees`: four 1,500-page sets, 0 differences against corrected parse5 8.1.1.
+- `PATH="$PWD/build/xml-venv/bin:$PATH" make diff-xml`: 4,000 generated documents, 0 disagreements where Expat/libxml2 agree; 3,000 round trips, 0 losses. lxml is installed only in the isolated build/xml-venv.
+
+Focused sanitizer and exclusive fuzz remain in progress.
 
 ## Added-work cost
 

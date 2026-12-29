@@ -37,6 +37,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <iomanip>
 #include <sstream>
 #include <functional>
 #include <limits>
@@ -346,19 +347,24 @@ int svg_opacity_classify(const litebird::CalcNode& node) {
     return litebird::calc_classify(copy);
 }
 
-bool svg_opacity_calc_units(const litebird::CalcNode& node, bool length = false) {
+bool svg_opacity_calc_units(const litebird::CalcNode& node, bool length = false, bool sign_argument = false) {
     if (svg_opacity_classify(node) == 2) return false;
     if (node.kind == litebird::CalcNode::Dimension && node.unit != "%") {
         std::string key;
         double factor = 0.0;
         if (!length || !litebird::calc_detail::folded_unit(node.unit, key, factor)) return false;
-        return key != "s" && key != "deg";
+        return (key != "s" && key != "deg") || sign_argument;
     }
     if (node.kind == litebird::CalcNode::Function) {
         if (node.function == "sibling-index" || node.function == "sibling-count") return node.children.empty();
         if (node.function == "calc" || node.function == "abs" || node.function == "sign") {
             if (node.children.size() != 1) return false;
-            if (node.function == "sign") length = true; // sign() returns a number even for a length
+            if (node.function == "sign") {
+                if (litebird::calc_detail::type_mask(node.children.front()) == 0 &&
+                    svg_opacity_classify(node.children.front()) != 0) return false;
+                length = true; // sign() returns a number even for a typed argument
+                sign_argument = true;
+            }
         } else if (node.function == "min" || node.function == "max") {
             if (node.children.empty()) return false;
         } else if (node.function == "clamp") {
@@ -367,7 +373,7 @@ bool svg_opacity_calc_units(const litebird::CalcNode& node, bool length = false)
     }
     if (node.kind == litebird::CalcNode::Product && svg_opacity_classify(node) == 0 &&
         litebird::has_dimension_quotient(node)) length = true;
-    for (const auto& child : node.children) if (!svg_opacity_calc_units(child, length)) return false;
+    for (const auto& child : node.children) if (!svg_opacity_calc_units(child, length, sign_argument)) return false;
     return true;
 }
 
@@ -378,6 +384,9 @@ bool svg_opacity_eval(const std::string& text, double& number, const litebird::C
     // Check types before making percentages a share of one: mixing `50%` and
     // `.25` is invalid, but min()/max()/clamp()/sign() of percentages is valid.
     const auto percentages = [](auto&& self, litebird::CalcNode& node) -> void {
+        // In sign(), a percentage stays dimensional: `sign(1px - 50%)` is
+        // evaluated against 100, not a subtraction of a number from a length.
+        if (node.kind == litebird::CalcNode::Function && node.function == "sign") return;
         if (node.kind == litebird::CalcNode::Product && svg_opacity_classify(node) == 0 &&
             litebird::has_dimension_quotient(node)) return;
         if (node.kind == litebird::CalcNode::Dimension && node.unit == "%") {
@@ -394,6 +403,14 @@ bool svg_opacity_eval(const std::string& text, double& number, const litebird::C
     if (!litebird::calc_eval(root, opacity_ctx, result) || result.dimension) return false;
     number = result.number;
     return true;
+}
+
+// Number slots give percentages in sign() the fixed 100-point hint that
+// Chromium 158 uses, independent of layout (Phase 1570).
+litebird::CalcContext number_slot_calc_context(const litebird::CalcContext& ctx) {
+    litebird::CalcContext number = ctx;
+    number.percent_basis = 100.0;
+    return number;
 }
 
 bool is_function_value(const std::string& lower, const char* name) {
@@ -3416,6 +3433,17 @@ std::string content_with_spaced_slash(const std::string& value) {
     return l + " / " + r;
 }
 
+// Phase 1552. `object-position` is one `<position>` (CSS Images 3 §4.3) and it
+// was read back as the text that was written: `center` where Chromium 158
+// answers `center center` for the declaration and `50% 50%` for the computed
+// value, `right 10px bottom 20px` where the computed value is
+// `calc(100% - 10px) calc(100% - 20px)`, and `left 10px top` -- which Chromium
+// refuses -- as a declaration of its own. `written` says which of the two doors
+// is asking: the stored (declared) form keeps keywords and the two-edge form,
+// the computed one folds each keyword to its percentage and each far edge to
+// `100%` minus its length.
+bool object_position_text(const std::string& text, bool written, std::string& out);
+
 // Checks `text` against what `property` accepts and gives it back the way
 // it is stored. False when the declaration must be dropped. EOF recovery is
 // only for a declaration's original input, not text produced by later var()
@@ -3515,6 +3543,16 @@ bool normalize_value(const std::string& property, const std::string& text, std::
         }
         if (changed) {
             out = normalized;
+            return true;
+        }
+    }
+    if (property == "object-position") {
+        // Phase 1552: one `<position>`, kept as the pair Chromium keeps, and
+        // refused when Chromium refuses it (`left 10px top`, `10px 20px 30px`).
+        std::string stored;
+        if (!object_position_text(value, true, stored)) return false;
+        if (stored != trim(value)) {
+            out = stored;
             return true;
         }
     }
@@ -3813,6 +3851,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                 // written, as the references keep it: `line-height: calc(10px /
                 // 2em)` reads back as written and computes `5px` (Phase 1463,
                 // and Phase 3691's `length_over_length` before it).
+                if (litebird::canonicalize_number_abs_sign(lower, out)) return true;
                 if (keeps_quotient(lower, litebird::calc_detail::kNumber)) {
                     out = value;
                     return true;
@@ -3898,26 +3937,19 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                     if (!svg_opacity_operator_spacing(lower) || !litebird::calc_parse(lower, root) ||
                         !svg_opacity_calc_units(root)) return false;
                 }
+                if (!svg_opacity_property(property)) {
+                    // A calculation that makes a length or a percentage is no
+                    // number: only opacity also takes a percentage. `sign()`
+                    // itself returns a number, even when its argument is a
+                    // percentage, length, time or angle (Phase 1570).
+                    litebird::CalcNode tree;
+                    if (litebird::calc_parse(lower, tree) &&
+                        litebird::calc_detail::type_mask(tree) != litebird::calc_detail::kNumber) return false;
+                }
+                if (litebird::canonicalize_number_abs_sign(lower, out)) return true;
                 if (keeps_quotient(lower, litebird::calc_detail::kNumber)) {
                     out = value;
                     return true;
-                }
-                if (!svg_opacity_property(property)) {
-                    // A calculation that makes a length is no number: the slot
-                    // refuses it, where the text used to be kept as written
-                    // (`opacity: calc(2px / 1em * 1px)` is `""` and `1` in
-                    // Chromium 158, Phase 1475).
-                    litebird::CalcNode tree;
-                    if (litebird::calc_parse(lower, tree)) {
-                        const unsigned mask = litebird::calc_detail::type_mask(tree);
-                        // A number, or the percentage `opacity` also takes; a
-                        // length, a time or an angle is no number at all.
-                        if (mask == 0u ||
-                            (mask & ~(litebird::calc_detail::kNumber |
-                                      litebird::calc_detail::kPercent)) != 0u) {
-                            return false;
-                        }
-                    }
                 }
                 litebird::CalcTriple triple;
                 if (litebird::calc_eval_text(lower, litebird::CalcContext{}, triple) && !triple.dimension) {
@@ -4019,6 +4051,8 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                 // (CSS Values 4 §10.1): `calc( 1+2 )` is refused.
                 if (!litebird::calc_detail::operator_spacing_ok(math)) return false;
                 const unsigned mask = litebird::calc_detail::type_mask(root);
+                if ((mask == litebird::calc_detail::kNumber || mask == litebird::calc_detail::kPercent) &&
+                    litebird::canonicalize_number_abs_sign(math, out)) return true;
                 if (mask == litebird::calc_detail::kNumber && litebird::has_dimension_quotient(root)) {
                     out = value;
                     return true;
@@ -4122,6 +4156,189 @@ bool normalize_value(const std::string& property, const std::string& text, std::
         }
     }
     return false;
+}
+
+namespace {
+
+// The words a `<position>` component can be, and the axis each one names.
+// `center` names no axis of its own: it takes whichever one is left.
+enum class PositionAxis { Centre, Horizontal, Vertical };
+
+bool position_word(const std::string& word, PositionAxis& axis, bool& far, std::string& percent) {
+    if (word == "center") { axis = PositionAxis::Centre; percent = "50%"; return true; }
+    if (word == "left") { axis = PositionAxis::Horizontal; far = false; percent = "0%"; return true; }
+    if (word == "right") { axis = PositionAxis::Horizontal; far = true; percent = "100%"; return true; }
+    if (word == "top") { axis = PositionAxis::Vertical; far = false; percent = "0%"; return true; }
+    if (word == "bottom") { axis = PositionAxis::Vertical; far = true; percent = "100%"; return true; }
+    return false;
+}
+
+// A number this engine can add up: `10px`, `50%`, `0px`. Anything else (a
+// `calc()`, an `em`) is a length the fold below writes as it stands.
+bool position_number(const std::string& text, double& value, bool& percent) {
+    if (text.empty()) return false;
+    std::size_t at = 0;
+    if (!parse_css_number(text, at, value)) return false;
+    const std::string unit = text.substr(at);
+    percent = unit == "%";
+    return percent || unit == "px";
+}
+
+std::string position_decimal(double value) {
+    std::ostringstream out;
+    out << std::setprecision(6) << value;
+    std::string text = out.str();
+    if (text.find('.') != std::string::npos) {
+        while (!text.empty() && text.back() == '0') text.pop_back();
+        if (!text.empty() && text.back() == '.') text.pop_back();
+    }
+    return text;
+}
+
+// What a far edge computes to: `right 10px` is `calc(100% - 10px)`, `right 50%`
+// is `50%` and `right 0px` is `100%` (Chromium 158, measured).
+std::string position_far(const std::string& text) {
+    double value = 0;
+    bool percent = false;
+    if (position_number(text, value, percent)) {
+        if (value == 0) return "100%";
+        if (percent) return position_decimal(100.0 - value) + "%";
+        return "calc(100% - " + text + ")";
+    }
+    return "calc(100% - " + text + ")";
+}
+
+// One `<position>` as the stored value (keywords kept, `center` filling the
+// axis a lone word leaves) or as the computed one (every keyword a percentage,
+// every far edge folded).
+bool object_position_one(const std::vector<std::string>& words, bool written, std::string& out) {
+    const auto canonical = [](const std::string& word, std::string& text) {
+        std::string value;
+        if (!normalize_value("width", word, value)) return false;
+        text = value;
+        return true;
+    };
+    const std::size_t count = words.size();
+    if (count == 1) {
+        PositionAxis axis = PositionAxis::Centre;
+        bool far = false;
+        std::string percent;
+        if (position_word(words[0], axis, far, percent)) {
+            if (written) {
+                out = axis == PositionAxis::Vertical ? "center " + words[0]
+                                                     : words[0] + " center";
+                return true;
+            }
+            out = axis == PositionAxis::Vertical ? "50% " + percent : percent + " 50%";
+            return true;
+        }
+        std::string value;
+        if (!canonical(words[0], value)) return false;
+        out = written ? value + " center" : value + " 50%";
+        return true;
+    }
+    if (count == 2) {
+        PositionAxis first_axis = PositionAxis::Centre, second_axis = PositionAxis::Centre;
+        bool ignored_far = false;
+        std::string first_percent, second_percent;
+        const bool first_word = position_word(words[0], first_axis, ignored_far, first_percent);
+        const bool second_word = position_word(words[1], second_axis, ignored_far, second_percent);
+        if (first_word && second_word) {
+            // Two keywords: the horizontal one first, `center` taking the axis
+            // the other leaves (`top left` is `left top`, `center right` is
+            // `right center`, `center bottom` stays). Computed, each one is its
+            // percentage and `center` is `50%`.
+            // Two keywords on one axis are no position: `left right`, `top
+            // bottom` and `top top` are all refused by Chromium 158.
+            if (first_axis != PositionAxis::Centre && first_axis == second_axis) return false;
+            const auto horizontal_of = [&](bool& named) -> std::string {
+                if (first_axis == PositionAxis::Horizontal) { named = true; return words[0]; }
+                if (second_axis == PositionAxis::Horizontal) { named = true; return words[1]; }
+                named = false;
+                return "center";
+            };
+            const auto vertical_of = [&](bool& named) -> std::string {
+                if (first_axis == PositionAxis::Vertical) { named = true; return words[0]; }
+                if (second_axis == PositionAxis::Vertical) { named = true; return words[1]; }
+                named = false;
+                return "center";
+            };
+            const auto percent_of = [&](const std::string& word) {
+                if (word == "center") return std::string("50%");
+                if (word == "left" || word == "top") return std::string("0%");
+                return std::string("100%");
+            };
+            bool horizontal_named = false, vertical_named = false;
+            const std::string horizontal = horizontal_of(horizontal_named);
+            const std::string vertical = vertical_of(vertical_named);
+            out = written ? horizontal + " " + vertical
+                          : percent_of(horizontal) + " " + percent_of(vertical);
+            return true;
+        }
+        // A keyword and a number: the keyword names its own axis and the
+        // number is the other one, as written. A vertical keyword with no
+        // horizontal one before it (`top 10px`) is no position at all, which is
+        // what Chromium refuses.
+        if (first_word && !second_word) {
+            if (first_axis == PositionAxis::Vertical) return false;
+            std::string value;
+            if (!canonical(words[1], value)) return false;
+            out = written ? words[0] + " " + value
+                          : (first_axis == PositionAxis::Centre ? "50% " + value
+                                                                : first_percent + " " + value);
+            return true;
+        }
+        if (!first_word && second_word) {
+            std::string value;
+            if (!canonical(words[0], value)) return false;
+            out = written ? value + " " + words[1]
+                          : (second_axis == PositionAxis::Centre ? value + " 50%"
+                                                                 : value + " " + second_percent);
+            return true;
+        }
+        std::string x, y;
+        if (!canonical(words[0], x) || !canonical(words[1], y)) return false;
+        out = x + " " + y;
+        return true;
+    }
+    if (count == 4) {
+        // Two `<edge> <length>` pairs, in either order, written horizontal
+        // first; computed, a near edge keeps its length and a far one is
+        // folded into `100%`.
+        std::string horizontal, vertical;
+        for (std::size_t i = 0; i + 1 < count; i += 2) {
+            PositionAxis axis = PositionAxis::Centre;
+            bool far = false;
+            std::string percent;
+            if (!position_word(words[i], axis, far, percent) || axis == PositionAxis::Centre) return false;
+            std::string value;
+            if (!canonical(words[i + 1], value)) return false;
+            const std::string resolved = written ? words[i] + " " + value
+                                                 : (far ? position_far(value) : value);
+            if (axis == PositionAxis::Horizontal) {
+                if (!horizontal.empty()) return false;
+                horizontal = resolved;
+            } else {
+                if (!vertical.empty()) return false;
+                vertical = resolved;
+            }
+        }
+        if (horizontal.empty() || vertical.empty()) return false;
+        out = horizontal + " " + vertical;
+        return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+bool object_position_text(const std::string& text, bool written, std::string& out) {
+    const std::vector<std::string> words = split_components(trim(text));
+    if (words.empty() || words.size() > 4) return false;
+    std::vector<std::string> lowered;
+    lowered.reserve(words.size());
+    for (const auto& word : words) lowered.push_back(ascii_lower(word));
+    return object_position_one(lowered, written, out);
 }
 
 // Splits a value on whitespace that is not inside parentheses or quotes.
@@ -10776,7 +10993,9 @@ bool flex_number(const std::string& part, std::string& word) {
         word = part;
         return true;
     }
-    if (litebird::calc_classify(ast) != 0) return false; // a <length-percentage> calc is not a number
+    if (litebird::calc_classify(ast) != 0 ||
+        litebird::calc_detail::type_mask(ast) != litebird::calc_detail::kNumber) return false;
+    if (litebird::canonicalize_number_abs_sign(part, word)) return true;
     litebird::CalcTriple triple;
     if (litebird::calc_eval(ast, litebird::CalcContext{}, triple) && !triple.dimension) {
         word = "calc(" + litebird::calc_num_text(triple.number) + ")";
@@ -11148,6 +11367,9 @@ struct Matched {
     /// before the specificity is compared; for the author origin's
     /// `!important` declarations the order is the other way round.
     std::vector<int> css_layer;
+    /// True for a `::part()` rule of the host's tree (CSS Shadow Parts §3): an
+    /// outer context to the element's own rules (CSS Scoping 1 §3.3).
+    bool from_outer_tree{false};
 };
 
 // ---------------------------------------------------------------------------
@@ -11443,10 +11665,19 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     // A generic lambda that calls itself, not a std::function: this runs once
     // per rule of every sheet for every element, and the indirection of a
     // std::function was most of what the cascade cost over a flat sheet.
+    // `::part()` (CSS Shadow Parts §3): while `outer_parts_mode` is set, the
+    // sheets walked are the host's tree, and the only rules that count are the
+    // ones whose subject is a `::part()` of one of `outer_part_names`, matched
+    // by the shadow host `outer_part_host` (in its own tree `outer_part_tree`).
+    bool outer_parts_mode = false;
+    std::vector<std::string> outer_part_names;
+    const Element* outer_part_host = nullptr;
+    const Element* outer_part_tree = nullptr;
     auto consider_style = [&](auto& self, const SheetRule& rule, int layer, const std::vector<int>& css_layer) -> void {
         // A nested at-rule group is asked here as the sheet's own are below:
         // its condition decides, and its children are looked into where it
         // was written. A group nested in a group is asked the same way.
+        const Element& query_element = outer_parts_mode ? *outer_part_host : element;
         if (rule.is_media()) {
             if (media_rule_matches(rule, owner_doc, viewport_width, viewport_height,
                                    device_width, device_height)) {
@@ -11463,9 +11694,24 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
             return;
         }
         if (rule.is_container()) {
-            if (container_rule_matches(realm, rule, element)) {
+            if (container_rule_matches(realm, rule, query_element)) {
                 for (const auto& child : rule.children)
                     if (child) self(self, *child, layer, css_layer);
+            }
+            return;
+        }
+        if (outer_parts_mode) {
+            const long specificity = rule.selector.matching_specificity_for_part(
+                *outer_part_host, outer_part_names, nullptr, outer_part_tree, true);
+            if (specificity >= 0) {
+                for (const auto& declaration : rule.declarations) {
+                    matched.push_back({declaration.important ? layer + 3 : layer, specificity, &declaration});
+                    matched.back().css_layer = css_layer;
+                    matched.back().from_outer_tree = true;
+                }
+            }
+            for (const auto& nested : rule.nested) {
+                if (nested) self(self, *nested, layer, css_layer);
             }
             return;
         }
@@ -11722,6 +11968,45 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         }
     }
 
+    // `::part()` (CSS Shadow Parts §3): an element of a shadow tree whose
+    // `part` names a part is styled by the rules of the host's tree that name
+    // it. Those sheets are the host's own tree's, collected the way the tree of
+    // the element was, and walked in `outer_parts_mode` only.
+    if (pseudo_element.empty() && !element.is_foreign() && element.has_attribute("part")) {
+        const auto* shadow = dynamic_cast<const ShadowRoot*>(root);
+        const std::shared_ptr<Element> host = shadow ? shadow->host() : nullptr;
+        const Node* outer_root = host ? tree_root_of(*host) : nullptr;
+        if (outer_root) {
+            std::string token;
+            for (const char c : element.get_attribute("part") + " ") {
+                if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') {
+                    if (!token.empty()) outer_part_names.push_back(token);
+                    token.clear();
+                } else {
+                    token += c;
+                }
+            }
+            if (!outer_part_names.empty()) {
+                outer_part_host = host.get();
+                outer_part_tree = tree_host_of(*host);
+                outer_parts_mode = true;
+                style_elements_of(realm, *outer_root);
+                for (std::size_t i = 0; i < part.style_sheets.size(); ++i) {
+                    const Element* owner = i < part.style_elements.size() ? part.style_elements[i].get() : nullptr;
+                    if (owner) {
+                        if (const std::string* type = owner->attribute("type")) {
+                            if (!DocumentStyles::is_css_type_attr(*type)) continue;
+                        }
+                        if (part.is_disabled(part.style_sheets[i].get())) continue;
+                        if (!media_text_matches(part.style_sheets[i]->media_text, owner_doc)) continue;
+                    }
+                    collect(*part.style_sheets[i], 1);
+                }
+                outer_parts_mode = false;
+            }
+        }
+    }
+
     // What a script adopted (`document.adoptedStyleSheets`), after the
     // document's own sheets, which is the order CSSOM gives them: a later
     // adopted rule beats an earlier one at equal specificity, and both beat
@@ -11902,14 +12187,19 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
             if (important ? layer_below(a.css_layer, b.css_layer) : layer_below(b.css_layer, a.css_layer))
                 return false;
         }
-        if (a.from_host_tree != b.from_host_tree) {
-            // CSS Scoping 1 §3.3, at an equal layer: for a normal
-            // declaration the outer tree wins, for an `!important` one the
-            // inner tree wins — the host-tree rule sorts first in the one
-            // case and last in the other, and every other comparison is as
-            // it was.
+        if (a.from_host_tree != b.from_host_tree || a.from_outer_tree != b.from_outer_tree) {
+            // CSS Scoping 1 §3.3, at an equal layer: for a normal declaration
+            // the outer tree wins and for an `!important` one the inner tree
+            // wins. A `:host` rule of the element's own tree ranks as the
+            // inner tree and a `::part()` rule of the host's tree as the outer
+            // one; every other comparison is as it was.
             const bool important = a.layer >= 3;
-            return important ? b.from_host_tree : a.from_host_tree;
+            const auto context = [important](const Matched& m) {
+                if (m.from_host_tree) return important ? 2 : 0;
+                if (m.from_outer_tree) return important ? 0 : 2;
+                return 1;
+            };
+            if (context(a) != context(b)) return context(a) < context(b);
         }
         return a.specificity < b.specificity;
     });
@@ -12197,6 +12487,13 @@ std::string px_text(double value) {
     std::string text = buffer;
     if (text == "-0") text = "0";
     return text + "px";
+}
+
+// A line-height number/percentage is converted to pixels, but Chromium 158
+// still serializes that result as a CSS number (1.6e+07px, not 16000000px).
+std::string line_height_number_px(double value) {
+    if (std::isfinite(value) && std::fabs(value) >= 1e6) return format_number(value) + "px";
+    return px_text(value);
 }
 
 // A length whose size does not depend on anything else, in px.
@@ -12733,6 +13030,26 @@ std::string inset_partner(const std::string& name, const std::string& writing_mo
     if (suffix == block_end) return "inset-block-end";
     if (suffix == inline_start) return "inset-inline-start";
     if (suffix == inline_end) return "inset-inline-end";
+    return std::string();
+}
+
+// CSS Logical 1 §4 and CSS Writing Modes 3 §6: the inline axis is horizontal
+// in `horizontal-tb` and vertical in every other mode, so a min or max size
+// has exactly one physical partner -- `inline-size` is the width in one mode
+// and the height in the other, `block-size` the other way round. The bare
+// numbers mean the same value in either spelling, which is why one table
+// answers both directions.
+std::string size_bound_partner(const std::string& name, const std::string& writing_mode) {
+    const std::string mode = ascii_lower(writing_mode);
+    const bool horizontal = one_of(mode, {"horizontal-tb", "lr", "lr-tb", "rl", "rl-tb"});
+    if (name == "min-inline-size") return horizontal ? "min-width" : "min-height";
+    if (name == "min-block-size") return horizontal ? "min-height" : "min-width";
+    if (name == "max-inline-size") return horizontal ? "max-width" : "max-height";
+    if (name == "max-block-size") return horizontal ? "max-height" : "max-width";
+    if (name == "min-width") return horizontal ? "min-inline-size" : "min-block-size";
+    if (name == "min-height") return horizontal ? "min-block-size" : "min-inline-size";
+    if (name == "max-width") return horizontal ? "max-inline-size" : "max-block-size";
+    if (name == "max-height") return horizontal ? "max-block-size" : "max-inline-size";
     return std::string();
 }
 
@@ -14197,6 +14514,20 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         }
         return join_strings(computed, ", ");
     }
+    if (name == "object-position") {
+        // Phase 1552: one `<position>`, computed as Chromium computes one --
+        // `center` is `50% 50%`, `left 10px` is `0% 10px`, and a far edge is
+        // folded into `100%` (`right 10px` is `calc(100% - 10px)`). A value the
+        // grammar refuses never reaches here (the declaration is dropped), and
+        // a global keyword is the cascade's to answer, so it is left below.
+        const std::string lowered = ascii_lower(trim(value));
+        if (!lowered.empty() && lowered != "inherit" && lowered != "initial" && lowered != "unset" &&
+            lowered != "revert" && lowered != "revert-layer") {
+            std::string computed;
+            if (object_position_text(lowered, false, computed)) return computed;
+            return std::string("50% 50%");
+        }
+    }
     if (name == "background-position") {
         // A background layer always has a position: the declaration may leave
         // it out (`background: none, none red`), and the computed value is then
@@ -14369,7 +14700,8 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         }
         if (!litebird::grid_calc_family(lower).empty()) {
             litebird::CalcTriple triple;
-            if (litebird::calc_eval_text(lower, ensure_calc_ctx(), triple) && !triple.dimension) {
+            if (litebird::calc_eval_text(lower, number_slot_calc_context(ensure_calc_ctx()), triple) &&
+                !triple.dimension) {
                 return format_number(std::max(0.0, triple.number));
             }
             return value;
@@ -14447,7 +14779,7 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         const std::string& text = value;
         if (!litebird::grid_calc_family(ascii_lower(text)).empty()) {
             litebird::CalcTriple triple;
-            if (litebird::calc_eval_text(ascii_lower(text), ensure_calc_ctx(), triple) &&
+            if (litebird::calc_eval_text(ascii_lower(text), number_slot_calc_context(ensure_calc_ctx()), triple) &&
                 !triple.dimension) {
                 const double clamped = std::min(1000.0, std::max(1.0, triple.number));
                 return litebird::calc_num_text(std::floor(clamped * 4.0) / 4.0);
@@ -14531,7 +14863,9 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         // block — is left to the rest of this function, which knows the
         // bases a `line-height` has and the pieces of a length.
         litebird::CalcTriple triple;
-        if (litebird::calc_eval_text(lower, ensure_calc_ctx(), triple)) {
+        const litebird::CalcContext& context = ensure_calc_ctx();
+        const bool number_sign = name == "line-height" && lower.find("sign(") != std::string::npos;
+        if (litebird::calc_eval_text(lower, number_sign ? number_slot_calc_context(context) : context, triple)) {
             // A `line-height` that a math function reduces to a bare number
             // computes to the length that number makes of the element's own
             // font size (CSS 2.1 §10.8.1), as a bare number does: `min(1,
@@ -14543,7 +14877,10 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
             // it is multiplied.
             if (!triple.dimension && name == "line-height") {
                 const double size = font_size_px(realm, subject, &block);
-                return px_text(std::max(0.0, triple.number * size));
+                return line_height_number_px(std::max(0.0, triple.number * size));
+            }
+            if (triple.dimension && triple.percent != 0 && triple.px == 0 && name == "line-height") {
+                return line_height_number_px(std::max(0.0, triple.percent / 100.0 * font_size_px(realm, from, &block)));
             }
             if (triple.dimension && triple.percent == 0) {
                 text = (name == "flex-basis" && triple.px < 0) ? "0px" : px_text(triple.px);
@@ -14555,12 +14892,14 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         // stays as written — the plain-number paths handle those, save in a
         // `line-height`, where a number is a length.
         litebird::CalcTriple triple;
-        if (!litebird::calc_eval_text(lower, ensure_calc_ctx(), triple)) return value;
+        const litebird::CalcContext& context = ensure_calc_ctx();
+        const bool number_sign = name == "line-height" && lower.find("sign(") != std::string::npos;
+        if (!litebird::calc_eval_text(lower, number_sign ? number_slot_calc_context(context) : context, triple)) return value;
         if (!triple.dimension) {
             if (name == "line-height") {
                 // A number line-height is inherited as a number, so the
                 // recipient's own font size is the basis.
-                return px_text(std::max(0.0, triple.number * font_size_px(realm, subject, &block)));
+                return line_height_number_px(std::max(0.0, triple.number * font_size_px(realm, subject, &block)));
             }
             return value;
         }
@@ -14577,7 +14916,7 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         // getComputedStyle went on quoting the declaration.
         if (name == "line-height" && triple.percent != 0) {
             const double length = triple.px + triple.percent / 100.0 * font_size_px(realm, subject, &block);
-            if (length >= 0.0) return px_text(length);
+            if (length >= 0.0) return line_height_number_px(length);
             return value;  // a negative line-height is not a length anybody can use
         }
         if (triple.percent != 0) {
@@ -14599,8 +14938,8 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         // A bare number is inherited as a number and multiplies the font
         // size of whoever has it; a percentage is of the font size where it
         // was declared, and is inherited as that length.
-        if (unit.empty()) return px_text(number * font_size_px(realm, subject, &block));
-        if (unit == "%") return px_text(number / 100 * font_size_px(realm, from, &block));
+        if (unit.empty()) return line_height_number_px(number * font_size_px(realm, subject, &block));
+        if (unit == "%") return line_height_number_px(number / 100 * font_size_px(realm, from, &block));
     }
     if (name == "line-height") {
         // `calc()`, `min()`, `max()` and `clamp()` in a `line-height` are
@@ -15039,6 +15378,32 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
             }
         }
     }
+    static const char* const kSizeBoundNames[] = {"min-width", "min-height", "min-inline-size",
+                                                   "min-block-size", "max-width", "max-height",
+                                                   "max-inline-size", "max-block-size"};
+    if (one_of(name, {kSizeBoundNames[0], kSizeBoundNames[1], kSizeBoundNames[2], kSizeBoundNames[3],
+                      kSizeBoundNames[4], kSizeBoundNames[5], kSizeBoundNames[6], kSizeBoundNames[7]})) {
+        // A min or max size and its other spelling are one value (CSS Logical 1
+        // §4): `min-inline-size: 11px` in a horizontal mode *is* `min-width:
+        // 11px`, whichever one a script asks, and the declaration applied last
+        // answers both -- Chromium 158 reads `min-width: 10px; min-inline-size:
+        // 11px` as `11px` and the two in the other order as `10px`, the rule
+        // Phase 809 gave the margins and Phase 917 the insets. A logical name
+        // nothing declared answers its physical partner, which is where the
+        // initial `auto` (and the zero Phase 1504 gives it) is.
+        const std::string writing_mode = computed_longhand(realm, element, block, "writing-mode", depth + 1);
+        const std::string mapped_name = size_bound_partner(name, writing_mode);
+        if (!mapped_name.empty()) {
+            const Entry* own_entry = declared_entry_for(block, name);
+            const Entry* mapped_entry = declared_entry_for(block, mapped_name);
+            const bool asked_is_logical = name.rfind("min-inline", 0) == 0 || name.rfind("min-block", 0) == 0 ||
+                                          name.rfind("max-inline", 0) == 0 || name.rfind("max-block", 0) == 0;
+            if ((mapped_entry && (!own_entry || mapped_entry->cascade_order > own_entry->cascade_order)) ||
+                (!own_entry && asked_is_logical)) {
+                return computed_longhand(realm, element, block, mapped_name, depth + 1);
+            }
+        }
+    }
     const bool margin_or_padding_longhand = one_of(name, {
         "margin-top", "margin-right", "margin-bottom", "margin-left",
         "margin-block-start", "margin-block-end", "margin-inline-start", "margin-inline-end",
@@ -15275,7 +15640,8 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
     // reads `0px`. A generated box is an item of the box its originating
     // element made, so `::before` of a flex item is `0px` where the item
     // itself is `auto` (task 930's first bullet, row 930).
-    if (one_of(name, {"min-width", "min-height"}) && ascii_lower(trim(value)) == "auto") {
+    if (one_of(name, {"min-width", "min-height", "min-inline-size", "min-block-size"}) &&
+        ascii_lower(trim(value)) == "auto") {
         const bool item = block.generated ? generated_box_is_item(realm, element, depth)
                                           : element_is_flex_or_grid_item(realm, element, depth);
         if (!item) return "0px";
@@ -15453,10 +15819,12 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
             if (lower == "normal") {
                 number = 1.0;
                 known = true;
-            } else if (lower.find("calc(") != std::string::npos) {
+            } else if (!litebird::grid_calc_family(lower).empty()) {
                 litebird::CalcTriple triple;
+                const auto context = make_calc_context(realm, element, font_size_px(realm, element, &block),
+                                                       root_font_size(realm, element), block.orphan);
                 if (litebird::calc_detail::operator_spacing_ok(lower) &&
-                    litebird::calc_eval_text(lower, litebird::CalcContext{}, triple)) {
+                    litebird::calc_eval_text(lower, number_slot_calc_context(context), triple)) {
                     if (!triple.dimension) {
                         number = triple.number;
                         known = true;
@@ -16140,6 +16508,51 @@ bool generated_used_size(Realm& realm, const Element& element, const Block& bloc
         if (weight == "bold") font.weight = 700;
         else if (!weight.empty() && weight != "normal") font.weight = std::atoi(weight.c_str());
         font.family = value("font-family");
+        // The face layout measures this box's text in, which is not always
+        // the string the computed readout serializes. With no family
+        // declared anywhere -- not on this box's own block, not inherited
+        // from the element or an ancestor, by longhand, `font` shorthand
+        // or `all`, in the author entries or the user-agent layer --
+        // layout's style carries none (empty) and measurement takes the
+        // default face, while the readout answers the initial value,
+        // "serif": a different face here, and a floated `::before` read
+        // 10.6719px wide where Chromium 158 and a real floated element
+        // read 10.0781px (finding 1305, Phase 1575). `initial` stops the
+        // walk with none declared, as layout takes it; `inherit` and
+        // `unset` walk on, as they cascade.
+        if (font.family == "serif") {
+            // 1: a family is declared here; -1: `initial` (or a `revert`
+            // the user-agent layer does not answer) stops the walk with
+            // none declared; 0: keep walking to the parent.
+            const auto family_here = [](const Block& at) {
+                std::string declared_value;
+                if (declared_in(at, "font-family", declared_value) == Found::Yes) {
+                    const std::string keyword = ascii_lower(trim(declared_value));
+                    if (keyword == "initial") return -1;
+                    if (!keyword.empty() && keyword != "inherit" && keyword != "unset" &&
+                        keyword != "revert") {
+                        return 1;
+                    }
+                    if (keyword != "revert") return 0;
+                    const auto ua = at.user_agent.find("font-family");
+                    return ua != at.user_agent.end() && !ua->second.empty() ? 1 : -1;
+                }
+                const auto ua = at.user_agent.find("font-family");
+                return ua != at.user_agent.end() && !ua->second.empty() ? 1 : 0;
+            };
+            int outcome = family_here(block);
+            if (outcome == 0) outcome = family_here(own);
+            const Element* at = &element;
+            std::shared_ptr<Node> keep;
+            while (outcome == 0 && at) {
+                at = parent_element_of(*at, keep);
+                if (!at) break;
+                Block above;
+                compute_block(realm, *at, above, root);
+                outcome = family_here(above);
+            }
+            if (outcome <= 0) font.family.clear();
+        }
         const std::string style = value("font-style");
         font.italic = style == "italic" || style == "oblique";
         font.kerning = value("font-kerning") != "none";
@@ -16218,8 +16631,13 @@ bool generated_used_size(Realm& realm, const Element& element, const Block& bloc
         const std::string white_space = value("white-space");
         font.wrap = white_space != "nowrap" && white_space != "pre";
         font.newlines = white_space == "pre-line" || white_space == "pre-wrap" || white_space == "break-spaces";
-        // `normal` is what the layout takes it for (LayoutBox.cpp).
-        font.line_height = font.size * 1.25;
+        // `normal` is the face's own line height, what the layout takes
+        // it for (`effective_line_height` asks `normal_line_height` the
+        // same way, Phase 1198): 19px at 16px in the default face, where
+        // the flat 1.25em this fallback said read 20 -- on every face, not
+        // only the default (finding 1305, Phase 1575).
+        font.line_height = FontRenderer::instance().normal_line_height(
+            static_cast<float>(font.size), font.weight, font.family, font.italic, 5);
         const std::string line_height = value("line-height");
         std::size_t at = 0;
         double number = 0;

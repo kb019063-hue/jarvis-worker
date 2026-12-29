@@ -439,8 +439,10 @@ int main(int argc, char* argv[]) {
             interp.eval(js_code);
             run_page_loop(loop, std::chrono::seconds(60), wall_limit_seconds);
             // A script that ended with an uncaught exception or a syntax error
-            // is a failure; say so through the exit status.
-            if (litebird::js_uncaught_error_count() > 0) return 1;
+            // is a failure; say so through the exit status. An ignored
+            // rejection is reported on the diagnostic stream but is not a
+            // failure of the script (Phase 1535).
+            if (litebird::js_uncaught_exception_count() > 0) return 1;
         }
         return 0;
     }
@@ -634,7 +636,7 @@ int main(int argc, char* argv[]) {
         js_engine.eval_ast(script);
         js_engine.notify_document_loaded();
         run_page_loop(page_loop, std::chrono::seconds(60), wall_limit_seconds);
-        return litebird::js_uncaught_error_count() > 0 ? 1 : 0;
+        return litebird::js_uncaught_exception_count() > 0 ? 1 : 0;
     }
 
     // The page has loaded. Then let it settle before the one picture is taken:

@@ -8,6 +8,15 @@ an interpreter runs it; the JavaScript interface and the streaming functions are
 there. `make wasm-conformance` passes 27,284 of 27,292 commands of the
 specification's own scripts and 1,218 of 1,236 subtests of web-platform-tests.
 
+**Phase 1560** ([phase](../phases/1560-webassembly-memory-buffer-conversion.md),
+[finding](../findings/1560-the-memory-buffer-kept-its-owner.md)): the two
+`Memory.prototype` buffer conversion methods now change the cached external
+`ArrayBuffer` without copying or losing its bytes. The seven non-shared WPT
+subtests pass, and `make wasm-conformance` reports **1,226 of 1,236** subtests,
+with four shared-memory and six server-dependent failures still listed. The
+shared-memory max-size subtest also passes because `shared: true` is still
+ignored; that is not shared-memory support.
+
 **Still open**, each a piece of work that can land alone:
 
 - **SIMD** (`v128` and its instructions). A compiler told to use it makes a module
@@ -19,7 +28,6 @@ specification's own scripts and 1,218 of 1,236 subtests of web-platform-tests.
 - **The proposals of 3.0**: tail calls, exceptions with `WebAssembly.Tag`,
   typed function references and garbage collection, several memories, 64-bit
   memories.
-- **`Memory.prototype.toResizableBuffer` and `toFixedLengthBuffer`** (7 subtests).
 - **Compiling while it loads, and faster code.** The streaming functions read the
   whole body first. There is no JIT; the phase has the figures.
 
@@ -27,11 +35,14 @@ specification's own scripts and 1,218 of 1,236 subtests of web-platform-tests.
 
 `src/wasm/WasmModule.cpp`, `src/wasm/WasmInstance.cpp`,
 `include/litebird/wasm/Wasm.hpp`, `include/litebird/wasm/WasmOps.hpp`,
-`src/js/BuiltinsWebAssembly.cpp`
+`src/js/BuiltinsWebAssembly.cpp`, `src/js/TypedArray.cpp`,
+`include/litebird/js/TypedArray.hpp`,
+`tests/suites/1560-webassembly-memory-buffer-conversion.cpp`
 
 ## Described in
 
 [Phase 1368](../phases/1368-webassembly-modules-are-decoded-validated-and-run.md),
+[Phase 1560](../phases/1560-webassembly-memory-buffer-conversion.md),
 `tests/wasm-spec/README.md`, `tests/wpt-wasm/README.md`; the WebAssembly Core
 Specification and its JavaScript and Web interfaces
 

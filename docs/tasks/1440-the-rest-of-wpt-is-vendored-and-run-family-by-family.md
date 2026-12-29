@@ -63,6 +63,19 @@ which this copy has 476. The row is not finishable by one agent, and that is not
 what it asks for; it asks that each family that comes in be able to say why the
 tests in it fail.
 
+**A family that has come in is not finished either** (Phase 1539, which took 36 rows
+out of the `url/` table Phase 1457 had written). Listing why a test fails and then
+closing the list are different jobs, and the second one is cheaper than it looks from
+a fresh family: the rows of a landed table are already grouped by cause, the runner
+already filters on the directory, and the file names point at the rule. One hazard
+came with it and belongs to every table here: **a word is usually named after the test
+file, which states the test's subject rather than the subtest's cause.**
+`setter-no-strip-c0-control` read as "the engine keeps the control"; the setter
+stripped it correctly and the live pair list had simply been filled from the argument.
+The shape of the rows said so — only three of the five characters, only names ending
+`updates searchParams` — and reading that shape at the time would have found the defect
+in a minute instead of a phase.
+
 ## Files
 
 - `tools/conformance/run_wpt.py` — the runner, which reads the listing and owns

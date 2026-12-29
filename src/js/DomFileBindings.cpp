@@ -284,6 +284,23 @@ JsValue make_file(Realm& realm, const std::string& bytes, const std::string& nam
     return realm.make("File", state);
 }
 
+JsValue make_file_from_part(Realm& realm, const std::string& bytes, const std::string& name, const std::string& type) {
+    auto state = std::make_shared<BlobState>();
+    state->is_file = true;
+    state->bytes = bytes;
+    state->name = name;
+    bool printable = true;
+    for (unsigned char c : type) {
+        if (c < 0x20 || c > 0x7E) {
+            printable = false;
+            break;
+        }
+    }
+    state->type = printable ? type : std::string();
+    state->last_modified = std::floor(js_current_time_ms());
+    return realm.make("File", state);
+}
+
 JsValue file_from_blob(Realm& realm, const JsValue& blob, const std::string& name) {
     const BlobState* source = state_of<BlobState>(blob);
     if (!source) return undefined();

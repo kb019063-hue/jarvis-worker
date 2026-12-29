@@ -5461,6 +5461,77 @@ void setup_canvas_2d_context(Iface& I) {
         define_accessor_value(I.proto, "direction", getter, setter);
     }
     {
+        // textAlign is a shared prototype accessor like direction:
+        // brand-checked before any conversion, converting its value as a
+        // DOMString with this property's prefix. Only the exact enum
+        // strings are taken; anything else is ignored and the previous
+        // value retained. Errors carry the operation realm's traced
+        // TypeError prototype; and there is no document-lifetime
+        // rejection, like direction: a removed frame's retained context
+        // still takes a textAlign (Chromium 158, Phase 1544).
+        const std::string textAlign_prefix = std::string("Failed to set the 'textAlign' property on '") + interface_name + "': ";
+        JsValue getter = js_make_method("get textAlign", 0,
+            [owner_slot, interface_name](Args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            return JsValue::make_string(context->text_align);
+        });
+        JsValue setter = js_make_method("set textAlign", 1,
+            [owner_slot, textAlign_prefix](Args args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            const std::string value = dom_string_value_to_string(args.size() ? args[0] : undefined(), error_prototype, textAlign_prefix);
+            if (value == "start" || value == "end" || value == "left" || value == "right" || value == "center")
+                context->text_align = value;
+            return undefined();
+        });
+        const JsValue type_error_prototype = JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
+        getter.set_payload_captured({type_error_prototype});
+        setter.set_payload_captured({type_error_prototype});
+        define_accessor_value(I.proto, "textAlign", getter, setter);
+    }
+    {
+        // textBaseline is textAlign's twin: the same shared prototype
+        // accessor, DOMString conversion, exact enum strings only
+        // (top, hanging, middle, alphabetic, ideographic, bottom),
+        // retention on failure, operation-realm errors, and no
+        // document-lifetime rejection (Phase 1544).
+        const std::string textBaseline_prefix = std::string("Failed to set the 'textBaseline' property on '") + interface_name + "': ";
+        JsValue getter = js_make_method("get textBaseline", 0,
+            [owner_slot, interface_name](Args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            return JsValue::make_string(context->text_baseline);
+        });
+        JsValue setter = js_make_method("set textBaseline", 1,
+            [owner_slot, textBaseline_prefix](Args args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            const std::string value = dom_string_value_to_string(args.size() ? args[0] : undefined(), error_prototype, textBaseline_prefix);
+            if (value == "top" || value == "hanging" || value == "middle" || value == "alphabetic" || value == "ideographic" || value == "bottom")
+                context->text_baseline = value;
+            return undefined();
+        });
+        const JsValue type_error_prototype = JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
+        getter.set_payload_captured({type_error_prototype});
+        setter.set_payload_captured({type_error_prototype});
+        define_accessor_value(I.proto, "textBaseline", getter, setter);
+    }
+    {
         // font is a shared prototype accessor like direction: brand-checked
         // before any conversion, converting its value as a DOMString with
         // this property's prefix. The native setter then parses the CSS
@@ -5571,7 +5642,7 @@ void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& ca
     // The renderer's standalone JS bridge still supplies its legacy methods;
     // DOM contexts expose only the realm's shared operations, never those
     // captured-owner closures. Do not disturb other legacy context members.
-    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "setLineDash", "lineDashOffset", "globalAlpha", "direction", "font", "reset", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse", "roundRect", "save", "restore"})
+    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "setLineDash", "lineDashOffset", "globalAlpha", "direction", "font", "reset", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse", "roundRect", "save", "restore", "textAlign", "textBaseline"})
         context.property_cell()->properties.erase(name);
     if (!offscreen) {
         // These four attributes are now prototype members (save/restore are

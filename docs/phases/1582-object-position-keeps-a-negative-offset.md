@@ -84,7 +84,10 @@ browser and through the engine after the change differs on no line of the 29
 
 Measured while mending, and left where they belong — each is a rule of the
 `<position>` computed value rather than of this fold, and the first two also
-affect `background-position`:
+affect `background-position`. They are written, with their measurements, in
+`docs/tasks/1552-object-position-is-read-back-as-a-position.md` under "Still
+open"; none of them has a row of its own, because AGENTS.md had 33 bytes left
+under the 80,000 it may weigh:
 
 - a `calc()` of percentages alone collapses to a plain percentage at computed
   time: `calc(5%) 0` computes `5% 0px` and `right calc(5%) bottom 0` computes

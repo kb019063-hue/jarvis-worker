@@ -62,5 +62,5 @@ fixed here — `background-position`'s is
 `docs/tasks/1155-a-layered-backgrounds-computed-position-is-out-of-order.md`'s,
 and the three `<position>` computed-value rules measured while mending (a
 percentage-only calc() collapsing to a percentage, a zero-length term dropping,
-`em` resolving to `px`) are named in the phase's "still open" and are nobody's
-row yet.
+`em` resolving to `px`) are named in the phase's "still open" and in the task
+file's, with the oracle's answer beside the engine's.

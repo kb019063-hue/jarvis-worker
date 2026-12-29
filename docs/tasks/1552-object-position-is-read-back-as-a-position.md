@@ -39,12 +39,26 @@ Chromium computes `calc(95% - 10px)`; the fold is now a calculation, folded by
 through both doors and four more through the other doors, 30 assertions, measured
 through `tools/watch/chrome.sh` on 29 December 2026.
 
-**Still open:** the computed value keeps a shape Chromium collapses — a `calc()`
-of percentages alone (`calc(5%) 0` computes `5% 0px`), a zero-length term
-(`calc(5% + 0px)` computes `5%`), and a font-relative unit (`-2em -3em` computes
-`-32px -48px`) — which is a rule of every computed `<length>`, and its own task:
-`docs/tasks/1582-the-computed-position-keeps-a-calc-it-could-collapse.md`. The
-paint path reads the pair the cascade keeps
+**Still open:** the computed value keeps a shape Chromium collapses, measured
+while mending and not mended — three rules of *every* computed `<length>` rather
+than of this fold, so none of them belongs to a phase about one property:
+
+    written                  Chromium 158's computed value   the engine's
+    calc(5%) 0               5% 0px                           calc(5%) 0px
+    calc(5% + 0px) 0         5% 0px                           calc(5% + 0px) 0px
+    calc(50% + 50%) 0        100% 0px                         calc(100%) 0px
+    right calc(5%) bottom 0  95% 100%                         calc(95%) 100%
+    -2em -3em                -32px -48px                      -2em -3em
+    right -2em bottom -2em   calc(100% + 32px) calc(100% + 32px)  calc(100% + 2em) calc(100% + 2em)
+
+A calculation over percentages alone is resolved into one percentage, a term of
+zero length is not written, and a `<length>` that names a font is resolved to
+`px` at computed-value time (CSS Values 3 §5.1). `background-position` folds a
+far edge the same way and answers the same three things wrongly, so the mend
+belongs to the calc form and to both positions together; it has no row of its
+own yet, and this paragraph is where it is written until one is budgeted
+(AGENTS.md had 33 bytes left under its 80,000 when the phase landed). The paint
+path reads the pair the cascade keeps
 (`ParsePosition`'s `BackgroundComponent`s in `StyleResolver.cpp`), so it moved for
 neither door and nothing here measures where an `object-fit`ed image lands; a
 `var()` whose substitution would be a position is not looked through either — the

@@ -12,7 +12,12 @@
 // and 30,000 refused, measured on both).
 //
 // Measured against Chromium 158.0.8127.0 on 28 December 2026: the eighteen
-// lines below are the same browser's, one per call.
+// lines below are the same browser's, one per call. Phase 1596 adds eight
+// more for the writer: `JSON.stringify` still walked the native stack on
+// this suite's base and refused at 12,361 levels, where the readers it
+// measures here take a million; a correct writer's text for these nests
+// is fixed by construction, so its lengths are the browser's by the same
+// arithmetic.
 TEST(json_parses_a_million_levels_of_nesting) {
     using namespace litebird;
     TestPage page;
@@ -38,6 +43,14 @@ TEST(json_parses_a_million_levels_of_nesting) {
             "bad \"{\\\"a\\\":1,}\" SyntaxError",
             "bad \"nulll\" SyntaxError",
             "bad \"1 2\" SyntaxError",
+            "str100000 ok 200001",
+            "str1000000 ok 2000001",
+            "strobj100000 ok 600001",
+            "strreplfn ok 200001",
+            "strreplarr ok 600001",
+            "strspace2000 ok 4008001",
+            "strcirc throw TypeError",
+            "strrt ok 200000",
         ];
         var lines = [];
         function say(s) { lines.push(s); }
@@ -72,6 +85,25 @@ TEST(json_parses_a_million_levels_of_nesting) {
             try { JSON.parse(t); say('bad ' + JSON.stringify(t) + ' ok'); }
             catch (e) { say('bad ' + JSON.stringify(t) + ' ' + e.name); }
         });
+        function nestArr(n) { var v = 7; for (var i = 0; i < n; i++) v = [v]; return v; }
+        function nestObj(n) { var v = 1; for (var i = 0; i < n; i++) v = {a: v}; return v; }
+        function stringifyLine(name, value, replacer, space) {
+            try { say(name + ' ok ' + JSON.stringify(value, replacer, space).length); }
+            catch (e) { say(name + ' throw ' + (e && e.name)); }
+        }
+        stringifyLine('str100000', nestArr(100000));
+        stringifyLine('str1000000', nestArr(1000000));
+        stringifyLine('strobj100000', nestObj(100000));
+        stringifyLine('strreplfn', nestArr(100000), function (k, v) { return v; });
+        stringifyLine('strreplarr', nestObj(100000), ['a']);
+        stringifyLine('strspace2000', nestArr(2000), null, 1);
+        (function () {
+            var root = []; var cur = root;
+            for (var i = 0; i < 50000; i++) { var n = []; cur.push(n); cur = n; }
+            cur.push(root);
+            stringifyLine('strcirc', root);
+        })();
+        say('strrt ok ' + arrayDepth(JSON.parse(JSON.stringify(nestArr(200000)))));
         var failures = [];
         for (var i = 0; i < expected.length; i++) {
             if (lines[i] !== expected[i]) failures.push((i + 1) + ': ' + lines[i] + ' not ' + expected[i]);
@@ -83,7 +115,7 @@ TEST(json_parses_a_million_levels_of_nesting) {
     auto failures = page.js.eval("window.__failures").to_string();
     if (!failures.empty()) std::fprintf(stderr, "FAILURES: %s\n", failures.c_str());
     assert(failures.empty());
-    assert(static_cast<int>(page.js.eval("window.__checks").to_number()) == 18);
+    assert(static_cast<int>(page.js.eval("window.__checks").to_number()) == 26);
 
     // The same reader through `fetch().json()`: a body of a million levels,
     // which used to stop at 20,000 with a SyntaxError, and one that is bad at

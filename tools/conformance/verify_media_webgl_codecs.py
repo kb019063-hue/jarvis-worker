@@ -841,6 +841,30 @@ def pyav_demux(media_path: str) -> "dict | None":
     return {"packets": packets, "streams": streams, "duration": duration}
 
 
+
+def pyav_decode_pcm(media_path: str) -> "dict | None":
+    """ffmpeg's own decode of an MPEG audio file: the interleaved s16 bytes'
+    md5 and the sample count, through the PyAV wheel."""
+    try:
+        import av  # noqa
+    except Exception:
+        return None
+    import numpy as np
+    import hashlib
+    c = av.open(media_path)
+    frames = list(c.decode(audio=0))
+    ch = c.streams[0].codec_context.channels
+    c.close()
+    if ch == 2:
+        arrays = [f.to_ndarray() for f in frames]
+        interleaved = np.concatenate([a.T.reshape(-1) for a in arrays])
+    else:
+        interleaved = np.concatenate([f.to_ndarray().reshape(-1) for f in frames])
+    return {"samples": int(len(interleaved)),
+            "md5": hashlib.md5(interleaved.astype(np.int16).tobytes()).hexdigest(),
+            "bytes": interleaved.astype(np.int16).tobytes()}
+
+
 def verify_demux(binary: Path, corpus: dict, quiet: bool = False) -> tuple[int, int]:
     """Grades the demux fixtures; returns (passed, failed)."""
     demux = corpus.get("demux_fixtures")
@@ -911,7 +935,6 @@ def verify_demux(binary: Path, corpus: dict, quiet: bool = False) -> tuple[int, 
                 import array
                 # A temporary directory of our own, wherever the tree's
                 # build/ exists or not: the sanitizer jobs build elsewhere.
-                import tempfile
                 with tempfile.TemporaryDirectory(prefix="litebird-demux-pcm-") as pcm_dir:
                     tmp_pcm = str(Path(pcm_dir) / "demux_pcm.f32")
                     rc2, kv2 = probe_media(binary, str(root_path), pcm_out=tmp_pcm)
@@ -1115,7 +1138,72 @@ def verify_demux(binary: Path, corpus: dict, quiet: bool = False) -> tuple[int, 
             # says so with its recorded reason, before any file is written.
             check(f"{fx['name']} pcm refused", kv.get("pcm_written") == "0" and bool(kv.get("pcm_refused")),
                   f"probe said pcm_written={kv.get('pcm_written')}, pcm_refused={kv.get('pcm_refused')!r}")
-            if pyav is not None and fx.get("pyav_opens"):
+            # The decode: layers I and II decode to planar float PCM through
+            # the WAVE path's contract; layer III stays refused with its
+            # recorded reason. The manifest records ffmpeg's own decode (the
+            # sample count and the interleaved s16 md5, from the generator's
+            # PyAV run at build time); where the wheel exists, the engine's
+            # PCM is converted to s16 and compared sample against sample,
+            # with the recorded difference bound covering the two float
+            # orderings' last steps.
+            if "decode" in exp:
+                dec = exp["decode"]
+                dec_bytes = None
+                with tempfile.TemporaryDirectory(prefix="litebird-demux-dec-") as dec_dir:
+                    dec_pcm = str(Path(dec_dir) / "dec_pcm.f32")
+                    rc3, kv3 = probe_media(binary, str(root_path), pcm_out=dec_pcm)
+                    if Path(dec_pcm).exists():
+                        dec_bytes = Path(dec_pcm).read_bytes()
+                check(f"{fx['name']} decode layer", kv3.get("decode_layer") == str(dec["layer"]),
+                      f"probe {kv3.get('decode_layer')} vs manifest {dec['layer']}")
+                wrote = kv3.get("pcm_written") == ("1" if dec["pcm_written"] else "0")
+                check(f"{fx['name']} decode written", wrote,
+                      f"probe pcm_written={kv3.get('pcm_written')}, "
+                      f"reason {kv3.get('pcm_refused', '')!r}")
+                if dec.get("reason_contains"):
+                    check(f"{fx['name']} decode refusal reason",
+                          dec["reason_contains"] in kv3.get("pcm_refused", ""),
+                          f"probe {kv3.get('pcm_refused', '')!r} vs manifest "
+                          f"{dec['reason_contains']!r}")
+                if dec["pcm_written"] and wrote and dec_bytes is not None:
+                    import array as _array
+                    import hashlib as _hashlib
+                    vals = _array.array("f")
+                    vals.frombytes(dec_bytes)
+                    chans = int(kv3.get("pcm_channels") or 1)
+                    frames = len(vals) // chans
+                    check(f"{fx['name']} decode frames", str(frames) == str(dec["pcm_frames"]),
+                          f"probe {frames} vs manifest {dec['pcm_frames']}")
+                    if chans == 2:
+                        half = frames
+                        interleaved = _array.array("f", [0.0] * 2 * half)
+                        interleaved[0::2] = vals[:half]
+                        interleaved[1::2] = vals[half:]
+                    else:
+                        interleaved = vals
+                    engine_s16 = b"".join(
+                        struct.pack("<h", max(-32768, min(32767, int(round(v * 32768.0)))))
+                        for v in interleaved)
+                    engine_md5 = _hashlib.md5(engine_s16).hexdigest()
+                    if pyav is not None:
+                        pd = pyav_decode_pcm(str(root_path))
+                        if pd is not None:
+                            diff = 0
+                            n = min(len(engine_s16), len(pd["bytes"])) // 2
+                            a = struct.unpack("<%dh" % n, engine_s16[:2 * n])
+                            b = struct.unpack("<%dh" % n, pd["bytes"][:2 * n])
+                            diff = max((abs(x - y) for x, y in zip(a, b)), default=0)
+                            check(f"{fx['name']} decode frames vs ffmpeg", pd["samples"] == dec["pcm_frames"],
+                                  f"ffmpeg {pd['samples']} vs manifest {dec['pcm_frames']}")
+                            check(f"{fx['name']} decode difference bound",
+                                  diff <= dec["max_diff_bound"],
+                                  f"engine vs ffmpeg max |s16 diff| {diff}, bound {dec['max_diff_bound']}")
+                            if not quiet:
+                                print(f"PASS  [demux] {fx['name']} decode md5s "
+                                      f"(engine {engine_md5[:8]}, ffmpeg {pd['md5'][:8]}, "
+                                      f"difference <= {diff})")
+
+            if pyav is not None and fx.get("pyav_opens") and "pyav_packets" in exp:
                 pd = pyav_demux(str(root_path))
                 want = exp["pyav_packets"]
                 check(f"{fx['name']} pyav packets", pd is not None and pd["packets"] == want,
@@ -1139,7 +1227,6 @@ def verify_demux(binary: Path, corpus: dict, quiet: bool = False) -> tuple[int, 
     rng = random.Random(1464)
     ok_fixtures = [f for f in demux["fixtures"] if f["expect"]["status"] == "Ok"]
     if ok_fixtures:
-        import tempfile
         crashes = 0
         flips = 200
         with tempfile.TemporaryDirectory(prefix="litebird-demux-fuzz-") as fuzz_dir:

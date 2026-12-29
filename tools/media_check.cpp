@@ -571,10 +571,38 @@ int main(int argc, char** argv) {
             std::cout << "frameN_size=" << file.frames.back().size << "\n";
             std::cout << "frameN_sample=" << file.frames.back().sample_index << "\n";
         }
-        // Every MPEG audio layer is a compressed codec: refused, by name.
-        std::cout << "pcm_written=" << 0 << "\n";
-        std::cout << "pcm_refused=the stream's codec is MPEG audio layer "
-                  << file.layer << ", which is a compressed codec, and no compressed codec is read here\n";
+        // The decode: layers I and II decode to planar float PCM; layer III
+        // stays refused with its recorded reason.
+        litebird::MpegAudioPcm pcm;
+        std::string decode_err;
+        litebird::decode_mpeg_audio_layers_1_2(bytes.data(), bytes.size(), pcm, decode_err);
+        const char* decode_status = "Unknown";
+        switch (pcm.status) {
+            case litebird::MpegAudioPcm::Status::Ok: decode_status = "Ok"; break;
+            case litebird::MpegAudioPcm::Status::Malformed: decode_status = "Malformed"; break;
+            case litebird::MpegAudioPcm::Status::Unsupported: decode_status = "Unsupported"; break;
+        }
+        std::cout << "decode_layer=" << pcm.layer << "\n";
+        std::cout << "decode_status=" << decode_status << "\n";
+        std::cout << "decode_mpeg_frames=" << pcm.mpeg_frames << "\n";
+        if (pcm.status == litebird::MpegAudioPcm::Status::Ok) {
+            std::cout << "pcm_frames=" << pcm.num_frames << "\n";
+            std::cout << "pcm_channels=" << pcm.num_channels << "\n";
+            std::cout << "pcm_rate=" << pcm.sample_rate << "\n";
+            if (want_pcm_out && pcm_out.is_open()) {
+                for (const auto& ch : pcm.channels)
+                    for (const float v : ch) pcm_out.write(reinterpret_cast<const char*>(&v), 4);
+                std::cout << "pcm_written=" << 1 << "\n";
+            } else {
+                std::cout << "pcm_written=" << 0 << "\n";
+                std::cout << "pcm_refused="
+                          << (want_pcm_out ? "cannot open the output path" : "no output path was given")
+                          << "\n";
+            }
+        } else {
+            std::cout << "pcm_written=" << 0 << "\n";
+            std::cout << "pcm_refused=" << decode_err << "\n";
+        }
         return 0;
     }
 

@@ -77,9 +77,12 @@ for each of its four comparisons with zero differences. JS conformance is
 **19685/20800**, with **1115 listed failures and 0 unlisted failures**.
 Using a temporary `/tmp` virtual environment for its declared `lxml`
 dependency, `make diff-xml` passed **4000 documents with 0 DIFFER** and
-**3000/3000 round trips**. The full fuzz target was not run in this sandbox;
-the permitted focused sanitizer result is recorded below after it runs, and
-no monolithic sanitizer or deep-build target is claimed.
+**3000/3000 round trips**. The full fuzz target was not run in this sandbox.
+The permitted focused command `make -j2 asan-suite SUITE=tests/suites/1581-parallelogram-aware-box-sampling.cpp`
+was attempted on pushed head `0dada73`, but the sanitizer engine build was
+killed while compiling (`cc1plus`, at the sandbox limit) before the suite
+could run; there is no ASan/UBSan result. No monolithic sanitizer or
+deep-build target is claimed.
 
 ## Remaining limits
 

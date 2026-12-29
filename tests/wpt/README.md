@@ -194,14 +194,13 @@ with `--quiet`.
 The runner fails when a subtest fails that is not listed, and when a listed
 one passes, so the list stays what is true today.
 
-**19,685 of 20,800 subtests pass in 507 files. 1,115 are listed:** the 7 below from the DOM
+**19,721 of 20,800 subtests pass in 507 files. 1,079 are listed:** the 7 below from the DOM
 suites, these 247 from the CSS parsing suites, the 262 in the section on `dom/events` below,
-and the rest in the section on `url/` after it (Phase 1457, measured with #1488's parser fix in
-`main`). The 73 rows that waited for `formData()` are gone from the list in Phase 1513, which
+and the 554 in the section on `url/` after it (Phase 1457 vendored it, Phase 1539 took 36 of
+its rows out as a rule). The 73 rows that waited for `formData()` are gone from the list in Phase 1513, which
 taught the engine to read a `multipart/form-data` body back: the 3 of `fetch/api/response`
 (`no-body-form-data`) and the 70 of `url/urlencoded-parser.any.js` (35 inputs, each through a
-Request and a Response). The encoding suite's
-script tests had 1 row here until Phase 1434 and have none now; the section below says what it was.
+Request and a Response). The encoding suite'sscript tests had 1 row here until Phase 1434 and have none now; the section below says what it was.
 
 
 | Reason | Subtests | What it is |
@@ -303,7 +302,7 @@ and not 522; a fourth, `body-handler-own-attribute`, came with Phase 1525 and is
 | `is-trusted-not-an-own-accessor` | 1 | `isTrusted` should be an own accessor of the instance the UA created; `Object.getOwnPropertyDescriptor(new Event(''), 'isTrusted')` is `undefined` here because the engine puts it on the prototype |
 | `unclamped-event-timestamp` | 1 | `Event-timestamp-safe-resolution.html` reads `timeStamp` twice around a busy loop and wants the 100 µs clamping of the specification; the engine gives the clock's own resolution |
 
-### `url/`: 588 subtests, and the one defect that hid most of them
+### `url/`: 554 subtests, and the two defects that hid most of them
 
 Phase 1457 vendored `url/` at the pin — 35 files, 44 blobs checked against the
 upstream tree, plus `common/subset-tests-by-key.js`, which `url-constructor`,
@@ -330,25 +329,61 @@ every `\uXXXX` escape above U+007F and ignoring surrogate pairs, while
 *cut*: `http://GOO\u200b\u2060\ufeffgoo.com` reached the parser as
 `http://GOO???goo.com` with host `goo`. **PR #1488 fixed it** (on `main` since
 27 December). This block carries the row names a correct decode produces: `url/`
-fails **588 subtests in 530 rows** and the suite reads **19,001 of 20,137, 0
+failed **588 subtests in 530 rows** and the suite read **19,001 of 20,137, 0
 unlisted** — measured on the merged tree, and equal to what `--shim-body-json` had
 predicted on the unfixed one, subtest for subtest, which is the diagnostic's whole
-reason for existing.
+reason for existing. **Today it is 554 failing subtests in 496 rows, and 19,721 of 20,800
+for the suite.** Three things moved since that 588: Phase 1492 took this family from 7,509
+subtests to 8,032, Phase 1513 taught the engine to read a `multipart/form-data` body back and
+removed all 70 of the family's `no-body-form-data` rows with it, and Phase 1539 retired 36
+rows as a rule instead of a listing. **Those 36 held to the subtest across both corpus
+changes**, which is what checking the blob is for: `url/url-setters-stripping.any.js` is the
+same file at `9af3c02fff5c` as at `f2b7b7add0`, so the rows were never an artefact of one
+corpus. The table below is counted from this head.
 
 | Reason | Subtests | What it is |
 | :--- | ---: | :--- |
 | `send-beacon-no-url-check` | 225 | `navigator.sendBeacon(<invalid>)` does not throw the `SyntaxError` the URL parser's failure calls for. `failure.html`'s inputs are inline JavaScript literals, so these were never the decode defect |
 | `no-window-open` | 225 | `window.open(<invalid>)` returns `null` instead of throwing, so the test's `.close()` on it raises a `TypeError` that is not the `SyntaxError` asked for |
 | `idna-uts46-not-implemented` | 93 | Real UTS#46 work in `IdnaTestV2.any.js`: mappings, the STD3 and bidi rules. This is the whole of what looked like 696 IDNA failures before the parser was fixed — a useful reminder that a corpus measured through a defect describes the defect |
-| `setter-no-strip-c0-control` | 36 | `url-setters-stripping` sets a C0 control or a tab in each URL part; the standard strips it, Litebird keeps it (`expected ["test"] got ["\ttest"]`) |
 | `anchor-reflection-url-data` | 5 | Five `a-element` rows still differ once the data arrives whole: href and origin reflection through the element, which is where the URL parser meets the DOM |
-| `flex-negative-number-accepted` | 5 | The `flex` shorthand takes a negative `<number>` for `flex-grow` or `flex-shrink`, which the grammar does not allow: `-2` is read as `-2 1 0%` and set, where the test expects the property to stay unset |
-| `flex-component-after-length-accepted` | 3 | In the `flex` shorthand a `<length>` or `auto` ends the component list, so a number after it makes the value invalid; the parser instead collects the parts and reorders them (`1 3px 2` is set as `1 2 3px`), which is order checked and grammar not |
-| `normalize-descendants-after-siblings` | 1 | `Node.normalize()` merges the sibling run at its own level before it recurses, where the specification's algorithm is depth-first and merges the descendants first; `Node-normalize.html` reads the difference through mutation records |
-| `lone-surrogate-in-fragment` | 2 | A lone surrogate in a URL's fragment is percent-encoded as the replacement character the standard asks for (`%EF%BF%BD`), and is kept as the surrogate itself (`%ED%A0%80`) |
 | `variant-not-run` | 2 | The `(harness)` rows of `url-constructor` and `url-setters`, refused for their `META: variant=` |
+| `lone-surrogate-in-fragment` | 2 | A lone surrogate in a URL's fragment is percent-encoded as the replacement character the standard asks for (`%EF%BF%BD`), and is kept as the surrogate itself (`%ED%A0%80`) |
 | `no-idlharness` | 1 | `idlharness.any.js` needs `/resources/WebIDLParser.js` and `/resources/idlharness.js`, which this directory does not vendor |
 | `no-browsing-context` | 1 | `historical.any.js` reads `isWindow` off a window the shell does not give it |
+
+
+**Eight words, and they sum to 554.** This table is the `url/` family only, counted from this
+head's `run_wpt.py --list-failures --filter url/`, which prints a line per failing subtest;
+`expected-failures.txt` is the authority on which file each word sits on. Two things this
+paragraph said a day earlier are now stale and are corrected rather than quietly kept: three
+rows it carried are not this family's (`flex-negative-number-accepted` (5) and
+`flex-component-after-length-accepted` (3) are on `css/css-flexbox/parsing/flex-invalid.html`,
+`normalize-descendants-after-siblings` (1) on `dom/nodes/Node-normalize.html`) and are still on
+`main` while this is written, so they stay out here; and its `no-body-form-data` count, which
+this page and #1539 both reported as double-counting the 3 rows belonging to
+`fetch/api/response`, became moot when Phase 1513 taught the engine to read a
+`multipart/form-data` body back — that word left the family's list entirely, along with 70
+subtests. What the reading was for holds either way: **a family table that does not sum to its
+family's measured figure is not a table anyone can check**, and the list file was never the
+problem.
+
+**`setter-no-strip-c0-control` (36 rows) is retired, and its name was wrong.** Phase 1539
+found the rows while closing the table: `url-setters-stripping.any.js` passes 320 of 320
+now, and it was never about stripping. `Url::set_search` runs the parser in the query
+state, which removes tab, CR and LF as the standard asks, and the property assertions
+that would have caught a failure to do so had passed all along — `url.search` answered
+`?test` for `u.search = "\tt"`. What failed was the *pair list*: the setter filled
+`Shared::list` by parsing the argument it was given instead of the query the URL had made
+of it, so `url.searchParams.keys()` answered `["\ttest"]` beside a `search` of
+`?test`. The file's own comment said so in the first person ("The list is read from what
+was assigned, not from what the URL made of it") — a shortcut written down rather than a
+bug unnoticed. `href`'s setter and the constructor both called `update_list`; `search`
+was the only path that did not. Two lessons kept on purpose: **a word named after the
+test file describes the test's subject, not the subtest's cause** — the shape of the 36
+rows (only U+0009, U+000A, U+000D; only names ending `updates searchParams`) was the
+diagnosis, and reading it would have named the defect at the time; and **a listing is
+worth re-reading after it lands**, which is what this phase is.
 
 Before #1488 the family listed **1,237** failing subtests in 956 rows, 742 of them
 under a word called `body-json-escape-lossy`, and 281 of those rows were duplicates
@@ -374,7 +409,15 @@ copy, the tree of #1457 rebased on `f6cf06b48`:
 | | `url/` | the whole suite |
 | :--- | ---: | ---: |
 | as recorded, `Json.cpp` writing `?` | 6,272 / 7,509 | 18,354 / 20,139 |
-| with `--shim-body-json`, as #1488 lands it | **6,919 / 7,507** | **19,001 / 20,137** |
+| with `--shim-body-json`, as #1488 landed it | **6,919 / 7,507** | **19,001 / 20,137** |
+
+Two rows of history to keep this table from being read as today: #1488 landed on 27
+December, and the corpus on `main` measures **19,006** rather than the 19,001 the ledger
+then recorded — five rows of `not-fully-active-listeners` had already left the list with
+Phase 1498 and the paragraph above never followed. Phase 1539's 36 make the current figure
+**19,721 of 20,800**: `main` reads 19,685 / 1,115 on the same tree, and this head's 36 are the whole difference.
+The +24 of #1525 and the +36 of #1539 were each measured on a merged tree, never added to a
+quoted figure. `make wpt` is the only number worth quoting from here.
 
 Both deltas are 647, and `url/` alone accounts for them: every other vendored family
 was run both ways and diffed file by file — `dom/`, `dom/events`, `domparsing`,

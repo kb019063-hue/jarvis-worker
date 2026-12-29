@@ -1,6 +1,6 @@
-# Phase 1628: service workers and their caches survive a restart
+# Phase 1634: service workers and their caches survive a restart
 
-[Finding 1628](../findings/1628-a-restored-worker-must-replay-its-imports-not-refetch-them.md).
+[Finding 1634](../findings/1634-a-restored-worker-must-replay-its-imports-not-refetch-them.md).
 The task is finished: [its task](../tasks/1368-service-workers-do-not-exist.md)
 has no step left (push and notifications were never in it).
 
@@ -59,7 +59,7 @@ that does not ask) starts empty and stays in memory.
 
 ## Measured
 
-The new suite, `tests/suites/1628-service-workers-survive-a-restart.cpp`,
+The new suite, `tests/suites/1634-service-workers-survive-a-restart.cpp`,
 pointing the engine at a fresh temp directory, in four blocks: a
 registration and its caches survive (after the simulated restart a
 fresh page finds the registration with no re-register, its active

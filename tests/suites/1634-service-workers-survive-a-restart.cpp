@@ -1,4 +1,4 @@
-// Phase 1628, finding 1628: service workers and their caches survive
+// Phase 1634, finding 1634: service workers and their caches survive
 // a restart (step 6 of docs/tasks/1368-service-workers-do-not-exist.md).
 // With a persistence directory set, registrations (active and waiting
 // workers, from their saved bytes) and caches are written under one
@@ -148,7 +148,7 @@ TEST(service_workers_survive_a_restart) {
 
     const uint64_t saved_limit = cache_storage_origin_limit();
     const std::filesystem::path persist_dir =
-        std::filesystem::temp_directory_path() / ("litebird-sw1628-" + std::to_string(server.port));
+        std::filesystem::temp_directory_path() / ("litebird-sw1634-" + std::to_string(server.port));
     std::filesystem::remove_all(persist_dir);
     enable_service_worker_persistence(persist_dir.string());
 

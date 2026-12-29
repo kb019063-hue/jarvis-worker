@@ -1,7 +1,7 @@
-# Finding 1628: a restored worker must replay its imports, not refetch them
+# Finding 1634: a restored worker must replay its imports, not refetch them
 
-- **Phase:** [1628](../phases/1628-service-workers-and-their-caches-survive-a-restart.md)
-- **Suite:** `tests/suites/1628-service-workers-survive-a-restart.cpp`
+- **Phase:** [1634](../phases/1634-service-workers-and-their-caches-survive-a-restart.md)
+- **Suite:** `tests/suites/1634-service-workers-survive-a-restart.cpp`
 - **Date:** 2026-12-29
 
 ## What a page saw

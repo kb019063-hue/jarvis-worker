@@ -290,7 +290,7 @@ TEST(vm_new_this_and_method_calls) {
     }
 
     // Retained parser / compiler refusal boundaries.
-    refuse("void 0");
+    refuse("with ({}) {}");
     {
         std::string many_args = "function F(){}; new F(";
         for (int i = 0; i < 256; ++i) {

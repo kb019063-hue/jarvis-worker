@@ -21,3 +21,4 @@ tests/computed/*.main
 docs/probe-*/*.chrome
 docs/probe-*/*.lot
 docs/probe-*/*.main
+test_suite

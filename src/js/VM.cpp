@@ -5,6 +5,7 @@
 #include "litebird/js/IterationCursor.hpp"
 #include "litebird/dom/Element.hpp"
 #include "litebird/js/CacheStorage.hpp"
+#include "litebird/js/DomWebrtcBindings.hpp"
 #include "litebird/js/ServiceWorker.hpp"
 #include "litebird/js/EventLoop.hpp"
 #include "litebird/js/Promise.hpp"
@@ -495,7 +496,7 @@ void VM::init_builtins() {
         return context;
     };
     set_global("Headers", HeadersObject::create_constructor());
-    set_global("Response", ResponseObject::create_constructor());
+    set_global("Response", ResponseObject::create_constructor(request_context));
     set_global("Request", RequestObject::create_constructor(request_context));
     set_global("fetch", JsValue::make_native_function(
         [request_context](const std::vector<JsValue>& args) {
@@ -519,6 +520,21 @@ void VM::init_builtins() {
         set_global("ServiceWorker", sw_globals.worker_ctor);
         win_obj.set_property("ServiceWorkerRegistration", sw_globals.registration_ctor);
         win_obj.set_property("ServiceWorker", sw_globals.worker_ctor);
+    }
+
+    // WebRTC, step 1 (docs/tasks/1368-webrtc-does-not-exist.md), as in the
+    // interpreter's realm: a window-only interface, so a worker's realm does
+    // not install it.
+    {
+        auto webrtc_globals = make_webrtc_globals();
+        set_global("RTCPeerConnection", webrtc_globals.peer_connection_ctor);
+        set_global("RTCSessionDescription", webrtc_globals.session_description_ctor);
+        set_global("RTCIceCandidate", webrtc_globals.ice_candidate_ctor);
+        set_global("RTCDataChannel", webrtc_globals.data_channel_ctor);
+        win_obj.set_property("RTCPeerConnection", webrtc_globals.peer_connection_ctor);
+        win_obj.set_property("RTCSessionDescription", webrtc_globals.session_description_ctor);
+        win_obj.set_property("RTCIceCandidate", webrtc_globals.ice_candidate_ctor);
+        win_obj.set_property("RTCDataChannel", webrtc_globals.data_channel_ctor);
     }
 
     // URL & URLSearchParams built-ins
@@ -705,6 +721,7 @@ JsValue VM::interpret(std::shared_ptr<BytecodeFunction> function) {
     m_open_upvalues.clear();
     m_iterators.clear();
     m_object_patterns.clear();
+    m_for_in_states.clear();
     m_handlers.clear();
 
     struct VmRootGuard {
@@ -780,6 +797,7 @@ JsValue VM::interpret(std::shared_ptr<BytecodeFunction> function) {
             if (!cursor->next_threw()) cursor->close_quietly();
         }
         m_object_patterns.clear();
+        m_for_in_states.clear();
         m_stack.clear();
         m_frames.clear();
         m_handlers.clear();
@@ -799,6 +817,7 @@ JsValue VM::call_compiled(const JsValue& function, const std::vector<JsValue>& a
     const size_t stack_size = m_stack.size();
     const size_t iterator_count = m_iterators.size();
     const size_t object_pattern_count = m_object_patterns.size();
+    const size_t for_in_count = m_for_in_states.size();
     const size_t handler_count = m_handlers.size();
     push(function);
     for (const auto& arg : args) push(arg);
@@ -822,6 +841,7 @@ JsValue VM::call_compiled(const JsValue& function, const std::vector<JsValue>& a
             if (!cursor->next_threw()) cursor->close_quietly();
         }
         m_object_patterns.resize(object_pattern_count);
+        m_for_in_states.resize(for_in_count);
         m_handlers.resize(handler_count);
         m_frames.resize(depth);
         m_stack.resize(stack_size);
@@ -1059,14 +1079,19 @@ JsValue VM::run(size_t stop_depth) {
             }
             case OpCode::OpSetProperty: {
                 const std::string prop = read_constant().string_val.str();
-                JsValue obj = pop();
-                JsValue val = peek(0);
+                JsValue obj = peek(0);
+                JsValue val = peek(1);
                 if (obj.is_nullish()) {
                     js_throw_type_error(std::string("Cannot set properties of ") +
                         (obj.type == JsType::Null ? "null" : "undefined") + " (setting '" + prop + "')");
                 }
-                obj.set_property(prop, val);
+                const bool is_strict = frame->function && frame->function->is_strict;
+                const bool wrote = obj.set_property(prop, val);
                 frame = &m_frames.back();
+                if (!wrote && is_strict) {
+                    js_throw_type_error(obj.set_refusal_text(prop, prop));
+                }
+                pop();
                 break;
             }
             case OpCode::OpGetIndex: {
@@ -1102,8 +1127,12 @@ JsValue VM::run(size_t stop_depth) {
                     js_throw_type_error(message);
                 }
                 std::string prop = js_to_property_key(idx);
-                obj.set_property(prop, val);
+                const bool is_strict = frame->function && frame->function->is_strict;
+                const bool wrote = obj.set_property(prop, val);
                 frame = &m_frames.back();
+                if (!wrote && is_strict) {
+                    js_throw_type_error(obj.set_refusal_text(prop, prop));
+                }
                 pop(); // key
                 pop(); // base; leave the assignment value
                 break;
@@ -1343,6 +1372,29 @@ JsValue VM::run(size_t stop_depth) {
                 m_iterators.back()->close();
                 m_iterators.pop_back();
                 frame = &m_frames.back();
+                break;
+            }
+            case OpCode::OpForInInit: {
+                JsValue subject = pop();
+                m_for_in_states.push_back({js_for_in_keys(subject), 0});
+                frame = &m_frames.back();
+                break;
+            }
+            case OpCode::OpForInStep: {
+                if (m_for_in_states.empty()) throw std::runtime_error("OP_FOR_IN_STEP without OP_FOR_IN_INIT");
+                ForInState& state = m_for_in_states.back();
+                if (state.index < state.keys.size()) {
+                    push(JsValue::make_string(state.keys[state.index++]));
+                    push(JsValue::make_boolean(true));
+                } else {
+                    push(JsValue::make_undefined());
+                    push(JsValue::make_boolean(false));
+                }
+                break;
+            }
+            case OpCode::OpForInClose: {
+                if (m_for_in_states.empty()) throw std::runtime_error("OP_FOR_IN_CLOSE without OP_FOR_IN_INIT");
+                m_for_in_states.pop_back();
                 break;
             }
             case OpCode::OpObjectPatternInit:
@@ -1630,12 +1682,17 @@ JsValue VM::run(size_t stop_depth) {
             case OpCode::OpTry: {
                 uint16_t offset = read_short();
                 m_handlers.push_back({m_frames.size(), m_stack.size(), m_iterators.size(),
-                                      m_object_patterns.size(), frame->ip + offset});
+                                      m_object_patterns.size(), m_for_in_states.size(),
+                                      frame->ip + offset});
                 break;
             }
             case OpCode::OpEndTry:
                 m_handlers.pop_back();
                 break;
+            case OpCode::OpThrowTypeError: {
+                const std::string message = read_constant().string_val.str();
+                js_throw_type_error(message);
+            }
             case OpCode::OpDeleteSuper:
                 js_throw_error(JsErrorKind::ReferenceError, "Unsupported reference to 'super'");
 
@@ -1969,6 +2026,9 @@ JsValue VM::run(size_t stop_depth) {
             }
             if (m_object_patterns.size() > handler.object_pattern_count) {
                 m_object_patterns.resize(handler.object_pattern_count);
+            }
+            if (m_for_in_states.size() > handler.for_in_count) {
+                m_for_in_states.resize(handler.for_in_count);
             }
             m_frames.resize(handler.frame_depth);
             m_stack.resize(handler.stack_size);

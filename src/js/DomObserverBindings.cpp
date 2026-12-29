@@ -883,11 +883,17 @@ std::shared_ptr<Element> create_custom_element(Realm& realm, Document& document,
 }
 
 JsValue attach_element_internals(Realm& realm, Element& element) {
-    if (!element.is_value().empty()) throw_dom(realm, "NotSupportedError", "Customized built-in elements cannot attach internals.");
     Realm* home = realm_if_any(element);
     if (!home || !home->alive) home = &realm;
-    const auto definition = definition_for(*home, element);
-    if (!definition || definition->disable_internals) {
+    // Look up an autonomous definition by local name, not the mutable `is`
+    // content attribute. Element::is_value() has a legacy attribute fallback
+    // for other CE readers; a later setAttribute('is', ...) is not this gate.
+    std::shared_ptr<Definition> definition;
+    const auto owner_document = element.owner_document();
+    if (!element.is_foreign() && (!owner_document || owner_document == home->document)) {
+        if (auto* part = home->find_part<CustomPart>()) definition = part->find(element.tag_name());
+    }
+    if (!definition || definition->local_name != definition->name || definition->disable_internals) {
         throw_dom(realm, "NotSupportedError", "This custom element cannot attach internals.");
     }
     const JsValue owner = wrap(*home, element);

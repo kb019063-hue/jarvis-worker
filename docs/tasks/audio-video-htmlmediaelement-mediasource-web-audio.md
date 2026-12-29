@@ -40,6 +40,22 @@ in the file's own manifest `tests/conformance/media_demux_mp3.json`.
 The MPEG program and transport streams (PS/TS), the compressed codecs
 themselves, and the HTMLMediaElement wiring for these containers are
 still open.
+**#1566** (28 December 2026) lands the transport-stream piece of that
+list: the MPEG transport stream (ISO/IEC 13818-1) demuxes to
+programmes, tracks and PES samples — 188-byte packets with checked
+sync, scrambling and continuity counters, PAT/PMT sections with their
+CRC-32/MPEG checked (repeated tables update in place and keep their
+samples), elementary tracks by stream_type with a programme's PCR
+PID, and PES packets reassembled per PID with their PTS/DTS stamps,
+every sample located by its file offset and sizes
+([`docs/phases/1566-mpeg-transport-stream-demux.md`](docs/phases/1566-mpeg-transport-stream-demux.md),
+[finding 1566](docs/findings/1566-a-field-read-at-the-wrong-shift-agrees-with-itself.md));
+every compressed codec stays refused at decode. PSI sections and PES
+headers that span TS packets are refused with their reason, and no
+oracle manifest or `media_check` probe grades this container yet —
+the suite's builder-crafted fixtures are its grading for now. The
+MPEG program stream (PS), the compressed codecs themselves, and the
+HTMLMediaElement wiring for these containers are still open.
 
 ## Files
 

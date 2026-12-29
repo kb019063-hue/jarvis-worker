@@ -3583,16 +3583,19 @@ void CanvasRenderingContext2D::replay_captured() {
     // transparent gradient (or a transparent image).
     const double saved_global_alpha = global_alpha;
     global_alpha = 1.0f; // capture has already applied it to each pixel
-    // A single opacity filter changes the alpha from which a shadow is cast;
-    // a single pointwise colour filter changes its RGB but preserves alpha.
-    // Spatial filters and chains keep their previous path.
+    // A single opacity filter changes the alpha from which a shadow is cast.
+    // A chain of pointwise colour filters changes RGB but preserves alpha at
+    // every step, so its shadow can still use the captured source silhouette.
+    // Chains containing opacity or spatial filters keep their previous path.
     const bool single_filter = filter_list.size() == 1;
     const bool opacity_only = single_filter && filter_list[0].type == FilterType::Opacity;
-    const bool color_only = single_filter &&
-        (filter_list[0].type == FilterType::Brightness || filter_list[0].type == FilterType::Contrast ||
-         filter_list[0].type == FilterType::Grayscale || filter_list[0].type == FilterType::Sepia ||
-         filter_list[0].type == FilterType::Invert || filter_list[0].type == FilterType::HueRotate ||
-         filter_list[0].type == FilterType::Saturate);
+    const bool color_only = !filter_list.empty() &&
+        std::all_of(filter_list.begin(), filter_list.end(), [](const FilterFunction& filter) {
+            return filter.type == FilterType::Brightness || filter.type == FilterType::Contrast ||
+                   filter.type == FilterType::Grayscale || filter.type == FilterType::Sepia ||
+                   filter.type == FilterType::Invert || filter.type == FilterType::HueRotate ||
+                   filter.type == FilterType::Saturate;
+        });
     const bool shadow_passes = shadow_color.a != 0 && (!filter_is_active() || opacity_only || color_only);
     const bool paints_shadow = shadow_blur != 0.0 || shadow_offset_x != 0.0 || shadow_offset_y != 0.0;
     // Replay the primitive through the normal compositing path. The captured

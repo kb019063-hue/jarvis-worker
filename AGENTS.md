@@ -667,6 +667,7 @@ was when the last watch ended.
 | **Relative links in docs/ are written from the repo root and break on GitHub** ([task](docs/tasks/1404-relative-links-in-docs-are-written-from-the-root.md)) | | | |
 | | | | |
 | ~~**Eleven rows of "Open tasks" are done, and the table still says open**~~ **Done in #1590** ([task](docs/tasks/1574-eleven-rows-of-open-tasks-are-done.md)) | | | |
+| ~~**Five more rows of "Open tasks" are done, and the table still says open**~~ **Done in #1619** ([task](docs/tasks/1619-five-more-rows-of-open-tasks-are-done.md)) | | | |
 | | | | |
 | ~~**`ARCHITECTURE.md`'s Known gaps contradicts the tree in four clauses**~~ **Done in #1479** ([task](docs/tasks/1443-the-frozen-known-gaps-list-contradicts-the-tree.md)) | | | |
 | | | | |
@@ -677,6 +678,8 @@ was when the last watch ended.
 | ~~**The private JSON parser answers what `JSON.parse` answers**~~ **Done in Phase 1509** — the parser behind `fetch().json()`, a JSON module and an import map takes numbers by the grammar, refuses an unnamed escape and a raw control character, refuses content after the value, and defines `__proto__` as an own key ([phase](docs/phases/1509-the-private-json-parser-answers-what-json-parse-answers.md), [finding](docs/findings/1509-the-parser-had-a-language-of-its-own.md)) ([task](docs/tasks/1509-the-private-json-parser-answers-what-json-parse-answers.md)) | | | |
 | | | | |
 | ~~**`JSON.parse` walks a million levels of nesting**~~ **Done in Phase 1573** — both readers hold containers in a frame vector, not the C++ stack, so 1,000,000 arrays parse (`fetch().json()` too); reviver recursive, as the browser's; the writer too since Phase 1596 ([phase](docs/phases/1573-json-parses-a-million-levels-of-nesting.md), [finding](docs/findings/1573-both-json-readers-walked-the-native-stack.md)) ([task](docs/tasks/1573-json-parses-a-million-levels-of-nesting.md)) | | | |
+| | | | |
+| ~~**Response.error(), Response.redirect() and Response.json() are missing**~~ **Done in Phase 1627** ([phase](docs/phases/1627-response-error-redirect-and-json-answer-what-the-browser-does.md), [finding](docs/findings/1627-response-statics-were-not-functions.md)) ([task](docs/tasks/1627-response-error-redirect-and-json-are-missing.md)) | | | |
 | | | | |
 | ~~**A rule may not be inserted in front of an `@import`**~~ **Done in Phase 1541** — a style rule, a media rule, a `@supports`, a `@keyframes`, a `@font-face` or a `@container` asked for where an `@import` would end up behind it throws `HierarchyRequestError`; a `@layer` statement and another `@import` may still come first ([phase](docs/phases/1541-a-rule-may-not-be-inserted-in-front-of-an-import.md), [finding](docs/findings/1541-the-import-side-of-the-ordering-was-unchecked.md)) ([task](docs/tasks/1541-a-rule-may-not-be-inserted-in-front-of-an-import.md)) | | | |
 | | | | |
@@ -715,7 +718,7 @@ was when the last watch ended.
 | | | | |
 | [Accessibility beyond Element’s ARIA string reflection](docs/tasks/1421-accessibility-beyond-aria-strings.md) | `src/js/DomElementBindings.cpp`, `src/js/DomHtmlBindings.cpp`, `include/litebird/dom/Element.hpp` | Phase 1421 | L |
 | | | | |
-| **A CSSOM rewrite after restoring style keeps the rounded integer** ([task](docs/tasks/1533-a-cssom-rewrite-after-restoring-style-keeps-the-rounded-integer.md)) | | | |
+| ~~**A CSSOM rewrite after restoring style keeps the rounded integer**~~ **Done in Phase 1599** ([phase](docs/phases/1599-a-cssom-rewrite-after-restoring-style-keeps-the-rounded-integer.md), [finding](docs/findings/1599-the-style-wrapper-kept-a-block-the-attribute-had-lost.md)) ([task](docs/tasks/1533-a-cssom-rewrite-after-restoring-style-keeps-the-rounded-integer.md)) | | | |
 | | | | |
 | **`font-variant`'s other components are dropped** ([task](docs/tasks/1349-small-caps-a-font-does-not-have.md)) | | [phase 1349](docs/phases/1349-font-variant-caps-asks-the-font-for-its-caps.md), [phase 1395](docs/phases/1395-small-caps-a-font-does-not-have-are-synthesized.md), [phase 1487](docs/phases/1487-font-feature-settings-asks-the-font-for-its-caps.md) (the raw tags), [phase 1506](docs/phases/1506-canvas-synthesised-caps-paint-at-the-size-they-measure.md) | found by 1349 |
 | | | | |
@@ -797,19 +800,19 @@ was when the last watch ended.
 | | | | |
 | ~~**Date numeric timezone offsets are range-checked since Phase 569**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/date-numeric-timezone-offsets-are-range-checked-since-phase.md)) | | | |
 | | | | |
-| **Legacy Date time fields are bounded since Phase 584** ([task](docs/tasks/legacy-date-time-fields-are-bounded-since-phase-584.md)) | | | |
+| ~~**Legacy Date time fields are bounded since Phase 584**~~ **Done in Phase 584** ([phase](docs/phases/584-date-legacy-overflow.md)) ([task](docs/tasks/legacy-date-time-fields-are-bounded-since-phase-584.md)) | | | |
 | | | | |
-| **Date month normalization avoids an unsafe cast since Phase 594** ([task](docs/tasks/date-month-normalization-avoids-an-unsafe-cast-since-phase.md)) | | | |
+| ~~**Date month normalization avoids an unsafe cast since Phase 594**~~ **Done in Phases 594 and 1343** ([phase](docs/phases/594-date-month-overflow.md), [phase](docs/phases/1343-the-year-a-date-may-name-ends-at-a-million-not-four-hundred-thousand.md)) ([task](docs/tasks/date-month-normalization-avoids-an-unsafe-cast-since-phase.md)) | | | |
 | | | | |
 | **A local Date wall clock the zone skips or repeats takes the offset from before the transition since Phase 615** ([task](docs/tasks/a-local-date-wall-clock-the-zone-skips-or-repeats-takes-the.md)) | | | |
 | | | | |
-| **`Reflect.get` and `Reflect.set` use the receiver they are given, since Phase 414** ([task](docs/tasks/reflect-get-and-reflect-set-use-the-receiver-they-are-given.md)) | | | |
+| ~~**`Reflect.get` and `Reflect.set` use the receiver they are given, since Phase 414**~~ **Done in Phases 414 and 462** ([phase](docs/phases/414-the-receiver-nobody-passed.md), [phase](docs/phases/462-reflect-set-defines-on-receiver.md)) ([task](docs/tasks/reflect-get-and-reflect-set-use-the-receiver-they-are-given.md)) | | | |
 | | | | |
 | **A `JSON.parse` reviver is told the text it read, since Phase 405** ([task](docs/tasks/a-json-parse-reviver-is-told-the-text-it-read-since-phase-2.md)) | | | |
 | | | | |
 | **What an iterator still is not** ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
 | | | | |
-| **XML serialization writes `xmlns=""` when it means something, since Phase 360** ([task](docs/tasks/xml-serialization-writes-xmlns-when-it-means-something.md)) | | | |
+| ~~**XML serialization writes `xmlns=""` when it means something, since Phase 360**~~ **Done in Phase 360** ([phase](docs/phases/360-xmlns-empty-is-a-declaration.md)) ([task](docs/tasks/xml-serialization-writes-xmlns-when-it-means-something.md)) | | | |
 | | | | |
 | **Three text properties keep whatever value they are handed: `text-decoration-style`, `text-underline-position` and `text-overflow` had no grammar** ([task](docs/tasks/three-text-properties-keep-whatever-value-they-are-handed.md)) | | | |
 | | | | |
@@ -982,8 +985,10 @@ was when the last watch ended.
 | | | | |
 | ~~**A field named `get` or `set` before a generator did not parse**~~ **Done in Phase 1510** ([phase](docs/phases/1510-a-field-named-get-or-set-before-a-generator-parses.md)) ([task](docs/tasks/1510-a-field-named-get-or-set-before-a-generator-did-not-parse.md)) | src/js/JsParser.cpp | [phase 1510](docs/phases/1510-a-field-named-get-or-set-before-a-generator-parses.md), [finding 1510](docs/findings/1510-get-was-an-accessor-modifier-unless-a-name-followed.md) | 2 test262 grammar tests gained; `get` was taken as a getter modifier before `*`, which cannot start a ClassElementName, so the field name needs the line break ASI gives it |
 | | | | |
-| **`apply` throws the caller's realm's TypeError** ([task](docs/tasks/1540-apply-throws-the-callers-realms-typeerror.md)) | src/js/BuiltinsObject.cpp | [phase 1540](docs/phases/1540-apply-and-call-throw-their-own-realms-typeerror.md), [finding 1540](docs/findings/1540-the-current-realm-was-asked-for-the-error.md) | 2 test262 cross-realm apply tests gained (`built-ins/Function` 507/509); the installing realm's %TypeError.prototype% is captured at the call/apply definitions, as the stack setter captures its home |
+| ~~**`apply` throws the caller's realm's TypeError**~~ **Done in Phase 1540** ([phase](docs/phases/1540-apply-and-call-throw-their-own-realms-typeerror.md)) ([task](docs/tasks/1540-apply-throws-the-callers-realms-typeerror.md)) | src/js/BuiltinsObject.cpp | [phase 1540](docs/phases/1540-apply-and-call-throw-their-own-realms-typeerror.md), [finding 1540](docs/findings/1540-the-current-realm-was-asked-for-the-error.md) | 2 test262 cross-realm apply tests gained (`built-ins/Function` 507/509); the installing realm's %TypeError.prototype% is captured at the call/apply definitions, as the stack setter captures its home |
 | | | | |
 | **Decorators did not parse at all** ([task](docs/tasks/1571-decorators-did-not-parse.md)) | src/js/JsParser.cpp, src/js/JsLexer.cpp, include/litebird/js/JsParser.hpp, include/litebird/js/JsLexer.hpp | [phase 1571](docs/phases/1571-decorator-syntax-parses.md), [finding 1571](docs/findings/1571-every-at-sign-was-an-invalid-token.md) | 20 test262 decorator syntax tests gained (15,645 → 15,665); the DecoratorList grammar parses and is retained on class/member nodes — evaluating the decorators is the class evaluator's follow-up |
 | | | | |
 | **Accessor fields did not parse** | src/js/JsParser.cpp | [phase 1603](docs/phases/1603-accessor-fields-desugar-in-the-parser.md), [finding 1603](docs/findings/1603-desugaring-in-the-parser-serves-both-evaluators.md) | 2 test262 grammar-field-accessor tests gained (15,667 → 15,669); `accessor name` desugars in the parser to a minted private backing field plus a synthesized get/set pair, so both evaluators see ordinary members |
+| | | | |
+| ~~**`Date.prototype.toTemporalInstant` did not exist**~~ **Done in Phase 1633** — with its Temporal slice (namespace, `Instant`, `epochNanoseconds`) installed by the Date builtins ([phase](docs/phases/1633-date-prototype-totemporalinstant-returns-a-temporal-instant.md), [finding](docs/findings/1633-a-slot-is-the-brand.md)) ([task](docs/tasks/1633-date-prototype-totemporalinstant-did-not-exist.md)) | src/js/BuiltinsDate.cpp | [phase 1633](docs/phases/1633-date-prototype-totemporalinstant-returns-a-temporal-instant.md), [finding 1633](docs/findings/1633-a-slot-is-the-brand.md) | 8 test262 `toTemporalInstant` tests gained (`built-ins/Date` 610/610); graded unchanged (15,669/15,686) |

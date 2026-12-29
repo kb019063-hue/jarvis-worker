@@ -178,7 +178,10 @@ TEST(the_bytecode_vm_evaluates_ecmascript_operators_and_bigint) {
         }
     }
 
-    // Retained refusals.
-    refuse("void 0");
-    refuse("var o = { m: function () { 'use strict'; return 1; } }; (function f() { 'use strict'; return f &&= 1; })()");
+    // Phase 1593 enabled void and strict NFE writes.
+    agree("void 0", "undefined", JsType::Undefined);
+    agree("try { (function f() { 'use strict'; return f &&= 1; })(); } catch (e) { e.name }", "TypeError");
+
+    // Retained boundary refusal.
+    refuse("with ({}) {}");
 }

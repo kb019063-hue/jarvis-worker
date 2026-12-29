@@ -42,6 +42,19 @@ visible to a Proxy and asked for by name. See
 The runner also learned to define `self.GLOBAL` for a `.any.js` page, as
 wptrunner does, which took `url/historical.any.js` off the list as well.
 
+**Phase 1635 took `fetch/api/headers`**, the eighth: 14 files and 274 subtests at the
+pin, **210 of them passing** and 64 listed (33 `needs-server`, 31 `no-xmlhttprequest`
+-- the runner serves no HTTP and has no `XMLHttpRequest`, which is the plainest
+statement yet of what the next piece of infrastructure buys). The family was worth
+more as a rule than as a score: a Headers holds the standard's *list*, not a map,
+so `set-cookie` keeps one entry per value and `getSetCookie` can exist; the
+iterator is a counter over a sort-and-combine recomputed every step; the record
+conversion's three traps per key are visible to a Proxy. See
+[the phase](../phases/1635-the-headers-object-by-the-tests-browsers-share.md) and
+[the finding](../findings/1635-the-headers-were-a-map-where-the-standard-says-a-list.md).
+The runner also learned to define `self.GLOBAL` for a `.any.js` page, which took
+`url/historical.any.js` off the list as well.
+
 **Still open:** the next family, and the one after that. Two rules of the road.
 Take a family no other open pull request has named in its `Files:` line — the
 runner's `--filter` makes one family a day's work, and two agents who vendor the
@@ -90,6 +103,18 @@ stripped it correctly and the live pair list had simply been filled from the arg
 The shape of the rows said so — only three of the five characters, only names ending
 `updates searchParams` — and reading that shape at the time would have found the defect
 in a minute instead of a phase.
+
+**The hazard repeated itself within a day, which is the point.** Phase 1598 took the family's
+next bucket, 93 rows listed as `idna-uts46-not-implemented`. UTS #46 was in the tree — the mapping
+table, the bidi rule, the joiner rule and Punycode all existed, and 2,582 of the same file's cases
+passed. What was missing was a table one Unicode version behind, the arithmetic Hangul composition
+that no pair table lists, and a Punycode *decoder*. So the listing's word named the subsystem at
+its largest gap for the second time, and the same reading settles it: **a genuinely missing
+subsystem fails broadly, and these rows failed narrowly** — not on STD3, not on bidi (the corpus
+excludes both), but on new assignments, on Hangul, and on one comment code. Three words on
+`tests/wpt/README.md` have now been retired for describing the test file instead of the subtest's
+cause. Read the row shape before believing the word, and say in the word what the rows actually
+have in common.
 
 ## Files
 

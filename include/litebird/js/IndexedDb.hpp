@@ -30,6 +30,7 @@ struct IndexedDbGlobals {
     JsValue request_ctor;                ///< `IDBRequest`
     JsValue open_request_ctor;           ///< `IDBOpenDBRequest`
     JsValue version_change_event_ctor;   ///< `IDBVersionChangeEvent`
+    JsValue key_range_ctor;              ///< `IDBKeyRange`
 };
 
 /// Build them for the origin `origin_key` (what `cache_origin_key` answers for

@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cctype>
 #include <mutex>
+#include <optional>
 #include <string_view>
 #include <tuple>
 #include <unordered_map>
@@ -929,8 +930,6 @@ JsValue HeadersObject::create_js_instance(std::shared_ptr<HeadersObject> self) {
             inst.object_val->prototype = proto;
         }
     }
-    WalkRoots roots({&inst});
-
     inst.set_property("get", js_make_native("get", 1, [self](const std::vector<JsValue>& args) {
         const std::string name = header_name_argument(args.empty() ? JsValue::make_undefined() : args[0], "get");
         if (!self->has(name)) return JsValue::make_null();
@@ -948,9 +947,15 @@ JsValue HeadersObject::create_js_instance(std::shared_ptr<HeadersObject> self) {
         return JsValue::make_boolean(self->has(name));
     }));
 
+    // A guard of "immutable" (Response.error() and Response.redirect(), Phase
+    // 1627) refuses every change with a TypeError, after the arguments have been
+    // converted the way the standard converts them.
     inst.set_property("set", js_make_native("set", 2, [self](const std::vector<JsValue>& args) {
         const std::string name = header_name_argument(args.empty() ? JsValue::make_undefined() : args[0], "set");
         const std::string value = header_value_argument(args.size() < 2 ? JsValue::make_undefined() : args[1], "set");
+        if (self->guard == HeadersGuard::Immutable) {
+            js_throw_type_error("Failed to execute 'set' on 'Headers': Headers are immutable.");
+        }
         self->set(name, value);
         return JsValue::make_undefined();
     }));
@@ -958,12 +963,18 @@ JsValue HeadersObject::create_js_instance(std::shared_ptr<HeadersObject> self) {
     inst.set_property("append", js_make_native("append", 2, [self](const std::vector<JsValue>& args) {
         const std::string name = header_name_argument(args.empty() ? JsValue::make_undefined() : args[0], "append");
         const std::string value = header_value_argument(args.size() < 2 ? JsValue::make_undefined() : args[1], "append");
+        if (self->guard == HeadersGuard::Immutable) {
+            js_throw_type_error("Failed to execute 'append' on 'Headers': Headers are immutable.");
+        }
         self->append(name, value);
         return JsValue::make_undefined();
     }));
 
     inst.set_property("delete", js_make_native("delete", 1, [self](const std::vector<JsValue>& args) {
         const std::string name = header_name_argument(args.empty() ? JsValue::make_undefined() : args[0], "delete");
+        if (self->guard == HeadersGuard::Immutable) {
+            js_throw_type_error("Failed to execute 'delete' on 'Headers': Headers are immutable.");
+        }
         self->remove(name);
         return JsValue::make_undefined();
     }));
@@ -1124,7 +1135,43 @@ std::shared_ptr<ResponseObject> ResponseObject::from_js_value(const JsValue& val
     return exotic ? exotic->response : nullptr;
 }
 
-JsValue ResponseObject::create_constructor() {
+namespace {
+
+// The `status`, `statusText` and `headers` of a Response init dictionary
+// (Fetch §5.5), read the same way by the constructor and the static methods.
+void read_response_init(const JsValue& init, int& status, std::string& status_text,
+                        std::unordered_map<std::string, std::string>& headers) {
+    if (init.type != JsType::Object) return;
+    JsValue st = init.get_property("status");
+    if (st.type == JsType::Number) status = static_cast<int>(st.number_val);
+    JsValue st_txt = init.get_property("statusText");
+    if (st_txt.type == JsType::String) status_text = st_txt.string_val.str();
+    JsValue h = init.get_property("headers");
+    HeadersObject::extract_headers_init(h, headers);
+}
+
+bool has_header_named(const std::unordered_map<std::string, std::string>& headers, const std::string& name) {
+    for (const auto& [key, _] : headers) {
+        if (to_lower_str(key) == name) return true;
+    }
+    return false;
+}
+
+// `JSON.stringify` as the page's own `JSON` answers it (Fetch §5.5,
+// `Response.json`): undefined for nothing to write, a TypeError for a cycle.
+// A document-less interpreter has no page `JSON`, and the engine's writer answers.
+std::optional<std::string> json_text_of(const JsValue& value) {
+    dom::Realm& realm = dom::current_realm();
+    JsValue json_obj = realm.window.is_object() ? realm.window.get_property("JSON") : JsValue();
+    if (!json_obj.is_object()) return Json::stringify(value);
+    const JsValue out = js_call(json_obj.get_property("stringify"), json_obj, {value});
+    if (out.is_undefined()) return std::nullopt;
+    return out.to_string();
+}
+
+} // namespace
+
+JsValue ResponseObject::create_constructor(std::function<ResourceRequestContext()> context_fn) {
     JsValue proto = JsValue::make_object();
     set_to_string_tag(proto, "Response");
     if (JsObject* p = proto.object_val) {
@@ -1154,17 +1201,7 @@ JsValue ResponseObject::create_constructor() {
         std::string status_text = "OK";
         std::unordered_map<std::string, std::string> headers;
 
-        if (args.size() > 1 && args[1].type == JsType::Object) {
-            JsValue init = args[1];
-            JsValue st = init.get_property("status");
-            if (st.type == JsType::Number) status = static_cast<int>(st.number_val);
-
-            JsValue st_txt = init.get_property("statusText");
-            if (st_txt.type == JsType::String) status_text = st_txt.string_val.str();
-
-            JsValue h = init.get_property("headers");
-            HeadersObject::extract_headers_init(h, headers);
-        }
+        if (args.size() > 1) read_response_init(args[1], status, status_text, headers);
         if (!form_mime.empty()) {
             bool has_content_type = false;
             for (const auto& [name, _] : headers) {
@@ -1188,6 +1225,55 @@ JsValue ResponseObject::create_constructor() {
         js_define_hidden(proto.object_val, "constructor", ctor);
         register_fetch_proto(&FetchRealmProtos::response_proto, proto.object_val);
     }
+
+    // §5.5: `Response.error()`, a network error: type "error", status 0, no body,
+    // immutable headers.
+    js_define_method(ctor, "error", 0, [](const std::vector<JsValue>&) {
+        const JsValue made = ResponseObject::create_js_instance("", 0, "", {}, "", "error");
+        const auto response = ResponseObject::from_js_value(made);
+        response->body->present = false;
+        response->headers->guard = HeadersGuard::Immutable;
+        return made;
+    });
+
+    // §5.5: `Response.redirect(url, status)`: the URL resolved against the page,
+    // a 301, 302, 303, 307 or 308 status (302 by default), a Location header and
+    // immutable headers. A URL that does not parse is a TypeError, and the status
+    // is checked after it.
+    js_define_method(ctor, "redirect", 1, [context_fn](const std::vector<JsValue>& args) {
+        if (args.empty()) js_throw_type_error("Failed to execute 'redirect' on 'Response': 1 argument required, but only 0 present.");
+        const std::string raw = args[0].to_string();
+        const ResourceRequestContext context = context_fn ? context_fn() : ResourceRequestContext{};
+        Url parsed;
+        if (!parse_url_with_optional_base(raw, context.base_url, parsed)) {
+            js_throw_type_error("Failed to execute 'redirect' on 'Response': Invalid URL.");
+        }
+        double status = 302;
+        if (args.size() > 1 && !args[1].is_undefined()) status = args[1].to_number();
+        if (status != 301 && status != 302 && status != 303 && status != 307 && status != 308) {
+            js_throw_range_error("Failed to execute 'redirect' on 'Response': Invalid status code");
+        }
+        const std::unordered_map<std::string, std::string> headers{{"location", parsed.href()}};
+        const JsValue made = ResponseObject::create_js_instance("", static_cast<int>(status), "", headers, "", "default");
+        const auto response = ResponseObject::from_js_value(made);
+        response->body->present = false;
+        response->headers->guard = HeadersGuard::Immutable;
+        return made;
+    });
+
+    // §5.5: `Response.json(data, init)`: the data as JSON text, a JSON
+    // content type unless the init gave one, and the init's status and headers.
+    js_define_method(ctor, "json", 1, [](const std::vector<JsValue>& args) {
+        if (args.empty()) js_throw_type_error("Failed to execute 'json' on 'Response': 1 argument required, but only 0 present.");
+        const std::optional<std::string> text = json_text_of(args[0]);
+        if (!text) js_throw_type_error("Failed to execute 'json' on 'Response': Value is not JSON serializable.");
+        int status = 200;
+        std::string status_text;
+        std::unordered_map<std::string, std::string> headers;
+        if (args.size() > 1) read_response_init(args[1], status, status_text, headers);
+        if (!has_header_named(headers, "content-type")) headers["content-type"] = "application/json";
+        return ResponseObject::create_js_instance(*text, status, status_text, headers, "", "default");
+    });
     return ctor;
 }
 

@@ -5551,10 +5551,73 @@ static std::string logical_physical_side(const std::string& logical,
     return std::string();
 }
 
-void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop, const std::string& raw_val) const {
+// CSS Logical 1 §4 and CSS Writing Modes 3 §6: the physical size a logical
+// one names. The inline axis is horizontal in `horizontal-tb` (and the legacy
+// SVG spellings the side table above takes) and vertical in every other mode,
+// so `inline-size` is the width in one and the height in the other. The
+// counterpart of `size_bound_partner` in the read path.
+static std::string logical_size_physical(const std::string& logical, const std::string& writing_mode) {
+    std::string mode = writing_mode;
+    for (char& c : mode) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    const bool horizontal = mode.empty() || mode == "horizontal-tb" || mode == "lr" || mode == "lr-tb" ||
+                            mode == "rl" || mode == "rl-tb";
+    if (logical == "inline-size") return horizontal ? "width" : "height";
+    if (logical == "block-size") return horizontal ? "height" : "width";
+    if (logical == "min-inline-size") return horizontal ? "min-width" : "min-height";
+    if (logical == "max-inline-size") return horizontal ? "max-width" : "max-height";
+    if (logical == "min-block-size") return horizontal ? "min-height" : "min-width";
+    if (logical == "max-block-size") return horizontal ? "max-height" : "max-width";
+    return std::string();
+}
+
+/// Sets `m_cascade_writing_mode` for the length of one resolve and puts back
+/// what was there, so a nested resolve (a pseudo-element's, a `var()`'s) does
+/// not leave its own mode behind.
+struct WritingModeScope {
+    std::string& slot;
+    std::string saved;
+    WritingModeScope(std::string& target, std::string value) : slot(target), saved(std::move(target)) {
+        slot = std::move(value);
+    }
+    ~WritingModeScope() { slot = std::move(saved); }
+    WritingModeScope(const WritingModeScope&) = delete;
+    WritingModeScope& operator=(const WritingModeScope&) = delete;
+};
+
+/// The writing mode an element's own declarations end with: the last
+/// `writing-mode` among them that names a mode, or `fallback` when they name
+/// none. Read before the cascade is replayed, because a logical size takes its
+/// axis from the mode the element ends with, not from the order the two were
+/// declared in.
+template <typename Range>
+static std::string last_writing_mode(const Range& declarations, const std::string& fallback) {
+    static const std::unordered_set<std::string> kModes = {
+        "horizontal-tb", "vertical-rl", "vertical-lr", "sideways-rl", "sideways-lr",
+        "lr", "lr-tb", "rl", "rl-tb", "tb", "tb-rl"};
+    std::string mode;
+    for (const auto& declaration : declarations) {
+        std::string value{css_trim_view(declaration->value)};
+        for (char& c : value) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (declaration->property == "writing-mode" && kModes.count(value)) mode = value;
+    }
+    return mode.empty() ? fallback : mode;
+}
+
+void StyleResolver::apply_longhand(ComputedStyle& style, std::string prop, const std::string& raw_val) const {
     if (prop.starts_with("--")) {
         style.custom_properties[prop] = raw_val;
         return;
+    }
+    // A logical size is a spelling of the physical one on its axis (CSS
+    // Logical 1 §4), so the box is sized by one property either way: the mode
+    // is the one the element's own cascade ends with -- known before the
+    // replay, so the order the two declarations were written in does not
+    // decide it -- and a logical name outside a resolve takes the mode already
+    // applied.
+    if (const std::string physical = logical_size_physical(
+            prop, m_cascade_writing_mode.empty() ? style.writing_mode : m_cascade_writing_mode);
+        !physical.empty()) {
+        prop = physical;
     }
 
     std::string val = raw_val;
@@ -9080,6 +9143,14 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
         if (a.spec.tags != b.spec.tags) return a.spec.tags < b.spec.tags;
         return a.order < b.order;
     });
+    // The writing mode this pseudo's own declarations end with, known before
+    // they are replayed: a logical size takes its axis from that whichever
+    // order the two were declared in (`apply_longhand`).
+    std::vector<const Declaration*> pseudo_declarations;
+    pseudo_declarations.reserve(matched.size());
+    for (const auto& m : matched) pseudo_declarations.push_back(m.decl);
+    const WritingModeScope pseudo_writing_mode(m_cascade_writing_mode,
+                                               last_writing_mode(pseudo_declarations, style.writing_mode));
     for (const auto& m : matched) {
         if (m.decl->property == "content") {
             // Pseudo elements need the originating element for `attr()` (Phase 364).
@@ -9525,6 +9596,12 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         else if (declaration->property == "unicode-bidi") unicode_bidi_declared = true;
         if (direction_declared && unicode_bidi_declared) break;
     }
+
+    // The writing mode this element's cascade ends with, known before it is
+    // replayed: `inline-size: 50px; writing-mode: vertical-rl` and the reverse
+    // order lay out the same, as Chromium 158 does (`apply_longhand`).
+    const WritingModeScope writing_mode_scope(m_cascade_writing_mode,
+                                              last_writing_mode(cascade_order, style.writing_mode));
 
     // Custom properties first so font-size: var(--...) works, then font-size
     // so em/ex/ch lengths elsewhere on the element resolve against its own

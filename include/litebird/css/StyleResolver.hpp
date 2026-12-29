@@ -1679,7 +1679,10 @@ private:
     // origin; with one origin group here they answer alike.
     static bool is_revert_value(const std::string& keyword);
     /// Applies a single longhand property (no shorthand expansion).
-    void apply_longhand(ComputedStyle& style, const std::string& prop, const std::string& val) const;
+    /// `prop` is by value: a logical size is mapped to the physical one it
+    /// names before anything else is done with it, so every branch below reads
+    /// the name the box is actually sized by.
+    void apply_longhand(ComputedStyle& style, std::string prop, const std::string& val) const;
     /// `text-decoration-thickness`: `auto`, `from-font`, a length or a
     /// percentage/`em` (kind and value). False for anything else.
     bool parse_decoration_thickness(std::string_view val, TextDecorationThickness& kind, float& value) const;
@@ -1757,6 +1760,13 @@ private:
     mutable bool m_inherit_parent_is_slot{false};
     /// The flat-tree parent's style when it makes no box (see `resolve_style`).
     mutable const ComputedStyle* m_flat_parent{nullptr};
+    /// The writing mode the element's own cascade ends with, known before its
+    /// declarations are replayed so that a logical `inline-size` is the axis
+    /// the mode gives it whichever order the two were declared in: Chromium
+    /// 158 lays `inline-size: 50px; writing-mode: vertical-rl` out 12 by 50,
+    /// and the reverse order the same. Empty outside a resolve, where the mode
+    /// already applied is the one to use.
+    mutable std::string m_cascade_writing_mode;
     /// The parent `inherit` takes for a background longhand: none for a slotted
     /// child, so the initial value is kept, as the browser shows; otherwise the
     /// flat-tree parent, which is the box parent unless it makes no box.

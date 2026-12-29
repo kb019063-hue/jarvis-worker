@@ -17018,7 +17018,14 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
             }
         }
     }
-    if (depth == 0 && (name == "width" || name == "height")) {
+    // The used size of a box, asked under any of the four names a page can
+    // use: `width` and `height`, and the logical pair, which the writing mode's
+    // axes map onto them -- `inlineSize` is the used width in `horizontal-tb`
+    // and the used height in a vertical mode, `blockSize` the other way round
+    // (Chromium 158, CSS Logical 1 §4). A generated box's size is worked out
+    // from the declaration where the layout keeps none.
+    const bool logical_size_name = name == "inline-size" || name == "block-size";
+    if (depth == 0 && (name == "width" || name == "height" || logical_size_name)) {
         const std::string computed = computed_longhand(realm, element, block, name, depth + 1);
         // A value that is still a `calc()` after the cascade is left as text,
         // and for two different reasons. One is that a percentage in it needs
@@ -17032,8 +17039,15 @@ std::string computed_value(Realm& realm, const Element& element, const Block& bl
         // A generated box's size is worked out from the declaration itself, so a
         // `calc()` in it is no reason to stop short of the used value.
         if (!block.generated && ascii_lower(computed).find("calc(") != std::string::npos) return computed;
+        bool width_axis = name == "width";
+        if (logical_size_name) {
+            const std::string mode = ascii_lower(trim(
+                computed_longhand(realm, element, block, "writing-mode", depth + 1)));
+            const bool horizontal = mode.empty() || one_of(mode, {"horizontal-tb", "lr", "lr-tb", "rl", "rl-tb"});
+            width_axis = (name == "inline-size") == horizontal;
+        }
         float used = 0.0f;
-        if (used_content_size(realm, element, block, name == "width", used)) return px_text(used);
+        if (used_content_size(realm, element, block, width_axis, used)) return px_text(used);
         return computed;
     }
     // `mask` is put together from the computed values of its longhands, the

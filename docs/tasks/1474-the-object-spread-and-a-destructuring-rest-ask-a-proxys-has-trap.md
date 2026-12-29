@@ -37,22 +37,26 @@ an excluded name before it is described, then `[[Get]]` and
 (duplicate keys, a non-extensible target's missing key, a trap throwing, a
 revoked proxy) because they are the proxy's own sentences, not a silent skip.
 
-Measured: test262 **15,624 → 15,630 of 15,686, 62 → 56 fail, 0 lost**;
-`language/expressions/object` **1,169 of 1,169**; `make test` **1,268 suites**;
-js-conformance 1,202/1,203, dom-conformance 678/678, WPT 11,513/11,770 with 0
-unlisted, verify-bytecode 1,074/1,074 agree; suite
+Measured on the merge with `main` `6ac3139`, against a build of `main`
+itself: test262 **15,669 → 15,675 of 15,686, 6 gained, 0 lost** (the six
+`object-{spread,rest}-proxy-*` tests); js-conformance 1,202/1,203,
+dom-conformance 678/678, URL 1,188/1,188, XML 1,718/1,718, diff-trees
+1,500/1,500, diff-xml 3,000/3,000, WPT 19,863/20,837 with 0 unlisted,
+verify-bytecode 1,074/1,074 agree. Suite
 `tests/suites/1474-the-object-spread-and-rest-ask-the-own-property-internal-method.cpp`,
 21 cases each answered by Node v22.22.3 and run on both interpreters.
+`make test` aborts in this sandbox at
+`worker_concurrent_startup_nested_and_clean_shutdown`
+(`tests/test_suite.cpp:22662`), as does a build of `main` at the same
+assertion, so that run is CI's to grade.
 
-**Still open, and not this row's:** the bytecode VM does not construct —
-`new F()` of a script constructor answers `undefined` in the VM, and
-`new Proxy({}, {})` calls the constructor without `new`
-(`Constructor Proxy requires 'new'`), while `Reflect.construct` works on both
-paths; that is row 104 (the VM's oracle) own gap, measured here. The same row
-carries `e.constructor.name` reading `""` in the VM. The other doors of
-`CopyDataProperties` this row did not touch: the cross-origin `Window`/`Location`
-branch keeps HTML §7.2.3.5's exposed-keys rule, and the executable-string
-(`vy`-flagged RegExp) path keeps the snapshot walk.
+**Still open, and not this row's:** the other doors of `CopyDataProperties`
+this row did not touch — the cross-origin `Window`/`Location` branch keeps
+HTML §7.2.3.5's exposed-keys rule, and the snapshot walk (the one a getter
+that flips a later key's enumerability relies on) is unchanged for ordinary
+sources. The bytecode VM's construction, which this row's probes found
+(`new F()` answering `undefined`, `new Proxy({}, {})` calling the constructor
+without `new`), landed as Phase 1485 while this was open.
 
 ## Files
 

@@ -3,6 +3,7 @@
 #include "litebird/dom/Node.hpp"
 #include "litebird/dom/Element.hpp"
 #include "litebird/dom/ImportMap.hpp"
+#include "litebird/net/ContentSecurityPolicy.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -206,6 +207,19 @@ public:
         return m_meta_referrer_policy.empty() ? m_header_referrer_policy : m_meta_referrer_policy;
     }
 
+    /// Content-Security-Policy (W3C CSP Level 3) policies collected from HTTP
+    /// `Content-Security-Policy` headers and `<meta http-equiv=...>` elements.
+    const ContentSecurityPolicy& csp() const { return m_csp; }
+    void add_csp_header(std::string_view value) { m_csp.add_header(value); }
+    void add_csp_report_only_header(std::string_view value) { m_csp.add_report_only_header(value); }
+    void add_csp_headers(const std::vector<std::pair<std::string, std::string>>& header_list,
+                         const std::unordered_map<std::string, std::string>& headers) {
+        m_csp.add_headers(header_list, headers);
+    }
+    void add_csp_meta(std::string_view content) { m_csp.add_meta(content); }
+    void set_csp(ContentSecurityPolicy policy) { m_csp = std::move(policy); }
+    void clear_csp() { m_csp.clear(); }
+
     /// Whether the element's `rel` list carries the `noreferrer` keyword
     /// (HTML §4.2.5.3): a whitespace-separated token list, matched
     /// case-insensitively. An anchor or area that has it sends no referrer
@@ -296,6 +310,29 @@ public:
     }
     float viewport_width() const { return m_viewport_width; }
     float viewport_height() const { return m_viewport_height; }
+    // The root font metrics a detached canvas resolves root-relative
+    // units (`rem`, `rch`, ...) against. Captured exactly once per
+    // document — by the first connected canvas font assignment (the
+    // live root at that moment) or, if a detached resolution came
+    // first, as a phantom 16px default root — and frozen thereafter
+    // (Chromium; Phase 1607).
+    bool canvas_root_filled() const { return m_canvas_root_filled; }
+    float canvas_root_size() const { return m_canvas_root_size; }
+    const std::string& canvas_root_family() const { return m_canvas_root_family; }
+    int canvas_root_weight() const { return m_canvas_root_weight; }
+    bool canvas_root_italic() const { return m_canvas_root_italic; }
+    float canvas_root_line_height() const { return m_canvas_root_line_height; }
+    void fill_canvas_root_phantom() { m_canvas_root_filled = true; }
+    void fill_canvas_root_snapshot(float size, const std::string& family, int weight, bool italic,
+                                   float line_height) {
+        if (m_canvas_root_filled) return;
+        m_canvas_root_filled = true;
+        m_canvas_root_size = size;
+        m_canvas_root_family = family;
+        m_canvas_root_weight = weight;
+        m_canvas_root_italic = italic;
+        m_canvas_root_line_height = line_height;
+    }
     void set_parent_document(std::shared_ptr<Document> parent) {
         if (parent.get() == this) {
             m_parent_document.reset();
@@ -459,6 +496,7 @@ private:
     /// the response's `Referrer-Policy` header (Document's comment above).
     std::string m_meta_referrer_policy;
     std::string m_header_referrer_policy;
+    ContentSecurityPolicy m_csp;
     /// What the navigation to this document carried as its referrer, after
     /// the policy; `document.referrer` answers it.
     std::string m_referrer_url;
@@ -471,6 +509,12 @@ private:
 
     float m_viewport_width{1024.0f};
     float m_viewport_height{768.0f};
+    bool m_canvas_root_filled{false};
+    float m_canvas_root_size{16.0f};
+    std::string m_canvas_root_family;
+    int m_canvas_root_weight{400};
+    bool m_canvas_root_italic{false};
+    float m_canvas_root_line_height{-1.0f};
     float m_layout_device_width{-1.0f};
     float m_layout_device_height{-1.0f};
     float m_scroll_x{0.0f};

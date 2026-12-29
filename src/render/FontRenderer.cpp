@@ -376,6 +376,80 @@ std::string name_record_string(const std::vector<uint8_t>& table,
     return out;
 }
 
+/// Chromium 158's synthetic small capitals, measured rather than assumed:
+/// `tools/shaping/caps_synthesis.py` asks the reference engine for a face with
+/// no caps features and reads back 14px of advance at 20px of text, 45 at 21,
+/// 48 at 23 and 69 at 33 — `round(0.7 * size)` whole pixels, the size the
+/// rasterizer is handed. The glyph substituted is the uppercase one, so the
+/// advance is the uppercase glyph's own at that size, which is why `abf` in a
+/// face whose `a`/`b`/`f` are narrower than `A`/`B`/`F` comes out wider than
+/// the lowercase run it replaced.
+constexpr float kSyntheticCapsScale = 0.7f;
+
+int synthetic_caps_px(float font_size) {
+    if (!(font_size > 0.0f)) return 0;
+    const int px = static_cast<int>(std::lround(font_size * kSyntheticCapsScale));
+    return std::clamp(px, 1, 200);
+}
+
+/// The simple uppercase mapping of one codepoint: `a` -> `A`, `ä` -> `Ä`, and
+/// a character with none answers itself. A mapping that expands to several
+/// characters (`ß` -> `SS`) is not a glyph substitution and answers zero, so
+/// the caller leaves that character where it was.
+uint32_t simple_upper_codepoint(uint32_t cp) {
+    if (cp < 0x80u) return (cp >= 'a' && cp <= 'z') ? cp - 32u : cp;
+    char16_t units[2];
+    std::size_t len = 0;
+    if (cp <= 0xFFFFu) {
+        units[len++] = static_cast<char16_t>(cp);
+    } else {
+        const uint32_t value = cp - 0x10000u;
+        units[len++] = static_cast<char16_t>(0xD800u + (value >> 10));
+        units[len++] = static_cast<char16_t>(0xDC00u + (value & 0x3FFu));
+    }
+    const std::u16string upper = unicode::to_upper_utf16(units, len);
+    if (upper.size() == 1u) {
+        if (upper[0] >= 0xD800u && upper[0] <= 0xDFFFu) return 0;
+        return static_cast<uint32_t>(upper[0]);
+    }
+    if (upper.size() == 2u && upper[0] >= 0xD800u && upper[0] <= 0xDBFFu &&
+        upper[1] >= 0xDC00u && upper[1] <= 0xDFFFu) {
+        return 0x10000u + ((static_cast<uint32_t>(upper[0]) - 0xD800u) << 10) +
+               (static_cast<uint32_t>(upper[1]) - 0xDC00u);
+    }
+    return 0;
+}
+
+/// What a face that lacks the caps feature has drawn in its place. `lower`
+/// scales the letters that have an uppercase form (and draws that form),
+/// `other` scales every other character without substituting one, which is
+/// what Chromium does to digits, punctuation and the space under an
+/// `all-` value or under `unicase`.
+struct CapsSynthesis {
+    bool lower{false};
+    bool other{false};
+
+    bool any() const { return lower || other; }
+};
+
+CapsSynthesis caps_synthesis_plan(uint8_t asked, uint8_t present) {
+    using F = TrueTypeFont;
+    CapsSynthesis plan;
+    const bool small_caps = (asked & F::kCapsSmallCaps) != 0u;
+    const bool caps_to_small = (asked & F::kCapsCapsToSmallCaps) != 0u;
+    const bool petite = (asked & F::kCapsPetiteCaps) != 0u;
+    const bool caps_to_petite = (asked & F::kCapsCapsToPetiteCaps) != 0u;
+    const bool unicase = (asked & F::kCapsUnicase) != 0u;
+    // `titling-caps` is never synthesised: Chromium leaves a face without
+    // `titl` exactly as it was, and so does this.
+    if (small_caps && (present & F::kCapsSmallCaps) == 0u) plan.lower = true;
+    if (petite && (present & F::kCapsPetiteCaps) == 0u) plan.lower = true;
+    if (caps_to_small && (present & F::kCapsCapsToSmallCaps) == 0u) plan.other = true;
+    if (caps_to_petite && (present & F::kCapsCapsToPetiteCaps) == 0u) plan.other = true;
+    if (unicase && (present & F::kCapsUnicase) == 0u) plan.other = true;
+    return plan;
+}
+
 } // namespace
 
 bool TrueTypeFont::read_names(const std::string& path, Names& out) {
@@ -2158,6 +2232,8 @@ bool TrueTypeFont::load_ligatures(uint32_t gsub_offset, uint32_t gsub_length) {
         // becomes a `langs` entry a run's language selects. The legacy
         // `m_ligature_sets` feed stays on the default pass.
         std::map<uint16_t, uint32_t> active;
+        std::map<uint16_t, uint32_t> early_lookups;
+        std::map<uint16_t, uint32_t> rlig_lookups;
         bool default_langsys_pass = true;
         const auto add_feat = [&](uint16_t fi, bool is_required) {
             if (fi >= total_features) return;
@@ -2220,6 +2296,8 @@ bool TrueTypeFont::load_ligatures(uint32_t gsub_offset, uint32_t gsub_length) {
                 const uint16_t li = read_u16_be(m_data, fpos + 4u + 2u * k);
                 if (li >= lookup_count) continue;
                 active[li] |= fmask;
+                if (ftag == ot_tag('r', 'l', 'i', 'g')) rlig_lookups[li] |= fmask;
+                else early_lookups[li] |= fmask;
                 if (default_langsys_pass &&
                     (ftag == ot_tag('l', 'i', 'g', 'a') || ftag == ot_tag('r', 'l', 'i', 'g'))) {
                     if (stag == kTagLatn) latn_liga_lookups.push_back(li);
@@ -2230,6 +2308,8 @@ bool TrueTypeFont::load_ligatures(uint32_t gsub_offset, uint32_t gsub_length) {
 
         const auto collect = [&](std::size_t ls_pos) {
             active.clear();
+            early_lookups.clear();
+            rlig_lookups.clear();
             const uint16_t req = read_u16_be(m_data, ls_pos + 2);
             if (req != 0xFFFFu) add_feat(req, true);
             const uint16_t fc = read_u16_be(m_data, ls_pos + 4);
@@ -2238,9 +2318,18 @@ bool TrueTypeFont::load_ligatures(uint32_t gsub_offset, uint32_t gsub_length) {
                 add_feat(read_u16_be(m_data, ls_pos + 6u + 2u * i), false);
             }
         };
+        const auto deferred_lookups = [&]() {
+            std::vector<uint16_t> out;
+            for (const auto& [li, mask] : rlig_lookups) {
+                (void)mask;
+                if (!early_lookups.count(li)) out.push_back(li);
+            }
+            return out;
+        };
         if (ls_off != 0) collect(lang_sys);
 
         GsubScriptPlan plan;
+        plan.post_reorder_lookups = deferred_lookups();
         plan.script_tag = stag;
         plan.lookups.assign(active.begin(), active.end());
 
@@ -2258,6 +2347,7 @@ bool TrueTypeFont::load_ligatures(uint32_t gsub_offset, uint32_t gsub_length) {
                 GsubScriptPlan::LangLookups lang;
                 lang.lang_tag = ltag;
                 lang.lookups.assign(active.begin(), active.end());
+                lang.post_reorder_lookups = deferred_lookups();
                 plan.langs.push_back(std::move(lang));
             }
         }
@@ -3128,6 +3218,17 @@ TrueTypeFont::GsubScriptPlan::lookups_for(std::span<const uint32_t> language_tag
     return &lookups;
 }
 
+const std::vector<uint16_t>*
+TrueTypeFont::GsubScriptPlan::post_reorder_lookups_for(
+    std::span<const uint32_t> language_tags) const {
+    for (uint32_t tag : language_tags) {
+        for (const LangLookups& lang : langs) {
+            if (lang.lang_tag == tag) return &lang.post_reorder_lookups;
+        }
+    }
+    return &post_reorder_lookups;
+}
+
 const std::vector<TrueTypeFont::GposScriptPlan::Entry>*
 TrueTypeFont::GposScriptPlan::lookups_for(std::span<const uint32_t> language_tags) const {
     for (uint32_t tag : language_tags) {
@@ -3763,6 +3864,28 @@ bool TrueTypeFont::apply_gpos_lookup_at(uint16_t lookup_index,
     return false;
 }
 
+uint8_t TrueTypeFont::caps_feature_mask() const {
+    if (m_caps_feature_cache >= 0) return static_cast<uint8_t>(m_caps_feature_cache);
+    uint8_t bits = kCapsNone;
+    // A feature is here when a lookup carries it: a `smcp` record with an empty
+    // lookup list substitutes nothing, and synthesising is what a browser does
+    // for that face as well.
+    for (const GsubScriptPlan& plan : m_gsub_scripts) {
+        // `lookups` is (lookup index, the features that ask for it).
+        for (const auto& [lookup_index, feature_mask] : plan.lookups) {
+            (void)lookup_index;
+            if ((feature_mask & kGsubFeatSmcp) != 0u) bits |= kCapsSmallCaps;
+            if ((feature_mask & kGsubFeatC2sc) != 0u) bits |= kCapsCapsToSmallCaps;
+            if ((feature_mask & kGsubFeatPcap) != 0u) bits |= kCapsPetiteCaps;
+            if ((feature_mask & kGsubFeatC2pc) != 0u) bits |= kCapsCapsToPetiteCaps;
+            if ((feature_mask & kGsubFeatUnic) != 0u) bits |= kCapsUnicase;
+            if ((feature_mask & kGsubFeatTitl) != 0u) bits |= kCapsTitlingCaps;
+        }
+    }
+    m_caps_feature_cache = static_cast<int>(bits);
+    return bits;
+}
+
 std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
     const std::vector<uint32_t>& original, bool kerning, bool visual_rtl,
     uint8_t ligature_flags, std::span<const uint32_t> pre_itemized_scripts,
@@ -4174,6 +4297,8 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
         uint32_t cluster{0};
         uint16_t variation_glyph{0};
         bool indic_recompose{false};
+        uint8_t indic_position{0xFF};
+        uint32_t indic_syllable{0};
     };
     auto is_zero_width_hangul_char = [&](uint32_t cp) -> bool {
         const uint16_t gid = glyph_index(cp);
@@ -4618,6 +4743,239 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
         i = end;
     }
 
+    // Indic pre-base matras are reordered by the Indic shaper, not by the
+    // Unicode normalizer.  Keep this pass deliberately bounded to Dev2's two
+    // pre-base matras (U+093F and U+094E).  In particular, do not invent
+    // decompositions for the visually two-part vowel signs: their left/right
+    // forms are font GSUB substitutions, which are a separate shaping track.
+    // The scanner below only finds the syllable boundaries needed to avoid
+    // moving a matra across a terminal halant or another script's text.
+    auto dev2_consonant = [](uint32_t cp) -> bool {
+        return (cp >= 0x0915u && cp <= 0x0939u) ||
+               (cp >= 0x0958u && cp <= 0x095Fu) ||
+               (cp >= 0x0978u && cp <= 0x097Fu);
+    };
+    auto dev2_vowel = [](uint32_t cp) -> bool {
+        return (cp >= 0x0904u && cp <= 0x0914u) ||
+               cp == 0x0960u || cp == 0x0961u ||
+               (cp >= 0x0972u && cp <= 0x0977u);
+    };
+    auto dev2_starter = [&](uint32_t cp) -> bool {
+        return dev2_consonant(cp) || dev2_vowel(cp) || cp == 0x0931u || cp == 0x25CCu;
+    };
+    auto dev2_pre_matra = [](uint32_t cp) -> bool {
+        return cp == 0x093Fu || cp == 0x094Eu;
+    };
+    auto dev2_matra = [&](uint32_t cp) -> bool {
+        return dev2_pre_matra(cp) ||
+               (cp >= 0x093Eu && cp <= 0x094Cu) || cp == 0x094Fu ||
+               (cp >= 0x0955u && cp <= 0x0957u) ||
+               (cp >= 0x0962u && cp <= 0x0963u);
+    };
+    auto dev2_joiner = [](uint32_t cp) -> bool {
+        return cp == 0x200Cu || cp == 0x200Du;
+    };
+    auto dev2_nukta = [](uint32_t cp) -> bool { return cp == 0x093Cu; };
+    auto dev2_virama = [](uint32_t cp) -> bool { return cp == 0x094Du; };
+    auto dev2_modifier = [](uint32_t cp) -> bool {
+        return (cp >= 0x0900u && cp <= 0x0903u) ||
+               (cp >= 0x0951u && cp <= 0x0954u);
+    };
+
+    struct IndicChunk {
+        std::size_t start;
+        std::size_t end;
+        bool terminal_zwnj;
+    };
+    std::vector<IndicChunk> indic_chunks;
+    for (std::size_t slice_start = 0; slice_start < input.size();) {
+        if (input[slice_start].script != kTagDev2) {
+            ++slice_start;
+            continue;
+        }
+        std::size_t slice_end = slice_start + 1u;
+        while (slice_end < input.size() && input[slice_end].script == kTagDev2) ++slice_end;
+        std::size_t i = slice_start;
+        while (i < slice_end) {
+            if (!dev2_starter(input[i].prop_cp)) {
+                ++i;
+                continue;
+            }
+            const std::size_t start = i++;
+            while (i < slice_end &&
+                   (dev2_nukta(input[i].prop_cp) || dev2_joiner(input[i].prop_cp))) ++i;
+            bool terminated = false;
+            while (i < slice_end) {
+                std::size_t j = i;
+                while (j < slice_end && dev2_joiner(input[j].prop_cp)) ++j;
+                if (j >= slice_end || !dev2_virama(input[j].prop_cp)) break;
+                ++j;
+                if (j < slice_end && input[j].prop_cp == 0x200Du) ++j;
+                while (j < slice_end && dev2_nukta(input[j].prop_cp)) ++j;
+                if (j < slice_end && dev2_consonant(input[j].prop_cp)) {
+                    i = j + 1u;
+                    while (i < slice_end &&
+                           (dev2_nukta(input[i].prop_cp) || dev2_joiner(input[i].prop_cp))) ++i;
+                    continue;
+                }
+                i = j;
+                if (i < slice_end && dev2_joiner(input[i].prop_cp)) ++i;
+                terminated = true;
+                break;
+            }
+            if (!terminated) {
+                while (i < slice_end) {
+                    std::size_t j = i;
+                    while (j < slice_end && dev2_joiner(input[j].prop_cp)) ++j;
+                    if (j >= slice_end || !dev2_matra(input[j].prop_cp)) break;
+                    ++j;
+                    if (j < slice_end && dev2_nukta(input[j].prop_cp)) ++j;
+                    if (j < slice_end && dev2_virama(input[j].prop_cp)) ++j;
+                    i = j;
+                }
+                while (i < slice_end && dev2_modifier(input[i].prop_cp)) ++i;
+            }
+            indic_chunks.push_back({start, i,
+                i >= start + 3u && input[i - 1u].prop_cp == 0x200Cu &&
+                input[i - 2u].prop_cp == 0x094Du});
+            if (i == start) ++i;
+        }
+        slice_start = slice_end;
+    }
+
+    // These are the visual positions from hb-ot-shaper-indic.hh.  Inactive
+    // slots retain 0xFF and are never considered by the final reorder.
+    constexpr uint8_t ind_pos_start = 0u;
+    constexpr uint8_t ind_pos_pre_m = 2u;
+    constexpr uint8_t ind_pos_pre_c = 3u;
+    constexpr uint8_t ind_pos_base = 4u;
+    constexpr uint8_t ind_pos_below = 8u;
+    constexpr uint8_t ind_pos_after_sub = 9u;
+    constexpr uint8_t ind_pos_smvd = 13u;
+    constexpr uint8_t ind_pos_end = 14u;
+
+    // Initial Indic reordering: stable-sort the visual positions, then reverse
+    // the left-matra sequence while restoring nukta/other attached marks.  Do
+    // this only for syllables that actually contain a pre-base matra after the
+    // base; unrelated Dev2 clusters keep their existing behavior.
+    // HarfBuzz uses the old Indic script fallback when the face has no actual
+    // `dev2` script.  DFLT/deva GSUB plans are old-spec fonts too, even when
+    // they have lookups.  Its initial reorder merges a virama-terminated
+    // syllable through ZWNJ; the cluster helper also extends through a
+    // following matra that shared ZWNJ's grapheme cluster.  That merge is
+    // deferred until after early GSUB, because ccmp can remove the halant.
+    const GsubScriptPlan* dev2_gsub = find_gsub_script(kTagDev2);
+    const bool dev2_old_spec = !dev2_gsub || dev2_gsub->script_tag != kTagDev2;
+    std::vector<uint8_t> indic_fallback(indic_chunks.size() + 1u, 0u);
+    for (std::size_t ci = indic_chunks.size(); ci-- > 0;) {
+        const IndicChunk chunk = indic_chunks[ci];
+        const std::size_t start = chunk.start, end = chunk.end;
+        const uint32_t syllable_id = static_cast<uint32_t>(ci + 1u);
+        for (std::size_t p = start; p < end; ++p) input[p].indic_syllable = syllable_id;
+        if (dev2_old_spec && chunk.terminal_zwnj) indic_fallback[syllable_id] = 1u;
+        std::size_t base = end;
+        for (std::size_t p = end; p-- > start;) {
+            const uint32_t cp = input[p].prop_cp;
+            if (dev2_consonant(cp) || cp == 0x0931u || dev2_vowel(cp) || cp == 0x25CCu) {
+                base = p;
+                break;
+            }
+            if (p > start && cp == 0x200Du && dev2_virama(input[p - 1u].prop_cp)) break;
+        }
+        if (base == end) continue;
+
+        struct MatraUnit { std::size_t begin; std::size_t end; };
+        std::vector<MatraUnit> units;
+        for (std::size_t p = base + 1u; p < end; ++p) {
+            if (!dev2_pre_matra(input[p].prop_cp)) continue;
+            std::size_t q = p + 1u;
+            while (q < end && dev2_nukta(input[q].prop_cp)) ++q;
+            units.push_back({p, q});
+            p = q - 1u;
+        }
+        if (units.empty()) continue;
+
+        auto initial_position = [&](uint32_t cp) -> uint8_t {
+            if (dev2_pre_matra(cp)) return ind_pos_pre_m;
+            if (dev2_consonant(cp) || dev2_vowel(cp) || cp == 0x0931u || cp == 0x25CCu)
+                return ind_pos_base;
+            if (dev2_virama(cp)) return ind_pos_below;
+            if (dev2_matra(cp)) return ind_pos_after_sub;
+            if (dev2_modifier(cp)) return ind_pos_smvd;
+            return ind_pos_end;
+        };
+        for (std::size_t p = start; p < end; ++p) {
+            input[p].indic_position = initial_position(input[p].prop_cp);
+        }
+        for (std::size_t p = start; p < base; ++p)
+            input[p].indic_position = std::min<uint8_t>(ind_pos_pre_c, input[p].indic_position);
+        input[base].indic_position = ind_pos_base;
+
+        // Attach joiners, nukta and halant to the preceding visual position.
+        // The special halant rule keeps a halant from travelling with a
+        // left matra when it belongs to the preceding consonant instead.
+        uint8_t last_position = ind_pos_start;
+        for (std::size_t p = start; p < end; ++p) {
+            const uint32_t cp = input[p].prop_cp;
+            if (dev2_joiner(cp) || dev2_nukta(cp) || dev2_virama(cp)) {
+                input[p].indic_position = last_position;
+                if (dev2_virama(cp) && last_position == ind_pos_pre_m) {
+                    for (std::size_t j = p; j > start; --j) {
+                        if (input[j - 1u].indic_position != ind_pos_pre_m) {
+                            input[p].indic_position = input[j - 1u].indic_position;
+                            break;
+                        }
+                    }
+                }
+            } else if (input[p].indic_position != ind_pos_smvd) {
+                last_position = input[p].indic_position;
+            }
+        }
+
+        std::vector<std::size_t> order;
+        order.reserve(end - start);
+        for (std::size_t p = start; p < end; ++p) order.push_back(p);
+        std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+            return input[a].indic_position < input[b].indic_position;
+        });
+        std::vector<PreSlot> sorted;
+        std::vector<uint8_t> sorted_class;
+        sorted.reserve(order.size());
+        sorted_class.reserve(order.size());
+        for (const std::size_t p : order) {
+            sorted.push_back(input[p]);
+            sorted_class.push_back(effective_class[p]);
+        }
+        std::size_t first_left = sorted.size(), last_left = sorted.size();
+        for (std::size_t p = 0; p < sorted.size(); ++p) {
+            if (sorted[p].indic_position == ind_pos_base) break;
+            if (sorted[p].indic_position == ind_pos_pre_m) {
+                if (first_left == sorted.size()) first_left = p;
+                last_left = p;
+            }
+        }
+        auto reverse_sorted = [&](std::size_t a, std::size_t b) {
+            std::reverse(sorted.begin() + static_cast<std::ptrdiff_t>(a),
+                         sorted.begin() + static_cast<std::ptrdiff_t>(b));
+            std::reverse(sorted_class.begin() + static_cast<std::ptrdiff_t>(a),
+                         sorted_class.begin() + static_cast<std::ptrdiff_t>(b));
+        };
+        if (first_left < last_left) {
+            reverse_sorted(first_left, last_left + 1u);
+            std::size_t a = first_left;
+            for (std::size_t p = a; p <= last_left; ++p) {
+                if (dev2_matra(sorted[p].prop_cp)) {
+                    reverse_sorted(a, p + 1u);
+                    a = p + 1u;
+                }
+            }
+        }
+        for (std::size_t p = 0; p < sorted.size(); ++p) {
+            input[start + p] = sorted[p];
+            effective_class[start + p] = sorted_class[p];
+        }
+    }
+
     // HarfBuzz `hb-ot-shape-normalize.cc` (#554): a U+034F CGJ that did NOT
     // prevent any mark reordering (`0 < i < n - 1` and either the next char is
     // class 0 or `cc[i - 1] <= cc[i + 1]`) is unhidden so GSUB ligatures can
@@ -4644,7 +5002,11 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
     std::vector<uint8_t> codepoint_hangul_feats;
     std::vector<uint32_t> codepoint_clusters;
     std::vector<uint16_t> codepoint_variation_glyphs;
+    std::vector<uint8_t> codepoint_indic_positions;
+    std::vector<uint32_t> codepoint_indic_syllables;
     codepoint_variation_glyphs.reserve(input.size());
+    codepoint_indic_positions.reserve(input.size());
+    codepoint_indic_syllables.reserve(input.size());
     codepoints.reserve(input.size());
     codepoint_prop_cps.reserve(input.size());
     scripts.reserve(input.size());
@@ -4724,6 +5086,8 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
             codepoint_hangul_feats.push_back(input[i].hangul_feat);
             codepoint_clusters.push_back(input[i].cluster);
             codepoint_variation_glyphs.push_back(input[i].variation_glyph);
+            codepoint_indic_positions.push_back(input[i].indic_position);
+            codepoint_indic_syllables.push_back(input[i].indic_syllable);
             last_class = cls;
         }
     }
@@ -4797,6 +5161,9 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
             ShapingGlyph sg;
             sg.glyph = codepoint_variation_glyphs[i] ? codepoint_variation_glyphs[i] : glyph_index(cp);
             sg.cluster = codepoint_clusters[i];
+            sg.indic_prop_cp = (script_tag == kTagDev2) ? prop_cp : 0u;
+            sg.indic_position = codepoint_indic_positions[i];
+            sg.indic_syllable = codepoint_indic_syllables[i];
             sg.feature_mask = feat_masks[i - run_start];
             if (is_default_ignorable(prop_cp)) {
                 sg.feature_mask |= kDefaultIgnorableBit;
@@ -4820,8 +5187,134 @@ std::vector<TrueTypeFont::PositionedGlyph> TrueTypeFont::shape_glyphs(
         }
 
         const GsubScriptPlan* gsub_plan = find_gsub_script(script_tag);
+        std::vector<std::pair<uint16_t, uint32_t>> early_gsub_lookups;
+        std::vector<std::pair<uint16_t, uint32_t>> late_gsub_lookups;
         if (gsub_plan) {
-            apply_gsub_plan(gsub_plan->lookups_for(language_tags), run, next_lig_id);
+            const auto* all_lookups = gsub_plan->lookups_for(language_tags);
+            const auto* post_reorder = script_tag == kTagDev2
+                ? gsub_plan->post_reorder_lookups_for(language_tags) : nullptr;
+            if (post_reorder && !post_reorder->empty()) {
+                // HarfBuzz applies `rlig` after final Indic reordering, while
+                // `ccmp` and the basic Indic features are earlier.  Keep a
+                // lookup shared with an earlier feature in the early pass.
+                for (const auto& entry : *all_lookups) {
+                    if (std::find(post_reorder->begin(), post_reorder->end(), entry.first) !=
+                        post_reorder->end()) late_gsub_lookups.push_back(entry);
+                    else early_gsub_lookups.push_back(entry);
+                }
+                apply_gsub_plan(&early_gsub_lookups, run, next_lig_id);
+            } else {
+                apply_gsub_plan(all_lookups, run, next_lig_id);
+            }
+        }
+
+        // Complete the bounded Indic pre-base-matra reorder after the early
+        // GSUB passes.  The
+        // initial pass put the matras at the syllable edge and tagged their
+        // visual positions; ligatures retain the first component's metadata.
+        // This final pass is what lets a ccmp/half-form substitution change
+        // the base without leaving the matra on the wrong side of it.
+        if (script_tag == kTagDev2) {
+            for (std::size_t group_start = 0; group_start < run.size();) {
+                const uint32_t syllable = run[group_start].indic_syllable;
+                if (!syllable) {
+                    ++group_start;
+                    continue;
+                }
+                std::size_t group_end = group_start + 1u;
+                while (group_end < run.size() && run[group_end].indic_syllable == syllable)
+                    ++group_end;
+                // The old Indic fallback merges through ZWNJ only if the
+                // halant survived the early GSUB passes.  In particular, a
+                // ccmp ligature can consume it; a deferred rlig cannot.
+                if (syllable < indic_fallback.size() && indic_fallback[syllable] &&
+                    group_end - group_start >= 2u &&
+                    run[group_end - 2u].indic_prop_cp == 0x094Du &&
+                    run[group_end - 1u].indic_prop_cp == 0x200Cu) {
+                    merge_slot_clusters(run, 0u, group_start, group_end);
+                }
+                bool has_pre_matra = false;
+                for (std::size_t p = group_start; p < group_end; ++p) {
+                    if (run[p].indic_position == ind_pos_pre_m &&
+                        dev2_pre_matra(run[p].indic_prop_cp)) {
+                        has_pre_matra = true;
+                        break;
+                    }
+                }
+                if (!has_pre_matra) {
+                    group_start = group_end;
+                    continue;
+                }
+
+                std::size_t base = group_start;
+                for (; base < group_end; ++base) {
+                    if (run[base].indic_position != 0xFFu &&
+                        run[base].indic_position >= ind_pos_base) break;
+                }
+                if (base == group_end && base > group_start &&
+                    run[base - 1u].indic_prop_cp == 0x200Du) --base;
+                if (base < group_end) {
+                    while (group_start < base &&
+                           (dev2_nukta(run[base].indic_prop_cp) ||
+                            dev2_virama(run[base].indic_prop_cp))) --base;
+                }
+
+                if (group_start + 1u < group_end && group_start < base) {
+                    std::size_t new_pos = (base == group_end) ? base - 2u : base - 1u;
+                    while (true) {
+                        while (new_pos > group_start &&
+                               !dev2_matra(run[new_pos].indic_prop_cp) &&
+                               !dev2_virama(run[new_pos].indic_prop_cp)) --new_pos;
+                        if (dev2_virama(run[new_pos].indic_prop_cp) &&
+                            run[new_pos].indic_position != ind_pos_pre_m) {
+                            // A ZWJ after this halant requests an explicit half
+                            // form; keep looking for the preceding halant.
+                            if (new_pos + 1u < group_end &&
+                                run[new_pos + 1u].indic_prop_cp == 0x200Du &&
+                                new_pos > group_start) {
+                                --new_pos;
+                                continue;
+                            }
+                        } else {
+                            new_pos = group_start;
+                        }
+                        break;
+                    }
+
+                    if (group_start < new_pos &&
+                        run[new_pos].indic_position != ind_pos_pre_m) {
+                        for (std::size_t p = new_pos; p > group_start; --p) {
+                            if (run[p - 1u].indic_position != ind_pos_pre_m) continue;
+                            const std::size_t old_pos = p - 1u;
+                            if (old_pos < base && base <= new_pos) --base;
+                            std::rotate(run.begin() + static_cast<std::ptrdiff_t>(old_pos),
+                                        run.begin() + static_cast<std::ptrdiff_t>(old_pos + 1u),
+                                        run.begin() + static_cast<std::ptrdiff_t>(new_pos + 1u));
+                            // HarfBuzz merges after this particular move, not
+                            // before it: the resulting range includes the base.
+                            merge_slot_clusters(run, group_start, new_pos,
+                                std::min(group_end, base + 1u));
+                            --new_pos;
+                        }
+                    } else {
+                        for (std::size_t p = group_start; p < base; ++p) {
+                            if (run[p].indic_position == ind_pos_pre_m) {
+                                merge_slot_clusters(run, group_start, p,
+                                    std::min(group_end, base + 1u));
+                                break;
+                            }
+                        }
+                    }
+                }
+                group_start = group_end;
+            }
+        }
+
+        // `rlig` is a common OpenType feature, but HarfBuzz places it after
+        // the final Indic matra move.  Apply only the deferred dev2 lookups
+        // here; all non-Indic runs retain the original single-pass behavior.
+        if (!late_gsub_lookups.empty()) {
+            apply_gsub_plan(&late_gsub_lookups, run, next_lig_id);
         }
 
         const std::size_t n = run.size();
@@ -6846,6 +7339,29 @@ void TrueTypeFont::append_cff_glyph_edges(
     }
 }
 
+float TrueTypeFont::glyph_ink_top(uint32_t codepoint, float font_size_px) const {
+    if (!m_loaded || m_units_per_em == 0) return 0.0f;
+    const uint16_t gid = (codepoint < 128) ? m_ascii_glyphs[codepoint] : glyph_index(codepoint);
+    if (gid == 0) return 0.0f;
+    const float scale = font_size_px / static_cast<float>(m_units_per_em);
+    std::vector<Edge> edges;
+    append_glyph_edges(gid, scale, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0, edges);
+    if (edges.empty()) return 0.0f;
+    // The edges run y-down from the baseline (`rasterize_glyph_index` reads
+    // the same sign), so the ink's top above the baseline is the negated
+    // lowest edge end. Curve extrema between endpoints are ignored, as the
+    // rasteriser ignores them: for the flat-topped glyphs this measures
+    // (`x`, `H`) the endpoint is the top.
+    float min_y = edges.front().y0;
+    for (const auto& e : edges) min_y = std::min({min_y, e.y0, e.y1});
+    const float top = -min_y;
+    if (top <= 0.0f) return 0.0f;
+    // FreeType carries bearings in 26.6 fixed point; quantise the same way,
+    // with its rounding (1063 units at 40px is 20.76171875px of outline and
+    // 20.765625px of bearing, which is what a browser answers for `1ex`).
+    return std::round(top * 64.0f) / 64.0f;
+}
+
 GlyphBitmap TrueTypeFont::rasterize_glyph(uint32_t codepoint, int pixel_size) const {
     const int px = std::clamp(pixel_size, 6, 160);
     if (!m_loaded) {
@@ -7646,6 +8162,56 @@ int FontRenderer::text_family_id_for(std::string_view css_family_list) const {
     return result;
 }
 
+bool FontRenderer::font_family_resolves(std::string_view css_family_list) const {
+    if (css_family_list.empty()) return false;
+    // The same walk `text_family_id_for` makes, asking only its `matched`
+    // question: does any entry name a family this host has a face for? The
+    // split on unquoted commas and the keying are copied so the two answers
+    // cannot drift apart on what a list contains.
+    std::string entry;
+    bool quoted = false;
+    auto consider = [&](const std::string& candidate) -> bool {
+        const std::string key = family_key(candidate);
+        if (key.empty()) return false;
+        int found = kNoFamily;
+        if (key == "serif") {
+            found = m_generic_serif;
+        } else if (key == "sans-serif") {
+            found = m_generic_sans;
+        } else if (key == "monospace" || key == "ui-monospace") {
+            found = m_generic_mono;
+        } else if (key == "system-ui" || key == "-apple-system") {
+            found = m_generic_sans;
+        } else if (key == "cursive" || key == "fantasy" || key == "ui-serif" ||
+                   key == "ui-sans-serif" || key == "ui-rounded" || key == "math" ||
+                   key == "emoji" || key == "fangsong") {
+            // Generics this host maps to no face of their own: a browser
+            // still resolves them (to a fallback face measured from the
+            // default), so they count as resolved here even though
+            // `text_family_id_for` leaves them unmatched.
+            return true;
+        } else {
+            const auto it = m_family_by_key.find(key);
+            if (it != m_family_by_key.end()) found = it->second;
+        }
+        if (found == kNoFamily) return false;
+        if (static_cast<std::size_t>(found) < m_families.size() &&
+            m_families[static_cast<std::size_t>(found)].faces.empty())
+            return false;
+        return true;
+    };
+    for (const char c : css_family_list) {
+        if (c == '"' || c == '\'') { quoted = !quoted; continue; }
+        if (c == ',' && !quoted) {
+            if (consider(entry)) return true;
+            entry.clear();
+            continue;
+        }
+        entry.push_back(c);
+    }
+    return consider(entry);
+}
+
 void FontRenderer::set_fallbacks(std::vector<std::string> paths) {
     m_fallback_paths = std::move(paths);
     m_fallbacks.clear();
@@ -7828,6 +8394,25 @@ float FontRenderer::glyph_advance_px(uint32_t codepoint, float font_size, int fo
                                      int width_class) const {
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     return advance_in_family(codepoint, font_size, font_weight, family_id, italic, width_class);
+}
+
+float FontRenderer::glyph_ink_top_px(uint32_t codepoint, float font_size, int font_weight,
+                                     std::string_view css_family, bool italic,
+                                     int width_class) const {
+    const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
+    // Slant and width reach `face_for` as they do in `advance_in_family`: an
+    // oblique face has its own outline, and the synthetic slant shears x
+    // only, which cannot move the top. Synthetic oblique changes ink, not
+    // pen movement — and not its height either.
+    const TrueTypeFont* font = face_for(codepoint, font_weight, family_id, italic,
+                                        nullptr, width_class);
+    if (font) {
+        const float top = font->glyph_ink_top(codepoint, font_size);
+        if (top > 0.0f) return top;
+    }
+    // No face, or a glyph with no outline: the hardcoded fallback a browser
+    // answers for a font it cannot measure is half an em.
+    return font_size * 0.5f;
 }
 
 float FontRenderer::kerning_px(uint32_t left, uint32_t right, float font_size, int font_weight,
@@ -8164,6 +8749,19 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
             const std::vector<TrueTypeFont::PositionedGlyph> positioned =
                 fr.face->shape_glyphs(fr.cps, kerning, face_visual_rtl, ligature_flags,
                                       fr.scripts, caps_flags, lang_tags);
+            // CSS Fonts 4 §6.2 names the features and says nothing about the
+            // face that has none of them, and a browser does not leave the page
+            // unrendered: Chromium 158 uppercases the letters and draws them at
+            // 7/10 of the size, scaling the rest of the run too under an
+            // `all-` value, and `unicase` scales everything but the lowercase.
+            // `tools/shaping/caps_synthesis.py` is the measurement; the plan is
+            // what that table says, asked only where the face is missing the
+            // feature the page named.
+            const uint8_t caps_present = (caps_flags != TrueTypeFont::kCapsNone)
+                                             ? fr.face->caps_feature_mask()
+                                             : TrueTypeFont::kCapsNone;
+            const CapsSynthesis caps_plan = caps_synthesis_plan(caps_flags, caps_present);
+            const int caps_px = caps_plan.any() ? synthetic_caps_px(font_size) : 0;
             fr.glyphs.reserve(positioned.size());
             for (const TrueTypeFont::PositionedGlyph& pg : positioned) {
                 ShapedGlyph shaped;
@@ -8178,6 +8776,33 @@ std::vector<FontRenderer::ShapedGlyph> FontRenderer::shape_text(std::string_view
                 shaped.advance = static_cast<float>(pg.x_advance) * scale;
                 shaped.x_offset = static_cast<float>(pg.x_offset) * scale;
                 shaped.y_offset = static_cast<float>(pg.y_offset) * scale;
+                if (caps_px > 0 && !pg.is_mark && pg.cluster < fr.cps.size()) {
+                    const uint32_t codepoint = fr.cps[pg.cluster];
+                    const uint32_t upper = simple_upper_codepoint(codepoint);
+                    const bool is_lower = (upper != 0u && upper != codepoint);
+                    uint16_t glyph = shaped.glyph;
+                    bool synthesise = false;
+                    if (is_lower && caps_plan.lower) {
+                        // The substitution is the point: a face whose `a` is
+                        // narrower than its `A` gets the wider glyph, at the
+                        // smaller size, which is what a reader sees.
+                        const uint16_t upper_glyph = fr.face->glyph_index(upper);
+                        if (upper_glyph != 0u) {
+                            glyph = upper_glyph;
+                            synthesise = true;
+                        }
+                    } else if (!is_lower && caps_plan.other) {
+                        synthesise = true;
+                    }
+                    if (synthesise) {
+                        shaped.glyph = glyph;
+                        shaped.synth_px = static_cast<int16_t>(caps_px);
+                        shaped.advance = fr.face->glyph_advance_by_index(
+                            glyph, static_cast<float>(caps_px));
+                        shaped.x_offset = 0.0f;
+                        shaped.y_offset = 0.0f;
+                    }
+                }
                 if (fr.shear && shaped.y_offset != 0.0f) {
                     shaped.x_offset += oblique_skew * shaped.y_offset;
                 }
@@ -8494,7 +9119,10 @@ void FontRenderer::draw_text(
     // would have put it.
     apply_char_spacing(shaped, utf8_text, letter_spacing, word_spacing, true);
     for (std::size_t i = 0; i < shaped.size(); ++i) {
-        const GlyphBitmap& g = get_glyph_shaped(shaped[i], px_size, font_weight, oblique_skew);
+        // A synthesised small capital is drawn at its own pixel size; every
+        // other glyph at the run's.
+        const int glyph_px = shaped[i].synth_px > 0 ? shaped[i].synth_px : px_size;
+        const GlyphBitmap& g = get_glyph_shaped(shaped[i], glyph_px, font_weight, oblique_skew);
         if (g.width > 0 && g.height > 0) {
             const int gx0 = static_cast<int>(std::lround(pen_x + shaped[i].x_offset)) + g.bearing_x;
             const int gy0 = baseline_y - static_cast<int>(std::lround(shaped[i].y_offset)) - g.bearing_y;

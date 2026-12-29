@@ -126,6 +126,9 @@ struct PseudoPart {
     /// escaped wildcards, but the two references of the differential reject
     /// all three (measured, Phase 735), and the engine follows them.
     std::string lang_range;
+    /// `::part(name)`'s argument (CSS Shadow Parts §3), the one identifier
+    /// the pseudo-element names. Empty for every other pseudo.
+    std::string part_name;
 };
 
 struct Compound {
@@ -230,6 +233,15 @@ public:
     long matching_specificity_for_pseudo(const Element& element, std::string_view pseudo_element,
                                          const Node* scope = nullptr, const Element* tree_host = nullptr,
                                          bool tree_host_known = false) const;
+
+    /// For the cascade of a shadow tree's part (CSS Shadow Parts §3): the
+    /// specificity of the most specific selector of the list whose subject is
+    /// `::part(name)` for one of `part_names`, and whose other parts the shadow
+    /// host `host` matches (the pseudo-element left out, its type counted), or
+    /// -1 when there is none. The rule is an outer one to the part's element.
+    long matching_specificity_for_part(const Element& host, const std::vector<std::string>& part_names,
+                                       const Node* scope = nullptr, const Element* tree_host = nullptr,
+                                       bool tree_host_known = false) const;
 
     /// For the cascade of a shadow host (CSS Scoping 1 §3.2): the
     /// specificity of the most specific selector of the list that names

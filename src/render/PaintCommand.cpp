@@ -1,4 +1,6 @@
 #include <cctype>
+#include <sstream>
+#include <sstream>
 #include "litebird/render/PaintCommand.hpp"
 #include "litebird/common/StackLimit.hpp"
 #include "litebird/render/FontRenderer.hpp"
@@ -437,6 +439,55 @@ bool box_clips(const LayoutBox& box) {
     return s.overflow != Overflow::Visible || s.contains_paint();
 }
 
+/// `transform-origin` as an offset from the border box's top-left corner
+/// (CSS Transforms 1 s6). Keywords are `left`/`center`/`right` and
+/// `top`/`center`/`bottom`, a percentage is of the box's width or height, and
+/// a length is taken as pixels. A missing value is the centre.
+static Point transform_origin_offset(const std::string& text, float width, float height) {
+    std::vector<std::string> tokens;
+    std::istringstream in(text);
+    for (std::string t; in >> t;) tokens.push_back(t);
+    auto keyword = [](const std::string& t) -> int {
+        if (t == "left" || t == "top") return 0;
+        if (t == "center") return 1;
+        if (t == "right" || t == "bottom") return 2;
+        return -1;
+    };
+    // Each token as a fraction-or-length: `frac` set for keywords and percentages.
+    struct Part { bool is_frac; float value; bool vertical_keyword; bool horizontal_keyword; };
+    auto part = [&](const std::string& t) -> Part {
+        const int k = keyword(t);
+        if (k >= 0) {
+            const float frac = k == 0 ? 0.0f : (k == 1 ? 0.5f : 1.0f);
+            return {true, frac, t == "top" || t == "bottom", t == "left" || t == "right"};
+        }
+        if (!t.empty() && t.back() == '%') {
+            float v = 0.0f;
+            try { v = std::stof(t.substr(0, t.size() - 1)); } catch (...) {}
+            return {true, v / 100.0f, false, false};
+        }
+        float v = 0.0f;
+        try { v = std::stof(t); } catch (...) {}
+        return {false, v, false, false};
+    };
+    Part x{true, 0.5f, false, false}, y{true, 0.5f, false, false};
+    if (tokens.size() == 1) {
+        Part p = part(tokens[0]);
+        if (p.vertical_keyword) y = p; else x = p;
+    } else if (tokens.size() >= 2) {
+        Part a = part(tokens[0]), b = part(tokens[1]);
+        // `top left` is written `left top`: a vertical keyword first, or a
+        // horizontal keyword second, swaps the two.
+        if (a.vertical_keyword || b.horizontal_keyword) std::swap(a, b);
+        x = a;
+        y = b;
+    }
+    const float ox = x.is_frac ? x.value * width : x.value;
+    const float oy = y.is_frac ? y.value * height : y.value;
+    return Point(ox, oy);
+}
+
+
 /// A non-identity transform creates a stacking context (CSS Transforms 1 s3).
 bool box_has_transform(const LayoutBox& box) {
     const ComputedStyle& s = *box.style;
@@ -571,6 +622,22 @@ void stroke_decoration_line(TextDecorationStyle style, float x, float width, flo
 }
 
 }  // namespace
+
+}  // namespace
+
+TransformMatrix2D box_transform_matrix(const LayoutBox& box) {
+    const ComputedStyle& s = *box.style;
+    if (!s.has_transform) return TransformMatrix2D::identity();
+    const Rect border = box.dimensions.border_box();
+    const Point origin = transform_origin_offset(s.transform_origin, border.width, border.height);
+    const float px = border.x + origin.x;
+    const float py = border.y + origin.y;
+    return TransformMatrix2D::translation(px, py)
+        .multiply(s.transform_matrix)
+        .multiply(TransformMatrix2D::translation(-px, -py));
+}
+
+namespace {
 
 void emit_text_decoration(const ComputedStyle& s, const Rect& rect, DisplayList& list) {
     if (!s.has_text_decoration() || rect.width <= 0.0f) return;
@@ -1097,7 +1164,14 @@ if (!skip_cell_chrome && !box->background_propagated && s.has_background_image) 
 
 // 2. Borders
 const auto& bw = box->dimensions.border;
-if (!skip_cell_chrome && (bw.top > 0 || bw.right > 0 || bw.bottom > 0 || bw.left > 0)) {
+const auto& bs = s.border_style;
+// A width paints only when its edge's style draws (`none` and `hidden` paint
+// nothing — CSS 2.1 §8.5.3), so a width with no drawing style is no ring.
+const bool border_paints = (bw.top > 0 && border_style_draws(bs.top)) ||
+                           (bw.right > 0 && border_style_draws(bs.right)) ||
+                           (bw.bottom > 0 && border_style_draws(bs.bottom)) ||
+                           (bw.left > 0 && border_style_draws(bs.left));
+if (!skip_cell_chrome && (border_paints || box->collapsed_border_owned)) {
     DrawBorderCommand cmd;
     cmd.rect = box->dimensions.border_box();
     cmd.width = native_button_chrome ? EdgeSizes(1.0f) : bw;
@@ -1432,7 +1506,7 @@ if (!box->line_boxes.empty()) {
     // fragments on the line, and a box that wraps starts each line's picture
     // where the line before it ended, as the generated boxes' pictures do.
     std::unordered_map<const LayoutBox*, float> real_carried;
-    // The gradient strips of the block's real inline boxes, walked before any
+    // The gradient strips of the block's inline boxes, walked before any
     // line paints: an inline box's gradient is one background over the box's
     // whole strip — its lines stood one after another with no space between —
     // so a line paints the ramp of the whole strip, clipped to the band the
@@ -1587,10 +1661,17 @@ if (!box->line_boxes.empty()) {
                               entry.band.height + pad.top + pad.bottom);
         }
         std::vector<const ComputedStyle*> gradients_painted;
-        // The box's gradient layers, once, over its band: whichever fragment
-        // of the box is painted first (a word, or the space between words)
-        // emits them, and the rest see the guard.
+        // A real inline box's gradient layers, once, over its band: whichever
+        // fragment of the box is painted first (a word, or the space between
+        // words) emits them, and the rest see the guard. Generated boxes are
+        // owned by the generated-box painter below.
         auto paint_gradient_band = [&](const ComputedStyle& fs, const InlineFragment& frag) {
+            // A generated inline box's text fragments also receive its
+            // background through collect_items' fold. Its own painter below
+            // owns that box's layers; painting them here as well would put a
+            // second, per-line ramp over the strip painted by the generated
+            // painter.
+            if (frag.box && !frag.box->node && fs.has_background_image) return;
             bool has_grad = false;
             for (const auto& l : fs.background_layers) {
                 if (!l.empty() && (l.linear || l.radial || l.conic)) has_grad = true;
@@ -1630,7 +1711,7 @@ if (!box->line_boxes.empty()) {
                 }
             }
         };
-        std::vector<const LayoutBox*> generated_gradients_painted;
+        std::vector<std::pair<const LayoutBox*, std::size_t>> generated_gradients_painted;
         auto paint_generated_pictures = [&](const InlineFragment& frag) {
             if (generated_runs.empty() || !frag.box || !frag.style->is_visible()) return;
             const auto run = std::find_if(generated_runs.begin(), generated_runs.end(),
@@ -1648,6 +1729,32 @@ if (!box->line_boxes.empty()) {
                                    std::round(run->second.right()) - std::round(run->second.left()),
                                    run->second.height);
             const Rect part(frag.rect.x, run->second.y, frag.rect.width, run->second.height);
+            // A generated box's gradient uses the same strip as the real
+            // inline painter: the whole stacked width, with this line's
+            // carry, and this line's own content-band height. In particular,
+            // the height is not the sum of the lines' heights; Chromium
+            // restarts a vertical ramp on each fragment and uses the current
+            // band's height in an angled ramp. The band is also the clip for
+            // an ordinary generated gradient. A generated box without a
+            // merged gradient band keeps its picture rectangle and clip.
+            const auto gradient_band = std::find_if(
+                gradient_runs.begin(), gradient_runs.end(),
+                [&](const GradientBand& entry) { return entry.style == &s; });
+            const Rect gradient_clip = gradient_band != gradient_runs.end()
+                                           ? gradient_band->band
+                                           : run->second;
+            const float gradient_strip_width = gradient_band != gradient_runs.end()
+                                                   ? gradient_strip[&s]
+                                                   : 0.0f;
+            const Rect gradient_ramp(
+                gradient_band != gradient_runs.end()
+                    ? gradient_clip.x - gradient_band->carry
+                    : box_on_line.x,
+                gradient_band != gradient_runs.end() ? gradient_clip.y : box_on_line.y,
+                gradient_band != gradient_runs.end()
+                    ? (gradient_strip_width != 0.0f ? gradient_strip_width : gradient_clip.width)
+                    : box_on_line.width,
+                gradient_band != gradient_runs.end() ? gradient_clip.height : box_on_line.height);
             // The glyphs a `background-clip: text` layer is painted through:
             // the box's own text on this line, as `collect_text_clip_runs`
             // collects a box's. Asked for once, and only by a layer that names
@@ -1683,17 +1790,17 @@ if (!box->line_boxes.empty()) {
                 // docs/tasks/1106-an-inline-boxs-background-colour-is-painted-
                 // over-its-line-box.md). Once per box, as one background; one
                 // rectangle, as the block painter's un-tiled gradient does.
-                // The band as the box's own line holds it, carried across the
-                // box's earlier lines like its pictures are; a text-clipped
-                // layer lands through the glyph mask, and a plain one through
-                // the clip of the band this line holds.
+                // The shared gradient band carries the box's earlier lines;
+                // a text-clipped layer lands through the glyph mask, and a
+                // plain one through the clip of the band this line holds.
                 if (layer.linear || layer.radial || layer.conic) {
+                    const auto gradient_key = std::make_pair(run->first, idx);
                     if (std::find(generated_gradients_painted.begin(), generated_gradients_painted.end(),
-                                  run->first) == generated_gradients_painted.end()) {
-                        generated_gradients_painted.push_back(run->first);
+                                  gradient_key) == generated_gradients_painted.end()) {
+                        generated_gradients_painted.push_back(gradient_key);
                         DrawRectCommand g_cmd;
                         g_cmd.color = Color::transparent();
-                        g_cmd.rect = box_on_line;
+                        g_cmd.rect = gradient_ramp;
                         if (layer.linear) g_cmd.gradient = layer.linear;
                         else if (layer.radial) g_cmd.radial_gradient = layer.radial;
                         else g_cmd.conic_gradient = layer.conic;
@@ -1702,7 +1809,7 @@ if (!box->line_boxes.empty()) {
                             list.add(g_cmd);
                             list.add(PopTextClipCommand{});
                         } else {
-                            list.add(PushClipCommand{run->second});
+                            list.add(PushClipCommand{gradient_clip});
                             list.add(g_cmd);
                             list.add(PopClipCommand{});
                         }
@@ -1851,7 +1958,12 @@ if (!box->line_boxes.empty()) {
 
             // Fragment border
             const auto& fbw = fs.border_width;
-            if (fbw.top > 0 || fbw.right > 0 || fbw.bottom > 0 || fbw.left > 0) {
+            const auto& fbs = fs.border_style;
+            const bool frag_border_paints = (fbw.top > 0 && border_style_draws(fbs.top)) ||
+                                            (fbw.right > 0 && border_style_draws(fbs.right)) ||
+                                            (fbw.bottom > 0 && border_style_draws(fbs.bottom)) ||
+                                            (fbw.left > 0 && border_style_draws(fbs.left));
+            if (frag_border_paints) {
                 DrawBorderCommand b_cmd;
                 b_cmd.rect = frag.rect;
                 b_cmd.width = fbw;
@@ -2182,6 +2294,72 @@ void emit_collapsed_bands(const std::shared_ptr<LayoutBox>& box,
     }
 }
 
+// A clip length, in px or as a percentage of `ref` (CSS Masking 1 section 6).
+// Another unit is not measured here, and the clip it belongs to is not drawn.
+bool clip_length(const std::string& text, float ref, float& out) {
+    if (text.empty()) return false;
+    try {
+        std::size_t used = 0;
+        const float v = std::stof(text, &used);
+        const std::string unit = text.substr(used);
+        if (unit.empty() || unit == "px") { out = v; return true; }
+        if (unit == "%") { out = v * ref / 100.0f; return true; }
+    } catch (...) {
+    }
+    return false;
+}
+
+// The arguments of `name(...)`, split on spaces and commas; false for another function.
+bool clip_arguments(const std::string& value, const std::string& name, std::vector<std::string>& out) {
+    const std::string open = name + "(";
+    if (value.size() < open.size() + 1 || value.compare(0, open.size(), open) != 0 || value.back() != ')') return false;
+    std::string inside = value.substr(open.size(), value.size() - open.size() - 1);
+    for (char& c : inside) if (c == ',') c = ' ';
+    std::istringstream in(inside);
+    for (std::string t; in >> t;) out.push_back(t);
+    return true;
+}
+
+// `clip-path: inset(...)` as the rectangle it leaves, on the border box `b`
+// (CSS Shapes 1 section 3.1). A rounded inset and every other shape are not
+// drawn, and answer no rectangle.
+std::optional<Rect> clip_path_rect(const ComputedStyle& s, const Rect& b) {
+    if (s.clip_path_str.empty()) return std::nullopt;
+    std::vector<std::string> args;
+    if (!clip_arguments(s.clip_path_str, "inset", args)) return std::nullopt;
+    if (args.empty() || args.size() > 4) return std::nullopt;
+    for (const std::string& a : args) if (a == "round") return std::nullopt;
+    // The one to four insets are the CSS box shorthand: top, right, bottom, left.
+    const std::string& t0 = args[0];
+    const std::string& t1 = args.size() > 1 ? args[1] : t0;
+    const std::string& t2 = args.size() > 2 ? args[2] : t0;
+    const std::string& t3 = args.size() > 3 ? args[3] : (args.size() > 1 ? args[1] : t0);
+    float top = 0.0f, right = 0.0f, bottom = 0.0f, left = 0.0f;
+    if (!clip_length(t0, b.height, top) || !clip_length(t1, b.width, right) ||
+        !clip_length(t2, b.height, bottom) || !clip_length(t3, b.width, left)) {
+        return std::nullopt;
+    }
+    return Rect(b.x + left, b.y + top, std::max(0.0f, b.width - left - right),
+                std::max(0.0f, b.height - top - bottom));
+}
+
+// `clip: rect(top, right, bottom, left)` on an out-of-flow box, as the
+// rectangle it leaves on the border box `b` (CSS 2.1 11.1.2). `auto` is the
+// edge of the box. A clip on any other box is not applied.
+std::optional<Rect> clip_property_rect(const ComputedStyle& s, const Rect& b) {
+    if (s.clip_str.empty() || !s.is_out_of_flow()) return std::nullopt;
+    std::vector<std::string> args;
+    if (!clip_arguments(s.clip_str, "rect", args) || args.size() != 4) return std::nullopt;
+    float top = 0.0f, right = b.width, bottom = b.height, left = 0.0f;
+    if (!(args[0] == "auto" || clip_length(args[0], b.height, top)) ||
+        !(args[1] == "auto" || clip_length(args[1], b.width, right)) ||
+        !(args[2] == "auto" || clip_length(args[2], b.height, bottom)) ||
+        !(args[3] == "auto" || clip_length(args[3], b.width, left))) {
+        return std::nullopt;
+    }
+    return Rect(b.x + left, b.y + top, std::max(0.0f, right - left), std::max(0.0f, bottom - top));
+}
+
 // One box painted as a unit: its own chrome and ink, then its children in
 // Appendix E order, all of it inside the box's transform and clip.
 void paint_atom(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLayer& top) {
@@ -2197,7 +2375,14 @@ void paint_atom(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLay
     const bool has_opacity = s.opacity < 1.0f;
     if (has_opacity) list.add(PushOpacityCommand{s.opacity});
     const bool has_t = box_has_transform(*box);
-    if (has_t) list.add(PushTransformCommand{s.transform_matrix});
+    if (has_t) list.add(PushTransformCommand{box_transform_matrix(*box)});
+    // A clip-path or a `clip` rectangle clips the whole box, its chrome too,
+    // in the box's own transformed space (CSS Masking 1 section 6, CSS 2.1 11.1.2).
+    const Rect border = box->dimensions.border_box();
+    const std::optional<Rect> path_clip = clip_path_rect(s, border);
+    const std::optional<Rect> prop_clip = clip_property_rect(s, border);
+    if (path_clip) list.add(PushClipCommand{*path_clip, 0.0f});
+    if (prop_clip) list.add(PushClipCommand{*prop_clip, 0.0f});
 
     // The box's own border and background are not inside its overflow clip:
     // CSS 2.1 11.1.1 clips a box's *contents*, not its chrome. This used to
@@ -2228,6 +2413,8 @@ void paint_atom(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLay
     }
 
     if (clips) list.add(PopClipCommand{});
+    if (prop_clip) list.add(PopClipCommand{});
+    if (path_clip) list.add(PopClipCommand{});
     if (has_t) list.add(PopTransformCommand{});
     if (has_opacity) list.add(PopOpacityCommand{});
 }

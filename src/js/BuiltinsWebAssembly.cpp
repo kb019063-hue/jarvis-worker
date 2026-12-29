@@ -691,11 +691,44 @@ JsValue wasm_instantiate_streaming(Args args) {
 // ---------------------------------------------------------------------------
 
 /// The ArrayBuffer of a memory that has grown is detached; the next read of
-/// `buffer` makes another over the bytes there are now.
+/// `buffer` makes another over the bytes there are now. A resizable buffer is
+/// the exception: its bytes are the memory's bytes, so growing the memory
+/// grows that buffer in place and keeps its identity.
 void detach_buffer(wasm::Memory& memory) {
     if (memory.buffer.is_undefined()) return;
+    if (array_buffer_is_resizable(memory.buffer)) return;
     array_buffer_release_external(memory.buffer, memory.bytes);
     memory.buffer = JsValue::make_undefined();
+}
+
+/// ArrayBuffer.prototype.resize on a memory-backed resizable buffer is a
+/// memory growth operation, not an independent resize of the JavaScript vector.
+/// WebAssembly memories grow in whole pages and cannot shrink through this API.
+void resize_memory_buffer(void* context, std::size_t new_byte_length) {
+    wasm::Memory& memory = *static_cast<wasm::Memory*>(context);
+    const std::size_t current = memory.bytes->size();
+    if (new_byte_length % wasm::kPageSize != 0)
+        js_throw_range_error("WebAssembly.Memory buffer resize: newByteLength must be a page multiple");
+    if (new_byte_length < current)
+        js_throw_range_error("WebAssembly.Memory buffer resize: cannot shrink a memory buffer");
+    if (new_byte_length == current) return;
+    const std::size_t pages = (new_byte_length - current) / wasm::kPageSize;
+    if (pages > wasm::kMaxPages || memory.grow(static_cast<uint32_t>(pages)) < 0)
+        js_throw_range_error("WebAssembly.Memory buffer resize: Maximum memory size exceeded");
+}
+
+/// Make the one cached buffer with the requested resizability. Changing that
+/// bit detaches the old buffer; the bytes themselves stay with the memory.
+JsValue memory_buffer_with_resizability(wasm::Memory& memory, bool resizable) {
+    if (!memory.buffer.is_undefined()) array_buffer_release_external(memory.buffer, memory.bytes);
+    const std::size_t maximum = resizable
+        ? static_cast<std::size_t>(memory.limits.has_max ? memory.limits.max : wasm::kMaxPages) * wasm::kPageSize
+        : memory.bytes->size();
+    memory.buffer = array_buffer_over_external(
+        memory.bytes, resizable, maximum,
+        resizable ? resize_memory_buffer : nullptr,
+        resizable ? static_cast<void*>(&memory) : nullptr, memory.owner);
+    return memory.buffer;
 }
 
 JsValue construct_memory(Args args) {
@@ -715,9 +748,24 @@ JsValue construct_memory(Args args) {
 }
 JsValue memory_buffer(Args) {
     wasm::Memory& memory = this_thing<wasm::Memory>("WebAssembly.Memory.buffer");
-    if (memory.buffer.is_undefined()) memory.buffer = array_buffer_over_external(memory.bytes);
+    if (memory.buffer.is_undefined()) memory_buffer_with_resizability(memory, false);
     return memory.buffer;
 }
+
+JsValue memory_to_resizable_buffer(Args args) {
+    wasm::Memory& memory = this_thing<wasm::Memory>("WebAssembly.Memory.toResizableBuffer");
+    const JsValue current = memory_buffer(args);
+    if (array_buffer_is_resizable(current)) return current;
+    return memory_buffer_with_resizability(memory, true);
+}
+
+JsValue memory_to_fixed_length_buffer(Args args) {
+    wasm::Memory& memory = this_thing<wasm::Memory>("WebAssembly.Memory.toFixedLengthBuffer");
+    const JsValue current = memory_buffer(args);
+    if (!array_buffer_is_resizable(current)) return current;
+    return memory_buffer_with_resizability(memory, false);
+}
+
 JsValue memory_grow(Args args) {
     wasm::Memory& memory = this_thing<wasm::Memory>("WebAssembly.Memory.grow()");
     const JsValue self = JsValue::current_this();
@@ -919,6 +967,8 @@ void install_webassembly_builtins(JsEnvironment& global, std::shared_ptr<const s
         return JsValue::make_object(instance->instance.exports);
     });
     define_operation(proto_values[kMemory], "grow", 1, memory_grow);
+    define_operation(proto_values[kMemory], "toResizableBuffer", 0, memory_to_resizable_buffer);
+    define_operation(proto_values[kMemory], "toFixedLengthBuffer", 0, memory_to_fixed_length_buffer);
     define_attribute(proto_values[kMemory], "buffer", memory_buffer);
     define_operation(proto_values[kTable], "grow", 1, table_grow);
     define_operation(proto_values[kTable], "set", 1, table_set);
@@ -944,6 +994,30 @@ void install_webassembly_builtins(JsEnvironment& global, std::shared_ptr<const s
     define_operation(wasm_object, "instantiateStreaming", 1, wasm_instantiate_streaming);
     wasm_object.define_property("@@toStringTag", JsValue::make_string("WebAssembly"), PropertyMap::Configurable);
     global.define("WebAssembly", wasm_object);
+}
+
+/// The structured clone algorithm's `WebAssembly.Module` (js-api §5.1: the
+/// interface is `[Serializable]`). The compiled code is shared, not copied:
+/// the clone is a second script object over the same `wasm::Module`, so a
+/// module posted to a frame or a worker runs there without recompiling and
+/// without the bytes ever being read again. Chromium 158 and Node v22.22.3
+/// both answer a module here; this engine refused it as a host object.
+std::shared_ptr<const wasm::Module> js_wasm_module_of(const JsValue& value) {
+    auto* exotic = exotic_of<ModuleObject>(value);
+    return exotic ? exotic->module : nullptr;
+}
+
+JsValue js_wasm_module_object(const std::shared_ptr<const wasm::Module>& module) {
+    JsValue object = bare_object(kModule);
+    fill_module(object, module);
+    return object;
+}
+
+bool js_wasm_module_clone(const JsValue& value, JsValue& out) {
+    const auto module = js_wasm_module_of(value);
+    if (!module) return false;
+    out = js_wasm_module_object(module);
+    return true;
 }
 
 }  // namespace litebird

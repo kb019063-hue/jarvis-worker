@@ -3438,6 +3438,43 @@ JsValue WebSocketObject::create_constructor(std::function<WebSocketContext()> co
             }
 
             WebSocketContext ctx = context_fn ? context_fn() : WebSocketContext{};
+            if (auto doc = dom::current_realm().document; doc && !doc->csp().empty()) {
+                const std::string base = !ctx.base_url.empty() ? ctx.base_url : doc->url();
+                const std::string resolved = ResourceLoader::resolve_url(base, url);
+                std::string target_url = resolved.empty() ? url : resolved;
+                if (doc->csp().upgrades_insecure_requests()) {
+                    const std::string upgraded = doc->csp().upgrade_insecure_url(target_url);
+                    if (upgraded != target_url) {
+                        target_url = upgraded;
+                        url = upgraded;
+                    }
+                }
+                std::vector<CspViolation> violations;
+                const bool allowed = doc->csp().allows_url("connect-src", target_url, doc->url(), {}, &violations);
+                if (!violations.empty()) {
+                    dom::Realm& r = dom::current_realm();
+                    JsValue doc_target = dom::wrap(r, doc);
+                    if (doc_target.is_object()) {
+                        for (const auto& v : violations) {
+                            JsValue ev = dom::make_event(
+                                r, "Event", "securitypolicyviolation",
+                                /*bubbles=*/true, /*cancelable=*/false, {});
+                            ev.define_property("documentURI", JsValue::make_string(v.document_uri), PropertyMap::Enumerable);
+                            ev.define_property("blockedURI", JsValue::make_string(v.blocked_uri), PropertyMap::Enumerable);
+                            ev.define_property("violatedDirective", JsValue::make_string(v.violated_directive), PropertyMap::Enumerable);
+                            ev.define_property("effectiveDirective", JsValue::make_string(v.effective_directive), PropertyMap::Enumerable);
+                            ev.define_property("originalPolicy", JsValue::make_string(v.original_policy), PropertyMap::Enumerable);
+                            ev.define_property("disposition", JsValue::make_string(v.disposition), PropertyMap::Enumerable);
+                            dom::dispatch(r, doc_target, ev, /*trusted=*/true);
+                        }
+                    }
+                }
+                if (!allowed) {
+                    dom::throw_dom(dom::current_realm(), "SecurityError",
+                                   "Failed to construct 'WebSocket': Refused to connect to '" + target_url +
+                                       "' because it violates the Content-Security-Policy directive 'connect-src'.");
+                }
+            }
             auto ws = std::make_shared<WebSocketObject>(std::move(url), std::move(protocols), ctx, event_sink);
             if (!ws->m_request_valid) {
                 dom::throw_dom(dom::current_realm(), ws->m_validation_dom_error.c_str(),

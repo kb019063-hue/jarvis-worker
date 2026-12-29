@@ -135,10 +135,16 @@ void setup_url(Iface& I) {
             Shared& shared = *this_state<UrlState>("URL").shared;
             std::string input = to_usv(value);
             shared.url->set_search(input);
-            // The list is read from what was assigned, not from what the URL
-            // made of it.
-            if (!input.empty() && input[0] == '?') input.erase(0, 1);
-            shared.list = parse_urlencoded(input);
+            // The list is read from the query the URL made of the argument, which is
+            // what the standard's "refresh" steps say and what every other path here
+            // already does (`href`'s setter, the constructor). Reading it from the
+            // argument instead left the pairs holding what the parser had just removed:
+            // `url.search = "\ttest"` gave a `search` of `?test` and a
+            // `searchParams` whose keys were `["\ttest"]`, 36 subtests of
+            // url-setters-stripping.any.js. `set_search` has taken off the leading `?`,
+            // removed tab and newline, percent-encoded the Query set and set
+            // `has_query`, so an empty assignment empties the list with the query.
+            update_list(shared);
         });
     I.getter("searchParams", [](Realm& r) {
         const JsValue self = JsValue::current_this();

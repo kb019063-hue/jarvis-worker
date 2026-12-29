@@ -1,14 +1,16 @@
 // Phase 1077, finding 1077: Annex B.2.5's legacy `RegExp` statics — the
-// fourteen names `input`/`$_` through `$9` — exist on the constructor, are
+// nineteen names `input`/`$_` through `$9` — exist on the constructor, are
 // written by every successful match, and `RegExp.prototype.compile` makes a
 // second pattern of the object it is called on.
 //
-// Every answer below was measured on Node v22.22.3 first (the probe is the
-// suite's own script, run under `node` and under `litebird --run-js`, the two
-// outputs diffed): the engine answers these twenty-seven lines byte for byte as
-// Node does. Where V8 disagrees with itself — the getters are not branded in
-// Node, and test262's `esid: pending` files say they should be — the engine
-// follows Node, and the finding says why.
+// This probe was first measured byte for byte against Node v22.22.3,
+// including Node's unbranded getters and inert setters on every name.
+// Phase 1660 reversed that oracle: test262's annex B files pin the spec
+// shape (branded getters, getter-only except `input`/`$_`, compile
+// refusing subclass receivers) and Node fails those files, so the engine
+// follows test262 — the `desc`, `ignored`, `branded`, `no-argument` and
+// `compile-subclass` lines below differ from Node by design (finding
+// 1660). Everything else still agrees with Node.
 TEST(the_legacy_regexp_statics_and_compile) {
     using namespace litebird;
 
@@ -38,7 +40,7 @@ TEST(the_legacy_regexp_statics_and_compile) {
             line('dollar-names', Object.getOwnPropertyNames(RegExp).filter(function (n) {
                 return n.charCodeAt(0) === 36;
             }).join(','));
-            line('desc', [typeof d1.get, typeof d1.set, d1.get.length, d1.set.length,
+            line('desc', [typeof d1.get, String(d1.set), d1.get.length,
                           d1.enumerable, d1.configurable].join(','));
             line('names', [d1.get.name, din.get.name, din.set.name].join(','));
             line('source', [String(d1.get), String(din.set)].join('|'));
@@ -55,8 +57,8 @@ TEST(the_legacy_regexp_statics_and_compile) {
             /(a)(b)?(c)?/.exec('a'); line('paren-c', RegExp.lastParen);
             RegExp.input = 5;         line('to-string', RegExp.input);
             RegExp.input = undefined; line('undefined', RegExp.input);
-            line('inert', R(function () { RegExp.lastMatch = Symbol('s'); return RegExp.lastMatch; }));
-            line('unbranded', R(function () { return d1.get.call({}); }));
+            line('ignored', R(function () { RegExp.lastMatch = Symbol('s'); return RegExp.lastMatch; }));
+            line('branded', R(function () { return d1.get.call({}); }));
             line('no-argument', R(function () { din.set(); return RegExp.input; }));
             var re = /a/g;
             re.lastIndex = 2;
@@ -88,7 +90,7 @@ TEST(the_legacy_regexp_statics_and_compile) {
     const std::string want =
         "own-names=$',$1,$2,$3,$4,$5,$6,$7,$8,$9\n"
         "dollar-names=$_,$&,$+,$`,$',$1,$2,$3,$4,$5,$6,$7,$8,$9\n"
-        "desc=function,function,0,1,false,true\n"
+        "desc=function,undefined,0,false,true\n"
         "names=get $1,get input,set input\n"
         "source=function get $1() { [native code] }|function set input() { [native code] }\n"
         "empty=,,,,,,,,,,,\n"
@@ -99,16 +101,16 @@ TEST(the_legacy_regexp_statics_and_compile) {
         "paren-c=\n"
         "to-string=5\n"
         "undefined=undefined\n"
-        "inert=a\n"
-        "unbranded=a\n"
-        "no-argument=undefined\n"
+        "ignored=a\n"
+        "branded=THROW:TypeError\n"
+        "no-argument=THROW:TypeError\n"
         "compile-returns-receiver=true\n"
         "compile-state=b,false,0,true\n"
         "compile-from=b,true,false\n"
         "compile-with-flags=THROW:TypeError\n"
         "compile-symbol=THROW:TypeError\n"
         "compile-on-plain=THROW:TypeError\n"
-        "compile-subclass=b,true\n"
+        "compile-subclass=THROW:TypeError\n"
         "subclass-match=zqz,q,z";
 
     assert(js.eval(probe).to_string() == want);

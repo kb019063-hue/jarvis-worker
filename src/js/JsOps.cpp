@@ -15,7 +15,10 @@
 #include <cstring>
 #include <iostream>
 #include <limits>
+#include <atomic>
+#include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace litebird {
 
@@ -45,6 +48,13 @@ JsValue species_constructor(const JsValue& obj, const JsValue& default_ctor) {
 namespace {
 
 std::atomic<int> g_uncaught_errors{0};
+/// The uncaught *exceptions* among them. An unhandled rejection is
+/// reported (`js_report_unhandled_rejection`) and counted in the total
+/// above — suite 522 reads that count — but the script that rejected
+/// the promise ran to completion: it is a host report about a value,
+/// not an abrupt completion of the script, so `--run-js`/`--run-script`
+/// exit on this count alone (Phase 1535).
+std::atomic<int> g_uncaught_exceptions{0};
 
 // Diagnostics may contain script-controlled bytes. Like the shell and worker
 // diagnostic boundaries, retain printable ASCII and replace every other byte;
@@ -182,21 +192,29 @@ private:
 
 } // namespace
 
-JsThrow::JsThrow(JsValue thrown) : value(std::move(thrown)), m_description(js_describe_thrown(value)) {}
+JsThrow::JsThrow(JsValue thrown)
+    : value(std::move(thrown)), realm(&JsIntrinsics::get()), m_description(js_describe_thrown(value)) {}
 
 JsValue js_make_bare_error(JsErrorKind kind, JsIntrinsics* realm) {
     JsObject* cell = Heap::default_heap().allocate_object();
     // The prototype is a realm's intrinsic: the one the constructor asked
     // for (JsValue::default_proto_realm) when it makes an error as a value,
-    // the current realm when the engine itself throws one.
+    // the current realm when the engine itself throws one. A realm that is
+    // gone cannot answer — its intrinsics were freed with its interpreter and
+    // the pointer to them outlived it (a remembered caller, the realm an
+    // error was raised in, a half-built derived object's `[[Construct]]`) —
+    // so the current one does, which is what a null asks for. (Phase 1535
+    // mended the same read from the current-realm side in `get()`; the two
+    // arrived in one lot and were resolved into this one guard.)
+    if (realm && !js_intrinsics_alive(realm)) realm = nullptr;
     JsIntrinsics* intrinsics = realm ? realm : &JsIntrinsics::get();
     cell->prototype = intrinsics->error_protos[static_cast<int>(kind)];
     cell->klass = ObjectClass::Error;
     return JsValue::make_object(cell);
 }
 
-JsValue js_make_error(JsErrorKind kind, const std::string& message) {
-    JsValue error = js_make_bare_error(kind);
+JsValue js_make_error(JsErrorKind kind, const std::string& message, JsIntrinsics* realm) {
+    JsValue error = js_make_bare_error(kind, realm);
     error.define_property("message", JsValue::make_string(message), PropertyMap::Hidden);
     // No own `stack`. `ObjectClass::Error` is the [[ErrorData]] slot, and the
     // accessor `Error.prototype.stack` (install_error_stack_accessor) reports
@@ -225,6 +243,10 @@ void js_throw(JsValue value) {
 
 void js_throw_error(JsErrorKind kind, const std::string& message) {
     throw JsThrow(js_make_error(kind, message));
+}
+
+void js_throw_error_in_realm(JsErrorKind kind, const std::string& message, JsIntrinsics* realm) {
+    throw JsThrow(js_make_error(kind, message, realm));
 }
 
 void js_throw_type_error(const std::string& message) {
@@ -261,28 +283,93 @@ JsValue js_value_from_exception(const std::exception& ex) {
 
 bool (*js_uncaught_handler)(const JsValue& value) = nullptr;
 
+namespace {
+// The realm whose code raised the error being reported, for the handler that
+// picks the global to report it to. `JsThrow` knows it; anything else is
+// reported to whatever realm is current, as it was before.
+JsIntrinsics* t_thrown_realm = nullptr;
+JsIntrinsics*& reported_realm_slot() { return t_thrown_realm; }
+}  // namespace
+
+JsIntrinsics* js_reported_error_realm() { return t_thrown_realm; }
+
+namespace {
+// Every realm the engine still holds. A slot per realm, and the answer is
+// asked on every call — `CallRealmScope` will not make a realm that is gone
+// current — so reading is a scan of plain atomics and takes no lock. Past the
+// slots (a page with more frames than any measurement has seen) a set behind a
+// mutex holds the rest, and readers consult it only when it has ever been used.
+constexpr std::size_t kLiveIntrinsicsSlots = 64;
+std::atomic<const JsIntrinsics*> g_live_slots[kLiveIntrinsicsSlots];
+std::atomic<bool> g_live_slots_overflowed{false};
+std::mutex g_live_overflow_mutex;
+std::unordered_set<const JsIntrinsics*> g_live_overflow;
+
+void note_intrinsics_alive(const JsIntrinsics* intrinsics) {
+    for (auto& slot : g_live_slots) {
+        const JsIntrinsics* empty = nullptr;
+        if (slot.compare_exchange_strong(empty, intrinsics)) return;
+    }
+    std::lock_guard<std::mutex> lock(g_live_overflow_mutex);
+    g_live_overflow.insert(intrinsics);
+    g_live_slots_overflowed.store(true, std::memory_order_release);
+}
+
+void note_intrinsics_gone(const JsIntrinsics* intrinsics) {
+    for (auto& slot : g_live_slots) {
+        const JsIntrinsics* expected = intrinsics;
+        slot.compare_exchange_strong(expected, nullptr);
+    }
+    if (!g_live_slots_overflowed.load(std::memory_order_acquire)) return;
+    std::lock_guard<std::mutex> lock(g_live_overflow_mutex);
+    g_live_overflow.erase(intrinsics);
+}
+}  // namespace
+
+bool js_intrinsics_alive(const JsIntrinsics* intrinsics) {
+    if (!intrinsics) return false;
+    for (auto& slot : g_live_slots) {
+        if (slot.load(std::memory_order_acquire) == intrinsics) return true;
+    }
+    if (!g_live_slots_overflowed.load(std::memory_order_acquire)) return false;
+    std::lock_guard<std::mutex> lock(g_live_overflow_mutex);
+    return g_live_overflow.count(intrinsics) != 0;
+}
+
 void js_report_uncaught(const JsValue& value) {
+    js_report_uncaught(value, nullptr);
+}
+
+void js_report_uncaught(const JsValue& value, JsIntrinsics* realm) {
+    JsIntrinsics* outer = reported_realm_slot();
+    reported_realm_slot() = realm;
+    struct Restore { JsIntrinsics* p; ~Restore() { reported_realm_slot() = p; } } restore{outer};
     if (js_uncaught_handler && js_uncaught_handler(value)) return;
     g_uncaught_errors.fetch_add(1);
+    g_uncaught_exceptions.fetch_add(1);
     std::cerr << "Uncaught " << terminal_diagnostic(js_output_text(js_describe_uncaught(value))) << std::endl;
 }
 
 void js_report_uncaught(const std::exception& ex) {
     if (auto thrown = dynamic_cast<const JsThrow*>(&ex)) {
-        js_report_uncaught(thrown->value);
+        js_report_uncaught(thrown->value, thrown->realm);
         return;
     }
     if (dynamic_cast<const JsSyntaxError*>(&ex)) {
         if (js_uncaught_handler && js_uncaught_handler(js_make_error(JsErrorKind::SyntaxError, ex.what()))) return;
         g_uncaught_errors.fetch_add(1);
+        g_uncaught_exceptions.fetch_add(1);
         std::cerr << "Uncaught SyntaxError: " << terminal_diagnostic(ex.what()) << std::endl;
         return;
     }
     g_uncaught_errors.fetch_add(1);
+    g_uncaught_exceptions.fetch_add(1);
     std::cerr << "Uncaught " << terminal_diagnostic(ex.what()) << std::endl;
 }
 
 void js_report_unhandled_rejection(const JsValue& reason) {
+    // Counted in the total (suite 522 reads it) but not in the exception
+    // count: the script completed; this is a report, not a failure of it.
     g_uncaught_errors.fetch_add(1);
     std::cerr << "Uncaught (in promise) " << terminal_diagnostic(js_output_text(js_describe_uncaught(reason))) << std::endl;
 }
@@ -304,6 +391,10 @@ JsScriptScope::~JsScriptScope() {
 
 int js_uncaught_error_count() {
     return g_uncaught_errors.load();
+}
+
+int js_uncaught_exception_count() {
+    return g_uncaught_exceptions.load();
 }
 
 bool js_is_internal_unwind(const std::exception& ex) {
@@ -1030,6 +1121,58 @@ JsValue js_call(const JsValue& fn, const JsValue& this_val, const std::vector<Js
     return fn.call_with_this(this_val, args);
 }
 
+/// §13.2.8 GetTemplateObject. The engine built the strings array fresh on
+/// every evaluation and left it open: `raw` took writes, the strings took
+/// writes, and two evaluations of one call site handed the tag two objects
+/// (test262 template-object.js, template-object-frozen-*, template-map and
+/// the three cache-* files all read this one paragraph). The object is built
+/// once per call site per realm: the strings array is an array (frozen), its
+/// `raw` is {writable: false, enumerable: false, configurable: false} and
+/// frozen as an array of its own, and the cache hands the same object back
+/// for the same site for as long as the realm exists.
+JsValue js_template_object_for(const void* site_text, uint32_t site_start,
+                               const std::vector<JsValue>& cooked,
+                               const std::vector<JsValue>& raw,
+                               std::shared_ptr<const std::string> keep_text) {
+    JsIntrinsics& realm = JsIntrinsics::get();
+    const std::pair<const void*, uint32_t> key{site_text, site_start};
+    if (auto it = realm.template_cache.find(key); it != realm.template_cache.end()) {
+        return it->second.object;
+    }
+    JsValue strings = JsValue::make_array(cooked);
+    JsValue raw_array = JsValue::make_array(raw);
+    // The freeze each array gets is SetIntegrityLevel's: every index keeps
+    // its enumerability and loses writable and configurable, and the cell
+    // takes the integrity bits. The indexes go through the descriptor path —
+    // define_array_index_descriptor — because a dense slot carries no
+    // attribute bits (the map entry is where the bits live; the read prefers
+    // the dense element, so the define marks the slot a hole). `raw` itself
+    // is defined hidden before the strings are frozen, so its descriptor is
+    // the one template-object.js reads back.
+    auto freeze_array = [](JsValue& array) {
+        const size_t count = array.object_val->array_elements.size();
+        for (size_t i = 0; i < count; ++i) {
+            JsValue descriptor = JsValue::make_object();
+            descriptor.define_property("value", array.object_val->array_elements[i], PropertyMap::Default);
+            descriptor.define_property("writable", JsValue::make_boolean(false), PropertyMap::Default);
+            descriptor.define_property("enumerable", JsValue::make_boolean(true), PropertyMap::Default);
+            descriptor.define_property("configurable", JsValue::make_boolean(false), PropertyMap::Default);
+            (void)define_from_descriptor(array, std::to_string(i), descriptor, /*should_throw=*/false);
+        }
+        if (JsObject* cell = array.property_cell(true)) {
+            cell->frozen = true;
+            cell->sealed = true;
+            cell->extensible = false;
+        }
+    };
+    strings.define_property("raw", raw_array, PropertyMap::Hidden);
+    freeze_array(raw_array);
+    freeze_array(strings);
+    realm.template_cache.emplace(key,
+                                 JsIntrinsics::TemplateCacheEntry{strings, std::move(keep_text)});
+    return strings;
+}
+
 bool js_is_constructor(const JsValue& value) {
     if (!value.is_function()) return false;
     // §10.2.3: a bound function is a constructor exactly when its target is
@@ -1042,7 +1185,7 @@ bool js_is_constructor(const JsValue& value) {
         return js_is_constructor(value.bound_target());
     }
     const JsValue::FunctionData* fd = value.function_data();
-    if (fd && fd->node) return fd->is_constructor;
+    if (fd && (fd->node || fd->bytecode_fn)) return fd->is_constructor;
     // A built-in is taken to be a constructor unless it is marked otherwise.
     // The mark is on the payload, or on the cell once it has one: not a
     // property (a script could read a property, and every function would
@@ -1071,7 +1214,7 @@ JsValue js_construct(const JsValue& ctor, const std::vector<JsValue>& args, cons
         }
         if (new_target->identity() == ctor.identity()) new_target = nullptr;     // the ordinary case
     }
-    if (fd && fd->node) {
+    if (fd && (fd->node || fd->bytecode_fn)) {
         // A script function is given the object: it has the `prototype` of
         // new.target, and inside the function new.target is that function.
         // §10.1.14: before that property answers, the object hangs under the
@@ -1568,6 +1711,22 @@ private:
             }
         }
 
+        // A `WebAssembly.Module` is `[Serializable]` (js-api §5.1): the code
+        // is not copied, and the packet carries the compiled module so the
+        // receiving realm builds its own object over it. (Phase 1658.)
+        if (!array) {
+            if (const auto module = js_wasm_module_of(value)) {
+                std::size_t slot = 0;
+                while (slot < m_out.modules.size() && m_out.modules[slot].get() != module.get()) ++slot;
+                if (slot == m_out.modules.size()) m_out.modules.push_back(module);
+                if (!reserve_node(index)) return false;
+                m_seen.emplace(value.identity(), index);
+                m_out.nodes[index].kind = JsStructuredClone::Kind::WasmModule;
+                m_out.nodes[index].ref = slot;
+                return true;
+            }
+        }
+
         // A MessagePort moves only with a transfer list that names it: a
         // port in the value and not in the list is Node v22.22.3's
         // "Object that needs transfer was found in message but not listed in
@@ -1652,6 +1811,7 @@ bool js_write_structured_clone(const JsValue& value, JsStructuredClone& out, std
     out.nodes.clear();
     out.root = 0;
     out.transferred_ports.clear();
+    out.modules.clear();
     error.clear();
     StructuredCloneWriter writer(out, error);
     if (!writer.write(value, out.root)) {
@@ -1668,6 +1828,7 @@ bool js_write_structured_clone(const JsValue& value, const std::vector<JsValue>&
     out.nodes.clear();
     out.root = 0;
     out.transferred_ports.clear();
+    out.modules.clear();
     error.clear();
     // The list is validated before the value is read (§2.7.5's order: Node
     // v22.22.3 answers `postMessage(Symbol(), [{}])` with the transfer-list
@@ -1822,6 +1983,14 @@ bool js_read_structured_clone(JsStructuredClone& clone, JsValue& out) {
             case JsStructuredClone::Kind::TypedArray:
             case JsStructuredClone::Kind::DataView:
                 break;
+            case JsStructuredClone::Kind::WasmModule: {
+                if (node.ref >= clone.modules.size() || !clone.modules[node.ref]) {
+                    out = JsValue::make_undefined();
+                    return false;
+                }
+                values[i] = js_wasm_module_object(clone.modules[node.ref]);
+                break;
+            }
             case JsStructuredClone::Kind::MessagePort: {
                 // Spend the slot before materializing: a second read of this
                 // packet finds it gone and fails, which is how a duplicated
@@ -2337,12 +2506,52 @@ bool js_transfer_list_of(const JsValue& iterable, const JsValue& method, std::ve
     return true;
 }
 
+std::vector<std::string> js_for_in_keys(const JsValue& subject) {
+    // Enumerable string keys: own first, then inherited, each once, with own
+    // non-enumerable keys shadowing inherited enumerable ones.
+    std::vector<std::string> keys;
+    if (subject.is_nullish()) return keys;
+    std::unordered_set<std::string> seen;
+    std::vector<std::string> cross_keys;
+    const bool cross_origin = litebird::dom::cross_origin_own_keys(subject, true, cross_keys);
+    if (cross_origin) {
+        for (const auto& key : cross_keys) seen.insert(key);
+        for (const auto& key : cross_keys) {
+            if (!key.empty() && key.find_first_not_of("0123456789") == std::string::npos) {
+                keys.push_back(key);
+            }
+        }
+    } else {
+        for (const auto& key : subject.own_keys(true)) {
+            seen.insert(key);
+        }
+        for (auto& key : subject.own_keys(false)) keys.push_back(std::move(key));
+    }
+    int guard = 0;
+    for (JsObject* proto = (cross_origin || subject.type == JsType::String) ? nullptr
+                           : subject.prototype_object();
+         proto && guard < kMaxPrototypeChain; proto = proto->prototype, ++guard) {
+        JsValue holder = JsValue::make_object(proto);
+        std::vector<std::string> all = holder.own_keys(true);
+        for (auto& key : holder.own_keys(false)) {
+            if (seen.count(key)) continue;
+            keys.push_back(std::move(key));
+        }
+        for (auto& key : all) seen.insert(std::move(key));
+    }
+    return keys;
+}
+
 // ---------------------------------------------------------------------------
 // Built-in definition helpers
 // ---------------------------------------------------------------------------
 
 namespace {
 thread_local JsIntrinsics* t_current_realm = nullptr;
+/// The realm the innermost call will give back (CallRealmScope), so a step
+/// that belongs to the caller's realm can name it while the callee's is
+/// current. Restored with the scope, so a nested call sees its own caller.
+thread_local JsIntrinsics* t_caller_realm = nullptr;
 
 JsIntrinsics& default_realm() {
     // Leaked on purpose: values created in it may be destroyed by static
@@ -2412,21 +2621,54 @@ void install_error_stack_accessor(JsIntrinsics& realm) {
         if (!cell || (cell->klass != ObjectClass::Error && cell->klass != ObjectClass::DOMException)) return JsValue::make_undefined();
         return JsValue::make_string(js_error_stack_text(receiver));
     });
-    JsValue setter = js_make_method("set stack", 1, [](const std::vector<JsValue>& args) {
+    // The home object is this realm's %Error.prototype%, captured here: the
+    // SameValue check below is against the prototype this accessor was
+    // installed on, not the current realm's. Asking JsIntrinsics::get()
+    // instead made realm A's setter, called on realm B's Error.prototype,
+    // miss the check, find realm B's own accessor, and call realm B's setter
+    // on itself without end -- a RangeError where a TypeError belongs.
+    JsObject* home = realm.error_protos[static_cast<int>(JsErrorKind::Error)];
+    JsObject* type_error_proto = realm.error_protos[static_cast<int>(JsErrorKind::TypeError)];
+    JsValue setter = js_make_method("set stack", 1, [home, type_error_proto](const std::vector<JsValue>& args) {
+        // Every refusal here is this setter's realm's TypeError: the error is
+        // made to carry this realm's %TypeError.prototype% whatever realm the
+        // caller sits in (js_throw_type_error alone would take the current
+        // realm's, and a cross-realm call would throw the wrong realm's error).
+        auto fail = [type_error_proto](const std::string& message) {
+            js_throw_type_error(message, type_error_proto);
+        };
         JsValue receiver = JsValue::current_this();
         if (!receiver.is_object_like()) {
-            js_throw_type_error("set Error.prototype.stack called on non-object");
+            fail("set Error.prototype.stack called on non-object");
         }
         const JsValue& value = js_arg(args, 0);
         if (value.type != JsType::String) {
-            js_throw_type_error("Error.prototype.stack must be assigned a string");
+            fail("Error.prototype.stack must be assigned a string");
         }
         // Step 3 of SetterThatIgnoresPrototypeProperties: the root object's
         // `stack` is this accessor, and replacing it would take the accessor
         // away from every error there is. An assignment to it throws, always.
-        if (receiver.object_val &&
-            receiver.object_val == JsIntrinsics::get().error_protos[static_cast<int>(JsErrorKind::Error)]) {
-            js_throw_type_error("Cannot assign to Error.prototype.stack");
+        if (receiver.object_val && receiver.object_val == home) {
+            fail("Cannot assign to Error.prototype.stack");
+        }
+        // A proxy receiver goes the spec's whole way round (steps 3-5 of
+        // SetterThatIgnoresPrototypeProperties): [[GetOwnProperty]] answers
+        // whether an own `stack` is there, and the write is then either
+        // CreateDataPropertyOrThrow ([[DefineOwnProperty]], throwing when the
+        // trap refuses) or [[Set]] with Throw=true. The fast path below
+        // writes the receiver cell's own map directly, which no trap sees.
+        if (js_value_is_proxy(receiver)) {
+            if (js_proxy_get_own_property_descriptor(receiver, "stack").is_undefined()) {
+                JsValue descriptor = JsValue::make_object();
+                descriptor.set_property("value", value);
+                descriptor.set_property("writable", JsValue::make_boolean(true));
+                descriptor.set_property("enumerable", JsValue::make_boolean(true));
+                descriptor.set_property("configurable", JsValue::make_boolean(true));
+                js_proxy_define_descriptor(receiver, "stack", descriptor, /*should_throw=*/true);
+            } else if (!js_set_with_receiver(receiver.property_cell(false), "stack", value, receiver)) {
+                fail("Cannot set property stack");
+            }
+            return JsValue::make_undefined();
         }
         // The rest is `? receiver.[[Set]]("stack", v, receiver)`, written out:
         // set_property() creates the property on the receiver when the lookup
@@ -2439,26 +2681,26 @@ void install_error_stack_accessor(JsIntrinsics& realm) {
             auto it = map->find("stack");
             if (it == map->end()) {
                 if (!cell->extensible || cell->frozen) {
-                    js_throw_type_error("Cannot add property stack, object is not extensible");
+                    fail("Cannot add property stack, object is not extensible");
                 }
                 (*map)["stack"] = value;
                 return JsValue::make_undefined();
             }
             if (it->flags & PropertyMap::Accessor) {
                 if (!it->setter || !it->setter->is_function()) {
-                    js_throw_type_error("Cannot set property stack which has only a getter");
+                    fail("Cannot set property stack which has only a getter");
                 }
                 it->setter->call_with_this(receiver, {value});
                 return JsValue::make_undefined();
             }
             if (cell->frozen || !(it->flags & PropertyMap::Writable)) {
-                js_throw_type_error("Cannot assign to read only property 'stack'");
+                fail("Cannot assign to read only property 'stack'");
             }
             it->second = value;
             return JsValue::make_undefined();
         }
         if (!receiver.set_property("stack", value)) {
-            js_throw_type_error("Cannot set property stack");
+            fail("Cannot set property stack");
         }
         return JsValue::make_undefined();
     });
@@ -2511,6 +2753,7 @@ JsValue js_object_value(JsObject* object) {
 // ---------------------------------------------------------------------------
 
 JsIntrinsics::JsIntrinsics() {
+    note_intrinsics_alive(this);
     // Only allocation happens here. Built-in methods are added by install(),
     // because installing them creates objects, and creating an object needs
     // these prototypes to exist already.
@@ -2657,7 +2900,9 @@ JsIntrinsics::JsIntrinsics() {
     // these: they are roots for as long as the realm exists.
     heap.add_root_provider(this, [this](std::vector<JsValue*>& roots) {
         for (auto& value : m_roots) roots.push_back(&value);
+        for (auto& value : intl_roots) roots.push_back(&value);
         for (auto& entry : globals) roots.push_back(&entry.second);
+        for (auto& entry : template_cache) roots.push_back(&entry.second.object);
         roots.push_back(&array_iterator_method);
         roots.push_back(&string_iterator_method);
     });
@@ -2666,6 +2911,7 @@ JsIntrinsics::JsIntrinsics() {
 JsIntrinsics::~JsIntrinsics() {
     Heap::default_heap().remove_root_provider(this);
     if (t_current_realm == this) t_current_realm = nullptr;
+    note_intrinsics_gone(this);
 }
 
 void JsIntrinsics::add_global(const std::string& name, JsValue value) {
@@ -2730,8 +2976,39 @@ void JsIntrinsics::set_current(JsIntrinsics* realm) {
     t_current_realm = realm;
 }
 
+JsIntrinsics* JsIntrinsics::current() {
+    return t_current_realm;
+}
+
+CallRealmScope::CallRealmScope(JsIntrinsics* realm)
+    : m_previous(t_current_realm), m_previous_caller(t_caller_realm) {
+    t_caller_realm = m_previous;
+    // A function of a realm whose interpreter is gone is still a value — a
+    // method a page saved from a frame, a callback whose document was removed
+    // — and its realm is not one to make current: the errors the call throws
+    // are made in it, and reading its intrinsics after they were freed is a
+    // read of freed memory (suite 1,345's saved `setLineDash`).
+    if (realm && realm != m_previous && js_intrinsics_alive(realm)) t_current_realm = realm;
+}
+
+CallRealmScope::~CallRealmScope() {
+    t_current_realm = m_previous;
+    t_caller_realm = m_previous_caller;
+}
+
+JsIntrinsics* js_caller_realm() {
+    return t_caller_realm;
+}
+
 JsIntrinsics& JsIntrinsics::get() {
-    if (t_current_realm) return *t_current_realm;
+    // A realm can be made current again after it died — a call scope
+    // restoring the realm it remembered, a saved native operation entered
+    // from C++ after its interpreter went (suite 1345) — and the
+    // destructor's clearing above cannot see a resurrection that happens
+    // after it ran. So current is asked, not trusted: a dead one is
+    // dropped and the default realm stands in, as a null has always meant.
+    if (t_current_realm && js_intrinsics_alive(t_current_realm)) return *t_current_realm;
+    t_current_realm = nullptr;
     JsIntrinsics& realm = default_realm();
     if (!realm.m_ready.load(std::memory_order_acquire)) realm.install();
     return realm;

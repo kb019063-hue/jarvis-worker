@@ -53,6 +53,14 @@ public:
     uint16_t variation_glyph_index(uint32_t codepoint, uint32_t selector) const;
     float glyph_advance(uint32_t codepoint, float font_size_px) const;
 
+    /// The top of the glyph's outline above the baseline, in px at
+    /// `font_size_px`: the unhinted outline's highest point, quantised to
+    /// 1/64px the way FreeType reports a glyph's bearings — the measurement
+    /// CSS's `ex` and `cap` units are defined by (`x` and `H` of the first
+    /// available font). Zero when the glyph has no outline (or this face is
+    /// not loaded), so a caller can fall back to a fraction of the em.
+    float glyph_ink_top(uint32_t codepoint, float font_size_px) const;
+
     /// The `kern` table's adjustment between two codepoints, in font units:
     /// negative when the pair wants to be drawn closer.
     ///
@@ -79,6 +87,13 @@ public:
 
     /// True when this face's `GSUB` defines any lookups across any script.
     bool has_gsub() const { return !m_gsub_lookups.empty() || !m_ligature_sets.empty(); }
+
+    /// Which of CSS Fonts 4 §6.2's caps features this face's `GSUB` actually
+    /// applies, as `CapsFlags` bits. A face that names `smcp` in its feature
+    /// list but gives it no lookup draws nothing for it, and a caller that
+    /// asked for small capitals then has to synthesise them: this answers what
+    /// the face can do, not what it says it does.
+    uint8_t caps_feature_mask() const;
 
     /// True when this face's `GSUB` has a common- or required-ligature
     /// substitution for Latin, so a caller can skip the question entirely for
@@ -563,15 +578,21 @@ private:
         struct LangLookups {
             uint32_t lang_tag{0};
             std::vector<std::pair<uint16_t, uint32_t>> lookups;
+            // `rlig` lookups that HarfBuzz applies after the final Indic
+            // reorder. A lookup shared with an earlier feature stays early.
+            std::vector<uint16_t> post_reorder_lookups;
         };
         uint32_t script_tag{0};
         /// `defaultLangSys`'s feature lookups.
         std::vector<std::pair<uint16_t, uint32_t>> lookups;
+        std::vector<uint16_t> post_reorder_lookups;
         std::vector<LangLookups> langs;
         /// The first `langs` entry whose tag is in `language_tags`, else
         /// `lookups` (the script's default language system).
         const std::vector<std::pair<uint16_t, uint32_t>>*
         lookups_for(std::span<const uint32_t> language_tags) const;
+        const std::vector<uint16_t>*
+        post_reorder_lookups_for(std::span<const uint32_t> language_tags) const;
     };
 
     struct GposSubRef {
@@ -622,6 +643,13 @@ private:
         int32_t cursive_dx{0};
         int32_t cursive_dy{0};
         int32_t mark_base{-1};
+        // Private Indic reordering metadata.  GSUB copies these with the
+        // first component, just as HarfBuzz retains the glyph-info vars.
+        // Zero syllable means that this glyph was not in an active Dev2
+        // pre-base-matra syllable; 0xFF means an inactive visual position.
+        uint32_t indic_prop_cp{0};
+        uint8_t indic_position{0xFF};
+        uint32_t indic_syllable{0};
     };
 
     /// Reads `GSUB`'s script, feature, and lookup lists (`Type 1..7`) across all
@@ -687,6 +715,7 @@ private:
     std::vector<OtfContextSubtable> m_gsub_contexts;
     std::vector<GsubLookup> m_gsub_lookups;
     std::vector<GsubScriptPlan> m_gsub_scripts;
+    mutable int m_caps_feature_cache{-1};  ///< -1 until `caps_feature_mask()` is asked
 
     bool m_has_gpos_kern{false};
     bool m_has_gpos_cursive{false};
@@ -948,6 +977,12 @@ public:
         uint32_t cluster{0};
         bool shear{false};
         bool is_mark{false};
+        /// The pixel size this glyph is rasterized at when it is not the run's
+        /// own: Chromium draws a face's missing small capitals by taking the
+        /// uppercase glyph at 7/10 of the size, and `advance` above is already
+        /// the advance at *this* size. Zero means the run's size, which is
+        /// every glyph of a face that has the feature it was asked for.
+        int16_t synth_px{0};
     };
 
     /// Measures exact horizontal advance of UTF-8 text in pixels.
@@ -1081,6 +1116,27 @@ public:
     float glyph_advance_px(uint32_t codepoint, float font_size, int font_weight = 400,
                            std::string_view css_family = {}, bool italic = false,
                            int width_class = 5) const;
+
+    /// `glyph_ink_top` for a CSS family list, at `font_size` px: the top of
+    /// the codepoint's unhinted outline above the baseline, quantised to
+    /// 1/64px (see `TrueTypeFont::glyph_ink_top`). The measure CSS relative
+    /// units resolve `ex`/`cap` by where a browser does not hint: a slanted
+    /// font, and a family list nothing on this host answers to, whose metrics
+    /// come from the default face measured without hinting (Phase 1607).
+    float glyph_ink_top_px(uint32_t codepoint, float font_size, int font_weight = 400,
+                           std::string_view css_family = {}, bool italic = false,
+                           int width_class = 5) const;
+
+    /// Whether any entry of this CSS family list names a family this host
+    /// has a face for — a named family on the host, or any generic family
+    /// (a platform always has an answer for those, even when the answer is
+    /// the default face). An empty list, and a list of names nothing here
+    /// fits, answer false: `family_id_for` still hands back the default
+    /// family's id for those, but a browser measures such a font's metrics
+    /// from that default face without hinting, where a resolved family's
+    /// are hinted — the distinction the `ex`/`cap` units turn on (Phase
+    /// 1607).
+    bool font_family_resolves(std::string_view css_family_list) const;
 
     /// The `kern` adjustment between two codepoints, in px at `font_size`.
     /// Negative when the pair is drawn closer — `AV` and `To` are the ones

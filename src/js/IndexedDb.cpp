@@ -1,0 +1,1171 @@
+// IndexedDB, step 1 (docs/tasks/1368-indexeddb-does-not-exist.md): the factory,
+// versions and `upgradeneeded`, object stores with a key path and a key
+// generator, and the operations a store answers — `put`, `add`, `get`,
+// `delete`, `clear`, `count` — in memory, by origin.
+//
+// The standard's order is the part a page can see even when the store is in
+// memory, and it is what this file keeps: `open()` is a request whose
+// `upgradeneeded` runs before its `success`, every store operation answers on a
+// task of its own, and a transaction fires `complete` after the last of its
+// requests has been answered.
+//
+// A value and a key are held as the engine's structured clone — the same
+// thread-neutral packet `postMessage` uses — so a stored value is a copy, as
+// §"clone a value" asks, and nothing in the store is a `JsValue` the collector
+// has to know about. Keys of step 1 are numbers, strings and arrays of those:
+// `IDBKeyRange`, `cmp`, indexes, cursors, overlapping transactions and the disk
+// are the row's later steps, and are not here.
+
+#include "litebird/js/IndexedDb.hpp"
+
+#include "litebird/js/DomBindings.hpp"
+#include "litebird/js/EventLoop.hpp"
+#include "litebird/js/Heap.hpp"
+#include "litebird/js/JsOps.hpp"
+#include "litebird/js/TypedArray.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace litebird {
+
+using namespace dom;
+
+namespace {
+
+// ---------------------------------------------------------------- the store
+
+struct StoredRecord {
+    JsStructuredClone key;
+    JsStructuredClone value;
+};
+
+struct StoreData {
+    std::string name;
+    bool has_key_path{false};
+    std::string key_path;
+    bool auto_increment{false};
+    int64_t next_key{1};
+    std::vector<StoredRecord> records;   // kept in key order
+};
+
+struct DatabaseData {
+    std::string name;
+    int64_t version{0};
+    std::vector<StoreData> stores;
+};
+
+std::recursive_mutex& registry_mutex() {
+    static std::recursive_mutex mutex;
+    return mutex;
+}
+
+std::map<std::string, DatabaseData>& registry() {
+    static std::map<std::string, DatabaseData> databases;
+    return databases;
+}
+
+std::string database_key(const std::string& origin, const std::string& name) {
+    return origin + "\n" + name;
+}
+
+StoreData* find_store(DatabaseData& database, const std::string& name) {
+    for (StoreData& store : database.stores) {
+        if (store.name == name) return &store;
+    }
+    return nullptr;
+}
+
+// ------------------------------------------------------------------- keys
+
+/// A Date's time value, when `value` is a Date. The engine keeps it in the
+/// object's internal slot, and `ObjectClass::Date` is what `Date.prototype.*`
+/// checks before answering.
+bool date_time(const JsValue& value, double& time) {
+    if (value.type != JsType::Object || !value.object_val) return false;
+    if (value.object_val->klass != ObjectClass::Date || !value.object_val->internal) return false;
+    time = *std::static_pointer_cast<double>(value.object_val->internal);
+    return true;
+}
+
+/// A binary key's bytes: an `ArrayBuffer`, or a view over one, which is what the
+/// standard's "buffer source" means for a key.
+bool key_bytes(const JsValue& value, std::string& out) {
+    if (!is_buffer_source(value)) return false;
+    return typed_array_bytes(value, out);
+}
+
+/// A key, in the order IndexedDB 3.0 gives them: number, date, string, binary,
+/// array — and an array of keys, nested. Boolean, null, undefined and an
+/// ordinary object are not keys.
+bool is_key(const JsValue& value, int depth = 0) {
+    if (depth > 32) return false;
+    if (value.type == JsType::Number) return std::isfinite(value.number_val);
+    if (value.type == JsType::String) return true;
+    double time = 0;
+    if (date_time(value, time)) return std::isfinite(time);
+    std::string bytes;
+    if (key_bytes(value, bytes)) return true;
+    if (value.is_array()) {
+        for (const JsValue& element : value.array_elements()) {
+            if (!is_key(element, depth + 1)) return false;
+        }
+        return true;
+    }
+    return false;
+}
+
+/// Which of the five kinds a key is, in the standard's order.
+int key_rank(const JsValue& value) {
+    if (value.type == JsType::Number) return 0;
+    double time = 0;
+    if (date_time(value, time)) return 1;
+    if (value.type == JsType::String) return 2;
+    std::string bytes;
+    if (key_bytes(value, bytes)) return 3;
+    if (value.is_array()) return 4;
+    return 5;                       // not a key; `is_key` has refused it already
+}
+
+int compare_strings(const std::string& left, const std::string& right) {
+    if (left == right) return 0;
+    return left < right ? -1 : 1;
+}
+
+/// IndexedDB 3.0 §"compare two keys". Arrays element by element, a prefix before
+/// the longer; binary keys byte by byte, a prefix before the longer.
+int compare_keys(const JsValue& a, const JsValue& b) {
+    const int a_rank = key_rank(a), b_rank = key_rank(b);
+    if (a_rank != b_rank) return a_rank < b_rank ? -1 : 1;
+    switch (a_rank) {
+    case 0:
+        if (a.number_val == b.number_val) return 0;
+        return a.number_val < b.number_val ? -1 : 1;
+    case 1: {
+        double left = 0, right = 0;
+        date_time(a, left);
+        date_time(b, right);
+        if (left == right) return 0;
+        return left < right ? -1 : 1;
+    }
+    case 2:
+        return compare_strings(js_to_string(a), js_to_string(b));
+    case 3: {
+        std::string left, right;
+        key_bytes(a, left);
+        key_bytes(b, right);
+        return compare_strings(left, right);
+    }
+    case 4: {
+        const auto left = a.array_elements(), right = b.array_elements();
+        const size_t shared = std::min(left.size(), right.size());
+        for (size_t i = 0; i < shared; ++i) {
+            if (const int order = compare_keys(left[i], right[i]); order != 0) return order;
+        }
+        if (left.size() == right.size()) return 0;
+        return left.size() < right.size() ? -1 : 1;
+    }
+    default:
+        return 0;
+    }
+}
+
+/// A packet read back as a value. The reader spends the transferred slots a
+/// packet carries, so it is read from a copy.
+JsValue value_of_packet(const JsStructuredClone& packet) {
+    JsStructuredClone copy = packet;
+    JsValue value = JsValue::make_undefined();
+    js_read_structured_clone(copy, value);
+    return value;
+}
+
+bool clone_of(const JsValue& value, JsStructuredClone& out) {
+    std::string error;
+    return js_write_structured_clone(value, out, error);
+}
+
+// ------------------------------------------------------------- IDBKeyRange
+
+/// A range of keys: the two ends, which of them are open, and which are there
+/// at all (`only` has both, `lowerBound` one). Both ends are kept as clones, so
+/// a range holds no `JsValue` and outlives any collection.
+struct RangeState : JsExotic {
+    JsStructuredClone lower;
+    JsStructuredClone upper;
+    bool has_lower{false};
+    bool has_upper{false};
+    bool lower_open{false};
+    bool upper_open{false};
+};
+
+/// Whether `key` is inside `range`, by the standard's own comparisons.
+bool in_range(const JsValue& key, const RangeState& range) {
+    if (range.has_lower) {
+        const int order = compare_keys(key, value_of_packet(range.lower));
+        if (order < 0 || (order == 0 && range.lower_open)) return false;
+    }
+    if (range.has_upper) {
+        const int order = compare_keys(key, value_of_packet(range.upper));
+        if (order > 0 || (order == 0 && range.upper_open)) return false;
+    }
+    return true;
+}
+
+// ------------------------------------------------------------ JS objects
+
+struct FactoryState : JsExotic {
+    std::string origin;
+};
+
+struct TransactionState;
+
+struct DatabaseState : JsExotic {
+    std::string key;
+    std::string origin;
+    std::string name;
+    bool version_change{false};   // true while this database's upgrade runs
+    std::shared_ptr<TransactionState> upgrade_tx;   // the versionchange transaction
+    JsValue object;
+    void trace(Heap& heap) override { heap.mark_value(object); }
+};
+
+/// What one store held when a transaction first wrote to it: `abort()` puts it
+/// back. In memory a store is a vector of records, so the copy is the rollback.
+struct Undo {
+    std::string store;
+    std::vector<StoredRecord> records;
+    int64_t next_key{1};
+};
+
+struct TransactionState : JsExotic {
+    std::shared_ptr<DatabaseState> db;
+    std::vector<std::string> stores;
+    std::string mode{"readonly"};
+    int pending{0};
+    bool complete_fired{false};
+    bool aborted{false};
+    bool finished{false};
+    bool upgrade{false};
+    std::vector<Undo> undo;           // one per store this transaction has written
+    std::vector<JsValue> live_requests;
+    JsValue error;
+    JsValue object;
+    void trace(Heap& heap) override {
+        heap.mark_value(object);
+        heap.mark_value(error);
+        for (const JsValue& request : live_requests) heap.mark_value(request);
+    }
+};
+
+struct StoreState : JsExotic {
+    std::shared_ptr<TransactionState> tx;
+    std::string name;
+};
+
+struct RequestState : JsExotic {
+    std::shared_ptr<TransactionState> tx;
+    JsValue object;
+    void trace(Heap& heap) override { heap.mark_value(object); }
+};
+
+struct Prototypes {
+    JsObject* database{nullptr};
+    JsObject* transaction{nullptr};
+    JsObject* store{nullptr};
+    JsObject* request{nullptr};
+    JsObject* open_request{nullptr};
+    JsObject* range{nullptr};
+};
+
+template <typename T>
+std::shared_ptr<T> idb_state_of(const JsValue& value) {
+    if (value.type != JsType::Object || !value.object_val || !value.object_val->exotic) return nullptr;
+    return std::dynamic_pointer_cast<T>(value.object_val->exotic);
+}
+
+JsValue make_instance(JsObject* proto, std::shared_ptr<JsExotic> state) {
+    JsValue instance = JsValue::make_object();
+    if (instance.object_val) {
+        instance.object_val->prototype = proto;
+        instance.object_val->exotic = std::move(state);
+    }
+    return instance;
+}
+
+void set_tag(JsValue& proto, const char* tag) {
+    if (!proto.object_val) return;
+    auto& slot = proto.object_val->properties.entry("@@toStringTag");
+    slot.second = JsValue::make_string(tag);
+    slot.flags = PropertyMap::Configurable;
+}
+
+JsValue make_illegal_constructor(const char* name, JsObject* proto) {
+    const std::string message = std::string("Failed to construct '") + name + "': Illegal constructor";
+    JsValue ctor = js_make_native(name, 0, [message](Args) -> JsValue {
+        js_throw_type_error(message);
+        return JsValue::make_undefined();
+    });
+    if (ctor.object_val) ctor.object_val->prototype = proto;
+    ctor.define_property("prototype", JsValue::make_object(proto),
+                         PropertyMap::Hidden);
+    return ctor;
+}
+
+JsValue strings_array(const std::vector<std::string>& names) {
+    JsValue array = JsValue::make_array();
+    if (array.object_val) {
+        for (size_t i = 0; i < names.size(); ++i) {
+            array.set_property(std::to_string(i), JsValue::make_string(names[i]));
+        }
+        array.set_property("length", JsValue::make_number(static_cast<double>(names.size())));
+    }
+    return array;
+}
+
+// ---------------------------------------------------------------- requests
+
+
+/// The `on<type>` attribute of an object, called with the event. The engine's
+/// `dispatch()` walks listeners and handlers alike, but it does so for an event
+/// target it knows; an IDB request, database or transaction is a plain object
+/// with an `on*` slot, and this is what fires it.
+void call_handler(JsValue target, const char* type, JsValue event) {
+    JsValue handler = target.get_property(std::string("on") + type);
+    if (handler.type != JsType::Function && handler.type != JsType::NativeFunction) return;
+    js_call_guarded(handler, target, {std::move(event)});
+}
+
+struct TransactionState;
+struct RequestState;
+
+void snapshot_store(const std::shared_ptr<TransactionState>& tx, const std::string& name);
+void abort_transaction(const std::shared_ptr<TransactionState>& tx, const char* name, const std::string& message);
+void abort_unless_prevented(const std::shared_ptr<TransactionState>& tx, const JsValue& event,
+                            const char* name, const std::string& message);
+
+void queue_task(std::function<void()> task, const JsValue& keep) {
+    EventLoop::default_loop().post_task(std::move(task), {js_roots({keep})});
+}
+
+JsValue make_request(const std::shared_ptr<TransactionState>& tx, JsObject* proto) {
+    auto state = std::make_shared<RequestState>();
+    state->tx = tx;
+    JsValue request = make_instance(proto, state);
+    state->object = request;
+    request.set_property("result", JsValue::make_undefined());
+    request.set_property("error", JsValue::make_undefined());
+    request.set_property("readyState", JsValue::make_string("pending"));
+    if (tx) {
+        ++tx->pending;
+        tx->live_requests.push_back(request);
+    }
+    return request;
+}
+
+/// The request has its answer: it is no longer one an abort has to fail.
+void forget(const JsValue& request) {
+    auto state = idb_state_of<RequestState>(request);
+    if (!state || !state->tx) return;
+    auto& live = state->tx->live_requests;
+    live.erase(std::remove_if(live.begin(), live.end(), [&](const JsValue& held) {
+                   return held.object_val.get() == request.object_val.get();
+               }),
+               live.end());
+}
+
+void answer(JsValue request, const JsValue& result) {
+    auto asking = idb_state_of<RequestState>(request);
+    if (asking && asking->tx && asking->tx->finished) return;   // the transaction is gone, and so is the answer
+    forget(request);
+    request.set_property("result", result);
+    request.set_property("error", JsValue::make_undefined());
+    request.set_property("readyState", JsValue::make_string("done"));
+    call_handler(request, "success", make_event(current_realm(), "Event", "success", false, false));
+}
+
+void refuse(JsValue request, const char* name, const std::string& message) {
+    auto asking = idb_state_of<RequestState>(request);
+    if (asking && asking->tx && asking->tx->finished) return;
+    Realm& realm = current_realm();
+    const std::shared_ptr<TransactionState> tx = asking ? asking->tx : nullptr;
+    forget(request);
+    request.set_property("result", JsValue::make_undefined());
+    request.set_property("error", make_dom_exception(realm, name, message));
+    request.set_property("readyState", JsValue::make_string("done"));
+    // `error` is cancelable: a page that calls `preventDefault()` keeps its
+    // transaction, and one that does not loses it — the standard's own step,
+    // and what a duplicate `add` does to a page that never asked for it.
+    JsValue event = make_event(realm, "Event", "error", false, true);
+    call_handler(request, "error", event);
+    abort_unless_prevented(tx, event, "AbortError", "The transaction was aborted because a request failed.");
+}
+
+/// One of a transaction's requests is answered. The transaction fires
+/// `complete` on a task of its own when the last one is.
+void settle(const std::shared_ptr<TransactionState>& tx) {
+    if (!tx || tx->complete_fired || tx->finished) return;
+    if (tx->pending > 0) --tx->pending;
+    if (tx->pending > 0) return;
+    tx->complete_fired = true;
+    if (tx->upgrade) return;          // the upgrade's own `complete` is the open request's
+    JsValue object = tx->object;
+    if (object.type != JsType::Object) return;
+    queue_task([object]() {
+        call_handler(object, "complete", make_event(current_realm(), "Event", "complete", false, false));
+    }, object);
+}
+
+/// The stores a transaction has written, copied once, before it writes.
+void snapshot_store(const std::shared_ptr<TransactionState>& tx, const std::string& name) {
+    if (!tx) return;
+    for (const Undo& undo : tx->undo) {
+        if (undo.store == name) return;
+    }
+    std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+    auto found = registry().find(tx->db->key);
+    if (found == registry().end()) return;
+    StoreData* store = find_store(found->second, name);
+    if (!store) return;
+    Undo undo;
+    undo.store = name;
+    undo.records = store->records;
+    undo.next_key = store->next_key;
+    tx->undo.push_back(std::move(undo));
+}
+
+/// Undoes what the transaction wrote and tells everything that was waiting on
+/// it: the page, with `abort`; each request still in it, with `AbortError`.
+void abort_transaction(const std::shared_ptr<TransactionState>& tx, const char* name, const std::string& message) {
+    if (!tx || tx->finished) return;
+    tx->finished = true;
+    tx->aborted = true;
+    {
+        std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+        auto found = registry().find(tx->db->key);
+        if (found != registry().end()) {
+            for (auto undo = tx->undo.rbegin(); undo != tx->undo.rend(); ++undo) {
+                StoreData* store = find_store(found->second, undo->store);
+                if (!store) continue;
+                store->records = undo->records;
+                store->next_key = undo->next_key;
+            }
+        }
+    }
+    tx->undo.clear();
+    Realm& realm = current_realm();
+    tx->error = make_dom_exception(realm, name, message);
+    std::vector<JsValue> live = tx->live_requests;
+    tx->live_requests.clear();
+    tx->pending = 0;
+    tx->complete_fired = true;
+    for (JsValue request : live) {
+        request.set_property("result", JsValue::make_undefined());
+        request.set_property("error", make_dom_exception(realm, "AbortError", "The transaction was aborted."));
+        request.set_property("readyState", JsValue::make_string("done"));
+        call_handler(request, "error", make_event(realm, "Event", "error", false, true));
+    }
+    call_handler(tx->object, "abort", make_event(realm, "Event", "abort", false, false));
+}
+
+/// A request that has failed on its own takes its transaction with it, unless
+/// the page called `preventDefault()` on the event.
+void abort_unless_prevented(const std::shared_ptr<TransactionState>& tx, const JsValue& event,
+                            const char* name, const std::string& message) {
+    if (!tx || tx->finished) return;
+    if (event.type == JsType::Object && event_default_prevented(event)) return;
+    abort_transaction(tx, name, message);
+}
+
+JsValue make_transaction(const std::shared_ptr<DatabaseState>& db, const std::vector<std::string>& stores,
+                         const std::string& mode, const Prototypes& protos) {
+    auto state = std::make_shared<TransactionState>();
+    state->db = db;
+    state->stores = stores;
+    state->mode = mode;
+    JsValue transaction = make_instance(protos.transaction, state);
+    state->object = transaction;
+    return transaction;
+}
+
+JsValue make_store_object(const std::shared_ptr<TransactionState>& tx, const std::string& name,
+                          const Prototypes& protos) {
+    auto state = std::make_shared<StoreState>();
+    state->tx = tx;
+    state->name = name;
+    return make_instance(protos.store, state);
+}
+
+// ------------------------------------------------------------------ errors
+
+[[noreturn]] void refuse_now(const char* name, const std::string& message) {
+    throw_dom(current_realm(), name, message);
+}
+
+std::string name_argument(Args args, const char* method) {
+    if (args.empty() || args[0].type == JsType::Undefined) {
+        refuse_now("TypeError", std::string("Failed to execute '") + method +
+                                    "' on 'IDBFactory': 1 argument required, but only 0 present.");
+    }
+    return js_to_string(args[0]);
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------------------
+
+IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
+    IndexedDbGlobals globals;
+
+    JsValue factory_proto = JsValue::make_object();
+    JsValue database_proto = JsValue::make_object();
+    JsValue transaction_proto = JsValue::make_object();
+    JsValue store_proto = JsValue::make_object();
+    JsValue request_proto = JsValue::make_object();
+    JsValue open_request_proto = JsValue::make_object();
+    JsValue version_change_event_proto = JsValue::make_object();
+    set_tag(factory_proto, "IDBFactory");
+    set_tag(database_proto, "IDBDatabase");
+    set_tag(transaction_proto, "IDBTransaction");
+    set_tag(store_proto, "IDBObjectStore");
+    set_tag(request_proto, "IDBRequest");
+    set_tag(open_request_proto, "IDBOpenDBRequest");
+    set_tag(version_change_event_proto, "IDBVersionChangeEvent");
+
+    auto protos = std::make_shared<Prototypes>();
+    protos->database = database_proto.object_val.get();
+    protos->transaction = transaction_proto.object_val.get();
+    protos->store = store_proto.object_val.get();
+    protos->request = request_proto.object_val.get();
+    protos->open_request = open_request_proto.object_val.get();
+
+    // ------------------------------------------------------- IDBRequest
+    //
+    // `result`, `error`, `readyState`, `source` and `transaction` are own data
+    // properties of the request, set by the task that answers it, and not
+    // accessors on the prototype. A getter on the prototype would shadow the
+    // own property that has to hold the answer: an ordinary assignment to a
+    // name whose accessor is in the prototype and has no setter does nothing in
+    // sloppy code, which is how the first draft of this file answered
+    // `undefined` for every key it had just stored.
+
+    // -------------------------------------------------- IDBObjectStore
+
+    if (store_proto.object_val) {
+        JsObject* proto = store_proto.object_val.get();
+        js_define_getter(proto, "name", [](Args) {
+            auto state = idb_state_of<StoreState>(JsValue::current_this());
+            if (!state) return JsValue::make_undefined();
+            return JsValue::make_string(state->name);
+        });
+        js_define_getter(proto, "keyPath", [](Args) {
+            auto state = idb_state_of<StoreState>(JsValue::current_this());
+            if (!state || !state->tx) return JsValue::make_null();
+            std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+            auto found = registry().find(state->tx->db->key);
+            if (found == registry().end()) return JsValue::make_null();
+            StoreData* store = find_store(found->second, state->name);
+            if (!store || !store->has_key_path) return JsValue::make_null();
+            return JsValue::make_string(store->key_path);
+        });
+        js_define_getter(proto, "autoIncrement", [](Args) {
+            auto state = idb_state_of<StoreState>(JsValue::current_this());
+            if (!state || !state->tx) return JsValue::make_boolean(false);
+            std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+            auto found = registry().find(state->tx->db->key);
+            if (found == registry().end()) return JsValue::make_boolean(false);
+            StoreData* store = find_store(found->second, state->name);
+            return JsValue::make_boolean(store && store->auto_increment);
+        });
+        js_define_getter(proto, "transaction", [](Args) {
+            auto state = idb_state_of<StoreState>(JsValue::current_this());
+            if (!state || !state->tx) return JsValue::make_undefined();
+            return state->tx->object;
+        });
+
+        /// `put` and `add` differ in one step: `add` refuses a key that is
+        /// already there with ConstraintError.
+        auto write = [protos](Args args, bool only_add) -> JsValue {
+            const JsValue self = JsValue::current_this();
+            auto state = idb_state_of<StoreState>(self);
+            if (!state || !state->tx) refuse_now("TransactionInactiveError", "The transaction is not active.");
+            auto tx = state->tx;
+            if (tx->aborted) refuse_now("TransactionInactiveError", "The transaction has been aborted.");
+            if (args.empty()) refuse_now("TypeError", "Failed to execute 'put' on 'IDBObjectStore': 1 argument required, but only 0 present.");
+
+            StoreData* store = nullptr;
+            std::string key_path;
+            bool has_key_path = false, auto_increment = false;
+            {
+                std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+                auto found = registry().find(tx->db->key);
+                if (found == registry().end()) refuse_now("InvalidStateError", "The database is not open.");
+                store = find_store(found->second, state->name);
+                if (!store) refuse_now("InvalidStateError", "The object store is not in the transaction's scope.");
+                key_path = store->key_path;
+                has_key_path = store->has_key_path;
+                auto_increment = store->auto_increment;
+            }
+
+            JsValue key = args.size() > 1 ? args[1] : JsValue::make_undefined();
+            if (has_key_path && key.type != JsType::Undefined) {
+                refuse_now("DataError", "The object store uses in-line keys and the key parameter was provided.");
+            }
+            if (has_key_path) key = args[0].get_property(key_path);
+            const bool no_key = key.type == JsType::Undefined;
+            if (no_key && !auto_increment) {
+                refuse_now("DataError", "The object store uses out-of-line keys and has no key generator and the key parameter was not provided.");
+            }
+            if (!no_key && !is_key(key)) refuse_now("DataError", "The parameter is not a valid key.");
+
+            JsStructuredClone value_clone;
+            if (!clone_of(args[0], value_clone)) {
+                refuse_now("DataError", "The value could not be cloned.");
+            }
+            JsStructuredClone key_clone;
+            if (!no_key) clone_of(key, key_clone);
+
+            const std::string name = state->name;
+            snapshot_store(tx, name);
+            JsValue request = make_request(tx, protos->request);
+            request.set_property("source", self);
+            request.set_property("transaction", tx->object);
+            queue_task([request, tx, name, value_clone, key_clone, no_key, auto_increment, only_add]() mutable {
+                if (tx->finished) return;       // aborted before this task ran
+                JsStructuredClone key_clone_used = key_clone;
+                JsValue stored_key = no_key ? JsValue::make_undefined() : value_of_packet(key_clone_used);
+                JsValue answer_key = stored_key;
+                {
+                    std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+                    auto found = registry().find(tx->db->key);
+                    if (found == registry().end()) {
+                        refuse(request, "InvalidStateError", "The database is not open.");
+                        settle(tx);
+                        return;
+                    }
+                    StoreData* store = find_store(found->second, name);
+                    if (!store) {
+                        refuse(request, "InvalidStateError", "The object store is not in the transaction's scope.");
+                        settle(tx);
+                        return;
+                    }
+                    if (no_key) {
+                        answer_key = JsValue::make_number(static_cast<double>(store->next_key++));
+                    }
+                    JsStructuredClone real_key;
+                    clone_of(answer_key, real_key);
+                    const int order_search = 0;
+                    (void)order_search;
+                    auto at = std::find_if(store->records.begin(), store->records.end(), [&](const StoredRecord& record) {
+                        return compare_keys(value_of_packet(record.key), answer_key) == 0;
+                    });
+                    if (at != store->records.end()) {
+                        if (only_add) {
+                            refuse(request, "ConstraintError", "A mutation operation in the transaction failed because a constraint was not satisfied.");
+                            settle(tx);
+                            return;
+                        }
+                        at->value = value_clone;
+                        at->key = real_key;
+                    } else {
+                        StoredRecord record;
+                        record.key = real_key;
+                        record.value = value_clone;
+                        store->records.push_back(std::move(record));
+                        std::stable_sort(store->records.begin(), store->records.end(), [](const StoredRecord& left, const StoredRecord& right) {
+                            return compare_keys(value_of_packet(left.key), value_of_packet(right.key)) < 0;
+                        });
+                    }
+                }
+                answer(request, answer_key);
+                settle(tx);
+            }, request);
+            return request;
+        };
+
+        js_define_method(proto, "put", 2, [write](Args args) { return write(args, false); });
+        js_define_method(proto, "add", 2, [write](Args args) { return write(args, true); });
+
+        /// The one-key operations: `get`, `delete` and `count` read a key, and
+        /// answer with the value, with nothing, and with how many records match.
+        auto keyed = [protos](Args args, int what) -> JsValue {
+            const JsValue self = JsValue::current_this();
+            auto state = idb_state_of<StoreState>(self);
+            if (!state || !state->tx) refuse_now("TransactionInactiveError", "The transaction is not active.");
+            auto tx = state->tx;
+            if (tx->aborted) refuse_now("TransactionInactiveError", "The transaction has been aborted.");
+            // The argument of `get`, `delete` and `count` is a query: a key, or
+            // a range a key falls in. `count()` with nothing is every record.
+            const std::shared_ptr<RangeState> found_range =
+                args.empty() ? nullptr : idb_state_of<RangeState>(args[0]);
+            const bool has_key = !found_range && !args.empty() && args[0].type != JsType::Undefined;
+            if (!found_range && has_key && !is_key(args[0])) refuse_now("DataError", "The parameter is not a valid key.");
+            if (!found_range && what != 2 && !has_key) {
+                refuse_now("DataError", "The parameter is not a valid key.");
+            }
+            JsStructuredClone key_clone;
+            if (has_key) clone_of(args[0], key_clone);
+            const bool ranged = found_range != nullptr;
+            const RangeState range = found_range ? *found_range : RangeState{};
+            const std::string name = state->name;
+            if (what == 1) snapshot_store(tx, name);
+            JsValue request = make_request(tx, protos->request);
+            request.set_property("source", self);
+            request.set_property("transaction", tx->object);
+            queue_task([request, tx, name, key_clone, has_key, what, ranged, range]() mutable {
+                if (tx->finished) return;
+                JsValue key = has_key ? value_of_packet(key_clone) : JsValue::make_undefined();
+                auto accepts = [&](const JsValue& candidate) {
+                    if (ranged) return in_range(candidate, range);
+                    return !has_key || compare_keys(candidate, key) == 0;
+                };
+                JsValue result = JsValue::make_undefined();
+                {
+                    std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+                    auto found = registry().find(tx->db->key);
+                    StoreData* store = found == registry().end() ? nullptr : find_store(found->second, name);
+                    if (!store) {
+                        refuse(request, "InvalidStateError", "The object store is not in the transaction's scope.");
+                        settle(tx);
+                        return;
+                    }
+                    size_t matches = 0;
+                    for (const StoredRecord& record : store->records) {
+                        if (!accepts(value_of_packet(record.key))) continue;
+                        ++matches;
+                        if (what == 0) {
+                            result = value_of_packet(record.value);
+                            break;          // `get` answers the first record in the range
+                        } else if (what == 1) {
+                            store->records.erase(std::remove_if(store->records.begin(), store->records.end(),
+                                                                [&](const StoredRecord& candidate) {
+                                                                    return accepts(value_of_packet(candidate.key));
+                                                                }),
+                                                 store->records.end());
+                            break;
+                        }
+                    }
+                    if (what == 2) result = JsValue::make_number(static_cast<double>(matches));
+                }
+                answer(request, result);
+                settle(tx);
+            }, request);
+            return request;
+        };
+
+        js_define_method(proto, "get", 1, [keyed](Args args) { return keyed(args, 0); });
+        js_define_method(proto, "delete", 1, [keyed](Args args) { return keyed(args, 1); });
+        js_define_method(proto, "count", 1, [keyed](Args args) { return keyed(args, 2); });
+
+        js_define_method(proto, "clear", 0, [protos](Args) -> JsValue {
+            const JsValue self = JsValue::current_this();
+            auto state = idb_state_of<StoreState>(self);
+            if (!state || !state->tx) refuse_now("TransactionInactiveError", "The transaction is not active.");
+            auto tx = state->tx;
+            const std::string name = state->name;
+            snapshot_store(tx, name);
+            JsValue request = make_request(tx, protos->request);
+            request.set_property("source", self);
+            request.set_property("transaction", tx->object);
+            queue_task([request, tx, name]() {
+                if (tx->finished) return;
+                {
+                    std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+                    auto found = registry().find(tx->db->key);
+                    if (StoreData* store = found == registry().end() ? nullptr : find_store(found->second, name)) {
+                        store->records.clear();
+                    }
+                }
+                answer(request, JsValue::make_undefined());
+                settle(tx);
+            }, request);
+            return request;
+        });
+    }
+
+    // -------------------------------------------------- IDBTransaction
+
+    if (transaction_proto.object_val) {
+        JsObject* proto = transaction_proto.object_val.get();
+        js_define_getter(proto, "db", [](Args) {
+            auto state = idb_state_of<TransactionState>(JsValue::current_this());
+            return state && state->db ? state->db->object : JsValue::make_undefined();
+        });
+        js_define_getter(proto, "mode", [](Args) {
+            auto state = idb_state_of<TransactionState>(JsValue::current_this());
+            return JsValue::make_string(state ? state->mode : "readonly");
+        });
+        js_define_getter(proto, "objectStoreNames", [](Args) {
+            auto state = idb_state_of<TransactionState>(JsValue::current_this());
+            return strings_array(state ? state->stores : std::vector<std::string>{});
+        });
+        js_define_method(proto, "objectStore", 1, [protos](Args args) -> JsValue {
+            const JsValue self = JsValue::current_this();
+            auto state = idb_state_of<TransactionState>(self);
+            if (!state) refuse_now("TypeError", "Illegal invocation");
+            const std::string name = args.empty() ? std::string() : js_to_string(args[0]);
+            if (std::find(state->stores.begin(), state->stores.end(), name) == state->stores.end()) {
+                refuse_now("NotFoundError", "The specified object store was not found.");
+            }
+            return make_store_object(state, name, *protos);
+        });
+        js_define_method(proto, "abort", 0, [](Args) -> JsValue {
+            auto state = idb_state_of<TransactionState>(JsValue::current_this());
+            abort_transaction(state, "AbortError", "The transaction was aborted.");
+            return JsValue::make_undefined();
+        });
+        js_define_getter(proto, "error", [](Args) {
+            // From the state, not from a property of this object: a getter on
+            // the prototype makes an ordinary assignment to `error` do nothing
+            // (finding 1588), and an abort sets it from C++.
+            auto state = idb_state_of<TransactionState>(JsValue::current_this());
+            return state ? state->error : JsValue::make_undefined();
+        });
+    }
+
+    // ----------------------------------------------------- IDBDatabase
+
+    if (database_proto.object_val) {
+        JsObject* proto = database_proto.object_val.get();
+        js_define_getter(proto, "name", [](Args) {
+            auto state = idb_state_of<DatabaseState>(JsValue::current_this());
+            return JsValue::make_string(state ? state->name : std::string());
+        });
+        js_define_getter(proto, "version", [](Args) {
+            auto state = idb_state_of<DatabaseState>(JsValue::current_this());
+            if (!state) return JsValue::make_number(0);
+            std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+            auto found = registry().find(state->key);
+            return JsValue::make_number(found == registry().end() ? 0 : static_cast<double>(found->second.version));
+        });
+        js_define_getter(proto, "objectStoreNames", [](Args) {
+            auto state = idb_state_of<DatabaseState>(JsValue::current_this());
+            if (!state) return strings_array({});
+            std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+            auto found = registry().find(state->key);
+            std::vector<std::string> names;
+            if (found != registry().end()) {
+                for (const StoreData& store : found->second.stores) names.push_back(store.name);
+            }
+            return strings_array(names);
+        });
+        js_define_method(proto, "createObjectStore", 1, [protos](Args args) -> JsValue {
+            const JsValue self = JsValue::current_this();
+            auto state = idb_state_of<DatabaseState>(self);
+            if (!state) refuse_now("TypeError", "Illegal invocation");
+            if (!state->version_change) {
+                refuse_now("InvalidStateError", "The database is not running a version change transaction.");
+            }
+            const std::string name = args.empty() ? std::string() : js_to_string(args[0]);
+            StoreData store;
+            store.name = name;
+            if (args.size() > 1 && args[1].type == JsType::Object) {
+                JsValue options = args[1];
+                JsValue key_path = options.get_property("keyPath");
+                if (key_path.type == JsType::String) {
+                    store.has_key_path = true;
+                    store.key_path = js_to_string(key_path);
+                    if (store.key_path.empty()) store.has_key_path = false;
+                } else if (key_path.is_array()) {
+                    refuse_now("NotSupportedError", "A sequence key path is not implemented.");
+                }
+                JsValue auto_increment = options.get_property("autoIncrement");
+                store.auto_increment = auto_increment.type == JsType::Boolean && auto_increment.bool_val;
+            }
+            {
+                std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+                auto found = registry().find(state->key);
+                if (found == registry().end()) refuse_now("InvalidStateError", "The database is not open.");
+                if (find_store(found->second, name)) {
+                    refuse_now("ConstraintError", "An object store with the specified name already exists.");
+                }
+                found->second.stores.push_back(store);
+            }
+            return make_store_object(state->upgrade_tx, name, *protos);
+        });
+        js_define_method(proto, "deleteObjectStore", 1, [](Args args) -> JsValue {
+            const JsValue self = JsValue::current_this();
+            auto state = idb_state_of<DatabaseState>(self);
+            if (!state) refuse_now("TypeError", "Illegal invocation");
+            if (!state->version_change) {
+                refuse_now("InvalidStateError", "The database is not running a version change transaction.");
+            }
+            const std::string name = args.empty() ? std::string() : js_to_string(args[0]);
+            std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+            auto found = registry().find(state->key);
+            if (found == registry().end()) refuse_now("InvalidStateError", "The database is not open.");
+            auto& stores = found->second.stores;
+            stores.erase(std::remove_if(stores.begin(), stores.end(),
+                                        [&](const StoreData& store) { return store.name == name; }),
+                         stores.end());
+            return JsValue::make_undefined();
+        });
+        js_define_method(proto, "transaction", 1, [protos](Args args) -> JsValue {
+            const JsValue self = JsValue::current_this();
+            auto state = idb_state_of<DatabaseState>(self);
+            if (!state) refuse_now("TypeError", "Illegal invocation");
+            std::vector<std::string> names;
+            if (args.empty()) {
+                refuse_now("TypeError", "Failed to execute 'transaction' on 'IDBDatabase': 1 argument required, but only 0 present.");
+            }
+            if (args[0].is_array()) {
+                for (const JsValue& element : args[0].array_elements()) names.push_back(js_to_string(element));
+            } else if (args[0].type != JsType::Undefined) {
+                names.push_back(js_to_string(args[0]));
+            }
+            std::string mode = "readonly";
+            if (args.size() > 1 && args[1].type != JsType::Undefined) {
+                mode = js_to_string(args[1]);
+                if (mode != "readonly" && mode != "readwrite") {
+                    refuse_now("TypeError", "Failed to execute 'transaction' on 'IDBDatabase': The provided value '" +
+                                                mode + "' is not a valid enum value of type IDBTransactionMode.");
+                }
+            }
+            {
+                std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+                auto found = registry().find(state->key);
+                if (found == registry().end()) refuse_now("InvalidStateError", "The database is not open.");
+                for (const std::string& name : names) {
+                    if (!find_store(found->second, name)) {
+                        refuse_now("NotFoundError", "One of the specified object stores was not found.");
+                    }
+                }
+            }
+            return make_transaction(state, names, mode, *protos);
+        });
+        js_define_method(proto, "close", 0, [](Args) -> JsValue { return JsValue::make_undefined(); });
+    }
+
+    // ------------------------------------------------------ IDBKeyRange
+
+    JsValue range_proto = JsValue::make_object();
+    set_tag(range_proto, "IDBKeyRange");
+    protos->range = range_proto.object_val.get();
+
+    auto key_argument = [](Args args, const char* method, const char* iface) -> JsValue {
+        if (args.empty() || args[0].type == JsType::Undefined) {
+            refuse_now("TypeError", std::string("Failed to execute '") + method + "' on '" + iface +
+                                        "': 1 argument required, but only 0 present.");
+        }
+        if (!is_key(args[0])) refuse_now("DataError", "The parameter is not a valid key.");
+        return args[0];
+    };
+    auto make_range = [protos](RangeState state) -> JsValue {
+        return make_instance(protos->range, std::make_shared<RangeState>(std::move(state)));
+    };
+    auto open_flag = [](Args args, size_t index) {
+        return args.size() > index && args[index].type != JsType::Undefined && args[index].is_truthy();
+    };
+
+    if (range_proto.object_val) {
+        JsObject* proto = range_proto.object_val.get();
+        js_define_getter(proto, "lower", [](Args) {
+            auto state = idb_state_of<RangeState>(JsValue::current_this());
+            if (!state || !state->has_lower) return JsValue::make_undefined();
+            return value_of_packet(state->lower);
+        });
+        js_define_getter(proto, "upper", [](Args) {
+            auto state = idb_state_of<RangeState>(JsValue::current_this());
+            if (!state || !state->has_upper) return JsValue::make_undefined();
+            return value_of_packet(state->upper);
+        });
+        js_define_getter(proto, "lowerOpen", [](Args) {
+            auto state = idb_state_of<RangeState>(JsValue::current_this());
+            return JsValue::make_boolean(state && state->lower_open);
+        });
+        js_define_getter(proto, "upperOpen", [](Args) {
+            auto state = idb_state_of<RangeState>(JsValue::current_this());
+            return JsValue::make_boolean(state && state->upper_open);
+        });
+        js_define_method(proto, "contains", 1, [key_argument](Args args) -> JsValue {
+            auto state = idb_state_of<RangeState>(JsValue::current_this());
+            if (!state) refuse_now("TypeError", "Illegal invocation");
+            const JsValue key = key_argument(args, "contains", "IDBKeyRange");
+            return JsValue::make_boolean(in_range(key, *state));
+        });
+    }
+
+    JsValue range_ctor = make_illegal_constructor("IDBKeyRange", range_proto.object_val.get());
+    {
+        js_define_method(range_ctor, "only", 1, [key_argument, make_range](Args args) -> JsValue {
+            const JsValue key = key_argument(args, "only", "IDBKeyRange");
+            RangeState state;
+            state.has_lower = state.has_upper = true;
+            clone_of(key, state.lower);
+            state.upper = state.lower;
+            return make_range(std::move(state));
+        });
+        js_define_method(range_ctor, "lowerBound", 2, [key_argument, make_range, open_flag](Args args) -> JsValue {
+            const JsValue key = key_argument(args, "lowerBound", "IDBKeyRange");
+            RangeState state;
+            state.has_lower = true;
+            state.lower_open = open_flag(args, 1);
+            clone_of(key, state.lower);
+            return make_range(std::move(state));
+        });
+        js_define_method(range_ctor, "upperBound", 2, [key_argument, make_range, open_flag](Args args) -> JsValue {
+            const JsValue key = key_argument(args, "upperBound", "IDBKeyRange");
+            RangeState state;
+            state.has_upper = true;
+            state.upper_open = open_flag(args, 1);
+            clone_of(key, state.upper);
+            return make_range(std::move(state));
+        });
+        js_define_method(range_ctor, "bound", 4, [key_argument, make_range, open_flag](Args args) -> JsValue {
+            const JsValue lower = key_argument(args, "bound", "IDBKeyRange");
+            if (args.size() < 2 || args[1].type == JsType::Undefined) {
+                refuse_now("TypeError", "Failed to execute 'bound' on 'IDBKeyRange': 2 arguments required, but only 1 present.");
+            }
+            if (!is_key(args[1])) refuse_now("DataError", "The parameter is not a valid key.");
+            const JsValue upper = args[1];
+            const int order = compare_keys(lower, upper);
+            RangeState state;
+            state.has_lower = state.has_upper = true;
+            state.lower_open = open_flag(args, 2);
+            state.upper_open = open_flag(args, 3);
+            if (order > 0 || (order == 0 && (state.lower_open || state.upper_open))) {
+                refuse_now("DataError", "The lower key is greater than the upper key.");
+            }
+            clone_of(lower, state.lower);
+            clone_of(upper, state.upper);
+            return make_range(std::move(state));
+        });
+    }
+
+    // ------------------------------------------------------- IDBFactory
+
+    auto factory_state = std::make_shared<FactoryState>();
+    factory_state->origin = origin_key;
+    JsValue factory = make_instance(factory_proto.object_val.get(), factory_state);
+    if (factory_proto.object_val) {
+        JsObject* proto = factory_proto.object_val.get();
+        js_define_method(proto, "open", 2, [protos](Args args) -> JsValue {
+            const JsValue self = JsValue::current_this();
+            auto state = idb_state_of<FactoryState>(self);
+            if (!state) refuse_now("TypeError", "Illegal invocation");
+            const std::string name = name_argument(args, "open");
+            bool asked = args.size() > 1 && args[1].type != JsType::Undefined;
+            double version_argument = 0;
+            if (asked) {
+                version_argument = js_to_number(args[1]);
+                if (!(version_argument > 0) || version_argument != std::floor(version_argument)) {
+                    refuse_now("TypeError", "Failed to execute 'open' on 'IDBFactory': The version provided must be a positive integer.");
+                }
+            }
+            JsValue request = make_request(nullptr, protos->open_request);
+            queue_task([request, protos, origin = state->origin, name, asked,
+                        version_argument]() mutable {
+                Realm& realm = current_realm();
+                JsValue database_object;
+                int64_t old_version = 0;
+                int64_t new_version = 0;
+                bool upgrade = false;
+                {
+                    std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+                    const std::string key = database_key(origin, name);
+                    DatabaseData& data = registry()[key];
+                    data.name = name;
+                    const int64_t target = asked ? static_cast<int64_t>(version_argument)
+                                                 : (data.version == 0 ? 1 : data.version);
+                    if (target < data.version) {
+                        JsValue error = make_dom_exception(realm, "VersionError",
+                                                           "The requested version (" + std::to_string(target) +
+                                                               ") is less than the existing version (" +
+                                                               std::to_string(data.version) + ").");
+                        request.set_property("error", error);
+                        request.set_property("readyState", JsValue::make_string("done"));
+                        call_handler(request, "error", make_event(realm, "Event", "error", false, false));
+                        return;
+                    }
+                    old_version = data.version;
+                    upgrade = target > data.version;
+                    data.version = target;
+                    new_version = target;
+
+                    auto database_state = std::make_shared<DatabaseState>();
+                    database_state->key = key;
+                    database_state->origin = origin;
+                    database_state->name = name;
+                    database_state->version_change = upgrade;
+                    database_object = make_instance(protos->database, database_state);
+                    database_state->object = database_object;
+                    request.set_property("result", database_object);
+
+                    std::vector<std::string> store_names;
+                    for (const StoreData& store : data.stores) store_names.push_back(store.name);
+                    JsValue transaction = make_transaction(database_state, store_names,
+                                                           upgrade ? "versionchange" : "readonly", *protos);
+                    auto transaction_state = idb_state_of<TransactionState>(transaction);
+                    if (transaction_state) transaction_state->upgrade = true;
+                    request.set_property("transaction", transaction);
+                    database_state->upgrade_tx = idb_state_of<TransactionState>(transaction);
+
+                    if (upgrade) {
+                        // The event an upgrade fires is `IDBVersionChangeEvent`,
+                        // whose two fields are its whole reason for existing.
+                        // The engine's event interfaces are registered by name in
+                        // the DOM bindings, and this one is not among them yet,
+                        // so the event is made as `Event` and carries the two
+                        // fields as its own properties: `e.oldVersion` and
+                        // `e.newVersion` answer, `instanceof
+                        // IDBVersionChangeEvent` does not. Registering the
+                        // interface is a step for the phase that needs it.
+                        JsValue event = make_event(realm, "Event", "upgradeneeded", false, false);
+                        event.set_property("oldVersion", JsValue::make_number(static_cast<double>(old_version)));
+                        event.set_property("newVersion", JsValue::make_number(static_cast<double>(new_version)));
+                        call_handler(request, "upgradeneeded", event);
+                        database_state->version_change = false;
+                    }
+                    request.set_property("transaction", JsValue::make_undefined());
+                }
+                answer(request, database_object);
+            }, request);
+            return request;
+        });
+
+        js_define_method(proto, "cmp", 2, [](Args args) -> JsValue {
+            if (args.size() < 2) {
+                refuse_now("TypeError", "Failed to execute 'cmp' on 'IDBFactory': 2 arguments required, but only " +
+                                            std::to_string(args.size()) + " present.");
+            }
+            if (!is_key(args[0]) || !is_key(args[1])) refuse_now("DataError", "The parameter is not a valid key.");
+            return JsValue::make_number(static_cast<double>(compare_keys(args[0], args[1])));
+        });
+
+        js_define_method(proto, "deleteDatabase", 1, [protos](Args args) -> JsValue {
+            const JsValue self = JsValue::current_this();
+            auto state = idb_state_of<FactoryState>(self);
+            if (!state) refuse_now("TypeError", "Illegal invocation");
+            const std::string name = name_argument(args, "deleteDatabase");
+            JsValue request = make_request(nullptr, protos->open_request);
+            queue_task([request, origin = state->origin, name]() {
+                {
+                    std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+                    registry().erase(database_key(origin, name));
+                }
+                answer(request, JsValue::make_undefined());
+            }, request);
+            return request;
+        });
+    }
+
+    globals.factory = factory;
+    globals.factory_ctor = make_illegal_constructor("IDBFactory", factory_proto.object_val.get());
+    globals.database_ctor = make_illegal_constructor("IDBDatabase", database_proto.object_val.get());
+    globals.transaction_ctor = make_illegal_constructor("IDBTransaction", transaction_proto.object_val.get());
+    globals.store_ctor = make_illegal_constructor("IDBObjectStore", store_proto.object_val.get());
+    globals.request_ctor = make_illegal_constructor("IDBRequest", request_proto.object_val.get());
+    globals.open_request_ctor = make_illegal_constructor("IDBOpenDBRequest", open_request_proto.object_val.get());
+    globals.key_range_ctor = range_ctor;
+    globals.version_change_event_ctor =
+        make_illegal_constructor("IDBVersionChangeEvent", version_change_event_proto.object_val.get());
+    return globals;
+}
+
+}  // namespace litebird

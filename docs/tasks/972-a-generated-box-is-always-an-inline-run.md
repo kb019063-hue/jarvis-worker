@@ -56,13 +56,13 @@ position: absolute; right: 0; top: 0 }` is painted at the right edge). A
 floated one is not painted at all: with `::before { content: "fl"; float:
 right }`, `--dump-paint` draws no `fl`.
 
-**Still open:** the floated generated box's own rectangle — `10.6719x20`
-here, `10.0781x19` in the browser, on the page of Phase 1305, where a real
-floated element of the same text answers the browser to the fourth decimal
-on that page and on the row's own `10px/12px` one
-([finding](../findings/1305-a-floated-generated-box-is-bigger-than-its-text-should-make-it.md)).
-It costs the row nothing the table asks: the float still stands at the
-right edge of its line and the text beside it is where the browser puts
-it. The computed style of a generated box is another row
+**Still open:** nothing of this row. The floated generated box's own
+rectangle, the one remainder Phase 1305 left, is measured from its text
+since Phase 1575
+([finding](../findings/1305-a-floated-generated-box-is-bigger-than-its-text-should-make-it.md),
+[phase](../phases/1575-a-generated-box-is-measured-in-the-face-it-is-laid-out-in.md)):
+the readout answering its used size took the generic serif face and a
+flat 1.25em line where layout takes the default face and the face's own
+line height. The computed style of a generated box is another row
 (`docs/tasks/799-getcomputedstyle-does-not-answer-for-before-or-after.md`,
-#930).
+#930), as before.

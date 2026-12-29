@@ -26,9 +26,9 @@ TEST(inherited_readonly_property_stops_assignment) {
     must("var a={};Object.defineProperty(a,'ro',{value:1});var b=Object.create(a);var c=Object.create(b);c.ro=2;String(c.ro)+','+c.hasOwnProperty('ro')", "1,false");
     must("var a={};Object.defineProperty(a,'ro',{value:1,writable:true});var b=Object.create(a);var c=Object.create(b);c.ro=2;String(c.ro)+','+c.hasOwnProperty('ro')", "2,true");
     // class inheritance
-    must("class A{}Object.defineProperty(A,'ro',{value:1,writable:false});class B extends A{}B.ro=2;String(B.ro)+','+B.hasOwnProperty('ro')", "1,false");
-    must("class A{}Object.defineProperty(A,'ro',{value:1,writable:false});class B extends A{}var r=(function(){'use strict';try{B.ro=2;return 'a';}catch(e){return e.name}})();String(r)+','+String(B.ro)", "TypeError,1");
-    must("class A{}Object.defineProperty(A,'ro',{value:1,writable:true});class B extends A{}B.ro=2;String(B.ro)+','+B.hasOwnProperty('ro')", "2,true");
+    must("{ class A{}Object.defineProperty(A,'ro',{value:1,writable:false});class B extends A{}B.ro=2;String(B.ro)+','+B.hasOwnProperty('ro') }", "1,false");
+    must("{ class A{}Object.defineProperty(A,'ro',{value:1,writable:false});class B extends A{}var r=(function(){'use strict';try{B.ro=2;return 'a';}catch(e){return e.name}})();String(r)+','+String(B.ro) }", "TypeError,1");
+    must("{ class A{}Object.defineProperty(A,'ro',{value:1,writable:true});class B extends A{}B.ro=2;String(B.ro)+','+B.hasOwnProperty('ro') }", "2,true");
     // own property writable false should still refuse (not prototype but own)
     must("var o={};Object.defineProperty(o,'ro',{value:1,writable:false});o.ro=2;String(o.ro)", "1");
     // ensure non-existent prototype still creates own

@@ -14,8 +14,11 @@ be read off `git ls-tree` upstream and computed here with no reference to it.
 
 from __future__ import annotations
 
+import dataclasses
+import datetime
 import hashlib
 import os
+import re
 
 
 class PinError(RuntimeError):
@@ -47,7 +50,10 @@ def read_manifest(root: str) -> tuple[str, dict[str, str]]:
                 continue
             if line.startswith("#"):
                 if " at " in line and not sha:
-                    sha = line.split(" at ", 1)[1].split(" ", 1)[0].strip()
+                    # The token after `at` is the sha; `rstrip(":")` because
+                    # the head's first line ends with it (`# <repo> at <sha>:`)
+                    # once the parenthetical ref it used to carry is gone.
+                    sha = line.split(" at ", 1)[1].split(" ", 1)[0].strip().rstrip(":")
                 continue
             blob, _, name = line.partition(" ")
             pins[name.strip()] = blob.strip()
@@ -106,3 +112,93 @@ def check(root: str, only: set[str] | None = None) -> tuple[list[str], list[str]
             problems.append(f"{rel}: does not hash to the blob id upstream has for it")
     problems.extend(f"{rel}: in the tree, not in the manifest" for rel in unlisted(root, pins))
     return problems, checked, sha
+
+
+# The head of MANIFEST.txt carries more than the pin: `# pin: <sha> <date>`
+# is the day that commit is, and a `# later: <path> <sha> <date>` line is a
+# file taken at a newer commit than the rest. The blob listing below proves
+# the tree is unedited; the head's date is what lets a run say the copy is
+# also not old — Phase 1357's lesson, which the wpt copy's runner learned
+# (#1390) and this copy had no date to learn it from at all, its head writing
+# the commit where a date could be. The reading lives here, with the listing,
+# because vendor.py writes the head and run_reftests.py reads it: two ideas
+# of it would drift exactly as two ideas of the listing would.
+PIN_LINE = re.compile(r"^#\s*pin:\s*(\S+)\s+(\d{4}-\d{2}-\d{2})\s*$")
+LATER_LINE = re.compile(r"^#\s*later:\s*(\S+)\s+(\S+)\s+(\d{4}-\d{2}-\d{2})\s*$")
+REPO_LINE = re.compile(r"^#\s*(\S+/\S*)\s+at\s+(\S+?):?\s*$")
+
+
+@dataclasses.dataclass
+class PinHead:
+    """What the copy is pinned to, and when: the manifest's head, and nothing else."""
+
+    repo: str = ""
+    commit: str = ""
+    date: str = ""  # the day upstream's commit is, ISO, or "" when not written
+    later: list[tuple[str, str, str]] = dataclasses.field(default_factory=list)  # (path, commit, date)
+
+
+def read_pin_head(root: str) -> PinHead:
+    """MANIFEST.txt's head as a PinHead: the commit, its date and any later files.
+
+    An absent manifest, or one whose head names no commit, answers an empty
+    head rather than raising: age is a second question from `check`'s, and a
+    run that cannot check the listing has already stopped there.
+    """
+    head = PinHead()
+    path = manifest_path(root)
+    if not os.path.isfile(path):
+        return head
+    with open(path, encoding="utf-8") as handle:
+        for raw in handle:
+            line = raw.strip()
+            if not line.startswith("#"):
+                break  # the head is the prose; the listing follows it
+            if not head.commit:
+                found = REPO_LINE.match(line)
+                if found:
+                    head.repo, head.commit = found.group(1), found.group(2)
+                    continue
+            found = PIN_LINE.match(line)
+            if found and (not head.commit or found.group(1) == head.commit):
+                head.commit = found.group(1)
+                head.date = found.group(2)
+                continue
+            found = LATER_LINE.match(line)
+            if found:
+                head.later.append((found.group(1), found.group(2), found.group(3)))
+    return head
+
+
+def age_in_days(pin_date: str, today: datetime.date | None = None) -> int | None:
+    """How old the copy is, in days; None when the manifest writes no date."""
+    if not pin_date:
+        return None
+    try:
+        when = datetime.date.fromisoformat(pin_date)
+    except ValueError:
+        return None
+    return ((today or datetime.date.today()) - when).days
+
+
+def pin_age_say(head: PinHead, max_age: int) -> tuple[list[str], list[str]]:
+    """(the lines a run prints about its copy, the lines that make it fail)."""
+    said: list[str] = []
+    failed: list[str] = []
+    if not head.commit:
+        return said, failed
+    age = age_in_days(head.date)
+    line = f"the pinned copy: {head.repo or 'upstream'} at {head.commit[:7]}"
+    if age is None:
+        line += " (no date in MANIFEST.txt, so its age is not known)"
+    else:
+        line += f" ({head.date}), {age} day{'s' if age != 1 else ''} old"
+    if head.later:
+        line += f"; {len(head.later)} file(s) later than the pin"
+    said.append(line)
+    for path, commit, date in head.later:
+        said.append(f"  later: {path} ({commit}, {date})")
+    if max_age and age is not None and age > max_age:
+        failed.append(f"FAIL: the pinned copy is {age} days old, the limit is {max_age} "
+                      f"(tests/wpt-reftests/README.md, \"When to re-vendor\")")
+    return said, failed

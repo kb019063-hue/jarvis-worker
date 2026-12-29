@@ -91,33 +91,37 @@ and the two interpreters answer them alike:
 | a revoked proxy | nothing copied, no throw | `TypeError: Cannot perform 'ownKeys' on a proxy that has been revoked` |
 | `gopd` reporting non-configurable on a key the target lacks; `ownKeys` omitting a key of a non-extensible target; `ownKeys` repeating a key | the trap was never asked | the proxy's own sentence, each |
 
-- **test262** (default set, pinned `2e58f87d8350`): **15,624 → 15,630 of
-  15,686 (99.6%), 62 → 56 fail, 0 lost**; the six fixed are the
+- **test262** (default set, pinned `2e58f87d8350`), `main` `6ac3139` against
+  this head: **15,669 → 15,675 of 15,686 pass, 6 gained, 0 lost** — the six
   `object-{spread,rest}-proxy-*` tests above; `language/expressions/object`
-  **1,169 of 1,169**. The 56 left are the same names as before (decorators'
-  syntax, private brand checks across a realm, TCO, `SharedArrayBuffer`,
-  cross-realm error constructors), none in this phase's way.
-- **Suite**: `tests/suites/1474-the-object-spread-and-rest-ask-the-own-property-internal-method.cpp`
+  is 100% either way. At the claim commit `77a4027` the same six were the
+  difference between 15,624 and 15,630.
+- **Suite**:
+  `tests/suites/1474-the-object-spread-and-rest-ask-the-own-property-internal-method.cpp`
   (new) — 21 cases, every expected answer read from Node v22.22.3, each run on
-  both interpreters through `agree()`. The proxies are made with
-  `Reflect.construct(Proxy, [target, handler])` because the VM does not
-  construct through `new` yet (row 104's gap, measured here and recorded in the
-  finding).
-- **`make test`: 1,268 suites pass**, and 114 cross-origin checks.
+  both interpreters through `agree()`. The proxies are written
+  `new Proxy(target, handler)`: the suite was first measured while the VM did
+  not construct, with `Reflect.construct(Proxy, […])` to keep the whole suite
+  graded on both paths, and Phase 1485's `OpConstruct` landed while the pull
+  request waited, so the ordinary form is back.
 - **Unmoved**: js-conformance 1,202/1,203; dom-conformance 678/678;
-  url-conformance 1,188/1,188; xml-conformance 1,718/1,718; HTML
-  tree-construction 1,973/1,973; diff-trees 1,500/1,500; diff-xml 3,000/3,000;
-  WPT 11,513/11,770 with 257 listed failures and 0 unlisted;
-  verify-bytecode 1,074/1,074 agree and 6/6 still refused.
+  url-conformance 1,188/1,188; xml-conformance 1,718/1,718; diff-trees
+  1,500/1,500; diff-xml 3,000/3,000; WPT 19,863/20,837 with 974 listed failures
+  and 0 unlisted; verify-bytecode 1,074/1,074 agree.
+- **`make test`** aborts in this sandbox at
+  `worker_concurrent_startup_nested_and_clean_shutdown`
+  (`tests/test_suite.cpp:22662`, `done === 8`), and a build of `main`
+  `6ac3139` aborts at the same assertion in the same sandbox: it is not this
+  change's, the suite passes alone on both heads, and CI's unit job is the
+  authority for the whole run.
 
 `make fuzz` was not run: it wants `build-asan/litebird`, and the sanitizer
 build is CI's (docs/rules/done.md).
 
 ## Not in this phase
 
-The VM's `new` (both the script constructor answering `undefined` and
-`new Proxy` calling the constructor without `new`) and its
-`e.constructor.name` reading `""` — the first is row 104's own gap, measured
-and written down in finding 1474; the second is that row's
-function-valued-property-reads item. The `Object` half of the
-`ownkeys-returned-keys-order` family is Phase 1416's.
+The VM's construction and its `e.constructor.name` were found by this phase's
+probes — `new F()` answering `undefined`, `new Proxy({}, {})` calling the
+constructor without `new` — and Phase 1485 added `OpConstruct` while the pull
+request waited, so this phase no longer records them as open. The `Object` half
+of the `ownkeys-returned-keys-order` family is Phase 1416's.

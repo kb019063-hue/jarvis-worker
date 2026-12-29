@@ -7,11 +7,11 @@
 // the same snippet, and the trampoline runs both interpreters: the tree-walker
 // and the bytecode VM share `copy_data_properties`, so they must not drift.
 //
-// The proxies are made with `Reflect.construct(Proxy, [target, handler])`
-// rather than `new Proxy(...)`: the VM does not construct through `new` yet
-// (`new Proxy({}, {})` calls the Proxy constructor without `new`), which is a
-// defect of its own and not this row's. The internal method under test is the
-// same either way, and this keeps the whole suite graded in both.
+// The suite was written while the VM did not construct — `new Proxy({}, {})`
+// called the Proxy constructor without `new` on that path — and built its
+// proxies with `Reflect.construct(Proxy, […])` to be graded in both
+// interpreters. Phase 1485 gave the VM `OpConstruct`, so the same cases are
+// written with `new Proxy(target, handler)` now, and both paths construct.
 TEST(the_object_spread_and_rest_ask_the_own_property_internal_method) {
     auto agree = [](const char* source, const char* expected) {
         TestPage walked;
@@ -26,11 +26,11 @@ TEST(the_object_spread_and_rest_ask_the_own_property_internal_method) {
     // in the trap's order is described by getOwnPropertyDescriptor and read by
     // get — symbols included, and the symbol among them is copied.
     agree("(function () { var log = []; var sym = Symbol();"
-          " var p = Reflect.construct(Proxy, [{}, { ownKeys: function () { log.push('ownKeys');"
+          " var p = new Proxy({}, { ownKeys: function () { log.push('ownKeys');"
           "   return [sym, 'foo', '0']; },"
           "  getOwnPropertyDescriptor: function (t, k) { log.push('gopd:' + String(k));"
           "   return { value: 'v' + String(k), enumerable: true, configurable: true }; },"
-          "  get: function (t, k) { log.push('get:' + String(k)); return 'v'; } }]);"
+          "  get: function (t, k) { log.push('get:' + String(k)); return 'v'; } });"
           " var o = { ...p };"
           " return [log.join('|'), Reflect.ownKeys(o).map(String).join(','), o.foo, o[0], o[sym]].join(';'); })()",
           "ownKeys|gopd:Symbol()|get:Symbol()|gopd:foo|get:foo|gopd:0|get:0;0,foo,Symbol();v;v;v");
@@ -38,25 +38,25 @@ TEST(the_object_spread_and_rest_ask_the_own_property_internal_method) {
     // A key whose descriptor says non-enumerable is skipped, and its value is
     // never read: the `get` trap is not the question, the descriptor is.
     agree("(function () { var log = [];"
-          " var p = Reflect.construct(Proxy, [{}, { ownKeys: function () { log.push('ownKeys'); return ['a', 'b']; },"
+          " var p = new Proxy({}, { ownKeys: function () { log.push('ownKeys'); return ['a', 'b']; },"
           "  getOwnPropertyDescriptor: function (t, k) { log.push('gopd:' + k);"
           "   return { value: k, enumerable: k === 'a', configurable: true }; },"
-          "  get: function (t, k) { log.push('get:' + k); return k; } }]);"
+          "  get: function (t, k) { log.push('get:' + k); return k; } });"
           " var o = { ...p }; return log.join('|') + ';' + Object.keys(o).join(','); })()",
           "ownKeys|gopd:a|get:a|gopd:b;a");
 
     // A key the descriptor does not describe at all (the trap answered
     // undefined) is dropped without a read.
     agree("(function () { var log = [];"
-          " var p = Reflect.construct(Proxy, [{}, { ownKeys: function () { log.push('ownKeys'); return ['x']; },"
+          " var p = new Proxy({}, { ownKeys: function () { log.push('ownKeys'); return ['x']; },"
           "  getOwnPropertyDescriptor: function (t, k) { log.push('gopd:' + k); return undefined; },"
-          "  get: function (t, k) { log.push('get:' + k); return 1; } }]);"
+          "  get: function (t, k) { log.push('get:' + k); return 1; } });"
           " var o = { ...p }; return log.join('|') + ';' + Object.keys(o).length; })()",
           "ownKeys|gopd:x;0");
 
     // A proxy with no trap of its own forwards to its target: the target's own
     // enumerable properties are copied, its non-enumerable one is not.
-    agree("(function () { var t = { a: 1 }; var p = Reflect.construct(Proxy, [t, {}]); t.b = 2;"
+    agree("(function () { var t = { a: 1 }; var p = new Proxy(t, {}); t.b = 2;"
           " Object.defineProperty(t, 'c', { value: 3, enumerable: false, configurable: true });"
           " return JSON.stringify({ ...p }); })()",
           "{\"a\":1,\"b\":2}");
@@ -69,30 +69,30 @@ TEST(the_object_spread_and_rest_ask_the_own_property_internal_method) {
 
     // [[OwnPropertyKeys]] may not repeat a key; the copy reports that as the
     // TypeError §7.3.24's step 5 comes to.
-    agree("(function () { var p = Reflect.construct(Proxy, [{}, { ownKeys: function () { return ['a', 'a']; },"
-          "  getOwnPropertyDescriptor: function () { return { value: 1, enumerable: true, configurable: true }; } }]);"
+    agree("(function () { var p = new Proxy({}, { ownKeys: function () { return ['a', 'a']; },"
+          "  getOwnPropertyDescriptor: function () { return { value: 1, enumerable: true, configurable: true }; } });"
           " try { var o = { ...p }; return 'no throw'; }"
           " catch (e) { return e.name + '|' + e.message; } })()",
           "TypeError|'ownKeys' on proxy: trap returned duplicate entries");
 
     // A spread later in the literal overwrites what an earlier pair wrote, and
     // the copy is CreateDataProperty, so an inherited setter is not the door.
-    agree("(function () { var p = Reflect.construct(Proxy, [{ a: 1, b: 2 }, {}]);"
+    agree("(function () { var p = new Proxy({ a: 1, b: 2 }, {});"
           " var r = { a: 0, ...p }; return r.a + ',' + r.b; })()",
           "1,2");
 
     // A proxy of an array answers for its indices, in the trap's order.
-    agree("(function () { var p = Reflect.construct(Proxy, [['x', 'y'], {}]); var o = { ...p };"
+    agree("(function () { var p = new Proxy(['x', 'y'], {}); var o = { ...p };"
           " return Reflect.ownKeys(o).join(','); })()",
           "0,1");
 
     // A trap that throws is the copy's throw, unchanged.
-    agree("(function () { var p = Reflect.construct(Proxy, [{}, { ownKeys: function () { return ['a']; },"
-          "  getOwnPropertyDescriptor: function () { throw new RangeError('boom'); } }]);"
+    agree("(function () { var p = new Proxy({}, { ownKeys: function () { return ['a']; },"
+          "  getOwnPropertyDescriptor: function () { throw new RangeError('boom'); } });"
           " try { var o = { ...p }; return 'no throw'; }"
           " catch (e) { return e.name + '|' + e.message; } })()",
           "RangeError|boom");
-    agree("(function () { var p = Reflect.construct(Proxy, [{}, { ownKeys: function () { throw new TypeError('nope'); } }]);"
+    agree("(function () { var p = new Proxy({}, { ownKeys: function () { throw new TypeError('nope'); } });"
           " try { var o = { ...p }; return 'no throw'; }"
           " catch (e) { return e.name + '|' + e.message; } })()",
           "TypeError|nope");
@@ -101,9 +101,9 @@ TEST(the_object_spread_and_rest_ask_the_own_property_internal_method) {
     // no get trap answers its target's undefined rather than the descriptor's
     // value — and still carries the symbol across.
     agree("(function () { var s = Symbol('q');"
-          " var p = Reflect.construct(Proxy, [{}, { ownKeys: function () { return [s]; },"
+          " var p = new Proxy({}, { ownKeys: function () { return [s]; },"
           "  getOwnPropertyDescriptor: function () { return { value: 7, enumerable: true, configurable: true }; },"
-          "  get: function () { return 7; } }]);"
+          "  get: function () { return 7; } });"
           " var o = { ...p }; return Object.getOwnPropertySymbols(o).length + ';' + o[s]; })()",
           "1;7");
 
@@ -112,12 +112,12 @@ TEST(the_object_spread_and_rest_ask_the_own_property_internal_method) {
     // asks getOwnPropertyDescriptor for the keys it keeps, and the symbol is
     // one of them.
     agree("(function () { var s = Symbol('s'); var log = [];"
-          " var p = Reflect.construct(Proxy, [{}, { ownKeys: function () { log.push('ownKeys'); return ['a', 'b', s]; },"
+          " var p = new Proxy({}, { ownKeys: function () { log.push('ownKeys'); return ['a', 'b', s]; },"
           "  getOwnPropertyDescriptor: function (t, k) { log.push('gopd:' + String(k));"
           "   var v = String(k) === 'a' ? 1 : String(k) === 'b' ? 2 : 9;"
           "   return { value: v, enumerable: true, configurable: true }; },"
           "  get: function (t, k) { log.push('get:' + String(k));"
-          "   return String(k) === 'a' ? 1 : String(k) === 'b' ? 2 : 9; } }]);"
+          "   return String(k) === 'a' ? 1 : String(k) === 'b' ? 2 : 9; } });"
           " var probe = { ...p };"
           " var { a, ...rest } = p;"
           " return [log.join('|'), a, Object.keys(rest).join(','),"
@@ -134,9 +134,9 @@ TEST(the_object_spread_and_rest_ask_the_own_property_internal_method) {
 
     // An accessor descriptor whose `enumerable` is true: the value comes from
     // [[Get]], which is the get trap, and the copy is a data property.
-    agree("(function () { var p = Reflect.construct(Proxy, [{}, { ownKeys: function () { return ['k']; },"
+    agree("(function () { var p = new Proxy({}, { ownKeys: function () { return ['k']; },"
           "  getOwnPropertyDescriptor: function () { return { enumerable: true, configurable: true }; },"
-          "  get: function () { return 42; } }]);"
+          "  get: function () { return 42; } });"
           " var o = { ...p }; return String(o.k); })()",
           "42");
 
@@ -144,32 +144,32 @@ TEST(the_object_spread_and_rest_ask_the_own_property_internal_method) {
     // meets: a gopd trap that reports non-configurable on a key the target
     // lacks, and an ownKeys trap that leaves out a key of a non-extensible
     // target, are the proxy's own sentences — not a silent skip.
-    agree("(function () { var p = Reflect.construct(Proxy, [{}, { ownKeys: function () { return ['k']; },"
+    agree("(function () { var p = new Proxy({}, { ownKeys: function () { return ['k']; },"
           "  getOwnPropertyDescriptor: function () { return { enumerable: true }; },"
-          "  get: function () { return 7; } }]);"
+          "  get: function () { return 7; } });"
           " try { return ({ ...p }).k; } catch (e) { return e.name + '|' + e.message; } })()",
           "TypeError|'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'k'"
           " which is either non-existent or configurable in the proxy target");
     agree("(function () { var t = { a: 1, b: 2 }; Object.preventExtensions(t);"
-          " var p = Reflect.construct(Proxy, [t, { ownKeys: function () { return ['a']; } }]);"
+          " var p = new Proxy(t, { ownKeys: function () { return ['a']; } });"
           " try { var o = { ...p }; return 'no throw'; } catch (e) { return e.name + '|' + e.message; } })()",
           "TypeError|'ownKeys' on proxy: trap result did not include 'b'");
 
     // A proxy of a String object copies its indices, and a symbol key may not
     // be listed twice any more than a string key may.
-    agree("(function () { var p = Reflect.construct(Proxy, [Object('ab'), {}]);"
+    agree("(function () { var p = new Proxy(Object('ab'), {});"
           " var o = { ...p }; return Reflect.ownKeys(o).join(',') + ';' + o[1]; })()",
           "0,1;b");
     agree("(function () { var s = Symbol('d');"
-          " var p = Reflect.construct(Proxy, [{}, { ownKeys: function () { return [s, s]; },"
-          "  getOwnPropertyDescriptor: function () { return { value: 1, enumerable: true, configurable: true }; } }]);"
+          " var p = new Proxy({}, { ownKeys: function () { return [s, s]; },"
+          "  getOwnPropertyDescriptor: function () { return { value: 1, enumerable: true, configurable: true }; } });"
           " try { var o = { ...p }; return 'no throw'; } catch (e) { return e.name + '|' + e.message; } })()",
           "TypeError|'ownKeys' on proxy: trap returned duplicate entries");
 
     // A getter on the target answers through the copy as a plain value.
     agree("(function () { var t = {}; Object.defineProperty(t, 'g', { get: function () { return 5; },"
           " enumerable: true, configurable: true });"
-          " var p = Reflect.construct(Proxy, [t, {}]); var o = { ...p };"
+          " var p = new Proxy(t, {}); var o = { ...p };"
           " return o.g + ';' + Object.getOwnPropertyDescriptor(o, 'g').value; })()",
           "5;5");
 
@@ -177,7 +177,7 @@ TEST(the_object_spread_and_rest_ask_the_own_property_internal_method) {
     // Object.assign over the same proxy still reads through the same traps.
     agree("(function () { return JSON.stringify({ a: 1, ...{ b: 2 }, c: 3 }); })()",
           "{\"a\":1,\"b\":2,\"c\":3}");
-    agree("(function () { var p = Reflect.construct(Proxy, [{ a: 1 }, {}]);"
+    agree("(function () { var p = new Proxy({ a: 1 }, {});"
           " return JSON.stringify(Object.assign({}, p)); })()",
           "{\"a\":1}");
 }

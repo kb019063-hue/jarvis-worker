@@ -55,27 +55,34 @@ had already been taught the right walk by Phase 1415 — `assign_keys` asks
 methods §7.3.24 wants. The fix is that walk, in `copy_data_properties`, for a
 proxy source.
 
-Measured on `77a4027` (the claim commit `27e9fcb` with `main` in it), Node
-v22.22.3 answering the same snippets on the same afternoon:
+Measured against Node v22.22.3 answering the same snippets, and against a
+build of `main` itself for the scoreboards (the pull request waited two days
+and was merged with `main` before it was measured again):
 
-- test262 default set **15,624 → 15,630 pass of 15,686, 62 → 56 fail, 0 lost**;
-  `language/expressions/object` **1,163 → 1,169 of 1,169**.
+- test262 default set, `main` `6ac3139` against this head: **15,669 → 15,675
+  pass of 15,686 (11 fail left), 6 gained, 0 lost** — the six
+  `object-{spread,rest}-proxy-*` cases; `language/expressions/object` in full.
+  At the claim commit (`77a4027`) the same six were the difference between
+  15,624 and 15,630.
 - The suite's 21 cases agree with Node, and the copy now meets the invariants
   the internal method carries, with the proxy's own sentences:
   `'ownKeys' on proxy: trap result did not include 'b'`,
   `'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for
   property 'k' …`, `'ownKeys' on proxy: trap returned duplicate entries`, and
   `Cannot perform 'ownKeys' on a proxy that has been revoked`.
-- `make test` **1,268 suites**, js-conformance **1,202/1,203**, dom-conformance
-  **678/678**, URL **1,188/1,188**, XML **1,718/1,718**, HTML tree-construction
-  **1,973/1,973**, diff-trees **1,500/1,500**, diff-xml **3,000/3,000**, WPT
-  **11,513/11,770 with 0 unlisted**, verify-bytecode **1,074/1,074 agree**.
+- js-conformance **1,202/1,203**, dom-conformance **678/678**, URL
+  **1,188/1,188**, XML **1,718/1,718**, diff-trees **1,500/1,500**, diff-xml
+  **3,000/3,000**, WPT **19,863/20,837 with 0 unlisted**, verify-bytecode
+  **1,074/1,074 agree**. `make test` aborts in this sandbox at
+  `worker_concurrent_startup_nested_and_clean_shutdown`
+  (`tests/test_suite.cpp:22662`, `done === 8`) — and a build of `main`
+  `6ac3139` aborts at the same assertion in the same sandbox, so it is not
+  this change's, and the suite passes alone on both heads.
 
-Found beside it, not this row's: the bytecode VM does not construct —
-`new F()` of a script constructor answers `undefined` in the VM and
-`new Proxy({}, {})` calls the Proxy constructor without `new`
-(`Constructor Proxy requires 'new'`), where `Reflect.construct` works on both
-paths. And `e.constructor.name` reads `""` in the VM, which is the
-function-valued property reads row of the VM's own task, not this one's. The
-suite therefore builds its proxies with `Reflect.construct(Proxy, [target,
-handler])`, which grades the same internal methods in both interpreters.
+Found beside it while the row was open, and mended by other phases since:
+the bytecode VM did not construct — `new F()` of a script constructor answered
+`undefined` and `new Proxy({}, {})` called the Proxy constructor without `new`
+— and `e.constructor.name` read `""` on that path. Phase 1485 (`OpConstruct`)
+gave the VM `new`, so the suite's proxies are written `new Proxy(target,
+handler)` now, as a reader expects, rather than the `Reflect.construct(Proxy,
+[…])` form it was first measured with.

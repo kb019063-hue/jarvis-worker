@@ -247,9 +247,11 @@ TEST(letter_spacing_and_word_spacing_reach_the_line) {
         const double spaced = page.js.eval(
             "var g = document.getElementById('c').getContext('2d'); g.letterSpacing = '10px';"
             "g.measureText('abc').width").to_number();
-        // Between the characters, not after the last one: two gaps in three
-        // letters, which is what Canvas 2D asks and what it answered before
-        // this phase touched the CSS rule.
-        assert(std::fabs((spaced - plain) - 20.0) < 0.01);
+        // After every character, the last one included: three gaps in three
+        // letters. Corrected in Phase 1483, which found the canvas dropping the
+        // last gap where Chromium 158 counts it (`abc` at 100px and 10px of
+        // spacing is 209.736 against 199.736); CSS's own `letter-spacing` adds
+        // nothing after the last character and is not what this measures.
+        assert(std::fabs((spaced - plain) - 30.0) < 0.01);
     }
 }

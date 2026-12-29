@@ -478,7 +478,8 @@ public:
     std::string to_string() const;
     double to_number() const;
 
-    using FunctionCaller = std::function<JsValue(const JsValue& fn, const std::vector<JsValue>& args, const JsValue* this_val)>;
+    using FunctionCaller = std::function<JsValue(const JsValue& fn, const std::vector<JsValue>& args,
+                                                 const JsValue* this_val, const JsValue* new_target)>;
     static void set_function_caller(FunctionCaller caller);
 
     JsValue call(const std::vector<JsValue>& args = {}) const;
@@ -610,6 +611,16 @@ public:
     /// False when the write was refused; see the definition for what that
     /// means for strict-mode assignments.
     bool set_property(const std::string& name, JsValue val);
+
+    /// Apply one of the four legacy Canvas 2D state setters to the native
+    /// context. The HTML prototype accessor calls this after ordinary
+    /// JavaScript descriptor lookup has selected the native setter; the
+    /// standalone/offscreen fast path calls it directly. `val` is normalized
+    /// for lineWidth, as the legacy mirror did. True means an invalid value
+    /// was handled and ordinary property handling must stop; false means that
+    /// ordinary handling continues (including a valid assignment or an
+    /// author-owned lineWidth).
+    bool set_canvas_state_property(const std::string& name, JsValue& val);
 
     /// Why the last `set_property` on this value that was *refused* (`false`)
     /// was refused. `[[Set]]` has five ways to say no, and the language's

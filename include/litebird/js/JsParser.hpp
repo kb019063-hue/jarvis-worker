@@ -127,6 +127,23 @@ public:
     /// name. The evaluator may still answer without a scope lookup as long as
     /// no scope has ever declared it (see JsEnvironment::undefined_shadowed).
     bool is_undefined{false};
+    /// Where this name resolved the last time it resolved to a call frame's
+    /// own bindings: the frame's owner (the `FunctionNode` that shaped the
+    /// environment) and the slot index it lives at. A hint, never a fact. The
+    /// evaluator reads it before the chain walk and answers by slot when the
+    /// running environment still is that frame — two compares where the walk
+    /// compared the name against every binding — and falls back to the walk
+    /// (and recaptures) on any mismatch. It dies with this node: an AST is
+    /// one agent's, so a hint is written and read by the same thread, and a
+    /// frame's slot order is fixed by the node that shaped it (`frame_done`),
+    /// so a recaptured hint cannot point at another name. Binding *flags*
+    /// (TDZ, const, read-only) are always read live from the binding itself.
+    struct SlotHint {
+        const void* owner{nullptr};
+        std::uint32_t slot{0};
+        bool valid{false};
+    };
+    mutable SlotHint slot_hint;
     explicit IdentifierExpr(std::string n)
         : Expr(NodeKind::Identifier), name(std::move(n)), is_undefined(name == "undefined") {}
 };
@@ -311,6 +328,12 @@ public:
 class TaggedTemplateExpr : public Expr {
 public:
     std::unique_ptr<Expr> tag;
+    /// The script this site was parsed from and the template's first token's
+    /// offset in it: the template cache's key is the pair, so a site's
+    /// identity outlives nothing it should not and a re-parse of the same
+    /// text is a new site. See FunctionNode::source for the text's lifetime.
+    std::shared_ptr<const std::string> source;
+    uint32_t site_start{0};
     std::vector<std::string> cooked;
     /// Non-zero when the corresponding template segment contained an invalid
     /// escape sequence (ECMA-262 §12.9.6.1 Template Literal Revision), so its
@@ -390,6 +413,10 @@ struct ClassMember {
     std::shared_ptr<Expr> computed_key;
     std::shared_ptr<FunctionNode> fn;    // Method, Getter, Setter, StaticBlock
     std::shared_ptr<Expr> value;         // Field initialiser, may be null
+    /// The `@` expressions written before the element, in source order.
+    /// Parsed and retained (finding 1571); applying them is the class
+    /// evaluator's follow-up, so nothing reads this yet.
+    std::vector<std::shared_ptr<Expr>> decorators;
 };
 
 class ClassNode : public AstNode {
@@ -399,6 +426,9 @@ public:
     std::shared_ptr<Expr> super_class;
     std::shared_ptr<FunctionNode> constructor;
     std::vector<ClassMember> members;
+    /// The `@` expressions written before the `class` keyword, in source
+    /// order; see ClassMember::decorators.
+    std::vector<std::shared_ptr<Expr>> decorators;
 
     /// The class's own source text; see FunctionNode::source.
     std::shared_ptr<const std::string> source;
@@ -845,7 +875,17 @@ private:
         node.source_end = m_tokens[m_current - 1].end;
     }
     std::shared_ptr<FunctionNode> parse_arrow_function(bool is_async);
-    std::shared_ptr<ClassNode> parse_class(bool is_declaration);
+    /// Parses the leading `@...` list (possibly empty) at the current token.
+    /// Each decorator is the restricted expression the grammar allows:
+    /// a member expression, a call of one, or a parenthesized expression.
+    std::vector<std::shared_ptr<Expr>> parse_decorator_list();
+    std::shared_ptr<Expr> parse_decorator();
+    /// Called with `class` (and any decorators before it) consumed.
+    /// `source_token` is the first decorator's `@` token index, or the
+    /// `class` token's when there are none, for the class's source text.
+    std::shared_ptr<ClassNode> parse_class(bool is_declaration,
+                                           std::vector<std::shared_ptr<Expr>> decorators,
+                                           size_t source_token);
     void detect_use_strict(FunctionNode* fn, const BlockStmt& body);
 
     // Patterns

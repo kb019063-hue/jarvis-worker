@@ -543,6 +543,23 @@ bool create_array_data_property(JsValue object, size_t index, const JsValue& val
 
 void create_data_property_or_throw(JsValue object, size_t index, const JsValue& value) {
     const std::string key = std::to_string(index);
+    // A proxy target answers CreateDataPropertyOrThrow through its
+    // [[DefineOwnProperty]] — the defineProperty trap — never through the
+    // cell's own storage, whatever the proxy wraps. A species constructor
+    // that hands back `new Proxy(new Array(len), handler)` therefore sees
+    // the trap at every place, in the standard's order
+    // (`splice/property-traps-order-with-species.js`), and a falsish trap
+    // refuses with the proxy's own sentence: the path runs with Throw on
+    // (Node v22.22.3's splice fill logs the trap and no descriptor consult).
+    if (js_value_is_proxy(object)) {
+        JsValue descriptor = JsValue::make_object();
+        descriptor.set_property("value", value);
+        descriptor.set_property("writable", JsValue::make_boolean(true));
+        descriptor.set_property("enumerable", JsValue::make_boolean(true));
+        descriptor.set_property("configurable", JsValue::make_boolean(true));
+        define_from_descriptor(object, key, descriptor, /*should_throw=*/true);
+        return;
+    }
     JsObject* cell = object.object_val.get();
     if (cell && cell->is_array) {
         (void)create_array_data_property(object, index, value, /*should_throw=*/true);
@@ -900,6 +917,40 @@ JsValue array_intrinsic() {
     return ctor ? *ctor : JsValue::make_undefined();
 }
 
+/// §10.4.2.3 step 6.c: an other-realm `%Array%` names no species, so the
+/// result is made by the *this* realm's ArrayCreate instead. The realm a
+/// constructor belongs to is read off its own record — `function_realm`
+/// answers for a script function and for a native that carries one, and a
+/// created realm's installed `Array` carries its own — never off whatever
+/// realm happens to be current. Falls back to the current realm when the
+/// constructor records none, and to the default when the current realm names
+/// no Array either, so a raw native constructor can never break the fallback.
+bool is_other_realm_array(const JsValue& ctor) {
+    JsIntrinsics* ctor_realm = ctor.function_realm();
+    if (!ctor_realm) return false;
+    JsIntrinsics* this_realm = &JsIntrinsics::get();
+    if (ctor_realm == this_realm) return false;
+    const JsValue* other_array = ctor_realm->find_global("Array");
+    return other_array && js_same_value(ctor, *other_array);
+}
+
+/// ArraySpeciesCreate's cross-realm step, for the species constructor read
+/// off `original`: the array's constructor is read once — the count matters,
+/// as `proxy-access-count.js` in `flat` and `is-concat-spreadable-get-order.js`
+/// in `concat` each log every get — and where that constructor is the
+/// `%Array%` of a realm other than the current one, no `@@species` is read
+/// from it at all: the default (this realm's `%Array%`) comes back here
+/// instead. ECMA-262 §10.4.2.3 steps 5–6; the test262 cases
+/// `create-proto-from-ctor-realm-array.js` in `concat`, `filter`, `map`,
+/// `slice` and `splice` each put a getter on both realms' `@@species` and ask
+/// whether it ran. The constructor read here is handed back so the species
+/// step does not read it a second time.
+bool array_species_cross_realm_default(const JsValue& original, JsValue& ctor_out) {
+    ctor_out = original.get_property("constructor");
+    if (ctor_out.is_undefined() || !ctor_out.is_object_like() || !js_is_constructor(ctor_out)) return false;
+    return is_other_realm_array(ctor_out);
+}
+
 /// ArraySpeciesCreate(originalArray, length) — ECMA-262 §10.4.2.3.
 ///
 /// A receiver that is not an array makes a plain array: the standard asks
@@ -921,7 +972,24 @@ JsValue array_species_create(const JsValue& original, size_t length, const char*
         array_result_length(length, method);
         return make_holey_array(length);
     }
-    JsValue ctor = species_constructor(original, array_intrinsic());
+    JsValue ctor;
+    JsValue ctor_property;
+    if (array_species_cross_realm_default(original, ctor_property)) {
+        ctor = array_intrinsic();
+    } else if (ctor_property.is_undefined()) {
+        ctor = array_intrinsic();
+    } else if (!ctor_property.is_object_like()) {
+        js_throw_type_error("constructor property is not an object");
+    } else {
+        JsValue species = ctor_property.get_property(kSymbolSpeciesKey);
+        if (species.is_nullish()) {
+            ctor = array_intrinsic();
+        } else if (!js_is_constructor(species)) {
+            js_throw_type_error("Symbol.species is not a constructor");
+        } else {
+            ctor = species;
+        }
+    }
     if (js_same_value(ctor, array_intrinsic())) {
         array_result_length(length, method);
         return make_holey_array(length);
@@ -2957,10 +3025,40 @@ void install_array_builtins(JsIntrinsics& realm) {
                 return what == Find::Value ? JsValue::make_undefined() : JsValue::make_number(-1);
             }
             const IndexWalk walk = present_indices(array, length);
+            // The missing places are asked for too, in the standard's order —
+            // `find` reads every index, holes included, and the predicate's
+            // answer at a hole is `undefined` at that index. Past the bound,
+            // where the walk replaces the loop, the only places that can be
+            // *reached* by an answer the predicate gives are the places that
+            // are there and, from the end, the last place itself: a predicate
+            // that answers truthily first at the maximum index is found
+            // there, never by walking 2^53 holes to reach it, and one that
+            // answers at no place that is there must not be asked about the
+            // holes in between (they all answer `undefined`, and the first
+            // truthy hole from the end is the maximum index the loop would
+            // reach after the places that are there). From the start the
+            // first hole is the first index the walk does not name, which is
+            // asked once, after the places before it: if the predicate
+            // answers truthily there, that is the answer the loop gives.
             if (from_end) {
                 for (size_t k = walk.indices.size(); k-- > 0;) if (test(walk.indices[k], found)) return found;
+                const size_t last = length - 1;
+                if (walk.indices.empty() || walk.indices.back() != last) {
+                    if (test(last, found)) return found;
+                }
             } else {
+                size_t first_hole = 0;
+                for (size_t i : walk.indices) {
+                    if (i > first_hole) {
+                        if (test(first_hole, found)) return found;
+                        break;
+                    }
+                    first_hole = i + 1;
+                }
                 for (size_t i : walk.indices) if (test(i, found)) return found;
+                if (first_hole < length) {
+                    if (test(first_hole, found)) return found;
+                }
             }
             return what == Find::Value ? JsValue::make_undefined() : JsValue::make_number(-1);
         };

@@ -45,22 +45,39 @@ combining Latin is not composed, Devanagari is unsupported — are the honest fo
 of this clause, and none of them is "not implemented".
 
 **Item 9 (`ARCHITECTURE.md:470`).** "and 7,968 of the 8,009 subtests of
-`dom/nodes`, `domparsing` and `encoding` across 103 files". The published figure
-is 10,136 / 10,390 across 208 files over **five** directories (`docs/metrics.json`,
-`wpt`, measured 25 December 2026, after Phase 1434). It cannot be refreshed in
-place: the `dom/nodes` + `domparsing` + `encoding` subset that the clause names is
-recorded nowhere, so a correction needs a run that reports the subset, not the
-five-directory total.
+`dom/nodes`, `domparsing` and `encoding` across 103 files". The figure published
+when #1458 amended the clause was 10,136 / 10,390 across 208 files over **five**
+directories (`docs/metrics.json`, `wpt`, measured 25 December 2026, after Phase
+1434). It could not be refreshed in place: the `dom/nodes` + `domparsing` +
+`encoding` subset that the clause named was recorded nowhere, so a correction
+needed a run that reported the subset, not the five-directory total.
 
-**Still open:** amend the four clauses. This is deliberately not done here.
-`ARCHITECTURE.md` is a frozen append target — `docs/rules/notice.md`: "What is
-still in them stays exactly as it is: do not add to it, reorder it, re-wrap it or
-delete it in passing" — so it takes a pull request whose `Files:` line names it
-and nothing else, not a drive-by. That pull request changes no score, so it takes
-no phase and no finding; it keeps the file inside its 120 KB budget; and it names
-for each clause the phase that closed it, so the row can be checked. Where the
-clause is half true (`multicol`, `detect_leaks=0`, the native-capture leak,
-marked-script shaping) it says what stays open, in those words.
+**Amended by #1458.** Items 1, 4, 8 and 9 now say what the tree shows, each with
+the phase that closed the older claim, and each naming what stays open in those
+words rather than dropping it: `multicol` and the bound of the GSUB/GPOS shaping
+that exists; the two known leaks, `ASAN_OPTIONS=detect_leaks=0`, event-loop turn
+safe points and incremental collection; the differential's real defects (marked
+Hebrew and marked Arabic output order, combining Latin not composed, Devanagari
+unsupported, no CFF2 instancing beyond the default master); and, in item 9, the
+fact that `make wpt` has not measured three directories since Phase 1389.
+
+**Done in #1479**, no phase and no finding: `run_wpt.py` now prints pass, total
+and file counts for every test directory, including its subdirectories, and
+writes the same rows as `directories` with `--json`. A full `make wpt` run on
+#1479's reconciliation merge commit `d17ab64` (with main `c0e53f9`) measured
+`dom/nodes` 5,053 / 5,053 in 60 files, `domparsing` 406 / 413 in 27, and
+`encoding` 3,211 / 3,211 in 44 (including `encoding/streams`): **8,670 / 8,677
+across 131 files**, with seven listed failures and none unlisted, unchanged
+from the 27 December measurement on `813460576`. The same run's overall result
+was **19,030 / 20,137 across 507 files** (1,107 listed, 0 unlisted). This
+tooling-only pull request records the known-gaps result as `wpt_known_gaps`;
+the existing `wpt` row remains main's dated 28 December scoreboard measurement
+(**19,030 / 20,137**). The global scoreboard, README and Makefile remain at
+main's landing-reconciled values and are not changed by this pull request.
+
+**Still open:** nothing in this measurement task. A later suite or engine
+change needs a fresh run before its figures are changed; no unmeasured total is
+copied into the frozen document.
 
 ## Files
 
@@ -68,7 +85,7 @@ marked-script shaping) it says what stays open, in those words.
 `tools/reference/diff_reference.py` and `tools/real_pages/reference.cjs` for the
 two reference builds; `Makefile:519` and `Makefile:1223`;
 `src/render/Woff2Decoder.cpp`; `src/render/FontRenderer.cpp:1816`;
-`tools/shaping/README.md`; `docs/metrics.json`.
+`tools/shaping/README.md`; `tools/conformance/run_wpt.py`; `docs/metrics.json`.
 
 ## Described in
 
@@ -84,5 +101,5 @@ Phase 522, Phase 652, Phase 995, Phase 1042, Phase 1097, and
 `docs/rules/files.md` leaves a number without a marker as history, and the two
 frozen documents carry no markers — so this is a request to amend history on
 purpose, with the phase that supersedes each clause beside it, and not a
-`make metrics` job. Item 9's subset figure needs a run before it can be written;
-do not type a five-directory total into a three-directory sentence.
+`make metrics` job. Item 9's subset figure was measured by #1479 rather than
+inferred from the five-directory total; a later correction needs its own run.

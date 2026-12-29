@@ -68,6 +68,9 @@ enum class OpCode : uint8_t {
     OpIteratorStep,     // for-of: push the value and whether it was yielded
     OpIteratorDrain,    // drain the rest into a new array and push it
     OpIteratorClose,    // the normal way out: report a broken `return`, pop it
+    OpForInInit,        // pop subject, push enumerable property-key cursor
+    OpForInStep,        // push next key string and true, or undefined and false
+    OpForInClose,       // pop the current for-in key cursor
     OpIsUndefined,      // push whether the top of stack is undefined
     OpIsNullish,        // push whether the top of stack is null or undefined
 
@@ -121,6 +124,7 @@ enum class OpCode : uint8_t {
     OpTry,          // forward offset to catch; save frame, stack and iterator depths
     OpEndTry,       // leave the protected block normally
     OpThrow,        // throw the top value
+    OpThrowTypeError, // operand: msg_const_idx; throw JS TypeError with message
 
     // Functions
     OpCall,
@@ -200,6 +204,9 @@ inline std::string_view opcode_name(OpCode op) {
     case OpCode::OpIteratorStep:     return "OP_ITERATOR_STEP";
     case OpCode::OpIteratorDrain:    return "OP_ITERATOR_DRAIN";
     case OpCode::OpIteratorClose:    return "OP_ITERATOR_CLOSE";
+    case OpCode::OpForInInit:        return "OP_FOR_IN_INIT";
+    case OpCode::OpForInStep:        return "OP_FOR_IN_STEP";
+    case OpCode::OpForInClose:       return "OP_FOR_IN_CLOSE";
     case OpCode::OpIsUndefined:      return "OP_IS_UNDEFINED";
     case OpCode::OpIsNullish:        return "OP_IS_NULLISH";
     case OpCode::OpObjectPatternInit:     return "OP_OBJECT_PATTERN_INIT";
@@ -243,6 +250,7 @@ inline std::string_view opcode_name(OpCode op) {
         case OpCode::OpTry:          return "OP_TRY";
         case OpCode::OpEndTry:       return "OP_END_TRY";
         case OpCode::OpThrow:        return "OP_THROW";
+        case OpCode::OpThrowTypeError: return "OP_THROW_TYPE_ERROR";
         case OpCode::OpLoop:         return "OP_LOOP";
         case OpCode::OpCall:         return "OP_CALL";
         case OpCode::OpCallSpread:   return "OP_CALL_SPREAD";

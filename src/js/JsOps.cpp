@@ -2480,6 +2480,42 @@ bool js_transfer_list_of(const JsValue& iterable, const JsValue& method, std::ve
     return true;
 }
 
+std::vector<std::string> js_for_in_keys(const JsValue& subject) {
+    // Enumerable string keys: own first, then inherited, each once, with own
+    // non-enumerable keys shadowing inherited enumerable ones.
+    std::vector<std::string> keys;
+    if (subject.is_nullish()) return keys;
+    std::unordered_set<std::string> seen;
+    std::vector<std::string> cross_keys;
+    const bool cross_origin = litebird::dom::cross_origin_own_keys(subject, true, cross_keys);
+    if (cross_origin) {
+        for (const auto& key : cross_keys) seen.insert(key);
+        for (const auto& key : cross_keys) {
+            if (!key.empty() && key.find_first_not_of("0123456789") == std::string::npos) {
+                keys.push_back(key);
+            }
+        }
+    } else {
+        for (const auto& key : subject.own_keys(true)) {
+            seen.insert(key);
+        }
+        for (auto& key : subject.own_keys(false)) keys.push_back(std::move(key));
+    }
+    int guard = 0;
+    for (JsObject* proto = (cross_origin || subject.type == JsType::String) ? nullptr
+                           : subject.prototype_object();
+         proto && guard < kMaxPrototypeChain; proto = proto->prototype, ++guard) {
+        JsValue holder = JsValue::make_object(proto);
+        std::vector<std::string> all = holder.own_keys(true);
+        for (auto& key : holder.own_keys(false)) {
+            if (seen.count(key)) continue;
+            keys.push_back(std::move(key));
+        }
+        for (auto& key : all) seen.insert(std::move(key));
+    }
+    return keys;
+}
+
 // ---------------------------------------------------------------------------
 // Built-in definition helpers
 // ---------------------------------------------------------------------------

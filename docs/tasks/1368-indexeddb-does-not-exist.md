@@ -26,6 +26,22 @@ properties, so `instanceof IDBVersionChangeEvent` is false; a worker has no
 `indexedDB`; and `versionchange`, `blocked` and `close()`'s pending-request
 refusal are not modelled.
 
+**Step 2 is in since Phase 1618** ([phase](../phases/1618-indexeddb-step-2.md),
+[finding](../findings/1618-the-last-record-was-the-first.md)): keys in the
+standard's order — number, date, string, binary (a buffer or a view over one),
+array — with `IDBFactory.cmp` answering for any two of them; `IDBKeyRange` with
+`only`, `lowerBound`, `upperBound`, `bound`, `contains`, `lower`, `upper`,
+`lowerOpen` and `upperOpen`, and `DataError` for a key that is not one or ends
+out of order; and `get`, `delete` and `count` take a range as their query,
+`get` answering the first record in it. A `Date` and a buffer source are keys
+now, so what step 1 refused as a `DataError` is stored.
+
+What step 2 does **not** do: a `Date` is a key only when it is the engine's own
+Date object (a subclass or a Date from another realm is not matched by class);
+an array key is compared element by element but a nested array inside an
+`IDBKeyRange` end is compared as a whole, which is what the standard says; and
+`getAll`, `getAllKeys`, cursors and indexes are step 4, not here.
+
 **Still open:** the rest of the row, in its own order:
 
 1. `IDBFactory.open` and `deleteDatabase`, versions and `upgradeneeded`, object

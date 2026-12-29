@@ -22,13 +22,9 @@ holds while a throw is in flight. `js_caller_realm()` names the realm that
 will be current again, and `finalize_derived_constructor` uses it for its
 two errors.
 
-**Still open:** the realm of a *job* and of a resumed *generator*. A promise
-reaction, a timer callback and a `requestAnimationFrame` callback run
-outside any call, so `JsIntrinsics::get()` inside one is whatever the last
-call left; a realm has no record of the realm a job was queued in, and
-`Generator.cpp`'s resumption does not open a `CallRealmScope`, so a resumed
-body runs in the resumer's realm. Both are measured by nothing in the
-corpora yet, and each is a row of its own when something measures it.
+**Done in Phase 1622** ([phase](../phases/1622-a-coroutines-await-and-return-convert-in-its-own-realm.md), [finding](../findings/1622-the-driver-converted-in-the-resumers-realm.md)) for a resumed coroutine: the driver of an async function converts its `await` and `return` values in the function's realm, so a revoked proxy's `TypeError` is the frame's, as Chromium 158 answers. A resumed generator's body was already right: its thread keeps its realm, and an async generator's `yield` and `return` were right too.
+
+**Still open:** the realm of a *promise job* that is not a coroutine's: a reaction, a thenable job and a resolve function were measured right in Phase 1622's probes (a cycle, a frame resolve function called from a page job, a frame native bound into a page reaction, a frame thenable), so what is left is unmeasured, and a row of its own when something measures it.
 
 ## Files
 

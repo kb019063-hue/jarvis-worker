@@ -2113,6 +2113,7 @@ std::shared_ptr<GeneratorData> JsInterpreter::spawn_frame(const std::shared_ptr<
     auto frame = std::make_shared<GeneratorData>();
     frame->is_coroutine = is_coroutine;
     frame->frame_env = env;
+    frame->realm = m_realm.get();
     register_generator_script(
         frame.get(), this,
         m_script_or_module_stack.empty() ? ScriptOrModuleRecord{} : m_script_or_module_stack.back());
@@ -2251,6 +2252,11 @@ JsValue advance_sync_generator(const std::shared_ptr<GeneratorData>& frame, cons
 void drive_coroutine(const std::shared_ptr<GeneratorData>& frame, const std::shared_ptr<PromiseData>& promise,
                      const JsValue& sent, bool is_throw) {
     if (frame->cancelled) return;       // the interpreter is gone
+    // The steps here run in the job that resumed the body, and the value an
+    // await or a return hands over is converted by them (PromiseResolve's
+    // `then` lookup, a revoked proxy's refusal). Those belong to the body's
+    // realm, as the call that started it did.
+    CallRealmScope driver_realm(frame->realm);
     if (is_throw) frame->inject_throw(sent);
     resume_frame(*frame, is_throw ? JsValue::make_undefined() : sent);
     if (frame->cancelled) return;

@@ -48,6 +48,13 @@ JsValue species_constructor(const JsValue& obj, const JsValue& default_ctor) {
 namespace {
 
 std::atomic<int> g_uncaught_errors{0};
+/// The uncaught *exceptions* among them. An unhandled rejection is
+/// reported (`js_report_unhandled_rejection`) and counted in the total
+/// above — suite 522 reads that count — but the script that rejected
+/// the promise ran to completion: it is a host report about a value,
+/// not an abrupt completion of the script, so `--run-js`/`--run-script`
+/// exit on this count alone (Phase 1535).
+std::atomic<int> g_uncaught_exceptions{0};
 
 // Diagnostics may contain script-controlled bytes. Like the shell and worker
 // diagnostic boundaries, retain printable ASCII and replace every other byte;
@@ -196,7 +203,9 @@ JsValue js_make_bare_error(JsErrorKind kind, JsIntrinsics* realm) {
     // gone cannot answer — its intrinsics were freed with its interpreter and
     // the pointer to them outlived it (a remembered caller, the realm an
     // error was raised in, a half-built derived object's `[[Construct]]`) —
-    // so the current one does, which is what a null asks for.
+    // so the current one does, which is what a null asks for. (Phase 1535
+    // mended the same read from the current-realm side in `get()`; the two
+    // arrived in one lot and were resolved into this one guard.)
     if (realm && !js_intrinsics_alive(realm)) realm = nullptr;
     JsIntrinsics* intrinsics = realm ? realm : &JsIntrinsics::get();
     cell->prototype = intrinsics->error_protos[static_cast<int>(kind)];
@@ -337,6 +346,7 @@ void js_report_uncaught(const JsValue& value, JsIntrinsics* realm) {
     struct Restore { JsIntrinsics* p; ~Restore() { reported_realm_slot() = p; } } restore{outer};
     if (js_uncaught_handler && js_uncaught_handler(value)) return;
     g_uncaught_errors.fetch_add(1);
+    g_uncaught_exceptions.fetch_add(1);
     std::cerr << "Uncaught " << terminal_diagnostic(js_output_text(js_describe_uncaught(value))) << std::endl;
 }
 
@@ -348,14 +358,18 @@ void js_report_uncaught(const std::exception& ex) {
     if (dynamic_cast<const JsSyntaxError*>(&ex)) {
         if (js_uncaught_handler && js_uncaught_handler(js_make_error(JsErrorKind::SyntaxError, ex.what()))) return;
         g_uncaught_errors.fetch_add(1);
+        g_uncaught_exceptions.fetch_add(1);
         std::cerr << "Uncaught SyntaxError: " << terminal_diagnostic(ex.what()) << std::endl;
         return;
     }
     g_uncaught_errors.fetch_add(1);
+    g_uncaught_exceptions.fetch_add(1);
     std::cerr << "Uncaught " << terminal_diagnostic(ex.what()) << std::endl;
 }
 
 void js_report_unhandled_rejection(const JsValue& reason) {
+    // Counted in the total (suite 522 reads it) but not in the exception
+    // count: the script completed; this is a report, not a failure of it.
     g_uncaught_errors.fetch_add(1);
     std::cerr << "Uncaught (in promise) " << terminal_diagnostic(js_output_text(js_describe_uncaught(reason))) << std::endl;
 }
@@ -377,6 +391,10 @@ JsScriptScope::~JsScriptScope() {
 
 int js_uncaught_error_count() {
     return g_uncaught_errors.load();
+}
+
+int js_uncaught_exception_count() {
+    return g_uncaught_exceptions.load();
 }
 
 bool js_is_internal_unwind(const std::exception& ex) {
@@ -2868,7 +2886,14 @@ JsIntrinsics* js_caller_realm() {
 }
 
 JsIntrinsics& JsIntrinsics::get() {
-    if (t_current_realm) return *t_current_realm;
+    // A realm can be made current again after it died — a call scope
+    // restoring the realm it remembered, a saved native operation entered
+    // from C++ after its interpreter went (suite 1345) — and the
+    // destructor's clearing above cannot see a resurrection that happens
+    // after it ran. So current is asked, not trusted: a dead one is
+    // dropped and the default realm stands in, as a null has always meant.
+    if (t_current_realm && js_intrinsics_alive(t_current_realm)) return *t_current_realm;
+    t_current_realm = nullptr;
     JsIntrinsics& realm = default_realm();
     if (!realm.m_ready.load(std::memory_order_acquire)) realm.install();
     return realm;

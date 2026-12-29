@@ -27,7 +27,9 @@ page content and per-run custom element definitions. An additional same-source
 lane checks all relationships together: cache objects must not alias, changing
 one content attribute must not clear another explicit list, and ID target
 movement must refresh each cache independently. Chromium 158.0.0 supplies
-795 snapshots before implementation.
+an initial 795 snapshots before implementation, expanded to 797 by checking
+that `ariaOwnsElements` and the nonstandard `ariaLabeledByElements` spelling
+stay absent.
 
 The probes cover missing/null versus present-empty, ASCII IDREFS splitting,
 order and duplicate IDs, native attributes/Attr/namespaces, frozen descriptors
@@ -53,9 +55,25 @@ raw reflection.
 
 ## Implementation and verification
 
-Pending. The independent browser reference is complete; baseline negative
-control, implementation, native suite, browser trial, plain regressions,
-focused sanitizer, exclusive fuzz and costs are not yet claimed complete.
+The shared algorithm now takes a typed relationship enum, with a single
+content-name table and binding registration table. Native explicit state is
+an optional lazily allocated table of six independently optional weak lists;
+Rare still holds one pointer, and plain IDREFS reads allocate no native table.
+The existing controls native methods delegate to the same algorithm. The
+scope algorithm and IDREFS traversal are unchanged.
+
+The frozen-array cache remains a hidden slot on the element wrapper, with a
+separate precomputed key for each content attribute. Conversion is shared,
+with property-specific errors, and completes before native mutation. Native
+attribute changes/removals reset only the matching relationship; foreign
+namespaces, string ARIA members and the active-descendant state remain
+independent. Existing CE reaction delivery and collector tracing are reused.
+
+The original 795-snapshot negative control failed its expected-answer
+assertion before implementation (signal 6, make exit 2). Implementation
+verification is in progress: expanded native suite/browser trial, plain
+regressions, focused sanitizer, exclusive fuzz and costs are not yet claimed
+complete.
 
 ## Still open
 

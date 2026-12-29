@@ -1,4 +1,4 @@
-// Phase 1577: 795 independently measured Chromium 158 snapshots.
+// Phase 1577: 797 independently measured Chromium 158 snapshots.
 TEST(element_reflects_five_more_aria_reference_arrays) {
     TestPage page;
     page.load("<!doctype html><html><body></body></html>");
@@ -144,6 +144,8 @@ function independent1577(){
  document.body.appendChild(e);document.body.appendChild(a);document.body.appendChild(b);a.id='one';b.id='two';
  function names(v){return v==null?String(v):v.map(function(t){return t.id;}).join(',');}
  function line(q,v){output1577.push('independent / '+q+' => '+JSON.stringify(v));}
+ line('owns stays absent',['ariaOwnsElements' in Element.prototype, typeof e.ariaOwnsElements]);
+ line('nonstandard spelling absent','ariaLabeledByElements' in Element.prototype);
  var saved=[];
  ariaArrays1577.forEach(function(pair,i){e[pair[0]]=[i%2?a:b];saved.push(e[pair[0]]);});
  line('all states',ariaArrays1577.map(function(pair){return names(e[pair[0]]);}));
@@ -942,6 +944,8 @@ ariaLabelledByElements / changed style clears precision only => [["a","b"],true,
 ariaLabelledByElements / removed style clears precision only => [["a","b"],true,"auto"]
 ariaLabelledByElements / restored style cannot revive old precision => [["a","b"],true,"1234570"]
 ariaLabelledByElements / ARIA reset preserves style precision => [["c"],false,"1234567"]
+independent / owns stays absent => [false,"undefined"]
+independent / nonstandard spelling absent => false
 independent / all states => ["two","one","two","one","two","one"]
 independent / no alias => true
 independent / attribute ariaControlsElements => [["one,two,one",false],["one",true],["two",true],["one",true],["two",true],["one",true]]
@@ -959,4 +963,41 @@ independent / remove ariaLabelledByElements => ["null","null","null","null","nul
 independent / tree move replaces caches => [[false,true],[false,true],[false,true],[false,true],[false,true],[false,true]])EXPECTED";
     if (actual != expected) std::cerr << "ARIA array snapshots:\n" << actual << "\n";
     assert(actual == expected);
+
+    using Relationship = Element::AriaReferenceArray;
+    for (std::size_t i = 0; i < Element::aria_reference_array_count; ++i) {
+        const auto relationship = static_cast<Relationship>(i);
+        auto source = std::make_shared<Element>("div");
+        std::weak_ptr<Element> target_weak;
+        {
+            auto target = std::make_shared<Element>("p");
+            target_weak = target;
+            std::vector<std::shared_ptr<Element>> input{target};
+            source->set_aria_reference_elements(relationship, &input);
+        }
+        assert(target_weak.expired());
+        std::vector<std::shared_ptr<Element>> out;
+        assert(source->aria_reference_elements(relationship, out) && out.empty());
+        source->set_aria_reference_elements(relationship, nullptr);
+        assert(!source->aria_reference_elements(relationship, out) && out.empty());
+    }
+    std::weak_ptr<Element> weak_self;
+    {
+        auto self = std::make_shared<Element>("div");
+        weak_self = self;
+        std::vector<std::shared_ptr<Element>> input{self, self};
+        for (std::size_t i = 0; i < Element::aria_reference_array_count; ++i) {
+            self->set_aria_reference_elements(static_cast<Relationship>(i), &input);
+        }
+        self->set_aria_active_descendant_element(self);
+        for (std::size_t i = 0; i < Element::aria_reference_array_count; ++i) {
+            const auto relationship = static_cast<Relationship>(i);
+            std::vector<std::shared_ptr<Element>> out;
+            assert(self->aria_reference_elements(relationship, out) && out.size() == 1 && out[0] == self);
+            self->set_attribute_ns("", Element::aria_reference_array_attribute(relationship), "");
+            assert(self->aria_reference_elements(relationship, out) && out.empty());
+            assert(self->aria_active_descendant_element() == self);
+        }
+    }
+    assert(weak_self.expired());
 }

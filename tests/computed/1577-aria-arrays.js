@@ -140,6 +140,8 @@ function independent1577(){
  document.body.appendChild(e);document.body.appendChild(a);document.body.appendChild(b);a.id='one';b.id='two';
  function names(v){return v==null?String(v):v.map(function(t){return t.id;}).join(',');}
  function line(q,v){output1577.push('independent / '+q+' => '+JSON.stringify(v));}
+ line('owns stays absent',['ariaOwnsElements' in Element.prototype, typeof e.ariaOwnsElements]);
+ line('nonstandard spelling absent','ariaLabeledByElements' in Element.prototype);
  var saved=[];
  ariaArrays1577.forEach(function(pair,i){e[pair[0]]=[i%2?a:b];saved.push(e[pair[0]]);});
  line('all states',ariaArrays1577.map(function(pair){return names(e[pair[0]]);}));

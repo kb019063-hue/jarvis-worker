@@ -8,9 +8,14 @@ tree or a claim that assistive technology can read the page.
 
 ## Still open
 
-- Array-valued ARIA properties other than `ariaControlsElements`, including
-  their explicit-reference storage, scope/ancestor rules and frozen-array
-  identity. `ariaControlsElements` is implemented in
+- `ariaOwnsElements`: WAI-ARIA IDL lists this array-valued relationship, but
+  Chromium 158 still exposes no accessor. The other five browser-supported
+  arrays (`ariaDescribedByElements`, `ariaDetailsElements`,
+  `ariaErrorMessageElements`, `ariaFlowToElements`, `ariaLabelledByElements`)
+  are implemented in [Phase 1577](../phases/1577-five-more-aria-reference-arrays.md),
+  with full verification in progress: independent weak explicit lists and
+  frozen-array caches, ordered IDREFS and per-attribute native invalidation.
+  `ariaControlsElements` is implemented in
   [Phase 1533](../phases/1533-element-controls-reference-array.md): ordered
   IDREFS, explicit weak references, tree-scope filtering and cached frozen
   snapshots, measured by 130 Chromium snapshots (118 mended, 0 lost),

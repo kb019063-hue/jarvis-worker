@@ -985,6 +985,21 @@ JsObject* kind_prototype_of(const JsValue& fn, JsIntrinsics& realm) {
 } // namespace
 
 void JsInterpreter::init_builtins() {
+    // The runner's script runner: test262's $262.evalScript contract says
+    // "run source as a script", which indirect eval is not -- a script's vars
+    // are non-configurable global properties and its lexical declarations
+    // collide with the ones a previous script made (ECMA-262 §16.1.7), where
+    // an eval's var is configurable and confined to the call (§19.2.1.2).
+    // It sits beside `gc` as shell surface: non-enumerable (the bindings
+    // init_builtins defines are marked builtin below), resolved by name, and
+    // described like any library global. The test262 runner is the caller.
+    m_global_env->define("__litebird_run_script__", JsValue::make_native_function([this](const std::vector<JsValue>& args) {
+        if (args.empty()) return JsValue::make_undefined();
+        const std::string source = js_to_string(args[0]);
+        JsScriptScope script_scope;
+        return run(source);
+    }));
+
     // gc function
     m_global_env->define("gc", JsValue::make_native_function([this](const std::vector<JsValue>&) {
         // Everything this interpreter can reach is reported by its root

@@ -1,9 +1,8 @@
 # A `var()` reference is found by the token, not by the letters
 
 **Phase 1555** closes the cause [finding 1514](1514-a-var-argument-list-was-stored-verbatim.md)
-measured and left open, which [task
-847](../tasks/847-a-declaration-list-parsed-and-serialised.md) records as row 14 of what it has
-open: the substitution scanner used to find a reference by the substring `var(`, and this engine
+measured and left open, which [847](../tasks/847-a-declaration-list-parsed-and-serialised.md)
+records as row 14 of what it has open: the substitution scanner used to find a reference by the substring `var(`, and this engine
 now finds it the way the tokenizer does. Both faces of that were wrong, and in opposite
 directions. A spelling the page escaped was missed — `--x: \76 ar(--y)` is `var(--y)` to CSS
 Syntax 3 §4.3.4, and `value.find("var(")` never saw it, so the substitution never ran. A reading
@@ -67,38 +66,45 @@ different question, and the row about escapes in a property name owns it.
 
 ## What the corpora ask now
 
-`--x: foo\2d var()` was held back from both corpora next to the comment that said why. It is in,
-and so are its neighbours, at all five reads of each lane:
+`--x: foo\2d var()` was held back from both corpora next to the comment that said why.
+It is in, and so are its neighbours, at every read each lane has.
 
-* **`tools/computed/declarations.py`**: six declaration lists joined   `CUSTOM_BOUNDARIES`, the
-corpus 145 to 151 — `--x: foo\2d var(); color: red`,   `--x: \76 ar(--y); color: red`, `--x:
-var(--\79); --y: 5px; color: red`, and the   `1var(--y)`, `#var(--y)` and `@var(--y)` shapes
-that are not calls at all. The 200-case   run grades **6,017** answers with 108 excluded, 0
-disagreements and **no new ledger   line**; the expanded runs (400 cases seed 3, 1,000 cases
-seed 2) are kept green too. * **`tools/computed/style_api.py`**: four values joined `VARIABLES`,
-the vocabulary 281   to 293 operations and the pool of `var()`- and escape-bearing ones to 203 —
-the gate   `foo\2d var()` at the value door on `--x`, on `margin-top` and through the camelCase
-accessor, plus `1var(--y)`, `#var(--y)` and `@var(--y)`. The 200-case run grades   **4,403**
-with 74 excluded, 0 disagreements, **ledger still empty**. *
-**`tools/computed/vars_corpus.py`**: six question types joined the read list, 49 to 55   — `\76
-ar(--a)` substitutes, `var(--\79)` names `--y` (declared through a `style`   attribute, since
-the parse door decodes a name and the CSSOM door does not),   `foo\2d var(--a)` substitutes
-nothing, `V\41R(--a)` is `VAR(--a)` and substitutes, the   escaped empty call `\76 ar()` is
-refused at the compute door, and `margin-top:   @var(--a)` is refused as the value it is not.
-The run grades **2,981** with 0 excluded,   0 disagreements and an empty ledger.
+* **`tools/computed/declarations.py`**: six declaration lists joined `CUSTOM_BOUNDARIES`,
+  the corpus 145 to 151 — `--x: foo\2d var(); color: red`, `--x: \76 ar(--y); color: red`,
+  `--x: var(--\79); --y: 5px; color: red`, and the `1var(--y)`, `#var(--y)` and `@var(--y)`
+  shapes that are no call at all. The 200-case run grades **6,017** answers with 108
+  excluded, 0 disagreements and **no new ledger line**; the expanded runs are green too
+  (11,810 with 285 excluded at 400 cases seed 3, 29,760 with 650 at 1,000 cases seed 2).
+* **`tools/computed/style_api.py`**: four values joined `VARIABLES`, the vocabulary 281 to
+  293 operations and the `var()`- and escape-bearing ones to 203 — the gate `foo\2d var()`
+  at the value door on `--x`, on `margin-top` and through the camelCase accessor, plus
+  `1var(--y)`, `#var(--y)` and `@var(--y)`. The 200-case run grades **4,403** with 74
+  excluded, 0 disagreements, **ledger still empty**.
+* **`tools/computed/vars_corpus.py`**: six question types joined the read list, 49 to 55 —
+  `\76 ar(--a)` substitutes, `var(--\79)` names `--y` (declared through a `style` attribute,
+  since the parse door decodes a name and the object door does not), `foo\2d var(--a)`
+  substitutes nothing, `V\41R(--a)` is `VAR(--a)` and substitutes, the escaped empty call
+  `\76 ar()` is refused at the compute door, and `margin-top: @var(--a)` is refused as the
+  value it is not. The run grades **2,981** with 0 excluded, 0 disagreements and an empty
+  ledger.
+* **`tests/suites/1555-a-var-reference-is-found-by-its-token.cpp`**: the same rule under
+  `assert` — ten declarations a page writes read at five doors, and nine values a script
+  writes through `setProperty` — each measured against both references before it is stated
+  (`scratch/probe12.py`, `scratch/probe13.py`: 60 and 45 answers, none apart).
 
-Two shapes are deliberately *not* in the CSSOM lanes: `margin-top: \76 ar(--y)` and `margin-top:
-var(--\79)` are stored, and the two references write the declaration back with the escape while
-this engine writes the character it stands for (`getPropertyValue` and `cssText` both). That is
-the serialiser's rule — the same one `font`/`content` settled in Phase 961 — and finding 1514 is
-not about it, so those values are asked at the parse door, where the computed answer is what the
-row is about.
+Two shapes are deliberately *not* in the CSSOM lanes: `margin-top: \76 ar(--y)` and
+`margin-top: var(--\79)` are stored, and the two references write the declaration back with
+the escape while this engine writes the character it stands for (`getPropertyValue` and
+`cssText` both, at the script door only — through a `style` attribute this engine writes it
+as given too). That is the serialiser's rule, the one Phase 961 settled for `font` and
+`content`, and finding 1514 is not about it; the shapes are asked at the parse door, where
+the computed answer is what this row is about.
 
 ## Gates
 
 | Lane | Result |
 |---|---|
-| `make test` | 1,332 suites, 0 failures; cross-origin 114 checks, 0 failures |
+| `make test` | 1,333 suites, 0 failures; cross-origin 114 checks, 0 failures |
 | `make diff-declarations` | 6,017 graded, 108 excluded, 0 disagreements, ledger 0 lines |
 | `make diff-style-api` | 4,403 graded, 74 excluded, 0 disagreements, ledger 0 lines |
 | `make diff-vars` | 2,981 graded, 0 excluded, 0 disagreements, ledger 0 lines |
@@ -107,24 +113,22 @@ row is about.
 | `make reference-diff` | 36 pages, 321 boxes, 0 disagree |
 | the three mutation lanes | 200 perturbed: answers moved in 169 / 200 / 196 |
 
-## The ten rows this one did not close
+## The ten answers this row did not close
 
-They are the same ten on the branch base, and each belongs to another row of the table:
+They are the same ten on the branch base, and each belongs to another row:
 
-* `--x: url(var(--y))`, five reads (the `style` attribute, the rule, `cssText`, the
-  attribute, and the serialised sheet): both references refuse the declaration, this
-  engine keeps it. The question is what a url token is, which is the row `url(var())` belongs to in
-  finding 1514's list of what stays open.
+* `--x: url(var(--y))`, at five reads (the `style` attribute, the rule, `cssText`, the
+  attribute, the serialised sheet): both references refuse the declaration and this engine
+  keeps it. The question is what a url token is, which is the row `url(var())` belongs to in
+  [finding 1514](1514-a-var-argument-list-was-stored-verbatim.md)'s list of what stays open.
 * `--x: var(--y` unterminated, written to a `style` attribute: both references give the
-  reference its value, this engine refuses the declaration. The unterminated-call row, the other
-  half of the same list.
-* The serialisation of an escaped spelling, above, at `getPropertyValue` and `cssText`
-  (`\76 ar(--y)`, `var(--\79)`). The serialiser's rows, the ones that settled `font` and
-  `content` in Phase 961 and
-  the bare value in Phase 1526.
-* `--x: --var(a; b)` and `--x: --func(a; b)`: both references refuse them, this engine
-  keeps them. A dashed ident in front of a bracket, at a custom property's value door;
-  the row about a dashed ident at a custom property's value door.
-* `fill: <anything invalid>` on an SVG element answers the written text where both
-  references answer the initial `rgb(0, 0, 0)` — for `nonsense` and `foo(1)` as much as
-  for `1var(--y)`, so it is the presentation-attribute grammar and not the scanner.
+  reference its value and this engine refuses the declaration — the other half of that same
+  list.
+* The serialisation of an escaped spelling at `getPropertyValue` and `cssText`
+  (`\76 ar(--y)`, `var(--\79)`), at the script door only: the serialiser's rule, the one
+  Phase 961 settled for `font` and `content` and Phase 1526 for a bare value.
+* `--x: --var(a; b)` and `--x: --func(a; b)`, which both references refuse and this engine
+  keeps: a dashed ident in front of a bracket, at a custom property's value door.
+* `fill: <anything invalid>` on an SVG element, which answers the written text here and the
+  initial `rgb(0, 0, 0)` in both references — for `nonsense` and `foo(1)` as much as for
+  `1var(--y)`, so it is the presentation-attribute grammar and not the scanner.

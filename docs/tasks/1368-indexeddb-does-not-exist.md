@@ -61,7 +61,8 @@ which it does not do yet; step 3 is open until it does, and `put` from a
 Investigated on 29 December 2026, at `21b231ce`, because the lifetime is the one
 part of step 3 that cannot be written without deciding what the engine is to
 tell a binding. **Nothing is changed by this section**: it is the plan, and the
-next phase is the code.
+next phase is the code. Written for #1663, a document-only pull request, which
+takes no phase and no finding.
 
 **What the standard asks.** A transaction is *active* during the task that made
 it and during the task of each of its requests' handlers, and *inactive* at every

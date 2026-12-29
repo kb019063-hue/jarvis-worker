@@ -5765,9 +5765,11 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     // `aspect-ratio`'s sides are numbers, not lengths: `resolve_calc_functions`
     // would write `calc(8 * 2)` as `16.000000px`, which no number parse takes,
     // and the ratio would never reach layout (Junco's `syn_calc`, row 155).
-    // The property's own branch evaluates the calculation instead.
+    // `z-index` also evaluates its own integer math: the length substitution
+    // would turn a number into px (and reject it when a quotient is typed),
+    // losing the exact value and half-up rounding before its branch sees it.
     if ((!deferred || deferred_keeps_viewport) && val.find('(') != std::string::npos &&
-        prop != "aspect-ratio") {
+        prop != "aspect-ratio" && prop != "z-index") {
         // A percentage inside a `calc()` is a share of whatever the property
         // is measured against, and only some properties have that in the
         // cascade. A `font-size` percentage is of the inherited font size and
@@ -8599,7 +8601,7 @@ ComputedStyle StyleResolver::resolve_backdrop(const std::shared_ptr<Element>& el
 
 
 bool StyleResolver::get_inline_property(const Element& el, const std::string& prop, std::string& out) const {
-    std::string style = el.get_attribute("style");
+    std::string style = el.style_attribute_for_cascade();
     if (style.empty()) return false;
     bool found = false;
     std::string want = prop;
@@ -9430,7 +9432,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
 
     // 3. Inline style attribute
     std::vector<Declaration> inline_declarations;
-    std::string inline_style = element->get_attribute("style");
+    std::string inline_style = element->style_attribute_for_cascade();
     if (!inline_style.empty()) {
         std::string dummy_css = "* { " + inline_style + " }";
         auto sheet = CssParser::parse(dummy_css);

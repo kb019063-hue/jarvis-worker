@@ -71,6 +71,10 @@ the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
   **`Intl.Segmenter`** landed in
   [phase 1442](../phases/1442-intl-segmenter.md) for `granularity:
   "grapheme"`; `"word"` and `"sentence"` still throw a RangeError.
+  **`Intl.RelativeTimeFormat`** landed in
+  [phase 1507](../phases/1507-intl-relativetimeformat.md) for `en` and
+  `en-US` only: the three styles, numeric `auto`, and the rounding ICU
+  uses for this pattern. Other locales and `supportedLocalesOf` are not built.
 - **`Number.prototype.toLocaleString`, `BigInt.prototype.toLocaleString`,
   `Date.prototype.toLocale{,Date,Time}String`, and `Array` / `%TypedArray%`
   `toLocaleString` 2-arg forwarding** — done in

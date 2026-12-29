@@ -22,7 +22,10 @@ agreement cannot tell a renderer from a blank canvas — a pair of different
 pages that both painted the same thing is exactly the bug a "same pixels"
 check would bless. Every mismatch pair is a negative control that runs in the
 same pass as the positive ones, and `--self-test` proves the comparison goes
-red on a difference the size of one channel step.
+red on a difference the size of one channel step. The manifest's head also
+carries the pin's date, and every run says how old the copy is -- an unedited
+copy of an old commit is still an old copy (Phase 1357) -- failing past
+`--max-pin-age` when one is given.
 
 Usage
 -----
@@ -37,8 +40,9 @@ not agree are exactly the ones `tests/wpt-reftests/ledger.txt` records. Exits 1
 when a pair has newly come apart, when a recorded pair has healed and its line
 is still there, when a page could not be painted at all, or when the engine has
 started painting one picture for every page. Exits 2 when the corpus on disk is
-not the corpus that was vendored, which is the one failure mode a run of this
-directory must never be able to talk its way past.
+not the corpus that was vendored, or when that copy is older than
+`--max-pin-age` allows: the ways a run of this directory could grade a tree
+that is not the one it meant to.
 """
 
 from __future__ import annotations
@@ -46,6 +50,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import dataclasses
+import datetime
 import os
 import threading
 import re
@@ -405,6 +410,39 @@ def self_test(binary: str, viewport: str) -> int:
             ("the write repair path is not refused a stale ledger",
              not ledger_pin_mismatch(ledger_sha, "aaaaaaaaaaaa", write=True)),
         ]
+        # The head's date, on fixed days so the answers hold whenever this
+        # runs: a manifest with no `# pin:` line says its age is not known
+        # and never fails on age, a dated one ages by the calendar, and a
+        # file taken later than the pin is named. The manifest in `root`
+        # still has no pin line, which is the first case.
+        today = datetime.date.today()
+        undated_said, undated_failed = pin.pin_age_say(pin.read_pin_head(str(root)), 60)
+        fresh = today.isoformat()
+        (root / "MANIFEST.txt").write_text(
+            "# web-platform-tests/wpt at aaaaaaaaaaaa:\n"
+            f"# pin: aaaaaaaaaaaa {fresh}\n"
+            f"# later: css-color/later.html bbbbbbbbbbbb {fresh}\n"
+            "0000000000000000000000000000000000000000  same.html\n",
+            encoding="utf-8")
+        dated = pin.read_pin_head(str(root))
+        dated_said, fresh_failed = pin.pin_age_say(dated, 60)
+        stale = pin.PinHead(repo=dated.repo, commit=dated.commit,
+                            date=(today - datetime.timedelta(days=400)).isoformat())
+        _stale_said, stale_failed = pin.pin_age_say(stale, 60)
+        verdicts += [
+            ("a manifest with no date says its age is not known, and does not fail",
+             not undated_failed and any("no date" in line for line in undated_said)),
+            ("the head's repo, commit and date are read",
+             dated.repo == "web-platform-tests/wpt" and dated.commit == "aaaaaaaaaaaa"
+             and dated.date == fresh),
+            ("the age is counted in days",
+             pin.age_in_days("2026-12-03", datetime.date(2026, 12, 28)) == 25),
+            ("a copy older than the limit fails, a fresh one does not",
+             bool(stale_failed) and not fresh_failed),
+            ("a file taken later than the pin is named",
+             dated.later == [("css-color/later.html", "bbbbbbbbbbbb", fresh)]
+             and any("later:" in line for line in dated_said)),
+        ]
     width = max(len(name) for name, _ in verdicts)
     failed = 0
     print("Self-test (fabricated pairs, right answers known by construction):")
@@ -550,6 +588,10 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--write", action="store_true",
                         help="rewrite tests/wpt-reftests/ledger.txt from this run")
     parser.add_argument("--show", type=int, default=40, help="how many failures to print")
+    parser.add_argument("--max-pin-age", type=int, default=0,
+                        help="fail when the copy is older than this many days; the head of "
+                             "MANIFEST.txt says which commit it is and when, and a `# later:` "
+                             "line each file taken at a newer one (0: say its age, do not fail)")
     parser.add_argument("--explain", metavar="TEST", default="",
                         help="print what the two pages of one pair actually paint, and stop")
     parser.add_argument("--self-test", action="store_true", help="run the controls and stop")
@@ -580,6 +622,21 @@ def main(argv: list[str]) -> int:
             print(f"  {problem}", file=sys.stderr)
         print("  tools/reftests/vendor.py --check says the same thing; restore the "
               "files or re-vendor on purpose", file=sys.stderr)
+        return 2
+
+    # How old the copy is, said on every run: proving the tree unedited says
+    # nothing about its age, and a stale copy grades this engine against a
+    # standard that has moved (Phase 1357). Past the limit the run stops
+    # here, with the other corpus-identity refusals, before any page paints.
+    said, failed = pin.pin_age_say(pin.read_pin_head(root), args.max_pin_age)
+    for line in said:
+        print(line)
+    if failed:
+        for line in failed:
+            print(line, file=sys.stderr)
+        print("  re-vendor on purpose (tools/reftests/vendor.py, then "
+              "`make reftests-write`), or raise REFTTESTS_PIN_AGE in the Makefile",
+              file=sys.stderr)
         return 2
 
     recorded_pin = ledger_pin(root)

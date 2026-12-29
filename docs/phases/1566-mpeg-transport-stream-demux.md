@@ -84,6 +84,11 @@ sections handed to the parser are the standard's bytes.
   and the continuity counter appeared to jump (finding 1566).
 - `build-guillemot/test_suite` (the full unit run): **all 1341 engine
   suites passed** (344 s on this sandbox), this one included.
+- Sanitizer: `make -j2 asan-suite SUITE=tests/suites/1566-mpeg-transport-stream-demuxes.cpp`
+  was attempted here after the push and did not finish inside this
+  sandbox's window (2 cores); it was stopped rather than left to
+  thrash the machine. The sanitizer build's verdict on this suite is
+  CI's, before any merge, as the rules prescribe.
 - `python3 tools/ci/check_suites.py`: ok (the suite is one file of its
   own, in the form of its README).
 - `python3 tools/ci/check_docs.py`: 0 failures.

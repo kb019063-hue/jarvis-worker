@@ -30,13 +30,18 @@ aside, ending at the `(`. Three questions are built on it and no door writes its
 (`:547`), which is the scan with the one requirement its six callers have always had: that the
 `(` closes. `find_var_function`, the substitution's private reader, is gone.
 
-The 67 places that ask are `src/css/StyleResolver.cpp` (14, the cascade and
-`StyleResolver::resolve_var_functions`, `:7986`), `src/js/DomStyleBindings.cpp` (48, the value
-door: `setProperty`, `cssText`, `removeProperty`, `getPropertyValue`, `has_unresolvable_token`
-`:2257`, `substitute_vars` `:12891`) and `src/render/SvgRenderer.cpp` (5, the presentation
-attributes and `style=` on an SVG element). What they used to ask was `value.find("var(") !=
-std::string_view::npos`, which is a letter test and not a token test, so it could not agree with
-the grammar it was gating.
+Where the scan is read, counted on this head: `src/js/DomStyleBindings.cpp` **50** lines (the
+value door — `setProperty`, `cssText`, `removeProperty`, `getPropertyValue`,
+`has_unresolvable_token` `:2257`, `substitute_vars` `:12891`), `src/css/StyleResolver.cpp`
+**13** (the cascade and `StyleResolver::resolve_var_functions`, `:7986`),
+`src/render/SvgRenderer.cpp` **5** (the presentation attributes and `style=` on an SVG element)
+and `src/css/CssParser.cpp` **4** (the reject door, the section below): **72 lines in `src/`**,
+plus 8 inside `include/litebird/css/CssText.hpp` where the scan is called from the tests the
+header itself writes. Of those, **57 were literal `find("var(")` pre-filters** — 43 in
+`DomStyleBindings.cpp`, 11 in `StyleResolver.cpp`, 3 in `SvgRenderer.cpp` — and the rest asked
+in their own words (`scan_functions` had already written `rfind("var", 0)`, `#define var(`, an
+argument index). What a pre-filter was asking was `value.find("var(") != std::string_view::npos`,
+a letter test and not a token test, so it could not agree with the grammar it was gating.
 
 The name a reference gives is decoded too — `css_decoded_ident`
 (`include/litebird/css/CssText.hpp:524`) at the two places a `var()`'s first argument becomes a
@@ -112,6 +117,24 @@ the computed answer is what this row is about.
 | `make diff-values` | 5,626 graded, 0 excluded, 0 disagreements, ledger 0 lines |
 | `make reference-diff` | 36 pages, 321 boxes, 0 disagree |
 | the three mutation lanes | 200 perturbed: answers moved in 169 / 200 / 196 |
+
+## What the trial page said
+
+`tools/watch/try.sh --cases ': '` on a page written for this row — 37 spellings of a reference
+and its near-misses, each read at 8 doors (the attribute, a rule, a sheet, `getPropertyValue`,
+the computed `--x`, `margin-top` and `width`, and the `setProperty` door), **296 lines**, run on
+the head that carries `main` against `main` itself:
+
+```
+vartoken: 296 lines; differ from the browser: main 102, with it 50; mended 52, LOST 0
+vartoken: 37 cases; as the browser has them: main 0, with it 0; LOST 0 case(s)
+```
+
+**LOST 0**, by the line and by the case, which is what task 847 row 14 asks the trial to prove:
+nothing an agreement was keeps being given after the scan replaces it. The lines that stay
+`left` are the shapes below, plus nine `txt` lines that differ because a `\7` in my own page was
+eaten by JavaScript before either engine saw it — both engines were handed the same bytes, so
+those lines say nothing about the row.
 
 ## The ten answers this row did not close
 

@@ -2601,6 +2601,14 @@ std::unique_ptr<Expr> JsParser::parse_new() {
             auto index = parse_expression();
             consume(JsTokenType::CloseBracket, "Expected ']' after index expression.");
             callee = std::make_unique<IndexExpr>(std::move(callee), std::move(index));
+        } else if (check(JsTokenType::NoSubstitutionTemplate) || check(JsTokenType::TemplateHead)) {
+            // MemberExpression : MemberExpression TemplateLiteral -- a tagged
+            // template is a member expression, so `new tag`...`` constructs
+            // the tag with the template object first in the arguments
+            // (§13.3.2.1). The template after `new tag` used to be a separate
+            // expression, which made `new tag`...`` a construct of the tag
+            // with no arguments at all.
+            callee = parse_template(std::move(callee));
         } else {
             break;
         }
@@ -2731,6 +2739,10 @@ std::unique_ptr<Expr> JsParser::parse_template(std::unique_ptr<Expr> tag) {
         node->cooked_invalid = std::move(cooked_invalid);
         node->raw = std::move(raw);
         node->expressions = std::move(expressions);
+        if (m_source) {
+            node->source = m_source;
+            node->site_start = first.start;
+        }
         return node;
     }
 

@@ -22,9 +22,14 @@ ignored; that is not shared-memory support.
 - **SIMD** (`v128` and its instructions). A compiler told to use it makes a module
   this engine refuses. A cell of the interpreter's stack is 64 bits, so a vector
   takes two; `simd/` of the specification's suite is the measure.
-- **Threads**: shared memories, atomics, a `Module` posted to a worker
-  (`structuredClone` refuses one today, and Node's does not). It needs a memory
-  that never moves, and the bytes are a vector which does.
+- **Threads**: shared memories, atomics. It needs a memory that never moves,
+  and the bytes are a vector which does. **A `Module` now posts to a worker**
+  ([Phase 1658](../phases/1658-a-webassembly-module-crosses-a-realm.md),
+  [finding](../findings/1658-two-clone-paths-and-one-refusal.md)): the
+  structured clone carries compiled code by sharing it, in both clone paths —
+  `structuredClone` and the `postMessage` packet — so a worker instantiates the
+  page's module without recompiling the bytes. `Memory`, `Table` and `Global`
+  stay refused, which is the part that belongs to this row.
 - **The proposals of 3.0**: exceptions with `WebAssembly.Tag`, typed function
   references and garbage collection, several memories, 64-bit memories.
   **Tail calls landed in Phase 1606**

@@ -39,7 +39,9 @@ same values ([phase](../phases/1471-svg-opacity-follows-the-document-cascade.md)
 
 **Phase 1595 routes `display` and `visibility`** ([phase](../phases/1595-svg-display-visibility-follow-the-cascade.md), [finding](../findings/1595-svg-display-visibility-ignored-the-stylesheet.md)): both properties join the painter's probe cascade and the script-facing SVG hint cascade, with non-inherited `display`, inherited `visibility`, layer rollback, root SVG and `<use>`/`<symbol>` coverage.
 
-**Still open:** `stroke-dasharray` (its list grammar wants canonicalisation as a list) and percentage stroke lengths under a nested `<svg>`, which resolve against the root viewport's diagonal.
+**Phase 1639 routes `stroke-dasharray`** ([phase](../phases/1639-svg-stroke-dasharray-follows-the-cascade.md), [finding](../findings/1639-svg-stroke-dasharray-did-not-follow-the-document-cascade.md)): its comma/whitespace list grammar, computed list, variables, comments, inheritance, `all:` and layer rollback now join the painter and script-facing cascades, with presentation attributes retained as lower-priority hints. Negative literals are invalid; evaluated math is clamped to the permitted non-negative range.
+
+**Still open:** percentage stroke lengths under a nested `<svg>`, which resolve against the root viewport's diagonal rather than the nested viewport's own basis.
 
 ## Files
 
@@ -56,8 +58,10 @@ same values ([phase](../phases/1471-svg-opacity-follows-the-document-cascade.md)
 `docs/phases/1431-svg-fill-and-stroke-follow-the-document-cascade.md`,
 `docs/phases/1471-svg-opacity-follows-the-document-cascade.md`,
 `docs/phases/1595-svg-display-visibility-follow-the-cascade.md`,
-`docs/findings/1595-svg-display-visibility-ignored-the-stylesheet.md`, SVG 2 §6.4
-(Styling), §14.5 (opacity), CSS Cascade 5 §6.1.
+`docs/findings/1595-svg-display-visibility-ignored-the-stylesheet.md`,
+`docs/phases/1639-svg-stroke-dasharray-follows-the-cascade.md`,
+`docs/findings/1639-svg-stroke-dasharray-did-not-follow-the-document-cascade.md`,
+SVG 2 §6.4 (Styling), §14.5 (opacity), CSS Cascade 5 §6.1.
 
 ## Note
 

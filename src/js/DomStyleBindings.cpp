@@ -20,6 +20,7 @@
 #include "litebird/js/DomBindings.hpp"
 #include "litebird/dom/Selector.hpp"
 #include "litebird/dom/ShadowRoot.hpp"
+#include "litebird/css/ShadowParts.hpp"
 #include "litebird/dom/TreeWalk.hpp"
 #include "litebird/dom/TableCellPadding.hpp"
 #include "litebird/dom/TableLegacyHints.hpp"
@@ -315,7 +316,7 @@ bool svg_opacity_property(const std::string& property) {
 
 bool svg_hint_property(const std::string& property) {
     return property == "letter-spacing" || property == "word-spacing" || svg_opacity_property(property) ||
-           property == "display" || property == "visibility";
+           property == "stroke-dasharray" || property == "display" || property == "visibility";
 }
 
 bool svg_opacity_math(const std::string& lower) {
@@ -1099,6 +1100,9 @@ enum class ValueKind {
     LengthNoPercent,
     /// SVG geometry: `<length-percentage> | <number>` (`stroke-width`).
     LengthOrNumber,
+    /// SVG's inherited dash list: `none` or comma/whitespace separated
+    /// `<number>`, `<length>` and `<percentage>` components.
+    DashArray,
     /// `<length> <length>?` (`border-spacing`): one or two plain lengths,
     /// each canonicalised as a length, the two written back as one when the
     /// canonical texts agree (Phase 907).
@@ -1509,6 +1513,7 @@ const std::unordered_map<std::string, PropertyRule>& property_rules() {
         rules["text-underline-offset"] = {ValueKind::LengthOrAuto, {"auto"}};
         rules["text-decoration-thickness"] = {ValueKind::Length, {"auto", "from-font"}};
         rules["stroke-width"] = {ValueKind::LengthOrNumber, {}};
+        rules["stroke-dasharray"] = {ValueKind::DashArray, {"none"}};
         // `border-spacing: <length> <length>?` (CSS Table 1 §15): a negative
         // length is refused, and one component reads back one — both
         // references answer `5px` of `5px` and `0px` of `0 0`, where this
@@ -3459,6 +3464,157 @@ bool object_position_text(const std::string& text, bool written, std::string& ou
                           const Block* block = nullptr,
                           const litebird::CalcContext* context = nullptr);
 
+// CSS comments are token separators, including between two dash components.
+// Keep quoted text and escapes untouched so a comment-looking string cannot
+// become a separator; the grammar will reject strings in any event.
+bool svg_dasharray_clean_comments(const std::string& text, std::string& out) {
+    out.clear();
+    char quote = 0;
+    for (std::size_t i = 0; i < text.size();) {
+        const char c = text[i];
+        if (c == '\\') {
+            out += c;
+            if (i + 1 < text.size()) out += text[i + 1];
+            i += i + 1 < text.size() ? 2 : 1;
+            continue;
+        }
+        if (quote) {
+            out += c;
+            ++i;
+            if (c == quote) quote = 0;
+            continue;
+        }
+        if (c == '\'' || c == '"') { quote = c; out += c; ++i; continue; }
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            const std::size_t close = text.find("*/", i + 2);
+            if (close == std::string::npos) return false;
+            out += ' ';
+            i = close + 2;
+            continue;
+        }
+        out += c;
+        ++i;
+    }
+    return quote == 0;
+}
+
+// SVG 2's stroke-dasharray list. This splitter is deliberately separate from
+// split_components: commas are separators here too, while whitespace inside
+// calc() and the other math functions is not.
+std::vector<std::string> split_svg_dasharray(const std::string& value, bool& valid) {
+    std::vector<std::string> out;
+    std::string cleaned;
+    valid = false;
+    if (!svg_dasharray_clean_comments(value, cleaned)) return out;
+    std::string current;
+    int depth = 0;
+    bool comma = false;
+    const auto finish = [&]() {
+        const std::string part = trim(current);
+        current.clear();
+        if (!part.empty()) out.push_back(part);
+    };
+    for (std::size_t i = 0; i < cleaned.size(); ++i) {
+        const char c = cleaned[i];
+        if (c == '\\') {
+            current += c;
+            if (i + 1 < cleaned.size()) current += cleaned[++i];
+            continue;
+        }
+        if (c == '(') { ++depth; current += c; continue; }
+        if (c == ')') {
+            if (depth == 0) return out;
+            --depth;
+            current += c;
+            continue;
+        }
+        if (depth == 0 && (is_ascii_space(c) || c == ',')) {
+            finish();
+            if (c == ',') {
+                if (out.empty() || comma) return out;
+                comma = true;
+            }
+            continue;
+        }
+        if (c == ';' || c == '{' || c == '}' || c == '!' || c == '\'' || c == '"') return out;
+        current += c;
+        comma = false;
+    }
+    if (depth != 0 || comma) return out;
+    finish();
+    valid = !out.empty();
+    return out;
+}
+
+bool svg_dasharray_unit(const std::string& unit) {
+    static const std::unordered_set<std::string> units = {
+        "px", "em", "rem", "ex", "ch", "pt", "pc", "in", "cm", "mm", "q", "%",
+        "vw", "vh", "vmin", "vmax", "dvw", "dvh", "dvmin", "dvmax",
+        "svw", "svh", "svmin", "svmax", "lvw", "lvh", "lvmin", "lvmax"
+    };
+    return units.count(unit) != 0;
+}
+
+bool svg_dasharray_math_units(const litebird::CalcNode& node) {
+    if (node.kind == litebird::CalcNode::Dimension && !svg_dasharray_unit(node.unit)) return false;
+    for (const auto& child : node.children)
+        if (!svg_dasharray_math_units(child)) return false;
+    return true;
+}
+
+void svg_dasharray_math_shape(const litebird::CalcNode& node, bool& percentage, bool& length) {
+    if (node.kind == litebird::CalcNode::Dimension) {
+        if (node.unit == "%") percentage = true;
+        else length = true;
+    }
+    for (const auto& child : node.children) svg_dasharray_math_shape(child, percentage, length);
+}
+
+bool parse_svg_dasharray_math(const std::string& lower, litebird::CalcNode& root) {
+    if (!litebird::calc_parse(lower, root) || !svg_opacity_operator_spacing(lower)) return false;
+    const int kind = svg_opacity_classify(root);
+    return (kind == 0 || kind == 1) && svg_dasharray_math_units(root);
+}
+
+// The declaration form keeps numbers as numbers and lengths in their written
+// units, but writes the list canonically with commas. The computed-value path
+// below turns numbers and absolute lengths into px and retains percentages.
+bool normalize_svg_dasharray(const std::string& text, std::string& out) {
+    const std::string value = trim(text);
+    if (ascii_lower(value) == "none") { out = "none"; return true; }
+    bool valid = false;
+    const auto parts = split_svg_dasharray(value, valid);
+    if (!valid) return false;
+    if (parts.size() == 1 && ascii_lower(parts.front()) == "none") { out = "none"; return true; }
+    std::vector<std::string> normalized;
+    for (const auto& part : parts) {
+        const std::string lower = ascii_lower(part);
+        if (lower.empty() || lower == "none" || is_global_keyword(lower)) return false;
+        std::size_t at = 0;
+        double number = 0.0;
+        if (parse_css_number(lower, at, number)) {
+            const std::string unit = lower.substr(at);
+            if (!std::isfinite(number) || number < 0.0 || (!unit.empty() && !svg_dasharray_unit(unit)))
+                return false;
+            normalized.push_back(format_number(number == 0.0 ? 0.0 : number) + unit);
+            continue;
+        }
+        if (lower.find("calc(") == std::string::npos && lower.find("min(") == std::string::npos &&
+            lower.find("max(") == std::string::npos && lower.find("clamp(") == std::string::npos &&
+            lower.find("abs(") == std::string::npos && lower.find("sign(") == std::string::npos &&
+            lower.find("sibling-index(") == std::string::npos && lower.find("sibling-count(") == std::string::npos)
+            return false;
+        litebird::CalcNode root;
+        if (!parse_svg_dasharray_math(lower, root)) return false;
+        // A negative numeric token at the top level was rejected above. Once
+        // the component is a math function, negative terms are part of the
+        // calculation; the [0,inf] range is applied when it evaluates.
+        normalized.push_back(litebird::canonicalize_calc(lower));
+    }
+    out = join_strings(normalized, ", ");
+    return true;
+}
+
 // Checks `text` against what `property` accepts and gives it back the way
 // it is stored. False when the declaration must be dropped. EOF recovery is
 // only for a declaration's original input, not text produced by later var()
@@ -3788,6 +3944,8 @@ bool normalize_value(const std::string& property, const std::string& text, std::
             }
             return normalize_length(value, out) && (may_be_negative(property) || !is_negative_length(out));
         }
+        case ValueKind::DashArray:
+            return normalize_svg_dasharray(value, out);
         case ValueKind::LengthPair: {
             // `<length> <length>?`, one or two components (Phase 907). Each
             // is canonicalised as a length — a bare `0` is `0px`, `5.0px` is
@@ -10856,7 +11014,7 @@ bool is_inherited(const std::string& property) {
         "list-style-position", "list-style-type", "pointer-events", "quotes", "text-align", "text-indent",
         "text-transform", "white-space", "word-spacing", "word-break", "overflow-wrap", "border-collapse",
         "border-spacing", "caption-side", "tab-size", "writing-mode", "text-rendering", "caret-color",
-        "accent-color", "fill", "stroke", "fill-opacity", "stroke-opacity", "text-shadow", "hyphens", "empty-cells", "orphans", "widows",
+        "accent-color", "fill", "stroke", "stroke-dasharray", "fill-opacity", "stroke-opacity", "text-shadow", "hyphens", "empty-cells", "orphans", "widows",
         "text-align-last", "font-feature-settings", "font-kerning", "font-language-override",
         "font-optical-sizing", "font-size-adjust", "font-stretch", "color-scheme",
         "-webkit-text-fill-color", "-webkit-tap-highlight-color",
@@ -10930,7 +11088,7 @@ const char* initial_value(const std::string& property) {
         {"scroll-behavior", "auto"}, {"scroll-margin-bottom", "0px"}, {"scroll-margin-left", "0px"},
         {"scroll-margin-right", "0px"}, {"scroll-margin-top", "0px"}, {"scroll-padding-bottom", "auto"},
         {"scroll-padding-left", "auto"}, {"scroll-padding-right", "auto"}, {"scroll-padding-top", "auto"},
-        {"stroke", "none"}, {"stroke-opacity", "1"}, {"stroke-width", "1px"},
+        {"stroke", "none"}, {"stroke-dasharray", "none"}, {"stroke-opacity", "1"}, {"stroke-width", "1px"},
         {"tab-size", "8"}, {"table-layout", "auto"}, {"text-align", "start"},
         {"text-decoration-color", "currentcolor"}, {"text-decoration-line", "none"},
         {"text-decoration-style", "solid"}, {"text-decoration-thickness", "auto"},
@@ -11963,15 +12121,17 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     // CSS-wide keywords so the normal computed path answers them.
     std::vector<RawDeclaration> svg_hints;
     if (pseudo_element.empty() && element.element_namespace() == ElementNamespace::SVG) {
-        svg_hints.reserve(7);
+        svg_hints.reserve(8);
         for (const char* name : {"letter-spacing", "word-spacing", "opacity", "fill-opacity", "stroke-opacity",
-                                 "display", "visibility"}) {
+                                 "stroke-dasharray", "display", "visibility"}) {
             const std::string* attr = element.attribute(name);
             if (!attr) continue;
             const std::string raw = trim(*attr);
             const std::string lower = ascii_lower(raw);
             std::string value;
             if (std::string_view(name) == "display" || std::string_view(name) == "visibility") {
+                if (!normalize_value(name, raw, value)) continue;
+            } else if (std::string_view(name) == "stroke-dasharray") {
                 if (!normalize_value(name, raw, value)) continue;
             } else if (svg_opacity_property(name)) {
                 if (!normalize_value(name, raw, value)) continue;
@@ -12056,37 +12216,30 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     // it. Those sheets are the host's own tree's, collected the way the tree of
     // the element was, and walked in `outer_parts_mode` only.
     if (pseudo_element.empty() && !element.is_foreign() && element.has_attribute("part")) {
-        const auto* shadow = dynamic_cast<const ShadowRoot*>(root);
-        const std::shared_ptr<Element> host = shadow ? shadow->host() : nullptr;
-        const Node* outer_root = host ? tree_root_of(*host) : nullptr;
-        if (outer_root) {
-            std::string token;
-            for (const char c : element.get_attribute("part") + " ") {
-                if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') {
-                    if (!token.empty()) outer_part_names.push_back(token);
-                    token.clear();
-                } else {
-                    token += c;
-                }
-            }
-            if (!outer_part_names.empty()) {
-                outer_part_host = host.get();
-                outer_part_tree = tree_host_of(*host);
-                outer_parts_mode = true;
-                style_elements_of(realm, *outer_root);
-                for (std::size_t i = 0; i < part.style_sheets.size(); ++i) {
-                    const Element* owner = i < part.style_elements.size() ? part.style_elements[i].get() : nullptr;
-                    if (owner) {
-                        if (const std::string* type = owner->attribute("type")) {
-                            if (!DocumentStyles::is_css_type_attr(*type)) continue;
-                        }
-                        if (part.is_disabled(part.style_sheets[i].get())) continue;
-                        if (!media_text_matches(part.style_sheets[i]->media_text, owner_doc)) continue;
+        // One pass per level of the element's part names (CSS Shadow Parts §4,
+        // `exportparts`): each host's tree is walked for the rules that name
+        // those names.
+        for (const ShadowPartLevel& level : shadow_part_levels(element)) {
+            const std::shared_ptr<Element>& host = level.host;
+            const Node* outer_root = host ? tree_root_of(*host) : nullptr;
+            if (!outer_root) continue;
+            outer_part_names = level.names;
+            outer_part_host = host.get();
+            outer_part_tree = tree_host_of(*host);
+            outer_parts_mode = true;
+            style_elements_of(realm, *outer_root);
+            for (std::size_t i = 0; i < part.style_sheets.size(); ++i) {
+                const Element* owner = i < part.style_elements.size() ? part.style_elements[i].get() : nullptr;
+                if (owner) {
+                    if (const std::string* type = owner->attribute("type")) {
+                        if (!DocumentStyles::is_css_type_attr(*type)) continue;
                     }
-                    collect(*part.style_sheets[i], 1);
+                    if (part.is_disabled(part.style_sheets[i].get())) continue;
+                    if (!media_text_matches(part.style_sheets[i]->media_text, owner_doc)) continue;
                 }
-                outer_parts_mode = false;
+                collect(*part.style_sheets[i], 1);
             }
+            outer_parts_mode = false;
         }
     }
 
@@ -12495,7 +12648,7 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
             block.set("all", keyword, declaration.important);
             if (keyword == "revert-layer" && element.element_namespace() == ElementNamespace::SVG) {
                 for (const char* name : {"letter-spacing", "word-spacing", "opacity", "fill-opacity",
-                                         "stroke-opacity", "display", "visibility"})
+                                         "stroke-opacity", "stroke-dasharray", "display", "visibility"})
                     rolls_back_to_a_layer_below(name, keyword, entry);
                 for (auto it = placed.begin(); it != placed.end();) {
                     if (!svg_hint_property(it->first)) it = placed.erase(it);
@@ -14323,6 +14476,134 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         return joined;
     }
     const std::string lower = ascii_lower(value);
+    if (subject.element_namespace() == ElementNamespace::SVG && name == "stroke-dasharray") {
+        if (lower == "none") return "none";
+        bool valid = false;
+        const auto parts = split_svg_dasharray(value, valid);
+        if (!valid) return value;
+        if (parts.size() == 1 && ascii_lower(parts.front()) == "none") return "none";
+        litebird::CalcContext dash_ctx;
+        bool dash_ctx_built = false;
+        const auto dash_context = [&]() -> const litebird::CalcContext& {
+            if (!dash_ctx_built) {
+                // The declaration can have been inherited from an ancestor;
+                // its font and query context belong to that ancestor, while
+                // the percentage basis belongs to the current SVG viewport.
+                dash_ctx = make_calc_context(realm, from, font_size_px(realm, from, &block),
+                                             root_font_size(realm, from), block.orphan);
+                const auto doc = from.owner_document();
+                const double width = doc ? doc->viewport_width() : 1024.0;
+                const double height = doc ? doc->viewport_height() : 768.0;
+                dash_ctx.percent_basis = std::hypot(width, height) / std::sqrt(2.0);
+                dash_ctx_built = true;
+            }
+            return dash_ctx;
+        };
+        const auto viewport_length = [&](const std::string& unit, double number, double& px) {
+            const auto doc = from.owner_document();
+            if (!doc) return false;
+            const double width = doc->viewport_width();
+            const double height = doc->viewport_height();
+            const bool vertical = unit.find('h') != std::string::npos;
+            const bool smallest = unit.find("min") != std::string::npos;
+            const bool largest = unit.find("max") != std::string::npos;
+            if (unit.find("vw") == std::string::npos && unit.find("vh") == std::string::npos &&
+                !smallest && !largest) return false;
+            const double basis = smallest ? std::min(width, height)
+                                 : largest ? std::max(width, height)
+                                           : vertical ? height : width;
+            px = number * basis / 100.0;
+            return std::isfinite(px);
+        };
+        const auto dash_length_px = [&](const std::string& unit, double number, double& px) {
+            if (unit.empty()) { px = number; return std::isfinite(px); }
+            const std::string text = litebird::calc_exact_num_text(number) + unit;
+            if (length_px(realm, from, text, px, &block)) return std::isfinite(px);
+            if (unit == "ex" || unit == "ch") {
+                px = number * font_size_px(realm, from, &block) / 2.0;
+                return std::isfinite(px);
+            }
+            return viewport_length(unit, number, px);
+        };
+        const auto prepare_dash_math = [&](auto&& self, litebird::CalcNode& node) -> bool {
+            if (node.kind == litebird::CalcNode::Dimension && node.unit != "%") {
+                double px = 0.0;
+                if (!dash_length_px(node.unit, node.number, px)) return false;
+                node.number = px;
+                node.unit = "px";
+            }
+            for (auto& child : node.children) if (!self(self, child)) return false;
+            return true;
+        };
+        const auto invalid_dash = [&]() -> std::string {
+            // Invalid at computed-value time is `unset`: an inherited
+            // property takes its parent's computed value, not the raw calc()
+            // text and not a lower-priority declaration on this element.
+            if (!block.orphan) {
+                std::shared_ptr<Node> keep;
+                if (const Element* parent = parent_element_of(from, keep)) {
+                    Block parent_block;
+                    compute_block(realm, *parent, parent_block, tree_root_of(from));
+                    return computed_longhand(realm, *parent, parent_block, name, depth + 1);
+                }
+            }
+            return initial_value(name);
+        };
+        std::vector<std::string> computed;
+        for (const auto& part : parts) {
+            const std::string item = ascii_lower(part);
+            std::size_t at = 0;
+            double number = 0.0;
+            if (parse_css_number(item, at, number)) {
+                const std::string unit = item.substr(at);
+                if (!std::isfinite(number) || number < 0.0 || (!unit.empty() && !svg_dasharray_unit(unit)))
+                    return invalid_dash();
+                if (unit == "%") {
+                    computed.push_back(format_number(number == 0.0 ? 0.0 : number) + "%");
+                    continue;
+                }
+                double px = 0.0;
+                if (!dash_length_px(unit, number, px) || px < 0.0) return invalid_dash();
+                computed.push_back(px_text(px));
+                continue;
+            }
+            litebird::CalcNode root;
+            if (!parse_svg_dasharray_math(item, root) || !prepare_dash_math(prepare_dash_math, root)) return invalid_dash();
+            litebird::CalcTriple result;
+            if (!litebird::calc_eval(root, dash_context(), result)) return invalid_dash();
+            double used = 0.0;
+            if (result.dimension) {
+                if (!std::isfinite(result.px) || !std::isfinite(result.percent)) return invalid_dash();
+                used = result.px + result.percent * dash_context().percent_basis / 100.0;
+            } else {
+                if (!std::isfinite(result.number)) return invalid_dash();
+                used = result.number;
+            }
+            if (!std::isfinite(used)) return invalid_dash();
+            // A negative literal outside the calculation was refused above.
+            // A valid calculation is not invalid merely because its used
+            // value is negative: the painter clamps that used value to zero,
+            // while pure computed results are clamped below and a mixed
+            // length/percentage calculation remains symbolic.
+            bool percentage = false, length = false;
+            svg_dasharray_math_shape(root, percentage, length);
+            if (percentage && length && result.dimension) {
+                // Keep a mixed length/percentage calculation symbolic in the
+                // computed value; `used` above is its resolved px magnitude.
+                // The painter clamps that used value to zero, and the symbolic
+                // form retains its calculation range.
+                computed.push_back(litebird::calc_detail::serialize_root(root));
+            } else if (result.dimension) {
+                if (percentage) computed.push_back(format_number(std::max(0.0, result.percent)) + "%");
+                else computed.push_back(px_text(std::max(0.0, result.px)));
+            } else {
+                // A number component becomes an absolute length in the
+                // computed value, just like a bare number in the list.
+                computed.push_back(px_text(std::max(0.0, result.number)));
+            }
+        }
+        return join_strings(computed, ", ");
+    }
     if (subject.element_namespace() == ElementNamespace::SVG &&
         (name == "letter-spacing" || name == "word-spacing")) {
         const auto known_unit = [&](const std::string& unit, double& px) {

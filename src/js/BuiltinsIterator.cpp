@@ -1191,7 +1191,20 @@ void install_iterator_builtins(JsIntrinsics& realm) {
         std::vector<IteratorRecord> joints;
         std::vector<std::string> keys;
         for (const std::string& key : zipkeyed_key_snapshot(iterables)) {
-            if (!joint_key_enumerable_now(iterables, key)) continue;
+            // Step 12's IfAbruptCloseIterators covers the descriptor read
+            // too: an abrupt [[GetOwnProperty]] (a Proxy trap that throws)
+            // closes the iterators opened so far, in reverse order, before
+            // the error travels on — like the value read and the opening
+            // below already do.
+            bool enumerable_now = false;
+            try {
+                enumerable_now = joint_key_enumerable_now(iterables, key);
+            } catch (const std::exception& ex) {
+                if (js_is_internal_unwind(ex)) throw;
+                close_joints_throw(joints, std::vector<char>(joints.size(), 0));
+                throw;
+            }
+            if (!enumerable_now) continue;
             JsValue element;
             try {
                 element = iterables.get_property(key);

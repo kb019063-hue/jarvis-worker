@@ -2,6 +2,7 @@
 #include "litebird/js/JsOps.hpp"
 #include <stdexcept>
 #include <algorithm>
+#include <unordered_set>
 
 namespace litebird {
 
@@ -757,9 +758,19 @@ void BytecodeCompiler::emit_assign_identifier(const std::string& name) {
 void BytecodeCompiler::emit_function_value(const FunctionNode& node, const std::string* name_hint,
                                            bool is_function_expr) {
     require_simple_function(node);
-    const std::vector<std::string> params = node.simple_param_names();
+    if (node.params.size() > 255) {
+        throw std::runtime_error("Too many function parameters (>255) are not supported by the bytecode compiler");
+    }
+    const std::vector<std::string> params = node.simple_params
+        ? node.simple_param_names() : std::vector<std::string>{};
+    std::vector<std::string> param_names;
+    for (const auto& param : node.params) {
+        if (param.target) param.target->collect_names(param_names);
+    }
+    const bool needs_args = !node.simple_params || node.uses_arguments;
     auto sub_fn = std::make_shared<BytecodeFunction>(
-        node.name.empty() ? "__anon__" : node.name, static_cast<int>(params.size()));
+        node.name.empty() ? "__anon__" : node.name,
+        node.simple_params ? static_cast<int>(params.size()) : 0);
     sub_fn->length = node.length;
     sub_fn->is_arrow = node.is_arrow;
     sub_fn->is_strict = node.is_strict;
@@ -767,6 +778,7 @@ void BytecodeCompiler::emit_function_value(const FunctionNode& node, const std::
     sub_fn->is_method = node.is_method;
     sub_fn->is_async = node.is_async;
     sub_fn->is_generator = node.is_generator;
+    sub_fn->needs_args_array = needs_args;
     sub_fn->source = node.source;
     sub_fn->source_start = node.source_start;
     sub_fn->source_end = node.source_end;
@@ -786,15 +798,105 @@ void BytecodeCompiler::emit_function_value(const FunctionNode& node, const std::
         sub_compiler.add_local("this");
         sub_compiler.add_local("%new.target");
     }
+    size_t args_slot = 0;
+    if (needs_args) {
+        args_slot = sub_compiler.m_locals.size();
+        sub_compiler.add_local("");
+    }
+    const bool has_arguments_param =
+        std::find(param_names.begin(), param_names.end(), "arguments") != param_names.end();
+    if (node.uses_arguments && !node.is_arrow && !has_arguments_param) {
+        const bool is_mapped = !node.is_strict && node.simple_params &&
+                               !node.is_arrow && !node.is_method &&
+                               !node.is_generator && !node.is_async;
+        uint8_t flags = (!node.is_strict && node.simple_params) ? 1 : 0;
+        std::vector<uint8_t> map_slots;
+        if (is_mapped && !params.empty()) {
+            flags |= 2;
+            map_slots.assign(params.size(), 0);
+            std::unordered_set<std::string> seen;
+            for (size_t i = params.size(); i-- > 0;) {
+                if (!seen.insert(params[i]).second) continue;
+                const size_t param_slot = 1 + i;
+                map_slots[i] = static_cast<uint8_t>(param_slot);
+                sub_compiler.m_locals[param_slot].is_captured = true;
+            }
+        }
+        sub_compiler.emit_opcode(OpCode::OpCreateArguments);
+        sub_compiler.emit_byte(static_cast<uint8_t>(args_slot));
+        sub_compiler.emit_byte(flags);
+        sub_compiler.emit_byte(static_cast<uint8_t>(map_slots.size()));
+        for (uint8_t ms : map_slots) sub_compiler.emit_byte(ms);
+        sub_compiler.add_local("arguments");
+    }
+
+    if (!node.simple_params) {
+        std::unordered_set<std::string> predeclared;
+        for (const auto& name : param_names) {
+            if (!predeclared.insert(name).second) continue;
+            const size_t slot = sub_compiler.m_locals.size();
+            sub_compiler.emit_opcode(OpCode::OpUndefined);
+            sub_compiler.add_predeclared_local(name, false);
+            sub_compiler.emit_opcode(OpCode::OpMarkTDZ);
+            sub_compiler.emit_byte(static_cast<uint8_t>(slot));
+        }
+        for (size_t i = 0; i < node.params.size(); ++i) {
+            const auto& param = node.params[i];
+            if (param.rest) {
+                sub_compiler.emit_opcode(OpCode::OpBuildRest);
+                sub_compiler.emit_byte(static_cast<uint8_t>(args_slot));
+                sub_compiler.emit_byte(static_cast<uint8_t>(i));
+                if (param.target) sub_compiler.compile_pattern(*param.target, JsDeclKind::Let);
+                else sub_compiler.emit_opcode(OpCode::OpPop);
+                break;
+            }
+            sub_compiler.emit_opcode(OpCode::OpGetArg);
+            sub_compiler.emit_byte(static_cast<uint8_t>(args_slot));
+            sub_compiler.emit_byte(static_cast<uint8_t>(i));
+            if (param.default_value) {
+                sub_compiler.emit_opcode(OpCode::OpIsUndefined);
+                size_t keep = sub_compiler.emit_jump(OpCode::OpJumpIfFalse);
+                sub_compiler.emit_opcode(OpCode::OpPop);
+                sub_compiler.emit_opcode(OpCode::OpPop);
+                const std::string* param_hint =
+                    (param.target && param.target->kind == Pattern::Kind::Identifier)
+                        ? &param.target->name : nullptr;
+                sub_compiler.compile_expr(param.default_value.get(), param_hint);
+                size_t joined = sub_compiler.emit_jump(OpCode::OpJump);
+                sub_compiler.patch_jump(keep);
+                sub_compiler.emit_opcode(OpCode::OpPop);
+                sub_compiler.patch_jump(joined);
+            }
+            if (param.target) sub_compiler.compile_pattern(*param.target, JsDeclKind::Let);
+            else sub_compiler.emit_opcode(OpCode::OpPop);
+        }
+    }
+
+    sub_compiler.m_body_var_start = node.has_parameter_expressions
+        ? sub_compiler.m_locals.size() : 1;
+
     // The parser collects function-scoped vars, including pattern names.
     // Reserve them on entry, not conditionally as declarations execute.
+    // When `has_parameter_expressions` holds, body vars live in a distinct
+    // scope from parameter bindings (§10.2.11) and must not reuse param slots.
     for (const auto& name : node.var_names) {
-        if (sub_compiler.resolve_local(name) != -1) continue;
+        bool exists = false;
+        for (size_t i = sub_compiler.m_body_var_start; i < sub_compiler.m_locals.size(); ++i) {
+            if (sub_compiler.m_locals[i].name == name) {
+                exists = true;
+                break;
+            }
+        }
+        if (exists) continue;
         sub_compiler.emit_opcode(OpCode::OpUndefined);
         sub_compiler.add_local(name);
     }
 
     sub_compiler.compile(node.body.get());
+
+    if (sub_compiler.m_upvalues.size() > 255) {
+        throw std::runtime_error("Too many captured variables (>255) in bytecode closure");
+    }
 
     // Keep the chunk constant pure (FunctionData only, no heap cell or own
     // properties) so OpClosure produces a fresh function object with its own
@@ -837,7 +939,7 @@ int BytecodeCompiler::resolve_local(const std::string& name) {
 }
 
 int BytecodeCompiler::resolve_var_local(const std::string& name) const {
-    for (int i = static_cast<int>(m_locals.size()) - 1; i >= 0; --i) {
+    for (int i = static_cast<int>(m_locals.size()) - 1; i >= static_cast<int>(m_body_var_start); --i) {
         if (m_locals[i].depth == 0 && m_locals[i].name == name) {
             return i;
         }
@@ -888,7 +990,9 @@ std::shared_ptr<BytecodeFunction> BytecodeCompiler::compile(const BlockStmt* pro
     if (m_is_function && program) {
         // Function-body lexicals (let/const/class) enter TDZ at body depth 0,
         // and top-level function declarations hoist over parameters and vars.
-        instantiate_scope_lexicals(program->lexical_decls, program->functions, 1);
+        // When `has_parameter_expressions` holds, body declarations start at
+        // m_body_var_start so they shadow rather than overwrite parameter slots.
+        instantiate_scope_lexicals(program->lexical_decls, program->functions, m_body_var_start);
     } else if (!m_is_function && program) {
         for (const FunctionDeclStmt* fn_decl : program->functions) {
             if (!fn_decl || !fn_decl->fn) continue;
@@ -2104,18 +2208,14 @@ void BytecodeCompiler::emit_loop_jump(size_t target, bool is_break) {
     }
 }
 
-// Refuse function forms the VM does not yet support (generators, async,
-// non-simple parameters, `arguments`).
+// Refuse function forms the VM does not yet support (generators and async).
 void BytecodeCompiler::require_simple_function(const FunctionNode& node) {
     if (node.is_generator || node.is_async) {
         throw std::runtime_error("Generators and async functions are not supported by the bytecode compiler");
     }
-    if (!node.simple_params || node.uses_arguments) {
-        throw std::runtime_error("This function form is not supported by the bytecode compiler");
-    }
     // `uses_super` is no longer a blanket refusal: `delete super.x` is now
     // compiled to OpDeleteSuper, while ordinary super reads/writes still fall
-    // through to \"Unsupported expression\" and thus to the interpreter.
+    // through to "Unsupported expression" and thus to the interpreter.
 }
 
 void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hint,
@@ -2874,8 +2974,10 @@ void BytecodeCompiler::compile_call(const CallExpr* call, std::vector<size_t>* s
         throw std::runtime_error("Optional calls are not supported by the bytecode compiler");
     }
     const auto* callee_name = dynamic_cast<const IdentifierExpr*>(call->callee.get());
-    if (m_array_catch_depth && !call->optional && callee_name && callee_name->name == "eval") {
-        throw std::runtime_error("Direct eval in an array catch is not supported by the bytecode compiler");
+    if ((m_is_function || m_scope_depth > 0 || m_array_catch_depth > 0 ||
+         !m_function->global_lexicals.empty()) &&
+        !call->optional && callee_name && callee_name->name == "eval") {
+        throw std::runtime_error("Direct eval in local scope is not supported by the bytecode compiler");
     }
     const bool has_spread_arg = std::any_of(call->args.begin(), call->args.end(),
         [](const auto& arg) { return arg && arg->kind == NodeKind::Spread; });

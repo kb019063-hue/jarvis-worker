@@ -9,9 +9,12 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace litebird {
+
+class VmMappedArguments;
 
 struct CallFrame {
     const BytecodeFunction* function{nullptr};
@@ -41,6 +44,7 @@ struct CallFrame {
 class VM {
 public:
     explicit VM(std::shared_ptr<Document> doc = nullptr);
+    ~VM();
 
     JsValue interpret(std::shared_ptr<BytecodeFunction> function);
     bool running() const { return !m_frames.empty(); }
@@ -72,15 +76,23 @@ public:
     GCStats collect_garbage();
 
 private:
+    friend class VmMappedArguments;
     void init_builtins();
     bool lookup_global_property(const std::string& name, JsValue& out_value) const;
     JsValue run(size_t stop_depth = 0);
+    void enter_bytecode_frame(size_t frame_base, const BytecodeFunction* sub_fn,
+                              const JsValue* receiver, const JsValue* new_target,
+                              std::optional<JsValue> args_val);
 
     struct OpenUpvalue {
         JsValue cell;       // GC'd JS object representing this upvalue slot
         size_t frame_idx{0};
         size_t stack_slot{0};
         uint8_t local_slot{0};
+    };
+    struct UpvalueState {
+        std::vector<OpenUpvalue> open;
+        std::vector<JsValue>* stack{nullptr};
     };
 
     JsValue capture_upvalue(size_t frame_idx, size_t stack_slot, uint8_t local_slot);
@@ -114,7 +126,7 @@ private:
     std::vector<JsValue> m_stack;
     /// Currently open closure upvalues, sorted ascending by stack_slot so
     /// closing everything at or above `from_slot` pops from the back.
-    std::vector<OpenUpvalue> m_open_upvalues;
+    std::shared_ptr<UpvalueState> m_upvalue_state;
     /// The array-destructuring cursors this script left open, one per
     /// `OpIteratorInit` without its close yet. Nested patterns stack, so a
     /// default expression that destructures again opens its own cursor on

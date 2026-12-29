@@ -1576,7 +1576,7 @@ std::size_t ComputedStyle::hash() const {
         grid_column_gap != 0.0f || grid_row_gap != 0.0f || grid_auto_fit_columns ||
         gap_percent != kNoPercent || grid_column_gap_percent != kNoPercent ||
         grid_row_gap_percent != kNoPercent ||
-        !grid_auto_rows.empty() || !grid_auto_columns.empty() ||
+        !grid_auto_rows.empty() || !grid_auto_columns.empty() || grid_auto_flow != 0 ||
         !grid_named_areas.empty() || !grid_area_name.empty() ||
         grid_row_start != 0 || grid_row_end != 0 ||
         grid_column_start != 0 || grid_column_end != 0 ||
@@ -1614,6 +1614,7 @@ std::size_t ComputedStyle::hash() const {
             hash_combine(h, hash_float(d.min_px));
             hash_combine(h, hash_float(d.max_px));
         }
+        hash_combine(h, static_cast<size_t>(grid_auto_flow));
         if (!grid_area_name.empty()) hash_combine(h, std::hash<std::string>{}(grid_area_name));
         hash_combine(h, static_cast<std::size_t>(grid_row_start));
         hash_combine(h, static_cast<std::size_t>(grid_row_end));
@@ -3387,7 +3388,9 @@ static ComputedStyle::GridTrackDef parse_single_grid_track(const std::string& to
                 try { fr = std::stof(max_part.substr(0, max_part.size() - 2)); } catch (...) {}
                 def.max_fr = std::max(0.1f, fr);
             } else if (max_part == "auto") {
-                def.max_fr = 1.0f;
+                // `auto` is content-sized (CSS Grid §7.2.3), not a fraction: the
+                // same -1 maximum an implicit auto track has.
+                def.max_px = -1.0f;
             } else if (max_part.ends_with("px")) {
                 try { def.max_px = std::stof(max_part.substr(0, max_part.size() - 2)); } catch (...) {}
             } else {
@@ -3403,7 +3406,8 @@ static ComputedStyle::GridTrackDef parse_single_grid_track(const std::string& to
         try { fr = std::stof(num_part); } catch (...) {}
         def.max_fr = std::max(0.1f, fr);
     } else if (token == "auto") {
-        def.max_fr = 1.0f;
+        // Content-sized: the -1 maximum an implicit auto track has (CSS Grid §7.2.3).
+        def.max_px = -1.0f;
     } else {
         float px = 0.0f;
         try { px = std::stof(token); } catch (...) {}
@@ -3575,6 +3579,10 @@ static void parse_grid_template(std::string_view val,
 
         if (def.max_fr > 0.0f) {
             legacy_tracks.push_back(-def.max_fr);
+        } else if (def.max_px < 0.0f) {
+            // The flat list keeps `auto` as the one-fraction it has always been
+            // written as; the structured track is what sizes it now.
+            legacy_tracks.push_back(-1.0f);
         } else {
             legacy_tracks.push_back(def.min_px);
         }
@@ -6287,6 +6295,22 @@ void StyleResolver::apply_longhand(ComputedStyle& style, std::string prop, const
         } else {
             std::vector<ComputedStyle::GridAutoRowDef> rows;
             if (parse_grid_auto_rows(trimmed, rows)) style.grid_auto_rows = std::move(rows);
+        }
+    } else if (prop == "grid-auto-flow") {
+        // CSS Grid §7.7: `row`, `column` or `dense`, and the two together. An
+        // invalid value is a dropped declaration and keeps the one it had;
+        // `initial` and `unset` restore `row`.
+        std::string_view trimmed = css_trim_view(val);
+        if (trimmed == "initial" || trimmed == "unset") {
+            style.grid_auto_flow = 0;
+        } else {
+            std::string canonical;
+            if (grid_auto_flow(trimmed, canonical)) {
+                uint8_t bits = 0;
+                if (canonical.find("column") != std::string::npos) bits |= ComputedStyle::kGridFlowColumn;
+                if (canonical.find("dense") != std::string::npos) bits |= ComputedStyle::kGridFlowDense;
+                style.grid_auto_flow = bits;
+            }
         }
     } else if (prop == "grid-auto-columns") {
         // The columns' counterpart. An invalid list is a dropped declaration, as

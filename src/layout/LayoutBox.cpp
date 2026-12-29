@@ -3959,6 +3959,12 @@ void LayoutBox::layout_grid(float containing_width) {
     size_t max_placed_row = static_cast<size_t>(std::max(0, max_area_row));
     size_t auto_c = 0;
     size_t auto_r = 0;
+    // `grid-auto-flow` (CSS Grid §8.5 step 4): `column` fills a column of the
+    // explicit rows top to bottom before the next column opens, and `dense`
+    // lets an item back-fill an earlier hole, so the cursor starts again at the
+    // first cell each time.
+    const bool column_flow = (s.grid_auto_flow & ComputedStyle::kGridFlowColumn) != 0;
+    const bool dense_flow = (s.grid_auto_flow & ComputedStyle::kGridFlowDense) != 0;
 
     for (size_t i = 0; i < in_flow.size(); ++i) {
         const ComputedStyle& cs = *in_flow[i]->style;
@@ -4040,6 +4046,41 @@ void LayoutBox::layout_grid(float containing_width) {
             continue;
         }
         if (lock[i] != Lock::None) continue;
+        if (dense_flow) {
+            auto_c = 0;
+            auto_r = 0;
+        }
+        if (column_flow) {
+            // The columns of the explicit rows (a grid with none has one band),
+            // and the implicit columns made as the items need them (Chromium 158:
+            // with `column` and rows of 2, five items make a 2, 2, 1 column run
+            // with a third implicit column).
+            const size_t rows = row_span[i];
+            const size_t cols = col_span[i];
+            const size_t band = std::max<size_t>({size_t(1), s.grid_template_rows.size(), rows});
+            while (true) {
+                if (auto_r + rows > band) {
+                    auto_r = 0;
+                    auto_c++;
+                    continue;
+                }
+                if (auto_c + cols > num_cols) {
+                    num_cols = auto_c + cols;
+                    append_implicit_tracks(num_cols);
+                }
+                if (overlaps(auto_r, rows, auto_c, cols)) {
+                    auto_r++;
+                    continue;
+                }
+                break;
+            }
+            placements[i] = {auto_c, auto_c + cols, auto_r, auto_r + rows};
+            for (size_t rr = auto_r; rr < auto_r + rows; ++rr)
+                for (size_t c = auto_c; c < auto_c + cols; ++c) occupy(rr, c);
+            max_placed_row = std::max(max_placed_row, auto_r + rows);
+            auto_r += rows;
+            continue;
+        }
         const size_t cols = std::min(col_span[i], num_cols);
         const size_t rows = row_span[i];
         while (true) {
@@ -4070,7 +4111,7 @@ void LayoutBox::layout_grid(float containing_width) {
     for (size_t i = 0; i < in_flow.size(); ++i) {
         const size_t c = placements[i].c_start;
         if (c >= num_cols || placements[i].c_end != c + 1) continue;
-        if (c < explicit_cols || tracks[c].max_px >= 0.0f || tracks[c].max_fr > 0.0f) continue;
+        if (tracks[c].max_px >= 0.0f || tracks[c].max_fr > 0.0f) continue;
         col_widths[c] = std::max(col_widths[c], min_content_width(*in_flow[i], 0.0f));
     }
 

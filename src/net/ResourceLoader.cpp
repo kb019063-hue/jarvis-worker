@@ -278,11 +278,11 @@ int crl_anchor_preverify(int preverify_ok, void* store_ctx) {
     // The CRL family check_crl can raise: unable to get certificate CRL (3),
     // unable to decrypt CRL signature (5), CRL signature failure (8), CRL not
     // yet valid (11), CRL has expired (12), error in CRL next update field
-    // (13), certificate revoked (23), unable to get CRL issuer (33), key
-    // usage does not include CRL signing (35), different CRL scope (60), CRL
-    // path validation error (89).
+    // (13 in older OpenSSL, 16 in OpenSSL 3.0), certificate revoked (23),
+    // unable to get CRL issuer (33), key usage does not include CRL signing
+    // (35), different CRL scope (60), CRL path validation error (89).
     switch (error) {
-        case 3: case 5: case 8: case 11: case 12: case 13:
+        case 3: case 5: case 8: case 11: case 12: case 13: case 16:
         case 23: case 33: case 35: case 60: case 89:
             break;
         default:

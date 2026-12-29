@@ -1384,7 +1384,7 @@ TEST(intl_relativetimeformat_formats_en_gb_as_node_does) {
             eq('narrow options', JSON.stringify(new Intl.RelativeTimeFormat('en-GB', { style: 'narrow', numeric: 'auto' }).resolvedOptions()),
                '{"locale":"en-GB","style":"narrow","numeric":"auto","numberingSystem":"latn"}');
             eq('refuses ja', threw(RangeError, () => new Intl.RelativeTimeFormat('ja')), 'ok');
-            eq('refuses fr', threw(RangeError, () => new Intl.RelativeTimeFormat('fr')), 'ok');
+            eq('accepts fr', new Intl.RelativeTimeFormat('fr').format(1, 'day'), 'dans 1 jour');
             eq('en-GB unit RangeError', threw(RangeError, () => rtf('long', 'always').format(1, 'fortnight')), 'ok');
 
             if (failures.length) return 'FAIL ' + failures.join(' | ');

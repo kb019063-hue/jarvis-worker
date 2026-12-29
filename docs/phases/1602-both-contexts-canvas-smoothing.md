@@ -39,7 +39,7 @@ Adopting a canvas out of a document before disposal preserves its state.
 
 ## Verification
 
-The independent 261-reading page `tests/computed/1602-canvas-smoothing.{html,js}`
+The independent 262-reading page `tests/computed/1602-canvas-smoothing.{html,js}`
 was run against Chromium 158, a saved baseline at `786f5e2` and the fixed
 binary. It covers both interfaces, descriptors and sharing, invalid and
 cross-interface receivers before conversion, conversion order and exact
@@ -53,13 +53,15 @@ make -j2 suite SUITE=tests/suites/1602-both-contexts-canvas-smoothing.cpp
 TRY_LOT="$PWD/build/litebird" bash tools/watch/try.sh tests/computed/1602-canvas-smoothing
 ```
 
-The trial prints **261 lines; main 164 different, fixed 0; 164 mended, LOST
+The trial prints **262 lines; main 164 different, fixed 0; 164 mended, LOST
 0**. The native suite passes both interfaces, direct native field checks,
 conversion errors and realm checks, GC, removal and conversion-triggered
 removal. The renderer bridge remains for standalone callers; no renderer
 code, image filter or sampling algorithm changed. The dedicated page's
 `drawImage` control reports identical 1:1 pixels and distinct smoothed versus
-nearest 8×8 output on both interfaces.
+nearest 8×8 output on both interfaces. `make -j2 test` passes **1,364 engine
+suites and 114 cross-origin checks, 0 failures**; its monolithic run finished
+in 341 seconds.
 
 ## Cost
 

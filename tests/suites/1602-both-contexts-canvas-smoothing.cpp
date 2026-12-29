@@ -95,4 +95,9 @@ TEST(both_contexts_canvas_smoothing) {
         var x=w.document.createElement('canvas').getContext('2d');x.imageSmoothingEnabled=false;x.imageSmoothingQuality='high';
         x.imageSmoothingQuality={toString:function(){f.remove();return 'medium';}};read(x)==='true/medium'
     )JS").is_truthy());
+    assert(js.eval(R"JS(
+        var f=document.createElement('iframe');document.body.appendChild(f);var w=f.contentWindow;
+        var c=w.document.createElement('canvas'),x=c.getContext('2d');x.imageSmoothingEnabled=false;x.imageSmoothingQuality='high';
+        document.body.appendChild(c);f.remove();read(x)==='false/high'
+    )JS").is_truthy());
 }

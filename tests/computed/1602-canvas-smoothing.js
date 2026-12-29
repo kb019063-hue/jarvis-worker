@@ -92,4 +92,9 @@ q('conversion discards frame', function() {
   x.imageSmoothingQuality = {toString:function(){f.remove(); return 'medium';}};
   return read(x);
 });
+q('adoption preserves state', function() {
+  var f = document.createElement('iframe'); document.body.appendChild(f); var w = f.contentWindow;
+  var c = w.document.createElement('canvas'), x = c.getContext('2d'); x.imageSmoothingEnabled = false; x.imageSmoothingQuality = 'high';
+  document.body.appendChild(c); f.remove(); return read(x);
+});
 q('end', function() { return 'reached'; });

@@ -26,13 +26,15 @@ operate afterward, and offscreen is independent.
 ## Evidence
 
 `TRY_LOT="$PWD/build/litebird" bash tools/watch/try.sh tests/computed/1602-canvas-smoothing`
-prints **261 lines; main 164 different, fixed 0; 164 mended, LOST 0** against
+prints **262 lines; main 164 different, fixed 0; 164 mended, LOST 0** against
 Chromium 158. The native suite `tests/suites/1602-both-contexts-canvas-smoothing.cpp`
 passes; it checks receiver brands, exact conversion and errors, native
 fields, state, prototype mutation, realm identity and HTML disposal. The
-cost fixture separates equivalent primitive work (+14.33%) from the added
-conversion work (+566.06%, including previously missing Symbol throws), with
-a byte-identical baseline control within 1.02% and RSS equal at 40,460 KiB.
+full `make -j2 test` passes 1,364 suites and 114 cross-origin checks, zero
+failures. The cost fixture separates equivalent primitive work (+14.33%)
+from the added conversion work (+566.06%, including previously missing
+Symbol throws), with a byte-identical baseline control within 1.02% and RSS
+equal at 40,460 KiB.
 
 ## Still open
 

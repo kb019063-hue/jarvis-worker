@@ -1,5 +1,6 @@
-// Service workers, steps 2-4 (docs/tasks/1368-service-workers-do-not-exist.md):
-// registration, the life of a worker, its fetch events, and updates.
+// Service workers, steps 2-5 (docs/tasks/1368-service-workers-do-not-exist.md):
+// registration, the life of a worker, its fetch events, updates, and
+// messages.
 // `navigator.serviceWorker` offers `register`, `getRegistration`,
 // `getRegistrations`, `ready` and `controller`; a registration holds the
 // `installing`/`waiting`/`active` workers; a worker runs its script on a
@@ -18,8 +19,12 @@
 // otherwise waits, as `skipWaiting` expects. `register()` runs the
 // same comparison, so re-registering changed bytes updates too.
 //
-// Messages and clients.matchAll (step 5) and persistence (step 6) are
-// not here: registrations live for the process.
+// Messages and clients (step 5) cross the same threads as packets:
+// postMessage in both directions is structured-cloned at the sender
+// (transfer lists included) and materializes at the receiver, and a
+// worker enumerates its window clients with clients.matchAll/get.
+//
+// Persistence (step 6) is not here: registrations live for the process.
 
 #include "litebird/js/ServiceWorker.hpp"
 #include "litebird/js/CacheStorage.hpp"
@@ -132,6 +137,7 @@ std::string lower_path_of(const Url& url) {
 
 struct SWWorkerRecord;
 struct SWRegistrationRecord;
+struct SWContainerState;
 
 struct SWThreadControl {
     std::atomic<bool> terminated{false};
@@ -144,6 +150,7 @@ struct SWFetchRequestData {
     std::string body;
     std::unordered_map<std::string, std::string> headers;
     bool navigation{false};
+    std::string client_id;
 };
 
 // One fetch event's journey: made by the asking thread, decided by the
@@ -190,6 +197,13 @@ struct SWWorkerRecord {
     // fetch event there. Null until then (and the worker cannot be
     // controlling anyone before it is activated, which is later).
     std::function<void(const std::shared_ptr<FetchDispatchState>&, const SWFetchRequestData&)> fetch_dispatcher;
+    // Set by the worker thread once its scope exists: how to deliver
+    // a page's postMessage there (step 5). The packet is the page's
+    // structured clone; decoding happens on the worker thread, in
+    // its realm, with the sending client as the event's source.
+    std::function<void(const std::shared_ptr<JsStructuredClone>&,
+                       const std::shared_ptr<SWContainerState>&,
+                       const std::string&)> message_dispatcher;
 };
 
 struct SWRegistrationRecord {
@@ -224,6 +238,12 @@ struct SWContainerState {
     std::shared_ptr<PromiseData> ready_data;
     JsValue ready_promise;
     bool ready_resolved{false};
+    // The page realm whose navigator.serviceWorker this client is, and
+    // the client's stable id (what clients.get takes and
+    // FetchEvent.clientId carries). Both set once, at creation.
+    const JsIntrinsics* realm_key{nullptr};
+    std::string id;
+    bool focused{false};
 };
 
 struct SWRegistry {
@@ -310,6 +330,8 @@ std::shared_ptr<SWContainerState> get_or_create_container_state(
     }
     auto state = std::make_shared<SWContainerState>();
     state->origin_key = origin;
+    static std::atomic<unsigned long long> next_client_id{0};
+    state->id = "client-" + std::to_string(++next_client_id);
     state->client_url = client_url;
     state->context_fn = std::move(context_fn);
     state->loop = &EventLoop::default_loop();
@@ -351,6 +373,14 @@ public:
     std::shared_ptr<SWContainerState> state;
 };
 
+// A window client as a worker sees it (step 5): the page's container
+// state, reached through clients.matchAll/get and message sources.
+class SWClientExotic final : public JsExotic {
+public:
+    explicit SWClientExotic(std::shared_ptr<SWContainerState> state) : state(std::move(state)) {}
+    std::shared_ptr<SWContainerState> state;
+};
+
 std::shared_ptr<SWWorkerExotic> worker_of(const JsValue& value) {
     if (value.type != JsType::Object || !value.object_val || !value.object_val->exotic)
         return nullptr;
@@ -367,6 +397,12 @@ std::shared_ptr<SWContainerExotic> container_of(const JsValue& value) {
     if (value.type != JsType::Object || !value.object_val || !value.object_val->exotic)
         return nullptr;
     return std::dynamic_pointer_cast<SWContainerExotic>(value.object_val->exotic);
+}
+
+std::shared_ptr<SWClientExotic> client_of(const JsValue& value) {
+    if (value.type != JsType::Object || !value.object_val || !value.object_val->exotic)
+        return nullptr;
+    return std::dynamic_pointer_cast<SWClientExotic>(value.object_val->exotic);
 }
 
 void register_gc_roots(const std::shared_ptr<SWRegistrationRecord>& record) {
@@ -685,7 +721,8 @@ void finish_with_worker_response(const std::shared_ptr<FetchDispatchState>& disp
 }
 
 // The activated worker controlling the client at `client_url`, if any.
-std::shared_ptr<SWWorkerRecord> controller_for_client(const std::string& client_url) {
+std::shared_ptr<SWWorkerRecord> controller_for_client(
+    const std::string& client_url, std::shared_ptr<SWContainerState>* state_out = nullptr) {
     Url parsed;
     if (client_url.empty() || !Url::parse(client_url, std::string_view{}, parsed)) return nullptr;
     if (parsed.scheme != "http" && parsed.scheme != "https") return nullptr;
@@ -705,6 +742,7 @@ std::shared_ptr<SWWorkerRecord> controller_for_client(const std::string& client_
         }
     }
     if (!state) return nullptr;
+    if (state_out) *state_out = state;
     std::shared_ptr<SWWorkerRecord> worker;
     {
         std::lock_guard<std::mutex> lock(state->mutex);
@@ -860,6 +898,8 @@ void activate_claims(const std::shared_ptr<SWWorkerRecord>& worker,
                        const std::shared_ptr<SWRegistrationRecord>& record);
 void resolve_ready_containers(const std::shared_ptr<SWRegistrationRecord>& record);
 bool registration_controls_any_client(const std::shared_ptr<SWRegistrationRecord>& record);
+std::shared_ptr<JsStructuredClone> sw_clone_post_message(const JsValue& value, const JsValue& transfer_arg);
+std::vector<JsValue> packet_message_ports(JsStructuredClone& packet);
 
 void sw_thread_main(std::shared_ptr<SWWorkerRecord> worker,
                     std::shared_ptr<SWRegistrationRecord> record, std::string script_bytes) {
@@ -1028,6 +1068,223 @@ void sw_thread_main(std::shared_ptr<SWWorkerRecord> worker,
     // is posted to on this loop. It builds the FetchEvent here, in this
     // realm, calls the fetch listeners, and decides the outcome in the
     // shared dispatch state the asking thread is waiting on.
+    // Clients (step 5): the Client/WindowClient faces of this scope.
+    // A client is a window client whose record is the page's container
+    // state; wrappers are made once per client (clients.get(id) is the
+    // clients.matchAll() object, as in a browser) and rooted for this
+    // thread's loop while the thread lives.
+    JsValue client_proto = JsValue::make_object();
+    set_to_string_tag(client_proto.object_val, "Client");
+    JsValue client_ctor = js_make_native("Client", 0,
+        [](const std::vector<JsValue>&) -> JsValue {
+            js_throw_type_error("Illegal constructor");
+            return JsValue::make_undefined();
+        });
+    client_ctor.set_property("prototype", client_proto);
+    client_ctor.set_payload_captured({client_proto});
+    if (client_proto.object_val) js_define_hidden(client_proto.object_val, "constructor", client_ctor);
+    env->define("Client", client_ctor);
+
+    JsValue window_client_proto = JsValue::make_object();
+    if (window_client_proto.object_val) window_client_proto.object_val->prototype = client_proto.object_val;
+    set_to_string_tag(window_client_proto.object_val, "WindowClient");
+    JsValue window_client_ctor = js_make_native("WindowClient", 0,
+        [](const std::vector<JsValue>&) -> JsValue {
+            js_throw_type_error("Illegal constructor");
+            return JsValue::make_undefined();
+        });
+    window_client_ctor.set_property("prototype", window_client_proto);
+    window_client_ctor.set_payload_captured({window_client_proto, client_proto});
+    if (window_client_proto.object_val)
+        js_define_hidden(window_client_proto.object_val, "constructor", window_client_ctor);
+    env->define("WindowClient", window_client_ctor);
+
+    std::map<const SWContainerState*, JsValue> client_wrappers;
+    loop.add_gc_root_provider(worker.get(), [&client_wrappers](std::vector<JsValue*>& roots) {
+        for (auto& [state, wrapper] : client_wrappers) {
+            (void)state;
+            roots.push_back(&wrapper);
+        }
+    });
+    std::function<JsValue(const std::shared_ptr<SWContainerState>&)> client_wrapper =
+        [&client_wrappers, window_client_proto](const std::shared_ptr<SWContainerState>& state) {
+            const auto it = client_wrappers.find(state.get());
+            if (it != client_wrappers.end()) return it->second;
+            JsValue inst = JsValue::make_object();
+            if (inst.object_val) {
+                inst.object_val->prototype = window_client_proto.object_val;
+                inst.object_val->exotic = std::make_shared<SWClientExotic>(state);
+            }
+            client_wrappers.emplace(state.get(), inst);
+            return inst;
+        };
+
+    if (JsObject* proto = client_proto.object_val) {
+        define_proto_getter(proto, "id", [](const std::vector<JsValue>&) {
+            const auto self = client_of(JsValue::current_this());
+            if (!self)
+                js_throw_type_error("Illegal invocation: getter 'id' requires a Client receiver.");
+            std::lock_guard<std::mutex> lock(self->state->mutex);
+            return JsValue::make_string(self->state->id);
+        });
+        define_proto_getter(proto, "url", [](const std::vector<JsValue>&) {
+            const auto self = client_of(JsValue::current_this());
+            if (!self)
+                js_throw_type_error("Illegal invocation: getter 'url' requires a Client receiver.");
+            std::lock_guard<std::mutex> lock(self->state->mutex);
+            return JsValue::make_string(self->state->client_url);
+        });
+        define_proto_getter(proto, "type", [](const std::vector<JsValue>&) {
+            const auto self = client_of(JsValue::current_this());
+            if (!self)
+                js_throw_type_error("Illegal invocation: getter 'type' requires a Client receiver.");
+            return JsValue::make_string("window");
+        });
+    }
+    if (JsObject* proto = window_client_proto.object_val) {
+        define_proto_getter(proto, "frameType", [](const std::vector<JsValue>&) {
+            const auto self = client_of(JsValue::current_this());
+            if (!self)
+                js_throw_type_error("Illegal invocation: getter 'frameType' requires a WindowClient receiver.");
+            return JsValue::make_string("top-level");
+        });
+        define_proto_getter(proto, "visibilityState", [](const std::vector<JsValue>&) {
+            const auto self = client_of(JsValue::current_this());
+            if (!self)
+                js_throw_type_error("Illegal invocation: getter 'visibilityState' requires a WindowClient receiver.");
+            return JsValue::make_string("visible");
+        });
+        define_proto_getter(proto, "focused", [](const std::vector<JsValue>&) {
+            const auto self = client_of(JsValue::current_this());
+            if (!self)
+                js_throw_type_error("Illegal invocation: getter 'focused' requires a WindowClient receiver.");
+            std::lock_guard<std::mutex> lock(self->state->mutex);
+            return JsValue::make_boolean(self->state->focused);
+        });
+    }
+
+    // Worker -> page delivery (step 5): the packet materializes on the
+    // client's loop, in its realm, and its message listeners run there
+    // with this worker as the source. A packet that will not
+    // materialize is a messageerror, as dedicated workers answer.
+    auto deliver_client_message = [worker](const std::shared_ptr<SWContainerState>& state,
+                                           const std::shared_ptr<JsStructuredClone>& packet) {
+        std::string origin;
+        {
+            std::string script_url;
+            {
+                std::lock_guard<std::mutex> lock(worker->mutex);
+                script_url = worker->script_url;
+            }
+            Url parsed;
+            if (Url::parse(script_url, std::string_view{}, parsed)) {
+                origin = parsed.origin();
+                if (origin == "null") origin = "";
+            }
+        }
+        std::vector<ListenerEntry> message_listeners, error_listeners;
+        JsValue wrapper;
+        EventLoop* loop = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            wrapper = state->wrapper;
+            loop = state->loop;
+            if (const auto it = state->listeners.find("message"); it != state->listeners.end())
+                message_listeners = it->second;
+            if (const auto it = state->listeners.find("messageerror"); it != state->listeners.end())
+                error_listeners = it->second;
+        }
+        std::vector<JsRootSet> roots;
+        for (const auto& [fn, held] : message_listeners) roots.push_back(held);
+        for (const auto& [fn, held] : error_listeners) roots.push_back(held);
+        dispatch_on_loop(loop,
+            [worker, packet, message_listeners, error_listeners, wrapper, origin]() mutable {
+                JsValue data;
+                const bool ok = js_read_structured_clone(*packet, data);
+                JsValue event = make_event_js(ok ? "message" : "messageerror", wrapper);
+                event.set_property("data", ok ? data : JsValue::make_undefined());
+                event.set_property("origin", JsValue::make_string(origin));
+                event.set_property("source", worker_wrapper(worker));
+                event.set_property("ports", dom::frozen_ports(
+                    ok ? packet_message_ports(*packet) : std::vector<JsValue>{}));
+                event.set_property("lastEventId", JsValue::make_string(""));
+                call_listeners(ok ? message_listeners : error_listeners, event);
+            },
+            std::move(roots));
+    };
+
+    if (JsObject* proto = client_proto.object_val) {
+        js_define_method(proto, "postMessage", 1,
+            [deliver_client_message](const std::vector<JsValue>& args) {
+                const auto self = client_of(JsValue::current_this());
+                if (!self)
+                    js_throw_type_error("Illegal invocation: Client.prototype.postMessage requires a Client receiver.");
+                if (args.empty()) return JsValue::make_undefined();
+                auto packet = sw_clone_post_message(
+                    args[0], args.size() > 1 ? args[1] : JsValue::make_undefined());
+                deliver_client_message(self->state, packet);
+                return JsValue::make_undefined();
+            });
+    }
+    if (JsObject* proto = window_client_proto.object_val) {
+        js_define_method(proto, "focus", 0, [client_wrapper](const std::vector<JsValue>&) {
+            const auto self = client_of(JsValue::current_this());
+            if (!self)
+                js_throw_type_error("Illegal invocation: WindowClient.prototype.focus requires a WindowClient receiver.");
+            auto& registry = sw_registry();
+            std::vector<std::shared_ptr<SWContainerState>> states;
+            {
+                std::lock_guard<std::mutex> lock(registry.mutex);
+                const auto it = registry.containers.find(self->state->origin_key);
+                if (it != registry.containers.end()) states = it->second;
+            }
+            for (const auto& state : states) {
+                std::lock_guard<std::mutex> lock(state->mutex);
+                state->focused = (state == self->state);
+            }
+            return Promise::make_resolved(client_wrapper(self->state));
+        });
+        // navigate re-targets the client record (its URL and its
+        // controller follow the new URL); it does not load the page
+        // into it, there being no window machinery to load into.
+        js_define_method(proto, "navigate", 1, [client_wrapper](const std::vector<JsValue>& args) {
+            const auto self = client_of(JsValue::current_this());
+            if (!self)
+                js_throw_type_error("Illegal invocation: WindowClient.prototype.navigate requires a WindowClient receiver.");
+            if (args.empty())
+                js_throw_type_error("Failed to execute 'navigate' on 'WindowClient': 1 argument required, but only 0 present.");
+            const std::string text = url_info_text(args[0]);
+            std::string current_url;
+            {
+                std::lock_guard<std::mutex> lock(self->state->mutex);
+                current_url = self->state->client_url;
+            }
+            Url parsed;
+            if (!Url::parse(text, current_url, parsed))
+                return rejected_type("Failed to execute 'navigate' on 'WindowClient': '" + text +
+                                     "' is not a valid URL.");
+            const std::string normalized = parsed.href(true);
+            if (cache_origin_key(normalized) != self->state->origin_key)
+                return rejected_type("Failed to execute 'navigate' on 'WindowClient': the URL must be "
+                                     "same-origin with the client.");
+            std::shared_ptr<SWWorkerRecord> new_controller;
+            if (const auto record = registration_for_client(self->state->origin_key, normalized)) {
+                std::lock_guard<std::mutex> lock(record->mutex);
+                new_controller = record->active;
+            }
+            bool changed = false;
+            {
+                std::lock_guard<std::mutex> lock(self->state->mutex);
+                changed = self->state->client_url != normalized ||
+                          self->state->controller != new_controller;
+                self->state->client_url = normalized;
+                self->state->controller = new_controller;
+            }
+            if (changed) fire_controllerchange(self->state);
+            return Promise::make_resolved(client_wrapper(self->state));
+        });
+    }
+
     auto dispatch_fetch_event =
         [global_state, self_obj](const std::shared_ptr<FetchDispatchState>& dispatch,
                                  const SWFetchRequestData& reqdata) {
@@ -1055,7 +1312,7 @@ void sw_thread_main(std::shared_ptr<SWWorkerRecord> worker,
             event.set_property("composed", JsValue::make_boolean(false));
             event.set_property("defaultPrevented", JsValue::make_boolean(false));
             event.set_property("request", request_js);
-            event.set_property("clientId", JsValue::make_string(""));
+            event.set_property("clientId", JsValue::make_string(reqdata.client_id));
             event.set_property("respondWith", JsValue::make_native_function(
                 [dispatch](const std::vector<JsValue>& args) {
                     std::lock_guard<std::mutex> lock(dispatch->mutex);
@@ -1152,9 +1409,34 @@ void sw_thread_main(std::shared_ptr<SWWorkerRecord> worker,
             }
             finish_with_worker_response(dispatch, respond_value);
         };
+    // Messages from pages (step 5): decode the page's packet here, in
+    // this realm, and dispatch a message event whose source is the
+    // sending client.
+    auto dispatch_message_event =
+        [global_state, self_obj, &client_wrapper](const std::shared_ptr<JsStructuredClone>& packet,
+                                                  const std::shared_ptr<SWContainerState>& source,
+                                                  const std::string& origin) {
+            JsValue data;
+            const bool ok = packet && js_read_structured_clone(*packet, data);
+            JsValue event = make_event_js(ok ? "message" : "messageerror", self_obj);
+            event.set_property("data", ok ? data : JsValue::make_undefined());
+            event.set_property("origin", JsValue::make_string(origin));
+            event.set_property("source", source ? client_wrapper(source) : JsValue::make_null());
+            event.set_property("ports", dom::frozen_ports(
+                ok ? packet_message_ports(*packet) : std::vector<JsValue>{}));
+            event.set_property("lastEventId", JsValue::make_string(""));
+            std::vector<ListenerEntry> listeners;
+            {
+                std::lock_guard<std::mutex> lock(global_state->mutex);
+                const auto it = global_state->listeners.find(ok ? "message" : "messageerror");
+                if (it != global_state->listeners.end()) listeners = it->second;
+            }
+            call_listeners(listeners, event);
+        };
     {
         std::lock_guard<std::mutex> lock(worker->mutex);
         worker->fetch_dispatcher = dispatch_fetch_event;
+        worker->message_dispatcher = dispatch_message_event;
     }
 
     begin_activation = [worker, record, &dispatch_to_script]() {
@@ -1230,11 +1512,54 @@ void sw_thread_main(std::shared_ptr<SWWorkerRecord> worker,
                 return Promise::make_resolved(JsValue::make_undefined());
             }));
         clients.set_property("matchAll", JsValue::make_native_function(
-            [](const std::vector<JsValue>&) {
-                return Promise::make_resolved(JsValue::make_array());
+            [worker, script_url, client_wrapper](const std::vector<JsValue>& args) {
+                std::string type = "window";
+                bool include_uncontrolled = false;
+                if (!args.empty() && args[0].is_object()) {
+                    JsValue t = args[0].get_property("type");
+                    if (t.type == JsType::String && !t.to_string().empty()) type = t.to_string();
+                    include_uncontrolled = args[0].get_property("includeUncontrolled").is_truthy();
+                }
+                std::vector<JsValue> out;
+                if (type == "window" || type == "all") {
+                    auto& registry = sw_registry();
+                    std::vector<std::shared_ptr<SWContainerState>> states;
+                    {
+                        std::lock_guard<std::mutex> lock(registry.mutex);
+                        const auto it = registry.containers.find(cache_origin_key(script_url));
+                        if (it != registry.containers.end()) states = it->second;
+                    }
+                    for (const auto& state : states) {
+                        bool controlled_by_me = false;
+                        {
+                            std::lock_guard<std::mutex> lock(state->mutex);
+                            controlled_by_me = (state->controller == worker);
+                        }
+                        if (controlled_by_me || include_uncontrolled)
+                            out.push_back(client_wrapper(state));
+                    }
+                }
+                return Promise::make_resolved(JsValue::make_array(out));
             }));
         clients.set_property("get", JsValue::make_native_function(
-            [](const std::vector<JsValue>&) {
+            [script_url, client_wrapper](const std::vector<JsValue>& args) {
+                if (args.empty()) return Promise::make_resolved(JsValue::make_undefined());
+                const std::string wanted = js_to_string(args[0]);
+                auto& registry = sw_registry();
+                std::vector<std::shared_ptr<SWContainerState>> states;
+                {
+                    std::lock_guard<std::mutex> lock(registry.mutex);
+                    const auto it = registry.containers.find(cache_origin_key(script_url));
+                    if (it != registry.containers.end()) states = it->second;
+                }
+                for (const auto& state : states) {
+                    bool matches = false;
+                    {
+                        std::lock_guard<std::mutex> lock(state->mutex);
+                        matches = (state->id == wanted);
+                    }
+                    if (matches) return Promise::make_resolved(client_wrapper(state));
+                }
                 return Promise::make_resolved(JsValue::make_undefined());
             }));
         clients.set_property("openWindow", JsValue::make_native_function(
@@ -1279,7 +1604,8 @@ void sw_thread_main(std::shared_ptr<SWWorkerRecord> worker,
 
     // Mirror the SW globals onto self, as a worker scope does.
     for (const char* name : {"location", "caches", "CacheStorage", "Cache", "registration",
-                             "clients", "skipWaiting", "importScripts", "addEventListener", "removeEventListener",
+                             "Client", "WindowClient", "clients", "skipWaiting", "importScripts",
+                             "addEventListener", "removeEventListener",
                              "ServiceWorkerRegistration", "ServiceWorker", "FetchEvent",
                              "fetch", "Request", "Headers", "Response", "URL", "URLSearchParams",
                              "Blob", "File", "Event", "EventTarget", "CustomEvent", "MessageEvent"}) {
@@ -1397,6 +1723,111 @@ ResourceRequestContext container_context(const std::shared_ptr<SWContainerState>
     context.document_url = state->client_url;
     context.base_url = state->client_url;
     return context;
+}
+
+
+// ------------------------------------------------------------ postMessage
+
+// The transfer argument of a service-worker postMessage, read the way
+// the dictionary form is read elsewhere in the engine: a list, or an
+// options object carrying one as `transfer`.
+std::vector<JsValue> sw_post_message_transfer(const JsValue& arg) {
+    if (arg.is_undefined()) return {};
+    if (!arg.is_object_like())
+        js_throw_type_error("Optional transferList argument must be an iterable");
+    JsValue transfer = arg.get_property("transfer");
+    if (!transfer.is_undefined()) {
+        if (!transfer.is_object_like())
+            js_throw_type_error("Optional options.transfer argument must be an iterable");
+        return js_iterable_to_vector(transfer);
+    }
+    return js_iterable_to_vector(arg);
+}
+
+// Encode a postMessage payload while this agent owns it: the receiver
+// materializes an inert packet in its own realm, as dedicated
+// workers' messages do. A value that will not clone is a
+// DataCloneError here, at the sender, before anything is delivered.
+std::shared_ptr<JsStructuredClone> sw_clone_post_message(const JsValue& value,
+                                                         const JsValue& transfer_arg) {
+    auto packet = std::make_shared<JsStructuredClone>();
+    std::string error;
+    if (!js_write_structured_clone(value, sw_post_message_transfer(transfer_arg), *packet, error))
+        throw_dom(dom::current_realm(), "DataCloneError",
+                  error.empty() ? "The value could not be cloned." : error);
+    return packet;
+}
+
+// The ports a packet carried in its transfer list (and not inside its
+// data graph, whose nodes the read already spent): materialized here,
+// in the receiving realm, the way the clone reader materializes the
+// graph's own.
+std::vector<JsValue> packet_message_ports(JsStructuredClone& packet) {
+    std::vector<JsValue> ports;
+    dom::Realm& realm = dom::current_realm();
+    for (auto& slot : packet.transferred_ports) {
+        if (!slot) continue;
+        auto state = std::dynamic_pointer_cast<MessagePortState>(slot);
+        if (!state) continue;
+        slot.reset();
+        JsValue port_obj = realm.make("MessagePort", state);
+        {
+            std::lock_guard<std::mutex> lock(state->pending_mutex);
+            state->realm_id = realm.id;
+            state->agent_loop = &EventLoop::default_loop();
+            state->post_to_agent = post_to_current_agent();
+            state->object = port_obj;
+        }
+        ports.push_back(port_obj);
+    }
+    return ports;
+}
+
+// The client (container state) of the page realm asking to post a
+// message to a worker: the state whose wrapper was made for this
+// realm. Null when the asker has no client record (a worker posting
+// to a registration's worker, say): the message still goes, with no
+// source.
+std::shared_ptr<SWContainerState> container_for_current_realm() {
+    dom::Realm& realm = dom::current_realm();
+    const JsIntrinsics* intr = realm.intrinsics;
+    // Intrinsics are per agent, and every page of this process's test
+    // thread is one agent: the realm's document URL says which client
+    // is asking, and the realm key only breaks any remaining tie.
+    std::string doc_url;
+    if (realm.document) {
+        Url parsed;
+        if (Url::parse(realm.document->url(), std::string_view{}, parsed))
+            doc_url = parsed.href(true);
+    }
+    auto& registry = sw_registry();
+    std::vector<std::shared_ptr<SWContainerState>> candidates;
+    {
+        std::lock_guard<std::mutex> lock(registry.mutex);
+        bool from_document = false;
+        if (realm.document) {
+            const auto it = registry.containers.find(cache_origin_key(realm.document->url()));
+            if (it != registry.containers.end()) {
+                candidates = it->second;
+                from_document = true;
+            }
+        }
+        if (!from_document) {
+            for (auto& [origin, states] : registry.containers)
+                candidates.insert(candidates.end(), states.begin(), states.end());
+        }
+    }
+    if (!doc_url.empty()) {
+        for (const auto& state : candidates) {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            if (state->client_url == doc_url) return state;
+        }
+    }
+    for (const auto& state : candidates) {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        if (state->realm_key && state->realm_key == intr) return state;
+    }
+    return nullptr;
 }
 
 // The newest worker of a registration: the one an update byte-compares
@@ -1570,6 +2001,52 @@ JsValue registration_update(const std::shared_ptr<SWRegistrationRecord>& record)
         },
         js_roots({fetched}));
     return promise;
+}
+
+JsValue registration_unregister(const std::shared_ptr<SWRegistrationRecord>& record) {
+    std::vector<std::shared_ptr<SWWorkerRecord>> workers;
+    {
+        std::lock_guard<std::mutex> lock(record->mutex);
+        if (record->installing) workers.push_back(record->installing);
+        if (record->waiting) workers.push_back(record->waiting);
+        if (record->active) workers.push_back(record->active);
+    }
+    // Clients these workers controlled become uncontrolled.
+    {
+        auto& registry = sw_registry();
+        std::vector<std::shared_ptr<SWContainerState>> states;
+        {
+            std::lock_guard<std::mutex> lock(registry.mutex);
+            const auto it = registry.containers.find(record->origin_key);
+            if (it != registry.containers.end()) states = it->second;
+        }
+        for (const auto& state : states) {
+            bool cleared = false;
+            {
+                std::lock_guard<std::mutex> lock(state->mutex);
+                if (std::find(workers.begin(), workers.end(), state->controller) != workers.end()) {
+                    state->controller = nullptr;
+                    cleared = true;
+                }
+            }
+            if (cleared) fire_controllerchange(state);
+        }
+    }
+    // Redundant workers terminate their threads; the last one erases
+    // the registration itself.
+    for (const auto& worker : workers) make_worker_redundant(worker, record);
+    if (workers.empty()) erase_registration(record);
+    // Nothing roots the registration any more: without this its
+    // wrapper (and the realm graphs it reaches) would be held for the
+    // life of the process, as every other registration's is. An
+    // update() that revives the record re-registers the provider
+    // when a wrapper is next asked for.
+    EventLoop::default_loop().remove_gc_root_provider(record.get());
+    {
+        std::lock_guard<std::mutex> lock(record->mutex);
+        record->gc_provider_registered = false;
+    }
+    return Promise::make_resolved(JsValue::make_boolean(true));
 }
 
 JsValue container_register(const std::shared_ptr<SWContainerState>& state,
@@ -1840,6 +2317,12 @@ void build_sw_protos(JsValue& container_proto, JsValue& registration_proto, JsVa
                 js_throw_type_error("Illegal invocation: ServiceWorkerRegistration.prototype.update requires a ServiceWorkerRegistration receiver.");
             return registration_update(self->record);
         });
+        js_define_method(proto, "unregister", 0, [](const std::vector<JsValue>&) {
+            const auto self = registration_of(JsValue::current_this());
+            if (!self)
+                js_throw_type_error("Illegal invocation: ServiceWorkerRegistration.prototype.unregister requires a ServiceWorkerRegistration receiver.");
+            return registration_unregister(self->record);
+        });
         define_event_target_methods(
             proto, "ServiceWorkerRegistration",
             [](const JsValue& self_value, const std::vector<JsValue>& args) {
@@ -1854,6 +2337,49 @@ void build_sw_protos(JsValue& container_proto, JsValue& registration_proto, JsVa
 
     // ------------------------------------------------------------------ worker
     if (JsObject* proto = worker_proto.object_val) {
+        // Page -> worker (step 5): clone here, on the sender's agent,
+        // and hand the packet to the worker thread's dispatcher. A
+        // redundant worker (or one whose scope is not up yet) drops
+        // the message silently, as a terminated worker does.
+        js_define_method(proto, "postMessage", 1, [](const std::vector<JsValue>& args) {
+            const auto self = worker_of(JsValue::current_this());
+            if (!self)
+                js_throw_type_error("Illegal invocation: ServiceWorker.prototype.postMessage requires a ServiceWorker receiver.");
+            if (args.empty()) return JsValue::make_undefined();
+            auto packet = sw_clone_post_message(
+                args[0], args.size() > 1 ? args[1] : JsValue::make_undefined());
+            const auto& worker = self->worker;
+            std::function<void(const std::shared_ptr<JsStructuredClone>&,
+                               const std::shared_ptr<SWContainerState>&,
+                               const std::string&)> dispatcher;
+            EventLoop* loop = nullptr;
+            bool redundant = false;
+            {
+                std::lock_guard<std::mutex> lock(worker->mutex);
+                redundant = worker->state == "redundant";
+                dispatcher = worker->message_dispatcher;
+                loop = worker->loop;
+            }
+            if (redundant || !dispatcher || !loop) return JsValue::make_undefined();
+            auto source = container_for_current_realm();
+            std::string origin;
+            if (source) {
+                std::string url;
+                {
+                    std::lock_guard<std::mutex> lock(source->mutex);
+                    url = source->client_url;
+                }
+                Url parsed;
+                if (Url::parse(url, std::string_view{}, parsed)) {
+                    origin = parsed.origin();
+                    if (origin == "null") origin = "";
+                }
+            }
+            loop->post_task([dispatcher, packet, source, origin]() {
+                dispatcher(packet, source, origin);
+            });
+            return JsValue::make_undefined();
+        });
         define_proto_getter(proto, "scriptURL", [](const std::vector<JsValue>&) {
             const auto self = worker_of(JsValue::current_this());
             if (!self)
@@ -1963,9 +2489,16 @@ SWInterceptResult service_worker_intercept_fetch(
     if (!Url::parse(url, std::string_view{}, parsed) ||
         (parsed.scheme != "http" && parsed.scheme != "https"))
         return {};
-    const auto worker = controller_for_client(context.document_url);
+    std::shared_ptr<SWContainerState> state;
+    const auto worker = controller_for_client(context.document_url, &state);
     if (!worker) return {};
-    return dispatch_fetch_to_worker(worker, SWFetchRequestData{url, method, body, headers, false});
+    std::string client_id;
+    if (state) {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        client_id = state->id;
+    }
+    return dispatch_fetch_to_worker(
+        worker, SWFetchRequestData{url, method, body, headers, false, client_id});
 }
 
 SWInterceptResult service_worker_intercept_navigation(const std::string& url) {
@@ -1999,7 +2532,13 @@ SWInterceptResult service_worker_intercept_navigation(const std::string& url) {
         }
     }
     if (changed) fire_controllerchange(state);
-    return dispatch_fetch_to_worker(worker, SWFetchRequestData{normalized, "GET", "", {}, true});
+    std::string client_id;
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        client_id = state->id;
+    }
+    return dispatch_fetch_to_worker(
+        worker, SWFetchRequestData{normalized, "GET", "", {}, true, client_id});
 }
 
 ServiceWorkerGlobals install_service_worker_builtins() {
@@ -2052,6 +2591,7 @@ JsValue make_service_worker_container(const std::string& client_url,
     }
     {
         std::lock_guard<std::mutex> lock(state->mutex);
+        if (!state->realm_key) state->realm_key = &JsIntrinsics::get();
         state->wrapper = inst;
     }
     {

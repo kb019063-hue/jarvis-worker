@@ -1721,7 +1721,12 @@ void sw_thread_main(std::shared_ptr<SWWorkerRecord> worker,
             {
                 std::lock_guard<std::mutex> lock(record->mutex);
                 if (activate_now) {
-                    record->installing = nullptr;
+                    // The installing slot clears when activation
+                    // settles and the worker becomes active (the
+                    // spec's order): until then this worker is still
+                    // the registration's installing worker, state
+                    // "activating" -- clearing here would leave a
+                    // window with no worker in any slot at all.
                 } else {
                     replaced_waiting = record->waiting;
                     record->waiting = worker;

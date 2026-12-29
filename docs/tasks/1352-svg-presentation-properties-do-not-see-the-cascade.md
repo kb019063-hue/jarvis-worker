@@ -28,9 +28,16 @@ order. Paint inheritance and `currentColor` reach descendants and use instances
 ([phase](../phases/1431-svg-fill-and-stroke-follow-the-document-cascade.md),
 [finding](../findings/1431-svg-fill-and-stroke-did-not-follow-the-document-cascade.md)).
 
-**Still open:** route the other SVG presentation properties (including
-`opacity`) through the same cascade, keeping SVG-only properties that
-`ComputedStyle` does not model.
+Phase 1471 routes **`opacity`, `fill-opacity` and `stroke-opacity`** through
+the document cascade. `opacity` is non-inherited and applied once to the whole
+element or group; the two paint opacities inherit. Presentation hints remain
+below author declarations, including rollback, and computed style exposes the
+same values ([phase](../phases/1471-svg-opacity-follows-the-document-cascade.md),
+[finding](../findings/1471-svg-opacity-did-not-follow-the-document-cascade.md)).
+
+**Phase 1521 routes the stroke geometry and `fill-rule`** ([phase](../phases/1521-svg-stroke-geometry-follows-the-cascade.md), [finding](../findings/1521-svg-stroke-geometry-ignored-the-stylesheet.md)): `stroke-width`, `stroke-dashoffset` (lengths canonicalised to px against font, root and the viewport diagonal), `stroke-miterlimit` (a number), `stroke-linecap`, `stroke-linejoin` and `fill-rule` (keywords) join the probe machinery — hints below author rules, `all:` expanded, inheritance and rollback as for fill. Suite 1471's two `all:` cases pin `stroke-width:6` after the `all:`, since `all:` now honestly resets the width to 1px under them.
+
+**Still open:** `stroke-dasharray` (its list grammar wants canonicalisation as a list), `display` and `visibility` on SVG elements (still attribute-and-inline only in the painter), and percentage stroke lengths under a nested `<svg>`, which resolve against the root viewport's diagonal.
 
 ## Files
 
@@ -44,8 +51,9 @@ order. Paint inheritance and `currentColor` reach descendants and use instances
 `docs/phases/1352-letter-spacing-and-word-spacing-reach-svg-text.md`,
 `docs/phases/1366-svg-font-size-follows-the-document-cascade.md`,
 `docs/phases/1428-svg-text-spacing-follows-the-document-cascade.md`,
-`docs/phases/1431-svg-fill-and-stroke-follow-the-document-cascade.md`, SVG 2 §6.4
-(Styling), CSS Cascade 5 §6.1.
+`docs/phases/1431-svg-fill-and-stroke-follow-the-document-cascade.md`,
+`docs/phases/1471-svg-opacity-follows-the-document-cascade.md`, SVG 2 §6.4
+(Styling), §14.5 (opacity), CSS Cascade 5 §6.1.
 
 ## Note
 

@@ -34,7 +34,9 @@ number, so the diff lanes (`diff-computed`, `diff-style-api`,
 ## Files
 
 `include/litebird/css/Calc.hpp` (`calc_num_text`), `src/js/DomStyleBindings.cpp`
-(`format_number`)
+(`format_number`). Phase 1473 also uses `include/litebird/dom/Element.hpp`,
+`src/dom/Node.cpp`, `src/js/DomNodeBindings.cpp` and `src/css/StyleResolver.cpp`
+for the exact inline value.
 
 **Done in Phase 1284**
 ([phase](../phases/1284-six-significant-digits.md),
@@ -81,13 +83,20 @@ a length of a million or more written without an exponent. The eight of Phase
 1284's readings are five `opacity` and three `line-height`, and `zoom` and the
 two flex factors were already right.
 
-### An integer calculation above a million cannot hold both texts
+### ~~An integer calculation above a million cannot hold both texts~~
 
-`z-index: calc(1234567)` reads `calc(1234567)` here and `calc(1.23457e+06)` in
-the browser, while the computed value is `1234567` in both: the browser writes
-six digits *and* computes the exact integer, a pair this engine's folded text
-cannot hold, and the computed value is the one it keeps right. Four readings,
-named in Phase 1284.
+**Done in Phase 1473**
+([phase](../phases/1473-large-integer-calculations-keep-their-value.md),
+[finding](../findings/1473-large-integer-calculations-keep-their-value.md),
+suite `tests/suites/1473-large-integer-calculations-keep-their-value.cpp`).
+`z-index: calc(1234567)` now reads `calc(1.23457e+06)` and computes `1234567`;
+`calc(1234567.4)` and `calc(1234567.6)` share that public spelling but compute
+`1234567` and `1234568`. The exact number is separate from the public text in
+inline declarations, stylesheet rules, clones and the layout resolver. Plain
+integer tokens still keep their own digits.
 
-Measured 20 December 2026 by Phase 1284 on `main` `b449249` and on its branch,
-against Chromium 158.0.0 through `tools/watch/chrome.sh`.
+Originally measured 20 December 2026 by Phase 1284 on `main` `b449249` and on
+its branch; Phase 1473 remeasured against Chromium 158.0.0 through
+`tools/watch/chrome.sh`. No item remains open for this row. The separate
+`order` computed serialization and browser storage limits for `column-count`
+and `orphans` noted in Phase 1361 are not changed here.

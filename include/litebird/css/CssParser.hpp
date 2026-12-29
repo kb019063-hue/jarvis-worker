@@ -73,6 +73,26 @@ std::size_t matching_close_brace(std::string_view text, std::size_t open);
 /// The index just past the `;` that ends the declaration at `from`, outside
 /// brackets, braces and strings; the end of `text` when there is none.
 std::size_t declaration_end(std::string_view text, std::size_t from);
+/// CSS Variables 1 §3, on what a `var()` call may hold. Two readings, and both
+/// are the end of a declaration rather than a value inside one: a semicolon at
+/// the top level of a variable's argument list (`--x: var(--y, 1px; 2px)`) ends a
+/// value instead of filling in a fallback, and a call with nothing before its
+/// first comma (`var()`, `var(,)`, `var( , 1px)`) names no property to
+/// substitute. jsdom 31.0.0 and Chromium 158.0.0 drop the declaration for either,
+/// at the `style` attribute, at a `cssText` write, in a sheet and through
+/// `setProperty` alike. The semicolon has to sit in the innermost frame open at
+/// it, and that frame has to be a `var(` call — so `func(a; b)` and
+/// `--x: { a: b }` stay (a block, a bracket and a plain parenthesis are not
+/// `var`), while `(var(a; b))`, `{ var(a; b) }` and `url(var(a;b))` do not. The
+/// name has to be `var` exactly, and it is read as a token: whichever way the page
+/// spells its case, with an escape spelling the character it stands for, and with
+/// the bracket standing at the end of the run and not after a number, an at-keyword
+/// or a hash — so `V\41R(a; b)` is `VAR(a; b)` and is refused, while `1var(a; b)`,
+/// `@var(a; b)` and `#var(a; b)` are ordinary text and are kept. It is the scan of
+/// `css_variable_call_at` in `litebird/css/CssText.hpp`, which the substitution
+/// reads through too: a value cannot be refused at one door for a reference that
+/// the same letters make at another.
+bool variable_call_invalid(std::string_view text);
 
 /// CSS Nesting: the prelude of a nested at-rule, written `@keyword rest` with
 /// white space and comments stripped around it. `keyword` is the at-keyword
@@ -99,6 +119,24 @@ public:
     /// the half `supports_condition_holds` answers no to for free; the CSSOM
     /// needs it on its own to decide whether the block exists.
     static bool supports_condition_valid(std::string_view cond);
+
+    /// What an `@import` says after its URL, CSS Cascading 5 §4.1: `layer` or
+    /// `layer(name)`, then `supports(...)`, then a media list. A malformed
+    /// layer or supports makes the import invalid. `supports` is the text as
+    /// written inside the parentheses; `layer` is the name, empty for the bare
+    /// anonymous `layer`. Comments are not part of any of it.
+    struct ImportConditions {
+        bool layered{false};
+        std::string layer;
+        bool supported{false};
+        std::string supports;
+        std::string media;
+    };
+    static bool parse_import_conditions(std::string_view after_url, ImportConditions& out);
+    /// The condition a `supports(...)` of an `@import` means: a declaration
+    /// `prop: value` is `(prop: value)`, and a condition (`not (...)`, `(...)`,
+    /// `selector(...)`) is as written.
+    static std::string import_supports_condition(std::string_view as_written);
 
     /// Is this a declaration, or a condition over declarations, that this
     /// engine understands? The one evaluator behind `@supports (...) { }` and

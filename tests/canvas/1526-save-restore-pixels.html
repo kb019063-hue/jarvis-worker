@@ -1,0 +1,21 @@
+<!doctype html><meta charset="utf-8"><style>html,body{margin:0;background:white}canvas{display:block}</style><canvas id="c" width="800" height="600"></canvas><script>
+var out=document.getElementById('c').getContext('2d');out.fillStyle='white';out.fillRect(0,0,800,600);
+function paint(x){
+ x.fillStyle='white';x.fillRect(0,0,800,300);
+ // transform stack: inside the save the rect lands translated, after restore it does not
+ x.save();x.translate(50,50);x.fillStyle='#ff0000';x.fillRect(0,0,80,80);x.restore();
+ x.fillStyle='#00ff00';x.fillRect(150,50,80,80);
+ // deleted own mirror: save captures the native colour, restore reapplies it
+ x.fillStyle='#ff0000';delete x.fillStyle;x.save();x.fillStyle='#0000ff';x.restore();x.fillRect(250,50,80,80);
+ // clip inside save, gone after restore: red clipped half, blue full half
+ x.save();x.beginPath();x.rect(350,50,40,80);x.clip();x.fillStyle='#ff0000';x.fillRect(350,50,80,80);x.restore();
+ x.fillStyle='#0000ff';x.fillRect(390,50,40,80);
+ // translucent colour survives the round trip
+ x.fillStyle='rgba(255,0,0,0.5)';x.save();x.fillStyle='#00ff00';x.restore();x.fillRect(450,50,80,80);
+ // nested saves unwind level by level
+ x.fillStyle='#000001';x.save();x.fillStyle='#000002';x.save();x.fillStyle='#000003';x.fillRect(550,50,80,80);
+ x.restore();x.fillRect(550,150,80,80);x.restore();x.fillRect(550,250,80,80);
+}
+var b=new OffscreenCanvas(800,300),x=b.getContext('2d');paint(x);out.putImageData(x.getImageData(0,0,800,300),0,0);
+var a=document.createElement('canvas');a.width=800;a.height=300;paint(a.getContext('2d'));out.drawImage(a,0,300);
+</script>

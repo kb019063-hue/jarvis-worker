@@ -28,7 +28,12 @@ JsValue require_object(const JsValue& value, const char* where) {
     return value;
 }
 
-std::vector<JsValue> array_like_to_vector(const JsValue& value) {
+// `type_error_prototype` is the installing realm's %TypeError.prototype%
+// when the caller is a realm's own built-in (Function.prototype.apply): the
+// refusal is that realm's TypeError, whatever realm is current when it runs.
+// Null keeps the current realm's, which is what the other callers (Reflect)
+// have always thrown.
+std::vector<JsValue> array_like_to_vector(const JsValue& value, JsObject* type_error_prototype = nullptr) {
     if (value.is_nullish()) return {};
     if (value.is_array() &&
         (!value.object_val ||
@@ -36,7 +41,12 @@ std::vector<JsValue> array_like_to_vector(const JsValue& value) {
         // CreateListFromArrayLike reads every place, holes included, as undefined.
         return value.array_snapshot();
     }
-    if (!value.is_object_like()) js_throw_type_error("CreateListFromArrayLike called on non-object");
+    if (!value.is_object_like()) {
+        if (type_error_prototype) {
+            js_throw_type_error("CreateListFromArrayLike called on non-object", type_error_prototype);
+        }
+        js_throw_type_error("CreateListFromArrayLike called on non-object");
+    }
     std::vector<JsValue> out;
     double length = js_to_integer(js_to_number(value.get_property("length")));
     for (double i = 0; i < length; ++i) out.push_back(value.get_property(js_number_to_string(i)));
@@ -1963,6 +1973,37 @@ bool js_create_data_property(JsValue object, const std::string& key, const JsVal
     return define_parsed_descriptor(object, key, parsed, /*should_throw=*/false);
 }
 
+void js_create_data_property_or_throw(JsValue object, const std::string& key, const JsValue& value) {
+    ensure_definition_target_is_same_origin(object);
+    size_t index = 0;
+    if (object.is_array() && object.object_val->klass != ObjectClass::Arguments && parse_array_index(key, index)) {
+        if (!js_create_array_data_property(object, index, value)) {
+            js_throw_type_error("Cannot create property '" + key + "'");
+        }
+        return;
+    }
+    // Throw on: the refusal speaks in its own words. A proxy answers through
+    // define_from_descriptor with the flag carried — the falsish sentence is
+    // the trap's own (`'defineProperty' on proxy: trap returned falsish for
+    // property '0'`, measured against Node v22.22.3) — so the descriptor is
+    // built in the shape the proxy path reads, before the ordinary record.
+    if (js_value_is_proxy(object)) {
+        JsValue descriptor = JsValue::make_object();
+        descriptor.define_property("value", value, PropertyMap::Default);
+        descriptor.define_property("writable", JsValue::make_boolean(true), PropertyMap::Default);
+        descriptor.define_property("enumerable", JsValue::make_boolean(true), PropertyMap::Default);
+        descriptor.define_property("configurable", JsValue::make_boolean(true), PropertyMap::Default);
+        (void)define_from_descriptor(object, key, descriptor, /*should_throw=*/true);
+        return;
+    }
+    // This is an internal descriptor record, not a JavaScript descriptor
+    // object whose missing fields could read author-defined getters.
+    PropertyDescriptorRecord parsed;
+    parsed.value = {true, value};
+    parsed.writable = parsed.enumerable = parsed.configurable = {true, JsValue::make_boolean(true)};
+    define_parsed_descriptor(object, key, parsed, /*should_throw=*/true);
+}
+
 void install_object_builtins(JsIntrinsics& realm) {
     // ---- Object.prototype -------------------------------------------------
     JsObject* op = realm.object_proto;
@@ -2653,16 +2694,22 @@ void install_object_builtins(JsIntrinsics& realm) {
     JsObject* fp = realm.function_proto;
     fp->klass = ObjectClass::Function;
 
-    js_define_method(fp, "call", 1, [](Args args) {
+    // The refusals below are this realm's TypeErrors: `otherRealm`'s
+    // Function.prototype.apply, called from here, owes its caller its own
+    // realm's error (test262's cross-realm apply tests), and the current
+    // realm at call time is the caller's, not apply's. Captured at install,
+    // as the Error.prototype.stack setter captures its home.
+    JsObject* type_error_proto = realm.error_protos[static_cast<int>(JsErrorKind::TypeError)];
+    js_define_method(fp, "call", 1, [type_error_proto](Args args) {
         JsValue fn = self();
-        if (!fn.is_function()) js_throw_type_error("Function.prototype.call called on a non-function");
+        if (!fn.is_function()) js_throw_type_error("Function.prototype.call called on a non-function", type_error_proto);
         std::vector<JsValue> rest(args.size() > 1 ? args.begin() + 1 : args.end(), args.end());
         return fn.call_with_this(js_arg(args, 0), rest);
     });
-    js_define_method(fp, "apply", 2, [](Args args) {
+    js_define_method(fp, "apply", 2, [type_error_proto](Args args) {
         JsValue fn = self();
-        if (!fn.is_function()) js_throw_type_error("Function.prototype.apply called on a non-function");
-        return fn.call_with_this(js_arg(args, 0), array_like_to_vector(js_arg(args, 1)));
+        if (!fn.is_function()) js_throw_type_error("Function.prototype.apply called on a non-function", type_error_proto);
+        return fn.call_with_this(js_arg(args, 0), array_like_to_vector(js_arg(args, 1), type_error_proto));
     });
     js_define_method(fp, "bind", 1, [](Args args) {
         JsValue target = self();

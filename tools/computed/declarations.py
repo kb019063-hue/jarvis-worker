@@ -109,15 +109,59 @@ BOUNDARIES = (
 )
 
 #: Custom properties preserve token streams that ordinary declarations reject.
-# Block-valued declarations and a repeated custom property after another name
-# are held back: the references agree but Litebird currently serializes them
-# differently. Keep each out until that engine behavior can be fixed and tested.
+# A repeated custom property after another name is held back: the references
+# agree but Litebird currently emits it in a different CSSOM order.
+# So is a comment inside a custom property's value, at any door: the token
+# stream is what the references keep and this engine strips, which is
+# docs/tasks/1315-comment-token-boundaries.md, and the `setProperty` door
+# refusing a value with a top-level semicolon (`--x: {a}; color: red`), which
+# is the value parser and not this list.
+#
+# The block-valued lists joined the corpus with the nest level of
+# `parse_declarations` turned on for the doors a page writes through:
+# `--x: { a: b; c: d }` is one declaration whose value is the block, and a `}`
+# with nothing open is the parse error that drops the declaration it sits in.
+#
+# The `var()` calls joined them with the argument scan of CSS Variables 1 §3
+# turned on in both parsers: a semicolon at the top level of a variable's
+# argument list ends the value instead of filling in a fallback, and a call with
+# nothing to substitute is not a call, so either one leaves no declaration.
+# `--x: func(a;b)` and `--x: (a; b)` are the controls — a plain function and a
+# parenthesis are not a variable — and the ordinary property next to a custom one
+# is the cascade's side of it: the width is the page's own, not the fallback.
 CUSTOM_BOUNDARIES = (
     "--x: red; color: var(--x)", "--x: func(a;b)",
     '--x: "a;b:c"', "--x: !important", "--x: red !important",
     "--x: ;", "--x: {}", "--x: {", "--x: (a; b)",
     "--x: red; --x: blue", "--x: red; --X: blue",
     "--x: red!important", "--x: red ! important",
+    "--x: { a: b; c: d }", "--x: {a; top: 7px}", "--x: [a; b]",
+    "--x: {{a; b}}", "--x: a} b; color: red",
+    "--x: var(--y, 1px; 2px)", "--x: calc(var())", "--x: var()",
+    "--x: url(var(a;b))", "--x: (var(a; b))", "--x: VAR(a; b)",
+    "--x: var(a;b", "color: var(--y, 1px; 2px); width: 25px",
+    "--x: { a: b; c: d }; width: calc(var(a; b))", "--x: var(--a,); color: red",
+    # What an escape does to the name before a bracket (CSS Syntax 3 §4.3.4): an
+    # escaped character is a name character, so `a\var()` is the function `avar`
+    # and `foo\2d var()` is `foo-var`, neither of them a variable — while the one
+    # whitespace a hex escape takes with it is not a boundary, so `\76 ar(a; b)`
+    # *is* `var(a; b)`, and `foo\2d  var()` with a second space is the variable
+    # after a name that ended.
+    "--x: a\\var(); color: red", "--x: a\\var(--y; 1px); color: red",
+    "--x: \\76 ar(a; b); color: red", "--x: foo\\2d  var(); color: red",
+    # `--x: foo\2d var()` is in since Phase 1555: it was held back by the other
+    # half of finding 1514's open cause, the cascade reading the substring `var(`
+    # and so the name `var` after the whitespace a hex escape took. The four values
+    # after it are the same rule at the same door, from the other side: `var`
+    # written as an escape is the function (`\76 ar(--y)` is a reference, and the
+    # name `var(--\79)` gives is `--y`), and `var` written inside a longer token is
+    # not (`1var(--y)` is one dimension with the unit `var`, `#var(--y)` a hash and
+    # `@var(--y)` an at-keyword — a `;` inside any of the three is the end of the
+    # declaration, because none of them opened a function block).
+    "--x: foo\\2d var(); color: red", "--x: \\76 ar(--y); color: red",
+    "--x: var(--\\79); --y: 5px; color: red",
+    "--x: 1var(--y); color: red", "--x: #var(--y); color: red",
+    "--x: @var(--y); color: red",
 )
 
 

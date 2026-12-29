@@ -102,12 +102,15 @@ measured against jsdom 31.0.0 and Chromium 158.0:
   abs(-4em)`). Its 75 readings are in the finding; the 20 that still differ
   there are a percentage's, `width`/`height`'s, and the next bullet's.
 - **A number-slot property echoes the folded number where the browser keeps
-  the call.** `opacity: calc(sign(-4em))` reads `calc(-1)` here and
-  `sign(-4em)` in Chromium 158, which computes `0`; `opacity:
-  calc(sign(50%))` reads `sign(50%)` in both, but this engine computes the
-  text where the browser computes `1`. The number path evaluates a `calc()`
-  instead of folding it, so the two disagree on every kept `abs()`/`sign()`
-  there — 7 of Phase 1289's readings. This row's question, still open.
+  the call.** `opacity: calc(sign(-4em))` read `calc(-1)` here and
+  `sign(-4em)` in Chromium 158; `opacity: calc(sign(50%))` read `sign(50%)`
+  in both, but computed the text here and `1` there. **Done in Phase 1570**
+  ([phase](../phases/1570-number-slot-abs-and-sign.md),
+  [finding](../findings/1570-number-slot-abs-and-sign.md)): static `abs()` and
+  `sign()` fold; relative and percentage calls stay whole; their computed
+  numbers use the property’s range and the fixed 100-point hint for a sign
+  percentage. Opacity and its SVG counterparts, flex factors, font weight,
+  line height and zoom agree with Chromium 158.
 
 ### A percentage in a computed length, and `width`/`height`
 
@@ -186,11 +189,20 @@ used `width` and a grid's gap are the zero too (a padded box 10 tall with its
 child at 0,0, a box 0 wide, two 10px rows 20 tall). 100 of the 170 readings
 differed on `main` and none differ now.
 
-The **math-function half is still open**: the layout's own calculator
-(`StyleResolver::parse_calc_primary`) knows `calc()`, `min()`, `max()` and
-`clamp()` and neither `abs()` nor `sign()`, so `width: abs(-4em)` is laid out as
-`auto` and `width: calc(abs(4em))` computes `0px` where Chromium answers `64px`
-for both. That is where to start, and it is a lane of its own.
+The **math-function half is mended in Phase 1480**
+([phase](../phases/1480-abs-and-sign-in-the-layout-calculator.md),
+[finding](../findings/1480-the-layout-calculator-knew-four-math-functions.md)):
+the layout's own calculator (`StyleResolver::parse_calc_primary`) knows
+`abs()` and `sign()` now, so `width: abs(-4em)` is laid out `64px` and
+`width: calc(abs(4em))` computes `64px`, as Chromium answers both; a percentage
+inside `abs()` waits for the containing block (`width: abs(50% - 10px)` is
+`390px` in an 800px box, not the page's answer), and a function that makes no
+length (`sign(-4em)`, `calc(0)`, `abs(0)`, `abs(-4em) + 4px`) is no
+declaration. 27 declarations are in
+`tests/suites/1480-abs-and-sign-in-the-layout-calculator.cpp`. What it leaves
+is above: a length with text beside it (`width: 4em + 4px` computes `4px` here
+and `auto` in Chromium) and the percentage cases in this section. The
+number-slot echo is now covered by Phase 1570.
 
 **Measure first**: which properties resolve a percentage against the containing
 block's width and which against its height (`margin-top: 10%` is of the

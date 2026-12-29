@@ -40,6 +40,11 @@ private:
     // Only a bare identifier operand of typeof may quietly miss a global.
     void compile_expr(const Expr* expr, const std::string* name_hint = nullptr,
                       bool quiet_unresolvable = false);
+    void compile_in_chain(const Expr* expr, std::vector<size_t>* short_circuit_jumps);
+    void emit_nullish_short_circuit(size_t pop_count, std::vector<size_t>& short_circuit_jumps);
+    void compile_call_args(const std::vector<std::unique_ptr<Expr>>& args, bool& has_spread);
+    void compile_call(const CallExpr* call, std::vector<size_t>* short_circuit_jumps);
+    void compile_optional_delete(const Expr* expr, std::vector<size_t>& short_circuit_jumps);
     /// `switch (d) { … }` (ECMA-262 14.13): the discriminant is evaluated
     /// once, each clause's test is evaluated in source order until the first
     /// strict equality holds, and the body then runs from that clause to the

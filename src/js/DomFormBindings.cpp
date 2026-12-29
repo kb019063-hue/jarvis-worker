@@ -7,6 +7,7 @@
 #include "litebird/dom/TreeWalk.hpp"
 #include "litebird/js/EventLoop.hpp"
 #include "litebird/js/JsBuiltins.hpp"
+#include "litebird/net/DataUrl.hpp"
 #include "litebird/net/UrlParser.hpp"
 
 #include <algorithm>
@@ -480,6 +481,292 @@ bool form_data_body_init(const JsValue& value, std::string& bytes_out, std::stri
     bytes_out += "--\r\n";
     content_type_out = "multipart/form-data; boundary=" + boundary;
     return true;
+}
+
+namespace {
+
+// ---------------------------------------------------------------------------
+// A body read back as FormData
+//
+// `Response.prototype.formData()` and `Request.prototype.formData()` read a
+// body of two types, and the browser's reading is what is written here:
+// `application/x-www-form-urlencoded` through the URL encoding parser, and
+// `multipart/form-data` through the same state machine as Chromium's
+// `MultipartParser` — a preamble before the first boundary, transport padding
+// after a boundary, CRLF endings, headers parsed as HTTP (a folded line joins
+// the one above), part data up to the next `CR LF -- boundary`, a close
+// delimiter that needs no CRLF after it, and an epilogue that is ignored.
+// Anything else is a body the browser refuses.
+// ---------------------------------------------------------------------------
+
+struct PartHeader {
+    std::string name;
+    std::string value;
+};
+
+struct Part {
+    std::vector<PartHeader> headers;
+    std::string data;
+};
+
+std::string trim_part_ows(std::string_view text) {
+    while (!text.empty() && (text.front() == ' ' || text.front() == '\t')) text.remove_prefix(1);
+    while (!text.empty() && (text.back() == ' ' || text.back() == '\t')) text.remove_suffix(1);
+    return std::string(text);
+}
+
+const std::string* part_header(const Part& part, std::string_view name) {
+    for (const PartHeader& header : part.headers) {
+        if (header.name == name) return &header.value;
+    }
+    return nullptr;
+}
+
+bool is_ows(char c) { return c == ' ' || c == '\t'; }
+
+// Whether `bytes` is well-formed UTF-8, which is what decides both a header
+// the browser keeps and a text part it can read: a text part with a byte that
+// is not (a lone 0xFF, a surrogate half, a truncated sequence) fails the whole
+// body rather than becoming U+FFFD.
+bool utf8_is_well_formed(std::string_view bytes) {
+    for (std::size_t i = 0; i < bytes.size();) {
+        const auto lead = static_cast<unsigned char>(bytes[i]);
+        std::size_t length = 0;
+        std::uint32_t code = 0;
+        if (lead < 0x80) { ++i; continue; }
+        if ((lead & 0xE0) == 0xC0) { length = 2; code = lead & 0x1F; }
+        else if ((lead & 0xF0) == 0xE0) { length = 3; code = lead & 0x0F; }
+        else if ((lead & 0xF8) == 0xF0) { length = 4; code = lead & 0x07; }
+        else return false;
+        if (i + length > bytes.size()) return false;
+        for (std::size_t k = 1; k < length; ++k) {
+            const auto next = static_cast<unsigned char>(bytes[i + k]);
+            if ((next & 0xC0) != 0x80) return false;
+            code = (code << 6) | (next & 0x3F);
+        }
+        // Overlong forms, surrogates and code points past U+10FFFF are errors.
+        if (length == 2 && code < 0x80) return false;
+        if (length == 3 && code < 0x800) return false;
+        if (length == 4 && code < 0x10000) return false;
+        if (code > 0x10FFFF) return false;
+        if (code >= 0xD800 && code <= 0xDFFF) return false;
+        i += length;
+    }
+    return true;
+}
+
+// `Content-Disposition: form-data; name="a"; filename="b.txt"`, as the browser
+// reads it: a type, then parameters whose names are case-insensitive, whose
+// values are tokens or quoted strings, and of which the last of a name wins.
+struct Disposition {
+    std::string type;
+    bool has_name{false};
+    std::string name;
+    bool has_filename{false};
+    std::string filename;
+};
+
+bool parse_content_disposition(std::string_view text, Disposition& out) {
+    std::size_t i = 0;
+    while (i < text.size() && text[i] != ';') ++i;
+    // The type is compared as it is written: the browser knows only
+    // `form-data`, and `Form-Data` is a disposition it refuses.
+    out.type = trim_part_ows(text.substr(0, i));
+    if (out.type.empty()) return false;
+    while (i < text.size()) {
+        ++i; // past the ';'
+        const std::size_t name_start = i;
+        while (i < text.size() && text[i] != '=' && text[i] != ';') ++i;
+        const std::string name = ascii_lower(trim_part_ows(text.substr(name_start, i - name_start)));
+        if (i == text.size() || text[i] != '=') continue; // a parameter with no value
+        ++i;
+        while (i < text.size() && is_ows(text[i])) ++i;
+        std::string value;
+        if (i < text.size() && text[i] == '"') {
+            // A quoted string runs to its own quote, so a ';' inside it is
+            // part of the value: `name="a;b"` is one name.
+            ++i;
+            while (i < text.size() && text[i] != '"') {
+                if (text[i] == '\\' && i + 1 < text.size()) ++i;
+                value += text[i++];
+            }
+            if (i < text.size()) ++i;
+            while (i < text.size() && text[i] != ';') ++i;
+        } else {
+            const std::size_t value_start = i;
+            while (i < text.size() && text[i] != ';') ++i;
+            value = trim_part_ows(text.substr(value_start, i - value_start));
+        }
+        if (name == "name") {
+            out.has_name = true;
+            out.name = value;
+        } else if (name == "filename") {
+            // `filename*` is not a filename the browser reads: such a part is
+            // a string.
+            out.has_filename = true;
+            out.filename = value;
+        }
+    }
+    return true;
+}
+
+// The part headers of one part, from `pos`, up to and including the empty line;
+// false when the block never ends (no CRLF at all) or a line is not a header.
+bool parse_part_headers(const std::string& body, std::size_t& pos, std::vector<PartHeader>& headers) {
+    for (;;) {
+        const std::size_t end = body.find("\r\n", pos);
+        if (end == std::string::npos) return false;
+        const std::string line = body.substr(pos, end - pos);
+        pos = end + 2;
+        if (line.empty()) return true;
+        // A line that is not well-formed UTF-8 is a header the browser does
+        // not keep: measured, a `Content-Type` with one byte of Latin-1 is
+        // dropped and the part gets the browser's default type.
+        if (!utf8_is_well_formed(line)) continue;
+        if (is_ows(line.front())) {
+            if (headers.empty()) continue;
+            headers.back().value += " " + trim_part_ows(std::string_view(line).substr(1));
+            continue;
+        }
+        const std::size_t colon = line.find(':');
+        if (colon == std::string::npos || colon == 0) return false;
+        headers.push_back({ascii_lower(trim_part_ows(std::string_view(line).substr(0, colon))),
+                           trim_part_ows(std::string_view(line).substr(colon + 1))});
+    }
+}
+
+// The parts a `multipart/form-data` body holds, by the boundary out of its
+// content type. False for a body the state machine refuses: no closing
+// delimiter, a header block that never ends, or a `CR LF -- boundary` in the
+// data that is followed by neither `--` nor CRLF.
+bool parse_multipart(const std::string& boundary, const std::string& body, std::vector<Part>& parts) {
+    const std::string delimiter = "--" + boundary;
+    const std::string data_delimiter = "\r\n" + delimiter;
+    std::size_t pos = 0;
+    if (body.compare(0, delimiter.size(), delimiter) == 0) {
+        pos = delimiter.size();
+    } else {
+        const std::size_t found = body.find(data_delimiter);
+        if (found == std::string::npos) return false;
+        pos = found + data_delimiter.size();
+    }
+    for (;;) {
+        if (pos < body.size() && body[pos] == '-') {
+            // A close delimiter: `--`, transport padding, and a CRLF the
+            // browser does not require when the body ends there.
+            if (pos + 1 >= body.size() || body[pos + 1] != '-') return false;
+            pos += 2;
+            while (pos < body.size() && is_ows(body[pos])) ++pos;
+            if (pos == body.size()) return true;
+            if (body.compare(pos, 2, "\r\n") != 0) return false;
+            return true;
+        }
+        while (pos < body.size() && is_ows(body[pos])) ++pos;
+        if (body.compare(pos, 2, "\r\n") != 0) return false;
+        pos += 2;
+        Part part;
+        if (!parse_part_headers(body, pos, part.headers)) return false;
+        const std::size_t end = body.find(data_delimiter, pos);
+        if (end == std::string::npos) return false;
+        part.data = body.substr(pos, end - pos);
+        pos = end + data_delimiter.size();
+        parts.push_back(std::move(part));
+    }
+}
+
+// The type of a content type, lower-cased, without its parameters.
+std::string content_type_mime(const std::string& content_type) {
+    const std::size_t semicolon = content_type.find(';');
+    return ascii_lower(trim_part_ows(std::string_view(content_type).substr(0, semicolon)));
+}
+
+// The `boundary` parameter of a content type, unquoted; empty when absent.
+std::string content_type_boundary(const std::string& content_type) {
+    std::string boundary;
+    std::string_view rest(content_type);
+    const std::size_t semi = rest.find(';');
+    if (semi == std::string_view::npos) return boundary;
+    rest.remove_prefix(semi + 1);
+    while (!rest.empty()) {
+        const std::size_t next = rest.find(';');
+        std::string_view parameter = rest.substr(0, next);
+        rest = next == std::string_view::npos ? std::string_view() : rest.substr(next + 1);
+        const std::size_t equals = parameter.find('=');
+        if (equals == std::string_view::npos) continue;
+        if (ascii_lower(trim_part_ows(parameter.substr(0, equals))) != "boundary") continue;
+        std::string_view value = parameter.substr(equals + 1);
+        while (!value.empty() && is_ows(value.front())) value.remove_prefix(1);
+        if (!value.empty() && value.front() == '"') {
+            const std::size_t close = value.find('"', 1);
+            // An unterminated quote is no boundary at all: the browser says
+            // `Invalid MIME type` for it.
+            if (close == std::string_view::npos) return std::string();
+            boundary = std::string(value.substr(1, close - 1));
+        } else {
+            // Of two `boundary` parameters the last one is the one the browser
+            // reads: a body written to the first parses not at all.
+            boundary = trim_part_ows(value);
+        }
+    }
+    return boundary;
+}
+
+} // namespace
+
+bool form_data_from_body(Realm& realm, const std::string& content_type, const std::string& bytes, bool present,
+                         JsValue& out, std::string& error) {
+    const std::string mime = content_type_mime(content_type);
+    if (mime == "application/x-www-form-urlencoded") {
+        auto state = std::make_shared<FormDataState>();
+        out = realm.make("FormData", state);
+        for (auto& [name, value] : parse_urlencoded(bytes)) state->entries.emplace_back(name, str(value));
+        return true;
+    }
+    if (mime == "multipart/form-data") {
+        const std::string boundary = content_type_boundary(content_type);
+        if (boundary.empty() || !present) {
+            error = "Invalid MIME type";
+            return false;
+        }
+        std::vector<Part> parts;
+        if (!parse_multipart(boundary, bytes, parts)) {
+            error = "Failed to fetch";
+            return false;
+        }
+        auto state = std::make_shared<FormDataState>();
+        for (const Part& part : parts) {
+            const std::string* disposition_text = part_header(part, "content-disposition");
+            Disposition disposition;
+            if (!disposition_text || !parse_content_disposition(*disposition_text, disposition) ||
+                disposition.type != "form-data" || !disposition.has_name) {
+                error = "Failed to fetch";
+                return false;
+            }
+            if (disposition.has_filename) {
+                const std::string* type = part_header(part, "content-type");
+                state->entries.emplace_back(
+                    disposition.name,
+                    make_file_from_part(realm, part.data, disposition.filename, type ? *type : "text/plain"));
+            } else {
+                // A part that is not a file is text: UTF-8, and a byte that is
+                // not UTF-8 fails the body. A byte order mark is kept as the
+                // character it is, so it is put back after the decoding that
+                // drops it.
+                if (!utf8_is_well_formed(part.data)) {
+                    error = "Failed to fetch";
+                    return false;
+                }
+                const bool bom = part.data.size() >= 3 && part.data.compare(0, 3, "\xEF\xBB\xBF") == 0;
+                std::string text = utf8_decode(part.data);
+                if (bom) text.insert(0, "\xEF\xBB\xBF");
+                state->entries.emplace_back(disposition.name, str(text));
+            }
+        }
+        out = realm.make("FormData", state);
+        return true;
+    }
+    error = present ? "Failed to fetch" : "Invalid MIME type";
+    return false;
 }
 
 std::shared_ptr<JsExotic> element_exotic(Realm& realm, Element& element) {

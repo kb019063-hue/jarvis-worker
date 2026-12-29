@@ -225,6 +225,10 @@ jobs:
         run: make shaping-oracle-self-test
       - name: Bidi conformance (Unicode's own two suites)
         run: make bidi-conformance
+      - name: Sentence boundaries (Unicode's own SentenceBreakTest.txt)
+        # The 512 cases in tests/sentence, run against the UAX #29 rules and the
+        # generated Sentence_Break table. Offline, and a second.
+        run: make sentence-conformance
       - name: Encoding tables match whatwg/encoding's own index files
         # The tool behind `verify-encoding-tables` asks each decoder whether it
         # agrees with the table it reads, and a decoder and its table can be
@@ -989,7 +993,7 @@ jobs:
   sanitizers-unit:
     name: "Sanitizers: unit suites"
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     # Not in the short run of a pull request. After the last merge of a lot it
     # builds and keeps the objects, and leaves the suites out (the top of this
     # file).

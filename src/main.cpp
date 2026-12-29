@@ -439,8 +439,10 @@ int main(int argc, char* argv[]) {
             interp.eval(js_code);
             run_page_loop(loop, std::chrono::seconds(60), wall_limit_seconds);
             // A script that ended with an uncaught exception or a syntax error
-            // is a failure; say so through the exit status.
-            if (litebird::js_uncaught_error_count() > 0) return 1;
+            // is a failure; say so through the exit status. An ignored
+            // rejection is reported on the diagnostic stream but is not a
+            // failure of the script (Phase 1535).
+            if (litebird::js_uncaught_exception_count() > 0) return 1;
         }
         return 0;
     }
@@ -458,6 +460,7 @@ int main(int argc, char* argv[]) {
     // what the page's own fetch() and XMLHttpRequest work their Referer out
     // from when they carry no referrerPolicy of their own.
     std::string nav_referrer_policy;
+    litebird::ContentSecurityPolicy nav_csp;
     const bool is_remote_or_scheme =
         input_file.rfind("http://", 0) == 0 ||
         input_file.rfind("https://", 0) == 0 ||
@@ -478,6 +481,7 @@ int main(int argc, char* argv[]) {
         if (const auto it = nav.headers.find("referrer-policy"); it != nav.headers.end()) {
             nav_referrer_policy = litebird::Document::parse_referrer_policy(it->second);
         }
+        nav_csp.add_headers(nav.header_list, nav.headers);
     } else {
         if (!read_file(input_file, html_content)) return 1;
         effective_url = litebird::ResourceLoader::address_of(input_file);
@@ -555,6 +559,9 @@ int main(int argc, char* argv[]) {
     if (!nav_referrer_policy.empty()) {
         doc->set_header_referrer_policy(nav_referrer_policy);
     }
+    if (!nav_csp.empty()) {
+        doc->set_csp(std::move(nav_csp));
+    }
 
     litebird::MimeType nav_mime;
     const bool parsed_nav_mime = litebird::MimeType::parse(nav_content_type, nav_mime);
@@ -629,7 +636,7 @@ int main(int argc, char* argv[]) {
         js_engine.eval_ast(script);
         js_engine.notify_document_loaded();
         run_page_loop(page_loop, std::chrono::seconds(60), wall_limit_seconds);
-        return litebird::js_uncaught_error_count() > 0 ? 1 : 0;
+        return litebird::js_uncaught_exception_count() > 0 ? 1 : 0;
     }
 
     // The page has loaded. Then let it settle before the one picture is taken:

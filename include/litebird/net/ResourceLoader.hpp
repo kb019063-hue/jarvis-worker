@@ -1,5 +1,6 @@
 #pragma once
 
+#include "litebird/net/ContentSecurityPolicy.hpp"
 #include <cstddef>
 #include <functional>
 #include <memory>
@@ -99,6 +100,16 @@ struct ResourceRequestContext {
     /// fills this in from the document; a worker or an empty context
     /// leaves it "", which is the default policy.
     std::string document_referrer_policy;
+    /// Snapshot of the loading document's Content-Security-Policy for
+    /// enforcing `connect-src` in `fetch()` (empty = no CSP enforced).
+    std::shared_ptr<const ContentSecurityPolicy> csp;
+    /// Optional CSP directive (e.g. `"connect-src"`, `"worker-src"`) to
+    /// re-check on every HTTP redirect hop inside `ResourceLoader::load_for_page`.
+    std::string csp_directive;
+    /// A service worker must not be asked about this request: the fetch
+    /// that registration (and later, update) makes for the worker script
+    /// itself. Page fetches leave it false.
+    bool bypass_service_worker{false};
 };
 
 class ResourceLoader {

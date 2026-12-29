@@ -92,7 +92,6 @@ CssVarScan scan_functions(std::string_view text, bool inside_url) {
             }
             continue;
         }
-        if (c == '\\') { i += (i + 1 < text.size()) ? 2 : 1; continue; }
         if (c == ')' || c == ']' || c == '}') {
             if (depth > 0) --depth;
             else stray_close = true;
@@ -100,14 +99,25 @@ CssVarScan scan_functions(std::string_view text, bool inside_url) {
             continue;
         }
         if (c == '(' || c == '[' || c == '{') { ++depth; ++i; continue; }
-        if (!(c == '-' || c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) { ++i; continue; }
-        const std::size_t start = i;
-        while (i < text.size()) {
-            if (name_char(text[i])) { ++i; continue; }
-            if (text[i] == '\\') { i += css_escape_length(text, i); continue; }
-            break;
+        // A number takes the letters after it as its unit, and an at-keyword or a hash
+        // carries a name of its own: `1var(x)`, `@var(x)` and `#var(x)` hold no
+        // reference, whatever the three letters written inside them read as.
+        if (c == '@' || c == '#') {
+            ++i;
+            (void)css_consume_ident(text, i);
+            continue;
         }
-        const std::string name = ascii_lower(std::string(text.substr(start, i - start)));
+        if (std::isdigit(static_cast<unsigned char>(c)) != 0 ||
+            (c == '.' && i + 1 < text.size() &&
+             std::isdigit(static_cast<unsigned char>(text[i + 1])))) {
+            css_consume_number(text, i);
+            continue;
+        }
+        if (!css_opens_ident(text, i)) { ++i; continue; }
+        // The one reader of a name, escapes and all: `\76 ar(x)` is `var(x)`, and
+        // `V\41R(x)` is `VAR(x)`, which is the same reference spelled another way
+        // (CSS Syntax 3 §4.3.4, §4.3.8).
+        const std::string name = css_consume_ident(text, i);
         if (i >= text.size() || text[i] != '(') continue;
         // A function: find its argument's text, to its close or to the end.
         const std::size_t open = i + 1;
@@ -596,7 +606,8 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
         return values;
     }();
 
-    const std::string name = ascii_lower(css_trim_view(property));
+    std::string name = ascii_lower(css_trim_view(property));
+    if (name == "-webkit-appearance") name = "appearance";
     if (name == "font-variant-ligatures") {
         const std::string lower = ascii_lower(css_trim_view(value));
         if (lower.empty()) return false;
@@ -913,6 +924,122 @@ bool CssParser::supports_condition_holds(std::string_view cond) {
     const std::string_view no_sheet;
     CssParser parser(no_sheet);
     return parser.evaluate_supports_condition(cond, 0);
+}
+
+namespace {
+
+bool import_is_space(char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
+}
+
+// The `)` that closes the `(` at `open`, past nested parentheses and strings;
+// npos when it never closes.
+std::size_t import_close_paren(std::string_view text, std::size_t open) {
+    int depth = 0;
+    char quote = 0;
+    for (std::size_t i = open; i < text.size(); ++i) {
+        const char c = text[i];
+        if (quote) {
+            if (c == '\\' && i + 1 < text.size()) ++i;
+            else if (c == quote) quote = 0;
+            continue;
+        }
+        if (c == '"' || c == '\'') { quote = c; continue; }
+        if (c == '(') ++depth;
+        else if (c == ')' && --depth == 0) return i;
+    }
+    return std::string_view::npos;
+}
+
+std::string import_trim(std::string_view text) {
+    std::size_t b = 0;
+    std::size_t e = text.size();
+    while (b < e && import_is_space(text[b])) ++b;
+    while (e > b && import_is_space(text[e - 1])) --e;
+    return std::string(text.substr(b, e - b));
+}
+
+} // namespace
+
+bool CssParser::parse_import_conditions(std::string_view after_url, ImportConditions& out) {
+    out = ImportConditions{};
+    // Comments are trivia: `screen /*a*/` reads back as `screen` (task 947).
+    std::string raw;
+    for (std::size_t k = 0; k < after_url.size();) {
+        if (after_url[k] == '/' && k + 1 < after_url.size() && after_url[k + 1] == '*') {
+            const auto end = after_url.find("*/", k + 2);
+            k = end == std::string_view::npos ? after_url.size() : end + 2;
+            raw += ' ';
+            continue;
+        }
+        raw += after_url[k++];
+    }
+    const std::string_view text(raw);
+    std::size_t p = 0;
+    const auto skip_space = [&] {
+        while (p < text.size() && import_is_space(text[p])) ++p;
+    };
+    // `word` at `p`, ASCII case-insensitively, and then a boundary: the
+    // keyword ends where a space, a `(` or the text does.
+    const auto keyword_at = [&](std::string_view word) {
+        if (p + word.size() > text.size()) return false;
+        if (ascii_lower(text.substr(p, word.size())) != word) return false;
+        const std::size_t e = p + word.size();
+        return e == text.size() || import_is_space(text[e]) || text[e] == '(';
+    };
+    for (;;) {
+        skip_space();
+        // The order is `layer`, then `supports(...)`, then the media list: a
+        // `layer` after a `supports(...)` is media, and the import does not apply.
+        if (!out.layered && !out.supported && keyword_at("layer")) {
+            const std::size_t after = p + 5;
+            if (after < text.size() && text[after] == '(') {
+                const std::size_t close = import_close_paren(text, after);
+                if (close == std::string_view::npos) return false;
+                const std::string name = import_trim(text.substr(after + 1, close - after - 1));
+                // `layer()` names no layer: the browser reads it as media, and
+                // the import stays valid (Chromium 158, measured).
+                if (name.empty()) break;
+                out.layered = true;
+                out.layer = name;
+                p = close + 1;
+                continue;
+            }
+            out.layered = true;
+            p = after;
+            continue;
+        }
+        if (!out.supported && keyword_at("supports")) {
+            std::size_t open = p + 8;
+            while (open < text.size() && import_is_space(text[open])) ++open;
+            if (open >= text.size() || text[open] != '(') break;
+            const std::size_t close = import_close_paren(text, open);
+            if (close == std::string_view::npos) return false;
+            out.supports = import_trim(text.substr(open + 1, close - open - 1));
+            if (out.supports.empty()) return false;
+            out.supported = true;
+            p = close + 1;
+            continue;
+        }
+        break;
+    }
+    out.media = import_trim(text.substr(p));
+    return true;
+}
+
+std::string CssParser::import_supports_condition(std::string_view as_written) {
+    const std::string inner = import_trim(as_written);
+    if (!inner.empty() && inner.front() == '(') return inner;
+    // A function (`not(...)`, `selector(...)`) or the `not` word begins a
+    // condition; anything else is a declaration, and reads as `(declaration)`.
+    std::size_t k = 0;
+    while (k < inner.size() && (std::isalnum(static_cast<unsigned char>(inner[k])) || inner[k] == '-' || inner[k] == '_')) ++k;
+    if (k > 0 && k < inner.size() && (inner[k] == '(' || import_is_space(inner[k])) &&
+        ascii_lower(inner.substr(0, k)) == "not") {
+        return inner;
+    }
+    if (k > 0 && k < inner.size() && inner[k] == '(') return inner;
+    return "(" + inner + ")";
 }
 
 namespace {
@@ -1334,7 +1461,7 @@ bool supports_length_value(std::string_view v) {
         "min-content", "max-content", "fit-content"};
     if (keywords.count(lower)) return true;
     if (lower.rfind("fit-content(", 0) == 0 || lower.rfind("calc(", 0) == 0 ||
-        lower.rfind("var(", 0) == 0 || lower.rfind("env(", 0) == 0 ||
+        css_begins_with_variable_call(v) || lower.rfind("env(", 0) == 0 ||
         lower.rfind("min(", 0) == 0 || lower.rfind("max(", 0) == 0 ||
         lower.rfind("clamp(", 0) == 0 ||
         // `attr()` substitutes a length wherever one is written, and both
@@ -1386,6 +1513,7 @@ bool CssParser::supports_declaration(std::string_view decl) const {
     auto colon = decl.find(':');
     if (colon == std::string_view::npos) return false;
     std::string prop = ascii_lower(css_trim_view(decl.substr(0, colon)));
+    if (prop == "-webkit-appearance") prop = "appearance";
     std::string val = ascii_lower(css_trim_view(decl.substr(colon + 1)));
     // `!important` rides along in a condition's declaration — `(display:
     // grid !important)` holds in both references — and it is not part of the
@@ -1463,8 +1591,8 @@ bool CssParser::supports_declaration(std::string_view decl) const {
         "gap", "row-gap", "column-gap", "grid-gap", "grid-row-gap", "grid-column-gap",
         "grid-template-columns", "grid-template-rows", "grid-template-areas", "grid-area",
         "grid-column", "grid-row", "grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end",
-        "transform", "transform-origin", "filter", "backdrop-filter", "-webkit-backdrop-filter",
-        "-webkit-appearance",
+        "transform", "transform-origin", "translate", "rotate", "scale", "clip", "clip-path", "filter", "backdrop-filter", "-webkit-backdrop-filter",
+        "appearance",
         // Registered properties both references answer a condition on:
         // `size` is a `@page` property and `-webkit-box-flex` a
         // registered alias, and Chromium holds `(size: a4)` and
@@ -2578,6 +2706,123 @@ std::size_t declaration_end(std::string_view text, std::size_t from) {
     return text.size();
 }
 
+namespace {
+/// The index of the first significant character of a `var()` call's first
+/// argument, or the end of `text` if the call is cut off before one: whitespace
+/// and comments carry no argument, so `var( , 1px)` starts empty.
+std::size_t first_argument(std::string_view text, std::size_t from) {
+    std::size_t i = from;
+    while (i < text.size()) {
+        if (text[i] == ' ' || text[i] == '\t' || text[i] == '\n' ||
+            text[i] == '\r' || text[i] == '\f') { ++i; continue; }
+        const std::size_t last = skip_string_or_comment(text, i);
+        if (last != i) { i = last + 1; continue; }
+        break;
+    }
+    return i;
+}
+
+/// The name of the function the `(` at `open` closes, read forward from `start` —
+/// where the ident token in front of the bracket began. Forward, because an escape
+/// cannot be read backwards: `a\var()` is the function `avar`, and only a walk from
+/// the start of the token knows that the backslash belongs to the name and does not
+/// end it. The walk is `css_consume_ident`'s, the one reader of a name this
+/// repository has, and it returns nothing when the run did not end at the bracket.
+std::string function_name(std::string_view text, std::size_t open, std::size_t start) {
+    std::size_t i = start;
+    std::string name = css_consume_ident(text, i);
+    return i == open ? name : std::string();
+}
+
+/// Whether the `(` at `open` opens a `var(` call, and where that call's first
+/// argument begins. `url(` is a url token rather than a function and is not a
+/// variable, and a name that only ends in `var` is not one either.
+bool opens_variable(std::string_view text, std::size_t open, std::size_t start,
+                    std::size_t& argument) {
+    if (start == open) return false;  // `(` with no name is a block, not a call
+    if (function_name(text, open, start) != "var") return false;
+    argument = first_argument(text, open + 1);
+    return true;
+}
+}  // namespace
+
+bool variable_call_invalid(std::string_view text) {
+    // One entry per bracket still open, saying whether it is a `var(` call. The
+    // innermost one decides the semicolon, because that semicolon has to sit at
+    // the top level of the variable's own argument list to be read as ending a
+    // value; an empty first argument decides on its own, wherever it is written.
+    std::vector<bool> frames;
+    std::size_t name_start = std::string_view::npos;  // the ident run before the next bracket
+    std::size_t i = 0;
+    while (i < text.size()) {
+        const char c = text[i];
+        if (c == '\\') {
+            // An escaped character is a name character of the token it stands in
+            // (CSS Syntax 3 §4.3.7), so the run reaches past the backslash and
+            // continues over the whitespace a hex escape took with it: `a\var()`
+            // and `foo\2d var()` are the functions `avar` and `foo-var`. And `\;`
+            // is a semicolon character, not the one that ends a value.
+            if (name_start == std::string_view::npos) name_start = i;
+            (void)css_consume_ident(text, i);
+            continue;
+        }
+        if (c == '"' || c == '\'' || c == '/') {
+            const std::size_t last = skip_string_or_comment(text, i);
+            if (last != i) {  // a string or comment ends the name before it
+                i = last + 1;
+                name_start = std::string_view::npos;
+                continue;
+            }
+        }
+        // An at-keyword and a hash take the letters after them into a token of their
+        // own, and a number takes them as its unit: the bracket after `@var`, `#var`
+        // or `1var` opens a block, not a function called `var` (CSS Syntax 3 §4.2.1,
+        // §4.3.1). Measured: `--x: @var(a; b)` and `--x: #var(a; b)` are kept by both
+        // references, and `--x: 1var(a; b)` is kept, while `--x: var(a; b)` is not.
+        if (c == '@' || c == '#') {
+            ++i;
+            (void)css_consume_ident(text, i);
+            name_start = std::string_view::npos;
+            continue;
+        }
+        if (std::isdigit(static_cast<unsigned char>(c)) != 0 ||
+            (c == '.' && i + 1 < text.size() &&
+             std::isdigit(static_cast<unsigned char>(text[i + 1])))) {
+            css_consume_number(text, i);
+            name_start = std::string_view::npos;
+            continue;
+        }
+        if (c == '(' || c == '[' || c == '{') {
+            std::size_t argument = i;
+            const bool variable = c == '(' && name_start != std::string_view::npos &&
+                                  opens_variable(text, i, name_start, argument);
+            name_start = std::string_view::npos;
+            // CSS Variables 1 §3 wants a name to substitute: `var()`, `var(,)`
+            // and `var( , 1px)` name nothing, and both references drop the
+            // declaration that holds one, in any bracket it is nested in.
+            if (variable && argument < text.size() &&
+                (text[argument] == ')' || text[argument] == ',')) return true;
+            frames.push_back(variable);
+            ++i;
+            continue;
+        }
+        if (c == ')' || c == ']' || c == '}') {
+            if (!frames.empty()) frames.pop_back();
+            name_start = std::string_view::npos;
+            ++i;
+            continue;
+        }
+        if (c == ';' && !frames.empty() && frames.back()) return true;
+        if (css_is_ident_char(c) || c == '-') {
+            if (name_start == std::string_view::npos) name_start = i;
+        } else {
+            name_start = std::string_view::npos;
+        }
+        ++i;
+    }
+    return false;
+}
+
 bool nested_at_rule_prelude(std::string_view prelude, std::string& keyword, std::string& rest) {
     keyword.clear();
     rest.clear();
@@ -2701,8 +2946,6 @@ void CssParser::parse_rule_body(Rule& rule) {
                 }
                 continue;
             }
-            flush_run();
-            seen_nested = true;
             const std::string resolved = resolve_nested_selectors(prelude);
             Rule nested;
             if (!resolved.empty()) {
@@ -2710,6 +2953,20 @@ void CssParser::parse_rule_body(Rule& rule) {
                 CssParser sub(probe);
                 nested = sub.parse_rule();
             }
+            if (nested.selectors.empty()) {
+                // The prelude is no selector, so this was never a nested rule:
+                // it is a bad declaration, its block goes with it, and the
+                // declarations before and after it are still the rule's own --
+                // which is how both references read
+                // `#r { top: {a; b}; color: red }` (finding 1453). Marking the
+                // item nested instead moved `color: red` into a rule of its
+                // own; it painted the same, and no sheet said so.
+                const std::size_t close = matching_close_brace(m_css, open);
+                m_cursor = close == std::string_view::npos ? m_css.size() : close + 1;
+                continue;
+            }
+            flush_run();
+            seen_nested = true;
             // The nested block's own rules see this rule as their parent. Its
             // slot is taken before its body is read, so it comes before them.
             const size_t slot = m_nested_rules.size();
@@ -3289,6 +3546,7 @@ Declaration CssParser::parse_declaration() {
     }
     std::transform(decl.property.begin(), decl.property.end(), decl.property.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (decl.property == "-webkit-appearance") decl.property = "appearance";
 
     consume_whitespace_and_comments();
     if (!match(':')) {
@@ -3302,6 +3560,16 @@ Declaration CssParser::parse_declaration() {
 
     int paren_depth = 0;
     int bracket_depth = 0;
+    // CSS Syntax 3 5.4.2 ends a declaration at a semicolon "at node top-level",
+    // and 5.3.7 counts `(`, `[` and `{` as one open nest together, wherever a
+    // declaration list is consumed. The value scan counted the first two, so
+    // `--x: { a: b; c: d }` was cut at the `;` inside the block and `width: 30px`
+    // was read out of `--x: {color: red; width: 30px}` -- the cascade applied a
+    // declaration the page never wrote, and lost the one it wrote after a block
+    // (`--x: {a; b}; width: 25px`). jsdom 31.0.0 and Chromium 158.0.0 keep the
+    // block whole, as this file's own `declaration_end` and the CSSOM's
+    // `parse_declarations` already did (row 8, finding 1453).
+    int block_depth = 0;
     int url_depth = 0;
     char quote = '\0';
     // Whether the text so far ends in the function name `url`, an ident of its
@@ -3360,7 +3628,9 @@ Declaration CssParser::parse_declaration() {
         }
         if (c == '[') { ++bracket_depth; decl.value += advance(); continue; }
         if (c == ']' && bracket_depth > 0) { --bracket_depth; decl.value += advance(); continue; }
-        if (paren_depth == 0 && bracket_depth == 0 && (c == ';' || c == '}')) break;
+        if (c == '{') { ++block_depth; decl.value += advance(); continue; }
+        if (c == '}' && block_depth > 0) { --block_depth; decl.value += advance(); continue; }
+        if (paren_depth == 0 && bracket_depth == 0 && block_depth == 0 && (c == ';' || c == '}')) break;
         decl.value += advance();
     }
 
@@ -3413,6 +3683,19 @@ Declaration CssParser::parse_declaration() {
     // and so does a grid property's value, which GridGrammar reads from the
     // source with its escapes intact (CSS Syntax 3 §4.3.8, Phase 944).
     if (!is_grid_property(decl.property) && !css_is_custom_name(decl.property)) decl.value = css_decode_escapes_outside_urls(decl.value);
+
+    // CSS Variables 1 §3: what a `var()` call holds is a value, so a semicolon
+    // at the top level of its argument list ends one instead of filling in a
+    // fallback, and a call with nothing to substitute is not a call. Either way
+    // the declaration is none, which is what both references make of it:
+    // `width: var(--y, 1px; 2px)` computes the width the page has without it,
+    // and the substitution never happens (the cascade painted `1px` here while
+    // it read nothing at all). Finding N.
+    if (!decl.property.empty() && variable_call_invalid(decl.value)) {
+        decl.property.clear();
+        decl.value.clear();
+        decl.important = false;
+    }
 
     if (peek() == ';') advance();
 

@@ -23,6 +23,100 @@ bool is_shadow_root(const Node& node) {
 }
 
 // ---------------------------------------------------------------------------
+// ARIA reference arrays: conversion and per-relationship frozen identity
+// ---------------------------------------------------------------------------
+
+struct AriaArrayConversionRoots {
+    AriaArrayConversionRoots(std::initializer_list<const JsValue*> values, std::vector<JsValue>& converted)
+        : values(values), converted(converted) {
+        Heap::default_heap().add_root_provider(this, [this](std::vector<JsValue*>& roots) {
+            for (const JsValue* value : this->values) roots.push_back(const_cast<JsValue*>(value));
+            for (JsValue& value : this->converted) roots.push_back(&value);
+        });
+    }
+    ~AriaArrayConversionRoots() { Heap::default_heap().remove_root_provider(this); }
+    AriaArrayConversionRoots(const AriaArrayConversionRoots&) = delete;
+    AriaArrayConversionRoots& operator=(const AriaArrayConversionRoots&) = delete;
+    std::vector<const JsValue*> values;
+    std::vector<JsValue>& converted;
+};
+
+std::vector<std::shared_ptr<Element>> aria_array_input(const JsValue& input, const char* property) {
+    if (!input.is_object_like()) js_throw_type_error(std::string(property) + " requires an iterable object.");
+    JsValue method, iterator, next, step, item;
+    std::vector<JsValue> converted;
+    AriaArrayConversionRoots roots({&input, &method, &iterator, &next, &step, &item}, converted);
+    const auto append = [&]() {
+        Node* node = node_ptr(item);
+        if (!node || !node->is_element()) js_throw_type_error(std::string(property) + " entries must be Elements.");
+        converted.push_back(item);
+    };
+    if (input.is_array() && input.object_val->klass == ObjectClass::Array) {
+        // Arguments use array storage too, but are not Web IDL true Arrays.
+        // Chromium's Web IDL array conversion ignores @@iterator even when
+        // replaced or a throwing accessor. Index getters and length stay live.
+        for (std::size_t i = 0; i < static_cast<std::size_t>(js_to_number(input.get_property("length"))); ++i) {
+            item = js_array_get(input, i);
+            append();
+        }
+    } else {
+        if (!js_iterator_method(input, method)) js_throw_type_error(std::string(property) + " requires an iterable object.");
+        iterator = method.call_with_this(input, {});
+        if (!iterator.is_object_like()) js_throw_type_error("Iterator result must be an object.");
+        next = iterator.get_property("next");
+        if (!next.is_callable()) js_throw_type_error("Iterator next must be callable.");
+        for (;;) {
+            step = next.call_with_this(iterator, {});
+            if (!step.is_object_like()) js_throw_type_error("Iterator result must be an object.");
+            if (step.get_property("done").is_truthy()) break;
+            item = step.get_property("value");
+            // Web IDL conversion does not call return() on failure. Do not use
+            // the language's for-of helper, which deliberately closes it.
+            append();
+        }
+    }
+    std::vector<std::shared_ptr<Element>> targets;
+    targets.reserve(converted.size());
+    for (const JsValue& value : converted) targets.push_back(std::static_pointer_cast<Element>(node_ptr(value)->shared_from_this()));
+    return targets;
+}
+
+JsValue aria_array(Realm& realm, Element& element, Element::AriaReferenceArray relationship) {
+    static const auto keys = [] {
+        std::array<std::string, Element::aria_reference_array_count> result;
+        for (std::size_t i = 0; i < result.size(); ++i) {
+            result[i] = std::string("%") + Element::aria_reference_array_attribute(static_cast<Element::AriaReferenceArray>(i)) + ":array";
+        }
+        return result;
+    }();
+    const std::string& key = keys[static_cast<std::size_t>(relationship)];
+    const JsValue owner = wrap(realm, element);
+    std::vector<std::shared_ptr<Element>> elements;
+    if (!element.aria_reference_elements(relationship, elements)) {
+        set_slot(owner, key, null());
+        return null();
+    }
+    if (const JsValue* previous = slot(owner, key); previous && previous->is_array() && previous->array_elements().size() == elements.size()) {
+        bool same = true;
+        for (std::size_t i = 0; i < elements.size(); ++i) {
+            if (node_ptr(previous->array_element(i)) != elements[i].get()) { same = false; break; }
+        }
+        if (same) return *previous;
+    }
+    std::vector<JsValue> values;
+    AriaArrayConversionRoots roots({&owner}, values);
+    values.reserve(elements.size());
+    for (const auto& element : elements) values.push_back(wrap(realm, element));
+    JsValue array = JsValue::make_array(std::move(values));
+    JsObject* cell = array.property_cell();
+    cell->frozen = true;
+    cell->sealed = true;
+    cell->extensible = false;
+    set_slot(owner, key, array);
+    return array;
+}
+
+// ---------------------------------------------------------------------------
 // Selectors
 // ---------------------------------------------------------------------------
 
@@ -307,17 +401,32 @@ ScrollArea scroll_area(const Element& element) {
     const Rect pad = element.padding_box();
     const Rect content = content_overflow(element);
     const bool scrolls = element.layout_clips();
-    auto axis = [scrolls](float pad_size, float content_size, float padding_sum, float trailing) {
+    // The root element is the viewport, and it scrolls on its block axis even
+    // though it clips nothing (Phase 1495): its bottom padding joins the overflow
+    // as a scroll container's does. Its inline-end padding does not, as Chromium
+    // 158 answers it.
+    const std::shared_ptr<Document> document = element.owner_document();
+    const bool is_root = document && document->document_element().get() == &element;
+    auto axis = [](float pad_size, float content_size, float padding_sum, float trailing) {
         const float content_box = std::max(0.0f, pad_size - padding_sum);
-        if (content_size > content_box) return std::lround(content_size + (scrolls ? trailing : 0.0f));
+        if (content_size > content_box) return std::lround(content_size + trailing);
         return std::lround(pad_size);
     };
     const float zoom = element.effective_zoom();
-    return ScrollArea{
-        static_cast<float>(
-            std::round(axis(pad.width, content.width, padding.left + padding.right, padding.right) / zoom)),
-        static_cast<float>(
-            std::round(axis(pad.height, content.height, padding.top + padding.bottom, padding.bottom) / zoom))};
+    ScrollArea area{
+        static_cast<float>(std::round(
+            axis(pad.width, content.width, padding.left + padding.right, scrolls ? padding.right : 0.0f) / zoom)),
+        static_cast<float>(std::round(
+            axis(pad.height, content.height, padding.top + padding.bottom,
+                 (scrolls || is_root) ? padding.bottom : 0.0f) / zoom))};
+    // The root's area is never smaller than the viewport it scrolls in, on either
+    // axis (Phase 1518): Chromium 158 answers 600 for a 100px page in a 600px
+    // viewport, and 800 for an `html` 300px wide in an 800px one.
+    if (is_root) {
+        area.width = std::max(area.width, document->viewport_width());
+        area.height = std::max(area.height, document->viewport_height());
+    }
+    return area;
 }
 
 // CSSOM View §7, and the side of zero a scroller's horizontal offsets live on.
@@ -478,6 +587,16 @@ struct StickyShift {
     float y{0.0f};
 };
 
+// CSS Position 3 §3.4: a sticky box's containing block is the content box of its
+// parent, so the parent's padding is not travel for the box (Phase 1468). The
+// padding box, which this used to take, is one padding wider on each side.
+Rect content_box_of(const Element& element) {
+    const Rect pad = element.padding_box();
+    const EdgeSizes p = element.layout_padding();
+    return Rect(pad.x + p.left, pad.y + p.top, std::max(0.0f, pad.width - p.left - p.right),
+                std::max(0.0f, pad.height - p.top - p.bottom));
+}
+
 // CSS Position 3 §3.4: a `position: sticky` box is shifted towards its
 // scrollport's *sticky view rectangle* — the scrollport's padding box, inset by
 // the box's own `top`/`right`/`bottom`/`left` — by the smallest offset that
@@ -515,8 +634,8 @@ StickyShift sticky_shift(const Element& element) {
         // 300px section is released when the section's end reaches it, and the
         // page's own box is only the fallback.
         const Rect cb = block && block->has_layout_box()
-                            ? block->padding_box()
-                            : (root && root->has_layout_box() ? root->padding_box() : view);
+                            ? content_box_of(*block)
+                            : (root && root->has_layout_box() ? content_box_of(*root) : view);
         const Rect box = element.bounding_box();
         StickyShift shift;
         if (mask & 1) {
@@ -541,7 +660,7 @@ StickyShift sticky_shift(const Element& element) {
     }
     if (!port) return StickyShift();
     const Rect view = port->padding_box();
-    Rect cb = (block && block->has_layout_box()) ? block->padding_box() : view;
+    Rect cb = (block && block->has_layout_box()) ? content_box_of(*block) : view;
     if (block == port) {
         // When the containing block *is* the scrollport, the box travels the
         // port's whole scrollable content and not the height its `height` names
@@ -681,6 +800,43 @@ void setup_element(Iface& I) {
                 // all other values undergo ToString before any mutation.
                 if (value.is_nullish()) el.remove_attribute_ns("", attr);
                 else el.set_attribute_ns("", attr, to_str(value));
+            });
+    }
+    E.accessor("ariaActiveDescendantElement",
+        [](Realm& r, Element& el) { return wrap(r, el.aria_active_descendant_element()); },
+        [](Realm&, Element& el, const JsValue& value) {
+            if (value.is_nullish()) {
+                el.set_aria_active_descendant_element(nullptr);
+                return;
+            }
+            Node* target = node_ptr(value);
+            if (!target || !target->is_element()) {
+                js_throw_type_error("ariaActiveDescendantElement must be an Element or null.");
+            }
+            el.set_aria_active_descendant_element(std::static_pointer_cast<Element>(target->shared_from_this()));
+        });
+    using AriaArray = Element::AriaReferenceArray;
+    static constexpr struct { const char* property; AriaArray relationship; } arrays[] = {
+        {"ariaControlsElements", AriaArray::Controls},
+        {"ariaDescribedByElements", AriaArray::DescribedBy},
+        {"ariaDetailsElements", AriaArray::Details},
+        {"ariaErrorMessageElements", AriaArray::ErrorMessage},
+        {"ariaFlowToElements", AriaArray::FlowTo},
+        {"ariaLabelledByElements", AriaArray::LabelledBy}
+    };
+    for (const auto& entry : arrays) {
+        const auto relationship = entry.relationship;
+        const char* property = entry.property;
+        E.accessor(property,
+            [relationship](Realm& r, Element& el) { return aria_array(r, el, relationship); },
+            [relationship, property](Realm&, Element& el, const JsValue& value) {
+                if (value.is_nullish()) {
+                    el.set_aria_reference_elements(relationship, nullptr);
+                    return;
+                }
+                // Conversion completes before any relationship is mutated.
+                const auto targets = aria_array_input(value, property);
+                el.set_aria_reference_elements(relationship, &targets);
             });
     }
     E.string("id");

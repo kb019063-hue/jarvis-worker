@@ -73,9 +73,14 @@ void BytecodeCompiler::compile_binding(const std::string& name, JsDeclKind kind)
         emit_opcode(OpCode::OpPop);
     } else {
         size_t name_idx = m_function->chunk.add_constant(JsValue::make_string(name));
+        if (name_idx > 255) throw std::runtime_error("Too many constants in one chunk (>255)");
         emit_opcode(OpCode::OpSetGlobal);
         emit_byte(static_cast<uint8_t>(name_idx));
         emit_opcode(OpCode::OpPop);
+        if (kind == JsDeclKind::Const) {
+            emit_opcode(OpCode::OpInitConstGlobal);
+            emit_byte(static_cast<uint8_t>(name_idx));
+        }
     }
 }
 
@@ -197,12 +202,19 @@ void BytecodeCompiler::compile_object_binding(const Pattern& pattern, JsDeclKind
 
 OpCode BytecodeCompiler::compound_opcode(JsTokenType op) {
     switch (op) {
-        case JsTokenType::PlusEqual:    return OpCode::OpAdd;
-        case JsTokenType::MinusEqual:   return OpCode::OpSubtract;
-        case JsTokenType::StarEqual:    return OpCode::OpMultiply;
-        case JsTokenType::SlashEqual:   return OpCode::OpDivide;
-        case JsTokenType::PercentEqual: return OpCode::OpModulo;
-        default:                        return OpCode::OpAdd;
+        case JsTokenType::PlusEqual:               return OpCode::OpAdd;
+        case JsTokenType::MinusEqual:              return OpCode::OpSubtract;
+        case JsTokenType::StarEqual:               return OpCode::OpMultiply;
+        case JsTokenType::SlashEqual:              return OpCode::OpDivide;
+        case JsTokenType::PercentEqual:            return OpCode::OpModulo;
+        case JsTokenType::PowerEqual:              return OpCode::OpPower;
+        case JsTokenType::AmpEqual:                return OpCode::OpBitAnd;
+        case JsTokenType::PipeEqual:               return OpCode::OpBitOr;
+        case JsTokenType::CaretEqual:              return OpCode::OpBitXor;
+        case JsTokenType::ShiftLeftEqual:          return OpCode::OpShiftLeft;
+        case JsTokenType::ShiftRightEqual:         return OpCode::OpShiftRight;
+        case JsTokenType::ShiftRightUnsignedEqual: return OpCode::OpShiftRightUnsigned;
+        default:                                   return OpCode::OpAdd;
     }
 }
 
@@ -536,6 +548,17 @@ void BytecodeCompiler::emit_function_value(const FunctionNode& node, const std::
     const std::vector<std::string> params = node.simple_param_names();
     auto sub_fn = std::make_shared<BytecodeFunction>(
         node.name.empty() ? "__anon__" : node.name, static_cast<int>(params.size()));
+    sub_fn->length = node.length;
+    sub_fn->is_arrow = node.is_arrow;
+    sub_fn->is_strict = node.is_strict;
+    sub_fn->is_constructor = !node.is_arrow && !node.is_method && !node.is_async && !node.is_generator;
+    sub_fn->is_method = node.is_method;
+    sub_fn->is_async = node.is_async;
+    sub_fn->is_generator = node.is_generator;
+    sub_fn->source = node.source;
+    sub_fn->source_start = node.source_start;
+    sub_fn->source_end = node.source_end;
+
     BytecodeCompiler sub_compiler(sub_fn);
     sub_compiler.m_is_function = true;
     sub_compiler.m_is_strict = node.is_strict;
@@ -547,6 +570,10 @@ void BytecodeCompiler::emit_function_value(const FunctionNode& node, const std::
     for (const auto& p : params) {
         sub_compiler.add_local(p);
     }
+    if (!node.is_arrow) {
+        sub_compiler.add_local("this");
+        sub_compiler.add_local("%new.target");
+    }
     // The parser collects function-scoped vars, including pattern names.
     // Reserve them on entry, not conditionally as declarations execute.
     for (const auto& name : node.var_names) {
@@ -557,37 +584,34 @@ void BytecodeCompiler::emit_function_value(const FunctionNode& node, const std::
 
     sub_compiler.compile(node.body.get());
 
+    // Keep the chunk constant pure (FunctionData only, no heap cell or own
+    // properties) so OpClosure produces a fresh function object with its own
+    // cell, `length`, `name`, and `prototype` on every evaluation.
     JsValue fn_obj;
     fn_obj.type = JsType::Function;
-    // §10.2.4 [[Realm]] of the code being compiled, as the tree-walking
-    // path records in JsInterpreter::make_function.
-    fn_obj.ensure_function_data().realm = &JsIntrinsics::get();
-    fn_obj.set_function_params(params);
-    fn_obj.set_function_body(node.body);
-    fn_obj.set_function_bytecode(sub_fn);
+    auto& fd = fn_obj.ensure_function_data();
+    fd.realm = nullptr;
+    fd.params = params;
+    fd.body = node.body;
+    fd.bytecode_fn = sub_fn;
+    fd.name = node.name.empty() ? (name_hint ? *name_hint : std::string()) : node.name;
+    fd.length = node.length;
+    fd.is_arrow = node.is_arrow;
+    fd.is_class_constructor = node.is_class_constructor;
+    fd.is_constructor = sub_fn->is_constructor;
+    fd.is_strict = node.is_strict;
     m_function->sub_functions.push_back(sub_fn);
-    fn_obj.set_property("__fn_ptr__", JsValue::make_number(reinterpret_cast<uintptr_t>(sub_fn.get())));
-    fn_obj.set_property("__fn_name__", JsValue::make_string(node.name));
-    if (name_hint && node.name.empty()) {
-        fn_obj.ensure_function_data().name = *name_hint;
-        fn_obj.define_property("name", JsValue::make_string(*name_hint), PropertyMap::Configurable);
-    }
 
     size_t const_idx = m_function->chunk.add_constant(fn_obj);
     if (const_idx > 255) {
         throw std::runtime_error("Too many constants in one chunk (>255)");
     }
-    if (sub_compiler.m_upvalues.empty()) {
-        emit_opcode(OpCode::OpConstant);
-        emit_byte(static_cast<uint8_t>(const_idx));
-    } else {
-        emit_opcode(OpCode::OpClosure);
-        emit_byte(static_cast<uint8_t>(const_idx));
-        emit_byte(static_cast<uint8_t>(sub_compiler.m_upvalues.size()));
-        for (const auto& uv : sub_compiler.m_upvalues) {
-            emit_byte(uv.is_local ? 1 : 0);
-            emit_byte(uv.index);
-        }
+    emit_opcode(OpCode::OpClosure);
+    emit_byte(static_cast<uint8_t>(const_idx));
+    emit_byte(static_cast<uint8_t>(sub_compiler.m_upvalues.size()));
+    for (const auto& uv : sub_compiler.m_upvalues) {
+        emit_byte(uv.is_local ? 1 : 0);
+        emit_byte(uv.index);
     }
 }
 
@@ -614,12 +638,25 @@ std::shared_ptr<BytecodeFunction> BytecodeCompiler::compile(const BlockStmt* pro
     // and empty loops. They must exist before checked global reads run.
     if (!m_is_function) {
         if (const auto* script = dynamic_cast<const Program*>(program)) {
+            m_is_strict = script->is_strict;
+            m_function->is_strict = script->is_strict;
             m_function->global_vars = script->var_names;
             for (const auto& name : script->annex_b_var_names) {
                 if (std::find(m_function->global_vars.begin(), m_function->global_vars.end(), name) ==
                     m_function->global_vars.end()) {
                     m_function->global_vars.push_back(name);
                 }
+            }
+            for (const FunctionDeclStmt* fn_decl : script->functions) {
+                if (!fn_decl || !fn_decl->fn || fn_decl->fn->name.empty()) continue;
+                const std::string& name = fn_decl->fn->name;
+                if (std::find(m_function->global_vars.begin(), m_function->global_vars.end(), name) ==
+                    m_function->global_vars.end()) {
+                    m_function->global_vars.push_back(name);
+                }
+            }
+            for (const auto& decl : script->lexical_decls) {
+                m_function->global_lexicals.emplace_back(decl.name, decl.is_const);
             }
         }
     }
@@ -655,7 +692,7 @@ std::shared_ptr<BytecodeFunction> BytecodeCompiler::compile(const BlockStmt* pro
         for (size_t i = 0; i < program->statements.size(); ++i) {
             const auto& stmt = program->statements[i];
             bool is_last = (i + 1 == program->statements.size());
-            if (is_last) {
+            if (is_last && !m_is_function) {
                 if (auto expr_stmt = dynamic_cast<const ExprStmt*>(stmt.get())) {
                     compile_expr(expr_stmt->expression.get());
                     m_hoisted_functions.resize(saved_hoisted);
@@ -719,7 +756,11 @@ void BytecodeCompiler::compile_stmt(const Stmt* stmt) {
                 continue;
             }
             if (declarator.init) {
-                compile_expr(declarator.init.get());
+                const std::string* decl_hint =
+                    declarator.target->kind == Pattern::Kind::Identifier
+                        ? &declarator.target->name
+                        : nullptr;
+                compile_expr(declarator.init.get(), decl_hint);
             } else {
                 emit_opcode(OpCode::OpUndefined);
             }
@@ -1496,13 +1537,13 @@ void BytecodeCompiler::emit_loop_jump(size_t target, bool is_break) {
     }
 }
 
-// The VM has no closures, default values, `this` or `arguments`; refuse anything
-// that would need them rather than compile it wrongly.
+// Refuse function forms the VM does not yet support (generators, async,
+// non-simple parameters, `arguments`).
 void BytecodeCompiler::require_simple_function(const FunctionNode& node) {
     if (node.is_generator || node.is_async) {
         throw std::runtime_error("Generators and async functions are not supported by the bytecode compiler");
     }
-    if (!node.simple_params || node.uses_arguments || node.uses_new_target) {
+    if (!node.simple_params || node.uses_arguments) {
         throw std::runtime_error("This function form is not supported by the bytecode compiler");
     }
     // `uses_super` is no longer a blanket refusal: `delete super.x` is now
@@ -1536,6 +1577,7 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
             emit_byte(0);
         } else {
             size_t name_idx = m_function->chunk.add_constant(JsValue::make_string(id->name));
+            if (name_idx > 255) throw std::runtime_error("Too many constants in one chunk (>255)");
             emit_opcode(quiet_unresolvable ? OpCode::OpGetGlobal : OpCode::OpGetGlobalChecked);
             emit_byte(static_cast<uint8_t>(name_idx));
         }
@@ -1543,6 +1585,7 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
         if (assign->pattern) {
             throw std::runtime_error("Destructuring assignment is not supported by the bytecode compiler");
         }
+        bool is_logical = false;
         switch (assign->op) {
             case JsTokenType::Equal:
             case JsTokenType::PlusEqual:
@@ -1550,17 +1593,81 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
             case JsTokenType::StarEqual:
             case JsTokenType::SlashEqual:
             case JsTokenType::PercentEqual:
+            case JsTokenType::PowerEqual:
+            case JsTokenType::AmpEqual:
+            case JsTokenType::PipeEqual:
+            case JsTokenType::CaretEqual:
+            case JsTokenType::ShiftLeftEqual:
+            case JsTokenType::ShiftRightEqual:
+            case JsTokenType::ShiftRightUnsignedEqual:
+                break;
+            case JsTokenType::AmpAmpEqual:
+            case JsTokenType::PipePipeEqual:
+            case JsTokenType::NullishEqual:
+                is_logical = true;
                 break;
             default:
                 throw std::runtime_error("This assignment operator is not supported by the bytecode compiler");
         }
+        static constexpr size_t kNoJump = static_cast<size_t>(-1);
+        auto emit_logical_condition = [&](JsTokenType op, size_t& skip_no_pop, size_t& skip_with_cond) {
+            skip_no_pop = kNoJump;
+            skip_with_cond = kNoJump;
+            if (op == JsTokenType::AmpAmpEqual) {
+                skip_no_pop = emit_jump(OpCode::OpJumpIfFalse);
+                emit_opcode(OpCode::OpPop);
+            } else if (op == JsTokenType::PipePipeEqual) {
+                size_t do_assign = emit_jump(OpCode::OpJumpIfFalse);
+                skip_no_pop = emit_jump(OpCode::OpJump);
+                patch_jump(do_assign);
+                emit_opcode(OpCode::OpPop);
+            } else {
+                emit_opcode(OpCode::OpIsNullish);
+                skip_with_cond = emit_jump(OpCode::OpJumpIfFalse);
+                emit_opcode(OpCode::OpPop);
+                emit_opcode(OpCode::OpPop);
+            }
+        };
+        auto patch_logical_skip = [&](size_t done_jump, size_t skip_no_pop, size_t skip_with_cond,
+                                      auto&& drop_base_under_old) {
+            if (skip_with_cond != kNoJump) {
+                patch_jump(skip_with_cond);
+                emit_opcode(OpCode::OpPop);
+            }
+            if (skip_no_pop != kNoJump) {
+                patch_jump(skip_no_pop);
+            }
+            drop_base_under_old();
+            patch_jump(done_jump);
+        };
         // A dotted reference must keep the original base through its read,
         // RHS and store, even when those call user code or trigger GC.
         // A simple assignment checks for nullish only at the eventual store;
-        // a compound assignment reads (and checks) before evaluating the RHS.
+        // a compound or logical assignment reads (and checks) before evaluating the RHS.
         if (auto mem = dynamic_cast<const MemberExpr*>(assign->target.get())) {
+            if (mem->private_name) {
+                throw std::runtime_error("Private member assignment is not supported by the bytecode compiler");
+            }
             size_t prop_idx = m_function->chunk.add_constant(JsValue::make_string(mem->property));
             compile_expr(mem->object.get());                     // [base]
+            if (is_logical) {
+                emit_opcode(OpCode::OpDup);                      // [base, base]
+                emit_opcode(OpCode::OpGetProperty);
+                emit_byte(static_cast<uint8_t>(prop_idx));       // [base, old]
+                size_t skip_no_pop = kNoJump;
+                size_t skip_with_cond = kNoJump;
+                emit_logical_condition(assign->op, skip_no_pop, skip_with_cond);
+                compile_expr(assign->value.get());               // [base, value]
+                emit_opcode(OpCode::OpSwap);                     // [value, base]
+                emit_opcode(OpCode::OpSetProperty);
+                emit_byte(static_cast<uint8_t>(prop_idx));       // [value]
+                size_t done = emit_jump(OpCode::OpJump);
+                patch_logical_skip(done, skip_no_pop, skip_with_cond, [&]() {
+                    emit_opcode(OpCode::OpSwap);                 // [old, base]
+                    emit_opcode(OpCode::OpPop);                  // [old]
+                });
+                return;
+            }
             if (assign->op != JsTokenType::Equal) {
                 emit_opcode(OpCode::OpDup);                      // [base, base]
                 emit_opcode(OpCode::OpGetProperty);
@@ -1579,6 +1686,25 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
         if (auto idx = dynamic_cast<const IndexExpr*>(assign->target.get())) {
             compile_expr(idx->object.get());                      // [base]
             compile_expr(idx->index.get());                       // [base, key]
+            if (is_logical) {
+                emit_opcode(OpCode::OpDup2);                      // [base, key, base, key]
+                emit_opcode(OpCode::OpGetIndex);                  // [base, key, old]
+                size_t skip_no_pop = kNoJump;
+                size_t skip_with_cond = kNoJump;
+                emit_logical_condition(assign->op, skip_no_pop, skip_with_cond);
+                compile_expr(assign->value.get());                // [base, key, value]
+                emit_opcode(OpCode::OpRotate3);
+                emit_opcode(OpCode::OpRotate3);                   // [value, base, key]
+                emit_opcode(OpCode::OpSetIndex);                  // [value]
+                size_t done = emit_jump(OpCode::OpJump);
+                patch_logical_skip(done, skip_no_pop, skip_with_cond, [&]() {
+                    emit_opcode(OpCode::OpRotate3);
+                    emit_opcode(OpCode::OpRotate3);               // [old, base, key]
+                    emit_opcode(OpCode::OpPop);
+                    emit_opcode(OpCode::OpPop);                   // [old]
+                });
+                return;
+            }
             if (assign->op != JsTokenType::Equal) {
                 emit_opcode(OpCode::OpDup2);                      // [base, key, base, key]
                 emit_opcode(OpCode::OpGetIndex);                  // [base, key, old]
@@ -1591,45 +1717,62 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
             emit_opcode(OpCode::OpSetIndex);                      // [value]
             return;
         }
+        auto id_target = dynamic_cast<const IdentifierExpr*>(assign->target.get());
+        if (!id_target) {
+            throw std::runtime_error("This assignment target is not supported by the bytecode compiler");
+        }
+        auto emit_id_get = [&](const std::string& name) {
+            int local_slot = resolve_local(name);
+            if (local_slot != -1) {
+                emit_local_get(local_slot, name);
+            } else if (int upval = resolve_upvalue(name); upval != -1) {
+                emit_upvalue_get(upval, name);
+            } else if (is_self_name(name)) {
+                emit_opcode(OpCode::OpGetLocal);
+                emit_byte(0);
+            } else {
+                size_t name_idx = m_function->chunk.add_constant(JsValue::make_string(name));
+                emit_opcode(OpCode::OpGetGlobalChecked);
+                emit_byte(static_cast<uint8_t>(name_idx));
+            }
+        };
+        auto emit_id_set = [&](const std::string& name) {
+            int local_slot = resolve_local(name);
+            if (local_slot != -1) {
+                emit_local_set(local_slot, name);
+            } else if (int upval = resolve_upvalue(name); upval != -1) {
+                emit_upvalue_set(upval, name);
+            } else if (is_self_name(name)) {
+                emit_self_write_noop_or_throw();
+            } else {
+                size_t name_idx = m_function->chunk.add_constant(JsValue::make_string(name));
+                emit_opcode(OpCode::OpSetGlobal);
+                emit_byte(static_cast<uint8_t>(name_idx));
+            }
+        };
+        const std::string* rhs_hint = !id_target->explicitly_grouped ? &id_target->name : nullptr;
+        if (is_logical) {
+            emit_id_get(id_target->name);                         // [old]
+            size_t skip_no_pop = kNoJump;
+            size_t skip_with_cond = kNoJump;
+            emit_logical_condition(assign->op, skip_no_pop, skip_with_cond);
+            compile_expr(assign->value.get(), rhs_hint);          // [value]
+            emit_id_set(id_target->name);                         // [value]
+            size_t done = emit_jump(OpCode::OpJump);
+            patch_logical_skip(done, skip_no_pop, skip_with_cond, [&]() {});
+            return;
+        }
         // For `x op= v`: load x, evaluate v, apply the operator, then store.
         // The Set* opcodes leave the stored value on the stack, so this yields
         // the value of the expression as required.
         if (assign->op != JsTokenType::Equal) {
-            if (auto id_target = dynamic_cast<const IdentifierExpr*>(assign->target.get())) {
-                int local_slot = resolve_local(id_target->name);
-                if (local_slot != -1) {
-                    emit_local_get(local_slot, id_target->name);
-                } else if (int upval = resolve_upvalue(id_target->name); upval != -1) {
-                    emit_upvalue_get(upval, id_target->name);
-                } else if (is_self_name(id_target->name)) {
-                    emit_opcode(OpCode::OpGetLocal);
-                    emit_byte(0);
-                } else {
-                    size_t name_idx = m_function->chunk.add_constant(JsValue::make_string(id_target->name));
-                    emit_opcode(OpCode::OpGetGlobalChecked);
-                    emit_byte(static_cast<uint8_t>(name_idx));
-                }
-            }
+            emit_id_get(id_target->name);
             compile_expr(assign->value.get());
             emit_opcode(compound_opcode(assign->op));
         } else {
-            compile_expr(assign->value.get());
+            compile_expr(assign->value.get(), rhs_hint);
         }
-
-        if (auto id_target = dynamic_cast<const IdentifierExpr*>(assign->target.get())) {
-            int local_slot = resolve_local(id_target->name);
-            if (local_slot != -1) {
-                emit_local_set(local_slot, id_target->name);
-            } else if (int upval = resolve_upvalue(id_target->name); upval != -1) {
-                emit_upvalue_set(upval, id_target->name);
-            } else if (is_self_name(id_target->name)) {
-                emit_self_write_noop_or_throw();
-            } else {
-                size_t name_idx = m_function->chunk.add_constant(JsValue::make_string(id_target->name));
-                emit_opcode(OpCode::OpSetGlobal);
-                emit_byte(static_cast<uint8_t>(name_idx));
-            }
-        }
+        emit_id_set(id_target->name);
     } else if (auto conditional = dynamic_cast<const ConditionalExpr*>(expr)) {
         // `test ? consequent : alternate` (ECMA-262 13.14). The value of the
         // chosen branch is the value of the expression, so neither branch is
@@ -1646,18 +1789,22 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
         compile_expr(conditional->alternate.get());
         patch_jump(end_jump);
     } else if (auto update = dynamic_cast<const UpdateExpr*>(expr)) {
+        const OpCode step_op =
+            update->op == JsTokenType::PlusPlus ? OpCode::OpIncrement : OpCode::OpDecrement;
         // Dotted updates retain the reference below the old value. Postfix
         // must return old, while prefix returns the stored new value.
         if (auto mem = dynamic_cast<const MemberExpr*>(update->target.get())) {
+            if (mem->private_name) {
+                throw std::runtime_error("Private member update is not supported by the bytecode compiler");
+            }
             size_t prop_idx = m_function->chunk.add_constant(JsValue::make_string(mem->property));
             compile_expr(mem->object.get());                       // [base]
             emit_opcode(OpCode::OpDup);                           // [base, base]
             emit_opcode(OpCode::OpGetProperty);
             emit_byte(static_cast<uint8_t>(prop_idx));            // [base, old]
-            emit_opcode(OpCode::OpToNumber);                      // [base, numeric old]
+            emit_opcode(OpCode::OpToNumeric);                     // [base, numeric old]
             if (!update->prefix) emit_opcode(OpCode::OpDup);      // [base, old, old]
-            emit_constant(JsValue::make_number(1));
-            emit_opcode(update->op == JsTokenType::PlusPlus ? OpCode::OpAdd : OpCode::OpSubtract);
+            emit_opcode(step_op);
             emit_opcode(update->prefix ? OpCode::OpSwap : OpCode::OpRotate3);
             emit_opcode(OpCode::OpSetProperty);
             emit_byte(static_cast<uint8_t>(prop_idx));            // [new] or [old, new]
@@ -1672,10 +1819,9 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
             compile_expr(idx->index.get());                       // [base, key]
             emit_opcode(OpCode::OpDup2);
             emit_opcode(OpCode::OpGetIndex);                      // [base, key, old]
-            emit_opcode(OpCode::OpToNumber);
+            emit_opcode(OpCode::OpToNumeric);
             if (!update->prefix) emit_opcode(OpCode::OpDup);       // [base, key, old, old]
-            emit_constant(JsValue::make_number(1));
-            emit_opcode(update->op == JsTokenType::PlusPlus ? OpCode::OpAdd : OpCode::OpSubtract);
+            emit_opcode(step_op);
             if (update->prefix) {
                 emit_opcode(OpCode::OpRotate3);
                 emit_opcode(OpCode::OpRotate3);                   // [new, base, key]
@@ -1686,62 +1832,61 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
             if (!update->prefix) emit_opcode(OpCode::OpPop);
             return;
         }
+        auto id = dynamic_cast<const IdentifierExpr*>(update->target.get());
+        if (!id) {
+            throw std::runtime_error("This update target is not supported by the bytecode compiler");
+        }
         // For identifier updates, a single load and store is sufficient.
-        auto load_target = [&]() {
-            if (auto id = dynamic_cast<const IdentifierExpr*>(update->target.get())) {
-                int slot = resolve_local(id->name);
-                if (slot != -1) {
-                    emit_local_get(slot, id->name);
-                } else if (int upval = resolve_upvalue(id->name); upval != -1) {
-                    emit_upvalue_get(upval, id->name);
-                } else if (is_self_name(id->name)) {
-                    emit_opcode(OpCode::OpGetLocal);
-                    emit_byte(0);
-                } else {
-                    size_t name_idx = m_function->chunk.add_constant(JsValue::make_string(id->name));
-                    emit_opcode(OpCode::OpGetGlobalChecked);
-                    emit_byte(static_cast<uint8_t>(name_idx));
-                }
-            }
-        };
+        int slot = resolve_local(id->name);
+        int upval = slot == -1 ? resolve_upvalue(id->name) : -1;
+        if (slot != -1) {
+            emit_local_get(slot, id->name);
+        } else if (upval != -1) {
+            emit_upvalue_get(upval, id->name);
+        } else if (is_self_name(id->name)) {
+            emit_opcode(OpCode::OpGetLocal);
+            emit_byte(0);
+        } else {
+            size_t name_idx = m_function->chunk.add_constant(JsValue::make_string(id->name));
+            emit_opcode(OpCode::OpGetGlobalChecked);
+            emit_byte(static_cast<uint8_t>(name_idx));
+        }
 
-        load_target();                                  // [old]
-        emit_opcode(OpCode::OpToNumber);                 // [numeric old]
+        emit_opcode(OpCode::OpToNumeric);                // [numeric old]
         if (!update->prefix) emit_opcode(OpCode::OpDup); // [old, old]
-        emit_constant(JsValue::make_number(1));
-        emit_opcode(update->op == JsTokenType::PlusPlus ? OpCode::OpAdd : OpCode::OpSubtract);
+        emit_opcode(step_op);
 
-        if (auto id = dynamic_cast<const IdentifierExpr*>(update->target.get())) {
-            int slot = resolve_local(id->name);
-            if (slot != -1) {
-                emit_local_set(slot, id->name);
-            } else if (int upval = resolve_upvalue(id->name); upval != -1) {
-                emit_upvalue_set(upval, id->name);
-            } else if (is_self_name(id->name)) {
-                emit_self_write_noop_or_throw();
-            } else {
-                size_t name_idx = m_function->chunk.add_constant(JsValue::make_string(id->name));
-                emit_opcode(OpCode::OpSetGlobal);
-                emit_byte(static_cast<uint8_t>(name_idx));
-            }
+        if (slot != -1) {
+            emit_local_set(slot, id->name);
+        } else if (upval != -1) {
+            emit_upvalue_set(upval, id->name);
+        } else if (is_self_name(id->name)) {
+            emit_self_write_noop_or_throw();
+        } else {
+            size_t name_idx = m_function->chunk.add_constant(JsValue::make_string(id->name));
+            emit_opcode(OpCode::OpSetGlobal);
+            emit_byte(static_cast<uint8_t>(name_idx));
         }
         // Postfix must yield the pre-change value; discard the new one.
         if (!update->prefix) emit_opcode(OpCode::OpPop);
     } else if (auto unary = dynamic_cast<const UnaryExpr*>(expr)) {
         // ECMA-262 §13.5.3 suppresses only an unresolvable reference;
-        // evaluating a compound operand can still throw. `void` is refused.
+        // evaluating a compound operand can still throw. `void` remains refused.
         if (unary->op == JsTokenType::Typeof) {
             // Only the bare identifier case may suppress an unresolvable
             // reference; reads inside larger operands still throw.
             const bool bare = dynamic_cast<const IdentifierExpr*>(unary->operand.get()) != nullptr;
             compile_expr(unary->operand.get(), nullptr, bare);
             emit_opcode(OpCode::OpTypeOf);
-        } else if (unary->op == JsTokenType::Minus || unary->op == JsTokenType::Bang) {
+        } else if (unary->op == JsTokenType::Minus || unary->op == JsTokenType::Plus ||
+                   unary->op == JsTokenType::Tilde || unary->op == JsTokenType::Bang) {
             compile_expr(unary->operand.get());
-            if (unary->op == JsTokenType::Minus) {
-                emit_opcode(OpCode::OpNegate);
-            } else {
-                emit_opcode(OpCode::OpNot);
+            switch (unary->op) {
+                case JsTokenType::Minus: emit_opcode(OpCode::OpNegate); break;
+                case JsTokenType::Plus:  emit_opcode(OpCode::OpToNumber); break;
+                case JsTokenType::Tilde: emit_opcode(OpCode::OpBitNot); break;
+                case JsTokenType::Bang:  emit_opcode(OpCode::OpNot); break;
+                default: break;
             }
         } else if (unary->op == JsTokenType::Delete) {
             // Evaluate the computed expression (and propagate abrupt
@@ -1753,16 +1898,62 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
                     emit_opcode(OpCode::OpPop);
                 }
                 emit_opcode(OpCode::OpDeleteSuper);
+                return;
+            }
+            const Expr* target = unary->operand.get();
+            const bool optional_chain = target && target->kind == NodeKind::OptionalChain;
+            if (optional_chain) {
+                target = static_cast<const OptionalChainExpr*>(target)->expression.get();
+                if (target && (target->kind == NodeKind::Member || target->kind == NodeKind::Index)) {
+                    std::vector<size_t> short_circuit_jumps;
+                    compile_optional_delete(target, short_circuit_jumps);
+                    if (!short_circuit_jumps.empty()) {
+                        size_t end_jump = emit_jump(OpCode::OpJump);
+                        for (size_t j : short_circuit_jumps) patch_jump(j);
+                        emit_opcode(OpCode::OpTrue);
+                        patch_jump(end_jump);
+                    }
+                    return;
+                }
+                compile_expr(unary->operand.get());
+                emit_opcode(OpCode::OpPop);
+                emit_opcode(OpCode::OpTrue);
+                return;
+            }
+            if (auto* member = dynamic_cast<const MemberExpr*>(target)) {
+                if (member->private_name) {
+                    throw std::runtime_error("Private member delete is not supported by the bytecode compiler");
+                }
+                compile_expr(member->object.get());
+                size_t prop_idx = m_function->chunk.add_constant(JsValue::make_string(member->property));
+                if (prop_idx > 255) throw std::runtime_error("Too many constants in one chunk (>255)");
+                emit_opcode(OpCode::OpDeleteProperty);
+                emit_byte(static_cast<uint8_t>(prop_idx));
+            } else if (auto* idx = dynamic_cast<const IndexExpr*>(target)) {
+                compile_expr(idx->object.get());
+                compile_expr(idx->index.get());
+                emit_opcode(OpCode::OpDeleteIndex);
+            } else if (auto* id = dynamic_cast<const IdentifierExpr*>(target)) {
+                if (id->name == "this") {
+                    emit_opcode(OpCode::OpTrue);
+                } else if (resolve_local(id->name) != -1 || resolve_upvalue(id->name) != -1 ||
+                           is_self_name(id->name)) {
+                    emit_opcode(OpCode::OpFalse);
+                } else {
+                    size_t name_idx = m_function->chunk.add_constant(JsValue::make_string(id->name));
+                    if (name_idx > 255) throw std::runtime_error("Too many constants in one chunk (>255)");
+                    emit_opcode(OpCode::OpDeleteGlobal);
+                    emit_byte(static_cast<uint8_t>(name_idx));
+                }
             } else {
-                throw std::runtime_error("This unary operator is not supported by the bytecode compiler");
+                compile_expr(target);
+                emit_opcode(OpCode::OpPop);
+                emit_opcode(OpCode::OpTrue);
             }
         } else {
             throw std::runtime_error("This unary operator is not supported by the bytecode compiler");
         }
     } else if (auto binary = dynamic_cast<const BinaryExpr*>(expr)) {
-        if (binary->op == JsTokenType::Power || binary->op == JsTokenType::Nullish) {
-            throw std::runtime_error("Exponentiation/nullish coalescing compiled via AST interpreter");
-        }
         // Short-circuit logic
         if (binary->op == JsTokenType::PipePipe) {
             compile_expr(binary->left.get());
@@ -1782,37 +1973,61 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
             patch_jump(end_jump);
             return;
         }
+        if (binary->op == JsTokenType::Nullish) {
+            compile_expr(binary->left.get());
+            emit_opcode(OpCode::OpIsNullish);
+            size_t keep_left = emit_jump(OpCode::OpJumpIfFalse);
+            emit_opcode(OpCode::OpPop);
+            emit_opcode(OpCode::OpPop);
+            compile_expr(binary->right.get());
+            size_t end_jump = emit_jump(OpCode::OpJump);
+            patch_jump(keep_left);
+            emit_opcode(OpCode::OpPop);
+            patch_jump(end_jump);
+            return;
+        }
 
         compile_expr(binary->left.get());
         compile_expr(binary->right.get());
 
         switch (binary->op) {
-            case JsTokenType::Plus:         emit_opcode(OpCode::OpAdd); break;
-            case JsTokenType::Minus:        emit_opcode(OpCode::OpSubtract); break;
-            case JsTokenType::Star:         emit_opcode(OpCode::OpMultiply); break;
-            case JsTokenType::Slash:        emit_opcode(OpCode::OpDivide); break;
-            case JsTokenType::Percent:      emit_opcode(OpCode::OpModulo); break;
-            case JsTokenType::EqualEqual:   emit_opcode(OpCode::OpEqual); break;
-            case JsTokenType::NotEqual:     emit_opcode(OpCode::OpNotEqual); break;
-            case JsTokenType::StrictEqual:  emit_opcode(OpCode::OpStrictEqual); break;
-            case JsTokenType::StrictNotEqual: emit_opcode(OpCode::OpStrictNotEqual); break;
-            case JsTokenType::Greater:      emit_opcode(OpCode::OpGreater); break;
-            case JsTokenType::GreaterEqual: emit_opcode(OpCode::OpGreaterEqual); break;
-            case JsTokenType::Less:         emit_opcode(OpCode::OpLess); break;
-            case JsTokenType::LessEqual:    emit_opcode(OpCode::OpLessEqual); break;
+            case JsTokenType::Plus:               emit_opcode(OpCode::OpAdd); break;
+            case JsTokenType::Minus:              emit_opcode(OpCode::OpSubtract); break;
+            case JsTokenType::Star:               emit_opcode(OpCode::OpMultiply); break;
+            case JsTokenType::Slash:              emit_opcode(OpCode::OpDivide); break;
+            case JsTokenType::Percent:            emit_opcode(OpCode::OpModulo); break;
+            case JsTokenType::Power:              emit_opcode(OpCode::OpPower); break;
+            case JsTokenType::Amp:                emit_opcode(OpCode::OpBitAnd); break;
+            case JsTokenType::Pipe:               emit_opcode(OpCode::OpBitOr); break;
+            case JsTokenType::Caret:              emit_opcode(OpCode::OpBitXor); break;
+            case JsTokenType::ShiftLeft:          emit_opcode(OpCode::OpShiftLeft); break;
+            case JsTokenType::ShiftRight:         emit_opcode(OpCode::OpShiftRight); break;
+            case JsTokenType::ShiftRightUnsigned: emit_opcode(OpCode::OpShiftRightUnsigned); break;
+            case JsTokenType::EqualEqual:         emit_opcode(OpCode::OpEqual); break;
+            case JsTokenType::NotEqual:           emit_opcode(OpCode::OpNotEqual); break;
+            case JsTokenType::StrictEqual:        emit_opcode(OpCode::OpStrictEqual); break;
+            case JsTokenType::StrictNotEqual:     emit_opcode(OpCode::OpStrictNotEqual); break;
+            case JsTokenType::Greater:            emit_opcode(OpCode::OpGreater); break;
+            case JsTokenType::GreaterEqual:       emit_opcode(OpCode::OpGreaterEqual); break;
+            case JsTokenType::Less:               emit_opcode(OpCode::OpLess); break;
+            case JsTokenType::LessEqual:          emit_opcode(OpCode::OpLessEqual); break;
+            case JsTokenType::In:                 emit_opcode(OpCode::OpIn); break;
+            case JsTokenType::InstanceOf:         emit_opcode(OpCode::OpInstanceOf); break;
             default:
                 throw std::runtime_error("This binary operator is not supported by the bytecode compiler");
         }
-    } else if (auto member = dynamic_cast<const MemberExpr*>(expr)) {
-        if (member->optional) throw std::runtime_error("Optional chaining is not supported by the bytecode compiler");
-        compile_expr(member->object.get());
-        size_t prop_idx = m_function->chunk.add_constant(JsValue::make_string(member->property));
-        emit_opcode(OpCode::OpGetProperty);
-        emit_byte(static_cast<uint8_t>(prop_idx));
-    } else if (auto idx_expr = dynamic_cast<const IndexExpr*>(expr)) {
-        compile_expr(idx_expr->object.get());
-        compile_expr(idx_expr->index.get());
-        emit_opcode(OpCode::OpGetIndex);
+    } else if (auto opt_chain = dynamic_cast<const OptionalChainExpr*>(expr)) {
+        std::vector<size_t> short_circuit_jumps;
+        compile_in_chain(opt_chain->expression.get(), &short_circuit_jumps);
+        if (!short_circuit_jumps.empty()) {
+            size_t end_jump = emit_jump(OpCode::OpJump);
+            for (size_t j : short_circuit_jumps) patch_jump(j);
+            emit_opcode(OpCode::OpUndefined);
+            patch_jump(end_jump);
+        }
+    } else if (dynamic_cast<const MemberExpr*>(expr) || dynamic_cast<const IndexExpr*>(expr) ||
+               dynamic_cast<const CallExpr*>(expr)) {
+        compile_in_chain(expr, nullptr);
     } else if (auto arr = dynamic_cast<const ArrayLiteralExpr*>(expr)) {
         const bool has_hole_or_spread = std::any_of(
             arr->elements.begin(), arr->elements.end(),
@@ -1845,17 +2060,19 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
             emit_byte(static_cast<uint8_t>(arr->elements.size()));
         }
     } else if (auto obj_lit = dynamic_cast<const ObjectLiteralExpr*>(expr)) {
+        if (obj_lit->properties.size() > 255) {
+            throw std::runtime_error("Large object literals (>255 properties) are not supported by the bytecode compiler");
+        }
+        const bool has_proto = std::any_of(obj_lit->properties.begin(), obj_lit->properties.end(),
+            [](const ObjectProperty& p) {
+                return p.kind == ObjectProperty::Kind::Init && !p.computed_key && !p.shorthand &&
+                       p.key == "__proto__";
+            });
         const bool has_spread = std::any_of(obj_lit->properties.begin(), obj_lit->properties.end(),
             [](const ObjectProperty& p) { return p.kind == ObjectProperty::Kind::Spread; });
-        if (has_spread) {
-            // ECMA-262 13.2.5: the object is built in source order, with each
-            // spread evaluated at its position. One empty object is pushed and
-            // every property defines onto it, which is why a spread may call a
-            // function and see the keys written so far. Only plain `key: value`
-            // pairs and spreads are supported here; computed keys, methods,
-            // accessors and `__proto__` are refused as in the simple form.
-            // Spreading null or undefined copies nothing (§8.6.9 via
-            // CopyDataProperties), which is why it needs no branch of its own.
+        if (!obj_lit->is_simple() || has_spread || has_proto) {
+            // ECMA-262 §13.2.5: build the object in source order on the stack,
+            // converting computed keys before evaluating their property values.
             emit_opcode(OpCode::OpNewObject);
             emit_byte(0);
             for (const auto& prop : obj_lit->properties) {
@@ -1864,59 +2081,92 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
                     emit_opcode(OpCode::OpObjectSpread);
                     continue;
                 }
-                if (prop.kind != ObjectProperty::Kind::Init || prop.computed_key ||
-                    prop.is_method) {
+                if (prop.kind == ObjectProperty::Kind::Getter ||
+                    prop.kind == ObjectProperty::Kind::Setter) {
+                    const auto* fn_expr = dynamic_cast<const FunctionExpr*>(prop.value.get());
+                    if (!fn_expr || !fn_expr->fn) {
+                        throw std::runtime_error("This object literal form is not supported by the bytecode compiler");
+                    }
+                    if (fn_expr->fn->uses_super) {
+                        throw std::runtime_error("Super in object literal methods is not supported by the bytecode compiler");
+                    }
+                    if (prop.computed_key) {
+                        compile_expr(prop.computed_key.get());
+                        emit_opcode(OpCode::OpToPropertyKey);
+                    } else {
+                        emit_constant(JsValue::make_string(prop.key));
+                    }
+                    emit_function_value(*fn_expr->fn, nullptr, /*is_function_expr=*/true);
+                    emit_opcode(OpCode::OpObjectDefineAccessor);
+                    emit_byte(prop.kind == ObjectProperty::Kind::Setter ? 1 : 0);
+                    continue;
+                }
+                if (prop.kind != ObjectProperty::Kind::Init) {
                     throw std::runtime_error("This object literal form is not supported by the bytecode compiler");
                 }
-                size_t key_idx = m_function->chunk.add_constant(JsValue::make_string(prop.key));
-                emit_opcode(OpCode::OpConstant);
-                emit_byte(static_cast<uint8_t>(key_idx));
-                compile_expr(prop.value.get());
-                emit_opcode(OpCode::OpObjectDefine);
+                if (prop.is_method) {
+                    const auto* fn_expr = dynamic_cast<const FunctionExpr*>(prop.value.get());
+                    if (!fn_expr || !fn_expr->fn) {
+                        throw std::runtime_error("This object literal form is not supported by the bytecode compiler");
+                    }
+                    if (fn_expr->fn->uses_super) {
+                        throw std::runtime_error("Super in object literal methods is not supported by the bytecode compiler");
+                    }
+                    if (prop.computed_key) {
+                        compile_expr(prop.computed_key.get());
+                        emit_opcode(OpCode::OpToPropertyKey);
+                    } else {
+                        emit_constant(JsValue::make_string(prop.key));
+                    }
+                    emit_function_value(*fn_expr->fn, nullptr, /*is_function_expr=*/true);
+                    emit_opcode(OpCode::OpObjectDefineNamed);
+                    continue;
+                }
+                if (!prop.computed_key && !prop.shorthand && prop.key == "__proto__") {
+                    compile_expr(prop.value.get(), nullptr);
+                    emit_opcode(OpCode::OpObjectSetProto);
+                    continue;
+                }
+                if (prop.computed_key) {
+                    compile_expr(prop.computed_key.get());
+                    emit_opcode(OpCode::OpToPropertyKey);
+                    compile_expr(prop.value.get(), nullptr);
+                    const auto* fn_expr = dynamic_cast<const FunctionExpr*>(prop.value.get());
+                    if (fn_expr && fn_expr->fn && fn_expr->fn->name.empty()) {
+                        emit_opcode(OpCode::OpObjectDefineNamed);
+                    } else {
+                        emit_opcode(OpCode::OpObjectDefine);
+                    }
+                } else {
+                    emit_constant(JsValue::make_string(prop.key));
+                    compile_expr(prop.value.get(), &prop.key);
+                    emit_opcode(OpCode::OpObjectDefine);
+                }
             }
         } else {
-            if (!obj_lit->is_simple()) {
-                throw std::runtime_error("This object literal form is not supported by the bytecode compiler");
-            }
-            if (obj_lit->properties.size() > 255) {
-                throw std::runtime_error("Large object literals (>255 properties) are not supported by the bytecode compiler");
-            }
             for (const auto& prop : obj_lit->properties) {
                 size_t key_idx = m_function->chunk.add_constant(JsValue::make_string(prop.key));
+                if (key_idx > 255) throw std::runtime_error("Too many constants in one chunk (>255)");
                 emit_opcode(OpCode::OpConstant);
                 emit_byte(static_cast<uint8_t>(key_idx));
-                compile_expr(prop.value.get());
+                compile_expr(prop.value.get(), &prop.key);
             }
             emit_opcode(OpCode::OpNewObject);
             emit_byte(static_cast<uint8_t>(obj_lit->properties.size()));
         }
-    } else if (auto call = dynamic_cast<const CallExpr*>(expr)) {
-        if (call->optional) throw std::runtime_error("Optional calls are not supported by the bytecode compiler");
-        if (call->args.size() > 255) {
-            throw std::runtime_error("Too many call arguments (>255) are not supported by the bytecode compiler");
-        }
-        const auto* callee_name = dynamic_cast<const IdentifierExpr*>(call->callee.get());
-        if (m_array_catch_depth && callee_name && callee_name->name == "eval")
-            throw std::runtime_error("Direct eval in an array catch is not supported by the bytecode compiler");
-        compile_expr(call->callee.get());
-        for (const auto& arg : call->args) {
-            if (arg->kind == NodeKind::Spread) {
-                throw std::runtime_error("Spread arguments are not supported by the bytecode compiler");
-            }
-            compile_expr(arg.get());
-        }
-        emit_opcode(OpCode::OpCall);
-        emit_byte(static_cast<uint8_t>(call->args.size()));
     } else if (auto new_expr = dynamic_cast<const NewExpr*>(expr)) {
-        if (new_expr->args.size() > 255) {
-            throw std::runtime_error("Too many constructor arguments (>255) are not supported by the bytecode compiler");
-        }
         compile_expr(new_expr->callee.get());
-        for (const auto& arg : new_expr->args) {
-            compile_expr(arg.get());
+        bool has_spread = false;
+        compile_call_args(new_expr->args, has_spread);
+        if (has_spread) {
+            emit_opcode(OpCode::OpConstructSpread);
+        } else {
+            if (new_expr->args.size() > 255) {
+                throw std::runtime_error("Too many constructor arguments (>255) are not supported by the bytecode compiler");
+            }
+            emit_opcode(OpCode::OpConstruct);
+            emit_byte(static_cast<uint8_t>(new_expr->args.size()));
         }
-        emit_opcode(OpCode::OpCall);
-        emit_byte(static_cast<uint8_t>(new_expr->args.size()));
     } else if (dynamic_cast<const YieldExpr*>(expr)) {
         throw std::runtime_error("Yield compiled via AST interpreter");
     } else if (auto fn_expr = dynamic_cast<const FunctionExpr*>(expr)) {
@@ -1935,15 +2185,44 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
         }
         // ECMA-262 13.2.8: the tag runs first, then the substitutions are
         // evaluated left to right, and the tag is called with the template
-        // object as its first argument. The template object itself is built
-        // fresh on every evaluation, exactly as the tree-walker does — neither
-        // path caches per call site — and `raw` is defined hidden, as
-        // eval_tagged_template does. (Neither path freezes the arrays today;
-        // that predates this phase and stays as it is.)
+        // object as its first argument. The object itself comes from the
+        // realm's per-site cache through js_template_object_for — the same
+        // helper the tree-walker's eval_tagged_template asks, keyed by this
+        // expression's address, so both paths hand the tag one object per
+        // site, frozen, with `raw` its own hidden frozen array.
         //
-        // Stack: the tag, then the strings array with `raw` hidden, then the
-        // substitution values — the shape OpCall reads backwards.
-        compile_expr(tte->tag.get());
+        // Stack: [receiver,] tag, the site key, then the strings array, then
+        // the raw array, which OpTemplateObject folds into the cached
+        // object.
+        bool is_method_call = false;
+        if (auto member = dynamic_cast<const MemberExpr*>(tte->tag.get())) {
+            if (member->optional) throw std::runtime_error("Optional chaining is not supported by the bytecode compiler");
+            if (member->private_name) throw std::runtime_error("Private member access is not supported by the bytecode compiler");
+            is_method_call = true;
+            compile_expr(member->object.get());
+            emit_opcode(OpCode::OpDup);
+            size_t prop_idx = m_function->chunk.add_constant(JsValue::make_string(member->property));
+            if (prop_idx > 255) throw std::runtime_error("Too many constants in one chunk (>255)");
+            emit_opcode(OpCode::OpGetProperty);
+            emit_byte(static_cast<uint8_t>(prop_idx));
+        } else if (auto idx_expr = dynamic_cast<const IndexExpr*>(tte->tag.get())) {
+            if (idx_expr->optional) throw std::runtime_error("Optional chaining is not supported by the bytecode compiler");
+            is_method_call = true;
+            compile_expr(idx_expr->object.get());
+            emit_opcode(OpCode::OpDup);
+            compile_expr(idx_expr->index.get());
+            emit_opcode(OpCode::OpGetIndex);
+        } else {
+            compile_expr(tte->tag.get());
+        }
+        const double text_key = static_cast<double>(reinterpret_cast<uintptr_t>(tte->source.get()));
+        size_t text_idx = m_function->chunk.add_constant(JsValue::make_number(text_key));
+        size_t offset_idx = m_function->chunk.add_constant(JsValue::make_number(tte->site_start));
+        if (text_idx > 255 || offset_idx > 255) throw std::runtime_error("Too many constants in one chunk (>255)");
+        emit_opcode(OpCode::OpConstant);
+        emit_byte(static_cast<uint8_t>(text_idx));
+        emit_opcode(OpCode::OpConstant);
+        emit_byte(static_cast<uint8_t>(offset_idx));
         for (size_t i = 0; i < tte->cooked.size(); ++i) {
             if (i < tte->cooked_invalid.size() && tte->cooked_invalid[i]) {
                 emit_opcode(OpCode::OpUndefined);
@@ -1958,14 +2237,208 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
         }
         emit_opcode(OpCode::OpNewArray);
         emit_byte(static_cast<uint8_t>(tte->raw.size()));
-        emit_opcode(OpCode::OpDefineTemplateRaw);
+        emit_opcode(OpCode::OpTemplateObject);
         for (const auto& e : tte->expressions) {
             compile_expr(e.get());
         }
-        emit_opcode(OpCode::OpCall);
+        emit_opcode(is_method_call ? OpCode::OpCallMethod : OpCode::OpCall);
         emit_byte(static_cast<uint8_t>(tte->expressions.size() + 1));
+    } else if (dynamic_cast<const NewTargetExpr*>(expr)) {
+        int slot = resolve_local("%new.target");
+        if (slot != -1) {
+            emit_opcode(OpCode::OpGetLocal);
+            emit_byte(static_cast<uint8_t>(slot));
+        } else if (int upval = resolve_upvalue("%new.target"); upval != -1) {
+            emit_opcode(OpCode::OpGetUpvalue);
+            emit_byte(static_cast<uint8_t>(upval));
+        } else {
+            emit_opcode(OpCode::OpUndefined);
+        }
+    } else if (auto seq = dynamic_cast<const SequenceExpr*>(expr)) {
+        if (seq->expressions.empty()) {
+            emit_opcode(OpCode::OpUndefined);
+        } else {
+            for (size_t i = 0; i < seq->expressions.size(); ++i) {
+                compile_expr(seq->expressions[i].get());
+                if (i + 1 < seq->expressions.size()) {
+                    emit_opcode(OpCode::OpPop);
+                }
+            }
+        }
     } else {
         throw std::runtime_error("Unsupported expression in bytecode compiler");
+    }
+}
+
+void BytecodeCompiler::emit_nullish_short_circuit(size_t pop_count,
+                                                  std::vector<size_t>& short_circuit_jumps) {
+    emit_opcode(OpCode::OpIsNullish);
+    size_t not_nullish = emit_jump(OpCode::OpJumpIfFalse);
+    emit_opcode(OpCode::OpPop); // pop boolean result
+    for (size_t i = 0; i < pop_count; ++i) {
+        emit_opcode(OpCode::OpPop);
+    }
+    short_circuit_jumps.push_back(emit_jump(OpCode::OpJump));
+    patch_jump(not_nullish);
+    emit_opcode(OpCode::OpPop); // pop boolean result
+}
+
+void BytecodeCompiler::compile_call_args(const std::vector<std::unique_ptr<Expr>>& args,
+                                         bool& has_spread) {
+    has_spread = std::any_of(args.begin(), args.end(),
+        [](const auto& arg) { return arg && arg->kind == NodeKind::Spread; });
+    if (has_spread) {
+        emit_opcode(OpCode::OpNewArray);
+        emit_byte(0);
+        for (const auto& arg : args) {
+            if (arg->kind == NodeKind::Spread) {
+                compile_expr(static_cast<const SpreadExpr*>(arg.get())->argument.get());
+                emit_opcode(OpCode::OpArraySpread);
+            } else {
+                compile_expr(arg.get());
+                emit_opcode(OpCode::OpArrayPush);
+            }
+        }
+    } else {
+        for (const auto& arg : args) {
+            compile_expr(arg.get());
+        }
+    }
+}
+
+void BytecodeCompiler::compile_call(const CallExpr* call, std::vector<size_t>* short_circuit_jumps) {
+    if (call->optional && !short_circuit_jumps) {
+        throw std::runtime_error("Optional calls are not supported by the bytecode compiler");
+    }
+    const auto* callee_name = dynamic_cast<const IdentifierExpr*>(call->callee.get());
+    if (m_array_catch_depth && !call->optional && callee_name && callee_name->name == "eval") {
+        throw std::runtime_error("Direct eval in an array catch is not supported by the bytecode compiler");
+    }
+    const bool has_spread_arg = std::any_of(call->args.begin(), call->args.end(),
+        [](const auto& arg) { return arg && arg->kind == NodeKind::Spread; });
+    if (!has_spread_arg && call->args.size() > 255) {
+        throw std::runtime_error("Too many call arguments (>255) are not supported by the bytecode compiler");
+    }
+
+    if (auto member = dynamic_cast<const MemberExpr*>(call->callee.get())) {
+        if (member->optional && !short_circuit_jumps) {
+            throw std::runtime_error("Optional chaining is not supported by the bytecode compiler");
+        }
+        if (member->private_name) {
+            throw std::runtime_error("Private member access is not supported by the bytecode compiler");
+        }
+        compile_in_chain(member->object.get(), short_circuit_jumps);
+        if (member->optional) {
+            emit_nullish_short_circuit(1, *short_circuit_jumps);
+        }
+        emit_opcode(OpCode::OpDup);
+        size_t prop_idx = m_function->chunk.add_constant(JsValue::make_string(member->property));
+        if (prop_idx > 255) throw std::runtime_error("Too many constants in one chunk (>255)");
+        emit_opcode(OpCode::OpGetProperty);
+        emit_byte(static_cast<uint8_t>(prop_idx));
+        if (call->optional) {
+            emit_nullish_short_circuit(2, *short_circuit_jumps);
+        }
+        bool has_spread = false;
+        compile_call_args(call->args, has_spread);
+        if (has_spread) {
+            emit_opcode(OpCode::OpCallMethodSpread);
+        } else {
+            emit_opcode(OpCode::OpCallMethod);
+            emit_byte(static_cast<uint8_t>(call->args.size()));
+        }
+    } else if (auto idx_expr = dynamic_cast<const IndexExpr*>(call->callee.get())) {
+        if (idx_expr->optional && !short_circuit_jumps) {
+            throw std::runtime_error("Optional chaining is not supported by the bytecode compiler");
+        }
+        compile_in_chain(idx_expr->object.get(), short_circuit_jumps);
+        if (idx_expr->optional) {
+            emit_nullish_short_circuit(1, *short_circuit_jumps);
+        }
+        emit_opcode(OpCode::OpDup);
+        compile_expr(idx_expr->index.get());
+        emit_opcode(OpCode::OpGetIndex);
+        if (call->optional) {
+            emit_nullish_short_circuit(2, *short_circuit_jumps);
+        }
+        bool has_spread = false;
+        compile_call_args(call->args, has_spread);
+        if (has_spread) {
+            emit_opcode(OpCode::OpCallMethodSpread);
+        } else {
+            emit_opcode(OpCode::OpCallMethod);
+            emit_byte(static_cast<uint8_t>(call->args.size()));
+        }
+    } else {
+        compile_in_chain(call->callee.get(), short_circuit_jumps);
+        if (call->optional) {
+            emit_nullish_short_circuit(1, *short_circuit_jumps);
+        }
+        bool has_spread = false;
+        compile_call_args(call->args, has_spread);
+        if (has_spread) {
+            emit_opcode(OpCode::OpCallSpread);
+        } else {
+            emit_opcode(OpCode::OpCall);
+            emit_byte(static_cast<uint8_t>(call->args.size()));
+        }
+    }
+}
+
+void BytecodeCompiler::compile_in_chain(const Expr* expr, std::vector<size_t>* short_circuit_jumps) {
+    if (auto member = dynamic_cast<const MemberExpr*>(expr)) {
+        if (member->optional && !short_circuit_jumps) {
+            throw std::runtime_error("Optional chaining is not supported by the bytecode compiler");
+        }
+        if (member->private_name) {
+            throw std::runtime_error("Private member access is not supported by the bytecode compiler");
+        }
+        compile_in_chain(member->object.get(), short_circuit_jumps);
+        if (member->optional) {
+            emit_nullish_short_circuit(1, *short_circuit_jumps);
+        }
+        size_t prop_idx = m_function->chunk.add_constant(JsValue::make_string(member->property));
+        if (prop_idx > 255) throw std::runtime_error("Too many constants in one chunk (>255)");
+        emit_opcode(OpCode::OpGetProperty);
+        emit_byte(static_cast<uint8_t>(prop_idx));
+    } else if (auto idx_expr = dynamic_cast<const IndexExpr*>(expr)) {
+        if (idx_expr->optional && !short_circuit_jumps) {
+            throw std::runtime_error("Optional chaining is not supported by the bytecode compiler");
+        }
+        compile_in_chain(idx_expr->object.get(), short_circuit_jumps);
+        if (idx_expr->optional) {
+            emit_nullish_short_circuit(1, *short_circuit_jumps);
+        }
+        compile_expr(idx_expr->index.get());
+        emit_opcode(OpCode::OpGetIndex);
+    } else if (auto call = dynamic_cast<const CallExpr*>(expr)) {
+        compile_call(call, short_circuit_jumps);
+    } else {
+        compile_expr(expr);
+    }
+}
+
+void BytecodeCompiler::compile_optional_delete(const Expr* expr,
+                                               std::vector<size_t>& short_circuit_jumps) {
+    if (auto member = dynamic_cast<const MemberExpr*>(expr)) {
+        if (member->private_name) {
+            throw std::runtime_error("Private member delete is not supported by the bytecode compiler");
+        }
+        compile_in_chain(member->object.get(), &short_circuit_jumps);
+        if (member->optional) {
+            emit_nullish_short_circuit(1, short_circuit_jumps);
+        }
+        size_t prop_idx = m_function->chunk.add_constant(JsValue::make_string(member->property));
+        if (prop_idx > 255) throw std::runtime_error("Too many constants in one chunk (>255)");
+        emit_opcode(OpCode::OpDeleteProperty);
+        emit_byte(static_cast<uint8_t>(prop_idx));
+    } else if (auto idx_expr = dynamic_cast<const IndexExpr*>(expr)) {
+        compile_in_chain(idx_expr->object.get(), &short_circuit_jumps);
+        if (idx_expr->optional) {
+            emit_nullish_short_circuit(1, short_circuit_jumps);
+        }
+        compile_expr(idx_expr->index.get());
+        emit_opcode(OpCode::OpDeleteIndex);
     }
 }
 

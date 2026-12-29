@@ -7,6 +7,7 @@
 #include "litebird/dom/Document.hpp"
 #include <vector>
 #include <unordered_map>
+#include <unordered_set>
 #include <memory>
 #include <string>
 
@@ -44,10 +45,22 @@ public:
     JsValue interpret(std::shared_ptr<BytecodeFunction> function);
     bool running() const { return !m_frames.empty(); }
     JsValue call_compiled(const JsValue& function, const std::vector<JsValue>& args,
-                          const JsValue* this_val);
+                          const JsValue* this_val, const JsValue* new_target = nullptr);
 
     void set_global(const std::string& name, JsValue value);
     JsValue get_global(const std::string& name) const;
+    void set_global_object(JsValue obj) { m_global_object = std::move(obj); }
+    void clear_lexical_globals() {
+        m_prior_lexical_globals.clear();
+        m_lexical_globals.clear();
+    }
+    void add_prior_lexical_global(const std::string& name, bool is_const) {
+        m_prior_lexical_globals[name] = is_const;
+        m_lexical_globals[name] = is_const;
+    }
+    bool is_lexical_global(const std::string& name) const {
+        return m_lexical_globals.find(name) != m_lexical_globals.end();
+    }
     const std::unordered_map<std::string, JsValue>& globals() const { return m_globals; }
     std::unordered_map<std::string, JsValue>& globals() { return m_globals; }
     void set_document(std::shared_ptr<Document> doc);
@@ -60,6 +73,7 @@ public:
 
 private:
     void init_builtins();
+    bool lookup_global_property(const std::string& name, JsValue& out_value) const;
     JsValue run(size_t stop_depth = 0);
 
     struct OpenUpvalue {
@@ -104,6 +118,10 @@ private:
     /// picked property keys off the operand stack while patterns bind locals.
     std::vector<ObjectPatternState> m_object_patterns;
     std::unordered_map<std::string, JsValue> m_globals;
+    std::unordered_map<std::string, bool> m_lexical_globals;
+    std::unordered_map<std::string, bool> m_prior_lexical_globals;
+    std::unordered_set<std::string> m_nonconfigurable_globals;
+    JsValue m_global_object;
     std::shared_ptr<Document> m_document;
 };
 

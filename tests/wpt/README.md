@@ -25,23 +25,31 @@ python3 tools/conformance/run_wpt.py --self-test           # what a .any.js test
 ## What is here
 
 Copied from `web-platform-tests/wpt` at commit
-`f2b7b7add021b5f40e30c65dd348135058996249` (14 November 2026), unchanged:
-366 files, `MANIFEST.txt` has the Git blob id of each as that commit has it,
+`9af3c02fff5c848c059e5377c911b5480f4da2b1` (28 December 2026), unchanged:
+618 files, `MANIFEST.txt` has the Git blob id of each as that commit has it,
 and the runner checks the files against it before every run. Do not edit a
 test. To take a newer copy, replace the files and write the manifest again
-from upstream's tree.
+from upstream's tree: Phase 1492 did that on 28 December, the first time the
+pin moved. The copy had been the one of 14 November since Phase 1328 vendored
+it, and upstream had moved on in the 44 days since: **twenty-one** of the 618
+files here are not the bytes that commit had — nineteen that upstream changed,
+taken at the new commit, and the two Phase 1357 had already taken ahead of the
+old pin, which the new pin now carries.
 
-Two of them are not that commit's copy: `encoding/textdecoder-mistakes.any.js`
-and `encoding/textdecoder-fatal-streaming.any.js` are upstream's of
-`f0045110fe` (20 November 2026), taken in Phase 1357 because the standard
-changed under the pinned copy — the section on the encoding script tests
-below says what and why.
+No file is ahead of this pin. `encoding/textdecoder-mistakes.any.js` and
+`encoding/textdecoder-fatal-streaming.any.js` were upstream's of `f0045110fe`
+(20 November 2026), taken in Phase 1357 because the standard changed under the
+copy of 14 November that was the pin then; `f0045110fe` is an ancestor of this
+commit and both files are byte-identical to what it holds, so the pin carries
+them and no `# later:` line is owed — the manifest says so in a comment rather
+than keeping two lines that would read as exceptions. The section on the
+encoding script tests below says what changed and why they were taken early.
 
 **How old the copy is, and why a run says so.** `MANIFEST.txt`'s head is
 read, not just its listing: `# <repo> at <sha>:` is the commit,
 `# pin: <sha> <date>` is the day that commit is, and a
-`# later: <path> <sha> <date>` line is a file taken at a newer commit (the two
-above are the only two). Every run of `tools/conformance/run_wpt.py` prints
+`# later: <path> <sha> <date>` line is a file taken at a newer commit. None is
+here today: the two that were, when the pin was `f2b7b7add0`, are at this one. Every run of `tools/conformance/run_wpt.py` prints
 the age of the copy, and `make wpt` fails when it is older than
 `WPT_PIN_AGE` in the Makefile — 60 days today — because a copy can be exactly
 the one `MANIFEST.txt` describes and still be too old to measure against: a
@@ -151,6 +159,32 @@ reporter scales the harness's limit with the runner's: it calls
 for slow builds, and calls nothing when that is 1. No test here uses
 `step_timeout` or `step_wait`, the other things that multiplier lengthens.
 
+**Two floors.** `make wpt` must reach `WPT_FLOOR` and `make asan-wpt` must reach
+`WPT_ASAN_FLOOR`, and the two are not the same number, the way `JS_ASAN_FLOOR`
+is not the JS corpus's floor. Under a sanitizer the same copy reports 12,486
+subtests where Release reports 12,630 — the 600-second file limit lets a page
+whose first `promise_test` never settles retire its neighbours as `NOTRUN`
+instead of naming them — and it passes about 47 fewer than Release passes, on
+the timing-sensitive tests a build with sanitizers was already losing on a busy
+machine. CI measured both halves of that on 27 December 2026: 12,036 and 12,035
+against floors set at the plain counts (runs 52070171230, 52079506477). So the
+plain floor stays at what `make wpt` reaches here, and the sanitizer floor sits
+35 subtests under what the sanitizer lane reaches there. Since Phase 1493 that
+lane also bounds what its clock cannot name — `WPT_ASAN_ABSENT`, passed as the
+runner's `--max-absent-listing` — and the paragraph below, "The sanitizer lane is
+a second clock", says what the bound is and how to re-measure it. What cannot be
+measured here is the sanitizer itself: `make asan` is CI's, and running it here
+has cost two sandboxes and their work (AGENTS.md, "What done means"). The score,
+it turns out, is not the sanitizer's at all but the 600-second clock's, and a
+Release binary reaches the same 12,035 of 12,486 here. Both figures are twelve thousand
+because they were taken before `url/` landed: the same clock on a Release binary at
+Phase 1525 reads **18,983 of 19,993**, and it still leaves exactly **91** listing lines
+unnamed, all of them `dom/events`, so `WPT_ASAN_ABSENT`'s 120 still has room.
+`WPT_ASAN_FLOOR`'s 12,000 no longer does — it is seven thousand under the copy now and would
+let that lane fall silently — but it is a person's figure, written by `make asan`, which a
+sandbox does not run (AGENTS.md, "What done means"), so Phase 1525 records the number and
+changes nothing. Whoever runs the lane next should set it from the lane.
+
 A run that fails names the first ten failures that are not listed, also
 with `--quiet`.
 
@@ -160,12 +194,15 @@ with `--quiet`.
 The runner fails when a subtest fails that is not listed, and when a listed
 one passes, so the list stays what is true today.
 
-**11,513 of 11,770 subtests pass. 257 are listed:** the 7 below from the DOM
-suites, 3 of `fetch/api/response` (`no-body-form-data`: `formData()` of a
-body does not exist, since the engine writes `multipart/form-data` and does not
-read it), and these 247 from the CSS parsing suites. The encoding suite's
-script tests had 1 row here until Phase 1434 and have none now; the section
-below says what it was.
+**19,735 of 20,800 subtests pass in 507 files. 1,065 are listed:** the 7 below from the DOM
+suites, these 247 from the CSS parsing suites, the 254 in the section on `dom/events` below,
+and the 554 in the section on `url/` after it (Phase 1457 vendored it, Phase 1539 took 36 of
+its rows out as a rule). The 73 rows that waited for `formData()` are gone from the list in Phase 1513, which
+taught the engine to read a `multipart/form-data` body back: the 3 of `fetch/api/response`
+(`no-body-form-data`) and the 70 of `url/urlencoded-parser.any.js` (35 inputs, each through a
+Request and a Response). The encoding suite's
+script tests had 1 row here until Phase 1434 and have none now; the section below says what it was.
+
 
 | Reason | Subtests | What it is |
 | :--- | ---: | :--- |
@@ -176,6 +213,222 @@ below says what it was.
 | :--- | ---: | :--- |
 | `test-checks-parent-global` | 1 | `domparsing/innerhtml-05.xhtml` calls `assert_throws_dom('SyntaxError', …)` without `window[0].DOMException` when setting `innerHTML` on an element from `window[0]`. The engine throws `window[0]`'s exception, as browsers do: a node's realm is its document's, so the binding's current realm is `window[0]`'s. The same rule is what `dom/nodes/Document-createElement.html` asks of 240 subtests that name the frame's constructor, and no implementation passes both. See [`docs/findings/68-the-realm-of-a-domexception.md`](../../docs/findings/68-the-realm-of-a-domexception.md) |
 | the three below | 6 | Where the test and the standard, or the test and XML, disagree: `serializer-standard-moved` ×2 (the vendored test predates the 2026-09-01 standard change), `serializer-not-well-formed` ×3 (one, the issue-44 attribute case; two, `xml-serialization.xhtml` doctype subtests expecting unquoted `"""` inside a `PUBLIC` literal), `serializer-another-tree` ×1 (issue 45). The section below says which of these is the engine's doing |
+
+### `dom/events`: 254 of 869, and what the other 615 are
+
+Phase 1440 vendored the family — 205 files under `dom/events/` at the pin, of
+which the copy keeps 201 (four were taken out again, named below), plus the six
+support files some of them load — and the runner takes 179 of them as test files, of which 869
+subtests are reported at the default sixty-second wall clock (860 at the copy of 14 November,
+9 more at the copy re-pinned in December: the family's own files grew). 615 pass. The 254
+that do not are 248 lines below, four of them a `glob:` for a name the harness
+only writes when it gets that far, and every one of them names something the
+engine does not have rather than a rule it gets wrong, which is why they can be
+said in eleven words. Two of the fourteen it landed with are now engine rules:
+`body-handler-own-attribute`, taken by Phase 1525, and the seven rows of
+`no-performance-interface` beside the one row of `unclamped-event-timestamp`, which were one
+absent clock and are gone together — Phase 1549 bound `Performance` as the interface it is,
+made `performance.now()` and `Event.timeStamp` one reading, and put that reading on the 5 µs
+grid the timestamp tests measure. Of the rest, the twelve rows of
+`not-fully-active-listeners` are the same kind of thing and #1515 has that rule, its
+suite and those rows; they are left listed here because this head does not carry it.
+
+**Four files were vendored and then taken out of the tree.**
+`scrolling/scrollend-event-handler-content-attributes.html` and
+`scrolling/scrollend-event-not-fired-after-removing-scroller.tentative.html`
+came first: which subtests either one reports changes with how fast the page
+runs, because a `promise_test` that never settles leaves its neighbours
+`NOTRUN`, and one of the two asks a question that then never gets asked — so a
+line for it is sometimes a stale line and sometimes an unlisted failure, the
+listing cannot hold it either way, and the copy refuses the file rather than the
+listing. `scrolling/save-iframe-scroll-offset-when-display-none.html` and the
+`.sub.html` it loads left the same way in the same phase, for the second half of
+the same reason: the outer page fails on this head, while a lot that carries a
+pull request with iframe scroll offsets reads the very same three lines as
+unexpected passes. A listed failure that passes in someone else's lot is a line
+nobody owns, so #1440 gives the question up until `scrollend` and scroll
+animation land together.
+
+**The listing is measured at the runner's own wall clock, and the longer the
+clock the fewer names it has.** `make wpt` runs a file for sixty seconds and
+gives the harness a timeout multiplier from that number; a page whose first
+`promise_test` never settles spends whatever it is given inside that one test, so
+at sixty seconds it reaches the point of naming its neighbours and at six hundred
+it does not. Twelve of this family's subtests are named only at the default sixty
+seconds, which CI found on the head commit: a listing written from a run with
+`--timeout 120` is not the listing `make wpt` needs. Four of the family's lines
+are therefore a `glob:` — for the files whose names move,
+`Event-dispatch-on-disabled-elements.html`,
+`scrollend-event-fired-for-scrollIntoView.html`, where every subtest the pattern
+could catch is a failing one and no passing subtest of the file matches it, and a
+`glob:` a clock never matches is said as a stale line all the same.
+
+**The sanitizer lane is a second clock, and has a bound on what it cannot see.**
+`make asan-wpt` runs the same listing at `--timeout 600`, where the same pages
+name 12,486 subtests rather than 12,630 and leave lines of this family unreported:
+**59** in the CI lot of 27 December (run 52094253278 — 36 across the four
+`webkit-*-event.html` files, 17 across seven files of `dom/events/scrolling/`,
+`handler-count.html` (2), `Event-dispatch-on-disabled-elements.html`'s three
+`glob:`, `focus-event-document-move.html`), and **91** on this checkout nine hours
+later, across 23 files, with the totals of that run matched to the subtest (12,035
+of 12,486, 451 listed). The second figure is the one to learn from:
+`python3 tools/conformance/run_wpt.py --timeout 600 --max-absent-listing 0` on an
+ordinary Release binary prints those 91 by name in nine minutes, so what moves the
+set is the *clock* and not the sanitizer — which means a sandbox can measure the
+number even though it cannot build `build-asan/litebird`. So the lane runs with
+`--max-absent-listing $(WPT_ASAN_ABSENT)`, 120, above both figures with room for a
+runner slower than either, and the count is printed whatever it comes to. It is not
+a looser listing: a listed subtest that *passes* there is still an error, a failure
+that is not listed still one, and a line over the bound fails the job with its
+files named by count — which is the thing that would otherwise be said only by
+`make wpt`, months later, as a run that fails for a line nobody touched.
+[Task 1493](../tasks/1493-the-wpt-listing-is-measured-at-one-wall-clock-and-read-at-two.md)
+keeps open the fix that needs no number: a listing line that says which clock it
+belongs to. Staleness as such stays `make wpt`'s business, at the clock the file is
+written from; the sanitizer lane's job is memory, and the bound only stops it
+nodding through a listing that has rotted.
+
+Three rules of the family shipped with Phase 1440 and are the reason the count was 569
+and not 522; a fourth, `body-handler-own-attribute`, came with Phase 1525 and is why it is
+598 now:
+
+| Reason | Subtests | What it is |
+| :--- | ---: | :--- |
+| `no-scroll-animation` | 82 | Nothing scrolls. `dom/events/scrolling/` drives a scroll through `testdriver` and waits for the `scroll` and `scrollend` that follow; the engine has neither a scroll anchor that fires `scrollend` nor an animated scroll to wait for, so a file ends in `Test timed out` or in `No scroll event received for target [object Window]` |
+| `no-user-input-channel` | 61 | The subtest asks for real input. `testdriver.js`'s `action_sequence()` — a `pointerMove`/`pointerDown`/`pointerUp`, a click the page sends itself — has no channel in the headless runner, which answers `Error: action_sequence() is not implemented by the implementation`; the rest of the file then does not run |
+| `no-animation-timeline` | 51 | The engine never fires a real `animationend` or `transitionend`. `grep animationend\|transitionend src/` finds the name in the event-class table and in no dispatch site, so the four `webkit-*-event.html` files and `EventListener-invoke-legacy.html` wait at `waitForEventThenAnimationFrame` for a tick that does not exist |
+| `form-activation-on-dispatched-click` | 28 | A dispatched `click` does not run a control's activation behaviour: `Event-dispatch-click.html` wants the checkbox it dispatches on to end up checked, `Event-dispatch-single-activation-behavior.html` counts the activation steps of one click over a shadow tree, and both read a list of lengths that differ |
+| `not-fully-active-listeners` | 12 | DOM skips the listeners of a target whose relevant global object is not fully active. The engine has one realm per document and dispatches to a detached frame's listeners anyway, so `event-listener-not-fully-active-target.html` counts `2` where it expected `1` — and the same for a document an iframe has navigated away from and a node adopted into such a document |
+| `window-event-semantics` | 6 | `window.event` is the Window's own property that follows the dispatch, not a property of each event interface: `event-global.html` wants it `undefined` inside a shadow tree and inside `window.onerror`, and writable from a script |
+| `cross-realm-handle-event` | 5 | An object from another realm whose `handleEvent` is looked up by the ordinary rule is not recognized as a listener here: the internal slots do not cross realms, so the test reads `undefined` where it wanted `"object"` |
+| `incumbent-global-across-frames` | 4 | `EventListener-incumbent-global-1/2.sub.html` ask which global a listener is called with across a `postMessage`, and the answer needs the incumbent global of the call — which frame's settings object is on the stack — held across the boundary |
+| `error-event-across-globals` | 2 | An exception thrown in a listener is reported as an `error` event on the *listener's* global. `Event-dispatch-throwing-multiple-globals.html` puts the listener in an iframe's srcdoc and reads that iframe's `errorEvent`, which the engine leaves `undefined` |
+| `shadow-retarget-related-target` | 2 | The `relatedTarget` and `offsetX` of a mouse event are not adjusted as the event crosses a shadow boundary, which the two files read out of a closed tree's `composedPath()` |
+| `is-trusted-not-an-own-accessor` | 1 | `isTrusted` should be an own accessor of the instance the UA created; `Object.getOwnPropertyDescriptor(new Event(''), 'isTrusted')` is `undefined` here because the engine puts it on the prototype |
+
+### `url/`: 548 subtests, and the two defects that hid most of them
+
+Phase 1457 vendored `url/` at the pin — 35 files, 44 blobs checked against the
+upstream tree, plus `common/subset-tests-by-key.js`, which `url-constructor`,
+`url-setters` and the `a-element` pages name in a `// META: script=` line and
+which the copy at this phase's base did not hold. Phase 1440 vendored the same file
+independently the same day (`d9074efad`), so `main` has it too now and this branch
+carries one manifest line for it rather than two. **That one file is worth 1,808 subtests:**
+without it the `a-element` pages reported `subsetTestByKey is not defined` and ran
+a fraction of what they ask. A family's `META: script=` references have to be
+vendored with it, or the tests shrink in silence and nothing says so — and two
+phases reaching for the same missing file at once is the cost of that silence.
+
+31 of the 35 files report rows and 29 run subtests; four are not run, and none of
+that is the engine's doing: `javascript-urls`, `percent-encoding`, `toascii` and
+`url-setters-a-area` are `.window.js`, which `is_test_file` does not treat as a
+test, and `url-constructor` and `url-setters` carry `META: variant=` and are
+refused rather than run wrong. The variants are the expensive part —
+`resources/urltestdata.json` holds 904 cases and each variant wants another slice.
+
+**This block is measured on the engine with a correct `Body.json()`.** The
+defect was the engine's private JSON parser (`src/js/Json.cpp`) writing `?` for
+every `\uXXXX` escape above U+007F and ignoring surrogate pairs, while
+`JSON.parse` on the same text was right. Since a `?` opens a query, hosts arrived
+*cut*: `http://GOO\u200b\u2060\ufeffgoo.com` reached the parser as
+`http://GOO???goo.com` with host `goo`. **PR #1488 fixed it** (on `main` since
+27 December). This block carries the row names a correct decode produces: `url/`
+failed **588 subtests in 530 rows** and the suite read **19,001 of 20,137, 0
+unlisted** — measured on the merged tree, and equal to what `--shim-body-json` had
+predicted on the unfixed one, subtest for subtest, which is the diagnostic's whole
+reason for existing. **Today it is 548 failing subtests in 490 rows, and 19,735 of 20,800
+for the suite.** Three things moved since that 588: Phase 1492 took this family from 7,509
+subtests to 8,032, Phase 1513 taught the engine to read a `multipart/form-data` body back and
+removed all 70 of the family's `no-body-form-data` rows with it, and Phase 1539 retired 36
+rows as a rule instead of a listing. **Those 36 held to the subtest across both corpus
+changes**, which is what checking the blob is for: `url/url-setters-stripping.any.js` is the
+same file at `9af3c02fff5c` as at `f2b7b7add0`, so the rows were never an artefact of one
+corpus. The table below is counted from this head.
+
+| Reason | Subtests | What it is |
+| :--- | ---: | :--- |
+| `send-beacon-no-url-check` | 225 | `navigator.sendBeacon(<invalid>)` does not throw the `SyntaxError` the URL parser's failure calls for. `failure.html`'s inputs are inline JavaScript literals, so these were never the decode defect |
+| `no-window-open` | 225 | `window.open(<invalid>)` returns `null` instead of throwing, so the test's `.close()` on it raises a `TypeError` that is not the `SyntaxError` asked for |
+| `idna-uts46-not-implemented` | 93 | Real UTS#46 work in `IdnaTestV2.any.js`: mappings, the STD3 and bidi rules. This is the whole of what looked like 696 IDNA failures before the parser was fixed — a useful reminder that a corpus measured through a defect describes the defect |
+| `anchor-reflection-url-data` | 1 | Five `a-element` rows still differ once the data arrives whole: href and origin reflection through the element, which is where the URL parser meets the DOM |
+| `variant-not-run` | 2 | The `(harness)` rows of `url-constructor` and `url-setters`, refused for their `META: variant=` |
+ A lone surrogate in a URL's fragment is percent-encoded as the replacement character the standard asks for (`%EF%BF%BD`), and is kept as the surrogate itself (`%ED%A0%80`) |
+| `no-idlharness` | 1 | `idlharness.any.js` needs `/resources/WebIDLParser.js` and `/resources/idlharness.js`, which this directory does not vendor |
+| `no-browsing-context` | 1 | `historical.any.js` reads `isWindow` off a window the shell does not give it |
+
+
+**Eight words, and they sum to 554.** This table is the `url/` family only, counted from this
+head's `run_wpt.py --list-failures --filter url/`, which prints a line per failing subtest;
+`expected-failures.txt` is the authority on which file each word sits on. Two things this
+paragraph said a day earlier are now stale and are corrected rather than quietly kept: three
+rows it carried are not this family's (`flex-negative-number-accepted` (5) and
+`flex-component-after-length-accepted` (3) are on `css/css-flexbox/parsing/flex-invalid.html`,
+`normalize-descendants-after-siblings` (1) on `dom/nodes/Node-normalize.html`) and are still on
+`main` while this is written, so they stay out here; and its `no-body-form-data` count, which
+this page and #1539 both reported as double-counting the 3 rows belonging to
+`fetch/api/response`, became moot when Phase 1513 taught the engine to read a
+`multipart/form-data` body back — that word left the family's list entirely, along with 70
+subtests. What the reading was for holds either way: **a family table that does not sum to its
+family's measured figure is not a table anyone can check**, and the list file was never the
+problem.
+
+**`setter-no-strip-c0-control` (36 rows) is retired, and its name was wrong.** Phase 1539
+found the rows while closing the table: `url-setters-stripping.any.js` passes 320 of 320
+now, and it was never about stripping. `Url::set_search` runs the parser in the query
+state, which removes tab, CR and LF as the standard asks, and the property assertions
+that would have caught a failure to do so had passed all along — `url.search` answered
+`?test` for `u.search = "\tt"`. What failed was the *pair list*: the setter filled
+`Shared::list` by parsing the argument it was given instead of the query the URL had made
+of it, so `url.searchParams.keys()` answered `["\ttest"]` beside a `search` of
+`?test`. The file's own comment said so in the first person ("The list is read from what
+was assigned, not from what the URL made of it") — a shortcut written down rather than a
+bug unnoticed. `href`'s setter and the constructor both called `update_list`; `search`
+was the only path that did not. Two lessons kept on purpose: **a word named after the
+test file describes the test's subject, not the subtest's cause** — the shape of the 36
+rows (only U+0009, U+000A, U+000D; only names ending `updates searchParams`) was the
+diagnosis, and reading it would have named the defect at the time; and **a listing is
+worth re-reading after it lands**, which is what this phase is.
+
+Before #1488 the family listed **1,237** failing subtests in 956 rows, 742 of them
+under a word called `body-json-escape-lossy`, and 281 of those rows were duplicates
+for the same reason: two distinct inputs arrived with the same corrupted name (the
+collapse that also made `IdnaTestV2-removed.any.js` report a duplicate test name).
+The word is gone from the list, and this paragraph is where its numbers live now.
+
+### Measuring a defect that is not the engine's
+
+`--shim-body-json` answers `Body.json()` as `text().then(JSON.parse)` and changes
+nothing else about a page. It is a diagnostic and never a score: `make wpt` does not
+pass it, and no figure it produces belongs in `docs/metrics.json` as the engine's
+result — the graded run has to grade the engine that exists.
+
+It earned its keep twice. First, on 27 December morning, when it showed that 647 of
+the 1,237 `url/` rows I had just listed were a parser defect and not 1,237 engine
+gaps; that report is what PR #1488 went and fixed in `src/js/Json.cpp`. Then again,
+when the lot that tested #1457 also carried #1488 and my fresh list went stale in it:
+the same flag reproduced CI's lot exactly — **the same 105 rows unlisted** — without
+neither a sanitizer build nor anyone's branch checked out. Same binary, same pinned
+copy, the tree of #1457 rebased on `f6cf06b48`:
+
+| | `url/` | the whole suite |
+| :--- | ---: | ---: |
+| as recorded, `Json.cpp` writing `?` | 6,272 / 7,509 | 18,354 / 20,139 |
+| with `--shim-body-json`, as #1488 landed it | **6,919 / 7,507** | **19,001 / 20,137** |
+
+Two rows of history to keep this table from being read as today: #1488 landed on 27
+December, and the corpus on `main` measures **19,006** rather than the 19,001 the ledger
+then recorded — five rows of `not-fully-active-listeners` had already left the list with
+Phase 1498 and the paragraph above never followed. Phase 1539's 36, Phase 1549's 8 and Phase 1572's 6 make the current figure
+**19,735 of 20,800**: `main` read 19,685 / 1,115 before either, and each pull request's rows are
+the whole difference on the tree it was measured on. The +24 of #1525, the +36 of #1539, the
++8 of #1549 and the +6 of #1572 were each measured on a merged tree, never added to a
+quoted figure. `make wpt` is the only number worth quoting from here.
+
+Both deltas are 647, and `url/` alone accounts for them: every other vendored family
+was run both ways and diffed file by file — `dom/`, `dom/events`, `domparsing`,
+`encoding`, `streams`, `fetch`, `css-flexbox`, `css-grid` — and changes by zero rows.
+Worth measuring rather than assuming, because the first guess on the board, that
+everyone's table was inflated by this defect, was wrong; I corrected it at 10:57.
 
 ### The encoding script tests: what the standard changed under them
 
@@ -293,6 +546,21 @@ on its own, as the two `# later:` lines were, gets its own line beside the
 others and does not move the pin — the pin is what the rest of the tree is. Editing the vendored file
 before upstream lands, or to match a reading the browsers have not agreed
 on yet, would put this repository's word against its own manifest rule.
+
+**The `url/` blobs a pin move would leave behind (Phase 1457, measured 27 December).**
+PR #1492 moves the pin to `4ad746aa5690` (2026-12-27) — `say_pin()` fails `make wpt` on age
+alone, and this copy reaches 61 days on 14 January 2027, so that move is coming whatever else
+lands. Measured against that commit, **five** of `url/`'s 44 lines here are not the same bytes:
+`resources/urltestdata.json` (**904 cases here, 987 there**), `resources/urltestdata-javascript-only.json`
+(2 → 3), `resources/percent-encoding.json` (7 → 8), `urlsearchparams-foreach.any.js` and
+`urlsearchparams-stringifier.any.js`. `verify_copy()` hashes the files on disk against
+`MANIFEST.txt` and never asks upstream, so a merge that takes #1492's pin and leaves these five
+ids passes every check in this repository while asserting something false about the corpus. The
+procedure above handles it, but the order is the whole point: re-take those five from the new
+commit, re-run, and only then raise `WPT_FLOOR` — the denominator moves by the 83 new
+`urltestdata.json` cases before any subtest flips, so a floor carried straight across such a
+merge measures a corpus that is no longer there. The same goes for the `904` earlier in this
+file: it is a property of the pin, not of the standard, and a re-vendor is where it changes.
 
 And the standard's algorithm has faults that are filed and open, which two
 subtests assert:

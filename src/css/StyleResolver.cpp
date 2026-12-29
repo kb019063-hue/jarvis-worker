@@ -1252,16 +1252,26 @@ bool parse_font_variant_caps(std::string_view val, FontVariantCaps& out) {
     return false;
 }
 
-bool parse_font_feature_ligatures(std::string_view val, uint8_t& out_enable, uint8_t& out_disable) {
+/// CSS Fonts 4 §6.5's `font-feature-settings`, as the two lanes it feeds: the
+/// ligature tags that `font-variant-ligatures` also names, and the caps tags
+/// that `font-variant-caps` also names. One walk, four outputs -- a tag is one
+/// or the other, and a tag that is neither (or is one this engine does not
+/// implement, `kern` among them) is a declaration of nothing here.
+bool parse_font_feature_settings(std::string_view val, uint8_t& out_enable, uint8_t& out_disable,
+                                 uint8_t& out_caps_enable, uint8_t& out_caps_disable) {
     std::string_view trimmed = css_trim_view(val);
     if (trimmed.empty()) return false;
     if (ascii_iequals(trimmed, "normal")) {
         out_enable = 0u;
         out_disable = 0u;
+        out_caps_enable = 0u;
+        out_caps_disable = 0u;
         return true;
     }
     uint8_t en = 0u;
     uint8_t dis = 0u;
+    uint8_t caps_en = 0u;
+    uint8_t caps_dis = 0u;
     std::size_t pos = 0;
     while (pos < trimmed.size()) {
         std::size_t comma = trimmed.find(',', pos);
@@ -1303,10 +1313,30 @@ bool parse_font_feature_ligatures(std::string_view val, uint8_t& out_enable, uin
                 dis |= bit;
                 en &= static_cast<uint8_t>(~bit);
             }
+            continue;
+        }
+        // §6.2's six caps tags. A tag names one lane or the other; `smcp`
+        // appears once in this list and once in `font-variant-caps`' table.
+        if (tag == "smcp") bit = CapsFeature::SmallCaps;
+        else if (tag == "c2sc") bit = CapsFeature::CapsToSmallCaps;
+        else if (tag == "pcap") bit = CapsFeature::PetiteCaps;
+        else if (tag == "c2pc") bit = CapsFeature::CapsToPetiteCaps;
+        else if (tag == "unic") bit = CapsFeature::Unicase;
+        else if (tag == "titl") bit = CapsFeature::TitlingCaps;
+        if (bit != 0u) {
+            if (enabled) {
+                caps_en |= bit;
+                caps_dis &= static_cast<uint8_t>(~bit);
+            } else {
+                caps_dis |= bit;
+                caps_en &= static_cast<uint8_t>(~bit);
+            }
         }
     }
     out_enable = en;
     out_disable = dis;
+    out_caps_enable = caps_en;
+    out_caps_disable = caps_dis;
     return true;
 }
 
@@ -1316,6 +1346,7 @@ std::size_t ComputedStyle::hash() const {
     std::size_t h = static_cast<std::size_t>(display);
     h = h * 7u + static_cast<std::size_t>(list_style_type);
     hash_combine(h, out_of_flow_was_inline_level ? 1u : 0u);
+    hash_combine(h, static_cast<std::size_t>(appearance));
     hash_color(h, color);
     hash_color(h, background_color);
     hash_combine(h, dark_color_scheme ? 1u : 0u);
@@ -1446,6 +1477,7 @@ std::size_t ComputedStyle::hash() const {
     hash_combine(h, (static_cast<std::size_t>(white_space) << 10) |
                     (static_cast<std::size_t>(word_break_all) << 9) |
                     (static_cast<std::size_t>(overflow_wrap_anywhere) << 8) |
+                    static_cast<std::size_t>(overflow_wrap_break_word) |
                     (static_cast<std::size_t>(vertical_align) << 4) |
                     static_cast<std::size_t>(visibility));
     if (has_background_image) {
@@ -1520,7 +1552,7 @@ std::size_t ComputedStyle::hash() const {
     if (is_flex() || is_grid() ||
         flex_grow != 0.0f || flex_shrink != 1.0f ||
         flex_basis >= 0.0f || gap != 0.0f ||
-        align_self != AlignSelf::Auto ||
+        align_self != AlignSelf::Auto || align_self_baseline || flex_order != 0 ||
         justify_items != AlignItems::Stretch ||
         justify_self != AlignSelf::Auto) {
         hash_combine(h, static_cast<std::size_t>(flex_direction));
@@ -1529,6 +1561,8 @@ std::size_t ComputedStyle::hash() const {
         hash_combine(h, static_cast<std::size_t>(align_items));
         hash_combine(h, static_cast<std::size_t>(align_content));
         hash_combine(h, static_cast<std::size_t>(align_self));
+        hash_combine(h, static_cast<std::size_t>(align_self_baseline ? 1 : 0));
+        hash_combine(h, static_cast<std::size_t>(static_cast<unsigned>(flex_order)));
         hash_combine(h, static_cast<std::size_t>(justify_items));
         hash_combine(h, static_cast<std::size_t>(justify_self));
         hash_combine(h, hash_float(gap));
@@ -1605,7 +1639,12 @@ std::size_t ComputedStyle::hash() const {
         hash_combine(h, static_cast<std::size_t>(transition_timing_function));
         hash_combine(h, hash_float(transition_delay));
     }
-    if (has_transform || !transform_str.empty() || !transform_origin.empty()) {
+    if (has_transform || !transform_str.empty() || !transform_origin.empty() || !translate_str.empty() || !rotate_str.empty() || !scale_str.empty() || !clip_path_str.empty() || !clip_str.empty()) {
+        hash_combine(h, std::hash<std::string>{}(translate_str));
+        hash_combine(h, std::hash<std::string>{}(rotate_str));
+        hash_combine(h, std::hash<std::string>{}(scale_str));
+        hash_combine(h, std::hash<std::string>{}(clip_path_str));
+        hash_combine(h, std::hash<std::string>{}(clip_str));
         hash_combine(h, has_transform ? 1u : 0u);
         hash_combine(h, hash_float(transform_matrix.a));
         hash_combine(h, hash_float(transform_matrix.b));
@@ -1771,6 +1810,8 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
     s.font_variant_caps = key->font_variant_caps;
     s.font_feature_lig_enable = key->font_feature_lig_enable;
     s.font_feature_lig_disable = key->font_feature_lig_disable;
+    s.font_feature_caps_enable = key->font_feature_caps_enable;
+    s.font_feature_caps_disable = key->font_feature_caps_disable;
     s.line_height = key->line_height;
     s.line_height_number = key->line_height_number;
     s.text_align = key->text_align;
@@ -1795,6 +1836,7 @@ SharedComputedStyle ComputedStylePool::inherited_only(const SharedComputedStyle&
     s.white_space = key->white_space;
     s.word_break_all = key->word_break_all;
     s.overflow_wrap_anywhere = key->overflow_wrap_anywhere;
+    s.overflow_wrap_break_word = key->overflow_wrap_break_word;
     s.visibility = key->visibility;
     s.border_collapse = key->border_collapse;
     s.border_spacing_x = key->border_spacing_x;
@@ -1987,6 +2029,9 @@ StyleSheet StyleResolver::default_user_agent_stylesheet() {
         button + button {
             margin-left: 5px;
         }
+        /* Native checkbox/radio appearance is a UA value, so author none or
+           initial wins while revert restores it. HTML folds the type value. */
+        input[type="checkbox"], input[type="radio"] { appearance: auto; }
         /* Match the 122px native select border box at this UI font size:
            114px content + 4px horizontal padding + 4px border. */
         select {
@@ -2608,6 +2653,49 @@ bool StyleResolver::matches_selector(const std::shared_ptr<Element>& element, co
     return match_selector_impl(element, selector, nullptr);
 }
 
+bool StyleResolver::part_name_of(const Selector& selector, std::string& name) {
+    if (!selector.has_pseudo_element || selector.parts.empty()) return false;
+    const auto& pcs = selector.parts.back().pseudo_classes;
+    for (std::size_t i = 0; i < pcs.size(); ++i) {
+        if (pcs[i].name != "part") continue;
+        // A pseudo-class written after `::part()` answers for the part element,
+        // a state this cascade does not hold yet (the script matcher refuses
+        // such a selector too): the rule is no part rule, rather than one that
+        // asks the host.
+        if (i + 1 != pcs.size()) return false;
+        // The argument is the one identifier the parser read; spaces around
+        // it are not part of the name.
+        name.clear();
+        for (const char c : pcs[i].argument) {
+            if (c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != '\f') name += c;
+        }
+        return !name.empty();
+    }
+    return false;
+}
+
+bool StyleResolver::matches_part_of_host(const std::shared_ptr<Element>& host, const Selector& selector,
+                                         Specificity* out_spec) const {
+    if (selector.parts.empty() || !host) return false;
+    Selector plain = selector;
+    plain.has_pseudo_element = false;
+    plain.pseudo_element = 0;
+    // The `::part(...)` entry is the subject's last pseudo, and the host is
+    // matched without it.
+    auto& pcs = plain.parts.back().pseudo_classes;
+    for (std::size_t i = pcs.size(); i > 0; --i) {
+        if (pcs[i - 1].name == "part") {
+            pcs.erase(pcs.begin() + static_cast<long>(i - 1));
+            break;
+        }
+    }
+    Specificity spec;
+    if (!match_selector_impl(host, plain, &spec)) return false;
+    spec.tags += 1; // Selectors 4 §17: a pseudo-element is a type selector
+    if (out_spec) *out_spec = spec;
+    return true;
+}
+
 /// `matches_selector` for a selector that names a pseudo-element: the element
 /// it belongs to is matched by everything *except* that pseudo-element. Phase
 /// 215; `match_selector_impl` refuses every `::` selector, which is right for
@@ -2943,6 +3031,48 @@ static float gap_percent_of(std::string_view val) {
     }
 }
 
+/// Whether a value is one math function and nothing else -- `calc(4em)`,
+/// `abs(-4em)`, `min(1px, 2em)`. Text beside the function, joined by an
+/// operator (`abs(-4em) + 4px`), is no value of any length property (CSS
+/// Values 4 §10.1), and a length parse that only reads the first number would
+/// take it for one (Phase 1477).
+/// Whether an operator sits outside the value's parentheses, joining a math
+/// function to text: `abs(-4em) + 4px`, `2 * calc(1px)`. Such a value is no
+/// length, and a length parse that reads its first number would take it for
+/// one (CSS Values 4 §10.1; Chromium 158 refuses both, Phase 1477).
+static bool operator_beside_math_fn(std::string_view value) {
+    int depth = 0;
+    for (const char c : value) {
+        if (c == '(') {
+            ++depth;
+        } else if (c == ')') {
+            if (depth > 0) --depth;
+        } else if (depth == 0 && (c == '+' || c == '*' || c == '/')) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool math_function_is_whole(std::string_view value) {
+    const std::string_view text = css_trim_view(value);
+    if (text.empty() || text.back() != ')') return false;
+    const std::size_t open = text.find('(');
+    if (open == std::string_view::npos || open == 0) return false;
+    for (std::size_t i = 0; i < open; ++i) {
+        const char c = text[i];
+        if (!std::isalpha(static_cast<unsigned char>(c)) && c != '-') return false;
+    }
+    int depth = 0;
+    for (std::size_t i = open; i < text.size(); ++i) {
+        if (text[i] == '(') ++depth;
+        else if (text[i] == ')') {
+            if (--depth == 0) return i + 1 == text.size();
+        }
+    }
+    return false;
+}
+
 float StyleResolver::parse_length(std::string_view val, float default_val) const {
     val = css_trim_view(val);
     if (val.empty() || val == "auto" || val == "none" || val == "normal") return default_val;
@@ -2951,15 +3081,38 @@ float StyleResolver::parse_length(std::string_view val, float default_val) const
         std::string low(val);
         for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         if (low.find("calc(") != std::string::npos || low.find("min(") != std::string::npos ||
-            low.find("max(") != std::string::npos || low.find("clamp(") != std::string::npos) {
+            low.find("max(") != std::string::npos || low.find("clamp(") != std::string::npos ||
+            low.find("abs(") != std::string::npos || low.find("sign(") != std::string::npos) {
+            if (!math_function_is_whole(val)) return default_val;
+            // A math function is a length only when it makes one: a `sign()`
+            // or a `calc(0)` is a number, and no length's slot takes it
+            // (`width: sign(-4em)` and `width: calc(0)` are no declarations in
+            // Chromium 158, Phase 1477).
+            litebird::CalcNode node;
+            if (litebird::calc_parse(std::string(val), node) &&
+                (litebird::calc_detail::type_mask(node) &
+                 (litebird::calc_detail::kLength | litebird::calc_detail::kPercent)) == 0u) {
+                return default_val;
+            }
             std::string resolved = resolve_calc_functions(std::string(val), m_viewport_width);
             std::string rlow = resolved;
             for (char& c : rlow) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             if (rlow == "invalid" || rlow.find("calc(") != std::string::npos ||
                 rlow.find("min(") != std::string::npos || rlow.find("max(") != std::string::npos ||
-                rlow.find("clamp(") != std::string::npos) {
+                rlow.find("clamp(") != std::string::npos || rlow.find("abs(") != std::string::npos ||
+                rlow.find("sign(") != std::string::npos) {
                 return default_val;
             }
+            // The substitution answers the function; text left beside it is no
+            // part of a length, so `abs(-4em) + 4px` is no declaration at all
+            // (CSS Values 4 §10.1, and Chromium 158's answer).
+            std::size_t used = 0;
+            try {
+                (void)std::stof(resolved, &used);
+            } catch (...) {
+                return default_val;
+            }
+            if (std::string_view(resolved).substr(used) != "px") return default_val;
             return parse_length(resolved, default_val);
         }
     }
@@ -3670,7 +3823,7 @@ bool box_split_token_valid(const std::string& prop, const std::string& token) {
     std::string lower;
     lower.reserve(token.size());
     for (char c : token) lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-    if (lower.find("var(") != std::string::npos || lower.find("env(") != std::string::npos) return false;
+    if (css_holds_variable_call(lower) || lower.find("env(") != std::string::npos) return false;
     if (lower == "auto") return prop == "margin" || prop == "inset";
     if (lower == "thin" || lower == "medium" || lower == "thick") return prop == "border-width";
     if (prop == "border-style") return border_style_of(lower).has_value();
@@ -3792,6 +3945,149 @@ bool StyleResolver::expand_shorthand(const std::string& prop, const std::string&
         out.emplace_back("list-style-type", type.empty() ? (nones > 0 ? "none" : "disc") : type);
         out.emplace_back("list-style-image", image.empty() ? "none" : image);
         out.emplace_back("list-style-position", position.empty() ? "outside" : position);
+        return true;
+    }
+
+    // CSS Backgrounds 3 §5.1: `border-image` is
+    // `<'border-image-source'> || <'border-image-slice'> [/ <'border-image-width'>
+    // [/ <'border-image-outset'>]] || <'border-image-repeat'>` — every part
+    // optional, any order. Chromium 158 refuses a width with no slice
+    // (`url(x) / 5px` reads back "" declared and computes `none`), a `fill`
+    // with no slice number, and a colour as the source (`red 30 round` is
+    // nothing); `none` alone sets the source and leaves the rest initial.
+    if (prop == "border-image") {
+        // A CSS-wide keyword is the shorthand whole, never a source that
+        // says `initial` (CSS Cascade 5 §2): the cascade keeps it under the
+        // shorthand's name, and the computed value composes from the
+        // longhands' initials, which is `none`.
+        {
+            std::string whole = val;
+            for (char& c : whole) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            // The same five words `is_global_keyword` takes in the bindings:
+            // initial, inherit, unset, revert, revert-layer.
+            if (whole == "initial" || whole == "inherit" || whole == "unset" ||
+                whole == "revert" || whole == "revert-layer") return false;
+        }
+        const auto tokens = split_tokens(val);
+        auto low_of = [](const std::string& t) {
+            std::string low = t;
+            for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return low;
+        };
+        auto starts_number = [](const std::string& t) {
+            return !t.empty() && (t[0] == '.' || t[0] == '+' || t[0] == '-' ||
+                                  (t[0] >= '0' && t[0] <= '9'));
+        };
+        auto is_repeat_word = [&](const std::string& t) {
+            const std::string low = low_of(t);
+            return low == "stretch" || low == "repeat" || low == "round" || low == "space";
+        };
+        auto is_dimension = [&](const std::string& t) {
+            // A number, optionally with a unit or a percent: `1`, `5px`, `30%`.
+            if (!starts_number(t)) return false;
+            std::size_t at = 1;
+            while (at < t.size() && (t[at] >= '0' && t[at] <= '9')) ++at;
+            if (at < t.size() && t[at] == '.') {
+                ++at;
+                while (at < t.size() && (t[at] >= '0' && t[at] <= '9')) ++at;
+            }
+            if (at < t.size() && t[at] == '%') ++at;
+            while (at < t.size() && std::isalpha(static_cast<unsigned char>(t[at]))) ++at;
+            return at == t.size();
+        };
+        std::size_t slash1 = tokens.size(), slash2 = tokens.size();
+        for (std::size_t i = 0; i < tokens.size(); ++i) {
+            if (tokens[i] == "/") {
+                if (slash1 < tokens.size() && slash2 < tokens.size()) return false;
+                if (slash1 == tokens.size()) slash1 = i;
+                else slash2 = i;
+            }
+        }
+        const std::size_t group_end = slash2 < tokens.size() ? slash2 : tokens.size();
+        std::vector<std::string> pre(tokens.begin(), tokens.begin() + (slash1 < tokens.size() ? slash1 : tokens.size()));
+        std::vector<std::string> width_group, outset_group, tail;
+        if (slash1 < tokens.size()) {
+            // The width group is the dimensions that follow the slash; the
+            // repeat words may come after them (Chromium: `url(x) 30 / 5px
+            // round` is `30 / 5px / 0 round`), and after the second slash the
+            // outset sits where the grammar puts it.
+            std::size_t at = slash1 + 1;
+            for (; at < group_end && starts_number(tokens[at]) &&
+                   (is_dimension(tokens[at]) || low_of(tokens[at]) == "auto");
+                 ++at) {
+                width_group.push_back(tokens[at]);
+            }
+            if (slash2 < tokens.size() && at != group_end) return false;
+            const std::size_t rest = slash2 < tokens.size() ? group_end + 1 : at;
+            for (std::size_t i = rest; i < tokens.size(); ++i) {
+                tail.push_back(tokens[i]);
+            }
+        }
+        // The pre-slash tokens carry the source, the slice (numbers,
+        // percentages, `fill`) and the repeat words, in any order.
+        std::string source, slice, repeat;
+        bool fill = false;
+        std::vector<std::string> slice_values;
+        int repeats = 0;
+        for (const std::string& t : pre) {
+            const std::string low = low_of(t);
+            if (t == "fill") {
+                fill = true;
+            } else if (is_repeat_word(t)) {
+                ++repeats;
+                if (repeats > 2 || (!repeat.empty() && low_of(repeat) == low)) return false;
+                repeat = repeat.empty() ? t : repeat + " " + t;
+            } else if (starts_number(t) && is_dimension(t)) {
+                slice_values.push_back(t);
+                if (slice_values.size() > 4) return false;
+            } else if (!source.empty()) {
+                return false;
+            } else if (low == "none") {
+                source = "none";
+            } else if (is_color_token(t)) {
+                return false;
+            } else {
+                source = t;
+            }
+        }
+        // The width group sits between the slashes; the tail after the second
+        // carries the outset values and may carry the repeat words.
+        std::string width, outset;
+        std::vector<std::string> width_values, outset_values;
+        for (const std::string& t : width_group) {
+            const std::string low = low_of(t);
+            if (starts_number(t) && (is_dimension(t) || low == "auto")) {
+                width_values.push_back(t);
+                if (width_values.size() > 4) return false;
+            } else {
+                return false;
+            }
+        }
+        const bool outset_allowed = slash2 < tokens.size();
+        for (const std::string& t : tail) {
+            if (is_repeat_word(t)) {
+                ++repeats;
+                if (repeats > 2 || (!repeat.empty() && low_of(repeat) == low_of(t))) return false;
+                repeat = repeat.empty() ? t : repeat + " " + t;
+            } else if (outset_allowed && starts_number(t) && is_dimension(t)) {
+                outset_values.push_back(t);
+                if (outset_values.size() > 4) return false;
+            } else {
+                return false;
+            }
+        }
+        // The slash group is the grammar's: a width needs a slice before it.
+        if (slash1 < tokens.size() && slice_values.empty()) return false;
+        if (fill && slice_values.empty()) return false;
+        for (std::size_t i = 0; i < slice_values.size(); ++i) slice = slice.empty() ? slice_values[i] : slice + " " + slice_values[i];
+        if (fill) slice = slice.empty() ? "fill" : slice + " fill";
+        for (std::size_t i = 0; i < width_values.size(); ++i) width = width.empty() ? width_values[i] : width + " " + width_values[i];
+        for (std::size_t i = 0; i < outset_values.size(); ++i) outset = outset.empty() ? outset_values[i] : outset + " " + outset_values[i];
+        out.emplace_back("border-image-source", source.empty() ? "none" : source);
+        out.emplace_back("border-image-slice", slice.empty() ? "100%" : slice);
+        out.emplace_back("border-image-width", width.empty() ? "1" : width);
+        out.emplace_back("border-image-outset", outset.empty() ? "0" : outset);
+        out.emplace_back("border-image-repeat", repeat.empty() ? "stretch" : repeat);
         return true;
     }
 
@@ -4876,7 +5172,7 @@ std::string StyleResolver::evaluate_content(const std::string& raw_in,
                                             bool* plain) const {
     if (plain) *plain = true;
     std::string raw = raw_in;
-    if (raw.find("var(") != std::string::npos && !vars.empty()) {
+    if (css_holds_variable_call(raw) && !vars.empty()) {
         // A reference that is not set and has no fallback makes the
         // declaration invalid at computed-value time (CSS Variables 1 §3): the
         // text is evaluated as before, and a reader is told.
@@ -5077,7 +5373,7 @@ const std::vector<std::string>& StyleResolver::all_longhands() {
         "table-layout", "caption-side", "empty-cells",
         "list-style-type", "list-style-position", "list-style-image",
         "content", "counter-reset", "counter-increment", "cursor",
-        "pointer-events", "user-select", "resize", "scroll-behavior",
+        "pointer-events", "user-select", "resize", "scroll-behavior", "appearance",
         "transition", "transform", "opacity", "filter", "backdrop-filter",
     };
     return names;
@@ -5098,10 +5394,17 @@ void StyleResolver::apply_declaration(ComputedStyle& style, const std::string& p
     // the `color: transparent` beside it made the headline unreadable.
     static const std::string kPrefixedBackgroundClip = "-webkit-background-clip";
     static const std::string kBackgroundClip = "background-clip";
-    const std::string& name = prop == kPrefixedBackgroundClip ? kBackgroundClip : prop;
+    static const std::string kAppearance = "appearance";
+    const std::string& name = prop == kPrefixedBackgroundClip ? kBackgroundClip :
+                               prop == "-webkit-appearance" ? kAppearance : prop;
     std::string resolved_val = raw_val;
-    if (resolved_val.find("var(") != std::string::npos) {
-        resolved_val = resolve_var_functions(resolved_val, style.custom_properties);
+    if (css_holds_variable_call(resolved_val)) {
+        bool invalid = false;
+        resolved_val = resolve_var_functions(resolved_val, style.custom_properties, 0,
+                                              name == "appearance" ? &invalid : nullptr);
+        if (name == "appearance" && (invalid || !css_keyword_value_is_valid(name, resolved_val))) {
+            resolved_val = "initial";
+        }
     }
     // CSS custom properties are not shorthands.
     std::vector<std::pair<std::string, std::string>> longhands;
@@ -5292,14 +5595,77 @@ static std::string logical_physical_side(const std::string& logical,
     return std::string();
 }
 
-void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop, const std::string& raw_val) const {
+// CSS Logical 1 §4 and CSS Writing Modes 3 §6: the physical size a logical
+// one names. The inline axis is horizontal in `horizontal-tb` (and the legacy
+// SVG spellings the side table above takes) and vertical in every other mode,
+// so `inline-size` is the width in one and the height in the other. The
+// counterpart of `size_bound_partner` in the read path.
+static std::string logical_size_physical(const std::string& logical, const std::string& writing_mode) {
+    std::string mode = writing_mode;
+    for (char& c : mode) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    const bool horizontal = mode.empty() || mode == "horizontal-tb" || mode == "lr" || mode == "lr-tb" ||
+                            mode == "rl" || mode == "rl-tb";
+    if (logical == "inline-size") return horizontal ? "width" : "height";
+    if (logical == "block-size") return horizontal ? "height" : "width";
+    if (logical == "min-inline-size") return horizontal ? "min-width" : "min-height";
+    if (logical == "max-inline-size") return horizontal ? "max-width" : "max-height";
+    if (logical == "min-block-size") return horizontal ? "min-height" : "min-width";
+    if (logical == "max-block-size") return horizontal ? "max-height" : "max-width";
+    return std::string();
+}
+
+/// Sets `m_cascade_writing_mode` for the length of one resolve and puts back
+/// what was there, so a nested resolve (a pseudo-element's, a `var()`'s) does
+/// not leave its own mode behind.
+struct WritingModeScope {
+    std::string& slot;
+    std::string saved;
+    WritingModeScope(std::string& target, std::string value) : slot(target), saved(std::move(target)) {
+        slot = std::move(value);
+    }
+    ~WritingModeScope() { slot = std::move(saved); }
+    WritingModeScope(const WritingModeScope&) = delete;
+    WritingModeScope& operator=(const WritingModeScope&) = delete;
+};
+
+/// The writing mode an element's own declarations end with: the last
+/// `writing-mode` among them that names a mode, or `fallback` when they name
+/// none. Read before the cascade is replayed, because a logical size takes its
+/// axis from the mode the element ends with, not from the order the two were
+/// declared in.
+template <typename Range>
+static std::string last_writing_mode(const Range& declarations, const std::string& fallback) {
+    static const std::unordered_set<std::string> kModes = {
+        "horizontal-tb", "vertical-rl", "vertical-lr", "sideways-rl", "sideways-lr",
+        "lr", "lr-tb", "rl", "rl-tb", "tb", "tb-rl"};
+    std::string mode;
+    for (const auto& declaration : declarations) {
+        std::string value{css_trim_view(declaration->value)};
+        for (char& c : value) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (declaration->property == "writing-mode" && kModes.count(value)) mode = value;
+    }
+    return mode.empty() ? fallback : mode;
+}
+
+void StyleResolver::apply_longhand(ComputedStyle& style, std::string prop, const std::string& raw_val) const {
     if (prop.starts_with("--")) {
         style.custom_properties[prop] = raw_val;
         return;
     }
+    // A logical size is a spelling of the physical one on its axis (CSS
+    // Logical 1 §4), so the box is sized by one property either way: the mode
+    // is the one the element's own cascade ends with -- known before the
+    // replay, so the order the two declarations were written in does not
+    // decide it -- and a logical name outside a resolve takes the mode already
+    // applied.
+    if (const std::string physical = logical_size_physical(
+            prop, m_cascade_writing_mode.empty() ? style.writing_mode : m_cascade_writing_mode);
+        !physical.empty()) {
+        prop = physical;
+    }
 
     std::string val = raw_val;
-    if (val.find("var(") != std::string::npos) {
+    if (css_holds_variable_call(val)) {
         val = resolve_var_functions(val, style.custom_properties);
     }
     // A lone CSS-wide keyword is the whole declaration for a longhand too
@@ -5506,9 +5872,11 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     // `aspect-ratio`'s sides are numbers, not lengths: `resolve_calc_functions`
     // would write `calc(8 * 2)` as `16.000000px`, which no number parse takes,
     // and the ratio would never reach layout (Junco's `syn_calc`, row 155).
-    // The property's own branch evaluates the calculation instead.
+    // `z-index` also evaluates its own integer math: the length substitution
+    // would turn a number into px (and reject it when a quotient is typed),
+    // losing the exact value and half-up rounding before its branch sees it.
     if ((!deferred || deferred_keeps_viewport) && val.find('(') != std::string::npos &&
-        prop != "aspect-ratio") {
+        prop != "aspect-ratio" && prop != "z-index") {
         // A percentage inside a `calc()` is a share of whatever the property
         // is measured against, and only some properties have that in the
         // cascade. A `font-size` percentage is of the inherited font size and
@@ -5524,6 +5892,23 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         // the comparisons -- `min()`, `max()`, `clamp()` -- whose operands
         // have to be the same kind before they can be compared, which needs
         // the basis first and has none. Those still get the viewport.
+        // A math function is a box length's value only when it makes one, and
+        // only when it is the whole value: `width: sign(-4em)`, `width:
+        // calc(0)` and `width: abs(0)` are numbers and no declarations, and
+        // `width: abs(-4em) + 4px` joins a length to text with an operator,
+        // which is no length at all (CSS Values 4 §10.1; Chromium 158 refuses
+        // all four, Phase 1477).
+        if (defers_its_percentage(prop)) {
+            litebird::CalcNode node;
+            if (operator_beside_math_fn(val)) {
+                val = "invalid";
+            } else if (litebird::calc_parse(val, node)) {
+                if ((litebird::calc_detail::type_mask(node) &
+                     (litebird::calc_detail::kLength | litebird::calc_detail::kPercent)) == 0u) {
+                    val = "invalid";
+                }
+            }
+        }
         float basis = m_viewport_width;
         if (prop == "font-size") basis = m_em_base;
         else if (prop == "line-height") basis = style.font_size;
@@ -5756,7 +6141,13 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         } else if (prop == "align-content" || prop == "-webkit-align-content") {
             parse_ac(strip_overflow_pos(val), style.align_content);
         } else if (prop == "align-self" || prop == "-webkit-align-self") {
-            parse_as(strip_overflow_pos(val), style.align_self);
+            // `baseline` is kept as a flag: layout places the item as before (Phase 1546).
+            const std::string as_val = strip_overflow_pos(val);
+            if (as_val == "baseline" || as_val == "first baseline") {
+                style.align_self_baseline = true;
+            } else if (parse_as(as_val, style.align_self)) {
+                style.align_self_baseline = false;
+            }
         } else if (prop == "justify-items") {
             parse_ai(strip_overflow_pos(val), style.justify_items);
         } else if (prop == "justify-self") {
@@ -5934,6 +6325,8 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     } else if (prop == "row-gap" || prop == "grid-row-gap") {
         style.grid_row_gap = std::max(0.0f, parse_length(val, 0.0f));   // Snipe: no gap is negative
         style.grid_row_gap_percent = gap_percent_of(val);
+    } else if (prop == "order") {
+        try { style.flex_order = std::stoi(val); } catch (...) {}
     } else if (prop == "flex-grow") {
         try { style.flex_grow = std::stof(val); } catch (...) {}
     } else if (prop == "flex-shrink") {
@@ -6271,6 +6664,46 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         // record the keyword (CSS Sizing 3 §5.1) and let layout measure it.
         if (prop == "width" && val == "fit-content") style.width_fit_content = true;
         if (prop == "height" && val == "fit-content") style.height_fit_content = true;
+        // A later declaration of the same property replaces the keyword, as
+        // it replaces a length (CSS Cascading 4 §3): `max-width: 100px;
+        // max-width: min-content` must not leave both in force.
+        if (prop == "width") style.width_keyword = SizeKeyword::None;
+        else if (prop == "height") style.height_keyword = SizeKeyword::None;
+        else if (prop == "min-width") style.min_width_keyword = SizeKeyword::None;
+        else if (prop == "max-width") style.max_width_keyword = SizeKeyword::None;
+        // `min-content` and `max-content` are the same kind of size — the
+        // cascade records the keyword, layout measures it (§5.1). Measured on
+        // the probe page of this phase: a block with `width: min-content` is
+        // as wide as its widest word (48.17 for "one two"), `width:
+        // max-content` one line, `max-width: min-content` caps an 800px block
+        // at the widest word, and `min-width: max-content` raises a 20px box
+        // to its content's one line. The keyword replaces a length that an
+        // earlier declaration of the property wrote, and on `width` and
+        // `height` it answers its used size through the computed style, on
+        // `min-width` and `max-width` the keyword itself.
+        if (val == "min-content" || val == "max-content") {
+            const SizeKeyword keyword = val == "min-content" ? SizeKeyword::MinContent
+                                                             : SizeKeyword::MaxContent;
+            if (prop == "width") {
+                style.width_keyword = keyword;
+                style.width = -1.0f;
+                style.width_percent = kNoPercent;
+                style.width_fit_content = false;
+            } else if (prop == "height") {
+                style.height_keyword = keyword;
+                style.height = -1.0f;
+                style.height_percent = kNoPercent;
+                style.height_fit_content = false;
+            } else if (prop == "min-width") {
+                style.min_width_keyword = keyword;
+                style.min_width = -1.0f;
+                style.min_width_percent = kNoPercent;
+            } else if (prop == "max-width") {
+                style.max_width_keyword = keyword;
+                style.max_width = -1.0f;
+                style.max_width_percent = kNoPercent;
+            }
+        }
     } else if (prop == "box-sizing") {
         if (val == "border-box") style.box_sizing = BoxSizing::BorderBox;
         else if (val == "content-box") style.box_sizing = BoxSizing::ContentBox;
@@ -6957,14 +7390,20 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         if (val_lower == "inherit" || val_lower == "unset") {
             style.font_feature_lig_enable = m_inherit_parent ? m_inherit_parent->font_feature_lig_enable : 0u;
             style.font_feature_lig_disable = m_inherit_parent ? m_inherit_parent->font_feature_lig_disable : 0u;
+            style.font_feature_caps_enable = m_inherit_parent ? m_inherit_parent->font_feature_caps_enable : 0u;
+            style.font_feature_caps_disable = m_inherit_parent ? m_inherit_parent->font_feature_caps_disable : 0u;
         } else if (val_lower == "initial") {
             style.font_feature_lig_enable = 0u;
             style.font_feature_lig_disable = 0u;
+            style.font_feature_caps_enable = 0u;
+            style.font_feature_caps_disable = 0u;
         } else {
-            uint8_t en = 0u, dis = 0u;
-            if (parse_font_feature_ligatures(val_lower, en, dis)) {
+            uint8_t en = 0u, dis = 0u, caps_en = 0u, caps_dis = 0u;
+            if (parse_font_feature_settings(val_lower, en, dis, caps_en, caps_dis)) {
                 style.font_feature_lig_enable = en;
                 style.font_feature_lig_disable = dis;
+                style.font_feature_caps_enable = caps_en;
+                style.font_feature_caps_disable = caps_dis;
             }
         }
     } else if (prop == "font-stretch") {
@@ -7265,10 +7704,21 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     } else if (prop == "overflow-wrap" || prop == "word-wrap") {
         if (val_lower == "inherit" || val_lower == "unset") {
             style.overflow_wrap_anywhere = m_inherit_parent && m_inherit_parent->overflow_wrap_anywhere;
-        } else if (val_lower == "initial" || val_lower == "normal" || val_lower == "break-word") {
+            style.overflow_wrap_break_word = m_inherit_parent && m_inherit_parent->overflow_wrap_break_word;
+        } else if (val_lower == "initial" || val_lower == "normal") {
+            style.overflow_wrap_anywhere = false;
+            style.overflow_wrap_break_word = false;
+        } else if (val_lower == "break-word") {
+            // The value the row kept unstored: the same emergency as
+            // `anywhere` once it is kept (CSS Text 4 §5.5), and no part of
+            // the min-content sizing — Chromium 158 lays a zero-width float
+            // holding `host` out 38.53 wide under it, the whole word, where
+            // `anywhere` gives the 9.64 character.
+            style.overflow_wrap_break_word = true;
             style.overflow_wrap_anywhere = false;
         } else if (val_lower == "anywhere") {
             style.overflow_wrap_anywhere = true;
+            style.overflow_wrap_break_word = false;
         }
     } else if (prop == "vertical-align") {
         if (val_lower == "initial" || val_lower == "unset") {
@@ -7276,10 +7726,26 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         } else if (val_lower != "inherit") {
             parse_vertical_align(val_lower, style.vertical_align);
         }
+    } else if (prop == "appearance") {
+        if (val_lower == "initial" || val_lower == "unset" || val_lower == "none" || is_revert_value(val_lower)) {
+            style.appearance = Appearance::None;
+        } else if (val_lower == "inherit") {
+            style.appearance = m_inherit_parent ? m_inherit_parent->appearance : Appearance::None;
+        } else if (val_lower == "auto") style.appearance = Appearance::Auto;
+        else if (val_lower == "button") style.appearance = Appearance::Button;
+        else if (val_lower == "textfield") style.appearance = Appearance::Textfield;
+        else if (val_lower == "menulist") style.appearance = Appearance::Menulist;
+        else if (val_lower == "checkbox") style.appearance = Appearance::Checkbox;
+        else if (val_lower == "radio") style.appearance = Appearance::Radio;
+        else if (val_lower == "searchfield") style.appearance = Appearance::Searchfield;
+        else if (val_lower == "textarea") style.appearance = Appearance::Textarea;
+        else if (val_lower == "listbox") style.appearance = Appearance::Listbox;
     } else if (prop == "opacity") {
         if (val_lower == "initial" || val_lower == "unset") {
             style.opacity = 1.0f;
-        } else if (val_lower != "inherit") {
+        } else if (val_lower == "inherit") {
+            style.opacity = m_inherit_parent ? m_inherit_parent->opacity : 1.0f;
+        } else {
             try {
                 std::size_t consumed = 0;
                 const bool pct = !val.empty() && val.back() == '%';
@@ -7370,6 +7836,15 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
         style.has_transform = true;
     } else if (prop == "transform-origin") {
         style.transform_origin = val;
+    } else if (prop == "clip-path") {
+        style.clip_path_str = val == "none" ? std::string() : val;
+    } else if (prop == "clip") {
+        style.clip_str = val == "auto" ? std::string() : val;
+    } else if (prop == "translate" || prop == "rotate" || prop == "scale") {
+        std::string& slot = prop == "translate" ? style.translate_str
+                          : prop == "rotate"    ? style.rotate_str : style.scale_str;
+        slot = val == "none" ? std::string() : val;
+        if (!slot.empty()) style.has_transform = true;
     } else if (prop == "filter") {
         if (val == "none") {
             style.filters.clear();
@@ -7596,6 +8071,35 @@ static TransformMatrix2D parse_transform_matrix(const std::string& str) {
     return result;
 }
 
+// CSS Transforms 2 §3: the individual properties apply before `transform`,
+// translate, then rotate, then scale, then the transform list. Their values
+// are written as the functions they stand for and parsed by the same reader.
+// `translate: 10px 8px` and `scale: 2 3` write their arguments by space; the
+// function reader takes a comma-separated list, so the spaces become commas.
+static std::string space_args_as_commas(const std::string& v) {
+    std::istringstream in(v);
+    std::string out, t;
+    while (in >> t) out += out.empty() ? t : ", " + t;
+    return out;
+}
+
+static std::string transform_list_text(const ComputedStyle& s) {
+    std::string text;
+    if (!s.translate_str.empty()) text += "translate(" + space_args_as_commas(s.translate_str) + ") ";
+    if (!s.rotate_str.empty()) text += "rotate(" + s.rotate_str + ") ";
+    if (!s.scale_str.empty()) text += "scale(" + space_args_as_commas(s.scale_str) + ") ";
+    text += s.transform_str;
+    return text;
+}
+
+static void resolve_transform_matrix(ComputedStyle& style) {
+    if (!style.has_transform) return;
+    const std::string text = transform_list_text(style);
+    if (text.find_first_not_of(" \t\n\r\f") != std::string::npos) {
+        style.transform_matrix = parse_transform_matrix(text);
+    }
+}
+
 std::string StyleResolver::resolve_var_functions(
     const std::string& value,
     const std::unordered_map<std::string, std::string>& custom_props,
@@ -7605,7 +8109,15 @@ std::string StyleResolver::resolve_var_functions(
         if (invalid) *invalid = true;
         return "";
     }
-    if (value.find("var(") == std::string::npos) return value;
+    // A reference is a token, so the scan that finds one is the one the declaration
+    // is read by: `CssParser::next_variable_call` answers whether the letters in
+    // front of a `(` name a function, and which one — `foo\2d var(x)` is the
+    // function `foo-var`, `@var(x)` an at-keyword and a block, `\76 ar(x)` the
+    // reference `var(x)`. A substring was asked here before, and it substituted the
+    // calls a value only looks like and missed the ones an escape spells.
+    std::size_t call_name = 0;
+    std::size_t call_open = 0;
+    if (!css_variable_call_at(value, 0, call_name, call_open)) return value;
 
     // Where each "(" closes, found in one pass. Looking for the end of every
     // var( by scanning forward from it reads the rest of the value once per
@@ -7634,15 +8146,12 @@ std::string StyleResolver::resolve_var_functions(
     // appending: text up to a var(, then what the var( stands for.
     std::string result;
     std::size_t pos = 0;
+    std::size_t var_pos = call_name;
+    std::size_t var_open = call_open;
     while (true) {
-        const std::size_t var_pos = value.find("var(", pos);
-        if (var_pos == std::string::npos) {
-            result.append(value, pos, std::string::npos);
-            break;
-        }
         result.append(value, pos, var_pos - pos);
-        const std::size_t content_start = var_pos + 4;
-        std::size_t content_end = closes_at[var_pos + 3];
+        const std::size_t content_start = var_open + 1;
+        std::size_t content_end = closes_at[var_open];
         // A `<declaration-value>` holds no top-level `!` (CSS Syntax 3 §5.4.6),
         // so a var-function whose name or fallback carries one is invalid:
         // `#t { width: var(--u, 3px !important` declares nothing, and the
@@ -7695,7 +8204,10 @@ std::string StyleResolver::resolve_var_functions(
             }
         }
         const bool has_fallback = comma != kNotClosed;
-        const std::string var_name = trimmed(value, content_start, has_fallback ? comma : content_end);
+        // The name the reference gives, decoded: `var(--\79)` is the reference
+        // `var(--y)` is, and a declaration is kept under the name it spells.
+        const std::string var_name = css_decoded_ident(
+            trimmed(value, content_start, has_fallback ? comma : content_end));
 
         auto it = custom_props.find(var_name);
         if (it != custom_props.end()) {
@@ -7715,7 +8227,9 @@ std::string StyleResolver::resolve_var_functions(
         }
         // One past the close -- or the end, when the input closed it.
         pos = content_end + 1 <= value.size() ? content_end + 1 : value.size();
+        if (!css_variable_call_at(value, pos, var_pos, var_open)) break;
     }
+    result.append(value, pos, std::string::npos);
     return result;
 }
 
@@ -7826,6 +8340,8 @@ static float parse_calc_math_fn(CalcLexer& lex, float ref_size, const std::strin
         }
         return args[0];
     }
+    if (fn == "abs") return std::fabs(args[0]);
+    if (fn == "sign") return args[0] > 0.0f ? 1.0f : (args[0] < 0.0f ? -1.0f : 0.0f);
     return args[0];
 }
 
@@ -7875,7 +8391,12 @@ static float parse_calc_primary(CalcLexer& lex, float ref_size) {
             value = parse_calc_group(lex, ref_size);
             return negative ? -value : value;
         }
-        if (token_lower == "min" || token_lower == "max" || token_lower == "clamp") {
+        // `abs()` and `sign()` are math functions too (CSS Values 4 §10.9 and
+        // §10.10), and a length's slot meets them: `width: abs(-4em)` is 64px
+        // and `width: calc(sign(-4em) * 8px)` is the 0 the clamp makes of
+        // -8px in Chromium 158 (Phase 1477).
+        if (token_lower == "min" || token_lower == "max" || token_lower == "clamp" ||
+            token_lower == "abs" || token_lower == "sign") {
             lex.pos++;
             value = parse_calc_math_fn(lex, ref_size, token_lower);
             return negative ? -value : value;
@@ -7952,7 +8473,7 @@ std::string StyleResolver::resolve_calc_functions(const std::string& value, floa
         return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_';
     };
     auto find_math_fn = [&](size_t from, size_t& fn_len) -> size_t {
-        static const char* const fns[] = {"calc(", "clamp(", "min(", "max("};
+        static const char* const fns[] = {"calc(", "clamp(", "min(", "max(", "abs(", "sign("};
         size_t best = std::string::npos;
         size_t best_len = 0;
         for (size_t idx = from; idx < value.size(); ++idx) {
@@ -8005,7 +8526,60 @@ std::string StyleResolver::resolve_calc_functions(const std::string& value, floa
         std::string_view expr_slice = (fn_len == 5 && (value[fn_pos] | 0x20) == 'c')
                                           ? std::string_view(value).substr(content_start, content_end - content_start)
                                           : std::string_view(value).substr(fn_pos, (closed ? i : value.size()) - fn_pos);
-        const float val = evaluate_calc_expression(expr_slice, reference_size, &valid);
+        // Text joined to a math function by an operator is no value at all:
+        // `width: calc(4em) + 4px` and `width: abs(-4em) + 4px` are no
+        // declarations in Chromium 158 (CSS Values 4 §10.1), and the
+        // substitution below would otherwise leave `64.000000px + 4px`, whose
+        // first number a length parse reads and the rest it never sees. A `-`
+        // is not counted: it signs a number in a list of values.
+        if (closed) {
+            std::size_t next_len = 0;
+            const std::size_t next_fn = find_math_fn(i, next_len);
+            const std::size_t span_end = next_fn == std::string::npos ? value.size() : next_fn;
+            if (span_end > i &&
+                value.substr(i, span_end - i).find_first_of("+*/") != std::string::npos) {
+                return "invalid";
+            }
+        }
+        // A calculation that divides one length-percentage by another makes a
+        // **number**, not a length (CSS Values 4 §10.9): what this substitution
+        // writes is a length in px, so a number is no length here and the
+        // declaration is invalid -- `width: calc(4px / 2px)` keeps its initial
+        // `auto` and `width: calc(1em / 1px)` is no declaration at all, as
+        // Chromium 158 answers (Phase 1463).
+        // A calculation that divides one length-percentage by another makes a
+        // **number**, not a length (CSS Values 4 §10.9) -- unless a dimension
+        // multiplies it back on, when it is a length again (`calc(2px / 1em *
+        // 1px)` is `0.125px` in Chromium 158). What this substitution writes is
+        // a length in px, so a value with no length part is no length here and
+        // the declaration is invalid: `width: calc(4px / 2px)` and `width:
+        // calc(1em / 1px)` keep their initial `auto` (Phase 1475).
+        const std::string_view whole(value);
+        const std::string call(whole.substr(fn_pos, (closed ? i : value.size()) - fn_pos));
+        if (valid) {
+            litebird::CalcNode node;
+            if (litebird::calc_parse(call, node) &&
+                (litebird::calc_detail::type_mask(node) &
+                 (litebird::calc_detail::kLength | litebird::calc_detail::kPercent)) == 0u) {
+                valid = false;
+            }
+        }
+        float val = valid ? evaluate_calc_expression(expr_slice, reference_size, &valid) : 0.0f;
+        if (!valid) {
+            // The lexer above predates the calculator in `Calc.hpp` and refuses
+            // shapes it can read -- a length multiplied by a length and divided
+            // by a third (`calc(2px * 1px / 1em)`, `0.125px` in Chromium 158).
+            // The typed evaluator is asked before the declaration is called no
+            // length at all (Phase 1475).
+            litebird::CalcContext ctx;
+            ctx.em = m_em_base;
+            ctx.rem = m_root_font_size;
+            litebird::CalcTriple triple;
+            if (litebird::calc_eval_text(call, ctx, triple) && triple.dimension && triple.percent == 0.0) {
+                val = static_cast<float>(triple.px);
+                valid = true;
+            }
+        }
         result += valid ? std::to_string(val) + "px" : std::string("invalid");
         at = closed ? i : value.size();
     }
@@ -8152,7 +8726,7 @@ ComputedStyle StyleResolver::resolve_backdrop(const std::shared_ptr<Element>& el
 
 
 bool StyleResolver::get_inline_property(const Element& el, const std::string& prop, std::string& out) const {
-    std::string style = el.get_attribute("style");
+    std::string style = el.style_attribute_for_cascade();
     if (style.empty()) return false;
     bool found = false;
     std::string want = prop;
@@ -8631,6 +9205,14 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
         if (a.spec.tags != b.spec.tags) return a.spec.tags < b.spec.tags;
         return a.order < b.order;
     });
+    // The writing mode this pseudo's own declarations end with, known before
+    // they are replayed: a logical size takes its axis from that whichever
+    // order the two were declared in (`apply_longhand`).
+    std::vector<const Declaration*> pseudo_declarations;
+    pseudo_declarations.reserve(matched.size());
+    for (const auto& m : matched) pseudo_declarations.push_back(m.decl);
+    const WritingModeScope pseudo_writing_mode(m_cascade_writing_mode,
+                                               last_writing_mode(pseudo_declarations, style.writing_mode));
     for (const auto& m : matched) {
         if (m.decl->property == "content") {
             // Pseudo elements need the originating element for `attr()` (Phase 364).
@@ -8647,9 +9229,7 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
     // identity matrix on every generated box, so the box was painted where it
     // would stand without a transform and a block-level one painted no picture
     // (docs/tasks/1106-a-generated-box-that-has-a-transform-paints-no-picture.md).
-    if (style.has_transform && !style.transform_str.empty()) {
-        style.transform_matrix = parse_transform_matrix(style.transform_str);
-    }
+    resolve_transform_matrix(style);
     resolve_currentcolor_borders(style);
     // Phase 1310: back to the originating element's painted pixels, with
     // this box's declarations scaled by them (the entry above divided).
@@ -8751,6 +9331,8 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.font_variant_caps = parent_style->font_variant_caps;
         style.font_feature_lig_enable = parent_style->font_feature_lig_enable;
         style.font_feature_lig_disable = parent_style->font_feature_lig_disable;
+        style.font_feature_caps_enable = parent_style->font_feature_caps_enable;
+        style.font_feature_caps_disable = parent_style->font_feature_caps_disable;
         if (!parent_style->font_family.empty()) style.font_family = parent_style->font_family;
         // Guarded like `font_family` above: a string assignment on every
         // resolution for the usual empty language is work nothing reads.
@@ -8771,6 +9353,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.white_space = parent_style->white_space;
         style.word_break_all = parent_style->word_break_all;
         style.overflow_wrap_anywhere = parent_style->overflow_wrap_anywhere;
+        style.overflow_wrap_break_word = parent_style->overflow_wrap_break_word;
         style.visibility = parent_style->visibility;
         if (!parent_style->custom_properties.empty()) style.custom_properties = parent_style->custom_properties;
         // empty-cells and caption-side inherit per CSS 2.1 17.5.1.2 and 17.4.1.
@@ -8821,6 +9404,10 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         // True for a `:host` rule of the element's own shadow tree (CSS Scoping 1
         // §3.3): the tree context is compared before the tier and the layer.
         bool from_host_tree{false};
+        // True for a `::part()` rule of the host's tree, an outer context to
+        // the element's own (CSS Shadow Parts §3): for a normal declaration it
+        // wins over the shadow's rules, for `!important` it loses to them.
+        bool from_outer_tree{false};
     };
     std::vector<MatchedRule> matched;
 
@@ -8941,6 +9528,68 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         }
     }
 
+    // `::part(name)` (CSS Shadow Parts §3): a rule of the host's own tree,
+    // written `host::part(name)`, styles the element of this shadow tree
+    // whose `part` names `name`, when the host matches what precedes the
+    // `::part`. It is an outer context to the element's own rules: its
+    // normal declarations beat them whatever their specificity, and its
+    // `!important` ones lose to them (CSS Scoping 1 §3.3).
+    if (shadow_scope && element->has_attribute("part")) {
+        const std::shared_ptr<Element> host = shadow_scope->host();
+        if (host) {
+            std::vector<std::string> wanted;
+            std::string token;
+            for (const char c : element->get_attribute("part") + " ") {
+                if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') {
+                    if (!token.empty()) wanted.push_back(token);
+                    token.clear();
+                } else {
+                    token += c;
+                }
+            }
+            // The host's tree decides which sheets speak: its shadow root,
+            // or the document's sheets when the host is in the document.
+            ShadowRoot* host_scope = nullptr;
+            for (auto p = host->parent(); p && !host_scope; p = p->parent()) {
+                if (p->is_document_fragment()) host_scope = dynamic_cast<ShadowRoot*>(p.get());
+            }
+            const std::vector<StyleSheet>& outer = host_scope ? host_scope->parsed_stylesheets() : m_author_sheets;
+            for (const auto& sheet : outer) {
+                for (const auto& rule : sheet.rules) {
+                    bool media_matches = true;
+                    for (const auto& mq : rule.media_queries) {
+                        if (!mq.matches(m_viewport_width, m_viewport_height, "screen", device_width(), device_height())) {
+                            media_matches = false;
+                            break;
+                        }
+                    }
+                    if (!media_matches) continue;
+                    if (!container_queries_match(host, rule.container_queries)) continue;
+                    for (const auto& sel : rule.selectors) {
+                        std::string name;
+                        if (!part_name_of(sel, name)) continue;
+                        if (std::find(wanted.begin(), wanted.end(), name) == wanted.end()) continue;
+                        Specificity spec;
+                        if (!matches_part_of_host(host, sel, &spec)) continue;
+                        const int rank = layer_rank(rule.layer_name);
+                        for (const auto& decl : rule.declarations) {
+                            int tier = 0;
+                            int lkey = 0;
+                            if (!decl.important) {
+                                tier = (rank >= 0) ? 1 : 2;
+                                lkey = (rank >= 0) ? rank : 0;
+                            } else {
+                                tier = (rank < 0) ? 4 : 5;
+                                lkey = (rank < 0) ? 0 : -rank;
+                            }
+                            matched.push_back({tier, lkey, spec, order++, &decl, false, true});
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // Stable sort by origin and importance, tree context, cascade tier (layer),
     // layer order, specificity, then source order. Context comes before the
     // layer and specificity (CSS Cascade 5 §6.1, CSS Scoping 1 §3.3): for normal
@@ -8951,12 +9600,17 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         auto bucket = [](int tier) { return tier == 0 ? 0 : (tier >= 4 ? 2 : 1); };
         const int ba = bucket(a.tier), bb = bucket(b.tier);
         if (ba != bb) return ba < bb;
-        if (a.from_host_tree != b.from_host_tree) {
-            const bool important = ba == 2;
-            const int ra = important ? (a.from_host_tree ? 1 : 0) : (a.from_host_tree ? 0 : 1);
-            const int rb = important ? (b.from_host_tree ? 1 : 0) : (b.from_host_tree ? 0 : 1);
-            return ra < rb;
-        }
+        // The tree context: a `:host` rule of the element's own tree ranks
+        // below the element's own rules for a normal declaration and above
+        // them for `!important`; a `::part()` rule of the host's tree ranks
+        // the other way round.
+        const bool important = ba == 2;
+        const auto context = [important](const MatchedRule& m) {
+            if (m.from_host_tree) return important ? 2 : 0;
+            if (m.from_outer_tree) return important ? 0 : 2;
+            return 1;
+        };
+        if (context(a) != context(b)) return context(a) < context(b);
         if (a.tier != b.tier) return a.tier < b.tier;
         if (a.layer_key != b.layer_key) return a.layer_key < b.layer_key;
         if (a.spec == b.spec) return a.order < b.order;
@@ -8982,7 +9636,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
 
     // 3. Inline style attribute
     std::vector<Declaration> inline_declarations;
-    std::string inline_style = element->get_attribute("style");
+    std::string inline_style = element->style_attribute_for_cascade();
     if (!inline_style.empty()) {
         std::string dummy_css = "* { " + inline_style + " }";
         auto sheet = CssParser::parse(dummy_css);
@@ -9076,6 +9730,12 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         if (direction_declared && unicode_bidi_declared) break;
     }
 
+    // The writing mode this element's cascade ends with, known before it is
+    // replayed: `inline-size: 50px; writing-mode: vertical-rl` and the reverse
+    // order lay out the same, as Chromium 158 does (`apply_longhand`).
+    const WritingModeScope writing_mode_scope(m_cascade_writing_mode,
+                                              last_writing_mode(cascade_order, style.writing_mode));
+
     // Custom properties first so font-size: var(--...) works, then font-size
     // so em/ex/ch lengths elsewhere on the element resolve against its own
     // computed font size while font-size resolves against the inherited one.
@@ -9124,6 +9784,8 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     const FontVariantCaps inherited_font_variant_caps = style.font_variant_caps;
     const uint8_t inherited_font_feature_lig_enable = style.font_feature_lig_enable;
     const uint8_t inherited_font_feature_lig_disable = style.font_feature_lig_disable;
+    const uint8_t inherited_font_feature_caps_enable = style.font_feature_caps_enable;
+    const uint8_t inherited_font_feature_caps_disable = style.font_feature_caps_disable;
     // Reverting an inherited font property with no UA declaration inherits
     // from the parent; `initial` would instead discard that inherited value.
     auto revert_font_longhand = [&](const char* name) {
@@ -9136,7 +9798,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         return value == "revert";
     };
     auto resolve_font_value = [&](const std::string& raw) {
-        if (raw.find("var(") == std::string::npos) return raw;
+        if (!css_holds_variable_call(raw)) return raw;
         // A custom property's bare CSS-wide keyword is not literal text:
         // `initial` makes it guaranteed-invalid, while `inherit` and `unset`
         // select the parent's value. Treat author `revert` likewise when the
@@ -9205,6 +9867,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     // the logical name back to a property of its own here, whose 0 was
     // then written over the side).
     auto side_name = [&](const std::string& name) {
+        if (name == "-webkit-appearance") return std::string("appearance");
         const bool logical = name.starts_with("margin-block") || name.starts_with("margin-inline") ||
                              name.starts_with("padding-block") || name.starts_with("padding-inline");
         if (!logical) return name;
@@ -9239,7 +9902,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     // and lowercased, or empty when it is anything else.
     auto keyword_of = [&](const std::string& raw) {
         std::string value = raw;
-        if (value.find("var(") != std::string::npos) {
+        if (css_holds_variable_call(value)) {
             value = resolve_var_functions(value, style.custom_properties);
         }
         std::string keyword;
@@ -9348,7 +10011,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             }
             if (!seen || declaration->property != name) continue;
             std::string value = declaration->value;
-            if (value.find("var(") != std::string::npos) {
+            if (css_holds_variable_call(value)) {
                 value = resolve_var_functions(value, style.custom_properties);
             }
             std::string keyword;
@@ -9422,7 +10085,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             const bool is_all = covers_writing_mode && p == "all";
             if (p != target && !is_all) continue;
             std::string value = declaration->value;
-            if (value.find("var(") != std::string::npos) {
+            if (css_holds_variable_call(value)) {
                 value = resolve_var_functions(value, style.custom_properties);
             }
             if (is_revert(keyword_of(value))) {
@@ -9516,7 +10179,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         [](const Declaration& d) {
             std::string value = d.value;
             std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) { return std::tolower(c); });
-            return value.find("revert-layer") != std::string::npos || value.find("var(") != std::string::npos;
+            return value.find("revert-layer") != std::string::npos || css_holds_variable_call(value);
         });
     std::unordered_set<const Declaration*> normal_inline_set, important_inline_set;
     if (inline_may_revert_layer) {
@@ -9560,7 +10223,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         // all four keywords property by property.
         if (prop == "all") {
             std::string value = declaration->value;
-            if (value.find("var(") != std::string::npos) {
+            if (css_holds_variable_call(value)) {
                 value = resolve_var_functions(value, style.custom_properties);
             }
             std::string keyword;
@@ -9646,6 +10309,8 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                     else if (longhand == "font-feature-settings") {
                         style.font_feature_lig_enable = inherited_font_feature_lig_enable;
                         style.font_feature_lig_disable = inherited_font_feature_lig_disable;
+                        style.font_feature_caps_enable = inherited_font_feature_caps_enable;
+                        style.font_feature_caps_disable = inherited_font_feature_caps_disable;
                     }
                     else apply_longhand(style, longhand, value);
                     continue;
@@ -9789,14 +10454,16 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             }
         }
         std::string value = declaration->value;
-        if (value.find("var(") != std::string::npos) {
+        if (css_holds_variable_call(value)) {
+            const bool appearance = prop == "appearance";
             const bool cell_padding = cell_hint &&
                 (prop == "padding" || prop == "padding-top" || prop == "padding-right" ||
                  prop == "padding-bottom" || prop == "padding-left");
             bool invalid = false;
             const bool table_spacing = !table_hints.empty() && prop == "border-spacing";
             value = resolve_var_functions(value, style.custom_properties, 0,
-                                          (cell_padding || table_spacing) ? &invalid : nullptr);
+                                          (cell_padding || table_spacing || appearance) ? &invalid : nullptr);
+            if (appearance && (invalid || !css_keyword_value_is_valid(prop, value))) value = "initial";
             if (table_spacing && (invalid || css_trim_view(value).empty())) {
                 style.border_spacing_x = parent_style ? parent_style->border_spacing_x : 0.0f;
                 style.border_spacing_y = parent_style ? parent_style->border_spacing_y : 0.0f;
@@ -9875,9 +10542,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         style.border_radius = ref * (style.border_radius_percent / 100.0f);
     }
 
-    if (style.has_transform && !style.transform_str.empty()) {
-        style.transform_matrix = parse_transform_matrix(style.transform_str);
-    }
+    resolve_transform_matrix(style);
 
     resolve_currentcolor_borders(style);
     // Phase 1310, CSS Viewport 1 §5.3: the cascade is over, so the style is

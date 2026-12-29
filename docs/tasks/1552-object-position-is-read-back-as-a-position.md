@@ -39,25 +39,29 @@ Chromium computes `calc(95% - 10px)`; the fold is now a calculation, folded by
 through both doors and four more through the other doors, 30 assertions, measured
 through `tools/watch/chrome.sh` on 29 December 2026.
 
-**Still open:** the computed value keeps a shape Chromium collapses, measured
-while mending and not mended — three rules of *every* computed `<length>` rather
-than of this fold, so none of them belongs to a phase about one property:
+**Mended in Phase 1611**
+([phase](../phases/1611-the-computed-position-collapses.md),
+[finding](../findings/1611-the-calc-that-was-a-percentage.md)): the three rules
+of the computed value that Phase 1582 measured and left open. A component is a
+`<length-percentage>`, and a computed one is a length in px and a percentage in
+`%` (CSS Values 3 §5.1.1, §8.1), so `calc(5%) 0` computes `5% 0px`,
+`calc(5% + 0px) 0` computes `5% 0px`, `calc(0% + 0px) 0` computes `0% 0px` (a
+zero typed as a percentage), `calc(10px + 5px) 0` computes `15px 0px`,
+`calc(10% + 5px) 0` keeps its two terms and `2em 3em` computes `32px 48px` at
+16px, `1cm 0` `37.7953px 0px`, `min(10px, 2em) 0` `10px 0px`. The far edge is
+folded after the resolution — `right calc(5%) bottom 0` computes `95% 100%`,
+`right 1em bottom 0` computes `calc(100% - 16px) 100%`. Graded on 39 assertions,
+measured through `tools/watch/chrome.sh` on 29 December 2026.
 
-    written                  Chromium 158's computed value   the engine's
-    calc(5%) 0               5% 0px                           calc(5%) 0px
-    calc(5% + 0px) 0         5% 0px                           calc(5% + 0px) 0px
-    calc(50% + 50%) 0        100% 0px                         calc(100%) 0px
-    right calc(5%) bottom 0  95% 100%                         calc(95%) 100%
-    -2em -3em                -32px -48px                      -2em -3em
-    right -2em bottom -2em   calc(100% + 32px) calc(100% + 32px)  calc(100% + 2em) calc(100% + 2em)
-
-A calculation over percentages alone is resolved into one percentage, a term of
-zero length is not written, and a `<length>` that names a font is resolved to
-`px` at computed-value time (CSS Values 3 §5.1). `background-position` folds a
-far edge the same way and answers the same three things wrongly, so the mend
-belongs to the calc form and to both positions together; it has no row of its
-own yet, and this paragraph is where it is written until one is budgeted
-(AGENTS.md had 33 bytes left under its 80,000 when the phase landed). The paint
+**Still open:** a viewport or font-metric unit is resolved by no computed length
+in the engine, so a `<position>` keeps it as written — `1vw 0` computes
+`1vw 0px` where Chromium 158 computes `8px 0px` (800px viewport), `1vmin 0`
+`1vmin 0px` against `6px 0px`, `1ch 0` against `10.1797px 0px`, `1ex 0` against
+`8.75px 0px` — and `1lh` is not a length unit in `normalize_length` at all, so
+`object-position: 1lh 0` is refused here where Chromium keeps it. The same three
+rules still fail at the **`background-position`** door, which is #1556's and
+untouched: `background-position: calc(5%) 0` computes `calc(5%) 0` here and
+`5% 0px` in Chromium, `2em 3em` `2em 3em` against `32px 48px`. The paint
 path reads the pair the cascade keeps
 (`ParsePosition`'s `BackgroundComponent`s in `StyleResolver.cpp`), so it moved for
 neither door and nothing here measures where an `object-fit`ed image lands; a
@@ -69,17 +73,22 @@ and its own pull request's work, not this row's.
 
 ## Files
 
-`src/js/DomStyleBindings.cpp` (`object_position_text`, `position_far`,
-`normalize_value`, `computed_value`),
+`src/js/DomStyleBindings.cpp` (`object_position_text`, `object_position_one`,
+`position_far`, `position_resolved`, `normalize_value`, `computed_value`),
 `tests/suites/1552-object-position-is-read-back-as-a-position.cpp`,
-`tests/suites/1582-object-position-keeps-a-negative-offset.cpp`
+`tests/suites/1582-object-position-keeps-a-negative-offset.cpp`,
+`tests/suites/1611-a-computed-position-is-two-lengths.cpp`
 
 ## Described in
 
 [Phase 1552](../phases/1552-object-position-is-read-back-as-a-pair.md),
-[finding 1552](../findings/1552-the-position-was-the-authors-words.md); the
+[finding 1552](../findings/1552-the-position-was-the-authors-words.md),
+[phase 1582](../phases/1582-object-position-keeps-a-negative-offset.md),
+[finding 1582](../findings/1582-the-offset-that-was-not-a-width.md),
+[phase 1611](../phases/1611-the-computed-position-collapses.md),
+[finding 1611](../findings/1611-the-calc-that-was-a-percentage.md); the
 `<position>` grammar and its two-edge form: CSS Values 3 §8.1, CSS Backgrounds 3
-§2.4; the neighbouring `background-position` work:
+§2.4; a computed `<length-percentage>`: CSS Values 3 §5.1.1; the neighbouring `background-position` work:
 `docs/tasks/1155-a-layered-backgrounds-computed-position-is-out-of-order.md`.
 
 ## Note

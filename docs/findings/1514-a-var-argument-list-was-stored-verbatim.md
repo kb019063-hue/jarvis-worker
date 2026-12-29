@@ -124,6 +124,27 @@ gone from `src/` with it.
 
 ## What the two references do not agree on
 
+**#1656 measured the shapes this finding left open after Phase 1555 and found the
+references did agree on most of them.** `--x: url(var(--y))` and its eleven siblings are
+refused by both, at the attribute, in the computed read, in `cssText`, in a sheet rule and
+through `setProperty`, because a url token whose text holds a `(` is bad (§4.3.6), its
+remnants consume to the next `)` (§4.3.7) and the closer left over stands where
+§5.4.1 will not have it; `css_holds_bad_url_token` is that question now, read by the four
+doors that keep a declaration, and the probe
+(`tools/computed/1656-bad-url-token-probe.py`) counts **63 of 311 graded reads** where the
+references agreed and this engine did not, and **2** after it: `css_holds_bad_url_token` at
+the four doors that keep a declaration, the escape reading in `css_url_token_end`, and
+`css_ends_in_url_function` in the two scanners that find where a declaration ends — the last
+of those was the larger half, because a `(` counted as a frame swallowed the `;` after
+`--x: var(--nope, url(a(b))` and the declaration written after it with it. The 2 left are
+`margin-top: var(--y` unclosed at the end of an attribute, which is the row now:
+`docs/tasks/1656-a-url-token-that-holds-a-paren-is-refused.md`.
+The finding's own claim that `--x: url(var(--y))` was a split — that "an escaped
+parenthesis is content of the url token and the two references part company over the
+unterminated one" — was measured wrong: `tools/watch/try.sh` on #1613's page and jsdom
+both refuse it, and the empty answer this engine gave for `--x: url(a\28 b)` came from
+`css_url_token_end` reading a hex escape as two characters instead of one.
+
 Three shapes were measured and are held by nothing, because the oracles split:
 
 * `--x: var(--y, {a; b})` and `--x: var(--y, var(z; 1))` — jsdom 31.0.0 refuses,

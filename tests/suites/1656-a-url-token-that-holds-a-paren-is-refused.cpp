@@ -1,0 +1,203 @@
+// Phase 1656, finding 1514's open shape, task 1656: a `<bad-url-token>` ends the
+// declaration that holds it.
+//
+// `url(` is not a function of the value's own. CSS Syntax 3 §4.3.6 makes an unquoted
+// url whose text holds a `(`, a quote, or whitespace followed by anything but `)` a
+// *bad* url token, and §4.3.7 consumes its remnants to the next `)` or to the end of
+// the input. So `url(var(--y))` is one bad url token `url(var(--y)` and a `)` left
+// over, standing at the top level of the declaration, which §5.4.1 does not allow in a
+// `<declaration-value>`: the declaration is none. jsdom 31.0.0 and Chromium 158.0.0
+// refuse it alike, at the attribute, in a sheet, through `setProperty` and in the
+// computed read; `tools/computed/1656-bad-url-token-probe.py` measured 31 shapes at 8
+// doors, 240 graded reads, and found 63 of them where both references agree and this
+// engine differed. `css_holds_bad_url_token` in `include/litebird/css/CssText.hpp` is
+// now the one answer to that question, and the doors read it.
+//
+// What stays a value is what the references keep: `url(a)`, a *quoted* `url("a(b")`,
+// whose parenthesis is inside the string and not in the url token, and `url(a\28 b)`,
+// where the escape stands for the parenthesis and never ends the token. Finding 1514
+// held `url(a\28 b)` back for the last of those: `css_url_token_end` skipped a
+// backslash and one character, so the hex escape's own digits and the whitespace that
+// ends them were read as the url's text, and ` b)` looked like whitespace before a
+// `b` — bad, when §4.3.7 says the escape is one character of the address. It now
+// consumes the escape with `css_consume_escape`, which is the same reader the ident
+// scan uses.
+//
+// The row's other half, which this phase does not do: an unclosed `var(` at the end of
+// a *regular* property's value. `margin-top: var(--y` counts as a declaration in both
+// references (`style.length` 3 where this engine says 2, and the computed margin is
+// `5px` where this engine computes `0px`), but the two split on how the value reads
+// back — jsdom writes `var(--y)`, Chromium `var(--y` — so there is no text to record.
+// `docs/tasks/1656-a-url-token-that-holds-a-paren-is-refused.md` says so with those
+// figures, and the EOF-recovery path of #997 (`eof_length_math_property`) is where it
+// would be mended.
+
+TEST(a_url_token_holding_a_paren_ends_its_declaration) {
+    using namespace litebird;
+
+    // The attribute door. Every element carries `--y: 5px`, the shape, and
+    // `color: red` after it, so a declaration that runs off the end of the value is
+    // visible as the loss of the declaration that followed.
+    {
+        TestPage page;
+        page.load("<!doctype html><html><body>"
+                  "<div id='a' style='--y: 5px; --x: url(var(--y)); color: red'>t</div>"
+                  "<div id='b' style='--y: 5px; --x: url(a(b)c); color: red'>t</div>"
+                  "<div id='c' style='--y: 5px; --x: url((a)); color: red'>t</div>"
+                  "<div id='d' style='--y: 5px; --x: url( var(--y) ); color: red'>t</div>"
+                  "<div id='e' style='--y: 5px; --x: url(data:x(y)z); color: red'>t</div>"
+                  "<div id='f' style='--y: 5px; --x: url(a b); color: red'>t</div>"
+                  "<div id='g' style='--y: 5px; --x: url(a; color: red'>t</div>"
+                  "<div id='h' style='--y: 5px; --x: var(--nope, url(a(b))); color: red'>t</div>"
+                  "<div id='i' style='--y: 5px; margin-top: var(--y, url(a(b))); color: red'>t</div>"
+                  "</body></html>");
+        auto read = [&](const char* prop, const char* id) {
+            return page.js.eval("getComputedStyle(document.getElementById('" + std::string(id) +
+                                "')).getPropertyValue('" + prop + "')")
+                .to_string();
+        };
+        auto declared = [&](const char* prop, const char* id) {
+            return page.js.eval("document.getElementById('" + std::string(id) +
+                                "').style.getPropertyValue('" + prop + "')")
+                .to_string();
+        };
+        auto count = [&](const char* id) {
+            return page.js.eval("document.getElementById('" + std::string(id) + "').style.length")
+                .to_string();
+        };
+        auto colour = [&](const char* id) {
+            return page.js.eval("getComputedStyle(document.getElementById('" + std::string(id) +
+                                "')).color")
+                .to_string();
+        };
+
+        // A bad url token, and the declaration is none: nothing read back, and the
+        // `color` after it stands, so the value did not run on past the `;`.
+        assert(declared("--x", "a").empty());
+        assert(read("--x", "a").empty());
+        assert(count("a") == "2");
+        assert(colour("a") == "rgb(255, 0, 0)");
+        for (const char* id : {"b", "c", "d", "e", "f", "h"}) {  // h: the remnant ends at the
+                                                                   // url's own `)`, which then
+                                                                   // closes the var call
+            assert(declared("--x", id).empty());
+            assert(read("--x", id).empty());
+            assert(count(id) == "2");
+            assert(colour(id) == "rgb(255, 0, 0)");
+        }
+        // The remnants of a bad url token run to the end of the input, so `url(a`
+        // takes the `; color: red` with it: one declaration, refused, and the colour
+        // the page has without it. Both references do this, and `--y` survives because
+        // it was closed before the url opened.
+        assert(declared("--x", "g").empty());
+        assert(count("g") == "1");
+        assert(colour("g") == "rgb(0, 0, 0)");
+        // A reference whose fallback is a bad url is refused where it is substituted,
+        // so the longhand keeps the value the page has without it.
+        assert(declared("margin-top", "i").empty());
+        assert(read("margin-top", "i") == "0px");
+    }
+
+    // What the references keep: a whole url token, a quoted one whose parenthesis is
+    // inside the string, and an escaped one, which is a character of the address and
+    // never the parenthesis that would make the token bad.
+    {
+        TestPage page;
+        page.load("<!doctype html><html><body>"
+                  "<div id='a' style='--y: 5px; --x: url(a); color: red'>t</div>"
+                  "<div id='b' style='--y: 5px; --x: url(&quot;a(b&quot;); color: red'>t</div>"
+                  "<div id='c' style=\"--y: 5px; --x: url(a\\28 b); color: red\">t</div>"
+                  "<div id='d' style='--y: 5px; --x: url(a;b); color: red'>t</div>"
+                  "<div id='e' style='--y: 5px; --x: var(--nope, url(a;b)); color: red'>t</div>"
+                  "<div id='f' style='--y: 5px; --x: url(a\\29 b); color: red'>t</div>"
+                  "</body></html>");
+        auto declared = [&](const char* prop, const char* id) {
+            return page.js.eval("document.getElementById('" + std::string(id) +
+                                "').style.getPropertyValue('" + prop + "')")
+                .to_string();
+        };
+        auto read = [&](const char* prop, const char* id) {
+            return page.js.eval("getComputedStyle(document.getElementById('" + std::string(id) +
+                                "')).getPropertyValue('" + prop + "')")
+                .to_string();
+        };
+        auto count = [&](const char* id) {
+            return page.js.eval("document.getElementById('" + std::string(id) + "').style.length")
+                .to_string();
+        };
+        assert(declared("--x", "a") == "url(a)");
+        assert(count("a") == "3");
+        assert(declared("--x", "b") == "url(\"a(b\")");
+        assert(count("b") == "3");
+        // The escape of §4.3.7: `\28` *is* the parenthesis, so the token ends at the
+        // url's own `)`, and the declaration is a declaration. Measured on both
+        // references, which read `url(a\28 b)` back exactly as it was written.
+        assert(declared("--x", "c") == "url(a\\28 b)");
+        assert(read("--x", "c") == "url(a\\28 b)");
+        assert(count("c") == "3");
+        // A semicolon inside a url token is a character of the address, not the end of
+        // the declaration (finding 1514), and it is still one when the url is bad.
+        assert(declared("--x", "d") == "url(a;b)");
+        assert(count("d") == "3");
+        assert(declared("--x", "e") == "var(--nope, url(a;b))");
+        assert(read("--x", "e") == "url(a;b)");
+        assert(count("e") == "3");
+        assert(declared("--x", "f") == "url(a\\29 b)");
+    }
+
+    // The sheet door and the script door read the same rule, so a value handed to
+    // `setProperty` is refused there too and leaves the block empty.
+    {
+        TestPage page;
+        page.load("<!doctype html><html><head><style>"
+                  "#s { --y: 5px; --x: url(var(--y)); background-image: url(image-set(a)) }"
+                  "#t { --y: 5px; --x: url(a\\28 b) }"
+                  "</style></head><body><div id='s'></div><div id='t'></div></body></html>");
+        auto rule_read = [&](const char* id, const char* prop) {
+            return page.js.eval("document.styleSheets[0].cssRules[" +
+                                std::string(id[1] == 's' ? "0" : "1") + "].style"
+                                ".getPropertyValue('" + prop + "')")
+                .to_string();
+        };
+        assert(rule_read("s", "--x").empty());
+        assert(rule_read("s", "background-image").empty());
+        assert(rule_read("t", "--x") == "url(a\\28 b)");
+        page.js.eval("var s = document.getElementById('s').style;");
+        auto set_read = [&](const char* prop, const char* value) {
+            page.js.eval(std::string("s.cssText = ''; s.setProperty('") + prop + "', '" + value + "');");
+            return page.js.eval("s.getPropertyValue('" + std::string(prop) + "') + '|' + s.length")
+                .to_string();
+        };
+        assert(set_read("--x", "url(var(--y))") == "|0");
+        assert(set_read("--x", "url(a(b)c)") == "|0");
+        assert(set_read("background-image", "url(var(--y))") == "|0");
+        assert(set_read("--x", "url(a)") == "url(a)|1");
+        assert(set_read("--x", "url(a\\28 b)") == "url(a\\28 b)|1");
+        // A value the grammar refuses for its own reason is refused the same way, and
+        // this is not that row: `url(red)` is a whole url token, and `color` refuses it.
+        assert(set_read("color", "url(red)") == "|0");
+    }
+
+    // The scan's own question, asked of the header: what a url token is, quoted or
+    // not, escaped or not, inside another function or after an at-keyword.
+    {
+        assert(litebird::css_holds_bad_url_token("url(var(--y))"));
+        assert(litebird::css_holds_bad_url_token("url(a(b)c)"));
+        assert(litebird::css_holds_bad_url_token("url(data:x(y)z)"));
+        assert(litebird::css_holds_bad_url_token("url(a"));         // the remnant runs to the end
+        assert(!litebird::css_holds_bad_url_token("url(a)"));
+        assert(litebird::css_holds_bad_url_token("func(url(a(b)))"));
+        // Whitespace before the url's own `)` is allowed; whitespace before anything
+        // else is the end of the token and the start of a bad one (§4.3.6).
+        assert(!litebird::css_holds_bad_url_token("url( a )"));
+        assert(litebird::css_holds_bad_url_token("url(a b)"));
+        assert(!litebird::css_holds_bad_url_token("url(\"a(b\")"));
+        assert(!litebird::css_holds_bad_url_token("url(a\\28 b)"));
+        assert(!litebird::css_holds_bad_url_token("url(a\\)b)"));
+        assert(!litebird::css_holds_bad_url_token("@url(a(b))"));
+        assert(!litebird::css_holds_bad_url_token("#url(a(b))"));
+        assert(!litebird::css_holds_bad_url_token("linear-gradient(red, blue)"));
+        // The name an escape spells is the name the tokenizer read: `\75 rl(` is `url(`.
+        assert(litebird::css_holds_bad_url_token("\\75 rl(a(b)"));
+    }
+}

@@ -1,0 +1,95 @@
+# A url token that holds a parenthesis ends the declaration that holds it
+
+**Found while measuring Phase 1555** ([phase](../phases/1555-a-var-reference-is-found-by-its-token.md),
+[finding](../findings/1514-a-var-argument-list-was-stored-verbatim.md)). The finding's last
+draft said the substitution scanner was the whole of what was left, and that
+`--x: url(var(--y))` was held by nothing because the oracles split. It was measured wrong:
+the trial page #1613 put in the tree reported nine of its 296 lines apart from Chromium
+158.0.8127.0 on the landed tree, five of them that shape, and
+`tools/computed/1656-bad-url-token-probe.py`, which asks 40 shapes at 8 doors of jsdom
+31.0.0, Chromium 158.0.8127.0 and this engine, found **63 of 311 graded reads where both
+references agree and this engine differs**. They agree because a url token that is bad takes
+its declaration with it.
+
+**Done by Phase 1656.** CSS Syntax 3 §4.3.6 makes an unquoted `url(` whose text holds a `(`,
+a quote, or whitespace followed by anything but `)` a **bad url token**, §4.3.7 consumes its
+remnants to the next `)` — which is then reconsumed, so it closes whatever the url stood in —
+and the closer left over at the top level of a declaration is what §5.4.1 will not have. Three
+things follow and all three are in the tree:
+
+* `css_holds_bad_url_token` (`include/litebird/css/CssText.hpp`) is the question, asked with
+  the tokenizer's own `css_opens_ident`, `css_consume_ident`, `css_consume_number`,
+  `css_consume_escape` and `css_url_token_end`, so `\75 rl(a(b)` is a url, `@url(a(b))` and
+  `#url(a(b))` are an at-keyword and a hash with a block, `url("a(b")` holds no bad token, and
+  `func(url(a(b)))` is still read. Four doors ask it: `CssParser::parse_declaration`,
+  `CssParser::supports_declaration`, the style-attribute and `cssText` list door and the
+  `setProperty` door in `src/js/DomStyleBindings.cpp`.
+* `css_url_token_end` read a backslash as two characters, so the digits of a hex escape and
+  the whitespace that ends them were the url's own text: `url(a\28 b)` looked like whitespace
+  before a `b` and came out bad. It consumes the escape with `css_consume_escape` now, and
+  `url(a\28 b)` and `url(a\)b)` are values, which is what both references make of them.
+* The two scanners that find where a declaration ends counted a `(` inside an unquoted url as
+  a frame of the value's own, so the `;` after `--x: var(--nope, url(a(b))` was read inside
+  the call and the declaration written after it was lost with it. They ask
+  `css_ends_in_url_function` — the ident test of §4.3.6, with the at-keyword, the hash and the
+  escape set apart — and the remnant's `)` closes the outer frame as well. That half was the
+  larger half: it is why `--x: url(a(b); color: red` is two declarations and not one.
+
+After it, **2 reads of 311** are left where the references agree, and the 13 where they split
+are the same 13 as before, so nothing was lost. `make diff-vars` (2,981 graded answers),
+`make diff-style-api` (4,403) and `make diff-declarations` (6,017) all run 0 disagreements
+with their ledgers exact, and **no corpus case and no ledger line was written by this row** —
+the references' answers were already recorded there, which is the check that the refusal
+follows an agreement instead of inventing one.
+
+**Still open:**
+
+| Shape | jsdom 31.0.0 | Chromium 158.0.8127.0 | This engine |
+| --- | --- | --- | --- |
+| `margin-top: var(--y` unclosed at the end of an attribute, `style.length` | 3 | 3 | 2 |
+| the same read computed | `5px` | `5px` | `0px` |
+
+That is an unclosed `var(` at the end of a **regular** property's value: both references keep
+the declaration and substitute the name, and this engine drops it. The place that knows the
+shape is #997's EOF recovery (`eof_length_math_property` and `unclosed_calc_source` in
+`src/js/DomStyleBindings.cpp`), which covers `calc(` and the math functions and no call of any
+other name; and the value that would be stored is a split, jsdom writing `var(--y)` where
+Chromium writes `var(--y`, so there is nothing to record in a corpus and the mending has to be
+graded on the count and the computed read alone. `--x: var(--y` at a custom property is already
+kept, and `setProperty` on an unclosed call is in the 13 splits with `width: url(20px)`, which
+jsdom leaves `auto` and Blink computes `784px`.
+
+This row is *not* the substitution scanner — Phase 1555 is that, landed.
+
+## Files
+
+`include/litebird/css/CssText.hpp` (`css_holds_bad_url_token`, `css_ends_in_url_function`,
+`css_url_token_end`), `src/css/CssParser.cpp` (`parse_declaration`, `supports_declaration`),
+`src/js/DomStyleBindings.cpp` (the list door, the `setProperty` door, the rule-body scanner),
+`tests/suites/1656-a-url-token-that-holds-a-paren-is-refused.cpp`,
+`tools/computed/1656-bad-url-token-probe.py`, `tools/computed/1656-bad-url-token-page.py`,
+`tests/computed/1656-bad-url-token.html`, `tests/computed/1656-bad-url-token.js`
+
+## Described in
+
+CSS Syntax 3 §4.3.6 (the url token and what makes it bad), §4.3.7 (a function token, and a bad
+url token's remnants), §4.3.8 (an escape is one character of the token it stands in) and §5.4.1
+(a `<declaration-value>` holds no closer that closes nothing); CSS Variables 1 §3;
+[Phase 1656](../phases/1656-a-url-token-that-holds-a-paren-is-refused.md);
+[finding 1514](../findings/1514-a-var-argument-list-was-stored-verbatim.md).
+
+## Note
+
+Ask the probe before the trial: it is the only one of the two that asks jsdom, and the trial's
+browser voice is one engine, so a difference it reports alone may be a disagreement between the
+references rather than a wrong answer.
+
+```
+python3 tools/computed/1656-bad-url-token-probe.py
+python3 tools/computed/1656-bad-url-token-page.py
+WATCH_STATE=/tmp/watch TRY_LOT=build/litebird bash tools/watch/try.sh --cases ': ' tests/computed/1656-bad-url-token
+```
+
+`tools/watch/try.sh` needs main's binary at `$WATCH_STATE/pm/litebird`
+(`git worktree add --detach /tmp/m origin/main`, built once) and Chromium, which
+`tools/watch/chrome.sh` installs into `build/reference` the first time it runs.

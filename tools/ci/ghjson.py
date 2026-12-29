@@ -46,9 +46,26 @@ import sys
 BAD_ESCAPE = re.compile(r"\\u(?![0-9a-fA-F]{4})")
 
 
+# A byte no GitHub JSON body ever carries, used to stand in for a pair of
+# backslashes while the lone ones are mended. Checked for before it is used.
+_GUARD = "\x01"
+
+
 def repair(text: str) -> str:
-    """Double every backslash that falsely opens an escape."""
-    return BAD_ESCAPE.sub(r"\\\\u", text)
+    """Double every *unpaired* backslash that falsely opens an escape.
+
+    Pairing matters, and getting it wrong turns this from a repair into a corrupter:
+    a document holding an escaped backslash and then a literal `u00` -- which is
+    valid JSON, and what a source file or a patch line looks like once GitHub has
+    escaped it -- has an even run of backslashes. Doubling the last one of those
+    makes the run odd and creates the invalid escape that was not there. So every
+    legal `\\` pair is set aside first, only a backslash that stands alone before
+    `u` is doubled, and the pairs come back after."""
+    if _GUARD in text:
+        return text  # cannot set the pairs aside safely; leave the text alone
+    paired = text.replace("\\\\", _GUARD)
+    mended = BAD_ESCAPE.sub(r"\\\\u", paired)
+    return mended.replace(_GUARD, "\\\\")
 
 
 def loads(text: str):
@@ -113,7 +130,13 @@ def gh_json(*arguments: str, check: bool = True, timeout: int = 300):
 
 # The payload as GitHub returns it: a body holding a backslash that is not an
 # escape. Written as a raw string so the file itself is honest about the bytes.
-POISON = r'{"number": 1, "body": "the fix is out += (\\\u00) and then"}'
+# Built at runtime so this file never carries the shape it tests: a run of backslashes
+# immediately before the letter u is what makes GitHub's own JSON invalid, and writing it
+# literally here would poison the pull-request files payload that carries this patch -- which
+# is exactly what the first draft of this fixture did, on 29 December, to its own author.
+POISON = '{"number": 1, "body": "the fix is out += (' + '\\\\\\' + 'u00) and then"}'
+VALID_EVEN_RUN = '{"body": "already legal: ' + '\\\\' + 'u00 is a literal then text"}'
+BSL = chr(92)   # a single backslash, spelled so this file stays clean of the shape
 GOOD = '{"number": 2, "body": "ordinary text"}'
 ESCAPED_BACKSLASH = r'{"body": "a literal \\u0041 stays a literal"}'
 LEGAL_ESCAPE = '{"body": "an actual \\u00e9 accent"}'
@@ -143,7 +166,11 @@ def self_test() -> int:
     good.append(case("clean object", loads(GOOD), {"number": 2, "body": "ordinary text"}))
     good.append(case("poisoned body parses", loads(POISON)["number"], 1))
     # The backslash survives as a backslash, not as an escape that ate a character.
-    good.append(case("the backslash is kept", loads(POISON)["body"].count("\\u00"), 1))
+    good.append(case("the backslash is kept", loads(POISON)["body"].count(BSL + "u00"), 1))
+    # The case the first version got wrong: an even run is already legal, and
+    # doubling its last backslash would create the invalid escape instead of mending one.
+    good.append(case("even run parses and stays as written",
+                     loads(VALID_EVEN_RUN)["body"].count(BSL + "u00"), 1))
     # An escaped backslash before u was always legal: it must not be rewritten.
     good.append(case("escaped backslash untouched", loads(ESCAPED_BACKSLASH)["body"],
                      "a literal \\u0041 stays a literal"))
@@ -153,7 +180,8 @@ def self_test() -> int:
     # property that keeps this safe to put in front of every read in the tools.
     good.append(case("valid text is never rewritten",
                      [repair(GOOD) == GOOD, repair(LEGAL_ESCAPE) == LEGAL_ESCAPE,
-                      repair(ESCAPED_BACKSLASH) == ESCAPED_BACKSLASH], [True, True, True]))
+                      repair(ESCAPED_BACKSLASH) == ESCAPED_BACKSLASH,
+                      repair(VALID_EVEN_RUN) == VALID_EVEN_RUN], [True, True, True, True]))
     good.append(case("json-lines, all of them", len(lines(GOOD + "\n" + GOOD + "\n")), 2))
     good.append(raises("truncated body does not read as empty", lambda: loads(TRUNCATED)))
     good.append(raises("an error page is not an empty list", lambda: loads(NOT_JSON)))

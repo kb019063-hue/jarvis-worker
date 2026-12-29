@@ -68,7 +68,7 @@ TEST(bytecode_abrupt_completion_finishes_outer_script_checkpoint) {
         EventLoop::default_loop().post_microtask([&ran] { ran = true; });
         bool refused = false;
         try {
-            page.js.eval_bytecode("void 0");
+            page.js.eval_bytecode("with ({}) {}");
         } catch (const std::exception&) {
             refused = true;
         }

@@ -78,7 +78,7 @@ public:
     /// million levels (Chromium 158 parses `[`×1,000,000 + `]`×1,000,000 in
     /// 145 ms): the containers under construction are kept in a `Frame` vector
     /// and the recursive descent this parser used to be is one loop —
-    /// Phase 1545, finding 1545.
+    /// Phase 1573, finding 1573.
     JsValue parse() {
         struct Frame {
             JsValue holder;
@@ -169,6 +169,9 @@ public:
                 fail();
             }
         }
+        // §25.5.5 reads one value: `1 2`, `[1]x` and `nulll` are not JSON.
+        skip_space();
+        if (m_pos != m_text.size()) fail();
         return result;
     }
 

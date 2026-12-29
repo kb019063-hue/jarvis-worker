@@ -16,7 +16,7 @@ public:
 
     /// Parses with an explicit stack, never the native one: a document nests as
     /// deeply as its text is long, and the browser takes a million levels —
-    /// Phase 1545, finding 1545.
+    /// Phase 1573, finding 1573.
     JsValue parse() {
         skip_whitespace();
         if (m_pos >= m_src.size()) {

@@ -1,0 +1,19 @@
+<!doctype html><meta charset="utf-8"><style>html,body{margin:0;background:white}canvas{display:block}</style><canvas id="c" width="800" height="600"></canvas><script>
+var out=document.getElementById('c').getContext('2d');out.fillStyle='white';out.fillRect(0,0,800,600);
+function paint(x){
+ x.fillStyle='white';x.fillRect(0,0,800,300);
+ // Conversion side effects: each @@toPrimitive paints while converting.
+ x.fillStyle='#000000';
+ try{x.lineCap={[Symbol.toPrimitive]:function(){x.fillStyle='#ff0000';x.fillRect(40,30,60,60);return 'round';}};}catch(e){}
+ try{x.lineJoin={[Symbol.toPrimitive]:function(){x.fillStyle='#00aa00';x.fillRect(140,30,60,60);return 'bevel';}};}catch(e){}
+ try{x.miterLimit={[Symbol.toPrimitive]:function(){x.fillStyle='#0000ff';x.fillRect(240,30,60,60);return 2;}};}catch(e){}
+ // The accepted state, encoded as solid bars.
+ var capW=x.lineCap==='butt'?40:x.lineCap==='round'?80:120;
+ var joinW=x.lineJoin==='miter'?40:x.lineJoin==='round'?80:120;
+ x.fillStyle='#ff8800';x.fillRect(40,130,capW,24);
+ x.fillStyle='#8800ff';x.fillRect(40,170,joinW,24);
+ x.fillStyle='#0088ff';x.fillRect(40,210,Math.round(x.miterLimit*20),24);
+}
+var b=new OffscreenCanvas(800,300),x=b.getContext('2d');paint(x);out.putImageData(x.getImageData(0,0,800,300),0,0);
+var a=document.createElement('canvas');a.width=800;a.height=300;paint(a.getContext('2d'));out.drawImage(a,0,300);
+</script>

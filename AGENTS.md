@@ -99,7 +99,8 @@ run passed on. With no watch on, a finished one waits for the next.
    `python3 tools/ci/check_pr.py merge N` and do what its last lines say.
    **Take `WIP:` off, and `gh pr ready N`, with your last push, and not
    before**: while a watch is on, the pull request can be taken from that
-   moment, as it is.
+   moment, as it is. **Read #N's comments again before every push**: the take
+   can arrive while you work, and a moved head leaves its lot (#1555, 29 December).
    - **`do not merge: …`** #N is taken as it is, by the watch that is on
      or by the next. Push nothing more to it, not an empty commit "to start
      CI" either, and do not merge `main` into it, however far `main` has

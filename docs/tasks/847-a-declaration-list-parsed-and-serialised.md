@@ -82,7 +82,7 @@ is the presentation-attribute grammar and not a reference that was missed.
 | Cause | Minimal input | References | Litebird |
 |---|---|---|---|
 | `var()` argument list | `--x: var(--y, 1px; 2px)` | Refuses the declaration, at every door | Fixed in Phase 1514 by one scan shared by the three readers of a value |
-| Substitution scanner reads the substring `var(` | `--x: foo\2d var()`, `--x: \76 ar(--y)` | Substitutes an escaped spelling, and none of `1var(`, `#var(`, `@var(`, `foo-var(` | Fixed in Phase 1555 by the one token scan of CSS Syntax 3 §4.3.7, at the 67 places that ask |
+| Substitution scanner reads the substring `var(` | `--x: foo\2d var()`, `--x: \76 ar(--y)` | Substitutes an escaped spelling, and none of `1var(`, `#var(`, `@var(`, `foo-var(` | Fixed in Phase 1555 by the one token scan of CSS Syntax 3 §4.3.7, at the 72 places that ask it (57 literal `find("var(")` pre-filters among them) |
 | Empty `var()` call | `--x: var()` | Refuses the declaration, at every door | Fixed in Phase 1514, nested calls and `url()` included |
 | Value that is not a list | `setProperty('--x', '{a}; color: red')` | Refuses; the same text as a list is two declarations | Fixed in Phase 1514 in `StyleState::set_value` |
 | Comment-separated margin shorthand | `margin: 1px/**/2px/**/3px/**/4px` | Accepts four-value margin | Fixed in Phase 1315 for concrete components |

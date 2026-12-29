@@ -70,10 +70,52 @@ namespaces, string ARIA members and the active-descendant state remain
 independent. Existing CE reaction delivery and collector tracing are reused.
 
 The original 795-snapshot negative control failed its expected-answer
-assertion before implementation (signal 6, make exit 2). Implementation
-verification is in progress: expanded native suite/browser trial, plain
-regressions, focused sanitizer, exclusive fuzz and costs are not yet claimed
-complete.
+assertion before implementation (signal 6, make exit 2).
+
+## Focused verification
+
+On implementation `fd229f596`, `make -j1 suite
+SUITE=tests/suites/1577-five-more-aria-reference-arrays.cpp` passes all 797
+snapshots plus native weak-target expiry, nullable/empty state, self-cycle
+and per-relationship independence checks.
+
+`WATCH_STATE=build/bramble1577-state TRY_LOT=build/litebird bash
+tools/watch/try.sh tests/computed/1577-aria-arrays` reports: 797 questions,
+main differs on 601, fixed on 0; 601 mended, LOST 0. No standard exclusions,
+expectation ledger or floor changes.
+
+Dedicated suites 1533 and 1511 also pass. The independent Phase 1421 string
+page remains 238/238 against jsdom 31.0.0. jsdom lacks the new arrays too:
+the baseline agrees with it on 654/797 questions; the remaining differences
+are in the existing controls lane and mixed-property checks. It is not used
+as the new-feature oracle; the Chromium output is independently measured.
+
+Plain regressions, focused sanitizer and exclusive fuzz remain in progress.
+
+## Added-work cost
+
+`build/litebird --run-script tests/computed/1577-aria-arrays-cost.js
+tests/computed/1577-aria-arrays.html` runs three 2,000-operation batches,
+collecting between them. Two copies of main `d8a47738d` and the implementation
+`fd229f596` were timed with no other check running. Medians in milliseconds:
+
+| operation | main copy 1 | main copy 2 | fixed |
+| --- | ---: | ---: | ---: |
+| labelled-by explicit write/read | 1.725919 | 1.602176 | 4.796948 |
+| labelled-by two-ID read | 0.444208 | 0.445148 | 2.101875 |
+| unchanged ARIA string write/read | 2.130273 | 2.065584 | 2.312542 |
+| unchanged single-reference write/read | 2.387983 | 2.325795 | 2.518650 |
+| unchanged controls-array write/read | 4.690577 | 4.524075 | 4.825447 |
+
+The new labelled-by API was an expando on main, not equivalent work. These
+are added-work costs, not a speedup. The existing controls workload is about
+3–7% above the main copies, the single-reference control 5–8%, and the string
+control 9–12%; these short samples do not establish a precise slowdown. The
+baseline labelled-by assignment itself varies about 8% between copies.
+Each explicit assignment now lazily has a six-pointer table in addition to
+its weak vector; Rare keeps one pointer. Scope and ID lookup costs retain
+the Phase 1533 ancestor-chain and single-tree-walk bounds; cache keys are
+precomputed once rather than allocated on every getter.
 
 ## Still open
 

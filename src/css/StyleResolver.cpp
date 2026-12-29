@@ -9,6 +9,7 @@
 #include "litebird/css/CssText.hpp"
 #include "litebird/dom/Selector.hpp"
 #include "litebird/dom/ShadowRoot.hpp"
+#include "litebird/css/ShadowParts.hpp"
 #include "litebird/dom/FormState.hpp"
 #include "litebird/dom/TableCellPadding.hpp"
 #include "litebird/dom/TableLegacyHints.hpp"
@@ -9535,18 +9536,13 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     // normal declarations beat them whatever their specificity, and its
     // `!important` ones lose to them (CSS Scoping 1 §3.3).
     if (shadow_scope && element->has_attribute("part")) {
-        const std::shared_ptr<Element> host = shadow_scope->host();
-        if (host) {
-            std::vector<std::string> wanted;
-            std::string token;
-            for (const char c : element->get_attribute("part") + " ") {
-                if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') {
-                    if (!token.empty()) wanted.push_back(token);
-                    token.clear();
-                } else {
-                    token += c;
-                }
-            }
+        // One pass per level: the element's own names in its host's tree, then
+        // the names `exportparts` gives them in each tree above (CSS Shadow
+        // Parts §4). Every level is an outer context to the element.
+        for (const ShadowPartLevel& level : shadow_part_levels(*element)) {
+            const std::shared_ptr<Element>& host = level.host;
+            if (host) {
+                const std::vector<std::string>& wanted = level.names;
             // The host's tree decides which sheets speak: its shadow root,
             // or the document's sheets when the host is in the document.
             ShadowRoot* host_scope = nullptr;
@@ -9587,6 +9583,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
                     }
                 }
             }
+        }
         }
     }
 

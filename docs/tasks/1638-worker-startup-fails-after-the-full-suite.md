@@ -27,6 +27,41 @@ reverted. Compare the full-run and isolated event/worker/GC lifetime behavior,
 including delivery after `self.close()`, rather than treating the isolated
 pass as a passing full run.
 
+## Diagnostic investigation (Bramble, after the person asked to diagnose)
+
+Wheatear's board comment `8187069808` reports similar full-run-only
+worker/websocket failures on another clean-main checkout, with isolated and
+stretch passes. This corroborates a symptom family, not its cause, and is not
+a substitute for this task's required ordinary full run.
+
+Two further ordinary full runs used a detached diagnostic copy of `91c67fe67`.
+Only logging and separately evaluated assertion operands were added there;
+no timeout, expected value, suite order or selection was changed. Neither is
+counted as a verification pass, and the instrumentation is not in PR source.
+
+- First diagnostic run: eight-worker section reached `done=8`, `sum=36`, and
+  the nested/cleanup sections passed; the process then failed the module-worker
+  graph wait. Log `/tmp/bramble-worker-diag1638.log`.
+- Second diagnostic run: eight-worker section again reached `done=8`,
+  `sum=36`. Monotonic timestamps put the first worker start at 1429194 ms and
+  the last of the eight message-dispatch entries at 1429342 ms. It then
+  failed the nested-worker reply wait. The parent worker's thread entered at
+  1429371 ms but no interpreter-ready entry appeared before the assertion.
+  Log `/tmp/bramble-worker-diag2-1638.log`.
+
+The changed failure location means the original eight-message failure is not
+yet explained; logging itself can perturb scheduling. The second trace
+narrows a later failure to the region before interpreter startup finishes,
+not to an observed lost posted message. A further diagnostic run traces the
+startup phases and heap-collection lock/teardown boundaries. No production
+worker fix or test relaxation has been made.
+
+A resource sample during the first run's deep-nesting prefix showed 3,777,924
+KiB RSS and only 42 MiB reported available out of the sandbox's 3,939 MiB,
+with no swap. At that sample the process had 13 threads and 27 file
+handles (limit 1024). This is evidence of memory pressure during the prefix,
+not proof that memory pressure caused the worker assertion.
+
 ## Files
 
 `tests/test_suite.cpp` (existing worker suite), `src/js/Worker.cpp`,

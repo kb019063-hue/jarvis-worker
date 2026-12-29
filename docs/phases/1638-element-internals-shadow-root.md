@@ -45,9 +45,46 @@ its branded receiver, reads its existing traced target, checks that target's
 root flag and wraps the same root. It ignores open/closed mode and allocates
 no result cache or new ownership graph. The host's public getter is unchanged.
 
-Expanded native availability/lifetime assertions, final browser trial,
-regression checks, own sanitizer, exclusive fuzz and added-work costs remain
-pending.
+## Focused verification
+
+On implementation `c37e0c649`, `make -j1 suite
+SUITE=tests/suites/1638-element-internals-shadow-root.cpp` passes all 66
+snapshots plus native assertions: initially-false availability, true/false
+changes cannot be bypassed by cached answers, permanent FailedUpgrade is not
+a precustomized window, and retaining only internals keeps target and closed
+root alive until the final handle is dropped. The collector releases both
+without native ownership cycles.
+
+`WATCH_STATE=build/bramble1638-state TRY_LOT=build/litebird bash
+tools/watch/try.sh tests/computed/1638-internals-shadow`: 66 questions,
+main 55 differences, fixed 0; 55 mended, LOST 0. No exclusions, expectation
+ledgers or floors changed. The independent page also agrees 66/66 against
+jsdom 31.0.0. Existing suite 1605 (attachment and 44 ARIA defaults, including
+GC cycle release) still passes with the shared predicate.
+
+Regression checks, own sanitizer and exclusive fuzz are pending.
+
+## Added-work cost
+
+`build/litebird --run-script tests/computed/1638-internals-shadow-cost.js
+tests/computed/1638-internals-shadow.html` runs three 2,000-operation batches
+with GC between batches. Two copies of baseline `f9b09149a` and fixed code
+`c37e0c649` were measured with no other check running. Medians in ms:
+
+| operation | main copy 1 | main copy 2 | fixed |
+| --- | ---: | ---: | ---: |
+| internals root read | 0.535 | 0.505 | 0.700 |
+| public closed-root read control | 0.670 | 0.670 | 0.655 |
+| internals string write/read control | 1.905 | 1.890 | 1.850 |
+
+The baseline root property is absent, not equivalent work: it does not invoke
+the new branded getter or wrap a root. These are added-work costs, not a
+speedup. The unchanged controls are within about 3% of both copies; the
+baseline missing-property workload itself varies about 6%, and timer
+quantization/short loops preclude precise claims. The getter is constant-time
+native state/flag lookup plus existing wrapper reuse. Attachments in an
+upgrade window inspect the current construction stack; ordinary custom/other
+states are decided immediately.
 
 ## Still open
 

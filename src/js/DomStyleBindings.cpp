@@ -12736,6 +12736,26 @@ std::string inset_partner(const std::string& name, const std::string& writing_mo
     return std::string();
 }
 
+// CSS Logical 1 §4 and CSS Writing Modes 3 §6: the inline axis is horizontal
+// in `horizontal-tb` and vertical in every other mode, so a min or max size
+// has exactly one physical partner -- `inline-size` is the width in one mode
+// and the height in the other, `block-size` the other way round. The bare
+// numbers mean the same value in either spelling, which is why one table
+// answers both directions.
+std::string size_bound_partner(const std::string& name, const std::string& writing_mode) {
+    const std::string mode = ascii_lower(writing_mode);
+    const bool horizontal = one_of(mode, {"horizontal-tb", "lr", "lr-tb", "rl", "rl-tb"});
+    if (name == "min-inline-size") return horizontal ? "min-width" : "min-height";
+    if (name == "min-block-size") return horizontal ? "min-height" : "min-width";
+    if (name == "max-inline-size") return horizontal ? "max-width" : "max-height";
+    if (name == "max-block-size") return horizontal ? "max-height" : "max-width";
+    if (name == "min-width") return horizontal ? "min-inline-size" : "min-block-size";
+    if (name == "min-height") return horizontal ? "min-block-size" : "min-inline-size";
+    if (name == "max-width") return horizontal ? "max-inline-size" : "max-block-size";
+    if (name == "max-height") return horizontal ? "max-block-size" : "max-inline-size";
+    return std::string();
+}
+
 std::string margin_padding_partner(const std::string& name, const std::string& writing_mode, bool rtl) {
     std::string prefix;
     if (name.rfind("margin-", 0) == 0) prefix = "margin-";
@@ -15039,6 +15059,32 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
             }
         }
     }
+    static const char* const kSizeBoundNames[] = {"min-width", "min-height", "min-inline-size",
+                                                   "min-block-size", "max-width", "max-height",
+                                                   "max-inline-size", "max-block-size"};
+    if (one_of(name, {kSizeBoundNames[0], kSizeBoundNames[1], kSizeBoundNames[2], kSizeBoundNames[3],
+                      kSizeBoundNames[4], kSizeBoundNames[5], kSizeBoundNames[6], kSizeBoundNames[7]})) {
+        // A min or max size and its other spelling are one value (CSS Logical 1
+        // §4): `min-inline-size: 11px` in a horizontal mode *is* `min-width:
+        // 11px`, whichever one a script asks, and the declaration applied last
+        // answers both -- Chromium 158 reads `min-width: 10px; min-inline-size:
+        // 11px` as `11px` and the two in the other order as `10px`, the rule
+        // Phase 809 gave the margins and Phase 917 the insets. A logical name
+        // nothing declared answers its physical partner, which is where the
+        // initial `auto` (and the zero Phase 1504 gives it) is.
+        const std::string writing_mode = computed_longhand(realm, element, block, "writing-mode", depth + 1);
+        const std::string mapped_name = size_bound_partner(name, writing_mode);
+        if (!mapped_name.empty()) {
+            const Entry* own_entry = declared_entry_for(block, name);
+            const Entry* mapped_entry = declared_entry_for(block, mapped_name);
+            const bool asked_is_logical = name.rfind("min-inline", 0) == 0 || name.rfind("min-block", 0) == 0 ||
+                                          name.rfind("max-inline", 0) == 0 || name.rfind("max-block", 0) == 0;
+            if ((mapped_entry && (!own_entry || mapped_entry->cascade_order > own_entry->cascade_order)) ||
+                (!own_entry && asked_is_logical)) {
+                return computed_longhand(realm, element, block, mapped_name, depth + 1);
+            }
+        }
+    }
     const bool margin_or_padding_longhand = one_of(name, {
         "margin-top", "margin-right", "margin-bottom", "margin-left",
         "margin-block-start", "margin-block-end", "margin-inline-start", "margin-inline-end",
@@ -15275,7 +15321,8 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
     // reads `0px`. A generated box is an item of the box its originating
     // element made, so `::before` of a flex item is `0px` where the item
     // itself is `auto` (task 930's first bullet, row 930).
-    if (one_of(name, {"min-width", "min-height"}) && ascii_lower(trim(value)) == "auto") {
+    if (one_of(name, {"min-width", "min-height", "min-inline-size", "min-block-size"}) &&
+        ascii_lower(trim(value)) == "auto") {
         const bool item = block.generated ? generated_box_is_item(realm, element, depth)
                                           : element_is_flex_or_grid_item(realm, element, depth);
         if (!item) return "0px";

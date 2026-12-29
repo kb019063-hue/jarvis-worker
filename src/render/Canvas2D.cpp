@@ -1513,13 +1513,11 @@ bool composite_op_reads_the_destination(const std::string& op) {
 // covered pixels and stopped, which is the Canvas 2D reading and not the
 // browser's.
 CanvasRenderingContext2D::DestinationReadGuard::DestinationReadGuard(
-    CanvasRenderingContext2D* context) {
+    CanvasRenderingContext2D* context, bool shadow_replay) {
     if (!context || !context->has_backing_store()) return;
-    // A shadow capture records the primitive instead of painting it, and its
-    // replay would compose against the snapshot the shadow itself should have
-    // been under; a shadowed draw keeps the covered-pixels-only behaviour, as
-    // it did before this phase.
-    if (context->m_capture_depth > 0 || context->shadow_color.a != 0) return;
+    // A captured shadow and its source are separate composition operations.
+    // Their guards are installed during replay, not around the capture.
+    if (context->m_capture_depth > 0 || (context->shadow_color.a != 0 && !shadow_replay)) return;
     if (context->m_dst_snapshot_active) return;
     if (!composite_op_reads_the_destination(context->global_composite_operation)) return;
     const int w = context->m_width;
@@ -3584,7 +3582,16 @@ void CanvasRenderingContext2D::replay_captured() {
     // transparent gradient (or a transparent image).
     const double saved_global_alpha = global_alpha;
     global_alpha = 1.0f; // capture has already applied it to each pixel
-    if (m_captured_pixels.size() == size) {
+    // Each of the shadow and the original source is composited across the
+    // clip independently, against the bitmap left by the preceding pass.
+    // Filters have their own capture semantics and are deliberately untouched.
+    const bool shadow_passes = shadow_color.a != 0 && !filter_is_active();
+    const bool paints_shadow = shadow_blur != 0.0 || shadow_offset_x != 0.0 || shadow_offset_y != 0.0;
+    // Chromium's copy path replaces the clip with the source and omits the
+    // shadow pass entirely. At a fractional clip edge applying copy twice
+    // would incorrectly attenuate the untouched destination twice.
+    if (m_captured_pixels.size() == size && !(shadow_passes && global_composite_operation == "copy")) {
+        DestinationReadGuard shadow_guard(shadow_passes && paints_shadow ? this : nullptr, true);
         paint_shadow();
     }
     // Replay the primitive through the normal compositing path. The captured
@@ -3685,6 +3692,7 @@ void CanvasRenderingContext2D::replay_captured() {
                                        filter_list);
         }
     }
+    DestinationReadGuard source_guard(shadow_passes ? this : nullptr, true);
     for (std::size_t i = 0; i < m_captured_coverage.size(); ++i) {
         // The coverage gate is right for a shadow — an untouched pixel must not
         // repaint the background — and wrong for a filter: `drop-shadow` puts

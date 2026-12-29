@@ -43,18 +43,19 @@ usually named after the test file, which states the test's subject, not the subt
 
 ## How it was verified, and what it cost to have got it wrong
 
-`make wpt` on three trees, not added together: 19,006 without the fix on `main` `0998aa3a3`,
-19,042 with it, and after Phase 1492's pin move **19,648 / 20,800, 1,152 listed, 0 unlisted**
-against `main`'s 19,612 / 1,188 — 36 again, because
-`url/url-setters-stripping.any.js` is the same blob at `9af3c02fff5c` as at `f2b7b7add0`.
-`python3 tools/conformance/run_wpt.py --binary build/litebird --filter url/url-setters-stripping
---expectations /dev/null --min-pass 0 --max-pin-age 999` prints **320/320** on this head and
-284/320 with the fix reverted, which is the number the finding is about.
+`make wpt` on every tree it landed on, never added together: 19,006 without the fix on
+`main` `0998aa3a3`, 19,042 with it; **19,648** after Phase 1492 moved the pin (`main`
+read 19,612 there); and **19,721 / 20,800 with 1,079 listed and 0 unlisted** on `main`
+after Phase 1513's `formData()` reader, where `main` reads 19,685 / 1,115. **36 again,
+every time**, because `url/url-setters-stripping.any.js` is the same blob at
+`9af3c02fff5c` as at `f2b7b7add0`.
 
-Had the word been taken at face value, the fix would have been sought in
-`src/net/UrlParser.cpp`, where the stripping was already correct, and 36 listed rows would
-have stayed listed forever as a description of an engine that does not behave that way. The
-cost of a wrong word is not the count; it is the next reader's destination.
+    python3 tools/conformance/run_wpt.py --binary build/litebird \
+      --filter url/url-setters-stripping --expectations /dev/null \
+      --min-pass 0 --max-pin-age 999
+
+prints **320/320** on this head and 284/320 with the fix reverted, which is the number
+the finding is about, and it is the command anyone can run.
 
 ## Where the reference engine disagrees, and why this still ships
 
@@ -78,12 +79,18 @@ Both figures are queued for Lander rather than settled by this phase.
 
 ## Still open
 
-Re-reading the same table for this head found three further rows that are not `url/`'s at
-all (`flex-negative-number-accepted` and `flex-component-after-length-accepted` on
+Re-reading the same table found three further rows that are not `url/`'s at all
+(`flex-negative-number-accepted` and `flex-component-after-length-accepted` on
 `css/css-flexbox/parsing/flex-invalid.html`, `normalize-descendants-after-siblings` on
-`dom/nodes/Node-normalize.html`) and a `no-body-form-data` count of 73 that includes the 3
-rows belonging to `fetch/api/response`, counted there too at the head of the same page. Both
-are corrected in `tests/wpt/README.md` by this pull request and reported on the board, because
-Phase 1492 wrote them and `expected-failures.txt` — the authority — was never wrong. What no
-check does today is confirm a family's prose table sums to that family's measured figure: the
-list is verified on every run, the summary of it is not.
+`dom/nodes/Node-normalize.html`). They are still on `main` as this lands, and this pull
+request drops them from the family's table. A second figure this finding reported — that
+`no-body-form-data` was double counted between `url/` and `fetch/api/response` — was made
+moot by Phase 1513 rather than by anything here: `formData()` now reads a body back, and all
+73 rows left the list. That is the luckiest kind of being wrong, and it is still worth
+recording, because it was true when it was written.
+
+What no check does today is confirm that a family's prose table sums to that family's
+measured figure. The list file is verified on every run; the summary of it is not, and this
+phase found the summary wrong in two of its rows on two successive trees. A `--check-tables`
+over `tests/wpt/README.md` would have caught both, and it is a smaller thing to write than to
+rediscover.

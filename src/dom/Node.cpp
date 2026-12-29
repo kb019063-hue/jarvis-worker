@@ -739,23 +739,35 @@ void Element::replace_attribute(const Attribute& attribute, const std::string& n
     attribute_changed(*renamed, &old_val);
 }
 
+namespace {
+
+std::shared_ptr<const Node> aria_tree_root(const Node& node) {
+    auto root = node.shared_from_this();
+    while (auto parent = root->parent()) root = std::move(parent);
+    return root;
+}
+
+bool aria_reference_in_scope(const Element& source, const Element& target) {
+    // Same ordinary tree or an ancestor tree reached through shadow hosts,
+    // never through assigned slots or into another (open or closed) shadow.
+    const auto target_root = aria_tree_root(target);
+    auto scope = source.shared_from_this();
+    while (scope) {
+        if (scope == target_root) return true;
+        if (auto parent = scope->parent()) scope = std::move(parent);
+        else if (auto shadow = std::dynamic_pointer_cast<const ShadowRoot>(scope)) scope = shadow->host();
+        else break;
+    }
+    return false;
+}
+
+} // namespace
+
 std::shared_ptr<Element> Element::aria_active_descendant_element() const {
     if (m_rare) {
         if (auto target = m_rare->explicit_active_descendant.lock()) {
-            // A target is in scope if its ordinary root is a shadow-including
-            // inclusive ancestor of this element. Do not follow slots or
-            // descend into another shadow tree; closed roots obey the same rule.
-            std::shared_ptr<Node> target_root = target;
-            while (auto parent = target_root->parent()) target_root = std::move(parent);
-            auto scope = std::const_pointer_cast<Node>(shared_from_this());
-            while (scope) {
-                if (scope == target_root) return target;
-                if (auto parent = scope->parent()) scope = std::move(parent);
-                else if (auto shadow = std::dynamic_pointer_cast<ShadowRoot>(scope)) scope = shadow->host();
-                else break;
-            }
-            // Keep the weak assignment: moving either node back can reveal it.
-            return nullptr;
+            // Keep an out-of-scope assignment: moving back can reveal it.
+            return aria_reference_in_scope(*this, *target) ? target : nullptr;
         }
     }
     const Attribute* attribute = find_attribute_ns("", "aria-activedescendant");
@@ -788,6 +800,68 @@ void Element::set_aria_active_descendant_element(const std::shared_ptr<Element>&
     rare().explicit_active_descendant = target;
 }
 
+bool Element::aria_controls_elements(std::vector<std::shared_ptr<Element>>& out) const {
+    out.clear();
+    if (m_rare && m_rare->explicit_controls) {
+        for (const auto& weak : *m_rare->explicit_controls) {
+            if (auto target = weak.lock(); target && aria_reference_in_scope(*this, *target)) out.push_back(std::move(target));
+        }
+        return true;
+    }
+    const Attribute* attribute = find_attribute_ns("", "aria-controls");
+    if (!attribute) return false;
+    const std::string& value = attribute->value;
+    const auto space = [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'; };
+    std::vector<std::string> tokens;
+    std::unordered_map<std::string, Element*> wanted;
+    for (std::size_t i = 0; i < value.size();) {
+        while (i < value.size() && space(value[i])) ++i;
+        const std::size_t start = i;
+        while (i < value.size() && !space(value[i])) ++i;
+        if (i == start) break;
+        tokens.push_back(value.substr(start, i - start));
+        wanted.emplace(tokens.back(), nullptr);
+    }
+    if (tokens.empty()) return true;
+    std::size_t remaining = wanted.size();
+    const auto root = aria_tree_root(*this);
+    // One walk, with first-match ID resolution, not one tree walk per token.
+    // The final token loop retains IDREF order and repetitions.
+    for_each_descendant(*root, [&](Node& node) {
+        if (!node.is_element()) return true;
+        auto& candidate = static_cast<Element&>(node);
+        const Attribute* id = candidate.find_attribute_ns("", "id");
+        if (!id) return true;
+        auto it = wanted.find(id->value);
+        if (it != wanted.end() && !it->second) {
+            it->second = &candidate;
+            --remaining;
+        }
+        return remaining != 0;
+    });
+    for (const auto& id : tokens) {
+        if (Element* target = wanted.at(id)) out.push_back(std::static_pointer_cast<Element>(target->shared_from_this()));
+    }
+    return true;
+}
+
+void Element::set_aria_controls_elements(const std::vector<std::shared_ptr<Element>>* targets) {
+    if (!targets) {
+        if (m_rare) m_rare->explicit_controls.reset();
+        remove_attribute_ns("", "aria-controls");
+        return;
+    }
+    auto weak = std::make_unique<std::vector<std::weak_ptr<Element>>>();
+    std::unordered_set<Element*> seen;
+    for (const auto& target : *targets) {
+        // Chromium's explicit references are an ordered set. Content IDREFS
+        // above deliberately retain duplicate tokens (Phase 1533's oracle).
+        if (target && seen.insert(target.get()).second) weak->push_back(target);
+    }
+    set_attribute_ns("", "aria-controls", "");
+    rare().explicit_controls = std::move(weak);
+}
+
 void Element::attribute_changed(const Attribute& attribute, const std::string* old_value) {
     // Everything is read out of `attribute` before anything runs: the forms
     // code below can add an attribute to this element (an input's value is
@@ -802,7 +876,10 @@ void Element::attribute_changed(const Attribute& attribute, const std::string* o
     const bool had_old = old_value != nullptr;
     const std::string old_val = had_old ? *old_value : std::string();
     if (!ns && local == "style" && (!had_old || old_val != value)) clear_style_attribute_precision();
-    if (!ns && local == "aria-activedescendant" && m_rare) m_rare->explicit_active_descendant.reset();
+    if (!ns && m_rare) {
+        if (local == "aria-activedescendant") m_rare->explicit_active_descendant.reset();
+        if (local == "aria-controls") m_rare->explicit_controls.reset();
+    }
     mark_needs_layout();
     bump_tree_version();
     if (!is_foreign() && !ns && local == "popover" && m_rare && m_rare->popover_open) {
@@ -842,7 +919,10 @@ void Element::attribute_removed(const Attribute& attribute, const std::string& o
     const std::string local = std::string(attribute.local_name());
     const std::string* ns = attribute.ns;
     if (!ns && local == "style") clear_style_attribute_precision();
-    if (!ns && local == "aria-activedescendant" && m_rare) m_rare->explicit_active_descendant.reset();
+    if (!ns && m_rare) {
+        if (local == "aria-activedescendant") m_rare->explicit_active_descendant.reset();
+        if (local == "aria-controls") m_rare->explicit_controls.reset();
+    }
     mark_needs_layout();
     bump_tree_version();
     if (!is_foreign() && !ns && local == "popover") set_popover_open(false);

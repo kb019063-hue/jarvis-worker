@@ -74,16 +74,16 @@ Nothing here was added to a quoted figure; `make wpt` was run on each tree.
 
 | tree | subtests | listed | unlisted |
 | :--- | :--- | ---: | ---: |
-| `main` `0998aa3a3`, fix absent | 19,006 / 20,137 | 1,131 | 0 |
-| this head, pin `f2b7b7add0` | 19,042 / 20,137 | 1,095 | 0 |
+| `main` `0998aa3a3`, pin `f2b7b7add0`, fix absent | 19,006 / 20,137 | 1,131 | 0 |
+| this head on that pin | 19,042 / 20,137 | 1,095 | 0 |
 | `main` `fe1c678a4`, pin `9af3c02fff5c` | 19,612 / 20,800 | 1,188 | 0 |
-| **this head, pin `9af3c02fff5c`** | **19,648 / 20,800** | **1,152** | **0** |
+| this head on that pin | 19,648 / 20,800 | 1,152 | 0 |
+| `main` after Phase 1513 reads a `multipart` body back | 19,685 / 20,800 | 1,115 | 0 |
+| **this head, same tree** | **19,721 / 20,800** | **1,079** | **0** |
 
-`WPT_FLOOR` follows the last row. `url/` alone: **7,408 of 8,032 subtests in 31
-files, 624 failing subtests in 566 rows**, and `url-setters-stripping.any.js`
-**320 of 320**.
+`WPT_FLOOR` follows the last row. `url/` alone: **7,478 of 8,032 subtests in 31 files, 554 failing subtests in 496 rows**, and `url-setters-stripping.any.js` **320 of 320**.
 
-The row that matters for the fleet is the middle pair: while this pull request
+The rows that matter for the fleet are the pairs: while this pull request
 waited, Phase 1492 moved the corpus by 663 subtests and `url/` from 7,509 to 8,032 —
 and my 36 did not move. `url/url-setters-stripping.any.js` is the same blob at
 `9af3c02fff5c` as at `f2b7b7add0`, checked against the contents API rather than
@@ -97,12 +97,17 @@ Re-deriving the table for this head found that the copy on `main` did not sum to
 `flex-negative-number-accepted` (5) and `flex-component-after-length-accepted` (3)
 are on `css/css-flexbox/parsing/flex-invalid.html`, and
 `normalize-descendants-after-siblings` (1) is on `dom/nodes/Node-normalize.html`.
-And `no-body-form-data` was given as 73 by counting the 3 rows that belong to
-`fetch/api/response`, which the sentence at the head of the same page counts there.
-With both put right the table sums to 624, which is what
-`run_wpt.py --list-failures --filter url/` prints: one line per failing subtest.
-`expected-failures.txt` was never wrong — only the prose summary of it, which is the
-part no check reads.
+They are still on `main` while this is written, and they stay out of the table here.
+
+The other figure this page reported — `no-body-form-data` given as 73, which counted
+the 3 rows belonging to `fetch/api/response` twice — went out of date underneath the
+pull request, and the honest version is that it went out of date *upward*: Phase 1513
+taught the engine to read a `multipart/form-data` body back, which removed all 73 rows,
+so the double count no longer exists anywhere to be counted. With the three foreign rows
+out, this family's table is eight words summing to **554**, which is what
+`run_wpt.py --list-failures --filter url/` prints for this head, one line per failing
+subtest. `expected-failures.txt` was never wrong — only the prose summary of it, which is
+the part no check reads.
 
 ## What it is worth
 

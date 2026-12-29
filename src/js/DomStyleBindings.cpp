@@ -37,6 +37,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <iomanip>
 #include <sstream>
 #include <functional>
 #include <limits>
@@ -3416,6 +3417,17 @@ std::string content_with_spaced_slash(const std::string& value) {
     return l + " / " + r;
 }
 
+// Phase 1552. `object-position` is one `<position>` (CSS Images 3 §4.3) and it
+// was read back as the text that was written: `center` where Chromium 158
+// answers `center center` for the declaration and `50% 50%` for the computed
+// value, `right 10px bottom 20px` where the computed value is
+// `calc(100% - 10px) calc(100% - 20px)`, and `left 10px top` -- which Chromium
+// refuses -- as a declaration of its own. `written` says which of the two doors
+// is asking: the stored (declared) form keeps keywords and the two-edge form,
+// the computed one folds each keyword to its percentage and each far edge to
+// `100%` minus its length.
+bool object_position_text(const std::string& text, bool written, std::string& out);
+
 // Checks `text` against what `property` accepts and gives it back the way
 // it is stored. False when the declaration must be dropped. EOF recovery is
 // only for a declaration's original input, not text produced by later var()
@@ -3515,6 +3527,16 @@ bool normalize_value(const std::string& property, const std::string& text, std::
         }
         if (changed) {
             out = normalized;
+            return true;
+        }
+    }
+    if (property == "object-position") {
+        // Phase 1552: one `<position>`, kept as the pair Chromium keeps, and
+        // refused when Chromium refuses it (`left 10px top`, `10px 20px 30px`).
+        std::string stored;
+        if (!object_position_text(value, true, stored)) return false;
+        if (stored != trim(value)) {
+            out = stored;
             return true;
         }
     }
@@ -4122,6 +4144,189 @@ bool normalize_value(const std::string& property, const std::string& text, std::
         }
     }
     return false;
+}
+
+namespace {
+
+// The words a `<position>` component can be, and the axis each one names.
+// `center` names no axis of its own: it takes whichever one is left.
+enum class PositionAxis { Centre, Horizontal, Vertical };
+
+bool position_word(const std::string& word, PositionAxis& axis, bool& far, std::string& percent) {
+    if (word == "center") { axis = PositionAxis::Centre; percent = "50%"; return true; }
+    if (word == "left") { axis = PositionAxis::Horizontal; far = false; percent = "0%"; return true; }
+    if (word == "right") { axis = PositionAxis::Horizontal; far = true; percent = "100%"; return true; }
+    if (word == "top") { axis = PositionAxis::Vertical; far = false; percent = "0%"; return true; }
+    if (word == "bottom") { axis = PositionAxis::Vertical; far = true; percent = "100%"; return true; }
+    return false;
+}
+
+// A number this engine can add up: `10px`, `50%`, `0px`. Anything else (a
+// `calc()`, an `em`) is a length the fold below writes as it stands.
+bool position_number(const std::string& text, double& value, bool& percent) {
+    if (text.empty()) return false;
+    std::size_t at = 0;
+    if (!parse_css_number(text, at, value)) return false;
+    const std::string unit = text.substr(at);
+    percent = unit == "%";
+    return percent || unit == "px";
+}
+
+std::string position_decimal(double value) {
+    std::ostringstream out;
+    out << std::setprecision(6) << value;
+    std::string text = out.str();
+    if (text.find('.') != std::string::npos) {
+        while (!text.empty() && text.back() == '0') text.pop_back();
+        if (!text.empty() && text.back() == '.') text.pop_back();
+    }
+    return text;
+}
+
+// What a far edge computes to: `right 10px` is `calc(100% - 10px)`, `right 50%`
+// is `50%` and `right 0px` is `100%` (Chromium 158, measured).
+std::string position_far(const std::string& text) {
+    double value = 0;
+    bool percent = false;
+    if (position_number(text, value, percent)) {
+        if (value == 0) return "100%";
+        if (percent) return position_decimal(100.0 - value) + "%";
+        return "calc(100% - " + text + ")";
+    }
+    return "calc(100% - " + text + ")";
+}
+
+// One `<position>` as the stored value (keywords kept, `center` filling the
+// axis a lone word leaves) or as the computed one (every keyword a percentage,
+// every far edge folded).
+bool object_position_one(const std::vector<std::string>& words, bool written, std::string& out) {
+    const auto canonical = [](const std::string& word, std::string& text) {
+        std::string value;
+        if (!normalize_value("width", word, value)) return false;
+        text = value;
+        return true;
+    };
+    const std::size_t count = words.size();
+    if (count == 1) {
+        PositionAxis axis = PositionAxis::Centre;
+        bool far = false;
+        std::string percent;
+        if (position_word(words[0], axis, far, percent)) {
+            if (written) {
+                out = axis == PositionAxis::Vertical ? "center " + words[0]
+                                                     : words[0] + " center";
+                return true;
+            }
+            out = axis == PositionAxis::Vertical ? "50% " + percent : percent + " 50%";
+            return true;
+        }
+        std::string value;
+        if (!canonical(words[0], value)) return false;
+        out = written ? value + " center" : value + " 50%";
+        return true;
+    }
+    if (count == 2) {
+        PositionAxis first_axis = PositionAxis::Centre, second_axis = PositionAxis::Centre;
+        bool ignored_far = false;
+        std::string first_percent, second_percent;
+        const bool first_word = position_word(words[0], first_axis, ignored_far, first_percent);
+        const bool second_word = position_word(words[1], second_axis, ignored_far, second_percent);
+        if (first_word && second_word) {
+            // Two keywords: the horizontal one first, `center` taking the axis
+            // the other leaves (`top left` is `left top`, `center right` is
+            // `right center`, `center bottom` stays). Computed, each one is its
+            // percentage and `center` is `50%`.
+            // Two keywords on one axis are no position: `left right`, `top
+            // bottom` and `top top` are all refused by Chromium 158.
+            if (first_axis != PositionAxis::Centre && first_axis == second_axis) return false;
+            const auto horizontal_of = [&](bool& named) -> std::string {
+                if (first_axis == PositionAxis::Horizontal) { named = true; return words[0]; }
+                if (second_axis == PositionAxis::Horizontal) { named = true; return words[1]; }
+                named = false;
+                return "center";
+            };
+            const auto vertical_of = [&](bool& named) -> std::string {
+                if (first_axis == PositionAxis::Vertical) { named = true; return words[0]; }
+                if (second_axis == PositionAxis::Vertical) { named = true; return words[1]; }
+                named = false;
+                return "center";
+            };
+            const auto percent_of = [&](const std::string& word) {
+                if (word == "center") return std::string("50%");
+                if (word == "left" || word == "top") return std::string("0%");
+                return std::string("100%");
+            };
+            bool horizontal_named = false, vertical_named = false;
+            const std::string horizontal = horizontal_of(horizontal_named);
+            const std::string vertical = vertical_of(vertical_named);
+            out = written ? horizontal + " " + vertical
+                          : percent_of(horizontal) + " " + percent_of(vertical);
+            return true;
+        }
+        // A keyword and a number: the keyword names its own axis and the
+        // number is the other one, as written. A vertical keyword with no
+        // horizontal one before it (`top 10px`) is no position at all, which is
+        // what Chromium refuses.
+        if (first_word && !second_word) {
+            if (first_axis == PositionAxis::Vertical) return false;
+            std::string value;
+            if (!canonical(words[1], value)) return false;
+            out = written ? words[0] + " " + value
+                          : (first_axis == PositionAxis::Centre ? "50% " + value
+                                                                : first_percent + " " + value);
+            return true;
+        }
+        if (!first_word && second_word) {
+            std::string value;
+            if (!canonical(words[0], value)) return false;
+            out = written ? value + " " + words[1]
+                          : (second_axis == PositionAxis::Centre ? value + " 50%"
+                                                                 : value + " " + second_percent);
+            return true;
+        }
+        std::string x, y;
+        if (!canonical(words[0], x) || !canonical(words[1], y)) return false;
+        out = x + " " + y;
+        return true;
+    }
+    if (count == 4) {
+        // Two `<edge> <length>` pairs, in either order, written horizontal
+        // first; computed, a near edge keeps its length and a far one is
+        // folded into `100%`.
+        std::string horizontal, vertical;
+        for (std::size_t i = 0; i + 1 < count; i += 2) {
+            PositionAxis axis = PositionAxis::Centre;
+            bool far = false;
+            std::string percent;
+            if (!position_word(words[i], axis, far, percent) || axis == PositionAxis::Centre) return false;
+            std::string value;
+            if (!canonical(words[i + 1], value)) return false;
+            const std::string resolved = written ? words[i] + " " + value
+                                                 : (far ? position_far(value) : value);
+            if (axis == PositionAxis::Horizontal) {
+                if (!horizontal.empty()) return false;
+                horizontal = resolved;
+            } else {
+                if (!vertical.empty()) return false;
+                vertical = resolved;
+            }
+        }
+        if (horizontal.empty() || vertical.empty()) return false;
+        out = horizontal + " " + vertical;
+        return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+bool object_position_text(const std::string& text, bool written, std::string& out) {
+    const std::vector<std::string> words = split_components(trim(text));
+    if (words.empty() || words.size() > 4) return false;
+    std::vector<std::string> lowered;
+    lowered.reserve(words.size());
+    for (const auto& word : words) lowered.push_back(ascii_lower(word));
+    return object_position_one(lowered, written, out);
 }
 
 // Splits a value on whitespace that is not inside parentheses or quotes.
@@ -12736,6 +12941,26 @@ std::string inset_partner(const std::string& name, const std::string& writing_mo
     return std::string();
 }
 
+// CSS Logical 1 §4 and CSS Writing Modes 3 §6: the inline axis is horizontal
+// in `horizontal-tb` and vertical in every other mode, so a min or max size
+// has exactly one physical partner -- `inline-size` is the width in one mode
+// and the height in the other, `block-size` the other way round. The bare
+// numbers mean the same value in either spelling, which is why one table
+// answers both directions.
+std::string size_bound_partner(const std::string& name, const std::string& writing_mode) {
+    const std::string mode = ascii_lower(writing_mode);
+    const bool horizontal = one_of(mode, {"horizontal-tb", "lr", "lr-tb", "rl", "rl-tb"});
+    if (name == "min-inline-size") return horizontal ? "min-width" : "min-height";
+    if (name == "min-block-size") return horizontal ? "min-height" : "min-width";
+    if (name == "max-inline-size") return horizontal ? "max-width" : "max-height";
+    if (name == "max-block-size") return horizontal ? "max-height" : "max-width";
+    if (name == "min-width") return horizontal ? "min-inline-size" : "min-block-size";
+    if (name == "min-height") return horizontal ? "min-block-size" : "min-inline-size";
+    if (name == "max-width") return horizontal ? "max-inline-size" : "max-block-size";
+    if (name == "max-height") return horizontal ? "max-block-size" : "max-inline-size";
+    return std::string();
+}
+
 std::string margin_padding_partner(const std::string& name, const std::string& writing_mode, bool rtl) {
     std::string prefix;
     if (name.rfind("margin-", 0) == 0) prefix = "margin-";
@@ -14197,6 +14422,20 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         }
         return join_strings(computed, ", ");
     }
+    if (name == "object-position") {
+        // Phase 1552: one `<position>`, computed as Chromium computes one --
+        // `center` is `50% 50%`, `left 10px` is `0% 10px`, and a far edge is
+        // folded into `100%` (`right 10px` is `calc(100% - 10px)`). A value the
+        // grammar refuses never reaches here (the declaration is dropped), and
+        // a global keyword is the cascade's to answer, so it is left below.
+        const std::string lowered = ascii_lower(trim(value));
+        if (!lowered.empty() && lowered != "inherit" && lowered != "initial" && lowered != "unset" &&
+            lowered != "revert" && lowered != "revert-layer") {
+            std::string computed;
+            if (object_position_text(lowered, false, computed)) return computed;
+            return std::string("50% 50%");
+        }
+    }
     if (name == "background-position") {
         // A background layer always has a position: the declaration may leave
         // it out (`background: none, none red`), and the computed value is then
@@ -15039,6 +15278,32 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
             }
         }
     }
+    static const char* const kSizeBoundNames[] = {"min-width", "min-height", "min-inline-size",
+                                                   "min-block-size", "max-width", "max-height",
+                                                   "max-inline-size", "max-block-size"};
+    if (one_of(name, {kSizeBoundNames[0], kSizeBoundNames[1], kSizeBoundNames[2], kSizeBoundNames[3],
+                      kSizeBoundNames[4], kSizeBoundNames[5], kSizeBoundNames[6], kSizeBoundNames[7]})) {
+        // A min or max size and its other spelling are one value (CSS Logical 1
+        // §4): `min-inline-size: 11px` in a horizontal mode *is* `min-width:
+        // 11px`, whichever one a script asks, and the declaration applied last
+        // answers both -- Chromium 158 reads `min-width: 10px; min-inline-size:
+        // 11px` as `11px` and the two in the other order as `10px`, the rule
+        // Phase 809 gave the margins and Phase 917 the insets. A logical name
+        // nothing declared answers its physical partner, which is where the
+        // initial `auto` (and the zero Phase 1504 gives it) is.
+        const std::string writing_mode = computed_longhand(realm, element, block, "writing-mode", depth + 1);
+        const std::string mapped_name = size_bound_partner(name, writing_mode);
+        if (!mapped_name.empty()) {
+            const Entry* own_entry = declared_entry_for(block, name);
+            const Entry* mapped_entry = declared_entry_for(block, mapped_name);
+            const bool asked_is_logical = name.rfind("min-inline", 0) == 0 || name.rfind("min-block", 0) == 0 ||
+                                          name.rfind("max-inline", 0) == 0 || name.rfind("max-block", 0) == 0;
+            if ((mapped_entry && (!own_entry || mapped_entry->cascade_order > own_entry->cascade_order)) ||
+                (!own_entry && asked_is_logical)) {
+                return computed_longhand(realm, element, block, mapped_name, depth + 1);
+            }
+        }
+    }
     const bool margin_or_padding_longhand = one_of(name, {
         "margin-top", "margin-right", "margin-bottom", "margin-left",
         "margin-block-start", "margin-block-end", "margin-inline-start", "margin-inline-end",
@@ -15275,7 +15540,8 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
     // reads `0px`. A generated box is an item of the box its originating
     // element made, so `::before` of a flex item is `0px` where the item
     // itself is `auto` (task 930's first bullet, row 930).
-    if (one_of(name, {"min-width", "min-height"}) && ascii_lower(trim(value)) == "auto") {
+    if (one_of(name, {"min-width", "min-height", "min-inline-size", "min-block-size"}) &&
+        ascii_lower(trim(value)) == "auto") {
         const bool item = block.generated ? generated_box_is_item(realm, element, depth)
                                           : element_is_flex_or_grid_item(realm, element, depth);
         if (!item) return "0px";

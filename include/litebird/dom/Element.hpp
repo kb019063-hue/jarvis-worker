@@ -435,6 +435,12 @@ public:
     std::shared_ptr<Element> aria_active_descendant_element() const;
     void set_aria_active_descendant_element(const std::shared_ptr<Element>& target);
 
+    /// The controls relationship: false is null, true with no entries is an
+    /// empty list. Explicit entries are weak; the binding owns the frozen JS
+    /// snapshot/cache. A null input removes the content attribute.
+    bool aria_controls_elements(std::vector<std::shared_ptr<Element>>& out) const;
+    void set_aria_controls_elements(const std::vector<std::shared_ptr<Element>>* targets);
+
     std::string inner_html() const;
     void set_inner_html(const std::string& html);
     std::string outer_html() const;
@@ -751,6 +757,7 @@ public:
     /// 800,000 elements should not pay for three empty strings each.
     struct Rare {
         std::weak_ptr<Element> explicit_active_descendant;
+        std::unique_ptr<std::vector<std::weak_ptr<Element>>> explicit_controls;
         uint64_t sheet_connection_epoch{0};
         uint64_t image_load_generation{0};
         bool suppress_sheet_children{false};

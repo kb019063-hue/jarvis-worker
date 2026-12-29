@@ -502,9 +502,6 @@ dom/events/Event-dispatch-on-disabled-elements.html	glob:CSS Transitions*	no-ani
 dom/events/Event-dispatch-on-disabled-elements.html	glob:CSS Animation*	no-animation-timeline
 dom/events/Event-dispatch-on-disabled-elements.html	glob:Real clicks on disabled*	no-user-input-channel
 dom/events/scrolling/scrollend-event-fired-for-scrollIntoView.html	glob:Tests scrollend event for*	no-scroll-animation
-fetch/api/response/response-error-from-stream.any.js	ReadableStream start() Error propagates to Response.formData() Promise	no-body-form-data
-fetch/api/response/response-error-from-stream.any.js	ReadableStream pull() Error propagates to Response.formData() Promise	no-body-form-data
-fetch/api/response/response-stream-bad-chunk.any.js	ReadableStream with non-Uint8Array chunk passed to Response.formData() causes TypeError	no-body-form-data
 url/IdnaTestV2.any.js	ToASCII("xn--a-Ä.pt") P4	idna-uts46-not-implemented
 url/IdnaTestV2.any.js	ToASCII("xn--a-Ä.pt") P4	idna-uts46-not-implemented
 url/IdnaTestV2.any.js	ToASCII("xn--a-ä.pt") P4	idna-uts46-not-implemented
@@ -928,76 +925,6 @@ url/historical.any.js	(harness)	no-browsing-context
 url/idlharness.any.js	(harness)	no-idlharness
 url/url-constructor.any.js	(harness)	variant-not-run
 url/url-setters.any.js	(harness)	variant-not-run
-url/urlencoded-parser.any.js	request.formData() with input: test	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: test	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: test= 	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: test= 	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: %EF%BB%BFtest=%EF%BB%BF	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: %EF%BB%BFtest=%EF%BB%BF	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: %EF%BF%BF=%EF%BF%BF	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: %EF%BF%BF=%EF%BF%BF	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: %FE%FF	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: %FE%FF	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: %FF%FE	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: %FF%FE	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: †&†=x	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: †&†=x	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: %C2	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: %C2	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: %C2x	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: %C2x	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: _charset_=windows-1252&test=%C2x	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: _charset_=windows-1252&test=%C2x	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: 	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: 	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: a	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: a	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: a=b	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: a=b	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: a=	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: a=	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: =b	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: =b	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: &	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: &	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: &a	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: &a	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: a&	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: a&	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: a&a	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: a&a	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: a&b&c	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: a&b&c	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: a=b&c=d	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: a=b&c=d	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: a=b&c=d&	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: a=b&c=d&	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: &&&a=b&&&&c=d&	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: &&&a=b&&&&c=d&	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: a=a&a=b&a=c	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: a=a&a=b&a=c	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: a==a	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: a==a	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: a=a+b+c+d	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: a=a+b+c+d	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: %=a	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: %=a	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: %a=a	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: %a=a	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: %a_=a	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: %a_=a	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: %61=a	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: %61=a	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: %61+%4d%4D=	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: %61+%4d%4D=	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: id=0&value=%	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: id=0&value=%	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: b=%2sf%2a	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: b=%2sf%2a	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: b=%2%2af%2a	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: b=%2%2af%2a	no-body-form-data
-url/urlencoded-parser.any.js	request.formData() with input: b=%%2a	no-body-form-data
-url/urlencoded-parser.any.js	response.formData() with input: b=%%2a	no-body-form-data
 url/urlsearchparams-constructor.any.js	URLSearchParams constructor, DOMException as argument	anchor-reflection-url-data
 css/css-flexbox/parsing/flex-invalid.html	e.style['flex'] = "-2" should not set the property value	flex-negative-number-accepted
 css/css-flexbox/parsing/flex-invalid.html	e.style['flex'] = "1 -1" should not set the property value	flex-negative-number-accepted

@@ -23,7 +23,28 @@ every keyword to its percentage (`50% 50%`, `0% 50%`, `100% 50%`, `50% 0%`,
 doors (`el.style` and `getComputedStyle`), from a stylesheet, a `style`
 attribute, `setProperty` and a `var()`.
 
-**Still open:** the paint path reads the pair the cascade keeps
+**Mended in Phase 1582**
+([phase](../phases/1582-object-position-keeps-a-negative-offset.md),
+[finding](../findings/1582-the-offset-that-was-not-a-width.md)): the two shapes
+that landing left wrong. A component was canonicalised through
+`normalize_value("width", …)`, and a width's range is not an offset's, so
+`-10px -20%` — a position to Chromium 158 and to `main` — was no declaration
+here; it now goes through `normalize_length`, and `right -10px bottom -20px`
+computes `calc(100% + 10px) calc(100% + 20px)`. And a far edge was folded by
+writing `100% - <offset>` as text, which never reached a `%` inside a `calc()`:
+`right calc(10px + 5%) bottom 4px` computed `calc(100% - calc(5% + 10px))` where
+Chromium computes `calc(95% - 10px)`; the fold is now a calculation, folded by
+`litebird::canonicalize_calc_folded`, so `calc(50% - 10px)` is
+`calc(50% + 10px)` and `calc(-10px)` is `calc(100% + 10px)`. Graded on 26 values
+through both doors and four more through the other doors, 30 assertions, measured
+through `tools/watch/chrome.sh` on 29 December 2026.
+
+**Still open:** the computed value keeps a shape Chromium collapses — a `calc()`
+of percentages alone (`calc(5%) 0` computes `5% 0px`), a zero-length term
+(`calc(5% + 0px)` computes `5%`), and a font-relative unit (`-2em -3em` computes
+`-32px -48px`) — which is a rule of every computed `<length>`, and its own task:
+`docs/tasks/1582-the-computed-position-keeps-a-calc-it-could-collapse.md`. The
+paint path reads the pair the cascade keeps
 (`ParsePosition`'s `BackgroundComponent`s in `StyleResolver.cpp`), so it moved for
 neither door and nothing here measures where an `object-fit`ed image lands; a
 `var()` whose substitution would be a position is not looked through either — the
@@ -34,8 +55,10 @@ and its own pull request's work, not this row's.
 
 ## Files
 
-`src/js/DomStyleBindings.cpp` (`object_position_text`, `normalize_value`,
-`computed_value`), `tests/suites/1552-object-position-is-read-back-as-a-position.cpp`
+`src/js/DomStyleBindings.cpp` (`object_position_text`, `position_far`,
+`normalize_value`, `computed_value`),
+`tests/suites/1552-object-position-is-read-back-as-a-position.cpp`,
+`tests/suites/1582-object-position-keeps-a-negative-offset.cpp`
 
 ## Described in
 

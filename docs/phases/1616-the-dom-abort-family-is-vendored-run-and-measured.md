@@ -46,8 +46,8 @@ is never written — the same reason Phase 1440 took four files out of
 ```
 
 **35 of 37 subtests pass in 6 files.** The whole lane,
-`make wpt`: **19,764 of 20,837 subtests in 513 files, 1,073 listed, 0 failing
-and not listed, the copy 1 day old.** `WPT_FLOOR` 19,729 → 19,764, and
+`make wpt`: **19,770 of 20,837 subtests in 513 files, 1,067 listed, 0 failing
+and not listed, the copy 1 day old.** `WPT_FLOOR` 19,735 → 19,770, and
 `docs/metrics.json` with it, so `README.md`'s row reads the new figures.
 
 No engine file is in this pull request. The two failures are not the kind that

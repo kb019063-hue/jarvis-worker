@@ -952,20 +952,13 @@ void setup_element(Iface& I) {
         return shadow && shadow->mode() == ShadowRootMode::Open ? wrap(r, shadow) : null();
     });
     E.getter("assignedSlot", [](Realm& r, Element& el) {
+        // Distribution happens in a closed tree too; only the reading of it is
+        // hidden (Phase 1657).
         auto parent = el.parent();
         if (!parent || !parent->is_element()) return null();
         auto shadow = static_cast<Element&>(*parent).shadow_root();
         if (!shadow || shadow->mode() != ShadowRootMode::Open) return null();
-        const std::string wanted = el.get_attribute("slot");
-        std::shared_ptr<Node> found;
-        for_each_descendant(*shadow, [&](Node& node) {
-            if (is_html_element(node, "slot") && static_cast<Element&>(node).get_attribute("name") == wanted) {
-                found = node.shared_from_this();
-                return false;
-            }
-            return true;
-        });
-        return wrap(r, found);
+        return wrap(r, ShadowRoot::assigned_slot_of(el));
     });
 
     // --- Selectors ------------------------------------------------------------------
@@ -1463,10 +1456,10 @@ void setup_shadow_root(Iface& I) {
     I.node_getter(&is_shadow_root, "activeElement", [](Realm& r, Node& self) {
         auto document = document_of(r, self);
         auto focused = document ? document->focused_element() : nullptr;
-        for (std::shared_ptr<Node> at = focused; at; at = at->parent()) {
-            if (at.get() == &self) return wrap(r, focused);
-        }
-        return null();
+        if (!focused) return null();
+        // The focused node retargeted to this tree: the host of an inner tree
+        // the focus is in, or the node itself (Phase 1657).
+        return wrap(r, ShadowRoot::retargeted_into(focused, &self));
     });
 }
 

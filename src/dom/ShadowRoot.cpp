@@ -93,6 +93,50 @@ std::vector<std::shared_ptr<Node>> ShadowRoot::assigned_nodes(const std::shared_
     return result;
 }
 
+std::shared_ptr<Node> ShadowRoot::tree_of(const Node& node) {
+    std::shared_ptr<const Node> at = node.shared_from_this();
+    while (true) {
+        std::shared_ptr<Node> parent = at->parent();
+        if (!parent) return std::const_pointer_cast<Node>(at);
+        at = parent;
+    }
+}
+
+std::shared_ptr<Node> ShadowRoot::assigned_slot_of(const Node& node) {
+    std::shared_ptr<Node> parent = node.parent();
+    if (!parent || !parent->is_element()) return nullptr;
+    auto shadow = static_cast<Element&>(*parent).shadow_root();
+    if (!shadow) return nullptr;
+    // A node names its slot with the `slot` attribute; a node that names none
+    // is offered to the default slot, the one with no `name`.
+    const std::string wanted =
+        node.is_element() ? static_cast<const Element&>(node).get_attribute("slot") : std::string();
+    // The first slot of that name in tree order is the one that takes it.
+    std::vector<std::shared_ptr<Node>> pending{shadow};
+    while (!pending.empty()) {
+        std::shared_ptr<Node> at = pending.back();
+        pending.pop_back();
+        for (auto it = at->children().rbegin(); it != at->children().rend(); ++it) pending.push_back(*it);
+        if (at->is_element() && static_cast<Element&>(*at).tag_name() == "slot" &&
+            static_cast<Element&>(*at).get_attribute("name") == wanted) {
+            return at;
+        }
+    }
+    return nullptr;
+}
+
+std::shared_ptr<Node> ShadowRoot::retargeted_into(std::shared_ptr<Node> node, const Node* root) {
+    std::shared_ptr<Node> at = std::move(node);
+    while (at) {
+        std::shared_ptr<Node> tree = ShadowRoot::tree_of(*at);
+        if (tree.get() == root) return at;
+        auto* shadow = dynamic_cast<ShadowRoot*>(tree.get());
+        if (!shadow) return nullptr;
+        at = shadow->host();
+    }
+    return nullptr;
+}
+
 std::vector<std::shared_ptr<Element>> ShadowRoot::assigned_elements(const std::shared_ptr<Element>& slot_el) {
     auto nodes = assigned_nodes(slot_el);
     std::vector<std::shared_ptr<Element>> elements;

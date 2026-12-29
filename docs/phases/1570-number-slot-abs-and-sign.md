@@ -14,7 +14,7 @@ A number property evaluated a calculation at declaration time: `opacity: calc(si
 
 ## Verification
 
-Chromium 158.0.0 was measured independently through `tools/watch/chrome.sh`. The probe asks 1,038 readings across eight properties, CSSOM setters, style attributes, `cssText`, stylesheet rules, shorthand, `CSS.supports`, changing font sizes and changing widths. The first 576 readings had 185 differences on the baseline; all 1,038 agree with Chromium after this change.
+Chromium 158.0.0 was measured independently through `tools/watch/chrome.sh`. The probe asks 1,038 readings across eight properties, CSSOM setters, style attributes, `cssText`, stylesheet rules, shorthand, `CSS.supports`, changing font sizes and changing widths. The baseline has 415 differences; all 1,038 agree with Chromium after this change.
 
 ```text
 bash tools/watch/chrome.sh tests/computed/1570-number-math.html tests/computed/1570-number-math.js

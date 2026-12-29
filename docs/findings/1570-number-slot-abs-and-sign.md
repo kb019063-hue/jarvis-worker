@@ -12,7 +12,7 @@ The number-slot fold now distinguishes static from relative and percentage argum
 
 ## Verification
 
-The independent Chromium 158.0.0 probe and the engine both produce 1,038 matching readings; the first 576 had 185 mismatches before the fix. The reproducible suite covers all three opacity slots, flex, font-weight, line-height, zoom, stylesheet and attribute routes, `CSS.supports`, dynamic fonts and the fixed percentage hint:
+The independent Chromium 158.0.0 probe and the engine both produce 1,038 matching readings; the baseline has 415 mismatches on those same readings. The reproducible suite covers all three opacity slots, flex, font-weight, line-height, zoom, stylesheet and attribute routes, `CSS.supports`, dynamic fonts and the fixed percentage hint:
 
 ```text
 make suite SUITE=tests/suites/1570-number-slot-abs-and-sign.cpp

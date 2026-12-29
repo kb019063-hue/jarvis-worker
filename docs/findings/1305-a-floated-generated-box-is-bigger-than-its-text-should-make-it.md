@@ -43,3 +43,20 @@ record, with no row of its own: AGENTS.md stands at 79,921 of its 80,000
 bytes on this watch, and the struck row's own "Done in" prose does not fit
 beside a new one. Whoever trims the board next (as #1279 did) may give it a
 row under 972's.
+
+**Done in Phase 1575**
+([phase](../phases/1575-a-generated-box-is-measured-in-the-face-it-is-laid-out-in.md)):
+the fault was in the readout that answers a generated box's used size
+(`generated_used_size`), in two places. It measured the text in the
+computed `font-family`'s initial `"serif"` — the generic serif face —
+where layout measures the same box in the default face (a declared
+family already agreed on both doors; a 2×2 probe of family by script
+tag puts the whole 5.9% on the family string). And it took
+`line-height: normal` for a flat 1.25em where layout takes the face's
+own line height (Phase 1198's measurement). The floated `::before` of
+the page above reads `10.0781px × 19px` since; monospace's normal line
+reads 11px at 10px, not 12.5px; suite 1305 pins the rectangle. The
+generic serif face itself — wider than the default face on an explicit
+`font-family: serif`, on layout's door too — is the
+general-family-list row's ([task 656](../tasks/656-general-family-list-fallback.md)),
+unchanged.

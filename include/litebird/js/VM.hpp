@@ -96,11 +96,17 @@ private:
         bool track_used{false};
     };
 
+    struct ForInState {
+        std::vector<std::string> keys;
+        size_t index{0};
+    };
+
     struct Handler {
         size_t frame_depth;
         size_t stack_size;
         size_t iterator_count;
         size_t object_pattern_count;
+        size_t for_in_count;
         const uint8_t* target;
     };
     std::vector<Handler> m_handlers;
@@ -117,6 +123,8 @@ private:
     /// Active object-destructuring states, keeping each coerced source and its
     /// picked property keys off the operand stack while patterns bind locals.
     std::vector<ObjectPatternState> m_object_patterns;
+    /// Active `for...in` key cursors, cleaned up on break/return/exception.
+    std::vector<ForInState> m_for_in_states;
     std::unordered_map<std::string, JsValue> m_globals;
     std::unordered_map<std::string, bool> m_lexical_globals;
     std::unordered_map<std::string, bool> m_prior_lexical_globals;

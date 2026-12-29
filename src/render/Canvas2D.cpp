@@ -3582,11 +3582,17 @@ void CanvasRenderingContext2D::replay_captured() {
     // transparent gradient (or a transparent image).
     const double saved_global_alpha = global_alpha;
     global_alpha = 1.0f; // capture has already applied it to each pixel
-    // A single opacity filter changes the source alpha before a shadow is
-    // cast. Other filter chains keep their previous behavior until their
-    // off-canvas and neighbour-reading interactions can be measured.
-    const bool opacity_only = filter_list.size() == 1 && filter_list[0].type == FilterType::Opacity;
-    const bool shadow_passes = shadow_color.a != 0 && (!filter_is_active() || opacity_only);
+    // A single opacity filter changes the alpha from which a shadow is cast;
+    // a single pointwise colour filter changes its RGB but preserves alpha.
+    // Spatial filters and chains keep their previous path.
+    const bool single_filter = filter_list.size() == 1;
+    const bool opacity_only = single_filter && filter_list[0].type == FilterType::Opacity;
+    const bool color_only = single_filter &&
+        (filter_list[0].type == FilterType::Brightness || filter_list[0].type == FilterType::Contrast ||
+         filter_list[0].type == FilterType::Grayscale || filter_list[0].type == FilterType::Sepia ||
+         filter_list[0].type == FilterType::Invert || filter_list[0].type == FilterType::HueRotate ||
+         filter_list[0].type == FilterType::Saturate);
+    const bool shadow_passes = shadow_color.a != 0 && (!filter_is_active() || opacity_only || color_only);
     const bool paints_shadow = shadow_blur != 0.0 || shadow_offset_x != 0.0 || shadow_offset_y != 0.0;
     // Replay the primitive through the normal compositing path. The captured
     // alpha already incorporates the source alpha, coverage and global alpha.
@@ -3703,9 +3709,9 @@ void CanvasRenderingContext2D::replay_captured() {
         }
     }
     // Without a filter Chromium's copy path omits the shadow pass. With an
-    // opacity filter the two clip operations remain distinct at partial clips.
+    // pointwise filter the two clip operations remain distinct at partial clips.
     if (m_captured_pixels.size() == size &&
-        !(shadow_passes && !opacity_only && global_composite_operation == "copy")) {
+        !(shadow_passes && !filter_is_active() && global_composite_operation == "copy")) {
         DestinationReadGuard shadow_guard(shadow_passes && paints_shadow ? this : nullptr, true);
         paint_shadow();
     }

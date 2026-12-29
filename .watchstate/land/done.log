@@ -1,25 +1,17 @@
-  #1671 holds: The `dom/abort` family lists two defects now
+  #1671 holds: The sanitizer lane's floor quotes a corpus t; The `dom/abort` family lists two defects now
   #1670 holds: Comment token boundaries outside concrete ma; The canvas interfaces keep their members on ; General font-family character and cluster fa
-  #1669 holds: A float inside an inline box is not laid out
+  #1669 holds: The lines of a vertical box run across the p; A float inside an inline box is not laid out
   #1668 holds: A global declaration is a property of the gl; What a function is, in small; The bytecode VM has a differential oracle si
-  #1667 holds: A layered `background`'s computed position i
+  #1667 holds: A flex container lays its items out in docum; A layered `background`'s computed position i
   #1666 holds: A form's state, its validity and its data, b; General ES-module semantics and transferable; A built-in constructor refuses a call since 
   #1665 holds: The canvas interfaces keep their members on 
   #1663 holds: IndexedDB does not exist
   #1662 holds: A page is parsed and run with the user's own
-  #1661 holds: `grid-auto-flow` is ignored, and an `auto` g; `justify-content: start` and `normal` share ; An empty item with no width is stretched und; Response.error(), Response.redirect() and Re
-  #1660 holds: Accessor fields did not parse; The legacy RegExp statics were unbranded, wi
-  #1658 holds: WebAssembly 2.0 runs, without SIMD and witho
-  #1657 holds: Pixels are measured since Phase 120; `::part()` styles a shadow tree's parts from; The tree-walker's per-iteration cost is meas
   #1656 holds: Comment token boundaries outside concrete ma
   #1655 holds: A generated box's used size is not answered 
-  #1654 holds: A canvas operation that reads the destinatio
-  #1652 holds: `::part()` styles a shadow tree's parts from
   #1650 holds: Danda loses paragraph context at word and di
-  #1645 holds: The bytecode VM has a differential oracle si
   #1643 holds: Five more rows of "Open tasks" are done, and; `AggregateError` exists since Phase 285; A float, a box with `overflow` other than `v; The `Error.prototype.stack` setter does not ; A native called from another realm runs in t
   #1640 holds: WOFF2 and CFF webfonts remain unsupported (P
-  #1639 holds: SVG presentation properties do not see the c
   #1638 holds: The canvas interfaces keep their members on ; The bytecode VM has a differential oracle si; General font-family character and cluster fa
   #1636 holds: Audio/Video (`HTMLMediaElement`, `MediaSourc
   #1635 holds: Two of three defects left; one was taken in ; Response.error(), Response.redirect() and Re; `FormData` bodies reach the wire as `multipa
@@ -28,7 +20,7 @@
   #1615 holds: Relative links in docs/ are written from the; Pixels are measured since Phase 120; An invalid token in a box shorthand leaves t; A lone `inherit` answers getComputedStyle, n; A sticky box sticks to its scrollport; A stylesheet's rule list, inserted, deleted ; A group rule is serialised on one line; An attribute selector keeps its source quote; A walk of a tree, two objects, by three impl; A selection, its anchor and its focus, by th; The objects a tree hands out, by three imple; A dispatch, its three phases and its listene; A form's state, its validity and its data, b; When a DOM call throws, and with what, by th; One declaration, every door it can be writte; A string is not serialised canonically; A style declaration's API, written and read ; `transition` is a list of layers, and reads ; A computed-style differential: the same decl; The reference-engine diff found four layout ; HTTP authentication is whole except for the ; `FormData` bodies reach the wire as `multipa; General ES-module semantics and transferable; The exception a `DOMException` is made in is; `TextDecoder` and `TextEncoder` reach script; A global declaration is a property of the gl; The refused `delete` and its message are don; An array method no longer copies its receive; `AggregateError` exists since Phase 285; A definition names the function it makes, an; Date's GMT and UTC names denote the same fun; The legacy Date year setter exists since Pha; Annex B's legacy `RegExp` statics and `compi; Date numeric timezone offsets are range-chec; Legacy Date time fields are bounded since Ph; Date month normalization avoids an unsafe ca; A local Date wall clock the zone skips or re; `Reflect.get` and `Reflect.set` use the rece; A `JSON.parse` reviver is told the text it r; What an iterator still is not; XML serialization writes `xmlns=""` when it ; Three text properties keep whatever value th; All three `text-decoration` lines are painte; Background images paint `url()` bitmaps sinc; Terminal viewport clipping and ink; GC leak audit & native-capture tracing; A canvas has an origin-clean flag since Phas; The computed `content` of an element is its ; AVIF still pictures read their alpha auxilia; Canvas `filter` exists since Phase 406; Canvas text styles exist since Phase 417; si; `Path2D` exists since Phase 426; A `Path2D` preserves all four `roundRect` ra; `roundRect` preserves elliptical corner radi; `<dialog>` gets its UA box and centring sinc; A line box is as tall as its strut's line-he; A table cell's 1px padding is answered by `g; A page's callbacks are cut after 100,000 wit; An error a built-in throws belongs to the bu; A native called from another realm runs in t
   #1559 holds: Two of three defects left; one was taken in 
   #1545 holds: Reftest pairs from web-platform-tests are gr; A misplaced `@import` throws the wrong error; A selection, its anchor and its focus, by th
-  #1515 holds: `ARCHITECTURE.md`'s Known gaps contradicts t; Two of three defects left; one was taken in ; A `MessageEvent`'s `ports` is an array a pag
+  #1515 holds: Two of three defects left; one was taken in ; IndexedDB does not exist; A `MessageEvent`'s `ports` is an array a pag
   #1474 holds: The bytecode VM has a differential oracle si
   #1376 holds: A built-in constructor refuses a call since ; A canvas has an origin-clean flag since Phas
-check_rows: 3 finished row(s) moved out of the table, 3 of them put into docs/tasks-done.md; 25 left where they are, in or beside a row that an open pull request holds
+check_rows: 4 finished row(s) moved out of the table, 4 of them put into docs/tasks-done.md; 21 left where they are, in or beside a row that an open pull request holds

@@ -61,8 +61,58 @@ which recognizes the upgrade's precustomized window without admitting a
 permanently failed or unupgraded element. No custom-element state transition
 is changed. The element's wrapper slot records the single attachment.
 
-Verification is in progress: expanded focused suite/lifetime checks, browser
-trial, plain regressions, own sanitizer, exclusive fuzz and costs are pending.
+Attachment resolves the autonomous definition by local name, ignoring a
+later `is` content-attribute write. The existing native is_value helper has
+a legacy mutable-attribute fallback used by other CE readers; that helper is
+not changed or reused for this new gate. Customized built-ins have a different
+local name and cannot attach. Adoption into a document without the registry
+rejects a first attachment, but a retained internals object's defaults survive.
+
+## Focused verification
+
+On implementation `34a8dc7d6`, `make -j1 suite
+SUITE=tests/suites/1605-element-internals-aria-string-defaults.cpp` passes all
+545 snapshots. A native weak-target check additionally proves that holding
+only internals keeps the target wrapper alive, and dropping both lets the
+collector release the hidden host/internals cycle.
+
+`WATCH_STATE=build/bramble1605-state TRY_LOT=build/litebird bash
+tools/watch/try.sh tests/computed/1605-internals` reports 545 questions,
+main 540 differences, fixed 0; 540 mended, LOST 0. No standard exclusions,
+expectation ledgers or floors changed.
+
+The new page also ran against jsdom 31.0.0: 536/545 answers agree. The nine
+differences are explicit: an empty `is` option on an autonomous element;
+a double read of a custom iterator getter; null/string disabledFeatures
+conversion and definition installation; true-Array iterator bypass; and
+iterator closing on conversion failure. The implementation follows the
+independent Chromium measurements for those, rather than changing expected
+answers to fit jsdom. The original Phase 1421 raw-string page remains 238/238
+against jsdom.
+
+Plain regressions, own sanitizer and exclusive fuzz are pending.
+
+## Added-work cost
+
+`build/litebird --run-script tests/computed/1605-internals-cost.js
+tests/computed/1605-internals.html` runs three batches of 2,000 operations,
+collecting between batches. Two copies of baseline `01bc640a9` and the fixed
+code `34a8dc7d6` were timed with no other check running. Medians in ms:
+
+| operation | main copy 1 | main copy 2 | fixed |
+| --- | ---: | ---: | ---: |
+| internals two string write/reads | 1.640 | 1.915 | 3.785 |
+| existing host string write/read | 2.410 | 2.605 | 2.775 |
+| existing host array write/read | 5.670 | 5.775 | 5.325 |
+
+The baseline has neither attachment nor defaults and uses an ordinary object
+as a stand-in, so this is added API work, not equivalent work or a speedup.
+The stand-in varies about 17% between copies; the string control is 7–15%
+above the copies while the array control is 6–8% below. Timer quantization,
+short loops and this variation preclude a precise performance claim. Default
+lookups are hash-map reads, writes convert before storing, and attachment
+checks the definition plus its construction stack rather than walking a DOM
+tree. No process-global map or lifetime root is added.
 
 ## Still open
 

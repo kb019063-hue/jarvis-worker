@@ -27,6 +27,21 @@ it gets that far, and why four files of `dom/events/scrolling/` were vendored an
 taken out of the tree: a listing cannot hold a subtest that is sometimes reported and
 sometimes not, nor one that fails on one branch's head and passes in another's lot.
 
+**Phase 1635 took `fetch/api/headers`**, the eighth: 14 files and 274 subtests at the
+pin, **210 of them passing** and 64 listed (33 `needs-server`, 31
+`no-xmlhttprequest` -- the runner serves no HTTP and has no `XMLHttpRequest`, which
+is the plainest statement yet of what the next piece of infrastructure buys). The
+family was worth more as a rule than as a score: a Headers holds the standard's
+*list*, not a map, so `set-cookie` keeps one entry per value and `getSetCookie`
+can exist; the iterator is a counter over a sort-and-combine recomputed every
+step, which is what makes a header deleted mid-iteration skip and one appended
+mid-iteration be walked twice; the record conversion's three traps per key are
+visible to a Proxy and asked for by name. See
+[the phase](../phases/1635-the-headers-object-by-the-tests-browsers-share.md) and
+[the finding](../findings/1635-the-headers-were-a-map-where-the-standard-says-a-list.md).
+The runner also learned to define `self.GLOBAL` for a `.any.js` page, as
+wptrunner does, which took `url/historical.any.js` off the list as well.
+
 **Still open:** the next family, and the one after that. Two rules of the road.
 Take a family no other open pull request has named in its `Files:` line — the
 runner's `--filter` makes one family a day's work, and two agents who vendor the

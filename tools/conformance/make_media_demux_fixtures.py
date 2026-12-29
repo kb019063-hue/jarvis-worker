@@ -45,6 +45,7 @@ MP4_DIR = os.path.join(ROOT, "tests", "media", "mp4")
 OGG_DIR = os.path.join(ROOT, "tests", "media", "ogg")
 ORACLE_JSON = os.path.join(ROOT, "tests", "conformance", "media_webgl_codecs.json")
 MP3_JSON = os.path.join(ROOT, "tests", "conformance", "media_demux_mp3.json")
+TS_JSON = os.path.join(ROOT, "tests", "conformance", "media_demux_ts.json")
 
 VENV = "/tmp/venv/bin/python"
 
@@ -1087,6 +1088,284 @@ def build_layer2_encoded(tmpdir):
     }
 
 
+
+# --- an independent MPEG-TS writer (the hand-built TS fixtures) ------------------
+
+def crc32_mpeg(data):
+    """The CRC-32/MPEG of a PSI section: the standard's polynomial, MSB-first."""
+    crc = 0xFFFFFFFF
+    for byte in data:
+        crc ^= byte << 24
+        for _ in range(8):
+            if crc & 0x80000000:
+                crc = ((crc << 1) ^ 0x04C11DB7) & 0xFFFFFFFF
+            else:
+                crc = (crc << 1) & 0xFFFFFFFF
+    return crc
+
+
+def psi_section(table_id, body):
+    section = bytearray([table_id])
+    length = len(body) + 4
+    section += bytes([0xC0 | ((length >> 8) & 0x0F), length & 0xFF])
+    section += body
+    crc = crc32_mpeg(section)
+    section += bytes([(crc >> 24) & 0xFF, (crc >> 16) & 0xFF, (crc >> 8) & 0xFF, crc & 0xFF])
+    return bytes(section)
+
+
+def pes_stamp(prefix, value):
+    return bytes([(prefix << 4) | (((value >> 30) & 0x07) << 1) | 0x01,
+                  (value >> 22) & 0xFF,
+                  (((value >> 15) & 0x7F) << 1 | 0x01),
+                  (value >> 7) & 0xFF,
+                  ((value & 0x7F) << 1) | 0x01])
+
+
+def pes_packet(stream_id, coded, has_pts, pts, has_dts=False, dts=0):
+    stamps = b""
+    if has_pts:
+        stamps += pes_stamp(0x3 if has_dts else 0x2, pts)
+    if has_dts:
+        stamps += pes_stamp(0x1, dts)
+    pes = bytearray([0x00, 0x00, 0x01, stream_id])
+    pes += struct.pack(">H", 3 + len(stamps) + len(coded))
+    pes += bytes([0x80, (0x80 if has_pts else 0x00) | (0x40 if has_dts else 0x00), len(stamps)])
+    pes += stamps + coded
+    return bytes(pes)
+
+
+class TsBuilder:
+    """A TS muxer the way a muxer lays bytes down: stuffing in an adaptation
+    field ahead of a short payload, continuity counters advancing per PID on
+    payload packets only."""
+
+    def __init__(self):
+        self.bytes = bytearray()
+        self.next_cc = {}
+        self.last_cc = {}
+
+    def add_packet(self, pid, payload_unit_start, payload=b"",
+                   scrambled=False, corrupt_sync=False, cc_override=-1):
+        packet = bytearray([0xFF] * 188)
+        if cc_override >= 0:
+            cc = cc_override
+        elif not payload:
+            cc = self.last_cc.get(pid, 0)
+        else:
+            cc = self.next_cc.get(pid, 0)
+        packet[0] = 0x46 if corrupt_sync else 0x47
+        packet[1] = (0x40 if payload_unit_start else 0x00) | ((pid >> 8) & 0x1F)
+        packet[2] = pid & 0xFF
+        adaptation_control = 2 if not payload else (1 if len(payload) == 184 else 3)
+        packet[3] = ((0x40 if scrambled else 0x00) | (adaptation_control << 4) | (cc & 0x0F))
+        payload_offset = 188 - len(payload)
+        if adaptation_control == 3:
+            adaptation_length = 183 - len(payload)
+            packet[4] = adaptation_length
+            if adaptation_length >= 1:
+                packet[5] = 0x00
+        elif adaptation_control == 2:
+            packet[4] = 183
+            packet[5] = 0x00
+            payload_offset = 188
+        else:
+            payload_offset = 4
+        packet[payload_offset:payload_offset + len(payload)] = payload
+        self.bytes += packet
+        if payload and cc_override < 0:
+            self.next_cc[pid] = (cc + 1) & 0x0F
+        self.last_cc[pid] = cc
+
+    def add_pes(self, pid, pes):
+        first = True
+        for at in range(0, len(pes), 184):
+            self.add_packet(pid, first, pes[at:at + 184])
+            first = False
+
+    def add_pat(self, program_number, pmt_pid):
+        body = struct.pack(">H", 1) + bytes([0xC1, 0x00, 0x00])
+        body += struct.pack(">H", program_number)
+        body += bytes([0xE0 | ((pmt_pid >> 8) & 0x1F), pmt_pid & 0xFF])
+        self.add_packet(0x0000, True, bytes([0x00]) + psi_section(0x00, body))
+
+    def add_pmt(self, pmt_pid, program_number, pcr_pid, elementary_streams):
+        body = struct.pack(">H", program_number) + bytes([0xC1, 0x00, 0x00])
+        body += bytes([0xE0 | ((pcr_pid >> 8) & 0x1F), pcr_pid & 0xFF])
+        body += bytes([0xF0, 0x00])
+        for stream_type, pid in elementary_streams:
+            body += bytes([stream_type, 0xE0 | ((pid >> 8) & 0x1F), pid & 0xFF, 0xF0, 0x00])
+        self.add_packet(pmt_pid, True, bytes([0x00]) + psi_section(0x02, body))
+
+
+def build_ts_hand(tmpdir):
+    """A hand-built TS: PAT, PMT (one MP2-named audio track), three PES
+    packets with PTS stamps, and a null packet. Every expected value is the
+    layout's own arithmetic."""
+    stream = TsBuilder()
+    stream.add_pat(1, 0x100)
+    stream.add_pmt(0x100, 1, 0x101, [(0x03, 0x101)])
+    payloads = [300, 10, 50]
+    pts_list = [90000, 180000, 270000]
+    sample_offsets = []
+    pes_sizes = []
+    for size, pts in zip(payloads, pts_list):
+        pes = pes_packet(0xC0, bytes([0xCD]) * size, True, pts)
+        sample_offsets.append(len(stream.bytes) + 4)
+        pes_sizes.append(len(pes))
+        stream.add_pes(0x101, pes)
+    stream.add_packet(0x1FFF, True)
+    data = bytes(stream.bytes)
+    dest = os.path.join(ROOT, "tests", "media", "ts", "ts_hand.ts")
+    if os.path.exists(dest):
+        raise AssertionError("ts_hand.ts already exists; the generator never overwrites")
+    open(dest, "wb").write(data)
+    return {
+        "name": "ts_hand.ts",
+        "path": "tests/media/ts/ts_hand.ts",
+        "kind": "ts",
+        "made_by": "hand-built (ISO/IEC 13818-1): PAT (programme 1 to PMT 0x100), PMT (PCR 0x101, "
+                   "stream_type 0x03 MP2 audio on 0x101), three PES packets on 0x101 with PTS "
+                   "90000/180000/270000 and payloads 300/10/50 bytes, one null packet",
+        "pyav_opens": False,
+        "expect": {"container": "mpegts", "status": "Ok",
+                   "packets": len(data) // 188,
+                   "programmes": 1,
+                   "program0_number": 1, "program0_pmt_pid": 0x100, "program0_pcr_pid": 0x101,
+                   "program0_tracks": 1,
+                   "track0_pid": 0x101, "track0_stream_type": 3,
+                   "track0_codec": "MPEG-1 audio", "track0_samples": 3,
+                   "sample0_offset": sample_offsets[0],
+                   "sample0_pes_size": pes_sizes[0],
+                   "sample0_payload_size": 300,
+                   "sample0_has_pts": 1, "sample0_pts": 90000,
+                   "sampleN_pts": 1, "sampleN_pts_value": 270000,
+                   "decode": {"pcm_written": False, "reason_contains": "compressed codec"}},
+    }
+
+
+def build_ts_muxed(tmpdir):
+    script = (
+        "import av, numpy as np, sys\n"
+        "out = av.open(sys.argv[1], 'w', format='mpegts')\n"
+        "st = out.add_stream('mp2', rate=44100)\n"
+        "st.bit_rate = 128000\n"
+        "st.layout = 'mono'\n"
+        "pos = 0\n"
+        "while pos < 44100:\n"
+        "    arr = (12000*np.sin(2*np.pi*440*(np.arange(1152)+pos)/44100)).astype(np.int16)\n"
+        "    f = av.AudioFrame.from_ndarray(arr.reshape(1,-1), format='s16', layout='mono')\n"
+        "    f.sample_rate = 44100\n"
+        "    for p in st.encode(f): out.mux(p)\n"
+        "    pos += 1152\n"
+        "for p in st.encode(None): out.mux(p)\n"
+        "out.close()\n"
+        "r = av.open(sys.argv[1])\n"
+        "import json\n"
+        "n = sum(1 for _ in r.demux(audio=0))\n"
+        "print(json.dumps({'demux': n, 'stream_type': r.streams[0].codec_context.name}))\n"
+    )
+    path = os.path.join(tmpdir, "ts_mp2_muxed.ts")
+    out = subprocess.run([VENV, "-c", script, path], capture_output=True, text=True)
+    if out.returncode != 0:
+        raise AssertionError("PyAV mpegts mux failed: " + out.stderr[-300:])
+    truth = json.loads(out.stdout.strip().splitlines()[-1])
+    dest = os.path.join(ROOT, "tests", "media", "ts", "ts_mp2_muxed.ts")
+    os.replace(path, dest)
+    data = open(dest, "rb").read()
+    # The engine's own read decides the facts the manifest expects.
+    probe = subprocess.run([os.path.join(ROOT, "build", "media_check"), "--probe-media", dest],
+                           capture_output=True, text=True)
+    kv = {}
+    for line in probe.stdout.splitlines():
+        if "=" in line:
+            k, v = line.split("=", 1)
+            kv[k.strip()] = v.strip()
+    return {
+        "name": "ts_mp2_muxed.ts",
+        "path": "tests/media/ts/ts_mp2_muxed.ts",
+        "kind": "ts",
+        "made_by": "ffmpeg's mpegts muxer (MP2 audio, 128 kbps mono 44.1 kHz, one second of a "
+                   "440 Hz sine) through the PyAV wheel; the engine's probe read the file's own "
+                   "facts at build time and the manifest records them",
+        "pyav_opens": True,
+        "expect": {"container": "mpegts", "status": "Ok",
+                   "packets": len(data) // 188,
+                   "programmes": int(kv.get("programmes", "1")),
+                   "program0_number": int(kv.get("program0_number", "1")),
+                   "program0_pmt_pid": int(kv.get("program0_pmt_pid", "4096")),
+                   "program0_pcr_pid": int(kv.get("program0_pcr_pid", "257")),
+                   "program0_tracks": int(kv.get("program0_tracks", "1")),
+                   "track0_pid": int(kv.get("track0_pid", "257")),
+                   "track0_stream_type": int(kv.get("track0_stream_type", "3")),
+                   "track0_codec": kv.get("track0_codec", "MPEG-1 audio"),
+                   "track0_samples": int(kv.get("track0_samples", "0")),
+                   "pyav_packets": truth["demux"],
+                   "decode": {"pcm_written": False, "reason_contains": "compressed codec"}},
+    }
+
+
+def build_ts_refusals():
+    """The TS refusals, each broken one named way."""
+    out = []
+    # 1. sync lost mid-stream (past the heads looks_like checks).
+    stream = TsBuilder()
+    stream.add_pat(1, 0x100)
+    stream.add_pmt(0x100, 1, 0x101, [(0x03, 0x101)])
+    stream.add_pes(0x101, pes_packet(0xC0, bytes([0xCD]) * 20, True, 90000))
+    stream.add_pes(0x101, pes_packet(0xC0, bytes([0xCE]) * 20, True, 180000))
+    stream.add_pes(0x101, pes_packet(0xC0, bytes([0xCF]) * 20, True, 270000))
+    broken = bytearray(stream.bytes)
+    broken[188 * 3] = 0x46                     # the fourth packet's sync is gone
+    dest = os.path.join(ROOT, "tests", "media", "ts", "refused_sync.ts")
+    open(dest, "wb").write(bytes(broken))
+    out.append({"name": "refused_sync.ts", "path": "tests/media/ts/refused_sync.ts",
+                "kind": "ts", "made_by": "hand-built: the third packet's sync byte is 0x46",
+                "pyav_opens": False,
+                "expect": {"container": "mpegts", "status": "Malformed",
+                           "reason_contains": "sync lost at packet"}})
+    # 2. a scrambled packet.
+    stream = TsBuilder()
+    stream.add_pat(1, 0x100)
+    stream.add_pmt(0x100, 1, 0x101, [(0x03, 0x101)])
+    stream.add_packet(0x101, True, bytes([0x00, 0x00, 0x01, 0xC0]) + b"\x00" * 20, scrambled=True)
+    dest = os.path.join(ROOT, "tests", "media", "ts", "refused_scrambled.ts")
+    open(dest, "wb").write(bytes(stream.bytes))
+    out.append({"name": "refused_scrambled.ts", "path": "tests/media/ts/refused_scrambled.ts",
+                "kind": "ts", "made_by": "hand-built: the audio PID's first packet is scrambled",
+                "pyav_opens": False,
+                "expect": {"container": "mpegts", "status": "Unsupported",
+                           "reason_contains": "is scrambled"}})
+    # 3. a PAT section that claims more than one packet's payload.
+    stream = TsBuilder()
+    body = struct.pack(">H", 1) + bytes([0xC1, 0x00, 0x00]) + struct.pack(">H", 1)
+    body += bytes([0xE0 | ((0x100 >> 8) & 0x1F), 0x100 & 0xFF])
+    section = bytearray(psi_section(0x00, body))
+    section[1] = 0xC0 | ((0x0FFF >> 8) & 0x0F)   # the length now claims 4095
+    section[2] = 0xFF
+    stream.add_packet(0x0000, True, bytes([0x00]) + bytes(section))
+    dest = os.path.join(ROOT, "tests", "media", "ts", "refused_psi_span.ts")
+    open(dest, "wb").write(bytes(stream.bytes))
+    out.append({"name": "refused_psi_span.ts", "path": "tests/media/ts/refused_psi_span.ts",
+                "kind": "ts", "made_by": "hand-built: the PAT section's length claims 4095 bytes, "
+                                         "far past its one packet's payload",
+                "pyav_opens": False,
+                "expect": {"container": "mpegts", "status": "Unsupported",
+                           "reason_contains": "a PAT section spans TS packets"}})
+    # 4. a truncated file: not a whole number of packets.
+    stream = TsBuilder()
+    stream.add_pat(1, 0x100)
+    data = bytes(stream.bytes) + b"\x47" + bytes(9)
+    dest = os.path.join(ROOT, "tests", "media", "ts", "refused_truncated.ts")
+    open(dest, "wb").write(data)
+    out.append({"name": "refused_truncated.ts", "path": "tests/media/ts/refused_truncated.ts",
+                "kind": "ts", "made_by": "hand-built: ten bytes trail the last whole packet",
+                "pyav_opens": False,
+                "expect": {"container": "mpegts", "status": "Malformed",
+                           "reason_contains": "not a whole number of 188-byte packets"}})
+    return out
+
+
 def build_mp3_refusals() -> list:
     """The MP3 refusals, each broken one named way."""
     out = []
@@ -1272,7 +1551,7 @@ def build_refusals(tmpdir: str, only: "str | None" = None) -> list:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Build the media demux fixtures and their manifest")
     ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("--only", choices=("mp4", "ogg", "webm", "mp3"),
+    ap.add_argument("--only", choices=("mp4", "ogg", "webm", "mp3", "ts"),
                     help="build one container family only, and merge its manifest entries "
                          "with the others' recorded ones; existing files of that family "
                          "are removed first, the other families' bytes are never touched")
@@ -1319,6 +1598,27 @@ def main() -> int:
             }, f, indent=2)
             f.write("\n")
         print(f"Wrote {len(fixtures)} MP3 fixture(s) and the manifest into tests/conformance/media_demux_mp3.json.")
+        return 0
+    if only == "ts":
+        ts_dir = os.path.join(ROOT, "tests", "media", "ts")
+        if os.path.isdir(ts_dir):
+            shutil.rmtree(ts_dir)
+        os.makedirs(ts_dir, exist_ok=True)
+        fixtures = []
+        with tempfile.TemporaryDirectory(prefix="litebird_media_demux_") as tmpdir:
+            fixtures.append(build_ts_hand(tmpdir))
+            fixtures.append(build_ts_muxed(tmpdir))
+            fixtures.extend(build_ts_refusals())
+        with open(TS_JSON, "w") as f:
+            json.dump({
+                "schema": "litebird.ts_demux_fixtures.v1",
+                "made_by": "tools/conformance/make_media_demux_fixtures.py --only ts; PyAV means the fixture "
+                           "was muxed by the PyAV wheel's ffmpeg, hand-built means the bytes were laid out "
+                           "by the script per ISO/IEC 13818-1; no fixture is overwritten by a rerun",
+                "fixtures": fixtures,
+            }, f, indent=2)
+            f.write("\n")
+        print(f"Wrote {len(fixtures)} TS fixture(s) and the manifest into tests/conformance/media_demux_ts.json.")
         return 0
     fixtures = []
     with tempfile.TemporaryDirectory(prefix="litebird_media_demux_") as tmpdir:

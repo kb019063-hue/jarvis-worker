@@ -718,8 +718,6 @@ was when the last watch ended.
 | | | | |
 | [Accessibility beyond Element’s ARIA string reflection](docs/tasks/1421-accessibility-beyond-aria-strings.md) | `src/js/DomElementBindings.cpp`, `src/js/DomHtmlBindings.cpp`, `include/litebird/dom/Element.hpp` | Phase 1421 | L |
 | | | | |
-| ~~**A CSSOM rewrite after restoring style keeps the rounded integer**~~ **Done in Phase 1599** ([phase](docs/phases/1599-a-cssom-rewrite-after-restoring-style-keeps-the-rounded-integer.md), [finding](docs/findings/1599-the-style-wrapper-kept-a-block-the-attribute-had-lost.md)) ([task](docs/tasks/1533-a-cssom-rewrite-after-restoring-style-keeps-the-rounded-integer.md)) | | | |
-| | | | |
 | **`font-variant`'s other components are dropped** ([task](docs/tasks/1349-small-caps-a-font-does-not-have.md)) | | [phase 1349](docs/phases/1349-font-variant-caps-asks-the-font-for-its-caps.md), [phase 1395](docs/phases/1395-small-caps-a-font-does-not-have-are-synthesized.md), [phase 1487](docs/phases/1487-font-feature-settings-asks-the-font-for-its-caps.md) (the raw tags), [phase 1506](docs/phases/1506-canvas-synthesised-caps-paint-at-the-size-they-measure.md) | found by 1349 |
 | | | | |
 | **The objects a tree hands out, by three implementations** ([task](docs/tasks/913-the-objects-a-tree-hands-out.md)) | | | |
@@ -858,10 +856,6 @@ was when the last watch ended.
 | | | | |
 | **A float that comes after text on its line stands a line down and the text after it wraps, and since Phase 940 that reaches a floated `span`, link or inline-block too; an absolutely positioned element with no offsets stands at the start of its line** ([task](docs/tasks/957-a-float-after-text-on-its-line-stands-a-line-down.md)) | | | |
 | | | | |
-| ~~**A multi-layer `background` keeps its relative urls, and a `border-image` shorthand is not read back in full**~~ **Done in Phases 963 and 1522** ([phase](docs/phases/963-computed-url-is-made-absolute.md), [phase](docs/phases/1522-a-border-image-shorthand-reads-back-in-full.md)) ([task](docs/tasks/963-a-layered-background-and-a-border-image-keep-their-text.md)) | | | |
-| | | | |
-| ~~**Images are sampled bilinearly since Phase 382, and the two properties that choose it exist; since Phase 885 a footprint wider than the 64-tile-pixel bound takes a mip level, for `drawImage` and patterns alike, and a parallelogram-aware sampler for a shear's box remains open.**~~ **Done in Phase 1581** ([task](docs/tasks/images-are-sampled-bilinearly-since-phase-382-and-the-two.md)) | | | |
-| | | | |
 | **`object-position` reads back the text that was written instead of a position: `center` where Chromium answers `center center` and `50% 50%`** ([task](docs/tasks/1552-object-position-is-read-back-as-a-position.md)) | | | |
 | | | | |
 | **AVIF still pictures read their alpha auxiliary item since Phase 1441; grids, animations and `irot`/`imir`/`clap` stay refused** ([task](docs/tasks/1441-avif-still-pictures-alpha-grids-animations.md)) | `src/render/AvifContainer.cpp`, `src/render/ImageDecoder.cpp` | [phase 1441](docs/phases/1441-avif-alpha-auxiliary-item.md) | The alpha channel matched libheif sample for sample on every fixture; the trailing-bit strictness defect the fixtures route around is recorded in the phase file for a future pull request |
@@ -878,7 +872,7 @@ was when the last watch ended.
 | | | | |
 | **Canvas shadows exist since Phase 391; since Phase 677 the capture keeps off-canvas pixels and the blur buffer is the capture's bounding box plus the blur's reach; since Phase 693 the filter reads the same off-canvas sources over a plane covering canvas and every source band.** ([task](docs/tasks/canvas-shadows-exist-since-phase-391.md)) | | | |
 | | | | |
-| **Audio/Video (`HTMLMediaElement`, `MediaSource`, Web Audio), WebCodecs and WebGL 1/2 — measured since Phase 229; MP4/Ogg since 1464, WebM since 1505, MP3 since 1537, MPEG-TS since 1566, MP3's layers I/II decode since 1567, MPEG-PS since 1591** ([task](docs/tasks/audio-video-htmlmediaelement-mediasource-web-audio.md)) | `src/render/Mp4Container.cpp`, `src/render/OggContainer.cpp`, `src/render/WebmContainer.cpp`, `src/render/Mp3Container.cpp`, `src/render/MpegTsContainer.cpp`, `src/render/MediaAudioCodecs.cpp`, `src/render/MpegPsContainer.cpp` | [phase 1464](docs/phases/1464-media-container-demux.md) | PCM matches ffmpeg; MPEG audio within a recorded s16 step; rest refuses with reasons |
+| **Audio/Video (`HTMLMediaElement`, `MediaSource`, Web Audio), WebCodecs and WebGL 1/2 — measured since Phase 229; MP4/Ogg since 1464, WebM 1505, MP3 1537, MPEG-TS 1566 and graded since 1624, layers I/II decode 1567, MPEG-PS 1591** ([task](docs/tasks/audio-video-htmlmediaelement-mediasource-web-audio.md)) | `src/render/Mp4Container.cpp`, `src/render/OggContainer.cpp`, `src/render/WebmContainer.cpp`, `src/render/Mp3Container.cpp`, `src/render/MpegTsContainer.cpp`, `src/render/MediaAudioCodecs.cpp`, `src/render/MpegPsContainer.cpp` | [phase 1464](docs/phases/1464-media-container-demux.md) | PCM matches ffmpeg; MPEG audio within an s16 step; TS graded three ways; rest refuses with reasons |
 | | | | |
 | **WebRTC does not exist** ([task](docs/tasks/1368-webrtc-does-not-exist.md)) | | | |
 | | | | |
@@ -905,8 +899,6 @@ was when the last watch ended.
 | **`getComputedStyle` answers the element's own style for `::first-line` and every other pseudo-element** ([task](docs/tasks/930-getcomputedstyle-answers-the-elements-own-style-for-every-other.md)) | | | |
 | | | | |
 | **The record of a written sheet ends when the browser's sheet does** ([task](docs/tasks/1107-the-record-of-a-written-sheet-ends-when-the-browsers-does.md)) | | | |
-| | | | |
-| ~~**An `inline-flex` or `inline-grid` box is laid out as a block-level box: it is as wide as its containing block**~~ **Done in Phases 848, 1181 and 1276** ([phase](docs/phases/848-a-computed-display-is-the-pair.md), [phase](docs/phases/1181-inline-flex-and-inline-grid-are-laid-out-as-block-level-boxes.md), [phase](docs/phases/1276-an-inline-element-that-is-a-flex-item-has-a-rectangle.md)) ([task](docs/tasks/990-an-inline-flex-or-inline-grid-box-is-laid-out-as-a-block-level-box.md)) | | | |
 | | | | |
 | **`font: inherit` on a `button` is not applied by the layout: the user-agent font stays** ([task](docs/tasks/990-font-inherit-on-a-button-is-not-applied-by-the-layout.md)) | | | |
 | | | | |
@@ -973,8 +965,6 @@ was when the last watch ended.
 | | | | |
 | **scrollIntoView: transformed geometry and asynchronous boundaries** ([task](docs/tasks/1373-scroll-into-view-boundaries.md)) | | | |
 | | | | |
-| ~~**The user-agent body colour paints `#222222` where the browser and the object model answer black**~~ **Done in Phase 1481** ([phase](docs/phases/1481-the-user-agent-body-colour-is-the-initial-black.md), [finding](docs/findings/1481-the-body-colour-the-two-cascades-disagreed-on.md)) ([task](docs/tasks/1481-the-user-agent-body-colour-paints-where-the-browser-and-the-object-model-answer-black.md)) | | | |
-| | | | |
 | **The `Error.prototype.stack` setter does not ask a proxy receiver, and compares against the wrong realm's prototype** ([task](docs/tasks/1448-the-error-stack-setter-does-not-ask-a-proxy-receiver.md)) | src/js/JsOps.cpp | [phase 1448](docs/phases/1448-the-stack-setter-asks-the-receiver-first.md), [finding 1448](docs/findings/1448-the-stack-setter-compared-against-the-wrong-realm-and-skipped-the-proxy.md) | 5 test262 tests in built-ins/Error gained (93/93); realm A's setter on realm B's Error.prototype recursed to a RangeError, and a proxy receiver's traps never fired |
 | | | | |
 | **An error a built-in throws belongs to the built-in's realm, and a call gives the caller's realm back** ([task](docs/tasks/1530-an-error-a-built-in-throws-belongs-to-the-built-ins-realm.md)) | src/js/JsValue.cpp, include/litebird/js/JsOps.hpp | [phase 1530](docs/phases/1530-a-call-runs-in-the-realm-of-the-function-it-calls.md), [finding 1530](docs/findings/1530-the-realm-a-call-ran-in-was-whichever-ran-last.md) | 4 test262 tests in the graded set gained (15,639 → 15,643), 0 lost: a built-in never made its own realm current, and a script function's was never given back |
@@ -989,6 +979,4 @@ was when the last watch ended.
 | | | | |
 | **Decorators did not parse at all** ([task](docs/tasks/1571-decorators-did-not-parse.md)) | src/js/JsParser.cpp, src/js/JsLexer.cpp, include/litebird/js/JsParser.hpp, include/litebird/js/JsLexer.hpp | [phase 1571](docs/phases/1571-decorator-syntax-parses.md), [finding 1571](docs/findings/1571-every-at-sign-was-an-invalid-token.md) | 20 test262 decorator syntax tests gained (15,645 → 15,665); the DecoratorList grammar parses and is retained on class/member nodes — evaluating the decorators is the class evaluator's follow-up |
 | | | | |
-| **Accessor fields did not parse** | src/js/JsParser.cpp | [phase 1603](docs/phases/1603-accessor-fields-desugar-in-the-parser.md), [finding 1603](docs/findings/1603-desugaring-in-the-parser-serves-both-evaluators.md) | 2 test262 grammar-field-accessor tests gained (15,667 → 15,669); `accessor name` desugars in the parser to a minted private backing field plus a synthesized get/set pair, so both evaluators see ordinary members |
-| | | | |
-| ~~**`Date.prototype.toTemporalInstant` did not exist**~~ **Done in Phase 1633** — with its Temporal slice (namespace, `Instant`, `epochNanoseconds`) installed by the Date builtins ([phase](docs/phases/1633-date-prototype-totemporalinstant-returns-a-temporal-instant.md), [finding](docs/findings/1633-a-slot-is-the-brand.md)) ([task](docs/tasks/1633-date-prototype-totemporalinstant-did-not-exist.md)) | src/js/BuiltinsDate.cpp | [phase 1633](docs/phases/1633-date-prototype-totemporalinstant-returns-a-temporal-instant.md), [finding 1633](docs/findings/1633-a-slot-is-the-brand.md) | 8 test262 `toTemporalInstant` tests gained (`built-ins/Date` 610/610); graded unchanged (15,669/15,686) |
+| **Accessor fields did not parse** ([task](docs/tasks/accessor-fields-did-not-parse.md)) | | | |

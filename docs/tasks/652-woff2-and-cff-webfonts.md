@@ -44,10 +44,17 @@ malformed CFF2 structures refuse the face. No instancing: no avar, no HVAR,
 no user-space coordinates. See [Phase 1097](../phases/1097-cff2-webfonts.md)
 and [finding 1097](../findings/1097-cff2-sources-were-never-loaded.md).
 
+Phase 1640 closes the **name-keyed CFF 1 seac** slice: `endchar` composes the
+base and accent named by StandardEncoding character codes through the font's
+charset, with the accent offset and the existing transform/edge pipeline. See
+[Phase 1640](../phases/1640-cff-seac-composition.md) and
+[finding 1640](../findings/1640-cff-seac-operands-were-codes.md).
+
 **Still open:** hinting
-is parsed but unused, seac composition draws nothing, and metadata
-presentation is optional and still absent. URL/CORS, source fallback and
-input/output/decompression bounds are kept as they were.
+is parsed but unused, and metadata presentation is optional and still absent.
+Phase 1640 does not claim CID-keyed or CFF2 seac composition; their behavior
+is unchanged. URL/CORS, source fallback and input/output/decompression bounds
+are kept as they were.
 
 The other roadmap font tasks (variable fonts, unicode-range face selection,
 CSS font controls and shaping coverage) are separate; Phases 652 and 801 do

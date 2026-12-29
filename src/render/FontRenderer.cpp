@@ -5995,7 +5995,8 @@ void TrueTypeFont::parse_cff_charset(uint32_t table_offset, uint32_t table_lengt
     m_cff_charset_valid = false;
     // A CID charset contains CIDs, not SIDs, and CFF2 has no CFF 1 charset.
     // Neither is a name-keyed seac lookup; leave their existing behavior alone.
-    if (m_cff_cid || m_cff2 || table_offset > m_data.size() ||
+    if (m_cff_cid || m_cff2 || m_num_glyphs == 0 ||
+        table_offset > m_data.size() ||
         table_length > m_data.size() - table_offset || charset_offset >= table_length) {
         return;
     }
@@ -7292,6 +7293,19 @@ bool TrueTypeFont::cff_exec(uint32_t start, uint32_t end, CffState& st, int dept
                         return false;
                     }
                     st.close_contour();
+                    // Do not let the two component states multiply the
+                    // per-glyph contour/point caps. The one-level bound is
+                    // not a licence to exceed the existing pipeline's cap.
+                    std::size_t contour_count = st.contours.size() +
+                                                base.contours.size() + accent.contours.size();
+                    std::size_t point_count = 0;
+                    for (const auto& contour : st.contours) point_count += contour.size();
+                    for (const auto& contour : base.contours) point_count += contour.size();
+                    for (const auto& contour : accent.contours) point_count += contour.size();
+                    if (contour_count > 1024 || point_count > 16384) {
+                        st.failed = true;
+                        return false;
+                    }
                     for (auto& contour : base.contours) st.contours.push_back(std::move(contour));
                     for (auto& contour : accent.contours) st.contours.push_back(std::move(contour));
                     st.sp = 0;

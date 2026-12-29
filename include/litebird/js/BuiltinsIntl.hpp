@@ -23,9 +23,12 @@ enum class DateLocaleMode {
 /// `Intl.DisplayNames` (six types, three styles), each with
 /// `supportedLocalesOf` and `resolvedOptions`, plus `toLocaleString` routing
 /// for `Number`, `BigInt`, and `Date` over the four locale patterns this
-/// engine carries (`en-US`, `en-GB`, `fr-FR`, `de-DE`). Not here, and named as
-/// open in `docs/tasks/1311-the-rest-of-intl.md`: `Segmenter`,
-/// `RelativeTimeFormat`, `DurationFormat`, `formatRange` for
+/// engine carries (`en-US`, `en-GB`, `fr-FR`, `de-DE`). `Intl.Segmenter` is
+/// here with all three granularities: `grapheme` (Phase 1442), `word` (Phase
+/// 1551) and `sentence` (Phase 1578, over Unicode's own `Sentence_Break` table
+/// and graded by `make sentence-conformance`). Not here, and named as open in
+/// `docs/tasks/1311-the-rest-of-intl.md`: `Intl.RelativeTimeFormat`,
+/// `DurationFormat`, `formatRange` for
 /// dates, notation, significant digits, `unit` and `currencySign`, locale
 /// negotiation beyond an exact language match, and ICU's collation
 /// tailorings. No CLDR data of its own is carried: the separators, the currency

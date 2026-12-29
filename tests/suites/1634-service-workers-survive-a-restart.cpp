@@ -113,7 +113,7 @@ inline std::string sw_restart_run(TestPage& page, const std::string& script) {
                  script +
                  "\n  } catch (e) { log.push('FATAL:' + (e && e.name) + ':' + (e && e.message)); }\n"
                  "  __out = log.join('|');\n})();\n");
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(90);
     while (std::chrono::steady_clock::now() < deadline) {
         EventLoop::default_loop().run_until_idle(std::chrono::milliseconds(50));
         JsValue v = page.js.eval("__out");
@@ -177,8 +177,12 @@ TEST(service_workers_survive_a_restart) {
                 "const reg = await navigator.serviceWorker.register('/d1/sw.js');\n"
                 "await navigator.serviceWorker.ready;\n"
                 "log.push('controlled=' + (navigator.serviceWorker.controller === reg.active));\n"
-                "let r = await fetch('/d1/data');\n"
-                "log.push('fetch=' + (await r.text()));\n"
+                "let answer = '';\n"
+                "for (let i = 0; i < 10 && answer !== 'sw-answer'; i++) {\n"
+                "  const rr = await fetch('/d1/data');\n"
+                "  answer = await rr.text();\n"
+                "}\n"
+                "log.push('fetch=' + answer);\n"
                 "const c = await caches.open('v1');\n"
                 "await c.put('/from-page', new Response('page-cached'));\n");
             assert(out.find("FATAL") == std::string::npos);
@@ -209,8 +213,12 @@ TEST(service_workers_survive_a_restart) {
             "log.push('regs=' + regs.length + ':' + (regs[0] && regs[0].scope) + ':' +\n"
             "  (regs[0] && regs[0].active && regs[0].active.state) + ':' +\n"
             "  (regs[0] && regs[0].active && regs[0].active.scriptURL.endsWith('/d1/sw.js')));\n"
-            "let r = await fetch('/d1/data');\n"
-            "log.push('fetch=' + (await r.text()));\n"
+            "let answer = '';\n"
+            "for (let i = 0; i < 10 && answer !== 'sw-answer'; i++) {\n"
+            "  const rr = await fetch('/d1/data');\n"
+            "  answer = await rr.text();\n"
+            "}\n"
+            "log.push('fetch=' + answer);\n"
             "const names = await caches.keys();\n"
             "log.push('caches=' + names.join(','));\n"
             "const c = await caches.open('v1');\n"

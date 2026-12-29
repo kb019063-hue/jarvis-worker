@@ -6,6 +6,11 @@ engine on `6a524dd` (`build/litebird --run-script` pages of my own; answers
 below). The strike rule is `AGENTS.md` point 4, enforced by `struck_only`
 in `tools/ci/check_pr.py`; #1590 and #1619 are its first two uses.
 
+**Done in #1643** (no phase, no finding: a document-only pull request): the
+four rows struck in `AGENTS.md` with phase links only (see the Note), and
+this file's own row struck with them. Measured 29 December 2026 on
+`6a524dd`; every probe in the table answers as its phases left it.
+
 | row | done in | evidence |
 | :--- | :--- | :--- |
 | The `Error.prototype.stack` setter does not ask a proxy receiver | Phase 1448 | probe: the setter on a proxy receiver fires the `getOwnPropertyDescriptor` and `defineProperty` traps; the other realm's setter on this realm's `Error.prototype` throws `TypeError` instead of recursing to `RangeError`. The file records the directory at 93/93 |
@@ -24,7 +29,9 @@ are ten; naming them all at phase-link length puts the row past the
 it. It stays open for a strike that names them properly, not for want of
 the work.
 
-**Still open:** the strikes themselves, in this pull request.
+**Still open:** nothing of this task. The four struck rows wait for the
+landing session's move to `docs/tasks-done.md`, as every struck row does.
+HTTP authentication stays open on its own row, for the reason above.
 
 ## Files
 
@@ -44,3 +51,4 @@ The strikes preserve each row byte-for-byte outside the strike itself, with
 phase links only: `AGENTS.md` weighed 82,970 of its 84,000 bytes without the
 waiting rows on 29 December 2026. Every constructed strike passes
 `struck_only` against `main`'s checker before it is committed.
+Struck in #1643 on that shape.

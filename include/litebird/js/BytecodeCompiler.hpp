@@ -176,6 +176,7 @@ private:
     std::vector<Local> m_locals;
     int m_scope_depth{0};
     bool m_is_function{false};
+    size_t m_body_var_start{1};
     int m_protected_depth{0};
     int m_catch_depth{0};
     // Direct eval cannot see VM destructuring catch lexical slots.

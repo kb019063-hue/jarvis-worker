@@ -133,6 +133,9 @@ enum class OpCode : uint8_t {
     OpCallMethodSpread, // stack: [receiver, callee, args_array]
     OpConstruct,        // operands: arg_count; stack: [ctor, arg0..arg_{N-1}]
     OpConstructSpread,  // stack: [ctor, args_array]
+    OpGetArg,           // operands: args_slot, arg_index; push args[arg_index] or undefined
+    OpBuildRest,        // operands: args_slot, start_index; push fresh array of args[start_index..]
+    OpCreateArguments,  // operands: args_slot, flags, map_count, map_slots...; push arguments object
     OpReturn,
 
     // Swap the top two values, e.g. [base, value] -> [value, base] for
@@ -258,6 +261,9 @@ inline std::string_view opcode_name(OpCode op) {
         case OpCode::OpCallMethodSpread: return "OP_CALL_METHOD_SPREAD";
         case OpCode::OpConstruct:    return "OP_CONSTRUCT";
         case OpCode::OpConstructSpread:  return "OP_CONSTRUCT_SPREAD";
+        case OpCode::OpGetArg:       return "OP_GET_ARG";
+        case OpCode::OpBuildRest:    return "OP_BUILD_REST";
+        case OpCode::OpCreateArguments: return "OP_CREATE_ARGUMENTS";
         case OpCode::OpReturn:       return "OP_RETURN";
         case OpCode::OpSwap:         return "OP_SWAP";
         case OpCode::OpRotate3:      return "OP_ROTATE3";

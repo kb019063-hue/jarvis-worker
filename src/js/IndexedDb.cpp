@@ -236,6 +236,14 @@ struct DatabaseState : JsExotic {
     void trace(Heap& heap) override { heap.mark_value(object); }
 };
 
+/// What one store held when a transaction first wrote to it: `abort()` puts it
+/// back. In memory a store is a vector of records, so the copy is the rollback.
+struct Undo {
+    std::string store;
+    std::vector<StoredRecord> records;
+    int64_t next_key{1};
+};
+
 struct TransactionState : JsExotic {
     std::shared_ptr<DatabaseState> db;
     std::vector<std::string> stores;
@@ -243,9 +251,17 @@ struct TransactionState : JsExotic {
     int pending{0};
     bool complete_fired{false};
     bool aborted{false};
+    bool finished{false};
     bool upgrade{false};
+    std::vector<Undo> undo;           // one per store this transaction has written
+    std::vector<JsValue> live_requests;
+    JsValue error;
     JsValue object;
-    void trace(Heap& heap) override { heap.mark_value(object); }
+    void trace(Heap& heap) override {
+        heap.mark_value(object);
+        heap.mark_value(error);
+        for (const JsValue& request : live_requests) heap.mark_value(request);
+    }
 };
 
 struct StoreState : JsExotic {
@@ -326,6 +342,14 @@ void call_handler(JsValue target, const char* type, JsValue event) {
     js_call_guarded(handler, target, {std::move(event)});
 }
 
+struct TransactionState;
+struct RequestState;
+
+void snapshot_store(const std::shared_ptr<TransactionState>& tx, const std::string& name);
+void abort_transaction(const std::shared_ptr<TransactionState>& tx, const char* name, const std::string& message);
+void abort_unless_prevented(const std::shared_ptr<TransactionState>& tx, const JsValue& event,
+                            const char* name, const std::string& message);
+
 void queue_task(std::function<void()> task, const JsValue& keep) {
     EventLoop::default_loop().post_task(std::move(task), {js_roots({keep})});
 }
@@ -338,11 +362,28 @@ JsValue make_request(const std::shared_ptr<TransactionState>& tx, JsObject* prot
     request.set_property("result", JsValue::make_undefined());
     request.set_property("error", JsValue::make_undefined());
     request.set_property("readyState", JsValue::make_string("pending"));
-    if (tx) ++tx->pending;
+    if (tx) {
+        ++tx->pending;
+        tx->live_requests.push_back(request);
+    }
     return request;
 }
 
+/// The request has its answer: it is no longer one an abort has to fail.
+void forget(const JsValue& request) {
+    auto state = idb_state_of<RequestState>(request);
+    if (!state || !state->tx) return;
+    auto& live = state->tx->live_requests;
+    live.erase(std::remove_if(live.begin(), live.end(), [&](const JsValue& held) {
+                   return held.object_val.get() == request.object_val.get();
+               }),
+               live.end());
+}
+
 void answer(JsValue request, const JsValue& result) {
+    auto asking = idb_state_of<RequestState>(request);
+    if (asking && asking->tx && asking->tx->finished) return;   // the transaction is gone, and so is the answer
+    forget(request);
     request.set_property("result", result);
     request.set_property("error", JsValue::make_undefined());
     request.set_property("readyState", JsValue::make_string("done"));
@@ -350,17 +391,26 @@ void answer(JsValue request, const JsValue& result) {
 }
 
 void refuse(JsValue request, const char* name, const std::string& message) {
+    auto asking = idb_state_of<RequestState>(request);
+    if (asking && asking->tx && asking->tx->finished) return;
     Realm& realm = current_realm();
+    const std::shared_ptr<TransactionState> tx = asking ? asking->tx : nullptr;
+    forget(request);
     request.set_property("result", JsValue::make_undefined());
     request.set_property("error", make_dom_exception(realm, name, message));
     request.set_property("readyState", JsValue::make_string("done"));
-    call_handler(request, "error", make_event(realm, "Event", "error", false, false));
+    // `error` is cancelable: a page that calls `preventDefault()` keeps its
+    // transaction, and one that does not loses it — the standard's own step,
+    // and what a duplicate `add` does to a page that never asked for it.
+    JsValue event = make_event(realm, "Event", "error", false, true);
+    call_handler(request, "error", event);
+    abort_unless_prevented(tx, event, "AbortError", "The transaction was aborted because a request failed.");
 }
 
 /// One of a transaction's requests is answered. The transaction fires
 /// `complete` on a task of its own when the last one is.
 void settle(const std::shared_ptr<TransactionState>& tx) {
-    if (!tx || tx->complete_fired) return;
+    if (!tx || tx->complete_fired || tx->finished) return;
     if (tx->pending > 0) --tx->pending;
     if (tx->pending > 0) return;
     tx->complete_fired = true;
@@ -370,6 +420,67 @@ void settle(const std::shared_ptr<TransactionState>& tx) {
     queue_task([object]() {
         call_handler(object, "complete", make_event(current_realm(), "Event", "complete", false, false));
     }, object);
+}
+
+/// The stores a transaction has written, copied once, before it writes.
+void snapshot_store(const std::shared_ptr<TransactionState>& tx, const std::string& name) {
+    if (!tx) return;
+    for (const Undo& undo : tx->undo) {
+        if (undo.store == name) return;
+    }
+    std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+    auto found = registry().find(tx->db->key);
+    if (found == registry().end()) return;
+    StoreData* store = find_store(found->second, name);
+    if (!store) return;
+    Undo undo;
+    undo.store = name;
+    undo.records = store->records;
+    undo.next_key = store->next_key;
+    tx->undo.push_back(std::move(undo));
+}
+
+/// Undoes what the transaction wrote and tells everything that was waiting on
+/// it: the page, with `abort`; each request still in it, with `AbortError`.
+void abort_transaction(const std::shared_ptr<TransactionState>& tx, const char* name, const std::string& message) {
+    if (!tx || tx->finished) return;
+    tx->finished = true;
+    tx->aborted = true;
+    {
+        std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+        auto found = registry().find(tx->db->key);
+        if (found != registry().end()) {
+            for (auto undo = tx->undo.rbegin(); undo != tx->undo.rend(); ++undo) {
+                StoreData* store = find_store(found->second, undo->store);
+                if (!store) continue;
+                store->records = undo->records;
+                store->next_key = undo->next_key;
+            }
+        }
+    }
+    tx->undo.clear();
+    Realm& realm = current_realm();
+    tx->error = make_dom_exception(realm, name, message);
+    std::vector<JsValue> live = tx->live_requests;
+    tx->live_requests.clear();
+    tx->pending = 0;
+    tx->complete_fired = true;
+    for (JsValue request : live) {
+        request.set_property("result", JsValue::make_undefined());
+        request.set_property("error", make_dom_exception(realm, "AbortError", "The transaction was aborted."));
+        request.set_property("readyState", JsValue::make_string("done"));
+        call_handler(request, "error", make_event(realm, "Event", "error", false, true));
+    }
+    call_handler(tx->object, "abort", make_event(realm, "Event", "abort", false, false));
+}
+
+/// A request that has failed on its own takes its transaction with it, unless
+/// the page called `preventDefault()` on the event.
+void abort_unless_prevented(const std::shared_ptr<TransactionState>& tx, const JsValue& event,
+                            const char* name, const std::string& message) {
+    if (!tx || tx->finished) return;
+    if (event.type == JsType::Object && event_default_prevented(event)) return;
+    abort_transaction(tx, name, message);
 }
 
 JsValue make_transaction(const std::shared_ptr<DatabaseState>& db, const std::vector<std::string>& stores,
@@ -521,10 +632,12 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
             if (!no_key) clone_of(key, key_clone);
 
             const std::string name = state->name;
+            snapshot_store(tx, name);
             JsValue request = make_request(tx, protos->request);
             request.set_property("source", self);
             request.set_property("transaction", tx->object);
             queue_task([request, tx, name, value_clone, key_clone, no_key, auto_increment, only_add]() mutable {
+                if (tx->finished) return;       // aborted before this task ran
                 JsStructuredClone key_clone_used = key_clone;
                 JsValue stored_key = no_key ? JsValue::make_undefined() : value_of_packet(key_clone_used);
                 JsValue answer_key = stored_key;
@@ -601,10 +714,12 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
             const bool ranged = found_range != nullptr;
             const RangeState range = found_range ? *found_range : RangeState{};
             const std::string name = state->name;
+            if (what == 1) snapshot_store(tx, name);
             JsValue request = make_request(tx, protos->request);
             request.set_property("source", self);
             request.set_property("transaction", tx->object);
             queue_task([request, tx, name, key_clone, has_key, what, ranged, range]() mutable {
+                if (tx->finished) return;
                 JsValue key = has_key ? value_of_packet(key_clone) : JsValue::make_undefined();
                 auto accepts = [&](const JsValue& candidate) {
                     if (ranged) return in_range(candidate, range);
@@ -654,10 +769,12 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
             if (!state || !state->tx) refuse_now("TransactionInactiveError", "The transaction is not active.");
             auto tx = state->tx;
             const std::string name = state->name;
+            snapshot_store(tx, name);
             JsValue request = make_request(tx, protos->request);
             request.set_property("source", self);
             request.set_property("transaction", tx->object);
             queue_task([request, tx, name]() {
+                if (tx->finished) return;
                 {
                     std::lock_guard<std::recursive_mutex> guard(registry_mutex());
                     auto found = registry().find(tx->db->key);
@@ -700,8 +817,15 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
         });
         js_define_method(proto, "abort", 0, [](Args) -> JsValue {
             auto state = idb_state_of<TransactionState>(JsValue::current_this());
-            if (state) state->aborted = true;
+            abort_transaction(state, "AbortError", "The transaction was aborted.");
             return JsValue::make_undefined();
+        });
+        js_define_getter(proto, "error", [](Args) {
+            // From the state, not from a property of this object: a getter on
+            // the prototype makes an ordinary assignment to `error` do nothing
+            // (finding 1588), and an abort sets it from C++.
+            auto state = idb_state_of<TransactionState>(JsValue::current_this());
+            return state ? state->error : JsValue::make_undefined();
         });
     }
 

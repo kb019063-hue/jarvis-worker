@@ -1370,6 +1370,11 @@ struct ComputedStyle {
     };
     std::vector<GridAutoRowDef> grid_auto_rows;
     std::vector<GridAutoRowDef> grid_auto_columns;
+    /// `grid-auto-flow` (CSS Grid §7.7): bit 1 is `column` (the auto-placement
+    /// fills a column before the next), bit 2 is `dense`. Zero is `row`.
+    static constexpr uint8_t kGridFlowColumn = 1;
+    static constexpr uint8_t kGridFlowDense = 2;
+    uint8_t grid_auto_flow{0};
 
     // CSS UI appearance is non-inherited; the UA gives checkbox/radio auto.
     Appearance appearance{Appearance::None};

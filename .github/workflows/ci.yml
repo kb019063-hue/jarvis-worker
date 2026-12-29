@@ -127,6 +127,14 @@ jobs:
         shell: bash tools/ci/logged.sh {0}
     steps:
       - uses: actions/checkout@v4
+      - name: Every source in the tree is in the build's list
+        # `SRCS` in the Makefile is hand-maintained, and until now nothing compared
+        # it with `src/`. A merge that took one side of the Makefile whole dropped six
+        # sources and the run died in the linker naming none of them (lot 52141293196);
+        # a file added without a line here is built by nobody and tested only by whoever
+        # wrote it, which is the worse failure. It costs a second and it runs before the
+        # compile, so the answer arrives before the objects do.
+        run: make check-srcs
       - name: Compile through ccache, with the objects of main's last run
         uses: ./.github/actions/ccache
         with:
@@ -376,6 +384,12 @@ jobs:
         # not written for it. These are the cases it is trusted for, and the
         # claim protocol is only as good as they are.
         run: python3 tools/next_ids.py --self-test
+      - name: check_srcs reads the source list the Makefile writes
+        # The guard is worth nothing if its own parse of a backslash-continuation
+        # block silently stops seeing files. These are the trees it must answer
+        # right on: a lost file, a lost name, a duplicate, a source built by a rule
+        # of its own, and a comment that only looks like a rule. No build, no network.
+        run: python3 tools/ci/check_srcs.py --self-test
       - name: check_pr reads a claim the way AGENTS.md writes one
         # The lines a pull request opens with are read by the tool that says
         # "ready" before a merge. These are the forms it is trusted for, and

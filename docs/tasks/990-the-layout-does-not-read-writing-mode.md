@@ -31,6 +31,20 @@ content), the lines of a box in the mode (still horizontal, so the box's inline
 size is its text's width), the painter's orientation, floats, and the
 `sideways-` and `tb` spellings.
 
+**The box's own sizes are mended in Phase 1648**
+([phase](../phases/1648-a-vertical-boxs-size-is-its-content.md),
+[finding](../findings/1648-a-vertical-box-was-as-wide-as-its-parent.md)): in the
+mode an `auto` `width` — the block size — is the sum of the children's margin
+boxes across the page, an `auto` `height` the tallest of them, both inside the
+`min-width`/`max-width` bounds, and the box's own horizontal margins are solved
+for `auto` only, so a stated pair keeps its lengths and `margin: 0 auto` centres
+it. Twelve hosts agree with Chromium 158, a `vertical-rl` div holding one 40 by
+20 box at `40x20` where it was `800x20`. What that leaves, and this row still
+holds: the lines of a box in the mode that holds text (the inline formatting
+context and the painter, one phase each), floats inside the mode, the
+`sideways-` and `tb` spellings, and an inline size that should fill a definite
+containing block.
+
 ## Files
 
 `src/layout/LayoutBox.cpp` (`layout_block`, `layout_flex`, `layout_grid`,

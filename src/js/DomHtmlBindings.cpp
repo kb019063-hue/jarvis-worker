@@ -412,6 +412,9 @@ void define_common_element_members(Iface& I, bool (*accepts)(const Node&)) {
 
 void setup_html_element(Iface& I) {
     Html H(I);
+    H.method("attachInternals", 0, [](Realm& r, Element& el, Args) {
+        return attach_element_internals(r, el);
+    });
     reflect(I, "s:title s:lang b:hidden s:accessKey:accesskey b:inert s:inputMode:inputmode "
                "s:enterKeyHint:enterkeyhint s:autocapitalize");
     H.accessor("popover",

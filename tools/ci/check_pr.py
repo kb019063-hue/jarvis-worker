@@ -333,7 +333,17 @@ def gh(*arguments: str, check: bool = True) -> str:
 
 
 def gh_json(*arguments: str):
-    return json.loads(gh(*arguments))
+    text = gh(*arguments)
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        # A commit message or comment carrying a raw backslash-u run makes
+        # the JSON GitHub returns invalid, and every reader dies on it
+        # (29 December 2026: #1601's head message, then in main's history,
+        # killed `merge N` in delta() and the bare run on the board).
+        # Repair only the invalid escapes -- a backslash-u not followed by
+        # four hex digits becomes a literal -- and read it again.
+        return json.loads(re.sub(r"\\u(?![0-9a-fA-F]{4})", r"\\\\u", text))
 
 
 def file_at(path: str, ref: str) -> str:
@@ -3141,9 +3151,13 @@ def not_the_landing_session(environment: dict, end: datetime | None, now: dateti
 def anothers_watch(last: Watch, name: str) -> str | None:
     """Why `watch --beat` or `watch --off` under `name` writes nothing: the watch that is on is another's.
 
-    Landing sessions are named in docs/rules/landing.md, "The three
-    landing sessions": Lander, Junco (since 8 December 2026), and Virel
-    (since 18 December 2026); the last two land and change nothing. There is still one status comment, and every
+    Landing sessions are named in docs/rules/landing.md, "The landing
+    sessions": Junco (since 8 December 2026), senior since 29 December
+    2026 (the person's word that day: the first landing session is no
+    longer a landing session and Virel stepped down from landing), and
+    the second lander under Junco's supervision, named by the person;
+    the second lander lands and changes nothing, as Junco did from
+    8 December 2026. There is still one status comment, and every
     agent's answer hangs on its last line. Two sessions that each write it
     would take it from one another at every look: the name and the hour would
     flip, and the first of the two to end would tell every agent "no watch is
@@ -4254,7 +4268,7 @@ def self_test() -> int:
                      at("2026-11-23 05:10")).state, "none"),
         ("the name in the status comment is the landing session's",
          watch_state([said("Osprey: WATCH OFF since 2026-11-23 06:01 UTC.")], at("2026-11-23 07:00")).name, "Osprey"),
-        ("three landing sessions, one status: a watch that is on is its own name's to write; "
+        ("the landing sessions, one status: a watch that is on is its own name's to write; "
          "one that is off, over or quiet is anybody's to follow",
          [(anothers_watch(watch_state(board, at("2026-11-23 05:10")), "Junco") or "")[:44],
           anothers_watch(watch_state(board, at("2026-11-23 05:10")), "Lander"),

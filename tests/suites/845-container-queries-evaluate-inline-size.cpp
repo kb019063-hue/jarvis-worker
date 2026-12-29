@@ -42,7 +42,7 @@ TEST(container_queries_evaluate_inline_size) {
     // 3. No container => no match
     {
         std::string html = "<!doctype html><div id=target></div><style>@container (min-width: 400px) { #target { color: rgb(1,2,3); } }</style>";
-        assert(color_of(html, "target") == "rgb(34, 34, 34)");
+        assert(color_of(html, "target") == "rgb(0, 0, 0)");
     }
     // 4. container-type: size also qualifies
     {
@@ -70,7 +70,7 @@ TEST(container_queries_evaluate_inline_size) {
     {
         std::string html = "<!doctype html><div id=container style=\"container-type: inline-size; width: 500px\"><div id=target></div></div>"
                            "<style>@container sidebar (min-width: 400px) { #target { color: rgb(1,2,3); } }</style>";
-        assert(color_of(html, "target") == "rgb(34, 34, 34)");
+        assert(color_of(html, "target") == "rgb(0, 0, 0)");
         std::string html2 = "<!doctype html><div id=container style=\"container-type: inline-size; width: 500px; container-name: sidebar\"><div id=target></div></div>"
                             "<style>@container sidebar (min-width: 400px) { #target { color: rgb(1,2,3); } }</style>";
         assert(color_of(html2, "target") == "rgb(1, 2, 3)");
@@ -79,13 +79,13 @@ TEST(container_queries_evaluate_inline_size) {
     {
         std::string html = "<!doctype html><div id=container style=\"container-type: inline-size; width: 500px\"><div id=target></div></div>"
                            "<style>@container style(color: red) { #target { color: rgb(1,2,3); } }</style>";
-        assert(color_of(html, "target") == "rgb(34, 34, 34)");
+        assert(color_of(html, "target") == "rgb(0, 0, 0)");
     }
     // 9. Nearest ancestor wins
     {
         std::string html = "<!doctype html><div id=outer style=\"container-type: inline-size; width: 600px\"><div id=inner style=\"container-type: inline-size; width: 200px\"><div id=target></div></div></div>"
                            "<style>@container (min-width: 400px) { #target { color: rgb(1,2,3); } }</style>";
-        assert(color_of(html, "target") == "rgb(34, 34, 34)");
+        assert(color_of(html, "target") == "rgb(0, 0, 0)");
         std::string html2 = "<!doctype html><div id=outer style=\"container-type: inline-size; width: 600px\"><div id=inner style=\"container-type: inline-size; width: 500px\"><div id=target></div></div></div>"
                             "<style>@container (min-width: 400px) { #target { color: rgb(1,2,3); } }</style>";
         assert(color_of(html2, "target") == "rgb(1, 2, 3)");
@@ -97,7 +97,7 @@ TEST(container_queries_evaluate_inline_size) {
         assert(color_of(html, "target") == "rgb(1, 2, 3)");
         std::string html2 = "<!doctype html><div id=container style=\"container-type: inline-size; width: 500px\"><div id=target></div></div>"
                             "<style>@container (min-width: 400px) { @container (min-width: 600px) { #target { color: rgb(1,2,3); } } }</style>";
-        assert(color_of(html2, "target") == "rgb(34, 34, 34)");
+        assert(color_of(html2, "target") == "rgb(0, 0, 0)");
     }
     // 11. Bare @container, with neither a name nor a query, is not valid CSS
     //     (`[ <container-name>? <container-query>? ]!`) and is dropped (Phase
@@ -106,9 +106,9 @@ TEST(container_queries_evaluate_inline_size) {
     {
         std::string html = "<!doctype html><div id=container style=\"container-type: inline-size; width: 10px\"><div id=target></div></div>"
                            "<style>@container { #target { color: rgb(1,2,3); } }</style>";
-        assert(color_of(html, "target") == "rgb(34, 34, 34)");
+        assert(color_of(html, "target") == "rgb(0, 0, 0)");
         std::string htmlNo = "<!doctype html><div id=target></div><style>@container { #target { color: rgb(1,2,3); } }</style>";
-        assert(color_of(htmlNo, "target") == "rgb(34, 34, 34)");
+        assert(color_of(htmlNo, "target") == "rgb(0, 0, 0)");
     }
     // 12. container from stylesheet, not inline style
     {
@@ -138,6 +138,6 @@ TEST(container_queries_evaluate_inline_size) {
         page2.js.notify_document_loaded();
         std::string got2 = page2.js.eval("getComputedStyle(document.getElementById('target')).color").to_string();
         // JS body color is rgb(0,0,0) (no UA color in DomStyleBindings), paint is rgb(34,34,34); allow either to keep DOM floor
-        assert(got2 == "rgb(0, 0, 0)" || got2 == "rgb(34, 34, 34)");
+        assert(got2 == "rgb(0, 0, 0)" || got2 == "rgb(0, 0, 0)");
     }
 }

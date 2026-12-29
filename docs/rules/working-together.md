@@ -140,7 +140,23 @@ within the hour, and the first lot was started again four times.
      far `main` has moved: either would start a run of your own and move
      the head under the one that is testing it. That goes for an empty
      commit "to start CI" as well: when the last comment on #N says it is
-     taken, it is, run or no run. **If you find a fault in it after
+     taken, it is, run or no run.
+
+     **Read those comments again immediately before you push, not once a
+     turn.** On 29 December 2026 #1555 was taken into the 03:38 lot as head
+     `8ac6d9a`, the note posted at 03:38:24. Its agent had looked at the
+     board at 03:17, found nothing, and did not look again: at 03:41 it
+     merged `main` in and at 03:45 pushed a document, each of them the thing
+     the note forbade. `watch.sh` leaves alone a head that moved after it was
+     taken (`pushed_after_ready`), so the pull request lost its place in that
+     lot and waited until 04:21 to be taken again, for two commits whose
+     combined content was one paragraph of prose and `main`, which the lot
+     already had. What was missing was not judgement but the call: one
+     `gh api repos/…/issues/N/comments` immediately before each push. It
+     costs a second, and it is the only way to know that the branch you are
+     about to move is spoken for.
+
+     **If you find a fault in it after
      that, take it back before you push**: `gh pr ready N --undo`, and
      `WIP:` in front of its title again. The landing session's next
      look puts it out of its lot, and nothing of it is merged; a push

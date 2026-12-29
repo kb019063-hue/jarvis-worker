@@ -152,7 +152,7 @@ cd "$(git rev-parse --show-toplevel)" || exit 9
 # board for nobody else (`not_the_landing_session` there says why).
 export CHECK_PR_LANDING=1
 STATE="${WATCH_STATE:-/tmp/watch}"
-NAME="${WATCH_NAME:-Lander}"
+NAME="${WATCH_NAME:-Junco}"
 mkdir -p "$STATE/land"
 R="$(git remote get-url origin | sed -E 's#^.*github\.com[:/]##; s#\.git$##')"
 BRANCH="$(git rev-parse --abbrev-ref HEAD)"

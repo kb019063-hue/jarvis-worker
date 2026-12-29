@@ -33,6 +33,7 @@ missing=""
 command -v jq > /dev/null || missing="jq"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
+export WATCH_NAME=Lander   # the session these cases run as, said out loud: watch.sh's default is Junco since 29 December 2026
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_TERMINAL_PROMPT=0
 git init -q -b main "$T/probe" && git -C "$T/probe" commit -q --allow-empty -m probe \
   && git -C "$T/probe" merge-tree --write-tree HEAD HEAD > /dev/null 2>&1 || missing="${missing:+$missing and }git 2.38"

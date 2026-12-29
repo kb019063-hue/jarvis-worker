@@ -25,6 +25,12 @@
 
 namespace litebird {
 
+/// Declared here and defined in `wasm/Wasm.hpp`: a clone packet can hold one,
+/// and the copy of it is counted, so the type is named without its definition.
+namespace wasm {
+struct Module;
+}
+
 class JsObject;
 class JsIntrinsics;
 class EventLoop;
@@ -521,6 +527,10 @@ struct JsStructuredClone {
         TypedArray,
         DataView,
         MessagePort,
+        /// A `WebAssembly.Module` (js-api §5.1, `[Serializable]`): the code
+        /// is not copied into the packet — `ref` indexes `modules`, and the
+        /// receiving realm gets its own object over the same compiled module.
+        WasmModule,
     };
 
     struct Node {
@@ -552,6 +562,11 @@ struct JsStructuredClone {
     /// process-wide registry, and a second read of the same packet finds the
     /// slot spent and fails, which is what fires `messageerror`.
     std::vector<std::shared_ptr<JsExotic>> transferred_ports;
+    /// The compiled WebAssembly modules this packet carries (Phase 1658),
+    /// shared rather than copied: a `Kind::WasmModule` node's `ref` indexes
+    /// here. The module is realm-independent code, so two realms in one
+    /// process can run it, which is what posting one to a worker means.
+    std::vector<std::shared_ptr<const wasm::Module>> modules;
 };
 
 /// A port is an EventTarget with one peer. Its queue uses the same neutral

@@ -996,4 +996,28 @@ void install_webassembly_builtins(JsEnvironment& global, std::shared_ptr<const s
     global.define("WebAssembly", wasm_object);
 }
 
+/// The structured clone algorithm's `WebAssembly.Module` (js-api §5.1: the
+/// interface is `[Serializable]`). The compiled code is shared, not copied:
+/// the clone is a second script object over the same `wasm::Module`, so a
+/// module posted to a frame or a worker runs there without recompiling and
+/// without the bytes ever being read again. Chromium 158 and Node v22.22.3
+/// both answer a module here; this engine refused it as a host object.
+std::shared_ptr<const wasm::Module> js_wasm_module_of(const JsValue& value) {
+    auto* exotic = exotic_of<ModuleObject>(value);
+    return exotic ? exotic->module : nullptr;
+}
+
+JsValue js_wasm_module_object(const std::shared_ptr<const wasm::Module>& module) {
+    JsValue object = bare_object(kModule);
+    fill_module(object, module);
+    return object;
+}
+
+bool js_wasm_module_clone(const JsValue& value, JsValue& out) {
+    const auto module = js_wasm_module_of(value);
+    if (!module) return false;
+    out = js_wasm_module_object(module);
+    return true;
+}
+
 }  // namespace litebird

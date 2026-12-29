@@ -18,6 +18,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <map>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -327,8 +328,10 @@ JsValue js_call(const JsValue& fn, const JsValue& this_val, const std::vector<Js
 /// object per call site per realm. `site` is the address of the tagged
 /// template's AST node; the tree-walker and the VM pass the same one, so the
 /// two paths hand the tag the same object for the same site.
-JsValue js_template_object_for(const void* site, const std::vector<JsValue>& cooked,
-                               const std::vector<JsValue>& raw);
+JsValue js_template_object_for(const void* site_text, uint32_t site_start,
+                               const std::vector<JsValue>& cooked,
+                               const std::vector<JsValue>& raw,
+                               std::shared_ptr<const std::string> keep_text);
 /// What `new` can be used on, a class can extend and `super(...)` can call:
 /// a function that is not an arrow function, a method, an async or a
 /// generator function, and not Function.prototype. Of the built-in functions
@@ -684,11 +687,17 @@ struct JsIntrinsics {
     std::vector<JsValue> intl_roots;
 
     /// §13.2.8 GetTemplateObject: the tagged template's object, one per call
-    /// site for as long as the realm exists. The key is the AST node of the
-    /// site, so a re-parse of the same text is a new location (what
-    /// cache-eval-inner-function grades) and one script's loop shares its
-    /// object. The values are rooted with the realm below.
-    std::unordered_map<const void*, JsValue> template_cache;
+    /// site for as long as the realm exists. The key is the site's source
+    /// text and its offset in it, so one script's loop shares its object and
+    /// a re-parse of the same text is a new location (what
+    /// cache-eval-inner-function grades). The entry keeps the text alive, so
+    /// no later parse can land on a dead site's key; the values are rooted
+    /// with the realm below.
+    struct TemplateCacheEntry {
+        JsValue object;
+        std::shared_ptr<const std::string> keep;
+    };
+    std::map<std::pair<const void*, uint32_t>, TemplateCacheEntry> template_cache;
 
     /// `AggregateError.prototype`, made the first time one is needed: the
     /// error types above are made in the constructor of this class, and this

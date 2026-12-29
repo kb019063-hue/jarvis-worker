@@ -2215,11 +2215,14 @@ void BytecodeCompiler::compile_expr(const Expr* expr, const std::string* name_hi
         } else {
             compile_expr(tte->tag.get());
         }
-        size_t site_idx = m_function->chunk.add_constant(JsValue::make_number(
-            static_cast<double>(reinterpret_cast<uintptr_t>(tte))));
-        if (site_idx > 255) throw std::runtime_error("Too many constants in one chunk (>255)");
+        const double text_key = static_cast<double>(reinterpret_cast<uintptr_t>(tte->source.get()));
+        size_t text_idx = m_function->chunk.add_constant(JsValue::make_number(text_key));
+        size_t offset_idx = m_function->chunk.add_constant(JsValue::make_number(tte->site_start));
+        if (text_idx > 255 || offset_idx > 255) throw std::runtime_error("Too many constants in one chunk (>255)");
         emit_opcode(OpCode::OpConstant);
-        emit_byte(static_cast<uint8_t>(site_idx));
+        emit_byte(static_cast<uint8_t>(text_idx));
+        emit_opcode(OpCode::OpConstant);
+        emit_byte(static_cast<uint8_t>(offset_idx));
         for (size_t i = 0; i < tte->cooked.size(); ++i) {
             if (i < tte->cooked_invalid.size() && tte->cooked_invalid[i]) {
                 emit_opcode(OpCode::OpUndefined);

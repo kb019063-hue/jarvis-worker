@@ -6212,7 +6212,8 @@ JsValue JsInterpreter::eval_tagged_template(const TaggedTemplateExpr* expr, cons
     for (const auto& s : expr->raw) raw.push_back(JsValue::make_string(s));
 
     std::vector<JsValue> args;
-    args.push_back(js_template_object_for(expr, cooked, raw));
+    args.push_back(js_template_object_for(expr->source.get(), expr->site_start,
+                                          cooked, raw, expr->source));
     for (const auto& e : expr->expressions) args.push_back(evaluate(e.get(), env));
     return js_call(fn, this_val, args);
 }

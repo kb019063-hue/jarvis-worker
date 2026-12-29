@@ -2739,6 +2739,10 @@ std::unique_ptr<Expr> JsParser::parse_template(std::unique_ptr<Expr> tag) {
         node->cooked_invalid = std::move(cooked_invalid);
         node->raw = std::move(raw);
         node->expressions = std::move(expressions);
+        if (m_source) {
+            node->source = m_source;
+            node->site_start = first.start;
+        }
         return node;
     }
 

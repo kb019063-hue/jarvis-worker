@@ -1130,11 +1130,14 @@ JsValue js_call(const JsValue& fn, const JsValue& this_val, const std::vector<Js
 /// `raw` is {writable: false, enumerable: false, configurable: false} and
 /// frozen as an array of its own, and the cache hands the same object back
 /// for the same site for as long as the realm exists.
-JsValue js_template_object_for(const void* site, const std::vector<JsValue>& cooked,
-                               const std::vector<JsValue>& raw) {
+JsValue js_template_object_for(const void* site_text, uint32_t site_start,
+                               const std::vector<JsValue>& cooked,
+                               const std::vector<JsValue>& raw,
+                               std::shared_ptr<const std::string> keep_text) {
     JsIntrinsics& realm = JsIntrinsics::get();
-    if (auto it = realm.template_cache.find(site); it != realm.template_cache.end()) {
-        return it->second;
+    const std::pair<const void*, uint32_t> key{site_text, site_start};
+    if (auto it = realm.template_cache.find(key); it != realm.template_cache.end()) {
+        return it->second.object;
     }
     JsValue strings = JsValue::make_array(cooked);
     JsValue raw_array = JsValue::make_array(raw);
@@ -1165,7 +1168,8 @@ JsValue js_template_object_for(const void* site, const std::vector<JsValue>& coo
     strings.define_property("raw", raw_array, PropertyMap::Hidden);
     freeze_array(raw_array);
     freeze_array(strings);
-    realm.template_cache.emplace(site, strings);
+    realm.template_cache.emplace(key,
+                                 JsIntrinsics::TemplateCacheEntry{strings, std::move(keep_text)});
     return strings;
 }
 
@@ -2836,7 +2840,7 @@ JsIntrinsics::JsIntrinsics() {
         for (auto& value : m_roots) roots.push_back(&value);
         for (auto& value : intl_roots) roots.push_back(&value);
         for (auto& entry : globals) roots.push_back(&entry.second);
-        for (auto& entry : template_cache) roots.push_back(&entry.second);
+        for (auto& entry : template_cache) roots.push_back(&entry.second.object);
         roots.push_back(&array_iterator_method);
         roots.push_back(&string_iterator_method);
     });

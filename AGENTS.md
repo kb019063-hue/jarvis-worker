@@ -854,7 +854,7 @@ was when the last watch ended.
 | | | | |
 | ~~**A multi-layer `background` keeps its relative urls, and a `border-image` shorthand is not read back in full**~~ **Done in Phases 963 and 1522** ([phase](docs/phases/963-computed-url-is-made-absolute.md), [phase](docs/phases/1522-a-border-image-shorthand-reads-back-in-full.md)) ([task](docs/tasks/963-a-layered-background-and-a-border-image-keep-their-text.md)) | | | |
 | | | | |
-| **Images are sampled bilinearly since Phase 382, and the two properties that choose it exist; since Phase 885 a footprint wider than the 64-tile-pixel bound takes a mip level, for `drawImage` and patterns alike, and a parallelogram-aware sampler for a shear's box remains open.** ([task](docs/tasks/images-are-sampled-bilinearly-since-phase-382-and-the-two.md)) | | | |
+| ~~**Images are sampled bilinearly since Phase 382, and the two properties that choose it exist; since Phase 885 a footprint wider than the 64-tile-pixel bound takes a mip level, for `drawImage` and patterns alike, and a parallelogram-aware sampler for a shear's box remains open.**~~ **Done in Phase 1581** ([task](docs/tasks/images-are-sampled-bilinearly-since-phase-382-and-the-two.md)) | | | |
 | | | | |
 | **`object-position` reads back the text that was written instead of a position: `center` where Chromium answers `center center` and `50% 50%`** ([task](docs/tasks/1552-object-position-is-read-back-as-a-position.md)) | | | |
 | | | | |

@@ -677,8 +677,6 @@ was when the last watch ended.
 | | | | |
 | ~~**A rule may not be inserted in front of an `@import`**~~ **Done in Phase 1541** — a style rule, a media rule, a `@supports`, a `@keyframes`, a `@font-face` or a `@container` asked for where an `@import` would end up behind it throws `HierarchyRequestError`; a `@layer` statement and another `@import` may still come first ([phase](docs/phases/1541-a-rule-may-not-be-inserted-in-front-of-an-import.md), [finding](docs/findings/1541-the-import-side-of-the-ordering-was-unchecked.md)) ([task](docs/tasks/1541-a-rule-may-not-be-inserted-in-front-of-an-import.md)) | | | |
 | | | | |
-| ~~**A JSON escape above U+007F is the character it names**~~ **Done in Phase 1488** — the private parser behind `fetch().json()`, a JSON module and an import map read `\uXXXX` as `?` above U+007F and `??` for a pair; a code point now, with the pair joined ([phase](docs/phases/1488-a-json-escape-above-u007f-is-the-character-it-names.md), [finding](docs/findings/1488-the-parser-wrote-a-question-mark.md)) ([task](docs/tasks/1488-a-json-escape-above-u007f-is-the-character-it-names.md)) | | | |
-| | | | |
 | ~~**An invalid token in a box shorthand leaves the others applied**~~ **Done in Phase 1382** ([phase](docs/phases/1382-an-invalid-token-in-a-box-shorthand-leaves-the-others-applied.md), [finding](docs/findings/1382-the-split-keeps-the-parts-that-parse.md)) ([task](docs/tasks/1344-an-invalid-token-in-a-box-shorthand-leaves-the-others-applied.md)) | | | |
 | | | | |
 | ~~**A lone `inherit` answers getComputedStyle, not the used style**~~ **Done in Phase 1388** ([phase](docs/phases/1388-a-lone-css-wide-keyword-answers-the-cascade.md), [finding](docs/findings/1388-a-lone-css-wide-keyword-never-reached-the-cascade.md)) ([task](docs/tasks/1344-a-lone-inherit-answers-getcomputedstyle-not-the-used-style.md)) | | | |
@@ -889,8 +887,6 @@ was when the last watch ended.
 | **Every waiting animation callback runs in one frame** ([task](docs/tasks/1476-every-waiting-animation-callback-runs-in-one-frame.md)) | | | |
 | | | | |
 | **`::before` and `::after` generate since Phase 215** ([task](docs/tasks/before-and-after-generate-since-phase-215.md)) | | | |
-| | | | |
-| ~~**Rust Book chapter title is not centered because an inline-block flex item shrinks to its content**~~ **Done in Phase 1554** ([phase](docs/phases/1554-rust-book-flex-title.md), [finding](docs/findings/1554-rust-book-flex-title.md)) ([task](docs/tasks/1554-rust-book-flex-title.md)) | | | |
 | | | | |
 | **The geometry a script reads disagrees with the painted layout.** ([task](docs/tasks/the-geometry-a-script-reads-disagrees-with-the-painted.md)) | | | |
 | | | | |

@@ -3315,6 +3315,75 @@ bool rtf_british(const std::string& locale) { return locale == "en-GB"; }
 // number's separators ("1.234,5"). Measured against Node v22.22.3.
 bool rtf_german(const std::string& locale) { return locale == "de" || locale == "de-DE"; }
 
+// fr and fr-FR: "il y a 2 jours" and "dans 2 jours" in long; "-2 j" and "+2 j" in
+// narrow; "il y a 2 j" with a no-break space in short. The long plural follows the
+// integer part (0 and 1 are singular). Measured against Node v22.22.3.
+bool rtf_french(const std::string& locale) { return locale == "fr" || locale == "fr-FR"; }
+
+std::string rtf_unit_text_fr(RtfStyle style, int unit, bool plural) {
+    if (style == RtfStyle::Long) {
+        static const char* one[] = {"seconde", "minute", "heure", "jour", "semaine", "mois", "trimestre", "an"};
+        static const char* many[] = {"secondes", "minutes", "heures", "jours", "semaines", "mois", "trimestres", "ans"};
+        return plural ? many[unit] : one[unit];
+    }
+    static const char* abbr[] = {"s", "min", "h", "j", "sem.", "m.", "trim.", "a"};
+    return abbr[unit];
+}
+
+// The auto words in French. `kind` is -2..2 for the rounded value, 3 for none.
+std::string rtf_auto_word_fr(RtfStyle style, int unit, int kind) {
+    if (unit == 0) return kind == 0 ? "maintenant" : "";
+    if (unit == 1) return kind == 0 ? "cette minute-ci" : "";
+    if (unit == 2) return kind == 0 ? "cette heure-ci" : "";
+    if (unit == 3) {
+        static const char* days[] = {"avant-hier", "hier", "aujourd’hui", "demain", "après-demain"};
+        return kind >= -2 && kind <= 2 ? days[kind + 2] : "";
+    }
+    if (kind < -1 || kind > 1) return "";
+    const int i = kind + 1;
+    if (unit == 4) {
+        static const char* w[] = {"la semaine dernière", "cette semaine", "la semaine prochaine"};
+        return w[i];
+    }
+    if (unit == 5) {
+        static const char* m[] = {"le mois dernier", "ce mois-ci", "le mois prochain"};
+        return m[i];
+    }
+    if (unit == 6) {
+        static const char* q[] = {"le trimestre dernier", "ce trimestre", "le trimestre prochain"};
+        return q[i];
+    }
+    if (style == RtfStyle::Long) {
+        static const char* y[] = {"l’année dernière", "cette année", "l’année prochaine"};
+        return y[i];
+    }
+    static const char* y[] = {"l’an dernier", "cette année", "l’an prochain"};
+    return y[i];
+}
+
+// The number as French writes it: a no-break narrow space for the group and a
+// comma for the decimal. `text` is the en-style magnitude ("1,234.5").
+void rtf_number_parts_fr(const std::string& text, int unit, std::vector<RtfPart>& parts) {
+    const std::size_t dot = text.find('.');
+    const std::string integer = text.substr(0, dot);
+    const std::string fraction = dot == std::string::npos ? "" : text.substr(dot + 1);
+    std::size_t start = 0;
+    bool first = true;
+    while (start <= integer.size()) {
+        const std::size_t comma = integer.find(',', start);
+        const std::string group = integer.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+        if (!first) parts.push_back({"group", "\xE2\x80\xAF", unit});
+        parts.push_back({"integer", group, unit});
+        first = false;
+        if (comma == std::string::npos) break;
+        start = comma + 1;
+    }
+    if (dot != std::string::npos) {
+        parts.push_back({"decimal", ",", unit});
+        parts.push_back({"fraction", fraction, unit});
+    }
+}
+
 std::string rtf_unit_text_de(RtfStyle style, int unit, bool plural) {
     struct Forms { const char* one; const char* many; };
     static const Forms long_forms[] = {{"Sekunde", "Sekunden"}, {"Minute", "Minuten"}, {"Stunde", "Stunden"},
@@ -3353,6 +3422,7 @@ std::string rtf_auto_word_de(int unit, int kind) {
 // The unit as the numeric pattern writes it.
 std::string rtf_unit_text(const std::string& locale, RtfStyle style, int unit, bool plural) {
     if (rtf_german(locale)) return rtf_unit_text_de(style, unit, plural);
+    if (rtf_french(locale)) return rtf_unit_text_fr(style, unit, plural);
     if (style == RtfStyle::Long) return std::string(kRtfUnits[unit]) + (plural ? "s" : "");
     if (rtf_british(locale)) {
         static const char* british[] = {"sec", "min", "hr", "day", "wk", "mo", "qtr", "yr"};
@@ -3374,6 +3444,7 @@ std::string rtf_unit_text(const std::string& locale, RtfStyle style, int unit, b
 std::string rtf_auto_word(const std::string& locale, RtfStyle style, int unit, int kind) {
     if (kind == 3) return "";
     if (rtf_german(locale)) return rtf_auto_word_de(unit, kind);
+    if (rtf_french(locale)) return rtf_auto_word_fr(style, unit, kind);
     if (kind == 2 || kind == -2) return "";
     if (unit == 0) return kind == 0 ? "now" : "";
     if (unit == 1 || unit == 2) return kind == 0 ? std::string("this ") + kRtfUnits[unit] : "";
@@ -3397,9 +3468,27 @@ std::string rtf_auto_word(const std::string& locale, RtfStyle style, int unit, i
 // is 0.002 and 1.0005 is 1, where NumberFormat, which rounds half away from
 // zero, writes 0.003 and 1.001. Measured against Node's answers.
 std::string rtf_magnitude(double magnitude) {
-    char buf[400];
-    const auto end = std::to_chars(buf, buf + sizeof buf, magnitude, std::chars_format::fixed).ptr;
-    const std::string digits(buf, end);
+    // The shortest round-trip digits, written out in fixed notation. (The fixed
+    // form of to_chars without a precision prints the binary value's exact
+    // digits for large numbers, which Node does not.)
+    char sci_buf[64];
+    const auto sci_end = std::to_chars(sci_buf, sci_buf + sizeof sci_buf, magnitude, std::chars_format::scientific).ptr;
+    const std::string sci(sci_buf, sci_end);
+    const std::size_t e_pos = sci.find('e');
+    const int exponent = std::stoi(sci.substr(e_pos + 1));
+    std::string mantissa;
+    for (std::size_t i = 0; i < e_pos; ++i) {
+        if (sci[i] != '.') mantissa += sci[i];
+    }
+    std::string digits;
+    if (exponent >= 0) {
+        const std::size_t int_len = static_cast<std::size_t>(exponent) + 1;
+        digits = mantissa.substr(0, std::min(int_len, mantissa.size()));
+        digits.resize(int_len, '0');
+        if (mantissa.size() > int_len) digits += "." + mantissa.substr(int_len);
+    } else {
+        digits = "0." + std::string(static_cast<std::size_t>(-exponent - 1), '0') + mantissa;
+    }
     const std::size_t dot = digits.find('.');
     std::string integer = dot == std::string::npos ? digits : digits.substr(0, dot);
     std::string fraction = dot == std::string::npos ? "" : digits.substr(dot + 1);
@@ -3490,6 +3579,26 @@ std::vector<RtfPart> rtf_format_parts(const RelativeTimeFormatState& state, doub
         }
     }
     const bool plural = number != "1";
+    if (rtf_french(state.locale)) {
+        std::string integer = number.substr(0, number.find('.'));
+        integer.erase(std::remove(integer.begin(), integer.end(), ','), integer.end());
+        const bool fr_plural = !(integer == "0" || integer == "1");
+        if (state.style == RtfStyle::Narrow) {  // "-2 j" and "+2 j"
+            parts.push_back({"literal", past ? "-" : "+", -1});
+            rtf_number_parts_fr(number, unit, parts);
+            parts.push_back({"literal", " " + rtf_unit_text_fr(state.style, unit, false), -1});
+        } else if (state.style == RtfStyle::Short) {  // "il y a 2 j", with a no-break space before s, min, h, j
+            parts.push_back({"literal", past ? "il y a " : "dans ", -1});
+            rtf_number_parts_fr(number, unit, parts);
+            const std::string gap = unit <= 3 ? std::string("\xC2\xA0") : std::string(" ");
+            parts.push_back({"literal", gap + rtf_unit_text_fr(state.style, unit, false), -1});
+        } else {
+            parts.push_back({"literal", past ? "il y a " : "dans ", -1});
+            rtf_number_parts_fr(number, unit, parts);
+            parts.push_back({"literal", " " + rtf_unit_text_fr(state.style, unit, fr_plural), -1});
+        }
+        return parts;
+    }
     if (german) {  // "vor 2 Tagen" and "in 2 Tagen": the word comes first, nothing after the unit
         parts.push_back({"literal", past ? "vor " : "in ", -1});
         rtf_number_parts(number, unit, parts, true);
@@ -3542,9 +3651,10 @@ RelativeTimeFormatState rtf_state_of(const char* what) {
 std::string rtf_locale(const std::vector<std::string>& requested) {
     if (requested.empty()) return "en-US";
     const std::string& first = requested.front();
-    if (first == "en" || first == "en-US" || first == "en-GB" || first == "de" || first == "de-DE") return first;
+    if (first == "en" || first == "en-US" || first == "en-GB" || first == "de" || first == "de-DE" ||
+        first == "fr" || first == "fr-FR") return first;
     js_throw_range_error("Intl.RelativeTimeFormat: the locale \"" + first +
-                         "\" is not built yet; only en, en-US, en-GB, de and de-DE are");
+                         "\" is not built yet; only en, en-US, en-GB, de, de-DE, fr and fr-FR are");
 }
 
 JsValue construct_relative_time_format(Args args, JsObject* fallback) {

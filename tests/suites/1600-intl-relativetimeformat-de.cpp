@@ -1289,7 +1289,7 @@ TEST(intl_relativetimeformat_formats_de_as_node_does) {
             eq('narrow options', JSON.stringify(new Intl.RelativeTimeFormat('de-DE', { style: 'narrow', numeric: 'auto' }).resolvedOptions()),
                '{"locale":"de-DE","style":"narrow","numeric":"auto","numberingSystem":"latn"}');
             eq('refuses ja', threw(RangeError, () => new Intl.RelativeTimeFormat('ja')), 'ok');
-            eq('refuses fr', threw(RangeError, () => new Intl.RelativeTimeFormat('fr')), 'ok');
+            eq('refuses es', threw(RangeError, () => new Intl.RelativeTimeFormat('es')), 'ok');
             eq('unit RangeError', threw(RangeError, () => rtf('long', 'always').format(1, 'fortnight')), 'ok');
 
             if (failures.length) return 'FAIL ' + failures.join(' | ');

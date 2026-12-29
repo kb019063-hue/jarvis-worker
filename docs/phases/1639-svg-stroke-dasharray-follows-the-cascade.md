@@ -53,6 +53,8 @@ non-negative range and its evaluated result is clamped to that range.
 - The related suites 1366, 1428, 1431, 1471, 1521 and 1595 each passed when
   run separately with their own suite files.
 - `make -j2 all` — **Build complete: build/litebird**.
+- `make js-conformance && make dom-conformance` — **JavaScript 1202/1203** with
+  zero crashes or timeouts, and **DOM 678/678** with zero crashes or timeouts.
 - `python3 tools/ci/check_suites.py` — the new suite has the required one-file,
   one-`TEST` shape; the check passed.
 - `git diff --check` — passed.

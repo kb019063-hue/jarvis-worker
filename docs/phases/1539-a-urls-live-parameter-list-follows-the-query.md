@@ -112,7 +112,17 @@ part no check reads.
    word was wrong for eleven days, and every reader who took it at face value would
    have gone to `src/net/UrlParser.cpp` to add stripping that already existed.
    `tests/wpt/README.md` keeps the paragraph so the next `url/` reader starts here.
-2. **A landed family is still a queue.** Phase 1457's job was to vendor and describe;
+2. **Chromium 158 is on the old side of this rule, and the change ships anyway.**
+   Virel's trial of this head found the reference engine answering
+   `url.search = "\ta=1&\nb=2\r"` with `[["\ta","1"],["\nb","2\r"]]` — parsed
+   before stripping, exactly what the retired lines did — while the standard and
+   `url-setters-stripping.any.js` want `[["a","1"],["b","2"]]`. The old shortcut was
+   therefore a reasonable engine, not a slip; it goes because this repository is graded
+   by WPT and by `docs/rules/landing.md`'s standing word that the standard leads where
+   they differ. Both measures are queued for Lander, and
+   [finding 1539](../findings/1539-the-word-named-the-test-file-not-the-cause.md) keeps
+   the argument.
+3. **A landed family is still a queue.** Phase 1457's job was to vendor and describe;
    the description was the point. Re-reading what it listed — not vendoring the next
    directory — is what turned 588 rows into a fixed rule. `docs/tasks/1440-…md` now
    says so, and names the hazard: a word is usually named after the test file.

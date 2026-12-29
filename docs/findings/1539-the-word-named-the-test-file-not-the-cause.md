@@ -56,6 +56,26 @@ Had the word been taken at face value, the fix would have been sought in
 have stayed listed forever as a description of an engine that does not behave that way. The
 cost of a wrong word is not the count; it is the next reader's destination.
 
+## Where the reference engine disagrees, and why this still ships
+
+Virel trialed this head against **Chromium 158.0.0** on 29 December and the
+reference engine is the one that fails: for `url.search = "\ta=1&\nb=2\r"` it
+answers `searchParams` as `[["\ta","1"],["\nb","2\r"]]` — parsed from the
+argument before the query state removed anything, which is precisely what the four
+retired lines in `src/js/DomUrlBindings.cpp` did. The standard and its own suite
+answer `[["a","1"],["b","2"]]`, which is what this head now does, and
+`url-setters-stripping.any.js` goes 284/320 → 320/320 with it.
+
+So the old shortcut was not invented: it matched a shipping engine, and that is
+worth saying plainly rather than pretending the code was simply wrong. It still
+goes, on the standing word about exactly this case — *"we are not copying chromium
+exactly so some part will differ… so think about it"* (`docs/rules/landing.md`,
+"Where the standard leads", the person, 11 December 2026). The thinking here: the
+suite this repository is measured by is WPT's, `WPT_FLOOR` counts it, and a listing
+word that describes the standard while the code matches Chromium would mislead the
+next reader twice over — once about the cause, once about which side is intended.
+Both figures are queued for Lander rather than settled by this phase.
+
 ## Still open
 
 Re-reading the same table for this head found three further rows that are not `url/`'s at

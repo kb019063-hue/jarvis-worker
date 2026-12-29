@@ -25,8 +25,9 @@ SRCS = src/common/Color.cpp \
        src/dom/Document.cpp \
        src/dom/ImportMap.cpp \
        src/dom/Comment.cpp \
-       src/dom/ShadowRoot.cpp \
-       src/dom/CustomElementRegistry.cpp \
+      src/dom/ShadowRoot.cpp \
+      src/dom/AccessibleRole.cpp \
+      src/dom/CustomElementRegistry.cpp \
        src/dom/IntersectionObserver.cpp \
        src/dom/ResizeObserver.cpp \
        src/dom/History.cpp \
@@ -121,6 +122,7 @@ SRCS = src/common/Color.cpp \
        src/js/IndexedDb.cpp \
        src/js/Worker.cpp \
        src/js/ServiceWorker.cpp \
+       src/js/DomWebrtcBindings.cpp \
        src/js/DomBindings.cpp \
        src/js/DomEventBindings.cpp \
        src/js/DomNodeBindings.cpp \

@@ -2654,6 +2654,49 @@ bool StyleResolver::matches_selector(const std::shared_ptr<Element>& element, co
     return match_selector_impl(element, selector, nullptr);
 }
 
+bool StyleResolver::part_name_of(const Selector& selector, std::string& name) {
+    if (!selector.has_pseudo_element || selector.parts.empty()) return false;
+    const auto& pcs = selector.parts.back().pseudo_classes;
+    for (std::size_t i = 0; i < pcs.size(); ++i) {
+        if (pcs[i].name != "part") continue;
+        // A pseudo-class written after `::part()` answers for the part element,
+        // a state this cascade does not hold yet (the script matcher refuses
+        // such a selector too): the rule is no part rule, rather than one that
+        // asks the host.
+        if (i + 1 != pcs.size()) return false;
+        // The argument is the one identifier the parser read; spaces around
+        // it are not part of the name.
+        name.clear();
+        for (const char c : pcs[i].argument) {
+            if (c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != '\f') name += c;
+        }
+        return !name.empty();
+    }
+    return false;
+}
+
+bool StyleResolver::matches_part_of_host(const std::shared_ptr<Element>& host, const Selector& selector,
+                                         Specificity* out_spec) const {
+    if (selector.parts.empty() || !host) return false;
+    Selector plain = selector;
+    plain.has_pseudo_element = false;
+    plain.pseudo_element = 0;
+    // The `::part(...)` entry is the subject's last pseudo, and the host is
+    // matched without it.
+    auto& pcs = plain.parts.back().pseudo_classes;
+    for (std::size_t i = pcs.size(); i > 0; --i) {
+        if (pcs[i - 1].name == "part") {
+            pcs.erase(pcs.begin() + static_cast<long>(i - 1));
+            break;
+        }
+    }
+    Specificity spec;
+    if (!match_selector_impl(host, plain, &spec)) return false;
+    spec.tags += 1; // Selectors 4 §17: a pseudo-element is a type selector
+    if (out_spec) *out_spec = spec;
+    return true;
+}
+
 /// `matches_selector` for a selector that names a pseudo-element: the element
 /// it belongs to is matched by everything *except* that pseudo-element. Phase
 /// 215; `match_selector_impl` refuses every `::` selector, which is right for
@@ -9281,6 +9324,10 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         // True for a `:host` rule of the element's own shadow tree (CSS Scoping 1
         // §3.3): the tree context is compared before the tier and the layer.
         bool from_host_tree{false};
+        // True for a `::part()` rule of the host's tree, an outer context to
+        // the element's own (CSS Shadow Parts §3): for a normal declaration it
+        // wins over the shadow's rules, for `!important` it loses to them.
+        bool from_outer_tree{false};
     };
     std::vector<MatchedRule> matched;
 
@@ -9401,6 +9448,68 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         }
     }
 
+    // `::part(name)` (CSS Shadow Parts §3): a rule of the host's own tree,
+    // written `host::part(name)`, styles the element of this shadow tree
+    // whose `part` names `name`, when the host matches what precedes the
+    // `::part`. It is an outer context to the element's own rules: its
+    // normal declarations beat them whatever their specificity, and its
+    // `!important` ones lose to them (CSS Scoping 1 §3.3).
+    if (shadow_scope && element->has_attribute("part")) {
+        const std::shared_ptr<Element> host = shadow_scope->host();
+        if (host) {
+            std::vector<std::string> wanted;
+            std::string token;
+            for (const char c : element->get_attribute("part") + " ") {
+                if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') {
+                    if (!token.empty()) wanted.push_back(token);
+                    token.clear();
+                } else {
+                    token += c;
+                }
+            }
+            // The host's tree decides which sheets speak: its shadow root,
+            // or the document's sheets when the host is in the document.
+            ShadowRoot* host_scope = nullptr;
+            for (auto p = host->parent(); p && !host_scope; p = p->parent()) {
+                if (p->is_document_fragment()) host_scope = dynamic_cast<ShadowRoot*>(p.get());
+            }
+            const std::vector<StyleSheet>& outer = host_scope ? host_scope->parsed_stylesheets() : m_author_sheets;
+            for (const auto& sheet : outer) {
+                for (const auto& rule : sheet.rules) {
+                    bool media_matches = true;
+                    for (const auto& mq : rule.media_queries) {
+                        if (!mq.matches(m_viewport_width, m_viewport_height, "screen", device_width(), device_height())) {
+                            media_matches = false;
+                            break;
+                        }
+                    }
+                    if (!media_matches) continue;
+                    if (!container_queries_match(host, rule.container_queries)) continue;
+                    for (const auto& sel : rule.selectors) {
+                        std::string name;
+                        if (!part_name_of(sel, name)) continue;
+                        if (std::find(wanted.begin(), wanted.end(), name) == wanted.end()) continue;
+                        Specificity spec;
+                        if (!matches_part_of_host(host, sel, &spec)) continue;
+                        const int rank = layer_rank(rule.layer_name);
+                        for (const auto& decl : rule.declarations) {
+                            int tier = 0;
+                            int lkey = 0;
+                            if (!decl.important) {
+                                tier = (rank >= 0) ? 1 : 2;
+                                lkey = (rank >= 0) ? rank : 0;
+                            } else {
+                                tier = (rank < 0) ? 4 : 5;
+                                lkey = (rank < 0) ? 0 : -rank;
+                            }
+                            matched.push_back({tier, lkey, spec, order++, &decl, false, true});
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // Stable sort by origin and importance, tree context, cascade tier (layer),
     // layer order, specificity, then source order. Context comes before the
     // layer and specificity (CSS Cascade 5 §6.1, CSS Scoping 1 §3.3): for normal
@@ -9411,12 +9520,17 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         auto bucket = [](int tier) { return tier == 0 ? 0 : (tier >= 4 ? 2 : 1); };
         const int ba = bucket(a.tier), bb = bucket(b.tier);
         if (ba != bb) return ba < bb;
-        if (a.from_host_tree != b.from_host_tree) {
-            const bool important = ba == 2;
-            const int ra = important ? (a.from_host_tree ? 1 : 0) : (a.from_host_tree ? 0 : 1);
-            const int rb = important ? (b.from_host_tree ? 1 : 0) : (b.from_host_tree ? 0 : 1);
-            return ra < rb;
-        }
+        // The tree context: a `:host` rule of the element's own tree ranks
+        // below the element's own rules for a normal declaration and above
+        // them for `!important`; a `::part()` rule of the host's tree ranks
+        // the other way round.
+        const bool important = ba == 2;
+        const auto context = [important](const MatchedRule& m) {
+            if (m.from_host_tree) return important ? 2 : 0;
+            if (m.from_outer_tree) return important ? 0 : 2;
+            return 1;
+        };
+        if (context(a) != context(b)) return context(a) < context(b);
         if (a.tier != b.tier) return a.tier < b.tier;
         if (a.layer_key != b.layer_key) return a.layer_key < b.layer_key;
         if (a.spec == b.spec) return a.order < b.order;

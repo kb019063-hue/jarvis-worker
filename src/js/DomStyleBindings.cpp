@@ -11353,6 +11353,9 @@ struct Matched {
     /// before the specificity is compared; for the author origin's
     /// `!important` declarations the order is the other way round.
     std::vector<int> css_layer;
+    /// True for a `::part()` rule of the host's tree (CSS Shadow Parts §3): an
+    /// outer context to the element's own rules (CSS Scoping 1 §3.3).
+    bool from_outer_tree{false};
 };
 
 // ---------------------------------------------------------------------------
@@ -11648,10 +11651,19 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
     // A generic lambda that calls itself, not a std::function: this runs once
     // per rule of every sheet for every element, and the indirection of a
     // std::function was most of what the cascade cost over a flat sheet.
+    // `::part()` (CSS Shadow Parts §3): while `outer_parts_mode` is set, the
+    // sheets walked are the host's tree, and the only rules that count are the
+    // ones whose subject is a `::part()` of one of `outer_part_names`, matched
+    // by the shadow host `outer_part_host` (in its own tree `outer_part_tree`).
+    bool outer_parts_mode = false;
+    std::vector<std::string> outer_part_names;
+    const Element* outer_part_host = nullptr;
+    const Element* outer_part_tree = nullptr;
     auto consider_style = [&](auto& self, const SheetRule& rule, int layer, const std::vector<int>& css_layer) -> void {
         // A nested at-rule group is asked here as the sheet's own are below:
         // its condition decides, and its children are looked into where it
         // was written. A group nested in a group is asked the same way.
+        const Element& query_element = outer_parts_mode ? *outer_part_host : element;
         if (rule.is_media()) {
             if (media_rule_matches(rule, owner_doc, viewport_width, viewport_height,
                                    device_width, device_height)) {
@@ -11668,9 +11680,24 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
             return;
         }
         if (rule.is_container()) {
-            if (container_rule_matches(realm, rule, element)) {
+            if (container_rule_matches(realm, rule, query_element)) {
                 for (const auto& child : rule.children)
                     if (child) self(self, *child, layer, css_layer);
+            }
+            return;
+        }
+        if (outer_parts_mode) {
+            const long specificity = rule.selector.matching_specificity_for_part(
+                *outer_part_host, outer_part_names, nullptr, outer_part_tree, true);
+            if (specificity >= 0) {
+                for (const auto& declaration : rule.declarations) {
+                    matched.push_back({declaration.important ? layer + 3 : layer, specificity, &declaration});
+                    matched.back().css_layer = css_layer;
+                    matched.back().from_outer_tree = true;
+                }
+            }
+            for (const auto& nested : rule.nested) {
+                if (nested) self(self, *nested, layer, css_layer);
             }
             return;
         }
@@ -11927,6 +11954,45 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         }
     }
 
+    // `::part()` (CSS Shadow Parts §3): an element of a shadow tree whose
+    // `part` names a part is styled by the rules of the host's tree that name
+    // it. Those sheets are the host's own tree's, collected the way the tree of
+    // the element was, and walked in `outer_parts_mode` only.
+    if (pseudo_element.empty() && !element.is_foreign() && element.has_attribute("part")) {
+        const auto* shadow = dynamic_cast<const ShadowRoot*>(root);
+        const std::shared_ptr<Element> host = shadow ? shadow->host() : nullptr;
+        const Node* outer_root = host ? tree_root_of(*host) : nullptr;
+        if (outer_root) {
+            std::string token;
+            for (const char c : element.get_attribute("part") + " ") {
+                if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') {
+                    if (!token.empty()) outer_part_names.push_back(token);
+                    token.clear();
+                } else {
+                    token += c;
+                }
+            }
+            if (!outer_part_names.empty()) {
+                outer_part_host = host.get();
+                outer_part_tree = tree_host_of(*host);
+                outer_parts_mode = true;
+                style_elements_of(realm, *outer_root);
+                for (std::size_t i = 0; i < part.style_sheets.size(); ++i) {
+                    const Element* owner = i < part.style_elements.size() ? part.style_elements[i].get() : nullptr;
+                    if (owner) {
+                        if (const std::string* type = owner->attribute("type")) {
+                            if (!DocumentStyles::is_css_type_attr(*type)) continue;
+                        }
+                        if (part.is_disabled(part.style_sheets[i].get())) continue;
+                        if (!media_text_matches(part.style_sheets[i]->media_text, owner_doc)) continue;
+                    }
+                    collect(*part.style_sheets[i], 1);
+                }
+                outer_parts_mode = false;
+            }
+        }
+    }
+
     // What a script adopted (`document.adoptedStyleSheets`), after the
     // document's own sheets, which is the order CSSOM gives them: a later
     // adopted rule beats an earlier one at equal specificity, and both beat
@@ -12107,14 +12173,19 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
             if (important ? layer_below(a.css_layer, b.css_layer) : layer_below(b.css_layer, a.css_layer))
                 return false;
         }
-        if (a.from_host_tree != b.from_host_tree) {
-            // CSS Scoping 1 §3.3, at an equal layer: for a normal
-            // declaration the outer tree wins, for an `!important` one the
-            // inner tree wins — the host-tree rule sorts first in the one
-            // case and last in the other, and every other comparison is as
-            // it was.
+        if (a.from_host_tree != b.from_host_tree || a.from_outer_tree != b.from_outer_tree) {
+            // CSS Scoping 1 §3.3, at an equal layer: for a normal declaration
+            // the outer tree wins and for an `!important` one the inner tree
+            // wins. A `:host` rule of the element's own tree ranks as the
+            // inner tree and a `::part()` rule of the host's tree as the outer
+            // one; every other comparison is as it was.
             const bool important = a.layer >= 3;
-            return important ? b.from_host_tree : a.from_host_tree;
+            const auto context = [important](const Matched& m) {
+                if (m.from_host_tree) return important ? 2 : 0;
+                if (m.from_outer_tree) return important ? 0 : 2;
+                return 1;
+            };
+            if (context(a) != context(b)) return context(a) < context(b);
         }
         return a.specificity < b.specificity;
     });

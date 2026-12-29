@@ -73,6 +73,15 @@ items; the element's own rectangle and the flex row did not.
 - `--dump-layout` on the measured pages above: every split form answers the
   one-item column; the separate-children control is unchanged at
   `78.27 × 30`.
+- The rest of the done list, on this head: `make conformance` 1,973/1,973;
+  `make js-conformance` 1,202/1,203 (0 crashes, 0 timeouts);
+  `make dom-conformance` 678/678; `make url-conformance` 1,188/1,188;
+  `make xml-conformance` 1,718/1,718 (2,585 documents);
+  `make wpt` 19,735/20,800 subtests in 507 files, 1,065 listed failures,
+  **0 unlisted**; `make diff-trees` 1,500 trees equal in each of its four
+  runs; `make diff-xml` 4,000 documents, 0 DIFFER, and 3,000/3,000 round
+  trips. `make fuzz` wants the sanitizer build, which is CI's here (see the
+  pull request for the own-suite sanitizer run).
 
 ## What is still open
 

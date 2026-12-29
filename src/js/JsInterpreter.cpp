@@ -1399,7 +1399,8 @@ void JsInterpreter::init_builtins() {
                  {"IDBObjectStore", idb_globals.store_ctor},
                  {"IDBRequest", idb_globals.request_ctor},
                  {"IDBOpenDBRequest", idb_globals.open_request_ctor},
-                 {"IDBVersionChangeEvent", idb_globals.version_change_event_ctor}}) {
+                 {"IDBVersionChangeEvent", idb_globals.version_change_event_ctor},
+                 {"IDBKeyRange", idb_globals.key_range_ctor}}) {
             m_global_env->define(name, value);
             win_obj.set_property(name, value);
         }

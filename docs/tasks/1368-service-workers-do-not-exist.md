@@ -48,8 +48,18 @@ the active worker controls no client and otherwise waits. `register()`
 runs the same comparison. The suite is
 `tests/suites/1542-service-workers-update-their-scripts.cpp`.
 
-**Still open:** the rest, in an order where each can land alone:
-5. **Messages and clients**: `postMessage` both ways, `clients.matchAll`.
+**Messages and clients since Phase 1570**
+([phase](../phases/1570-service-workers-exchange-messages-with-their-pages.md),
+[finding](../findings/1570-a-workers-reply-went-to-the-wrong-page.md)):
+`postMessage` both ways with structured clone and transferred ports,
+`message` events whose `source` is the page's `Client` (from the worker) or
+the `ServiceWorker` (from the container), `clients.matchAll` and
+`clients.get`, `Client`/`WindowClient` with `focus()` and a record-only
+`navigate()`, `FetchEvent.clientId`, and the lifecycle verb that was missing,
+`registration.unregister()`. The suite is
+`tests/suites/1570-service-workers-exchange-messages.cpp`.
+
+**Still open:**
 6. **The disk**: registrations and caches that are there after a restart, one
    directory for each origin, with a limit.
 

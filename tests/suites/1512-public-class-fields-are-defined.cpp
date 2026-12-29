@@ -138,13 +138,14 @@ TEST(public_class_fields_are_defined_not_set) {
             !!typeError(function () { new F(); }) && !!typeError(function () { new D(); });
     });
 
-    // Private names on a closed object still install (Phase 651, Chromium
-    // 158 measured): the pinned test262 nonextensible cases are ahead of
-    // the reference browser and are not this phase's to change.
-    check('a private field on a closed object is still installed', function () {
+    // Private names on a closed object refuse since #1679: the check
+    // Phase 651 measured Chromium lacking is now the pinned suite's ask
+    // (PrivateFieldAdd step 2), so the subclass field is a TypeError.
+    // Suite 1679 covers the method, accessor, and initializer shapes.
+    check('a private field on a closed object is refused', function () {
         class B { constructor() { Object.preventExtensions(this); } }
         class D extends B { #p = 42; get() { return this.#p; } }
-        return new D().get() === 42;
+        return !!typeError(function () { new D(); });
     });
 
     return failures.join('\n') + (checks ? '' : 'no checks ran');

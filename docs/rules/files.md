@@ -157,6 +157,21 @@ session's), and
 `URL_FLOOR` and `WPT_FLOOR` in the Makefile, which it also maintains: a floor
 that would go down is a regression, and it is reported instead.
 
+A new source file goes into `SRCS` in the Makefile, and `make check-srcs` is what
+means it. The engine's objects come from one hand-maintained block (`SRCS = src/...
+\` and its continuation lines), and for as long as this repository had 142 files under
+`src/` nothing compared that list with the directory — not `AGENTS.md`, not `docs/rules/`,
+not any `make check-*`, not CI. Both ways the fault is silent and expensive: a file in
+`src/` and not in the list compiles for whoever wrote it, because their own tests link it
+in, and does nothing in anyone else's binary; and six names lost from the block, which is
+what `git checkout <older-commit> -- Makefile` during a conflict resolution does without
+saying anything, fail at the linker with undefined symbols that name no file and point at
+nothing near the list (CI lot 52141293196). `tools/ci/check_srcs.py` reports `NOT BUILT`,
+`NOT ON DISK` and `LISTED TWICE`, and it is the second step of the build job so the answer
+comes before the objects do. A source with a rule of its own (`src/main.cpp`, whose object
+line names it) is built and is not a finding; a commented-out mention is not. Six names
+lost from the real Makefile is the self-test's worst case, and the guard prints all six.
+
 A number without a marker is history — a phase write-up quoting the figure of
 its own day — and history is left alone. `ARCHITECTURE.md` and `AUDIT.md` are
 frozen append targets, so their rows are not marked either.

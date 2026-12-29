@@ -47,6 +47,8 @@
 #include "litebird/js/JsInterpreter.hpp"
 #include "litebird/js/JsString.hpp"
 #include "litebird/render/GraphemeBounds.hpp"
+#include "litebird/js/RegExpUnicodeTables.hpp"
+#include "litebird/render/WordBounds.hpp"
 #include "litebird/js/StringUnicodeTables.hpp"
 
 #include <algorithm>
@@ -2397,6 +2399,7 @@ int compare_or_throw(const CollatorState& state, const JsValue& left, const JsVa
 
 struct SegmenterState : JsExotic {
     std::string locale{"en-US"};
+    std::string granularity{"grapheme"};
 };
 
 // One call to segment(): the UTF-16 text and the boundaries of its grapheme
@@ -2405,6 +2408,7 @@ struct SegmentsState : JsExotic {
     JsString input;
     std::u16string text;
     std::vector<std::size_t> bounds;
+    bool word{false};  // `granularity: "word"`: the data object carries `isWordLike`
 };
 
 std::string read_segmenter_granularity(const JsValue& options) {
@@ -2415,10 +2419,10 @@ std::string read_segmenter_granularity(const JsValue& options) {
     const JsValue granularity = options.get_property("granularity");
     if (granularity.is_undefined()) return "grapheme";
     const std::string text = js_to_string(granularity);
-    if (text == "grapheme") return text;
-    if (text == "word" || text == "sentence") {
+    if (text == "grapheme" || text == "word") return text;
+    if (text == "sentence") {
         js_throw_range_error("Intl.Segmenter granularity \"" + text +
-                             "\" is not supported yet; only \"grapheme\" is");
+                             "\" is not supported yet; \"grapheme\" and \"word\" are");
     }
     js_throw_range_error("Value " + text + " out of range for Intl.Segmenter options property granularity");
 }
@@ -2441,7 +2445,7 @@ JsValue construct_segmenter(Args args, JsObject* fallback) {
 
     SegmenterState state;
     const std::vector<std::string> requested = canonical_locales(locales_arg);
-    read_segmenter_granularity(options_arg);
+    state.granularity = read_segmenter_granularity(options_arg);
     state.locale = resolve_locale(requested);
 
     JsObject* cell = Heap::default_heap().allocate_object();
@@ -2459,6 +2463,22 @@ SegmenterState* segmenter_of(const char* what) {
     return state;
 }
 
+// `isWordLike`'s question: is the code point Alphabetic, or a decimal digit?
+// Node answers ICU's question, which is Alphabetic (`漢`, `ひ`, `ก`, `α`) or a
+// decimal digit (`5`, `٣`) -- not `²` or `½`, which are Neither in
+// General_Category, and not `_`, which is only an ExtendNumLet.
+bool is_word_like_code_point(uint32_t cp) {
+    const auto in = [cp](const char* name) {
+        const auto prop = regexp_unicode::lookup_unicode_property("", name, false);
+        for (std::size_t i = 0; i < prop.ranges.count; ++i) {
+            if (cp < prop.ranges.data[i].lo) return false;
+            if (cp <= prop.ranges.data[i].hi) return true;
+        }
+        return false;
+    };
+    return in("Alphabetic") || in("Nd");
+}
+
 // The segment data object for cluster `k`: { segment, index, input }.
 JsValue make_segment_data(const SegmentsState& st, std::size_t k) {
     const std::size_t begin = st.bounds[k];
@@ -2470,6 +2490,30 @@ JsValue make_segment_data(const SegmentsState& st, std::size_t k) {
                             PropertyMap::Default);
     element.define_property("index", JsValue::make_number(static_cast<double>(begin)), PropertyMap::Default);
     element.define_property("input", JsValue::make_string(st.input), PropertyMap::Default);
+    if (st.word) {
+        // ECMA-402 §19.1.2: `isWordLike` is on the data object for `word`
+        // granularity and nowhere else. Node's answer is ICU's: a segment is
+        // word-like when it holds a character that is Alphabetic or a digit --
+        // `_` alone is not, `3.14` is, and a Han character is, which is why
+        // this asks the property tables rather than the word classes.
+        bool word_like = false;
+        for (std::size_t i = begin; i < end;) {
+            const char16_t c = st.text[i];
+            uint32_t cp = c;
+            std::size_t width = 1;
+            if (c >= 0xD800 && c <= 0xDBFF && i + 1 < end && st.text[i + 1] >= 0xDC00 &&
+                st.text[i + 1] <= 0xDFFF) {
+                cp = 0x10000u + ((static_cast<uint32_t>(c) - 0xD800u) << 10) + (st.text[i + 1] - 0xDC00);
+                width = 2;
+            }
+            if (is_word_like_code_point(cp)) {
+                word_like = true;
+                break;
+            }
+            i += width;
+        }
+        element.define_property("isWordLike", JsValue::make_boolean(word_like), PropertyMap::Default);
+    }
     return element;
 }
 // ---------------------------------------------------------------------------
@@ -3915,11 +3959,16 @@ void install_intl_builtins(JsEnvironment& global) {
     });
 
     js_define_method(segmenter_proto, "segment", 1, [segments_proto](Args args) {
-        segmenter_of("segment");
+        const SegmenterState* state = segmenter_of("segment");
         auto st = std::make_shared<SegmentsState>();
         st->input = js_to_js_string(args.empty() ? JsValue::make_undefined() : args[0]);
         st->text = Utf16View(st->input).copy();
-        grapheme_bounds(st->text, st->bounds);
+        st->word = state && state->granularity == "word";
+        if (st->word) {
+            word_bounds(st->text, st->bounds);
+        } else {
+            grapheme_bounds(st->text, st->bounds);
+        }
         JsObject* cell = Heap::default_heap().allocate_object();
         cell->prototype = segments_proto;
         cell->exotic = st;
@@ -3930,7 +3979,7 @@ void install_intl_builtins(JsEnvironment& global) {
         const SegmenterState* state = segmenter_of("resolvedOptions");
         JsValue out = JsValue::make_object();
         out.define_property("locale", JsValue::make_string(state->locale), PropertyMap::Default);
-        out.define_property("granularity", JsValue::make_string("grapheme"), PropertyMap::Default);
+        out.define_property("granularity", JsValue::make_string(state->granularity), PropertyMap::Default);
         return out;
     });
 

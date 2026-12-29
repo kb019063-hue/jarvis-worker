@@ -698,6 +698,8 @@ was when the last watch ended.
 | | | | |
 | [Accessibility beyond Element’s ARIA string reflection](docs/tasks/1421-accessibility-beyond-aria-strings.md) | `src/js/DomElementBindings.cpp`, `src/js/DomHtmlBindings.cpp`, `include/litebird/dom/Element.hpp` | Phase 1421 | L |
 | | | | |
+| **A CSSOM rewrite after restoring style keeps the rounded integer** ([task](docs/tasks/1533-a-cssom-rewrite-after-restoring-style-keeps-the-rounded-integer.md)) | | | |
+| | | | |
 | **`font-variant`'s other components are dropped** ([task](docs/tasks/1349-small-caps-a-font-does-not-have.md)) | | [phase 1349](docs/phases/1349-font-variant-caps-asks-the-font-for-its-caps.md), [phase 1395](docs/phases/1395-small-caps-a-font-does-not-have-are-synthesized.md), [phase 1487](docs/phases/1487-font-feature-settings-asks-the-font-for-its-caps.md) (the raw tags), [phase 1506](docs/phases/1506-canvas-synthesised-caps-paint-at-the-size-they-measure.md) | found by 1349 |
 | | | | |
 | **The objects a tree hands out, by three implementations** ([task](docs/tasks/913-the-objects-a-tree-hands-out.md)) | | | |
@@ -838,6 +840,8 @@ was when the last watch ended.
 | | | | |
 | **Images are sampled bilinearly since Phase 382, and the two properties that choose it exist; since Phase 885 a footprint wider than the 64-tile-pixel bound takes a mip level, for `drawImage` and patterns alike, and a parallelogram-aware sampler for a shear's box remains open.** ([task](docs/tasks/images-are-sampled-bilinearly-since-phase-382-and-the-two.md)) | | | |
 | | | | |
+| **`object-position` reads back the text that was written instead of a position: `center` where Chromium answers `center center` and `50% 50%`** ([task](docs/tasks/1552-object-position-is-read-back-as-a-position.md)) | | | |
+| | | | |
 | **AVIF still pictures read their alpha auxiliary item since Phase 1441; grids, animations and `irot`/`imir`/`clap` stay refused** ([task](docs/tasks/1441-avif-still-pictures-alpha-grids-animations.md)) | `src/render/AvifContainer.cpp`, `src/render/ImageDecoder.cpp` | [phase 1441](docs/phases/1441-avif-alpha-auxiliary-item.md) | The alpha channel matched libheif sample for sample on every fixture; the trailing-bit strictness defect the fixtures route around is recorded in the phase file for a future pull request |
 | | | | |
 | **Canvas `filter` exists since Phase 406** ([task](docs/tasks/canvas-filter-exists-since-phase-406.md)) | | | |
@@ -874,7 +878,7 @@ was when the last watch ended.
 | | | | |
 | **A shadow tree's `:host` rules do not reach the host element's own style** ([task](docs/tasks/799-a-shadow-trees-host-rules-do-not-reach-the-host-elements-own-style.md)) | | | |
 | | | | |
-| **A generated box's used size is not answered for a flex item that grows, a vertical writing mode or a legacy display keyword** ([task](docs/tasks/930-a-generated-boxs-used-size-is-not-answered-where-the-layout-decides-it.md)); the min sizes' initial `auto` since Phase 1504 | | | |
+| **A generated box's used size is not answered for a flex item that grows, a vertical writing mode or a legacy display keyword** ([task](docs/tasks/930-a-generated-boxs-used-size-is-not-answered-where-the-layout-decides-it.md)); the size bounds' two spellings and the min sizes' initial `auto` since Phases 1504, 1547 | | | |
 | | | | |
 | **`getComputedStyle` answers the element's own style for `::first-line` and every other pseudo-element** ([task](docs/tasks/930-getcomputedstyle-answers-the-elements-own-style-for-every-other.md)) | | | |
 | | | | |
@@ -952,6 +956,10 @@ was when the last watch ended.
 | **scrollIntoView: transformed geometry and asynchronous boundaries** ([task](docs/tasks/1373-scroll-into-view-boundaries.md)) | | | |
 | | | | |
 | **The `Error.prototype.stack` setter does not ask a proxy receiver, and compares against the wrong realm's prototype** ([task](docs/tasks/1448-the-error-stack-setter-does-not-ask-a-proxy-receiver.md)) | src/js/JsOps.cpp | [phase 1448](docs/phases/1448-the-stack-setter-asks-the-receiver-first.md), [finding 1448](docs/findings/1448-the-stack-setter-compared-against-the-wrong-realm-and-skipped-the-proxy.md) | 5 test262 tests in built-ins/Error gained (93/93); realm A's setter on realm B's Error.prototype recursed to a RangeError, and a proxy receiver's traps never fired |
+| | | | |
+| **An error a built-in throws belongs to the built-in's realm, and a call gives the caller's realm back** ([task](docs/tasks/1530-an-error-a-built-in-throws-belongs-to-the-built-ins-realm.md)) | src/js/JsValue.cpp, include/litebird/js/JsOps.hpp | [phase 1530](docs/phases/1530-a-call-runs-in-the-realm-of-the-function-it-calls.md), [finding 1530](docs/findings/1530-the-realm-a-call-ran-in-was-whichever-ran-last.md) | 4 test262 tests in the graded set gained (15,639 → 15,643), 0 lost: a built-in never made its own realm current, and a script function's was never given back |
+| | | | |
+| **A native called from another realm runs in the caller's realm** ([task](docs/tasks/1530-a-native-called-from-another-realm-runs-in-the-callers.md)) | src/js/JsValue.cpp | | the page's `JSON.parse` and `Object.assign` throw the frame's error when a frame calls them, found and not fixed by Phase 1530; the other direction is fixed and measured |
 | | | | |
 | **A private name minted in another realm is the same slot** ([task](docs/tasks/1490-a-private-name-minted-in-another-realm-is-the-same-slot.md)) | include/litebird/js/JsInterpreter.hpp | [phase 1490](docs/phases/1490-private-brand-is-not-shared-between-realms.md), [finding 1490](docs/findings/1490-the-serial-reset-in-every-realm-so-two-realms-minted-one-brand.md) | 10 test262 realm brand-check tests gained; each realm's first class minted serial 1, so two realms' `#m` were one slot and the brand check waved foreign instances through |
 | | | | |

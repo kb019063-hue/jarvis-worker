@@ -3741,7 +3741,14 @@ void fire_load_events(Realm& realm) {
 namespace {
 
 bool handle_uncaught(const JsValue& value) {
-    JsIntrinsics& intrinsics = JsIntrinsics::get();
+    // The global an uncaught error is reported to is that of the code that
+    // raised it (HTML's "report an exception", whose incumbent settings object
+    // is the throwing code's), and since Phase 1530 a call's realm guard has
+    // already given the caller's realm back by the time this runs: the realm
+    // the stack was unwound to is not it. `JsThrow` carries it.
+    JsIntrinsics* raised_in = js_reported_error_realm();
+    if (!js_intrinsics_alive(raised_in)) raised_in = nullptr;
+    JsIntrinsics& intrinsics = raised_in ? *raised_in : JsIntrinsics::get();
     if (!intrinsics.dom_realm) return false;
     Realm& realm = *static_cast<Realm*>(intrinsics.dom_realm);
     return report_exception(realm, value);

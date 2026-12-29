@@ -746,7 +746,7 @@ private:
     /// not against the empty-source result painted first.
     class DestinationReadGuard {
     public:
-        explicit DestinationReadGuard(CanvasRenderingContext2D* context);
+        explicit DestinationReadGuard(CanvasRenderingContext2D* context, bool shadow_replay = false);
         ~DestinationReadGuard();
         DestinationReadGuard(const DestinationReadGuard&) = delete;
         DestinationReadGuard& operator=(const DestinationReadGuard&) = delete;

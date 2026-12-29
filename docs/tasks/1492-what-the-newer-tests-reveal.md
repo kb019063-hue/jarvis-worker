@@ -27,42 +27,62 @@ No phase, no finding: filed by Phase 1492 as the work its re-vendor uncovered.
    they are one mechanism and a fix will move many of them at once and raise the floor
    by an amount nobody has predicted.
 
-## Also open, and found on the way
+## Also open, and found on the way — **amended**
 
-`ARCHITECTURE.md`'s Known gaps, item 9, is stale in two ways now, and this is the record of
-why the obvious remedy is the wrong one.
+`ARCHITECTURE.md`'s Known gaps, item 9, was stale in two ways, and this is the record of why
+the obvious remedy was the wrong one, and of what was done instead.
 
-**The figure.** It quotes **10,136 / 10,390 across 208 files**, the ledger's row on 25 December,
-which #1458 amended to. `docs/metrics.json` says **12,211 / 12,768 across 476 files** after this
-pull request, and said **12,082 / 12,630** after Phase 1440 — so the clause has been overtaken
-twice in two days.
+**The figure.** It quoted **10,136 / 10,390 across 208 files**, the ledger's row on 25 December,
+which #1458 amended to. `docs/metrics.json` then said **12,211 / 12,768**, then **12,082 /
+12,630** after Phase 1440, and says **19,612 / 20,800 across 507 files** since the pin moved
+(Phase 1492) — so the clause had been overtaken three times in three days, and it pointed at a
+ledger row that no longer held those numbers.
 
-**The directory list, which is the sharper half.** Item 9 names seven suites (`dom/nodes`,
+**The directory list, which was the sharper half.** Item 9 named seven suites (`dom/nodes`,
 `domparsing`, `encoding`, `css/css-flexbox`, `css/css-grid`, `streams`, `fetch/api/response`)
-and says `make wpt` runs those "not the three directories first vendored". `main` now runs
-**eight**: `dom/events` joined in Phase 1440, and `README.md`'s row already lists it. That is the
-same species of contradiction #1443 was filed for — a frozen clause stating what the tree no
-longer does — and it is a fact about the suite, not a number, so it does not go stale on a
-schedule.
+and said `make wpt` runs those "not the three directories first vendored". The suite runs
+**nine**: `dom/events` joined in Phase 1440 and `url/` in Phase 1457. That is the same species
+of contradiction #1443 was filed for — a frozen clause stating what the tree no longer does —
+and it is a fact about the suite, not a number, so it does not go stale on a schedule.
 
 **Why not markers.** The tempting fix is to put item 9's figures behind
 `tools/ci/check_numbers.py`'s marker form and let `make metrics` refresh them. It does not work
-and the tool says so: `DOCUMENTS = (README, ROADMAP)` at `tools/ci/check_numbers.py:116`, with
-the comment "*ARCHITECTURE.md and AUDIT.md are frozen append targets, and a phase row quotes the
-figures of its own day.*" A marker in a frozen document would refresh nothing, silently —
-`check_numbers.py` calls that failure mode worse than an unmarked figure, in its own comment on
-`LOOKS_LIKE_MARKER`. So the amendment a follow-up pull request should make is the other one:
-**name `dom/events`**, keep the figure as the dated measure of its own day, and say where the
-live figure is kept (`README.md`'s marked web-platform-tests row, refreshed by `make metrics` at
-the end of a watch) so a reader cannot mistake a snapshot for the scoreboard. A frozen document
-that quotes a measurement is allowed to be out of date; a frozen document that names the wrong
-corpus is not.
+and the tool says so, twice: `DOCUMENTS = (README, ROADMAP)` at `tools/ci/check_numbers.py:116`,
+with the comment "*ARCHITECTURE.md and AUDIT.md are frozen append targets, and a phase row
+quotes the figures of its own day*", and `docs/rules/files.md`: "*A number without a marker is
+history — a phase write-up quoting the figure of its own day — and history is left alone.
+`ARCHITECTURE.md` and `AUDIT.md` are frozen append targets, so their rows are not marked
+either.*" A marker in a frozen document would refresh nothing, silently — `check_numbers.py`
+calls that failure mode worse than an unmarked figure, in its own comment on `LOOKS_LIKE_MARKER`.
+A frozen document that quotes a measurement is allowed to be out of date; a frozen document that
+names the wrong corpus is not.
 
-## Follow-up, in one line
+**What the amendment did.** Item 9 now names the nine suites that run, with the phases that
+added the last two, and quotes the ledger's row as it stands — **19,612 of 20,800 subtests
+across 507 files**, measured 28 December 2026 — because the clause's number is a *pointer* to
+`docs/metrics.json`, and a pointer that disagrees with the thing it points at is the
+contradiction this list exists to end. It also says where the live figure is kept: the
+web-platform-tests row of `README.md`, which `tools/ci/check_numbers.py --write` refreshes
+from the ledger, and which is marked; this row is not marked, and is the measure of its own
+day.
 
-An amendment pull request naming `ARCHITECTURE.md` alone: item 9's seven directories become
-eight, and its figure is labelled as the measure of 25 December rather than left to read as
-current. Not markers — see above.
+## Follow-up: done in #1557
+
+An amendment pull request naming `ARCHITECTURE.md` and this task file: item 9's seven
+directories become nine (`dom/events` since Phase 1440, `url/` since Phase 1457), and its
+figure is the ledger's row with its date, with the live figure's home named. Not markers — see
+above.
+
+**#1557** did it: `ARCHITECTURE.md`'s item 9 now names the nine suites that run and quotes
+`docs/metrics.json`'s row as it stands — **19,612 of 20,800 subtests across 507 files**,
+measured 28 December 2026, the measure Phase 1492's re-vendor took — and says that the live
+figure is the web-platform-tests row of `README.md`, which `tools/ci/check_numbers.py --write`
+refreshes from the ledger. That pull request takes no phase and no finding: it moves no
+scoreboard, and the only scoreboard figure it quotes is the ledger's own row, already
+refreshed by the re-vendor. Nothing else in the document was touched — the jsdom corpus count
+(678, which `check_numbers.py` confirms), what Phases 36, 37, 42 and 47 added, the "still
+missing" list, and the sentence that the rest of web-platform-tests has not been run, which is
+still true of a suite of 507 files.
 
 ## Files
 

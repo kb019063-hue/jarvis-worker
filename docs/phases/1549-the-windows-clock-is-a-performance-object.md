@@ -60,8 +60,18 @@ clock gave 3 µs, 4 µs and 7 µs, whose divisor is 1.
 
 ## Measured
 
-`make wpt` on this head: **19,620 of 20,800** subtests pass in 507 files, **1,180** fail as
-listed and 0 fail unlisted; `WPT_FLOOR` moves 19,612 → 19,620. The eight rows that leave
+`make wpt` on this head: **19,693 of 20,800** subtests pass in 507 files, **1,107** fail as
+listed and 0 fail unlisted; `WPT_FLOOR` moves 19,685 → 19,693 with the merge of the
+lot that carried #1513.
+
+The phase was first measured at `main fe1c678`, before that lot landed, and every figure here is
+the one taken after `6178b96` was merged in: #1513 took 73 rows of `no-body-form-data` off the
+list (19,612 → 19,685) and #1530 changed `src/js/DomEventBindings.cpp` and
+`src/js/DomWindowBindings.cpp` beside this phase's own edits, merging with them cleanly. The
+family's own figures did not move across that merge — `dom/events` reads 615 of 869 either side
+of it — and **1,350 unit suites passed on the merged head, 0 failures**.
+
+The eight rows that leave
 `tests/wpt/expected-failures.txt` are all of both words —
 
 | file | rows |

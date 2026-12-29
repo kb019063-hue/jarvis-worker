@@ -15,7 +15,10 @@
 #include <cstring>
 #include <iostream>
 #include <limits>
+#include <atomic>
+#include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace litebird {
 
@@ -182,21 +185,27 @@ private:
 
 } // namespace
 
-JsThrow::JsThrow(JsValue thrown) : value(std::move(thrown)), m_description(js_describe_thrown(value)) {}
+JsThrow::JsThrow(JsValue thrown)
+    : value(std::move(thrown)), realm(&JsIntrinsics::get()), m_description(js_describe_thrown(value)) {}
 
 JsValue js_make_bare_error(JsErrorKind kind, JsIntrinsics* realm) {
     JsObject* cell = Heap::default_heap().allocate_object();
     // The prototype is a realm's intrinsic: the one the constructor asked
     // for (JsValue::default_proto_realm) when it makes an error as a value,
-    // the current realm when the engine itself throws one.
+    // the current realm when the engine itself throws one. A realm that is
+    // gone cannot answer — its intrinsics were freed with its interpreter and
+    // the pointer to them outlived it (a remembered caller, the realm an
+    // error was raised in, a half-built derived object's `[[Construct]]`) —
+    // so the current one does, which is what a null asks for.
+    if (realm && !js_intrinsics_alive(realm)) realm = nullptr;
     JsIntrinsics* intrinsics = realm ? realm : &JsIntrinsics::get();
     cell->prototype = intrinsics->error_protos[static_cast<int>(kind)];
     cell->klass = ObjectClass::Error;
     return JsValue::make_object(cell);
 }
 
-JsValue js_make_error(JsErrorKind kind, const std::string& message) {
-    JsValue error = js_make_bare_error(kind);
+JsValue js_make_error(JsErrorKind kind, const std::string& message, JsIntrinsics* realm) {
+    JsValue error = js_make_bare_error(kind, realm);
     error.define_property("message", JsValue::make_string(message), PropertyMap::Hidden);
     // No own `stack`. `ObjectClass::Error` is the [[ErrorData]] slot, and the
     // accessor `Error.prototype.stack` (install_error_stack_accessor) reports
@@ -225,6 +234,10 @@ void js_throw(JsValue value) {
 
 void js_throw_error(JsErrorKind kind, const std::string& message) {
     throw JsThrow(js_make_error(kind, message));
+}
+
+void js_throw_error_in_realm(JsErrorKind kind, const std::string& message, JsIntrinsics* realm) {
+    throw JsThrow(js_make_error(kind, message, realm));
 }
 
 void js_throw_type_error(const std::string& message) {
@@ -261,7 +274,67 @@ JsValue js_value_from_exception(const std::exception& ex) {
 
 bool (*js_uncaught_handler)(const JsValue& value) = nullptr;
 
+namespace {
+// The realm whose code raised the error being reported, for the handler that
+// picks the global to report it to. `JsThrow` knows it; anything else is
+// reported to whatever realm is current, as it was before.
+JsIntrinsics* t_thrown_realm = nullptr;
+JsIntrinsics*& reported_realm_slot() { return t_thrown_realm; }
+}  // namespace
+
+JsIntrinsics* js_reported_error_realm() { return t_thrown_realm; }
+
+namespace {
+// Every realm the engine still holds. A slot per realm, and the answer is
+// asked on every call — `CallRealmScope` will not make a realm that is gone
+// current — so reading is a scan of plain atomics and takes no lock. Past the
+// slots (a page with more frames than any measurement has seen) a set behind a
+// mutex holds the rest, and readers consult it only when it has ever been used.
+constexpr std::size_t kLiveIntrinsicsSlots = 64;
+std::atomic<const JsIntrinsics*> g_live_slots[kLiveIntrinsicsSlots];
+std::atomic<bool> g_live_slots_overflowed{false};
+std::mutex g_live_overflow_mutex;
+std::unordered_set<const JsIntrinsics*> g_live_overflow;
+
+void note_intrinsics_alive(const JsIntrinsics* intrinsics) {
+    for (auto& slot : g_live_slots) {
+        const JsIntrinsics* empty = nullptr;
+        if (slot.compare_exchange_strong(empty, intrinsics)) return;
+    }
+    std::lock_guard<std::mutex> lock(g_live_overflow_mutex);
+    g_live_overflow.insert(intrinsics);
+    g_live_slots_overflowed.store(true, std::memory_order_release);
+}
+
+void note_intrinsics_gone(const JsIntrinsics* intrinsics) {
+    for (auto& slot : g_live_slots) {
+        const JsIntrinsics* expected = intrinsics;
+        slot.compare_exchange_strong(expected, nullptr);
+    }
+    if (!g_live_slots_overflowed.load(std::memory_order_acquire)) return;
+    std::lock_guard<std::mutex> lock(g_live_overflow_mutex);
+    g_live_overflow.erase(intrinsics);
+}
+}  // namespace
+
+bool js_intrinsics_alive(const JsIntrinsics* intrinsics) {
+    if (!intrinsics) return false;
+    for (auto& slot : g_live_slots) {
+        if (slot.load(std::memory_order_acquire) == intrinsics) return true;
+    }
+    if (!g_live_slots_overflowed.load(std::memory_order_acquire)) return false;
+    std::lock_guard<std::mutex> lock(g_live_overflow_mutex);
+    return g_live_overflow.count(intrinsics) != 0;
+}
+
 void js_report_uncaught(const JsValue& value) {
+    js_report_uncaught(value, nullptr);
+}
+
+void js_report_uncaught(const JsValue& value, JsIntrinsics* realm) {
+    JsIntrinsics* outer = reported_realm_slot();
+    reported_realm_slot() = realm;
+    struct Restore { JsIntrinsics* p; ~Restore() { reported_realm_slot() = p; } } restore{outer};
     if (js_uncaught_handler && js_uncaught_handler(value)) return;
     g_uncaught_errors.fetch_add(1);
     std::cerr << "Uncaught " << terminal_diagnostic(js_output_text(js_describe_uncaught(value))) << std::endl;
@@ -269,7 +342,7 @@ void js_report_uncaught(const JsValue& value) {
 
 void js_report_uncaught(const std::exception& ex) {
     if (auto thrown = dynamic_cast<const JsThrow*>(&ex)) {
-        js_report_uncaught(thrown->value);
+        js_report_uncaught(thrown->value, thrown->realm);
         return;
     }
     if (dynamic_cast<const JsSyntaxError*>(&ex)) {
@@ -2343,6 +2416,10 @@ bool js_transfer_list_of(const JsValue& iterable, const JsValue& method, std::ve
 
 namespace {
 thread_local JsIntrinsics* t_current_realm = nullptr;
+/// The realm the innermost call will give back (CallRealmScope), so a step
+/// that belongs to the caller's realm can name it while the callee's is
+/// current. Restored with the scope, so a nested call sees its own caller.
+thread_local JsIntrinsics* t_caller_realm = nullptr;
 
 JsIntrinsics& default_realm() {
     // Leaked on purpose: values created in it may be destroyed by static
@@ -2544,6 +2621,7 @@ JsValue js_object_value(JsObject* object) {
 // ---------------------------------------------------------------------------
 
 JsIntrinsics::JsIntrinsics() {
+    note_intrinsics_alive(this);
     // Only allocation happens here. Built-in methods are added by install(),
     // because installing them creates objects, and creating an object needs
     // these prototypes to exist already.
@@ -2700,6 +2778,7 @@ JsIntrinsics::JsIntrinsics() {
 JsIntrinsics::~JsIntrinsics() {
     Heap::default_heap().remove_root_provider(this);
     if (t_current_realm == this) t_current_realm = nullptr;
+    note_intrinsics_gone(this);
 }
 
 void JsIntrinsics::add_global(const std::string& name, JsValue value) {
@@ -2762,6 +2841,30 @@ void JsIntrinsics::install() {
 
 void JsIntrinsics::set_current(JsIntrinsics* realm) {
     t_current_realm = realm;
+}
+
+JsIntrinsics* JsIntrinsics::current() {
+    return t_current_realm;
+}
+
+CallRealmScope::CallRealmScope(JsIntrinsics* realm)
+    : m_previous(t_current_realm), m_previous_caller(t_caller_realm) {
+    t_caller_realm = m_previous;
+    // A function of a realm whose interpreter is gone is still a value — a
+    // method a page saved from a frame, a callback whose document was removed
+    // — and its realm is not one to make current: the errors the call throws
+    // are made in it, and reading its intrinsics after they were freed is a
+    // read of freed memory (suite 1,345's saved `setLineDash`).
+    if (realm && realm != m_previous && js_intrinsics_alive(realm)) t_current_realm = realm;
+}
+
+CallRealmScope::~CallRealmScope() {
+    t_current_realm = m_previous;
+    t_caller_realm = m_previous_caller;
+}
+
+JsIntrinsics* js_caller_realm() {
+    return t_caller_realm;
 }
 
 JsIntrinsics& JsIntrinsics::get() {

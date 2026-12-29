@@ -1,0 +1,112 @@
+{
+  "schema": "litebird.ts_demux_fixtures.v1",
+  "made_by": "tools/conformance/make_media_demux_fixtures.py --only ts; PyAV means the fixture was muxed by the PyAV wheel's ffmpeg, hand-built means the bytes were laid out by the script per ISO/IEC 13818-1; no fixture is overwritten by a rerun",
+  "fixtures": [
+    {
+      "name": "ts_hand.ts",
+      "path": "tests/media/ts/ts_hand.ts",
+      "kind": "ts",
+      "made_by": "hand-built (ISO/IEC 13818-1): PAT (programme 1 to PMT 0x100), PMT (PCR 0x101, stream_type 0x03 MP2 audio on 0x101), three PES packets on 0x101 with PTS 90000/180000/270000 and payloads 300/10/50 bytes, one null packet",
+      "pyav_opens": false,
+      "expect": {
+        "container": "mpegts",
+        "status": "Ok",
+        "packets": 7,
+        "programmes": 1,
+        "program0_number": 1,
+        "program0_pmt_pid": 256,
+        "program0_pcr_pid": 257,
+        "program0_tracks": 1,
+        "track0_pid": 257,
+        "track0_stream_type": 3,
+        "track0_codec": "MPEG-1 audio",
+        "track0_samples": 3,
+        "sample0_offset": 380,
+        "sample0_pes_size": 314,
+        "sample0_payload_size": 300,
+        "sample0_has_pts": 1,
+        "sample0_pts": 90000,
+        "sampleN_pts": 1,
+        "sampleN_pts_value": 270000,
+        "decode": {
+          "pcm_written": false,
+          "reason_contains": "compressed codec"
+        }
+      }
+    },
+    {
+      "name": "ts_mp2_muxed.ts",
+      "path": "tests/media/ts/ts_mp2_muxed.ts",
+      "kind": "ts",
+      "made_by": "ffmpeg's mpegts muxer (MP2 audio, 128 kbps mono 44.1 kHz, one second of a 440 Hz sine) through the PyAV wheel; the engine's probe read the file's own facts at build time and the manifest records them",
+      "pyav_opens": true,
+      "expect": {
+        "container": "mpegts",
+        "status": "Ok",
+        "packets": 139,
+        "programmes": 1,
+        "program0_number": 1,
+        "program0_pmt_pid": 4096,
+        "program0_pcr_pid": 256,
+        "program0_tracks": 1,
+        "track0_pid": 256,
+        "track0_stream_type": 3,
+        "track0_codec": "MPEG-1 audio",
+        "track0_samples": 39,
+        "pyav_packets": 40,
+        "decode": {
+          "pcm_written": false,
+          "reason_contains": "compressed codec"
+        }
+      }
+    },
+    {
+      "name": "refused_sync.ts",
+      "path": "tests/media/ts/refused_sync.ts",
+      "kind": "ts",
+      "made_by": "hand-built: the third packet's sync byte is 0x46",
+      "pyav_opens": false,
+      "expect": {
+        "container": "mpegts",
+        "status": "Malformed",
+        "reason_contains": "sync lost at packet"
+      }
+    },
+    {
+      "name": "refused_scrambled.ts",
+      "path": "tests/media/ts/refused_scrambled.ts",
+      "kind": "ts",
+      "made_by": "hand-built: the audio PID's first packet is scrambled",
+      "pyav_opens": false,
+      "expect": {
+        "container": "mpegts",
+        "status": "Unsupported",
+        "reason_contains": "is scrambled"
+      }
+    },
+    {
+      "name": "refused_psi_span.ts",
+      "path": "tests/media/ts/refused_psi_span.ts",
+      "kind": "ts",
+      "made_by": "hand-built: the PAT section's length claims 4095 bytes, far past its one packet's payload",
+      "pyav_opens": false,
+      "expect": {
+        "container": "mpegts",
+        "status": "Unsupported",
+        "reason_contains": "a PAT section spans TS packets"
+      }
+    },
+    {
+      "name": "refused_truncated.ts",
+      "path": "tests/media/ts/refused_truncated.ts",
+      "kind": "ts",
+      "made_by": "hand-built: ten bytes trail the last whole packet",
+      "pyav_opens": false,
+      "expect": {
+        "container": "mpegts",
+        "status": "Malformed",
+        "reason_contains": "not a whole number of 188-byte packets"
+      }
+    }
+  ]
+}

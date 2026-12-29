@@ -90,7 +90,16 @@ independent Chromium measurements for those, rather than changing expected
 answers to fit jsdom. The original Phase 1421 raw-string page remains 238/238
 against jsdom.
 
-Plain regressions, own sanitizer and exclusive fuzz are pending.
+## Plain regression verification
+
+On implementation `34a8dc7d6`:
+
+- `make -j2 test`: 1,372 native suites pass, plus 114 cross-origin checks with 0 failures.
+- Required corpora (`make conformance js-conformance dom-conformance url-conformance xml-conformance wpt`): HTML 1,973/1,973; JS 1,202/1,203 (existing recorded failure); DOM 678/678; URL 1,188/1,188; XML 1,718/1,718; WPT 19,729/20,800 in 507 files, 1,071 listed failures and 0 unlisted. No expectation ledger or floor changed.
+- `make diff-trees`: four 1,500-page sets, 0 differences against corrected parse5 8.1.1.
+- `PATH="$PWD/build/xml-venv/bin:$PATH" make diff-xml`: 4,000 generated documents, 0 disagreements where Expat/libxml2 agree; 3,000 serializer round trips, 0 losses. lxml lives only in the isolated build/xml-venv.
+
+Own focused sanitizer and exclusive fuzz checks remain in progress.
 
 ## Added-work cost
 

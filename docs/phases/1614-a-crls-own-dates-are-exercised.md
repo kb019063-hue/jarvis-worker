@@ -116,6 +116,16 @@ subtrees).
   the not-yet-valid CRL with code 11, and no HTTP request reaches the server
   for either refusal.
 - The suite is not vacuous: with the expected code changed to 13 it fails.
+- The suite is clean under the sanitizers. `make asan-suite` compiles the
+  whole 982-suite translation unit in one go, which no longer fits this
+  sandbox (3.9 GB, no swap; it was measured at 1.8 GB with 634 suites on 30
+  November 2026, and the compiler is now killed), so the suite was built into
+  a one-suite sanitizer binary instead — the same `tests/test_suite.cpp`, the
+  same ASan+UBSan flags, a `suite_files.inc` holding only this file. It
+  passes with no report, and the sanitizer in that binary is live: a
+  deliberate heap-buffer-overflow in the suite is reported as
+  `AddressSanitizer: heap-buffer-overflow`, so the clean run is coverage and
+  not a blind binary. CI runs the sanitizer unit suites over the whole tree.
 - `python3 -m py_compile tools/security/verify_https.py` and `git diff --check`
   pass.
 

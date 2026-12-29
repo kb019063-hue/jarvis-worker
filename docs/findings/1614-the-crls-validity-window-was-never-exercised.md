@@ -65,3 +65,7 @@ control still loads.
 
 The suite is not vacuous: with the expected code changed from 12 to 13 it
 fails at `tests/suites/1614-https-crl-dates.cpp:263`.
+
+The suite is also clean under ASan and UBSan, and the sanitizer in that
+binary is live — a deliberate heap-buffer-overflow in the suite is reported
+rather than ignored.

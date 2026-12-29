@@ -196,7 +196,7 @@ one passes, so the list stays what is true today.
 
 **19,863 of 20,837 subtests pass in 513 files. 974 are listed:** the 7 below from the DOM
 suites, the 2 in the section on `dom/abort` after them, these 247 from the CSS parsing suites, the 254 in the section on `dom/events` below,
-and the 461 in the section on `url/` after it (Phase 1457 vendored it, Phase 1539 took 36 ofits rows out as a rule). The 73 rows that waited for `formData()` are gone from the list in Phase 1513, which
+and the 461 in the section on `url/` after it (Phase 1457 vendored it, Phase 1539 took 36 of its rows out as a rule). The 73 rows that waited for `formData()` are gone from the list in Phase 1513, which
 taught the engine to read a `multipart/form-data` body back: the 3 of `fetch/api/response`
 (`no-body-form-data`) and the 70 of `url/urlencoded-parser.any.js` (35 inputs, each through a
 Request and a Response). The encoding suite's

@@ -54,6 +54,25 @@ oracle manifest or `media_check` probe grades this container yet —
 the suite's builder-crafted fixtures are its grading for now. The
 MPEG program stream (PS), the compressed codecs themselves, and the
 HTMLMediaElement wiring for these containers are still open.
+**#1591** (29 December 2026) lands the program-stream piece of that
+list: the MPEG program stream (ISO/IEC 13818-1 §2.5, ISO/IEC
+11172-1) demuxes to packs, streams and PES samples — MPEG-1 and
+MPEG-2 pack headers (SCR, mux rate, stuffing, every marker bit
+checked), system headers with their buffer-bound entries, the
+program stream map naming each stream id's type, and PES packets
+located by their lengths under MPEG-1 and MPEG-2 headers with
+PTS/DTS stamps, padding counted and skipped
+([`docs/phases/1591-mpeg-program-stream-demux.md`](docs/phases/1591-mpeg-program-stream-demux.md),
+[finding 1591](docs/findings/1591-the-reference-packet-is-not-the-pes-packet.md));
+every compressed codec stays refused at decode. Unbounded PES
+packets (length 0, split across packs) are refused with their
+reason, the PSM's CRC is read past unchecked as FFmpeg's demuxer
+does, and no oracle manifest or `media_check` probe grades this
+container yet — two real ffmpeg-muxed first-pack fixtures (one per
+pack dialect, graded against FFmpeg's own reported offsets and
+stamps) and builder-crafted streams are its grading for now. The
+compressed codecs themselves and the HTMLMediaElement wiring for
+these containers are still open.
 
 **#1567** (29 December 2026) lands the compressed-codecs half's first
 piece — the codec the demux pieces kept refusing: MPEG audio Layers I

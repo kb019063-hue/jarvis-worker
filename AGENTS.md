@@ -99,7 +99,8 @@ run passed on. With no watch on, a finished one waits for the next.
    `python3 tools/ci/check_pr.py merge N` and do what its last lines say.
    **Take `WIP:` off, and `gh pr ready N`, with your last push, and not
    before**: while a watch is on, the pull request can be taken from that
-   moment, as it is.
+   moment, as it is. **Read #N's comments again before every push**: the take
+   can arrive while you work, and a moved head leaves its lot (#1555, 29 December).
    - **`do not merge: …`** #N is taken as it is, by the watch that is on
      or by the next. Push nothing more to it, not an empty commit "to start
      CI" either, and do not merge `main` into it, however far `main` has
@@ -165,15 +166,17 @@ run passed on. With no watch on, a finished one waits for the next.
    - **nobody but the landing session's tool writes the status comment of
      the board**: `check_pr.py watch --beat` and `--off` refuse everybody
      else.
-   - **three landing sessions since 18 December 2026: Lander, Junco,
-     and Virel; Virel is the second lander under Junco's supervision,
-     and Junco and Virel land and change nothing.** `Virel: #N is yours again (head
-     abc1234): why` sends yours back as Lander's line does. One watch
-     holds `main` at a time, the one the status comment names. What
-     needs a judgement (a rule, a tool, a row, whether the browser is
-     the one that deviates, `made main worse`) Junco puts to Lander
-     (`Junco: for Lander: #N …`) and #N waits; Lander supervises
-     Junco, Junco supervises Virel.
+   - **the landing sessions are Junco, senior since 29 December 2026
+     (the person's word that day), and a second lander under Junco's
+     supervision, named by the person; the second lander lands and
+     changes nothing, as Junco did from 8 December 2026.** `NAME: #N is
+     yours again (head abc1234): why` sends yours back in either name.
+     One watch holds `main` at a time, the one the status comment
+     names. What needs a judgement (a rule, a tool, a row, whether the
+     browser is the one that deviates, `made main worse`) the second
+     lander puts to Junco (`NAME: for Junco: #N …`) and #N waits, and
+     Junco puts such a thing to the person; Junco supervises the
+     second lander.
      `docs/rules/landing.md` is how a watch is run.
 
    **When the person tells you "watch", you are the landing session**: read
@@ -854,7 +857,7 @@ was when the last watch ended.
 | | | | |
 | ~~**A multi-layer `background` keeps its relative urls, and a `border-image` shorthand is not read back in full**~~ **Done in Phases 963 and 1522** ([phase](docs/phases/963-computed-url-is-made-absolute.md), [phase](docs/phases/1522-a-border-image-shorthand-reads-back-in-full.md)) ([task](docs/tasks/963-a-layered-background-and-a-border-image-keep-their-text.md)) | | | |
 | | | | |
-| **Images are sampled bilinearly since Phase 382, and the two properties that choose it exist; since Phase 885 a footprint wider than the 64-tile-pixel bound takes a mip level, for `drawImage` and patterns alike, and a parallelogram-aware sampler for a shear's box remains open.** ([task](docs/tasks/images-are-sampled-bilinearly-since-phase-382-and-the-two.md)) | | | |
+| ~~**Images are sampled bilinearly since Phase 382, and the two properties that choose it exist; since Phase 885 a footprint wider than the 64-tile-pixel bound takes a mip level, for `drawImage` and patterns alike, and a parallelogram-aware sampler for a shear's box remains open.**~~ **Done in Phase 1581** ([task](docs/tasks/images-are-sampled-bilinearly-since-phase-382-and-the-two.md)) | | | |
 | | | | |
 | **`object-position` reads back the text that was written instead of a position: `center` where Chromium answers `center center` and `50% 50%`** ([task](docs/tasks/1552-object-position-is-read-back-as-a-position.md)) | | | |
 | | | | |
@@ -872,7 +875,7 @@ was when the last watch ended.
 | | | | |
 | **Canvas shadows exist since Phase 391; since Phase 677 the capture keeps off-canvas pixels and the blur buffer is the capture's bounding box plus the blur's reach; since Phase 693 the filter reads the same off-canvas sources over a plane covering canvas and every source band.** ([task](docs/tasks/canvas-shadows-exist-since-phase-391.md)) | | | |
 | | | | |
-| **Audio/Video (`HTMLMediaElement`, `MediaSource`, Web Audio), WebCodecs, and WebGL 1/2 — measured by CI oracle since Phase 229; MP4/Ogg since 1464, WebM since 1505, MP3 since 1537, MPEG-TS since 1566, MP3's layers I/II decode since 1567** ([task](docs/tasks/audio-video-htmlmediaelement-mediasource-web-audio.md)) | `src/render/Mp4Container.cpp`, `src/render/OggContainer.cpp`, `src/render/WebmContainer.cpp`, `src/render/Mp3Container.cpp`, `src/render/MpegTsContainer.cpp`, `src/render/MediaAudioCodecs.cpp` | [phase 1464](docs/phases/1464-media-container-demux.md) | PCM matches ffmpeg exactly; MPEG audio decodes within a recorded s16 step; the rest refuses with reasons |
+| **Audio/Video (`HTMLMediaElement`, `MediaSource`, Web Audio), WebCodecs and WebGL 1/2 — measured since Phase 229; MP4/Ogg since 1464, WebM since 1505, MP3 since 1537, MPEG-TS since 1566, MP3's layers I/II decode since 1567, MPEG-PS since 1591** ([task](docs/tasks/audio-video-htmlmediaelement-mediasource-web-audio.md)) | `src/render/Mp4Container.cpp`, `src/render/OggContainer.cpp`, `src/render/WebmContainer.cpp`, `src/render/Mp3Container.cpp`, `src/render/MpegTsContainer.cpp`, `src/render/MediaAudioCodecs.cpp`, `src/render/MpegPsContainer.cpp` | [phase 1464](docs/phases/1464-media-container-demux.md) | PCM matches ffmpeg; MPEG audio within a recorded s16 step; rest refuses with reasons |
 | | | | |
 | **WebRTC does not exist** ([task](docs/tasks/1368-webrtc-does-not-exist.md)) | | | |
 | | | | |
@@ -910,11 +913,7 @@ was when the last watch ended.
 | | | | |
 | **The widest word is estimated at 0.55em a character, so a min-content width is narrower than the word** ([task](docs/tasks/990-the-widest-word-is-estimated-at-0-55em-a-character.md)) | | | |
 | | | | |
-| ~~**An inline generated box collapses the text that `white-space: pre` keeps**~~ **Done in Phase 1217** ([phase](docs/phases/1217-a-generated-runs-white-space-is-kept.md)) ([task](docs/tasks/990-an-inline-generated-box-collapses-white-space-pre-text.md)) | | | |
-| | | | |
 | **A generated box's used size is not answered for `counter()`, `counters()`, `open-quote` or `var()` content, nor for `pre-line` text** ([task](docs/tasks/990-a-generated-boxs-used-size-is-not-answered-for-counter-content.md)) | | | |
-| | | | |
-| ~~**A grid container lays its raw text out at `line-height: normal`**~~ **Done in Phases 1135 and 1276** ([phase](docs/phases/1135-a-grid-container-lays-its-raw-text-out-at-its-line-height.md), [phase](docs/phases/1276-an-inline-element-that-is-a-flex-item-has-a-rectangle.md)) ([task](docs/tasks/990-a-flex-or-grid-container-lays-raw-text-out-at-line-height-normal.md)) | | | |
 | | | | |
 | ~~**An inline box's rectangle is as tall as its line-height, where Chromium 158 gives the font's own height**~~ **Done in Phases 1212, 1253 and 1422** ([phase](docs/phases/1212-an-inline-boxs-rectangle-is-the-fonts-own-height.md), [phase](docs/phases/1253-an-inline-boxs-content-area-stands-in-its-half-leading.md), [phase](docs/phases/1422-a-smaller-font-in-a-short-line.md)) ([task](docs/tasks/990-an-inline-boxs-rectangle-is-a-line-height-tall.md)) | | | |
 | | | | |
@@ -970,6 +969,8 @@ was when the last watch ended.
 | | | | |
 | | | | |
 | **scrollIntoView: transformed geometry and asynchronous boundaries** ([task](docs/tasks/1373-scroll-into-view-boundaries.md)) | | | |
+| | | | |
+| ~~**The user-agent body colour paints `#222222` where the browser and the object model answer black**~~ **Done in Phase 1481** ([phase](docs/phases/1481-the-user-agent-body-colour-is-the-initial-black.md), [finding](docs/findings/1481-the-body-colour-the-two-cascades-disagreed-on.md)) ([task](docs/tasks/1481-the-user-agent-body-colour-paints-where-the-browser-and-the-object-model-answer-black.md)) | | | |
 | | | | |
 | **The `Error.prototype.stack` setter does not ask a proxy receiver, and compares against the wrong realm's prototype** ([task](docs/tasks/1448-the-error-stack-setter-does-not-ask-a-proxy-receiver.md)) | src/js/JsOps.cpp | [phase 1448](docs/phases/1448-the-stack-setter-asks-the-receiver-first.md), [finding 1448](docs/findings/1448-the-stack-setter-compared-against-the-wrong-realm-and-skipped-the-proxy.md) | 5 test262 tests in built-ins/Error gained (93/93); realm A's setter on realm B's Error.prototype recursed to a RangeError, and a proxy receiver's traps never fired |
 | | | | |

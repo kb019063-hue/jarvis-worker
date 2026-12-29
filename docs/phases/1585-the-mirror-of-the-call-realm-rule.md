@@ -52,8 +52,10 @@ moved under everything.
 
 The check discriminates: with `CallRealmScope`'s `t_current_realm = realm`
 disabled and the suite rebuilt, check 7 fails on `"page,page,page"`, and with it
-restored the suite passes. `make suite SUITE=tests/suites/1530-….cpp` passes;
-`check_docs.py --base origin/main` has 0 failures.
+restored the suite passes. `make suite SUITE=tests/suites/1530-….cpp` passes,
+and so does `make test` — every engine suite it runs, no count named here
+because the next pull request to add one makes it wrong; `check_docs.py --base
+origin/main` has 0 failures.
 
 ## Not in this phase
 

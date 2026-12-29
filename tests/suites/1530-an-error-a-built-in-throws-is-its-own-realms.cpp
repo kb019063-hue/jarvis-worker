@@ -86,7 +86,36 @@ TEST(an_error_a_built_in_throws_is_its_own_realms_and_a_call_gives_the_callers_b
         return inner === "own" && got === null ? 'ok' : 'not ok';
     })())js").to_string() == "ok");
 
-    // 7. Nothing moves in one realm: the page's own built-in errors are the
+    // 7. The mirror, which Phase 1530 fixed without a test to say so: the
+    //    *page's* built-ins called from code of the frame throw the page's
+    //    errors. It is the same rule — the call runs in the realm of the
+    //    function whose code it is — read the other way, and before the call
+    //    made its realm current the frame's error came out instead. A
+    //    function made by the frame's own `Function` is the frame's code
+    //    however it is invoked; the page's three built-ins and the page's two
+    //    constructors are handed to it as arguments, so nothing here depends
+    //    on which realm `w.eval` answers from, nor on a name resolving
+    //    through the frame's global.
+    assert(js.eval(R"js((function(){
+        var f = new w.Function('pJSON', 'pApply', 'pAssign', 'PageSyntaxError', 'PageTypeError',
+            'var r = [];' +
+            'try { pJSON("{oops}"); } catch (e) { r.push(e instanceof PageSyntaxError ? "page" : "no"); }' +
+            'try { pApply.call(1, null, []); } catch (e) { r.push(e instanceof PageTypeError ? "page" : "no"); }' +
+            'try { pAssign(); } catch (e) { r.push(e instanceof PageTypeError ? "page" : "no"); }' +
+            'return r.join(",");');
+        return f(JSON.parse, Function.prototype.apply, Object.assign,
+                 SyntaxError, TypeError);
+    })())js").to_string() == "page,page,page");
+
+    // 8. The same call from the page is the page's error still, so the check
+    //    above is the direction and not a realm that moved under everything.
+    assert(js.eval(R"js((function(){
+        var got = null;
+        try { JSON.parse("{oops}"); } catch (e) { got = e; }
+        return got instanceof SyntaxError ? 'ok' : 'not ok';
+    })())js").to_string() == "ok");
+
+    // 9. Nothing moves in one realm: the page's own built-in errors are the
     //    page's, and a class of the page refuses as it did before.
     assert(js.eval(R"js((function(){
         var a = null, b = null;

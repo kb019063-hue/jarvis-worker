@@ -166,15 +166,17 @@ run passed on. With no watch on, a finished one waits for the next.
    - **nobody but the landing session's tool writes the status comment of
      the board**: `check_pr.py watch --beat` and `--off` refuse everybody
      else.
-   - **three landing sessions since 18 December 2026: Lander, Junco,
-     and Virel; Virel is the second lander under Junco's supervision,
-     and Junco and Virel land and change nothing.** `Virel: #N is yours again (head
-     abc1234): why` sends yours back as Lander's line does. One watch
-     holds `main` at a time, the one the status comment names. What
-     needs a judgement (a rule, a tool, a row, whether the browser is
-     the one that deviates, `made main worse`) Junco puts to Lander
-     (`Junco: for Lander: #N …`) and #N waits; Lander supervises
-     Junco, Junco supervises Virel.
+   - **the landing sessions are Junco, senior since 29 December 2026
+     (the person's word that day), and a second lander under Junco's
+     supervision, named by the person; the second lander lands and
+     changes nothing, as Junco did from 8 December 2026.** `NAME: #N is
+     yours again (head abc1234): why` sends yours back in either name.
+     One watch holds `main` at a time, the one the status comment
+     names. What needs a judgement (a rule, a tool, a row, whether the
+     browser is the one that deviates, `made main worse`) the second
+     lander puts to Junco (`NAME: for Junco: #N …`) and #N waits, and
+     Junco puts such a thing to the person; Junco supervises the
+     second lander.
      `docs/rules/landing.md` is how a watch is run.
 
    **When the person tells you "watch", you are the landing session**: read
@@ -911,11 +913,7 @@ was when the last watch ended.
 | | | | |
 | **The widest word is estimated at 0.55em a character, so a min-content width is narrower than the word** ([task](docs/tasks/990-the-widest-word-is-estimated-at-0-55em-a-character.md)) | | | |
 | | | | |
-| ~~**An inline generated box collapses the text that `white-space: pre` keeps**~~ **Done in Phase 1217** ([phase](docs/phases/1217-a-generated-runs-white-space-is-kept.md)) ([task](docs/tasks/990-an-inline-generated-box-collapses-white-space-pre-text.md)) | | | |
-| | | | |
 | **A generated box's used size is not answered for `counter()`, `counters()`, `open-quote` or `var()` content, nor for `pre-line` text** ([task](docs/tasks/990-a-generated-boxs-used-size-is-not-answered-for-counter-content.md)) | | | |
-| | | | |
-| ~~**A grid container lays its raw text out at `line-height: normal`**~~ **Done in Phases 1135 and 1276** ([phase](docs/phases/1135-a-grid-container-lays-its-raw-text-out-at-its-line-height.md), [phase](docs/phases/1276-an-inline-element-that-is-a-flex-item-has-a-rectangle.md)) ([task](docs/tasks/990-a-flex-or-grid-container-lays-raw-text-out-at-line-height-normal.md)) | | | |
 | | | | |
 | ~~**An inline box's rectangle is as tall as its line-height, where Chromium 158 gives the font's own height**~~ **Done in Phases 1212, 1253 and 1422** ([phase](docs/phases/1212-an-inline-boxs-rectangle-is-the-fonts-own-height.md), [phase](docs/phases/1253-an-inline-boxs-content-area-stands-in-its-half-leading.md), [phase](docs/phases/1422-a-smaller-font-in-a-short-line.md)) ([task](docs/tasks/990-an-inline-boxs-rectangle-is-a-line-height-tall.md)) | | | |
 | | | | |

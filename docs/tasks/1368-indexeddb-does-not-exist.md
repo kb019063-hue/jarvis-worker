@@ -5,7 +5,28 @@
 more than strings, or keeps it from a worker, has nowhere to put it. One
 that names `indexedDB` without a guard gets a ReferenceError. (Read on 23 December 2026, at `2fcd5e95f`.)
 
-**Still open:** all of it. In an order where each can land alone:
+**Step 1 is in since Phase 1588** ([phase](../phases/1588-indexeddb-step-1.md),
+[finding](../findings/1588-the-getter-swallowed-the-answer.md)): `indexedDB`
+exists in a page; `open()` and `deleteDatabase()` answer on tasks, with
+`upgradeneeded` before `success` when the version rises and `VersionError` when
+it would fall; `createObjectStore` takes a key path and a key generator;
+`transaction()` gives a store that answers `put`, `add`, `get`, `delete`,
+`clear` and `count`; a request that fails carries a `DOMException` in `error`
+and fires `error`; and a transaction fires `complete` after its last request.
+The store is in memory, one table for the process, keyed by origin and name. A
+value is kept as the engine's structured clone, so what comes back is a copy.
+
+What step 1 does **not** do, each its own piece of work: a sequence key path
+(`['a','b']`) is a `NotSupportedError`; keys are numbers, strings and arrays of
+those, so a `Date`, binary key or `IDBKeyRange` is a `DataError`; the
+`on*` handler is what fires — `addEventListener('success', …)` on a request
+does not, since the object is not an event target the engine knows;
+`upgradeneeded` arrives as an `Event` carrying `oldVersion`/`newVersion` as own
+properties, so `instanceof IDBVersionChangeEvent` is false; a worker has no
+`indexedDB`; and `versionchange`, `blocked` and `close()`'s pending-request
+refusal are not modelled.
+
+**Still open:** the rest of the row, in its own order:
 
 1. `IDBFactory.open` and `deleteDatabase`, versions and `upgradeneeded`, object
    stores with key paths and key generators, `put`, `add`, `get`, `delete`,

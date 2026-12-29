@@ -211,6 +211,7 @@ std::optional<std::string> load_worker_script(
     ResourceRequestContext req_ctx = context;
     req_ctx.mode = mode;
     if (req_ctx.csp && !req_ctx.csp->empty()) {
+        req_ctx.csp_directive = csp_directive;
         const std::string base = !req_ctx.base_url.empty() ? req_ctx.base_url : req_ctx.document_url;
         const std::string resolved = ResourceLoader::resolve_url(base, std::string(url_or_path));
         const std::string target_url = resolved.empty() ? std::string(url_or_path) : resolved;

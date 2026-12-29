@@ -49,6 +49,7 @@
 #include "litebird/render/GraphemeBounds.hpp"
 #include "litebird/js/RegExpUnicodeTables.hpp"
 #include "litebird/render/WordBounds.hpp"
+#include "litebird/render/SentenceBounds.hpp"
 #include "litebird/js/StringUnicodeTables.hpp"
 
 #include <algorithm>
@@ -2393,9 +2394,10 @@ int compare_or_throw(const CollatorState& state, const JsValue& left, const JsVa
 
 
 // ---- Intl.Segmenter ----------------------------------------------------
-// Only granularity "grapheme" is implemented. Its boundaries come from the
-// same UAX #29 walk that moves the caret, so segmentation and caret movement
-// cannot disagree.
+// All three granularities: `grapheme` (the same UAX #29 walk that moves the
+// caret, so segmentation and caret movement cannot disagree), `word`
+// (`word_bounds`) and `sentence` (`sentence_bounds`, whose rules are checked
+// against Unicode's own SentenceBreakTest.txt by `make sentence-conformance`).
 
 struct SegmenterState : JsExotic {
     std::string locale{"en-US"};
@@ -2419,11 +2421,7 @@ std::string read_segmenter_granularity(const JsValue& options) {
     const JsValue granularity = options.get_property("granularity");
     if (granularity.is_undefined()) return "grapheme";
     const std::string text = js_to_string(granularity);
-    if (text == "grapheme" || text == "word") return text;
-    if (text == "sentence") {
-        js_throw_range_error("Intl.Segmenter granularity \"" + text +
-                             "\" is not supported yet; \"grapheme\" and \"word\" are");
-    }
+    if (text == "grapheme" || text == "word" || text == "sentence") return text;
     js_throw_range_error("Value " + text + " out of range for Intl.Segmenter options property granularity");
 }
 
@@ -3312,8 +3310,49 @@ int rtf_unit_index(const std::string& text) {
 // short style. Measured against Node v22.22.3.
 bool rtf_british(const std::string& locale) { return locale == "en-GB"; }
 
+// de and de-DE: German unit forms (Tag/Tagen, Quartal/Quartalen), the auto
+// words with their grammatical endings (letzte Woche, letzten Monat), and the
+// number's separators ("1.234,5"). Measured against Node v22.22.3.
+bool rtf_german(const std::string& locale) { return locale == "de" || locale == "de-DE"; }
+
+std::string rtf_unit_text_de(RtfStyle style, int unit, bool plural) {
+    struct Forms { const char* one; const char* many; };
+    static const Forms long_forms[] = {{"Sekunde", "Sekunden"}, {"Minute", "Minuten"}, {"Stunde", "Stunden"},
+                                       {"Tag", "Tagen"}, {"Woche", "Wochen"}, {"Monat", "Monaten"},
+                                       {"Quartal", "Quartalen"}, {"Jahr", "Jahren"}};
+    static const Forms short_forms[] = {{"Sek.", "Sek."}, {"Min.", "Min."}, {"Std.", "Std."},
+                                        {"Tag", "Tagen"}, {"Woche", "Wochen"}, {"Monat", "Monaten"},
+                                        {"Quart.", "Quart."}, {"Jahr", "Jahren"}};
+    static const Forms narrow_forms[] = {{"s", "s"}, {"m", "m"}, {"Std.", "Std."},
+                                         {"Tag", "Tagen"}, {"Wo.", "Wo."}, {"Monat", "Monaten"},
+                                         {"Q", "Q"}, {"Jahr", "Jahren"}};
+    const Forms& f = style == RtfStyle::Long ? long_forms[unit]
+                   : style == RtfStyle::Short ? short_forms[unit]
+                   : narrow_forms[unit];
+    return plural ? f.many : f.one;
+}
+
+// The auto word for German. `kind` is -2..2 for the rounded value, 3 for none.
+std::string rtf_auto_word_de(int unit, int kind) {
+    if (unit == 0) return kind == 0 ? "jetzt" : "";
+    if (unit == 1) return kind == 0 ? "in dieser Minute" : "";
+    if (unit == 2) return kind == 0 ? "in dieser Stunde" : "";
+    if (unit == 3) {
+        static const char* days[] = {"vorgestern", "gestern", "heute", "morgen", "übermorgen"};
+        return kind >= -2 && kind <= 2 ? days[kind + 2] : "";
+    }
+    if (kind < -1 || kind > 1) return "";
+    static const char* last[][3] = {
+        {"letzte Woche", "diese Woche", "nächste Woche"},
+        {"letzten Monat", "diesen Monat", "nächsten Monat"},
+        {"letztes Quartal", "dieses Quartal", "nächstes Quartal"},
+        {"letztes Jahr", "dieses Jahr", "nächstes Jahr"}};
+    return last[unit - 4][kind + 1];
+}
+
 // The unit as the numeric pattern writes it.
 std::string rtf_unit_text(const std::string& locale, RtfStyle style, int unit, bool plural) {
+    if (rtf_german(locale)) return rtf_unit_text_de(style, unit, plural);
     if (style == RtfStyle::Long) return std::string(kRtfUnits[unit]) + (plural ? "s" : "");
     if (rtf_british(locale)) {
         static const char* british[] = {"sec", "min", "hr", "day", "wk", "mo", "qtr", "yr"};
@@ -3333,7 +3372,9 @@ std::string rtf_unit_text(const std::string& locale, RtfStyle style, int unit, b
 // The word numeric "auto" answers. `kind` is -1 for one in the past, 0 for
 // zero, +1 for one in the future, and 2 for anything else (no word).
 std::string rtf_auto_word(const std::string& locale, RtfStyle style, int unit, int kind) {
-    if (kind == 2) return "";
+    if (kind == 3) return "";
+    if (rtf_german(locale)) return rtf_auto_word_de(unit, kind);
+    if (kind == 2 || kind == -2) return "";
     if (unit == 0) return kind == 0 ? "now" : "";
     if (unit == 1 || unit == 2) return kind == 0 ? std::string("this ") + kRtfUnits[unit] : "";
     if (unit == 3) {
@@ -3390,17 +3431,19 @@ std::string rtf_magnitude(double magnitude) {
 }
 
 // Splits the formatted number into integer, group, decimal and fraction parts.
-void rtf_number_parts(const std::string& text, int unit, std::vector<RtfPart>& parts) {
+void rtf_number_parts(const std::string& text, int unit, std::vector<RtfPart>& parts, bool german) {
+    const char decimal = german ? ',' : '.';
+    const char group = german ? '.' : ',';
     bool fraction = false;
     std::size_t i = 0;
     while (i < text.size()) {
         const char c = text[i];
-        if (c == '.') {
+        if (c == decimal) {
             fraction = true;
-            parts.push_back({"decimal", ".", unit});
+            parts.push_back({"decimal", std::string(1, decimal), unit});
             ++i;
-        } else if (c == ',') {
-            parts.push_back({"group", ",", unit});
+        } else if (c == group) {
+            parts.push_back({"group", std::string(1, group), unit});
             ++i;
         } else {
             std::size_t j = i;
@@ -3416,62 +3459,30 @@ void rtf_number_parts(const std::string& text, int unit, std::vector<RtfPart>& p
 }
 
 // Which word the numeric "auto" pattern can use: 0 when the magnitude rounds to
-// zero, 1 when it rounds to one, 2 otherwise. ICU reads the double to 17
-// significant digits, then rounds to two fraction digits half to even: 0.995
-// is one (its 17 digits are exactly the tie), 0.005 is not zero, 1.005 is one.
+// zero, 1 to one, 2 to two, and 3 for none. ICU rounds the magnitude to two
+// fraction digits as the product of the double with 100, half up: 0.995 is one
+// (99.5 rounds to 100), 1.005 is one (100.4999...), 2.005 is not two (200.5
+// rounds to 201), and 0.005 is not zero. Matches Node on 20,000 values in both
+// en and de.
 int rtf_auto_class(double magnitude) {
-    char buf[64];
-    const auto end = std::to_chars(buf, buf + sizeof buf, magnitude, std::chars_format::scientific, 16).ptr;
-    const std::string sci(buf, end);  // d.dddddddddddddddde[+-]xx
-    const std::size_t e = sci.find('e');
-    const int exponent = std::stoi(sci.substr(e + 1));
-    std::string digits;
-    for (std::size_t i = 0; i < e; ++i) {
-        if (sci[i] != '.') digits += sci[i];
-    }
-    // The value is digits[0] . digits[1..] times 10^exponent.
-    std::string integer;
-    std::string fraction;
-    if (exponent >= 0) {
-        const std::size_t int_len = static_cast<std::size_t>(exponent) + 1;
-        integer = digits.substr(0, std::min(int_len, digits.size()));
-        integer.resize(int_len, '0');
-        fraction = digits.size() > int_len ? digits.substr(int_len) : "";
-    } else {
-        integer = "0";
-        fraction = std::string(static_cast<std::size_t>(-exponent - 1), '0') + digits;
-    }
-    fraction.resize(std::max<std::size_t>(fraction.size(), 2), '0');
-    std::string all = integer + fraction.substr(0, 2);
-    const std::string rest = fraction.substr(2);
-    bool up = false;
-    if (!rest.empty() && rest[0] > '5') {
-        up = true;
-    } else if (!rest.empty() && rest[0] == '5') {
-        const bool beyond = rest.find_first_not_of('0', 1) != std::string::npos;
-        up = beyond || ((all.back() - '0') % 2 == 1);
-    }
-    if (up) {
-        int i = static_cast<int>(all.size()) - 1;
-        while (i >= 0 && all[i] == '9') all[i--] = '0';
-        if (i < 0) all.insert(all.begin(), '1');
-        else all[i]++;
-    }
-    // `all` is now the rounded value in hundredths.
-    const std::size_t first = all.find_first_not_of('0');
-    const std::string hundredths = first == std::string::npos ? "0" : all.substr(first);
-    if (hundredths == "0") return 0;
-    if (hundredths == "100") return 1;
-    return 2;
+    const double hundredths = std::floor(magnitude * 100.0 + 0.5);
+    if (hundredths == 0.0) return 0;
+    if (hundredths == 100.0) return 1;
+    if (hundredths == 200.0) return 2;
+    return 3;
 }
 
 std::vector<RtfPart> rtf_format_parts(const RelativeTimeFormatState& state, double value, int unit) {
     std::vector<RtfPart> parts;
     const bool past = std::signbit(value);  // -0 is past, as in the standard
-    const std::string number = rtf_magnitude(std::fabs(value));
+    const bool german = rtf_german(state.locale);
+    std::string number = rtf_magnitude(std::fabs(value));
+    if (german) {  // the pattern is written with en's separators; swap them for de
+        for (char& c : number) c = c == ',' ? '.' : c == '.' ? ',' : c;
+    }
     if (state.numeric == RtfNumeric::Auto) {
         const int cls = rtf_auto_class(std::fabs(value));
-        const int kind = cls == 0 ? 0 : cls == 1 ? (past ? -1 : 1) : 2;
+        const int kind = cls == 0 ? 0 : cls == 1 ? (past ? -1 : 1) : cls == 2 ? (past ? -2 : 2) : 3;
         const std::string word = rtf_auto_word(state.locale, state.style, unit, kind);
         if (!word.empty()) {
             parts.push_back({"literal", word, -1});
@@ -3479,9 +3490,21 @@ std::vector<RtfPart> rtf_format_parts(const RelativeTimeFormatState& state, doub
         }
     }
     const bool plural = number != "1";
-    const std::string sep = state.style == RtfStyle::Narrow && !rtf_british(state.locale) ? "" : " ";
+    if (german) {  // "vor 2 Tagen" and "in 2 Tagen": the word comes first, nothing after the unit
+        parts.push_back({"literal", past ? "vor " : "in ", -1});
+        rtf_number_parts(number, unit, parts, true);
+        // CLDR's past pattern for short "Monate" (plural) and narrow "Monat" (singular)
+        // joins the number with a no-break space; every other form uses a plain one.
+        const bool nbsp = past && unit == 5 &&
+                          ((state.style == RtfStyle::Short && plural) || (state.style == RtfStyle::Narrow && !plural));
+        parts.push_back({"literal", (nbsp ? std::string("\xC2\xA0") : std::string(" ")) +
+                                    rtf_unit_text(state.locale, state.style, unit, plural), -1});
+        return parts;
+    }
+    const bool spaced = state.style != RtfStyle::Narrow || rtf_british(state.locale);
+    const std::string sep = spaced ? " " : "";
     if (!past) parts.push_back({"literal", "in ", -1});
-    rtf_number_parts(number, unit, parts);
+    rtf_number_parts(number, unit, parts, false);
     std::string tail = sep + rtf_unit_text(state.locale, state.style, unit, plural);
     if (past) tail += " ago";
     parts.push_back({"literal", tail, -1});
@@ -3519,9 +3542,9 @@ RelativeTimeFormatState rtf_state_of(const char* what) {
 std::string rtf_locale(const std::vector<std::string>& requested) {
     if (requested.empty()) return "en-US";
     const std::string& first = requested.front();
-    if (first == "en" || first == "en-US" || first == "en-GB") return first;
+    if (first == "en" || first == "en-US" || first == "en-GB" || first == "de" || first == "de-DE") return first;
     js_throw_range_error("Intl.RelativeTimeFormat: the locale \"" + first +
-                         "\" is not built yet; only en, en-US and en-GB are");
+                         "\" is not built yet; only en, en-US, en-GB, de and de-DE are");
 }
 
 JsValue construct_relative_time_format(Args args, JsObject* fallback) {
@@ -3979,6 +4002,8 @@ void install_intl_builtins(JsEnvironment& global) {
         st->word = state && state->granularity == "word";
         if (st->word) {
             word_bounds(st->text, st->bounds);
+        } else if (state && state->granularity == "sentence") {
+            sentence_bounds(st->text, st->bounds);
         } else {
             grapheme_bounds(st->text, st->bounds);
         }

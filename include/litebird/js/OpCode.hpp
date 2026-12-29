@@ -57,7 +57,7 @@ enum class OpCode : uint8_t {
     OpObjectSetProto,       // pop proto, set target's [[Prototype]] if object or null
     OpObjectSpread,         // Object.keys-order copy of a source's own enumerable properties
     OpToPropertyKey,        // convert top value in-place to String or keep Symbol
-    OpDefineTemplateRaw,    // the tagged template's strings.raw, hidden as the tree-walker makes it
+    OpTemplateObject,       // fold the strings and raw arrays into the realm's cached template object
 
     // Array destructuring: values come one at a time from a cursor the VM
     // holds on a stack of its own, so defaults never see the next pull and
@@ -192,7 +192,7 @@ inline std::string_view opcode_name(OpCode op) {
     case OpCode::OpObjectSetProto: return "OP_OBJECT_SET_PROTO";
     case OpCode::OpObjectSpread: return "OP_OBJECT_SPREAD";
     case OpCode::OpToPropertyKey: return "OP_TO_PROPERTY_KEY";
-    case OpCode::OpDefineTemplateRaw: return "OP_DEFINE_TEMPLATE_RAW";
+    case OpCode::OpTemplateObject: return "OP_TEMPLATE_OBJECT";
     case OpCode::OpSetLiteralSlot: return "OP_SET_LITERAL_SLOT";
     case OpCode::OpIteratorInit:     return "OP_ITERATOR_INIT";
     case OpCode::OpIteratorNext:     return "OP_ITERATOR_NEXT";

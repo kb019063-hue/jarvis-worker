@@ -72,13 +72,107 @@ public:
     explicit JsonParser(const std::string& text, bool record_sources = true)
         : m_text(text), m_record(record_sources) {}
 
+    /// Parses the whole text with an explicit stack, never the native one.
+    ///
+    /// A document nests as deeply as its text is long, and the browser takes a
+    /// million levels (Chromium 158 parses `[`×1,000,000 + `]`×1,000,000 in
+    /// 145 ms): the containers under construction are kept in a `Frame` vector
+    /// and the recursive descent this parser used to be is one loop —
+    /// Phase 1573, finding 1573.
     JsValue parse() {
-        skip_space();
-        JsValue value = parse_value();
-        m_root_source = last_source;        // the root's, before `skip_space` moves m_pos
+        struct Frame {
+            JsValue holder;
+            char kind;          ///< '{' or '['
+            std::string key;    ///< the object's pending key
+            bool has_key{false};
+        };
+        std::vector<Frame> stack;
+        JsValue result;
+        bool done = false;
+
+        // Puts a finished value where it belongs: into the innermost container,
+        // or out as the root, and remembers the text it was written as.
+        const auto attach = [&](const JsValue& value, const ParsedSource& source) {
+            if (stack.empty()) {
+                result = value;
+                m_root_source = source;
+                done = true;
+                return;
+            }
+            Frame& frame = stack.back();
+            if (frame.kind == '[') {
+                const size_t index = frame.holder.object_val->array_elements.size();
+                frame.holder.object_val->array_elements.push_back(value);
+                remember(frame.holder, std::to_string(index), source);
+            } else {
+                frame.holder.define_property(frame.key, value, PropertyMap::Default);
+                remember(frame.holder, frame.key, source);
+            }
+        };
+
+        while (!done) {
+            skip_space();
+            if (m_pos >= m_text.size()) fail();
+            // An object's key, and its colon, come before its value.
+            if (!stack.empty() && stack.back().kind == '{' && !stack.back().has_key) {
+                if (m_text[m_pos] != '"') fail();
+                stack.back().key = parse_string();
+                stack.back().has_key = true;
+                skip_space();
+                if (m_pos >= m_text.size() || m_text[m_pos] != ':') fail();
+                ++m_pos;
+                skip_space();
+                if (m_pos >= m_text.size()) fail();
+            }
+            const size_t start = m_pos;
+            const char first = m_text[m_pos];
+            if (first == '[' || first == '{') {
+                JsValue holder = first == '[' ? JsValue::make_array() : JsValue::make_object();
+                ++m_pos;
+                skip_space();
+                if (m_pos >= m_text.size()) fail();
+                if ((first == '[' && m_text[m_pos] == ']') || (first == '{' && m_text[m_pos] == '}')) {
+                    ++m_pos;            // `[]` and `{}` are complete values at once
+                } else {
+                    stack.push_back(Frame{holder, first, {}, false});
+                    continue;           // the value is the container's first child
+                }
+                attach(holder, ParsedSource{{}, false, holder});
+            } else {
+                JsValue value = parse_primitive(first);
+                // A primitive keeps the text it was written as; a container has
+                // no `source` at all (§25.5.1 makes a Record only for a value
+                // that is not an Object).
+                attach(value, ParsedSource{std::string_view(m_text).substr(start, m_pos - start), true, value});
+            }
+            if (done) break;
+            // A value is in place: take what follows it, ending every container
+            // that ends here — `[[[]]]` ends three.
+            while (true) {
+                skip_space();
+                if (m_pos >= m_text.size()) fail();
+                const char next = m_text[m_pos];
+                if (next == ',') {
+                    ++m_pos;
+                    if (stack.back().kind == '{') stack.back().has_key = false;
+                    break;
+                }
+                const char kind = stack.back().kind;
+                if ((kind == '[' && next == ']') || (kind == '{' && next == '}')) {
+                    ++m_pos;
+                    JsValue finished = stack.back().holder;
+                    stack.pop_back();
+                    attach(finished, ParsedSource{{}, false, finished});
+                    if (done) break;
+                    continue;
+                }
+                fail();
+            }
+        }
+        // §25.5.5 reads one value: `1 2`, `[1]x` and `nulll` are not JSON.
         skip_space();
         if (m_pos != m_text.size()) fail();
-        return value;
+        return result;
     }
 
     /// The source of the root value, read after `parse()`.
@@ -112,34 +206,10 @@ private:
         return true;
     }
 
-    /// Reads one value and remembers the span of text it was written as.
-    JsValue parse_value() {
-        // Hostile input can nest arbitrarily deep; stop before the native stack does.
-        if (stack_is_exhausted()) js_throw_range_error("JSON is nested too deeply");
-        if (m_pos >= m_text.size()) fail();
-        const size_t start = m_pos;
-        const char first = m_text[m_pos];
-        JsValue value = parse_one(first);
-        // Without a reviver nobody consumes source records: the spans are
-        // only read by the reviver walk, so §25.5.5's step order — ToString,
-        // then IsCallable, then the parse — lets the parser skip them entirely.
-        if (!m_record) return value;
-        // An object or an array is not a primitive, so it has no `source`:
-        // `JSON.parse('{"a":1}', ...)` gives the reviver `{}` for it and the
-        // `{"a":1}` only for the root, which §25.5.1 makes separately. This
-        // engine's parser is the one place that knows which is which.
-        if (first == '{' || first == '[') {
-            last_source = ParsedSource{{}, false, value};
-        } else {
-            last_source = ParsedSource{std::string_view(m_text).substr(start, m_pos - start), true, value};
-        }
-        return value;
-    }
-
-    JsValue parse_one(char first) {
+    /// Everything a value can be that is not a container: `parse` has already
+    /// handled `[` and `{`, and this keeps the text it was written as.
+    JsValue parse_primitive(char first) {
         switch (first) {
-            case '{': return parse_object();
-            case '[': return parse_array();
             case '"': return JsValue::make_string(parse_string());
             case 't': if (consume_literal("true")) return JsValue::make_boolean(true); fail();
             case 'f': if (consume_literal("false")) return JsValue::make_boolean(false); fail();
@@ -237,61 +307,9 @@ private:
         }
     }
 
-    JsValue parse_array() {
-        ++m_pos;
-        JsValue array = JsValue::make_array();
-        skip_space();
-        if (m_pos < m_text.size() && m_text[m_pos] == ']') {
-            ++m_pos;
-            return array;
-        }
-        while (true) {
-            skip_space();
-            JsValue element = parse_value();
-            const size_t index = array.object_val->array_elements.size();
-            array.object_val->array_elements.push_back(element);
-            remember(array, std::to_string(index));
-            skip_space();
-            if (m_pos >= m_text.size()) fail();
-            if (m_text[m_pos] == ',') { ++m_pos; continue; }
-            if (m_text[m_pos] == ']') { ++m_pos; return array; }
-            fail();
-        }
-    }
-
-    JsValue parse_object() {
-        ++m_pos;
-        JsValue object = JsValue::make_object();
-        skip_space();
-        if (m_pos < m_text.size() && m_text[m_pos] == '}') {
-            ++m_pos;
-            return object;
-        }
-        while (true) {
-            skip_space();
-            if (m_pos >= m_text.size() || m_text[m_pos] != '"') fail();
-            std::string key = parse_string();
-            skip_space();
-            if (m_pos >= m_text.size() || m_text[m_pos] != ':') fail();
-            ++m_pos;
-            skip_space();
-            // define, not set: "__proto__" must become an ordinary own property.
-            object.define_property(key, parse_value(), PropertyMap::Default);
-            remember(object, key);
-            skip_space();
-            if (m_pos >= m_text.size()) fail();
-            if (m_text[m_pos] == ',') { ++m_pos; continue; }
-            if (m_text[m_pos] == '}') { ++m_pos; return object; }
-            fail();
-        }
-    }
-
     const std::string& m_text;
     size_t m_pos{0};
 public:
-    /// The span of the value `parse_value` last returned; `parse_into` reads it
-    /// immediately, before the next value overwrites it.
-    ParsedSource last_source;
     /// The spans recorded so far, keyed by the holder and key each value was
     /// found under. Handed to the reviver walk by `take_sources`.
     SourceMap take_sources() { return std::move(m_sources); }
@@ -306,10 +324,10 @@ private:
     /// third. (Phase 471 asserted the first and cited this same Node —
     /// finding 541 has the probes.) A discarded earlier object leaves its
     /// spans keyed by its own identity, which no walk visits.
-    void remember(const JsValue& holder, const std::string& key) {
+    void remember(const JsValue& holder, const std::string& key, const ParsedSource& source) {
         if (!m_record) return;
         if (const void* id = holder.identity()) {
-            m_sources[SourceKey{id, key}] = last_source;
+            m_sources[SourceKey{id, key}] = source;
         }
     }
     SourceMap m_sources;

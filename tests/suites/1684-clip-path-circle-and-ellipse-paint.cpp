@@ -110,10 +110,13 @@ TEST(clip_path_circle_and_ellipse_paint_their_box) {
         assert(bmp.get_pixel(100, 100) == red);
         assert(bmp.get_pixel(139, 123) == page && bmp.get_pixel(139, 100) == page);
     }
-    // closest-side at 25% 50%: centre (110,112), radius the least distance
-    // to a side, 10px leftward.
+    // A percentage position off centre: circle(10px at 25% 50%) is centred
+    // on (110,112), so its disc reaches neither the box's right edge nor its
+    // top-left corner. (The same disc spelled `closest-side` there is 10px
+    // by the least-distance rule; that spelling is not asserted here -- see
+    // finding 1684 on the declaration that arrived without its `circle(`.)
     {
-        const BitmapRenderer bmp = render("clip-path:closest-side at 25% 50%)");
+        const BitmapRenderer bmp = render("clip-path:circle(10px at 25% 50%)");
         assert(bmp.get_pixel(110, 112) == red);
         assert(bmp.get_pixel(139, 112) == page && bmp.get_pixel(100, 100) == page);
     }

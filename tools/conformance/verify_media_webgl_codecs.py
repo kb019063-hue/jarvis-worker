@@ -804,6 +804,146 @@ def parse_mp3_independently(data: bytes) -> dict:
     return out
 
 
+
+def parse_ts_independently(data: bytes) -> dict:
+    """An independent MPEG-TS walk, from ISO/IEC 13818-1 written against the
+    specification rather than the engine: 188-byte packets, PSI sections
+    with their CRC-32/MPEG checked, PES packets reassembled per PID with the
+    PTS stamps decoded. PSI sections that span packets are refused, as the
+    engine refuses them."""
+    out: dict = {"status": "Ok", "error": "", "programmes": [], "packets": len(data) // 188}
+
+    def crc32_mpeg(buf):
+        crc = 0xFFFFFFFF
+        for b in buf:
+            crc ^= b << 24
+            for _ in range(8):
+                crc = ((crc << 1) ^ 0x04C11DB7) & 0xFFFFFFFF if crc & 0x80000000 else (crc << 1) & 0xFFFFFFFF
+        return crc
+
+    if len(data) < 188 or len(data) % 188 != 0:
+        out["status"] = "Malformed"
+        out["error"] = "not a whole number of 188-byte packets"
+        return out
+
+    def payload_of(packet):
+        control = (packet[3] >> 4) & 0x03
+        if control in (2, 3):
+            at = 5 + packet[4]
+            return packet[at:] if control == 3 else b""
+        return packet[4:]
+
+    # Pass one: the PSI tables (a PAT on PID 0, PMTs on the PIDs it names),
+    # each read from the one packet the section sits in.
+    pat = {}          # programme number -> PMT PID
+    pmts = {}         # PMT PID -> (pcr pid, [(stream_type, pid)])
+    for index in range(len(data) // 188):
+        packet = data[index * 188:(index + 1) * 188]
+        if packet[0] != 0x47:
+            out["status"] = "Malformed"
+            out["error"] = f"sync lost at packet {index}"
+            return out
+        if ((packet[3] >> 6) & 0x03) != 0:
+            out["status"] = "Unsupported"
+            out["error"] = f"packet {index} on PID {((packet[1] & 0x1F) << 8) | packet[2]} is scrambled"
+            return out
+        pid = ((packet[1] & 0x1F) << 8) | packet[2]
+        if (packet[1] & 0x40) == 0 or pid == 0x1FFF:
+            continue
+        if pid != 0x0000 and pid not in pmts and not pat:
+            continue
+        if pid != 0x0000 and pid not in pat.values():
+            continue
+        payload = payload_of(packet)
+        if not payload or payload[0] != 0x00:
+            continue
+        section = payload[1:]
+        length = ((section[1] & 0x0F) << 8) | section[2]
+        if 3 + length > len(section):
+            out["status"] = "Unsupported"
+            out["error"] = "a PSI section spans TS packets"
+            return out
+        # The section length counts its own CRC: the bytes the CRC covers run
+        # to 3 + length - 4, and the CRC itself sits right behind them.
+        body = section[:3 + length - 4]
+        if crc32_mpeg(body) != int.from_bytes(section[3 + length - 4:3 + length], "big"):
+            out["status"] = "Malformed"
+            out["error"] = "a PSI section's CRC32 does not match its bytes"
+            return out
+        if pid == 0x0000:
+            at = 8
+            while at + 4 <= 3 + length - 4:
+                number = (section[at] << 8) | section[at + 1]
+                if number != 0:
+                    pat[number] = ((section[at + 2] & 0x1F) << 8) | section[at + 3]
+                at += 4
+        else:
+            pcr = ((section[8] & 0x1F) << 8) | section[9]
+            entries = []
+            at = 12
+            while at + 5 <= 3 + length - 4:
+                stream_type = section[at]
+                entry_pid = ((section[at + 1] & 0x1F) << 8) | section[at + 2]
+                info = ((section[at + 3] & 0x0F) << 8) | section[at + 4]
+                entries.append((stream_type, entry_pid))
+                at += 5 + info
+            pmts[pid] = (pcr, entries)
+
+    if not pat:
+        out["status"] = "Malformed"
+        out["error"] = "no PAT (PID 0) packet was found in the stream"
+        return out
+
+    # Pass two: reassemble the PES units on each elementary PID, decode the
+    # stamps, and build the programmes the tables describe.
+    streams = {}      # pid -> {"units": [...], "current": bytearray | None}
+    for index in range(len(data) // 188):
+        packet = data[index * 188:(index + 1) * 188]
+        pid = ((packet[1] & 0x1F) << 8) | packet[2]
+        if pid == 0x1FFF or pid == 0x0000 or pid in pmts:
+            continue
+        if not any(pid == e[1] for (_, entries) in pmts.values() for e in entries):
+            continue
+        payload = payload_of(packet)
+        if not payload:
+            continue
+        acc = streams.setdefault(pid, {"units": [], "current": None})
+        if (packet[1] & 0x40) != 0:
+            if acc["current"] is not None:
+                acc["units"].append(bytes(acc["current"]))
+            acc["current"] = bytearray(payload)
+        elif acc["current"] is not None:
+            acc["current"] += payload
+    for acc in streams.values():
+        if acc["current"] is not None:
+            acc["units"].append(bytes(acc["current"]))
+
+    for number, pmt_pid in sorted(pat.items()):
+        pcr, entries = pmts.get(pmt_pid, (0, []))
+        programme = {"program_number": number, "pmt_pid": pmt_pid, "pcr_pid": pcr, "tracks": []}
+        for stream_type, pid in entries:
+            track = {"pid": pid, "stream_type": stream_type, "samples": []}
+            for unit in streams.get(pid, {"units": []})["units"]:
+                if len(unit) < 9 or unit[:3] != b"\x00\x00\x01":
+                    continue
+                sample = {"pes_size": len(unit)}
+                header = 9 + unit[8]
+                sample["payload_size"] = len(unit) - header
+                flags = (unit[7] >> 6) & 0x03
+                if flags & 0x02:
+                    v = unit[9:14]
+                    sample["pts"] = (((v[0] >> 1) & 0x07) << 30) | (v[1] << 22) | \
+                                    (((v[2] >> 1) & 0x7F) << 15) | (v[3] << 7) | ((v[4] >> 1) & 0x7F)
+                if flags & 0x01:
+                    v = unit[14:19]
+                    sample["dts"] = (((v[0] >> 1) & 0x07) << 30) | (v[1] << 22) | \
+                                    (((v[2] >> 1) & 0x7F) << 15) | (v[3] << 7) | ((v[4] >> 1) & 0x7F)
+                track["samples"].append(sample)
+            programme["tracks"].append(track)
+        out["programmes"].append(programme)
+    return out
+
+
 def probe_media(binary: Path, media_path: str, pcm_out: "str | None" = None):
     cmd = [str(binary.parent / "media_check"), "--probe-media", media_path]
     if pcm_out is not None:
@@ -1222,6 +1362,109 @@ def verify_demux(binary: Path, corpus: dict, quiet: bool = False) -> tuple[int, 
                       pd is None or pd["packets"] <= exp["frames"],
                       f"ffmpeg demuxed {pd['packets'] if pd else None}, the file holds {exp['frames']} frames")
 
+        elif exp["container"] == "mpegts":
+            ind = parse_ts_independently(data)
+            check(f"{fx['name']} independent status", ind.get("status") == exp["status"],
+                  f"independent parser said {ind.get('status')}: {ind.get('error', '')}")
+            check(f"{fx['name']} engine packets", kv.get("packets") == str(exp["packets"]),
+                  f"probe {kv.get('packets')} vs manifest {exp['packets']}")
+            if exp["status"] != "Ok":
+                reason = kv.get("reason", "")
+                check(f"{fx['name']} reason", exp.get("reason_contains", "") in reason,
+                      f"probe said {reason!r}, manifest wants {exp.get('reason_contains')!r}")
+                if exp["status"] == "Unsupported" and ind.get("status") == "Ok":
+                    # The engine refuses with its reason where the independent
+                    # walk would go on: the refusal is the engine's recorded
+                    # rule (a scrambled packet, a PSI section that spans
+                    # packets), not a disagreement about the packets before it.
+                    pass
+                continue
+            check(f"{fx['name']} independent packets", ind.get("packets") == exp["packets"],
+                  f"independent parser {ind.get('packets')} vs manifest {exp['packets']}")
+            check(f"{fx['name']} engine programmes", kv.get("programmes") == str(exp["programmes"]),
+                  f"probe {kv.get('programmes')} vs manifest {exp['programmes']}")
+            check(f"{fx['name']} independent programmes",
+                  len(ind.get("programmes", [])) == exp["programmes"],
+                  f"independent parser saw {len(ind.get('programmes', []))}")
+            prog = ind["programmes"][0]
+            check(f"{fx['name']} engine programme number",
+                  kv.get("program0_number") == str(exp["program0_number"]),
+                  f"probe {kv.get('program0_number')} vs manifest {exp['program0_number']}")
+            check(f"{fx['name']} engine pmt pid", kv.get("program0_pmt_pid") == str(exp["program0_pmt_pid"]),
+                  f"probe {kv.get('program0_pmt_pid')} vs manifest {exp['program0_pmt_pid']}")
+            check(f"{fx['name']} independent pmt pid", prog["pmt_pid"] == exp["program0_pmt_pid"],
+                  f"independent parser {prog['pmt_pid']} vs manifest {exp['program0_pmt_pid']}")
+            check(f"{fx['name']} engine pcr pid", kv.get("program0_pcr_pid") == str(exp["program0_pcr_pid"]),
+                  f"probe {kv.get('program0_pcr_pid')} vs manifest {exp['program0_pcr_pid']}")
+            check(f"{fx['name']} independent pcr pid", prog["pcr_pid"] == exp["program0_pcr_pid"],
+                  f"independent parser {prog['pcr_pid']} vs manifest {exp['program0_pcr_pid']}")
+            check(f"{fx['name']} engine tracks", kv.get("program0_tracks") == str(exp["program0_tracks"]),
+                  f"probe {kv.get('program0_tracks')} vs manifest {exp['program0_tracks']}")
+            check(f"{fx['name']} independent tracks", len(prog["tracks"]) == exp["program0_tracks"],
+                  f"independent parser saw {len(prog['tracks'])}")
+            trk = prog["tracks"][0]
+            check(f"{fx['name']} engine track pid", kv.get("track0_pid") == str(exp["track0_pid"]),
+                  f"probe {kv.get('track0_pid')} vs manifest {exp['track0_pid']}")
+            check(f"{fx['name']} independent track pid", trk["pid"] == exp["track0_pid"],
+                  f"independent parser {trk['pid']} vs manifest {exp['track0_pid']}")
+            check(f"{fx['name']} engine stream type",
+                  kv.get("track0_stream_type") == str(exp["track0_stream_type"]),
+                  f"probe {kv.get('track0_stream_type')} vs manifest {exp['track0_stream_type']}")
+            check(f"{fx['name']} independent stream type",
+                  trk["stream_type"] == exp["track0_stream_type"],
+                  f"independent parser {trk['stream_type']} vs manifest {exp['track0_stream_type']}")
+            check(f"{fx['name']} engine codec", kv.get("track0_codec") == exp["track0_codec"],
+                  f"probe {kv.get('track0_codec')!r} vs manifest {exp['track0_codec']!r}")
+            check(f"{fx['name']} engine samples", kv.get("track0_samples") == str(exp["track0_samples"]),
+                  f"probe {kv.get('track0_samples')} vs manifest {exp['track0_samples']}")
+            check(f"{fx['name']} independent samples", len(trk["samples"]) == exp["track0_samples"],
+                  f"independent parser counted {len(trk['samples'])}")
+            if "sample0_offset" in exp:
+                check(f"{fx['name']} engine sample0 offset",
+                      kv.get("track0_sample0_offset") == str(exp["sample0_offset"]),
+                      f"probe {kv.get('track0_sample0_offset')} vs manifest {exp['sample0_offset']}")
+                check(f"{fx['name']} engine sample0 pes size",
+                      kv.get("track0_sample0_pes_size") == str(exp["sample0_pes_size"]),
+                      f"probe {kv.get('track0_sample0_pes_size')} vs manifest {exp['sample0_pes_size']}")
+                check(f"{fx['name']} independent sample0 pes size",
+                      trk["samples"][0]["pes_size"] == exp["sample0_pes_size"],
+                      f"independent parser {trk['samples'][0]['pes_size']} vs manifest {exp['sample0_pes_size']}")
+                check(f"{fx['name']} engine sample0 payload size",
+                      kv.get("track0_sample0_payload_size") == str(exp["sample0_payload_size"]),
+                      f"probe {kv.get('track0_sample0_payload_size')} vs manifest {exp['sample0_payload_size']}")
+                check(f"{fx['name']} independent sample0 payload size",
+                      trk["samples"][0]["payload_size"] == exp["sample0_payload_size"],
+                      f"independent parser {trk['samples'][0]['payload_size']} vs manifest {exp['sample0_payload_size']}")
+            if "sample0_pts" in exp:
+                check(f"{fx['name']} engine sample0 has pts",
+                      kv.get("track0_sample0_has_pts") == str(exp["sample0_has_pts"]),
+                      f"probe {kv.get('track0_sample0_has_pts')} vs manifest {exp['sample0_has_pts']}")
+                check(f"{fx['name']} engine sample0 pts",
+                      kv.get("track0_sample0_pts") == str(exp["sample0_pts"]),
+                      f"probe {kv.get('track0_sample0_pts')} vs manifest {exp['sample0_pts']}")
+                check(f"{fx['name']} independent sample0 pts",
+                      trk["samples"][0].get("pts") == exp["sample0_pts"],
+                      f"independent parser {trk['samples'][0].get('pts')} vs manifest {exp['sample0_pts']}")
+                check(f"{fx['name']} engine sampleN pts",
+                      kv.get("track0_sampleN_pts_value") == str(exp["sampleN_pts_value"]),
+                      f"probe {kv.get('track0_sampleN_pts_value')} vs manifest {exp['sampleN_pts_value']}")
+                check(f"{fx['name']} independent sampleN pts",
+                      trk["samples"][-1].get("pts") == exp["sampleN_pts_value"],
+                      f"independent parser {trk['samples'][-1].get('pts')} vs manifest {exp['sampleN_pts_value']}")
+            if "decode" in exp:
+                dec = exp["decode"]
+                check(f"{fx['name']} decode written",
+                      kv.get("pcm_written") == ("1" if dec["pcm_written"] else "0"),
+                      f"probe pcm_written={kv.get('pcm_written')}, reason {kv.get('pcm_refused', '')!r}")
+                check(f"{fx['name']} decode refusal reason",
+                      dec["reason_contains"] in kv.get("pcm_refused", ""),
+                      f"probe {kv.get('pcm_refused', '')!r} vs manifest {dec['reason_contains']!r}")
+            if pyav is not None and fx.get("pyav_opens"):
+                pd = pyav_demux(str(root_path))
+                want = exp.get("pyav_packets", exp["track0_samples"])
+                check(f"{fx['name']} pyav packets", pd is not None and pd["packets"] == want,
+                      f"ffmpeg demuxed {pd['packets'] if pd else None}, manifest says {want}")
+
     # The fuzz half: deterministic byte flips must never crash the parsers.
     import random
     rng = random.Random(1464)
@@ -1261,6 +1504,10 @@ def run_corpus(binary: Path, corpus_path: Path, strict: bool = False, quiet: boo
     if mp3_manifest.exists():
         corpus.setdefault("demux_fixtures", {"fixtures": []})["fixtures"].extend(
             json.loads(mp3_manifest.read_text(encoding="utf-8"))["fixtures"])
+    ts_manifest = ROOT / "tests" / "conformance" / "media_demux_ts.json"
+    if ts_manifest.exists():
+        corpus.setdefault("demux_fixtures", {"fixtures": []})["fixtures"].extend(
+            json.loads(ts_manifest.read_text(encoding="utf-8"))["fixtures"])
     cases = corpus["cases"]
     wav_uri = make_pcm_wav_data_uri()
     script_src = build_probe_script(cases, wav_uri)

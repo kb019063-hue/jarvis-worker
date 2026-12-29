@@ -51,6 +51,12 @@ antialiased-edge question the old row had left open is closed as well.
   ([phase](../phases/1583-opacity-filtered-shadows-cover-the-clip.md),
   [finding](../findings/1583-opacity-was-not-applied-to-shadow.md)). Other
   filter kinds/chains, opacity rounding and fractional-clip precision remain.
+- **Phase 1629** covers a single alpha-preserving pointwise color filter and
+  shadow: brightness, contrast, grayscale, sepia, invert, hue-rotate and
+  saturate. A 1,001-reading Chromium 158 trial mends 351 with zero LOST and
+  242 left ([phase](../phases/1629-color-filtered-shadows-cover-the-clip.md),
+  [finding](../findings/1629-color-filtered-shadow-stopped-at-the-shape.md)).
+  Spatial filters, SVG primitives, chains and precision remain open.
 - `putImageData` is not a compositing draw (it replaces pixels whatever
   `globalCompositeOperation` says) and is deliberately outside this; a
   destination-reading operation with a filter remains open.

@@ -76,6 +76,18 @@ The shape of the rows said so — only three of the five characters, only names 
 `updates searchParams` — and reading that shape at the time would have found the defect
 in a minute instead of a phase.
 
+**The hazard repeated itself within a day, which is the point.** Phase 1598 took the family's
+next bucket, 93 rows listed as `idna-uts46-not-implemented`. UTS #46 was in the tree — the mapping
+table, the bidi rule, the joiner rule and Punycode all existed, and 2,582 of the same file's cases
+passed. What was missing was a table one Unicode version behind, the arithmetic Hangul composition
+that no pair table lists, and a Punycode *decoder*. So the listing's word named the subsystem at
+its largest gap for the second time, and the same reading settles it: **a genuinely missing
+subsystem fails broadly, and these rows failed narrowly** — not on STD3, not on bidi (the corpus
+excludes both), but on new assignments, on Hangul, and on one comment code. Three words on
+`tests/wpt/README.md` have now been retired for describing the test file instead of the subtest's
+cause. Read the row shape before believing the word, and say in the word what the rows actually
+have in common.
+
 ## Files
 
 - `tools/conformance/run_wpt.py` — the runner, which reads the listing and owns

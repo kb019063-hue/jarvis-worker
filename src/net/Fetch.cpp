@@ -453,6 +453,27 @@ void define_body_members(JsObject* proto, const char* iface, BodyOwner (*owner_o
             js_throw(make_syntax_error_value(ex.what()));
         }
     });
+    // formData() reads the body back by its content type: the two types the
+    // browser reads (`multipart/form-data` and
+    // `application/x-www-form-urlencoded`), and a TypeError with the browser's
+    // sentence for anything else or for a body that does not parse. A body
+    // that is not there at all is worded differently, so it is passed on.
+    js_define_method(proto, "formData", 0, [owner_of, wrong](const std::vector<JsValue>&) {
+        const BodyOwner owner = owner_of(JsValue::current_this());
+        if (!owner.body) return Promise::make_rejected(make_type_error_value(wrong));
+        const std::string mime = owner.headers && owner.headers->has("content-type")
+                                     ? owner.headers->get("content-type")
+                                     : owner.body->mime_type;
+        const bool present = owner.body->present;
+        return consume_body(owner.body, [mime, present](const std::string& bytes) {
+            JsValue form_data;
+            std::string error;
+            if (!dom::form_data_from_body(dom::current_realm(), mime, bytes, present, form_data, error)) {
+                js_throw(make_type_error_value(error));
+            }
+            return form_data;
+        });
+    });
     js_define_method(proto, "blob", 0, [owner_of, wrong](const std::vector<JsValue>&) {
         const BodyOwner owner = owner_of(JsValue::current_this());
         if (!owner.body) return Promise::make_rejected(make_type_error_value(wrong));

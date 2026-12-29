@@ -194,11 +194,13 @@ with `--quiet`.
 The runner fails when a subtest fails that is not listed, and when a listed
 one passes, so the list stays what is true today.
 
-**19,030 of 20,137 subtests pass in 507 files. 1,107 are listed:** the 7 below from the DOM
-suites, 3 of `fetch/api/response` (`no-body-form-data`: `formData()` of a body does not exist,
-since the engine writes `multipart/form-data` and does not read it), these 247 from the CSS
-parsing suites, the 262 in the section on `dom/events` below, and the 588 in the section on
-`url/` after it (Phase 1457, measured with #1488's parser fix in `main`). The encoding suite's
+**19,685 of 20,800 subtests pass in 507 files. 1,115 are listed:** the 7 below from the DOM
+suites, these 247 from the CSS parsing suites, the 262 in the section on `dom/events` below,
+and the rest in the section on `url/` after it (Phase 1457, measured with #1488's parser fix in
+`main`). The 73 rows that waited for `formData()` are gone from the list in Phase 1513, which
+taught the engine to read a `multipart/form-data` body back: the 3 of `fetch/api/response`
+(`no-body-form-data`) and the 70 of `url/urlencoded-parser.any.js` (35 inputs, each through a
+Request and a Response). The encoding suite's
 script tests had 1 row here until Phase 1434 and have none now; the section below says what it was.
 
 
@@ -338,7 +340,6 @@ reason for existing.
 | `send-beacon-no-url-check` | 225 | `navigator.sendBeacon(<invalid>)` does not throw the `SyntaxError` the URL parser's failure calls for. `failure.html`'s inputs are inline JavaScript literals, so these were never the decode defect |
 | `no-window-open` | 225 | `window.open(<invalid>)` returns `null` instead of throwing, so the test's `.close()` on it raises a `TypeError` that is not the `SyntaxError` asked for |
 | `idna-uts46-not-implemented` | 93 | Real UTS#46 work in `IdnaTestV2.any.js`: mappings, the STD3 and bidi rules. This is the whole of what looked like 696 IDNA failures before the parser was fixed — a useful reminder that a corpus measured through a defect describes the defect |
-| `no-body-form-data` | 73 | `request.formData()` / `response.formData()` are not there — the word `fetch/api/response` already uses |
 | `setter-no-strip-c0-control` | 36 | `url-setters-stripping` sets a C0 control or a tab in each URL part; the standard strips it, Litebird keeps it (`expected ["test"] got ["\ttest"]`) |
 | `anchor-reflection-url-data` | 5 | Five `a-element` rows still differ once the data arrives whole: href and origin reflection through the element, which is where the URL parser meets the DOM |
 | `flex-negative-number-accepted` | 5 | The `flex` shorthand takes a negative `<number>` for `flex-grow` or `flex-shrink`, which the grammar does not allow: `-2` is read as `-2 1 0%` and set, where the test expects the property to stay unset |

@@ -66,7 +66,18 @@ disagreements; 11,796 with 299 at 400 cases seed 3; 29,722 with 688 at 1,000 cas
 style-api run grades 4,394 with 78 excluded; both ledgers hold no line. What remains
 open of it: `--x: var(--y, {a; b})`, `--x: var(--y, var(z; 1))` and `--x: var(a\; b)`, where jsdom
 31.0.0 and Chromium 158.0.0 do not agree with each other, and the comment token streams of
-[1315](1315-comment-token-boundaries.md).
+[1315](1315-comment-token-boundaries.md). Measured again on Phase 1555's head, four more shapes
+stand apart from the two references, none of them the scanner's: a value an escape spells is
+written back **decoded** through `setProperty` (`margin-top: \76 ar(--y)` reads `var(--y)`, and
+`cssText` with it) where both references give back the text the script handed — through a `style`
+attribute this engine writes it as given, so the door is the script's; `setProperty('--\79',
+'7px')` declares `--y` here and a name of five literal characters in both references, while the
+parsed doors agree all three ways (`--\79: 7px` in an attribute is `--y` everywhere);
+`--x: --var(a; b)` and `--x: --func(a; b)` are kept here and refused by both references, which is
+a dashed ident in front of a bracket at a custom property's value door; and an invalid value in a
+`<style>` rule aimed at an SVG element reads back as it was written (`fill: nonsense`,
+`fill: 1var(--y)`, `fill: foo(1)`) where both references compute the initial `rgb(0, 0, 0)`, so it
+is the presentation-attribute grammar and not a reference that was missed.
 
 | Cause | Minimal input | References | Litebird |
 |---|---|---|---|

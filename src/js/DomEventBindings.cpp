@@ -1288,11 +1288,12 @@ JsValue compile_handler(Realm& realm, const std::string& type, const std::string
     const std::string program = "(function " + handler_attribute_name(type) + "(event) {\n" + source + "\n})";
     JsValue compiled = null();
     JsValue thrown;
+    JsIntrinsics* raised_in = nullptr;
     const bool ok = js_capture_throw([&] {
         compiled = js_call(eval_function, JsValue(), {str(program)});
-    }, thrown);
+    }, thrown, &raised_in);
     if (!ok) {
-        js_report_uncaught(thrown);
+        js_report_uncaught(thrown, raised_in);
         return null();
     }
     return compiled;
@@ -1468,6 +1469,7 @@ void call_listener(Realm& realm, EventState& state, const JsValue& event, const 
 
     JsValue result;
     JsValue thrown;
+    JsIntrinsics* raised_in = nullptr;
     const bool ok = js_capture_throw([&] {
         JsScriptScope scope;
         if (listener->is_handler) {
@@ -1490,10 +1492,10 @@ void call_listener(Realm& realm, EventState& state, const JsValue& event, const 
             if (!handle.is_function()) js_throw_type_error("The listener's handleEvent is not a function");
             js_call(handle, callback, {event});
         }
-    }, thrown);
+    }, thrown, &raised_in);
     state.in_passive_listener = false;
     part.current_event = previous_event;
-    if (!ok) js_report_uncaught(thrown);
+    if (!ok) js_report_uncaught(thrown, raised_in);
 }
 
 // Runs the listeners of one object on the path. `capture_pass` says which of
@@ -1767,11 +1769,12 @@ double time_now(Realm& realm) {
 JsValue call_reporting(Realm&, const JsValue& fn, const JsValue& this_value, const std::vector<JsValue>& args) {
     JsValue result;
     JsValue thrown;
+    JsIntrinsics* raised_in = nullptr;
     const bool ok = js_capture_throw([&] {
         JsScriptScope scope;
         result = js_call(fn, this_value, args);
-    }, thrown);
-    if (!ok) js_report_uncaught(thrown);
+    }, thrown, &raised_in);
+    if (!ok) js_report_uncaught(thrown, raised_in);
     return result;
 }
 

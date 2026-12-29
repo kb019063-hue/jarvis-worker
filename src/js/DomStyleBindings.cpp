@@ -17590,6 +17590,13 @@ struct StyleState : JsExotic {
     Block block;
     /// Inline: the attribute text `block` was parsed from.
     std::string source;
+    /// Inline: the text the cascade reads for that attribute, the precise
+    /// snapshot when the element holds one (Phase 1473) and the attribute
+    /// otherwise. `block` is current only while both still hold: the public
+    /// text can match `source` after the snapshot was lost (a restored
+    /// attribute), and the block then holds the precise value a stale cache
+    /// still answers with (task 1533).
+    std::string cascade_source;
     bool has_source{false};
     /// Computed: the tree version `block` was computed at. A rule: the
     /// sheet's `generation` it was built at.
@@ -17699,12 +17706,15 @@ struct StyleState : JsExotic {
             block.clear();
             has_source = false;
             source.clear();
+            cascade_source.clear();
             return;
         }
-        if (has_source && *attribute == source) return;
+        const std::string& cascade = element->style_attribute_for_cascade();
+        if (has_source && *attribute == source && cascade == cascade_source) return;
         block.clear();
-        apply_declarations(block, element->style_attribute_for_cascade(), true);
+        apply_declarations(block, cascade, true);
         source = *attribute;
+        cascade_source = cascade;
         has_source = true;
     }
 
@@ -17747,6 +17757,7 @@ struct StyleState : JsExotic {
         has_source = true;
         element->set_attribute("style", source);
         element->set_style_attribute_precision(precise);
+        cascade_source = element->style_attribute_for_cascade();
     }
 
     void refuse_write() const {

@@ -890,6 +890,8 @@ was when the last watch ended.
 | | | | |
 | **`::before` and `::after` generate since Phase 215** ([task](docs/tasks/before-and-after-generate-since-phase-215.md)) | | | |
 | | | | |
+| ~~**Rust Book chapter title is not centered because an inline-block flex item shrinks to its content**~~ **Done in Phase 1554** ([phase](docs/phases/1554-rust-book-flex-title.md), [finding](docs/findings/1554-rust-book-flex-title.md)) ([task](docs/tasks/1554-rust-book-flex-title.md)) | | | |
+| | | | |
 | **The geometry a script reads disagrees with the painted layout.** ([task](docs/tasks/the-geometry-a-script-reads-disagrees-with-the-painted.md)) | | | |
 | | | | |
 | **`<dialog>` gets its UA box and centring since Phase 223** ([task](docs/tasks/dialog-gets-its-ua-box-and-centring-since-phase-223.md)) | | | |

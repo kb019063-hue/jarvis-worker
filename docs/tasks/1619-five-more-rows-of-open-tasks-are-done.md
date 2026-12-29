@@ -11,6 +11,11 @@ write-up — is `AGENTS.md` point 4, enforced by `struck_only` in
 rows 46, 116 and 117 from that audit are not in this set because their
 remainders are real.
 
+**Done in #1619** (no phase, no finding: a document-only pull request): the
+five rows struck in `AGENTS.md` with phase links only (see the Note), and
+this file's own row struck with them. Measured 29 December 2026 on
+`5a58280`; every probe in the table answers as its phases left it.
+
 | row | done in | evidence |
 | :--- | :--- | :--- |
 | `Reflect.get`/`Reflect.set` use the receiver they are given | Phases 414 and 462 | probe: an accessor on the prototype answers the receiver's tag through `Reflect.get`; `Reflect.set(target, "x", 7, recv)` creates `x` on `recv` and leaves the target's `1`; a proxy's get trap receives the caller's receiver. The file's struck-through remainders (Proxy since Phase 1323, follow-through 1416, dispose symbols 1011) are other rows' closures; `using` parsing is a different row's question |
@@ -19,7 +24,10 @@ remainders are real.
 | Date month normalization avoids an unsafe cast | Phases 594 and 1343 | probe: a month of ±10^16 answers `NaN`; `Date.UTC(500000, 0, 1, -4365641328)` answers `0` and one hour past the range maximum answers `NaN` — Phase 594's leftover, the year-cutoff guard, was replaced by Phase 1343's measured +-8.64e15 boundary |
 | XML serialization writes `xmlns=""` when it means something | Phase 360 | probe: `--xml-canonical` on `<root xmlns="" xmlns:foo="urn:bar"/>` keeps the empty declaration. What the file lists as still open is not engine work: `serializer-standard-moved` waits on the upstream WPT fix (wpt#64508) and a re-vendor, and the `another-tree`/`not-well-formed` lines expect output that is not well-formed XML (upstream faults 44 and 45), which the engine refuses on purpose |
 
-**Still open:** the strikes themselves, in this pull request.
+**Still open:** nothing of this task. The five struck rows wait for the
+landing session's move to `docs/tasks-done.md`, as every struck row does;
+the XML row's lines stay in `tests/wpt/expected-failures.txt` until the
+upstream fix is re-vendored, which is no remainder of this task's to chase.
 
 ## Files
 
@@ -40,3 +48,4 @@ phase links only: `AGENTS.md` weighed 80,866 of its (already raised) 82,000
 bytes without the waiting rows on 29 December 2026, and the canonical
 phase-and-finding form does not fit what is left. Every constructed strike
 passes `struck_only` against `main`'s checker before it is committed.
+Struck in #1619 on that shape.

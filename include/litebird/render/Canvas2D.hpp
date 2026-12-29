@@ -161,6 +161,71 @@ struct FilterEnvironment {
     std::string font_family;
     int font_weight{400};
     bool font_italic{false};
+    /// The element's computed line-height in px (the `lh` reference), and
+    /// the root element's font and line-height (the `r*` references), from
+    /// the same resolve that fills the sizes above.
+    float line_height{0.0f};
+    std::string root_font_family;
+    int root_font_weight{400};
+    bool root_font_italic{false};
+    float root_line_height{0.0f};
+    /// The document's viewport, for the `vw`/`vh` references. An
+    /// OffscreenCanvas has no document and stays at 0.
+    float viewport_width{0.0f};
+    float viewport_height{0.0f};
+};
+
+/// The sizes and inherited weight a canvas `font` shorthand's relative
+/// values resolve against, filled in lazily by
+/// `CanvasRenderingContext2D::font_references` (the `kFontRef*` flags in
+/// Canvas2D.cpp say which): a plain px assignment never pays for a style
+/// resolve. The bare fields serve a plain dimension, percentage or keyword
+/// size (or `larger`/`smaller`); the `calc_` twins serve lengths inside
+/// `calc()`/`min()`/`max()`/`clamp()`. The two sets differ only for a
+/// detached HTML canvas whose shorthand family is a lone generic
+/// `monospace`, where Chromium resolves bare units against a 13/16-scaled
+/// surrogate font and `calc()` lengths against the unscaled one (Phase
+/// 1607); percentages split the same way (`pct_px` bare,
+/// `calc_pct_px` inside calc(), except that a calc() result which is
+/// still a pure percentage resolves against `pct_px`), and `rem_px` is
+/// never scaled. `lone_monospace` is the parser's note that the shorthand's
+/// family list is exactly that one generic, written before any reference
+/// is filled. `vw_px`/`vh_px` are one percent of the viewport's width and
+/// height, so `10vw` is ten times `vw_px`.
+struct CanvasFontReferences {
+    float em_px{10.0f};
+    float rem_px{16.0f};
+    float pct_px{10.0f};
+    int parent_weight{400};
+    bool lone_monospace{false};
+    float ch_px{16.0f};
+    float ex_px{16.0f};
+    float cap_px{16.0f};
+    float ic_px{16.0f};
+    float lh_px{16.0f};
+    float rch_px{16.0f};
+    float rex_px{16.0f};
+    float rcap_px{16.0f};
+    float ric_px{16.0f};
+    float rlh_px{16.0f};
+    float vw_px{16.0f};
+    float vh_px{16.0f};
+    float calc_em_px{16.0f};
+    float calc_ch_px{16.0f};
+    float calc_ex_px{16.0f};
+    float calc_cap_px{16.0f};
+    float calc_ic_px{16.0f};
+    float calc_lh_px{16.0f};
+    float calc_rch_px{16.0f};
+    float calc_rex_px{16.0f};
+    float calc_rcap_px{16.0f};
+    float calc_ric_px{16.0f};
+    float calc_rlh_px{16.0f};
+    // The percentage base inside calc(): the unscaled twin of `pct_px`.
+    // A calc() whose result stays a pure percentage resolves against
+    // `pct_px` instead; a mixed length-percentage result, and every
+    // comparison inside the calc, uses this one (Phase 1607).
+    float calc_pct_px{16.0f};
 };
 
 namespace detail {
@@ -350,7 +415,12 @@ public:
     /// no owner (offscreen), where percentages and larger/smaller resolve
     /// against zero. Unrequested kinds are left untouched, so a plain px
     /// assignment resolves nothing (the caller asks lazily).
-    void font_references(int need, float& em_px, float& rem_px, float& pct_px, int& parent_weight) const;
+    void font_references(int need, CanvasFontReferences& references, const FilterEnvironment* environment) const;
+    /// Captures the document root's font metrics into the document's
+    /// detached-canvas slot, if still empty (see Document::canvas_root_*):
+    /// the first connected font assignment freezes them for every later
+    /// detached canvas in the document (Phase 1607).
+    void capture_canvas_root_snapshot();
     /// Resets the drawing state, current default path, transformation matrix,
     /// clip region, state stack and any active shadow/filter capture to their
     /// initial values without touching the output bitmap. Used by `reset()`

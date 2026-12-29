@@ -677,10 +677,6 @@ was when the last watch ended.
 | | | | |
 | ~~**The private JSON parser answers what `JSON.parse` answers**~~ **Done in Phase 1509** — the parser behind `fetch().json()`, a JSON module and an import map takes numbers by the grammar, refuses an unnamed escape and a raw control character, refuses content after the value, and defines `__proto__` as an own key ([phase](docs/phases/1509-the-private-json-parser-answers-what-json-parse-answers.md), [finding](docs/findings/1509-the-parser-had-a-language-of-its-own.md)) ([task](docs/tasks/1509-the-private-json-parser-answers-what-json-parse-answers.md)) | | | |
 | | | | |
-| ~~**`JSON.parse` walks a million levels of nesting**~~ **Done in Phase 1573** — both readers hold containers in a frame vector, not the C++ stack, so 1,000,000 arrays parse (`fetch().json()` too); reviver recursive, as the browser's; the writer too since Phase 1596 ([phase](docs/phases/1573-json-parses-a-million-levels-of-nesting.md), [finding](docs/findings/1573-both-json-readers-walked-the-native-stack.md)) ([task](docs/tasks/1573-json-parses-a-million-levels-of-nesting.md)) | | | |
-| | | | |
-| ~~**`grid-auto-flow` is ignored, and an `auto` grid track sizes as a fraction**~~ **Done in Phase 1661** ([phase](docs/phases/1661-grid-auto-flow-and-auto-tracks.md), [finding](docs/findings/1661-grid-flow-was-never-read-and-auto-was-a-fraction.md)) ([task](docs/tasks/1661-grid-auto-flow-and-auto-tracks.md)) | | | |
-| | | | |
 | **`justify-content: start` and `normal` share one value, so `start` stretches auto tracks** ([task](docs/tasks/1661-justify-start-and-normal-share-one-value.md)) | | | |
 | | | | |
 | **An empty item with no width is stretched under `justify-items: center`** ([task](docs/tasks/1661-justify-items-centres-an-empty-auto-item.md)) | | | |
@@ -972,8 +968,6 @@ was when the last watch ended.
 | | | | |
 | **SVG presentation properties do not see the cascade: a `<style>` rule for `letter-spacing`, `font-size` or `fill` reaches no SVG element** ([task](docs/tasks/1352-svg-presentation-properties-do-not-see-the-cascade.md)) | | | |
 | | | | |
-| ~~**The layout never reads `aspect-ratio`: a box with a definite width takes no height from its ratio**~~ **Done in Phase 1279** ([task](docs/tasks/1267-the-layout-never-reads-aspect-ratio.md)) | | | |
-| | | | |
 | | | | |
 | **scrollIntoView: transformed geometry and asynchronous boundaries** ([task](docs/tasks/1373-scroll-into-view-boundaries.md)) | | | |
 | | | | |
@@ -988,5 +982,3 @@ was when the last watch ended.
 | **Decorators did not parse at all** ([task](docs/tasks/1571-decorators-did-not-parse.md)) | src/js/JsParser.cpp, src/js/JsLexer.cpp, include/litebird/js/JsParser.hpp, include/litebird/js/JsLexer.hpp | [phase 1571](docs/phases/1571-decorator-syntax-parses.md), [finding 1571](docs/findings/1571-every-at-sign-was-an-invalid-token.md) | 20 test262 decorator syntax tests gained (15,645 → 15,665); the DecoratorList grammar parses and is retained on class/member nodes — evaluating the decorators is the class evaluator's follow-up |
 | | | | |
 | **Accessor fields did not parse** ([task](docs/tasks/accessor-fields-did-not-parse.md)) | | | |
-| | | | |
-| ~~**The legacy RegExp statics were unbranded, with setters everywhere**~~ **Done in Phase 1660** — branded (SameValue vs %RegExp%), getter-only except `input`/`$_`; `compile` refuses subclass/cross-realm receivers, reversing Phase 1077 ([phase](docs/phases/1660-the-legacy-regexp-statics-are-branded.md), [finding](docs/findings/1660-the-pinned-tests-outrank-node.md)) ([task](docs/tasks/1660-the-legacy-regexp-statics-were-unbranded.md)) | src/js/BuiltinsRegExp.cpp | [phase 1660](docs/phases/1660-the-legacy-regexp-statics-are-branded.md), [finding 1660](docs/findings/1660-the-pinned-tests-outrank-node.md) | 25 annex B tests gained (60 → 35 fails); graded unchanged (15,669/15,686) |

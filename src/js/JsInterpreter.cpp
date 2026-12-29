@@ -2,6 +2,7 @@
 #include "litebird/common/TerminalText.hpp"
 #include "litebird/js/BuiltinsIntl.hpp"
 #include "litebird/js/CacheStorage.hpp"
+#include "litebird/js/DomWebrtcBindings.hpp"
 #include "litebird/js/ServiceWorker.hpp"
 #include "litebird/js/TypedArray.hpp"
 #include "litebird/wasm/Wasm.hpp"
@@ -1201,6 +1202,7 @@ void JsInterpreter::init_builtins() {
     // requestAnimationFrame(callback): there is no compositor to synchronise
     // with, so a frame is a 16 ms timer. The callback receives the time since
     // this page's clock began, like `performance.now()`.
+    constexpr int kFrameIntervalMs = 16;
     const auto time_origin = EventLoop::default_loop().now();
     auto elapsed_ms = [time_origin]() {
         const auto elapsed = EventLoop::default_loop().now() - time_origin;
@@ -1238,11 +1240,22 @@ void JsInterpreter::init_builtins() {
         uint32_t id = EventLoop::default_loop().set_animation_frame([callback, elapsed_ms, window_document_active, time_origin]() {
             if (!window_document_active()) return;
             const auto frame_time = EventLoop::default_loop().animation_frame_time();
-            const double stamp = frame_time
+            const double elapsed = frame_time
                 ? std::chrono::duration<double, std::milli>(*frame_time - time_origin).count()
                 : elapsed_ms();
+            // The stamp is the frame's time on the frame grid, not the frame's
+            // start: rounded up to the next grid point of the frame interval,
+            // as a browser's compositor hands every frame's callbacks a
+            // vsync-aligned time, which can be later than a performance.now()
+            // the page read on its way into the frame. Rounding up, never
+            // down, keeps the one frame's single stamp (Phase 1476) and keeps
+            // the stamp no earlier than the frame's own start. A callback
+            // that never saw a frame keeps the raw elapsed time.
+            const double stamp = (frame_time && elapsed > 0.0)
+                ? std::ceil(elapsed / kFrameIntervalMs) * kFrameIntervalMs
+                : elapsed;
             callback.call({JsValue::make_number(stamp)});
-        }, 16, {js_roots({callback})});
+        }, kFrameIntervalMs, {js_roots({callback})});
         return JsValue::make_number(id);
     });
     m_global_env->define("requestAnimationFrame", raf);
@@ -1413,6 +1426,20 @@ void JsInterpreter::init_builtins() {
         m_global_env->define("ServiceWorker", sw_globals.worker_ctor);
         win_obj.set_property("ServiceWorkerRegistration", sw_globals.registration_ctor);
         win_obj.set_property("ServiceWorker", sw_globals.worker_ctor);
+    }
+    // WebRTC, step 1 (docs/tasks/1368-webrtc-does-not-exist.md): offers and
+    // answers without a network. A window-only interface; a worker's realm
+    // does not install it, as a browser's does not.
+    {
+        auto webrtc_globals = make_webrtc_globals();
+        for (const auto& [name, value] : std::initializer_list<std::pair<const char*, JsValue>>{
+                 {"RTCPeerConnection", webrtc_globals.peer_connection_ctor},
+                 {"RTCSessionDescription", webrtc_globals.session_description_ctor},
+                 {"RTCIceCandidate", webrtc_globals.ice_candidate_ctor},
+                 {"RTCDataChannel", webrtc_globals.data_channel_ctor}}) {
+            m_global_env->define(name, value);
+            win_obj.set_property(name, value);
+        }
     }
 
     // URL, URLSearchParams, Blob, and File. A window finds every interface by

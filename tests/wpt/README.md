@@ -26,7 +26,7 @@ python3 tools/conformance/run_wpt.py --self-test           # what a .any.js test
 
 Copied from `web-platform-tests/wpt` at commit
 `9af3c02fff5c848c059e5377c911b5480f4da2b1` (28 December 2026), unchanged:
-632 files, `MANIFEST.txt` has the Git blob id of each as that commit has it,
+639 files, `MANIFEST.txt` has the Git blob id of each as that commit has it,
 and the runner checks the files against it before every run. Do not edit a
 test. To take a newer copy, replace the files and write the manifest again
 from upstream's tree: Phase 1492 did that on 28 December, the first time the
@@ -194,11 +194,12 @@ with `--quiet`.
 The runner fails when a subtest fails that is not listed, and when a listed
 one passes, so the list stays what is true today.
 
-**20,045 of 21,080 subtests pass in 521 files. 1,035 are listed:** the 7 below from the DOM
-suites, these 247 from the CSS parsing suites, the 254 in the section on `dom/events` below,
-and the 64 in the section on `fetch/api/headers` at the end of this file (Phase 1635 vendored
-the family; the 64 are its three files that fetch a URL or open an `XMLHttpRequest`),
-and the 461 in the section on `url/` after it (Phase 1457 vendored it, Phase 1539 took 36 ofits rows out as a rule). The 73 rows that waited for `formData()` are gone from the list in Phase 1513, which
+**20,080 of 21,117 subtests pass in 527 files. 1,037 are listed:** the 7 below from the DOM
+suites, the 2 in the section on `dom/abort` after them, these 247 from the CSS parsing suites,
+the 254 in the section on `dom/events` below, the 64 in the section on `fetch/api/headers` at
+the end of this file (Phase 1635 vendored the family; they are its three files that fetch a URL
+or open an `XMLHttpRequest`),
+and the 461 in the section on `url/` after it (Phase 1457 vendored it, Phase 1539 took 36 of its rows out as a rule). The 73 rows that waited for `formData()` are gone from the list in Phase 1513, which
 taught the engine to read a `multipart/form-data` body back: the 3 of `fetch/api/response`
 (`no-body-form-data`) and the 70 of `url/urlencoded-parser.any.js` (35 inputs, each through a
 Request and a Response). The encoding suite's
@@ -215,6 +216,23 @@ Phase 1598 took the family's whole IDNA bucket (93 rows) and the word with them.
 | :--- | ---: | :--- |
 | `test-checks-parent-global` | 1 | `domparsing/innerhtml-05.xhtml` calls `assert_throws_dom('SyntaxError', …)` without `window[0].DOMException` when setting `innerHTML` on an element from `window[0]`. The engine throws `window[0]`'s exception, as browsers do: a node's realm is its document's, so the binding's current realm is `window[0]`'s. The same rule is what `dom/nodes/Document-createElement.html` asks of 240 subtests that name the frame's constructor, and no implementation passes both. See [`docs/findings/68-the-realm-of-a-domexception.md`](../../docs/findings/68-the-realm-of-a-domexception.md) |
 | the three below | 6 | Where the test and the standard, or the test and XML, disagree: `serializer-standard-moved` ×2 (the vendored test predates the 2026-09-01 standard change), `serializer-not-well-formed` ×3 (one, the issue-44 attribute case; two, `xml-serialization.xhtml` doctype subtests expecting unquoted `"""` inside a `PUBLIC` literal), `serializer-another-tree` ×1 (issue 45). The section below says which of these is the engine's doing |
+
+### `dom/abort`: 35 of 37, and what the other 2 are
+
+Phase 1616 vendored the family — seven files under `dom/abort/` at the pin, six
+of them tests and one a resource they load — and the runner takes all six: 37
+subtests, 35 of them green. `AbortController`, `AbortSignal.abort()`,
+`AbortSignal.timeout()`, `AbortSignal.any()`, a signal's `reason`,
+`throwIfAborted` and an `abort` listener that removes itself all answer what the
+two references answer, which is what a family of six files costs when the API
+was built once and built properly. `abort-signal-any-crash.html` was left where
+it is: it passes by not crashing, after `/common/gc.js` and a `test-wait` class
+this runner does not wait on, so it would report no subtest to list or to pass.
+
+| Reason | Subtests | What it is |
+| :--- | ---: | :--- |
+| `abort-any-not-flattened` | 1 | `AbortSignal.any()` puts its abort algorithm on the signal it was handed, where DOM first builds a list of *native* signals and puts it on the origin; and `signal_abort` runs a signal's abort algorithms before it fires the signal's own `abort` event, where the standard's steps fire first (§5.4 step 5) and run after (step 7). The order the five listeners answer is `41230` against `01234`, and either rule alone still fails — [finding 1616](../../docs/findings/1616-a-composite-signal-was-linked-to-the-composite.md) walks it |
+| `detached-frame-timer-runs` | 1 | `AbortSignal.timeout(5)` made in an `<iframe>` that is then removed: the signal aborts anyway, because the timer guards on `realm->alive` and a detached document is not a dead realm. HTML stops running a detached document's tasks; the same boundary the two "a removed frame's …" rows want |
 
 ### `dom/events`: 254 of 869, and what the other 615 are
 
@@ -337,7 +355,7 @@ every `\uXXXX` escape above U+007F and ignoring surrogate pairs, while
 failed **588 subtests in 530 rows** and the suite read **19,001 of 20,137, 0
 unlisted** — measured on the merged tree, and equal to what `--shim-body-json` had
 predicted on the unfixed one, subtest for subtest, which is the diagnostic's whole
-reason for existing. **Today it is 455 failing subtests in 397 rows, and 20,045 of 21,080 for the suite.** Three things moved since that 588: Phase 1492 took this family from 7,509
+reason for existing. **Today it is 455 failing subtests in 397 rows, and 20,080 of 21,117 for the suite.** Three things moved since that 588: Phase 1492 took this family from 7,509
 subtests to 8,032, Phase 1513 taught the engine to read a `multipart/form-data` body back and
 removed all 70 of the family's `no-body-form-data` rows with it, and Phase 1539 retired 36
 rows as a rule instead of a listing. **Those 36 held to the subtest across both corpus

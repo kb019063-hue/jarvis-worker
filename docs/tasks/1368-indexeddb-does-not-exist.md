@@ -42,6 +42,20 @@ an array key is compared element by element but a nested array inside an
 `IDBKeyRange` end is compared as a whole, which is what the standard says; and
 `getAll`, `getAllKeys`, cursors and indexes are step 4, not here.
 
+**Half of step 3 is in since Phase 1642** ([phase](../phases/1642-indexeddb-step-3.md),
+[finding](../findings/1642-the-work-ran-on-after-the-transaction-was-gone.md)):
+`abort()` puts back every store the transaction had written, fails the requests
+still inside it with `AbortError` and fires `abort` with `error` set; a request
+that fails takes its transaction with it unless the page calls
+`preventDefault()` on the event; and a task that runs after the abort writes
+nothing and answers nothing — which was the fault the phase was written against.
+The other half is not: **transactions that run together** (two overlapping
+`readwrite` scopes may not interleave) and the **active/inactive lifetime**
+(`TransactionInactiveError` once the task that made the transaction has
+returned). The lifetime needs the engine to tell a binding when a task ends,
+which it does not do yet; step 3 is open until it does, and `put` from a
+`setTimeout` still works where a browser refuses it.
+
 **Still open:** the rest of the row, in its own order:
 
 1. `IDBFactory.open` and `deleteDatabase`, versions and `upgradeneeded`, object

@@ -27,7 +27,17 @@ it gets that far, and why four files of `dom/events/scrolling/` were vendored an
 taken out of the tree: a listing cannot hold a subtest that is sometimes reported and
 sometimes not, nor one that fails on one branch's head and passes in another's lot.
 
-**Phase 1635 took `fetch/api/headers`**, the eighth: 14 files and 274 subtests at the
+**Phase 1616 added the eighth family, `dom/abort`**: 7 files at the same pin — 6
+tests and the one resource they load — 37 subtests, **35 of them green at the
+first run**, with `abort-signal-any-crash.html` left upstream because its pass
+condition is a garbage collector and a `test-wait` class this runner does not wait
+on. It needed no rule of the road: no engine file moved, and the family's two
+failures went out as a [row of their own](1616-what-the-dom-abort-family-reveals.md).
+That is what a family costs when the API was built once and built properly, and it
+is the shape to look for in the next one: `dom/abort` is 37 subtests and two defects,
+where `dom/events` was 869 and fourteen words.
+
+**Phase 1635 took `fetch/api/headers`**, the ninth: 14 files and 274 subtests at the
 pin, **210 of them passing** and 64 listed (33 `needs-server`, 31
 `no-xmlhttprequest` -- the runner serves no HTTP and has no `XMLHttpRequest`, which
 is the plainest statement yet of what the next piece of infrastructure buys). The
@@ -41,19 +51,6 @@ visible to a Proxy and asked for by name. See
 [the finding](../findings/1635-the-headers-were-a-map-where-the-standard-says-a-list.md).
 The runner also learned to define `self.GLOBAL` for a `.any.js` page, as
 wptrunner does, which took `url/historical.any.js` off the list as well.
-
-**Phase 1635 took `fetch/api/headers`**, the eighth: 14 files and 274 subtests at the
-pin, **210 of them passing** and 64 listed (33 `needs-server`, 31 `no-xmlhttprequest`
--- the runner serves no HTTP and has no `XMLHttpRequest`, which is the plainest
-statement yet of what the next piece of infrastructure buys). The family was worth
-more as a rule than as a score: a Headers holds the standard's *list*, not a map,
-so `set-cookie` keeps one entry per value and `getSetCookie` can exist; the
-iterator is a counter over a sort-and-combine recomputed every step; the record
-conversion's three traps per key are visible to a Proxy. See
-[the phase](../phases/1635-the-headers-object-by-the-tests-browsers-share.md) and
-[the finding](../findings/1635-the-headers-were-a-map-where-the-standard-says-a-list.md).
-The runner also learned to define `self.GLOBAL` for a `.any.js` page, which took
-`url/historical.any.js` off the list as well.
 
 **Still open:** the next family, and the one after that. Two rules of the road.
 Take a family no other open pull request has named in its `Files:` line — the

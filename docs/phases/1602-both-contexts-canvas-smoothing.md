@@ -50,6 +50,7 @@ foreign-realm errors, and HTML/offscreen lifetime behavior:
 ```sh
 make -j2 all
 make -j2 suite SUITE=tests/suites/1602-both-contexts-canvas-smoothing.cpp
+make -j2 asan-suite SUITE=tests/suites/1602-both-contexts-canvas-smoothing.cpp
 # Save main's binary as $WATCH_STATE/pm/litebird (or /tmp/watch/pm/litebird).
 TRY_LOT="$PWD/build/litebird" bash tools/watch/try.sh tests/computed/1602-canvas-smoothing
 ```
@@ -57,16 +58,19 @@ TRY_LOT="$PWD/build/litebird" bash tools/watch/try.sh tests/computed/1602-canvas
 The trial prints **262 lines; main 164 different, fixed 0; 164 mended, LOST
 0**. The native suite passes both interfaces, direct native field checks,
 conversion errors and realm checks, GC, removal and conversion-triggered
-removal. The renderer bridge remains for standalone callers; no renderer
+removal; it also passes under AddressSanitizer and UndefinedBehaviorSanitizer
+with leak detection disabled as prescribed by `make asan-suite`. The
+renderer bridge remains for standalone callers; no renderer
 code, image filter or sampling algorithm changed. The dedicated page's
 `drawImage` control reports identical 1:1 pixels and distinct smoothed versus
-nearest 8×8 output on both interfaces. `make -j2 test` passes **1,364 engine
-suites and 114 cross-origin checks, 0 failures**; its monolithic run finished
-in 341 seconds. `make conformance js-conformance dom-conformance
-url-conformance xml-conformance wpt` passes HTML 1,973/1,973, JS 1,202/1,203
-(the existing iteration failure), DOM 678/678, URL 1,188/1,188, XML
-1,718/1,718 (261 canonical forms; 2,585 documents), and WPT 19,721/20,800
-in 507 files (1,079 listed failures, zero unlisted).
+nearest 8×8 output on both interfaces. After merging main and the neighboring
+line-style change, `make -j2 test` passes **1,372 engine suites and 114
+cross-origin checks, 0 failures**; its monolithic run finished in 363 seconds.
+Both standalone canvas suites (smoothing and line style) pass. `make conformance
+js-conformance dom-conformance url-conformance xml-conformance wpt` passes HTML
+1,973/1,973, JS 1,202/1,203 (the existing iteration failure), DOM 678/678,
+URL 1,188/1,188, XML 1,718/1,718 (261 canonical forms; 2,585 documents), and
+WPT 19,729/20,800 in 507 files (1,071 listed failures, zero unlisted).
 
 ## Cost
 
@@ -77,16 +81,17 @@ candidate:
 python3 tests/canvas/cost_1602.py --main MAIN_BINARY --candidate build/litebird
 ```
 
-On source commit `d3aad10`, one warmup then 11 interleaved runs measured
+On source commit `fc1e3f9`, one warmup then 11 interleaved runs measured
 160,000 primitive assignment/read iterations and 80,000 conversion cycles
-across both interfaces. The median milliseconds were:
+across both interfaces, against baseline `786f5e2` and its byte-identical copy.
+The median milliseconds were:
 
 | workload | main | main copy | candidate | candidate vs main |
 | --- | ---: | ---: | ---: | ---: |
-| primitive assignment/read | 311.636 | 310.131 | 356.289 | +14.33% |
-| conversion, including `@@toPrimitive` and caught Symbol throws | 236.695 | 239.107 | 1576.539 | +566.06% |
+| primitive assignment/read | 310.816 | 304.460 | 352.053 | +13.27% |
+| conversion, including `@@toPrimitive` and caught Symbol throws | 238.274 | 238.283 | 1593.979 | +568.97% |
 
-Median RSS was 40,460 KiB for all three. The primitive lane includes property
+Median RSS was 40,324 KiB for all three. The primitive lane includes property
 lookup, brand checks and native reads; the conversion lane includes work the
 old setter did not do (the exotic hook and a TypeError on each Symbol), so
 it is not equivalent-work overhead. The checksums were 160000 and 80000 for

@@ -32,8 +32,9 @@ tree or a claim that assistive technology can read the page.
   [Phase 1605](../phases/1605-element-internals-aria-string-defaults.md) adds
   eligible autonomous custom-element attachment and the 44 nullable raw-string
   defaults (`role` plus string ARIAMixin members), independent of host content
-  attributes. Full verification is in progress; this is default storage, not
-  computed accessibility or form-associated custom-element support.
+  attributes, verified by 545 Chromium snapshots (540 mended, 0 lost),
+  attachment gates and native GC retention/cycle-release checks. This is
+  default storage, not computed accessibility or form-associated support.
 - Computed semantic roles, accessible-name/description computation, tree
   exclusion and platform accessibility-tree construction. A native button's
   reflected `role` remains null without a content attribute; it is not a

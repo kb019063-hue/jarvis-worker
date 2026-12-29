@@ -99,7 +99,9 @@ On implementation `34a8dc7d6`:
 - `make diff-trees`: four 1,500-page sets, 0 differences against corrected parse5 8.1.1.
 - `PATH="$PWD/build/xml-venv/bin:$PATH" make diff-xml`: 4,000 generated documents, 0 disagreements where Expat/libxml2 agree; 3,000 serializer round trips, 0 losses. lxml lives only in the isolated build/xml-venv.
 
-Own focused sanitizer and exclusive fuzz checks remain in progress.
+- After pushing, `make -j1 asan-suite SUITE=tests/suites/1605-element-internals-aria-string-defaults.cpp SUITE_FILES=tests/suites/1605-element-internals-aria-string-defaults.cpp`: exit 0, the 545-snapshot suite and native target-retention/cycle-release checks pass under ASan/UBSan. Engine compilation was serial; only this PR's dedicated suite file was included. No local full sanitizer-unit/deep run.
+- After sanitizer completion, with no other heavy process running, `make -j1 fuzz`: exit 0, seven lanes clean. Parser 400 mutations; pipeline 400 runs; XML 1,927 originals plus 600 mutations; media 2,400; CSS color 5,009; Brotli 53 valid/49 cap/6 invalid/2,000 mutations; network 57 curated plus 150 mutations. Zero findings, 4/4 planted network controls caught.
+- Suite/doc shape and whitespace checks pass. The short PR run and landing-lot full CI remain the remote gates; only the landing session merges.
 
 ## Added-work cost
 

@@ -679,7 +679,11 @@ was when the last watch ended.
 | | | | |
 | ~~**`JSON.parse` walks a million levels of nesting**~~ **Done in Phase 1573** — both readers hold containers in a frame vector, not the C++ stack, so 1,000,000 arrays parse (`fetch().json()` too); reviver recursive, as the browser's; the writer too since Phase 1596 ([phase](docs/phases/1573-json-parses-a-million-levels-of-nesting.md), [finding](docs/findings/1573-both-json-readers-walked-the-native-stack.md)) ([task](docs/tasks/1573-json-parses-a-million-levels-of-nesting.md)) | | | |
 | | | | |
-| **`grid-auto-flow` is ignored, and an `auto` grid track sizes as a fraction** ([task](docs/tasks/1661-grid-auto-flow-and-auto-tracks.md)) | | | |
+| ~~**`grid-auto-flow` is ignored, and an `auto` grid track sizes as a fraction**~~ **Done in Phase 1661** ([phase](docs/phases/1661-grid-auto-flow-and-auto-tracks.md), [finding](docs/findings/1661-grid-flow-was-never-read-and-auto-was-a-fraction.md)) ([task](docs/tasks/1661-grid-auto-flow-and-auto-tracks.md)) | | | |
+| | | | |
+| **`justify-content: start` and `normal` share one value, so `start` stretches auto tracks** ([task](docs/tasks/1661-justify-start-and-normal-share-one-value.md)) | | | |
+| | | | |
+| **An empty item with no width is stretched under `justify-items: center`** ([task](docs/tasks/1661-justify-items-centres-an-empty-auto-item.md)) | | | |
 | | | | |
 | ~~**Response.error(), Response.redirect() and Response.json() are missing**~~ **Done in Phase 1627** ([phase](docs/phases/1627-response-error-redirect-and-json-answer-what-the-browser-does.md), [finding](docs/findings/1627-response-statics-were-not-functions.md)) ([task](docs/tasks/1627-response-error-redirect-and-json-are-missing.md)) | | | |
 | | | | |

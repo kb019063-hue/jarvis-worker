@@ -1476,6 +1476,7 @@ JsToken JsLexer::scan_token() {
         case ':': return op(JsTokenType::Colon, ":");
         case ',': return op(JsTokenType::Comma, ",");
         case '~': return op(JsTokenType::Tilde, "~");
+        case '@': return op(JsTokenType::At, "@");
         case '.':
             if (peek() == '.' && peek(1) == '.') {
                 advance(); advance();

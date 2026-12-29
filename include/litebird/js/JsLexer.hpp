@@ -125,7 +125,8 @@ enum class JsTokenType {
     Semicolon,
     Colon,
     Comma,
-    Dot
+    Dot,
+    At
 };
 
 struct JsToken {

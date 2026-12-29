@@ -3582,18 +3582,12 @@ void CanvasRenderingContext2D::replay_captured() {
     // transparent gradient (or a transparent image).
     const double saved_global_alpha = global_alpha;
     global_alpha = 1.0f; // capture has already applied it to each pixel
-    // Each of the shadow and the original source is composited across the
-    // clip independently, against the bitmap left by the preceding pass.
-    // Filters have their own capture semantics and are deliberately untouched.
-    const bool shadow_passes = shadow_color.a != 0 && !filter_is_active();
+    // A single opacity filter changes the source alpha before a shadow is
+    // cast. Other filter chains keep their previous behavior until their
+    // off-canvas and neighbour-reading interactions can be measured.
+    const bool opacity_only = filter_list.size() == 1 && filter_list[0].type == FilterType::Opacity;
+    const bool shadow_passes = shadow_color.a != 0 && (!filter_is_active() || opacity_only);
     const bool paints_shadow = shadow_blur != 0.0 || shadow_offset_x != 0.0 || shadow_offset_y != 0.0;
-    // Chromium's copy path replaces the clip with the source and omits the
-    // shadow pass entirely. At a fractional clip edge applying copy twice
-    // would incorrectly attenuate the untouched destination twice.
-    if (m_captured_pixels.size() == size && !(shadow_passes && global_composite_operation == "copy")) {
-        DestinationReadGuard shadow_guard(shadow_passes && paints_shadow ? this : nullptr, true);
-        paint_shadow();
-    }
     // Replay the primitive through the normal compositing path. The captured
     // alpha already incorporates the source alpha, coverage and global alpha.
     // A filter applies to the primitive as a whole — a blur reads the pixels
@@ -3691,6 +3685,29 @@ void CanvasRenderingContext2D::replay_captured() {
             ImageFilter::apply_filters(pixels, static_cast<int>(plane_w), static_cast<int>(plane_h),
                                        filter_list);
         }
+    }
+    // The source has already been filtered into `pixels` above. For the
+    // opacity-only case, filter the captured alpha used by paint_shadow too,
+    // including the off-canvas pixels that can cast back onto the bitmap.
+    if (opacity_only && shadow_color.a != 0) {
+        const float opacity = std::clamp(filter_list[0].amount, 0.0f, 1.0f);
+        const auto scale_alpha = [opacity](uint32_t pixel) {
+            Color c = Color::from_argb(pixel);
+            c.a = static_cast<uint8_t>(std::round(static_cast<float>(c.a) * opacity));
+            return c.to_argb();
+        };
+        for (auto& pixel : m_captured_pixels) pixel = scale_alpha(pixel);
+        for (auto& [key, pixel] : m_captured_off_pixels) {
+            (void)key;
+            pixel.pixel = scale_alpha(pixel.pixel);
+        }
+    }
+    // Without a filter Chromium's copy path omits the shadow pass. With an
+    // opacity filter the two clip operations remain distinct at partial clips.
+    if (m_captured_pixels.size() == size &&
+        !(shadow_passes && !opacity_only && global_composite_operation == "copy")) {
+        DestinationReadGuard shadow_guard(shadow_passes && paints_shadow ? this : nullptr, true);
+        paint_shadow();
     }
     DestinationReadGuard source_guard(shadow_passes ? this : nullptr, true);
     for (std::size_t i = 0; i < m_captured_coverage.size(); ++i) {

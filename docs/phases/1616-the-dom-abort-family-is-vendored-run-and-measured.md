@@ -58,6 +58,25 @@ the two went out as a row of their own ([task
 both are listed with the word that names it: `abort-any-not-flattened`,
 `detached-frame-timer-runs`. `tests/wpt/README.md` says what each word means.
 
+## The mend: #1598 landed first, and the four files were re-measured
+
+Junco built the lot of 15 on main `f9b0914` at 10:16 UTC, found that #1616 content-conflicts
+in `Makefile`, `README.md`, `docs/metrics.json` and `tests/wpt/README.md` with #1598 ahead of it
+— the only other member editing all four — landed #1598 first and sent #1616 back to be mended.
+`git merge origin/main` again, main's side taken in those four, this phase's changes re-applied
+on top, engine rebuilt, and the lane re-measured on the merged tree:
+
+```
+Web Platform Tests: 19863/20837 subtests pass in 513 files; 974 fail as listed, 0 fail and are not listed
+```
+
+**19,863 / 20,837 in 513 files**, which is main's 19,828 / 20,800 in 507 files plus this
+family's 35 passes, 37 subtests, 6 files and 2 listed rows and nothing else: the lot that
+landed in between — #1598's UTS #46 tables and twelve other merges — moved no row of
+`dom/abort` and did not disturb the two that are listed. `WPT_FLOOR` therefore reads
+19,828 → 19,863 rather than the 19,735 → 19,770 first written here, and README's history
+clause says `19,828 before the dom/abort family of Phase 1616`.
+
 ## What is still open
 
 The row this phase filed, with both defects in it. The family's other 35

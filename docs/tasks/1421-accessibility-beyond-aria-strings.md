@@ -28,7 +28,11 @@ tree or a claim that assistive technology can read the page.
   explicit weak references, current tree-scope checks and null-namespace
   mutation invalidation, measured by 95 Chromium snapshots (0 lost).
 - Remaining `ElementInternals` members: Element/array-valued ARIA defaults,
-  shadow-root access, form association/values/validity/labels and custom states.
+  form association/values/validity/labels and custom states.
+  [Phase 1638](../phases/1638-element-internals-shadow-root.md) adds read-only
+  shadow-root access with creation-time availability gating, including eligible
+  closed roots without changing the host's public getter. Full verification
+  is in progress; declarative shadow parsing remains open.
   [Phase 1605](../phases/1605-element-internals-aria-string-defaults.md) adds
   eligible autonomous custom-element attachment and the 44 nullable raw-string
   defaults (`role` plus string ARIAMixin members), independent of host content

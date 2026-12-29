@@ -51,3 +51,8 @@ the refused shapes.
 
 The computed-key single-evaluation (above). Evaluating decorators on
 the backing member (Phase 1571's follow-up, in the class evaluator).
+
+The task's row in AGENTS.md carries its text and waits for its file:
+the file is at its 80,000-byte budget, so the row is unlinked until the
+landing session splits it (`docs/tasks/1603-accessor-fields-did-not-parse.md`
+is in this pull request, ready for the link).

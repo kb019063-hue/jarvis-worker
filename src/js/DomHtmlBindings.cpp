@@ -5422,6 +5422,49 @@ void setup_canvas_2d_context(Iface& I) {
         setter.set_payload_captured({type_error_prototype});
         define_accessor_value(I.proto, "globalAlpha", getter, setter);
     }
+    for (const char* name : {"imageSmoothingEnabled", "imageSmoothingQuality"}) {
+        // Both are shared receiver-checked accessors. The boolean converts
+        // without consulting object methods (even for Symbol); the enum uses
+        // DOMString's string hint and silently retains the previous value for
+        // strings outside its exact three spellings. The native fields already
+        // participate in save/restore, reset and resize; sampling is untouched.
+        const bool enabled = std::string_view(name) == "imageSmoothingEnabled";
+        const std::string getter_name = std::string("get ") + name;
+        const std::string setter_name = std::string("set ") + name;
+        const std::string prefix = std::string("Failed to set the '") + name + "' property on '" + interface_name + "': ";
+        JsValue getter = js_make_method(getter_name.c_str(), 0,
+            [owner_slot, enabled](Args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            return enabled ? JsValue::make_boolean(context->image_smoothing_enabled) :
+                             JsValue::make_string(context->image_smoothing_quality);
+        });
+        JsValue setter = js_make_method(setter_name.c_str(), 1,
+            [owner_slot, enabled, prefix](Args args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            const JsValue value = args.empty() ? undefined() : args[0];
+            if (enabled) {
+                context->image_smoothing_enabled = value.is_truthy();
+            } else {
+                const std::string text = dom_string_value_to_string(value, error_prototype, prefix);
+                if (text == "low" || text == "medium" || text == "high")
+                    context->image_smoothing_quality = text;
+            }
+            return undefined();
+        });
+        const JsValue type_error_prototype = JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
+        getter.set_payload_captured({type_error_prototype});
+        setter.set_payload_captured({type_error_prototype});
+        define_accessor_value(I.proto, name, getter, setter);
+    }
     {
         // direction is a shared prototype accessor, not the renderer's
         // captured-owner own accessor: brand-checked before any conversion,
@@ -5751,7 +5794,7 @@ void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& ca
     // The renderer's standalone JS bridge still supplies its legacy methods;
     // DOM contexts expose only the realm's shared operations, never those
     // captured-owner closures. Do not disturb other legacy context members.
-    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "setLineDash", "lineDashOffset", "globalAlpha", "direction", "font", "reset", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse", "roundRect", "save", "restore", "textAlign", "textBaseline", "lineCap", "lineJoin", "miterLimit"})
+    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "setLineDash", "lineDashOffset", "globalAlpha", "imageSmoothingEnabled", "imageSmoothingQuality", "direction", "font", "reset", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse", "roundRect", "save", "restore", "textAlign", "textBaseline", "lineCap", "lineJoin", "miterLimit"})
         context.property_cell()->properties.erase(name);
     if (!offscreen) {
         // These four attributes are now prototype members (save/restore are
@@ -6918,8 +6961,18 @@ void discard_canvas_document(const Document& document) {
     std::erase_if(canvas_coordinate_lifetimes, [&](const auto& entry) {
         auto state = entry.lock();
         if (!state) return true;
-        if (auto canvas = state->canvas.lock(); canvas && canvas->owner_document().get() == &document)
+        if (auto canvas = state->canvas.lock(); canvas && canvas->owner_document().get() == &document && !state->lost) {
             state->lost = true;
+            // Chromium resets a retained HTML context's smoothing fields when
+            // its document goes away, but later setters still work (and an
+            // authored conversion that discards it may write the new value).
+            // Only these fields are touched; offscreen and other members are
+            // independent of this bounded change.
+            if (auto context = canvas->canvas_context()) {
+                context->image_smoothing_enabled = true;
+                context->image_smoothing_quality = "low";
+            }
+        }
         return false;
     });
 }

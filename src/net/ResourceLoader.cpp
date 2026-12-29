@@ -4076,6 +4076,22 @@ ResourceResponse ResourceLoader::load_for_page(
                         denied.error_message = "Redirect to non-HTTP(S) scheme refused";
                         return denied;
                     }
+                    if (context.csp && context.csp->upgrades_insecure_requests() &&
+                        next_url.scheme == "http") {
+                        const std::string upgraded =
+                            context.csp->upgrade_insecure_url(next_url.href(true));
+                        Url upgraded_next;
+                        if (Url::parse(upgraded, nullptr, upgraded_next)) {
+                            next_url = std::move(upgraded_next);
+                        }
+                    }
+                    if (context.csp && !context.csp_directive.empty() &&
+                        !context.csp->allows_url(context.csp_directive, next_url.href(true),
+                                                 context.document_url)) {
+                        denied.error_message =
+                            "Refused redirect by Content-Security-Policy " + context.csp_directive;
+                        return denied;
+                    }
                     if (next_url.origin() != cur_url.origin()) {
                         effective_origin = "null";
                         tainted_cross_origin = true;

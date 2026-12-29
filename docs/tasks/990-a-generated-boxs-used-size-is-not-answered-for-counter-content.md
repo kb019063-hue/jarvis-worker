@@ -21,6 +21,21 @@ preserved newline: `pre-line` as Phase 1247 left it, and `pre-wrap` and
 which `pre` counted as one. Measured on 19 December 2026 on `main`
 `66cf073b`.
 
+**Answered since Phase 1655**
+([phase](../phases/1655-a-counters-naming-no-counter-still-gives-its-box-a-line.md),
+[finding](../findings/1655-a-counters-naming-no-counter-gave-no-text.md)):
+a `counters()` that names no counter in scope renders the
+nonexistent-counter value `0` in the style asked, as `counter()` does,
+where the engine evaluated it to the empty string and laid out no line.
+A block-level `::before { content: counters(c, ".") }` of a 300px host in
+`font: 16px/12px monospace`, no counter `c` anywhere, answers a `12px`
+host and `300px` / `12px` as Chromium 158.0.0 does, and an inline-block
+box of the same list is a glyph wide in both. Evaluation runs against
+the counters in scope in the order they were pushed, and a list that
+still evaluates to nothing (`no-open-quote`, a `none`-styled counter)
+keeps its empty text, so the reader answers `300px` / `0px` for it
+instead of `auto`. Measured on 23 December 2026.
+
 How it was: `getComputedStyle(el, "::before").width` and `.height` answered
 `auto` for all five contents, where Chromium 158.0.8127.0 answers `300px` and
 `12px`; with `width: 50px` on the box the width was answered and the height
@@ -34,11 +49,6 @@ again on 19 December 2026 on `main` `66cf073b`.
 
 **Still open:** what Phase 1249 found and did not do.
 
-- A `counters()` that names no counter makes no text. The engine's layout
-  gives the box no line (the host is `0px` high) where Chromium gives one
-  (`12px`), and the reader has no text to read: `auto` / `auto` against
-  `300px` / `12px`. `counter()` is not affected: a counter that does not
-  exist is `0`.
 - A `close-quote` with no `open-quote` before it is painted by the engine's
   layout and not by Chromium (CSS Generated Content 3 §2.4: at quote depth 0
   a `close-quote` inserts nothing), and the engine takes no notice of the
@@ -60,7 +70,7 @@ again on 19 December 2026 on `main` `66cf073b`.
   custom property set on the originating element. The used size does not
   depend on it.
 
-The row stays open rather than struck through, for the first of these.
+The row stays open rather than struck through, for the rest of these.
 
 ## Files
 

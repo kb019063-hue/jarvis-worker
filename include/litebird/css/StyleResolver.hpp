@@ -1658,6 +1658,19 @@ public:
                                  const std::unordered_map<std::string, std::string>& vars,
                                  const std::unordered_map<std::string, std::vector<int>>* counters,
                                  bool* plain = nullptr) const;
+    /// Scope-list evaluation (Phase 1655): `counters()` is resolved
+    /// against an in-scope list in document order — outer scopes first,
+    /// a counter's nested values in order — as the layout's counter
+    /// context tracks it. A map carries no order between names, which is
+    /// fine until a `counters()` joins values by name only through the
+    /// order they were pushed; a `counters()` that names no counter in
+    /// scope renders the nonexistent-counter value (`0`, or its styled
+    /// form), as `counter()` does, instead of nothing.
+    std::string evaluate_content(const std::string& raw, const Element* element,
+                                 const std::unordered_map<std::string, std::string>& vars,
+                                 const std::unordered_map<std::string, std::vector<int>>* counters,
+                                 bool* plain,
+                                 const std::shared_ptr<const std::vector<std::pair<std::string, int>>>& counter_scope) const;
     /// Parse `counter-*` properties into `ComputedStyle` (Phase 379).
     static std::vector<CounterOp> parse_counter_ops(const std::string& raw, int default_value);
 

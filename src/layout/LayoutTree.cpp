@@ -41,6 +41,11 @@ float inline_content_height(const ComputedStyle& style) {
 
 struct CounterContext {
     std::unordered_map<std::string, std::vector<int>> stacks;
+    // The same values in the order they were pushed (Phase 1655): the
+    // scope list a `counters()` evaluation joins, outer scopes first.
+    // Increments and sets rewrite the innermost value in place, in
+    // `stacks` and here alike; a reset pushes, a restore truncates.
+    std::vector<std::pair<std::string, int>> ordered;
     // Apply reset: push new level for each name, return names pushed for later pop
     std::vector<std::string> apply_reset(const std::vector<CounterOp>& ops) {
         std::vector<std::string> pushed;
@@ -48,7 +53,8 @@ struct CounterContext {
             std::string lname = op.name;
             for (char& c : lname) c = static_cast<char>(std::tolower((unsigned char)c));
             stacks[lname].push_back(op.value);
-            pushed.push_back(std::move(lname));
+            ordered.push_back({lname, op.value});
+            pushed.push_back(lname);
         }
         return pushed;
     }
@@ -57,8 +63,19 @@ struct CounterContext {
             std::string lname = op.name;
             for (char& c : lname) c = static_cast<char>(std::tolower((unsigned char)c));
             auto& st = stacks[lname];
-            if (st.empty()) st.push_back(op.value);
-            else st.back() = op.value;
+            if (st.empty()) {
+                st.push_back(op.value);
+                ordered.push_back({lname, op.value});
+            } else {
+                st.back() = op.value;
+                // The innermost scope of this name, in push order.
+                for (auto it = ordered.rbegin(); it != ordered.rend(); ++it) {
+                    if (it->first == lname) {
+                        it->second = op.value;
+                        break;
+                    }
+                }
+            }
         }
     }
     void apply_increment(const std::vector<CounterOp>& ops) {
@@ -66,15 +83,41 @@ struct CounterContext {
             std::string lname = op.name;
             for (char& c : lname) c = static_cast<char>(std::tolower((unsigned char)c));
             auto& st = stacks[lname];
-            if (st.empty()) st.push_back(op.value);
-            else st.back() += op.value;
+            if (st.empty()) {
+                st.push_back(op.value);
+                ordered.push_back({lname, op.value});
+            } else {
+                st.back() += op.value;
+                // The innermost scope of this name, in push order.
+                for (auto it = ordered.rbegin(); it != ordered.rend(); ++it) {
+                    if (it->first == lname) {
+                        it->second = st.back();
+                        break;
+                    }
+                }
+            }
         }
     }
     void pop_resets(const std::vector<std::string>& pushed) {
         for (const auto& lname : pushed) {
             auto it = stacks.find(lname);
-            if (it != stacks.end() && !it->second.empty()) it->second.pop_back();
+            if (it != stacks.end() && !it->second.empty()) {
+                it->second.pop_back();
+                // Drop the innermost pushed entry of this name.
+                for (auto itr = ordered.rbegin(); itr != ordered.rend(); ++itr) {
+                    if (itr->first == lname) {
+                        ordered.erase(std::next(itr).base());
+                        break;
+                    }
+                }
+            }
         }
+    }
+    // The in-scope counters as a list in push order, for a `counters()`
+    // evaluation (Phase 1655): a copy, since evaluation must not see the
+    // context change under it.
+    std::shared_ptr<const std::vector<std::pair<std::string, int>>> scope_list() const {
+        return std::make_shared<const std::vector<std::pair<std::string, int>>>(ordered);
     }
     std::unordered_map<std::string, size_t> snapshot() const {
         std::unordered_map<std::string, size_t> s;
@@ -90,6 +133,19 @@ struct CounterContext {
             if (it->second.empty()) it = stacks.erase(it);
             else ++it;
         }
+        // Rebuild the push order to the restored depths: the last
+        // `target` entries of each name, in their push order.
+        std::vector<std::pair<std::string, int>> kept;
+        for (auto it = ordered.rbegin(); it != ordered.rend(); ++it) {
+            auto f = snap.find(it->first);
+            size_t target = (f == snap.end() ? 0 : f->second);
+            size_t seen = 0;
+            for (const auto& e : kept) {
+                if (e.first == it->first) ++seen;
+            }
+            if (seen < target) kept.push_back(*it);
+        }
+        ordered.assign(kept.rbegin(), kept.rend());
     }
 };
 
@@ -1722,10 +1778,17 @@ void LayoutTree::build_boxes(
                     // reader of the box's used size (Phase 1249).
                     bool plain = true;
                     if (t_counter_ctx)
-                        final_content = resolver.evaluate_content(pseudo.content_raw, element.get(), pseudo.custom_properties, &t_counter_ctx->stacks, &plain);
+                        final_content = resolver.evaluate_content(pseudo.content_raw, element.get(), pseudo.custom_properties, nullptr, &plain, t_counter_ctx->scope_list());
                     else
                         final_content = resolver.evaluate_content(pseudo.content_raw, element.get(), pseudo.custom_properties, nullptr, &plain);
-                    if (!final_content.empty()) element->set_generated_text(which == 1 ? 0 : 1, final_content, plain);
+                    // Kept even when empty (Phase 1655): a list that
+                    // evaluates to nothing — `no-open-quote` alone, a
+                    // `counters()`/`counter()` whose style is `none` —
+                    // still has a box whose used size the reader must
+                    // answer (0px in Chromium 158, not `auto`), and the
+                    // kept empty text with `plain` is what tells it apart
+                    // from a list it cannot read (`plain` false).
+                    element->set_generated_text(which == 1 ? 0 : 1, final_content, plain);
                 } else {
                     final_content = pseudo.content;
                 }

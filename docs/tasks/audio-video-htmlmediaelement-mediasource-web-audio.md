@@ -37,9 +37,7 @@ own counts
 every layer MPEG audio carries stays refused at decode; the oracle's
 demux half grows to 153/153 with eight MP3 fixtures graded three ways,
 in the file's own manifest `tests/conformance/media_demux_mp3.json`.
-The MPEG program and transport streams (PS/TS), the compressed codecs
-themselves, and the HTMLMediaElement wiring for these containers are
-still open.
+
 **#1566** (28 December 2026) lands the transport-stream piece of that
 list: the MPEG transport stream (ISO/IEC 13818-1) demuxes to
 programmes, tracks and PES samples — 188-byte packets with checked
@@ -75,6 +73,23 @@ pack dialect, graded against FFmpeg's own reported offsets and
 stamps) and builder-crafted streams are its grading for now. The
 compressed codecs themselves and the HTMLMediaElement wiring for
 these containers are still open.
+
+**#1567** (29 December 2026) lands the compressed-codecs half's first
+piece — the codec the demux pieces kept refusing: MPEG audio Layers I
+and II decode to planar float PCM through the WAVE path's contract (the
+allocation tables of B.2a-d, the quantizer classes of B.4, the
+scalefactor selection of B.5, the requantization constants, and Annex
+B's subband synthesis — matrix, per-channel ring, window), with the
+decode graded against ffmpeg's own decode through the PyAV wheel under
+a recorded difference bound of one s16 step
+([`docs/phases/1567-mp3-layer-decode.md`](docs/phases/1567-mp3-layer-decode.md),
+[finding 1567](docs/findings/1567-what-one-band-cannot-see.md)); the
+oracle's demux half grows to 223/223, MPEG-TS (#1566) having landed
+between the two pieces.
+
+The MPEG program stream (PS) (#1591's claimed piece), Layer III, the
+low-sampling-frequency extension's tables, and the HTMLMediaElement
+wiring for these containers are still open.
 
 ## Files
 

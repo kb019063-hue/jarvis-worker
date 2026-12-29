@@ -1263,13 +1263,24 @@ JsValue VM::run(size_t stop_depth) {
                 }
                 break;
             }
-            case OpCode::OpDefineTemplateRaw: {
+            case OpCode::OpTemplateObject: {
+                // Stack: ... tag, text key, offset key, strings, raw. The
+                // object comes from js_template_object_for, keyed by the
+                // site's text and offset -- the same helper the tree-walker
+                // asks, so one call site is one frozen object in both paths.
                 JsValue raw = pop();
-                // The tagged template's strings array sits below the raw one;
-                // `raw` is not enumerable (PropertyMap::Hidden), matching the
-                // tree-walker's eval_tagged_template.
-                JsValue& strings = m_stack.back();
-                strings.define_property("raw", std::move(raw), PropertyMap::Hidden);
+                JsValue strings = pop();
+                double offset_number = pop().to_number();
+                double text_number = pop().to_number();
+                std::vector<JsValue> cooked;
+                std::vector<JsValue> raw_items;
+                for (const auto& v : strings.array_elements()) cooked.push_back(v);
+                for (const auto& v : raw.array_elements()) raw_items.push_back(v);
+                const void* site_text = reinterpret_cast<const void*>(
+                    static_cast<uintptr_t>(text_number));
+                push(js_template_object_for(site_text, static_cast<uint32_t>(offset_number),
+                                            cooked, raw_items, nullptr));
+                frame = &m_frames.back();
                 break;
             }
 

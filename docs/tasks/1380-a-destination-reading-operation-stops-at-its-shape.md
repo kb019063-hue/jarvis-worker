@@ -45,6 +45,12 @@ antialiased-edge question the old row had left open is closed as well.
   ([phase](../phases/1550-shadow-composites-cover-the-clip.md),
   [finding](../findings/1550-shadow-composites-skipped-the-clip.md)). Filter
   captures, blur rounding and partially covered clip edges still differ.
+- **Phase 1583** applies a single `opacity()` filter to the shadow source before
+  the two clip-wide passes, including off-canvas sources. A 616-reading Chromium
+  158 trial mends 145, with zero LOST and 296 left
+  ([phase](../phases/1583-opacity-filtered-shadows-cover-the-clip.md),
+  [finding](../findings/1583-opacity-was-not-applied-to-shadow.md)). Other
+  filter kinds/chains, opacity rounding and fractional-clip precision remain.
 - `putImageData` is not a compositing draw (it replaces pixels whatever
   `globalCompositeOperation` says) and is deliberately outside this; a
   destination-reading operation with a filter remains open.

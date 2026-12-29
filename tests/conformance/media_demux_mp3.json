@@ -76,6 +76,82 @@
       }
     },
     {
+      "name": "layer1_hand.mp3",
+      "path": "tests/media/mp3/layer1_hand.mp3",
+      "kind": "mp3",
+      "made_by": "hand-built (ISO/IEC 11172-3 Layer I): ten 256 kbps 44.1 kHz mono frames, band 0 allocated at 4 sample bits, the rest silent, scalefactor index 0",
+      "pyav_opens": true,
+      "expect": {
+        "container": "mp3",
+        "status": "Ok",
+        "version": "MPEG1",
+        "layer": 1,
+        "bitrate": 256,
+        "rate": 44100,
+        "channels": 1,
+        "frames": 10,
+        "samples_per_frame": 384,
+        "decode": {
+          "layer": 1,
+          "pcm_written": true,
+          "pcm_frames": 3840,
+          "pcm_md5": "fa1ab03b3323983020e0e1e13f0aa09b",
+          "max_diff_bound": 1
+        }
+      }
+    },
+    {
+      "name": "layer2_hand.mp3",
+      "path": "tests/media/mp3/layer2_hand.mp3",
+      "kind": "mp3",
+      "made_by": "hand-built (ISO/IEC 11172-3 Layer II): ten 32 kbps 44.1 kHz mono frames (Table B.2c, eight subbands), band 0 at the grouped three-level class, per-frame scalefactor indexes cycling 0-6",
+      "pyav_opens": true,
+      "expect": {
+        "container": "mp3",
+        "status": "Ok",
+        "version": "MPEG1",
+        "layer": 2,
+        "bitrate": 32,
+        "rate": 44100,
+        "channels": 1,
+        "frames": 10,
+        "samples_per_frame": 1152,
+        "decode": {
+          "layer": 2,
+          "pcm_written": true,
+          "pcm_frames": 11520,
+          "pcm_md5": "085049f3398018114892079595cd0da6",
+          "max_diff_bound": 1
+        }
+      }
+    },
+    {
+      "name": "layer2_encoded.mp3",
+      "path": "tests/media/mp3/layer2_encoded.mp3",
+      "kind": "mp3",
+      "made_by": "ffmpeg's mp2 encoder (MPEG-1 Layer II, 128 kbps mono 44.1 kHz, one second of a 440 Hz sine) through the PyAV wheel",
+      "pyav_opens": true,
+      "expect": {
+        "container": "mp3",
+        "status": "Ok",
+        "version": "MPEG1",
+        "layer": 2,
+        "bitrate": 128,
+        "rate": 44100,
+        "channels": 1,
+        "frames": 39,
+        "pyav_packets": 40,
+        "samples_per_frame": 1152,
+        "decode": {
+          "layer": 2,
+          "pcm_written": true,
+          "pcm_frames": 44928,
+          "pcm_md5": "fd32a4118294066f46c896a543e7505a",
+          "max_diff_bound": 1
+        }
+      }
+    },
+    {
       "name": "refused_free_format.mp3",
       "path": "tests/media/mp3/refused_free_format.mp3",
       "kind": "mp3",

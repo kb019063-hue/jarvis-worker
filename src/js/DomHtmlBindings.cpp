@@ -5532,6 +5532,115 @@ void setup_canvas_2d_context(Iface& I) {
         define_accessor_value(I.proto, "textBaseline", getter, setter);
     }
     {
+        // lineCap is a shared prototype accessor like textAlign:
+        // brand-checked before any conversion, converting its value as a
+        // DOMString with this property's prefix. Only the exact enum
+        // strings are taken; anything else is ignored and the previous
+        // value retained. Errors carry the operation realm's traced
+        // TypeError prototype, so a saved accessor keeps working after
+        // its realm ends (Chromium 158, Phase 1580).
+        const std::string lineCap_prefix = std::string("Failed to set the 'lineCap' property on '") + interface_name + "': ";
+        JsValue getter = js_make_method("get lineCap", 0,
+            [owner_slot, interface_name](Args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            return JsValue::make_string(context->line_cap);
+        });
+        JsValue setter = js_make_method("set lineCap", 1,
+            [owner_slot, lineCap_prefix](Args args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            const std::string value = dom_string_value_to_string(args.size() ? args[0] : undefined(), error_prototype, lineCap_prefix);
+            if (value == "butt" || value == "round" || value == "square")
+                context->line_cap = value;
+            return undefined();
+        });
+        const JsValue type_error_prototype = JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
+        getter.set_payload_captured({type_error_prototype});
+        setter.set_payload_captured({type_error_prototype});
+        define_accessor_value(I.proto, "lineCap", getter, setter);
+    }
+    {
+        // lineJoin is lineCap's twin: the same shared prototype accessor,
+        // DOMString conversion, exact enum strings only (miter, round,
+        // bevel), retention on failure, and operation-realm errors
+        // (Phase 1580).
+        const std::string lineJoin_prefix = std::string("Failed to set the 'lineJoin' property on '") + interface_name + "': ";
+        JsValue getter = js_make_method("get lineJoin", 0,
+            [owner_slot, interface_name](Args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            return JsValue::make_string(context->line_join);
+        });
+        JsValue setter = js_make_method("set lineJoin", 1,
+            [owner_slot, lineJoin_prefix](Args args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            const std::string value = dom_string_value_to_string(args.size() ? args[0] : undefined(), error_prototype, lineJoin_prefix);
+            if (value == "miter" || value == "round" || value == "bevel")
+                context->line_join = value;
+            return undefined();
+        });
+        const JsValue type_error_prototype = JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
+        getter.set_payload_captured({type_error_prototype});
+        setter.set_payload_captured({type_error_prototype});
+        define_accessor_value(I.proto, "lineJoin", getter, setter);
+    }
+    {
+        // miterLimit is a shared prototype accessor converting its value
+        // as an unrestricted double (the dash conversion above, with this
+        // property's prefix). A non-finite or non-positive result is
+        // ignored and the previous value retained; an accepted value is
+        // narrowed to float with saturation at FLT_MAX, as in Blink, so a
+        // tiny positive double can underflow to the stored float 0
+        // (Chromium 158, Phase 1580). Errors carry the operation realm's
+        // traced TypeError prototype, so a saved accessor keeps working
+        // after its realm ends.
+        const std::string miterLimit_prefix = std::string("Failed to set the 'miterLimit' property on '") + interface_name + "': ";
+        JsValue getter = js_make_method("get miterLimit", 0,
+            [owner_slot, interface_name](Args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            return num(static_cast<double>(context->miter_limit));
+        });
+        JsValue setter = js_make_method("set miterLimit", 1,
+            [owner_slot, miterLimit_prefix](Args args) {
+            const JsValue receiver = JsValue::current_this();
+            JsObject* error_prototype = JsValue::current_captured()[0].property_cell();
+            auto context = receiver.canvas_context();
+            if (!context || !slot(receiver, owner_slot))
+                js_throw_type_error("Illegal invocation", error_prototype);
+            const double value = dash_value_to_number(args.size() ? args[0] : undefined(), error_prototype, miterLimit_prefix);
+            if (!std::isfinite(value) || value <= 0.0) return undefined();
+            const float maximum = std::numeric_limits<float>::max();
+            context->miter_limit = value > static_cast<double>(maximum) ? maximum
+                : static_cast<float>(value);
+            return undefined();
+        });
+        const JsValue type_error_prototype = JsValue::make_object(
+            I.realm.intrinsics->error_protos[static_cast<int>(JsErrorKind::TypeError)]);
+        getter.set_payload_captured({type_error_prototype});
+        setter.set_payload_captured({type_error_prototype});
+        define_accessor_value(I.proto, "miterLimit", getter, setter);
+    }
+    {
         // font is a shared prototype accessor like direction: brand-checked
         // before any conversion, converting its value as a DOMString with
         // this property's prefix. The native setter then parses the CSS
@@ -5642,7 +5751,7 @@ void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& ca
     // The renderer's standalone JS bridge still supplies its legacy methods;
     // DOM contexts expose only the realm's shared operations, never those
     // captured-owner closures. Do not disturb other legacy context members.
-    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "setLineDash", "lineDashOffset", "globalAlpha", "direction", "font", "reset", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse", "roundRect", "save", "restore", "textAlign", "textBaseline"})
+    for (const char* name : {"createLinearGradient", "createRadialGradient", "createConicGradient", "measureText", "getLineDash", "setLineDash", "lineDashOffset", "globalAlpha", "direction", "font", "reset", "beginPath", "closePath", "moveTo", "lineTo", "rect", "bezierCurveTo", "quadraticCurveTo", "arc", "arcTo", "ellipse", "roundRect", "save", "restore", "textAlign", "textBaseline", "lineCap", "lineJoin", "miterLimit"})
         context.property_cell()->properties.erase(name);
     if (!offscreen) {
         // These four attributes are now prototype members (save/restore are

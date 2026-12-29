@@ -112,6 +112,13 @@ head: the same empty answer, so this phase neither caused it nor mended it. It i
 and it is what a row about the substitution scanner should start from: the same rule,
 `function_name` in `CssParser`, in the ten places that ask it.
 
+**Closed by [Phase 1555](../phases/1555-a-var-reference-is-found-by-its-token.md).**
+The scanner is one function now, `css_variable_call_at`
+(`include/litebird/css/CssText.hpp:448`), read by all 67 places that ask; an escaped
+spelling substitutes, a `var` inside a longer token does not, and the name a reference
+gives is decoded. `--x: foo\2d var()` is in both corpora, and the site list above is
+gone from `src/` with it.
+
 ## What the two references do not agree on
 
 Three shapes were measured and are held by nothing, because the oracles split:

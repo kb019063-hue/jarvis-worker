@@ -328,6 +328,12 @@ public:
 class TaggedTemplateExpr : public Expr {
 public:
     std::unique_ptr<Expr> tag;
+    /// The script this site was parsed from and the template's first token's
+    /// offset in it: the template cache's key is the pair, so a site's
+    /// identity outlives nothing it should not and a re-parse of the same
+    /// text is a new site. See FunctionNode::source for the text's lifetime.
+    std::shared_ptr<const std::string> source;
+    uint32_t site_start{0};
     std::vector<std::string> cooked;
     /// Non-zero when the corresponding template segment contained an invalid
     /// escape sequence (ECMA-262 §12.9.6.1 Template Literal Revision), so its

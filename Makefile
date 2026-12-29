@@ -75,6 +75,7 @@ SRCS = src/common/Color.cpp \
        src/render/TerminalGraphemeTables.cpp \
        src/render/GraphemeBounds.cpp \
        src/render/WordBounds.cpp \
+       src/render/SentenceBounds.cpp \
        src/render/IndicConjunctTables.cpp \
        src/render/BitmapRenderer.cpp \
        src/render/ImageFilter.cpp \
@@ -163,6 +164,7 @@ MEDIA_CHECK_TARGET = $(BUILD_DIR)/media_check
 COLOR_CHECK_TARGET = $(BUILD_DIR)/color_check
 BROTLI_CHECK_TARGET = $(BUILD_DIR)/brotli_check
 BIDI_CHECK_TARGET = $(BUILD_DIR)/bidi_check
+SENTENCE_CHECK_TARGET = $(BUILD_DIR)/sentence_check
 CONFORMANCE = python3 tools/conformance/run_tree_construction.py
 JS_CONFORMANCE = python3 tools/conformance/run_js_conformance.py
 DOM_CONFORMANCE = python3 tools/conformance/run_dom_conformance.py
@@ -174,7 +176,7 @@ XML_FLOOR ?= 1718
 # Subtests of the web-platform-tests in tests/wpt that must pass. Each of the
 # others is listed with its reason in tests/wpt/expected-failures.txt; the
 # runner also fails on one that fails and is not listed.
-WPT_FLOOR ?= 19814
+WPT_FLOOR ?= 19822
 # The same corpus in the sanitizer build is a second measurement, the way
 # JS_ASAN_FLOOR is a second floor beside the JS one: under ASan the runner
 # reports 12,486 subtests rather than 12,630 — a page whose first `promise_test`
@@ -277,6 +279,14 @@ $(BUILD_DIR)/relative_navigation_fixture: $(OBJS) tools/conformance/relative_nav
 .PHONY: verify-text-codec
 verify-text-codec: $(TARGET)
 	@python3 tools/conformance/verify_text_codec.py $(TARGET)
+
+## Compare Intl.Segmenter's three granularities with Node, string by string: the
+## sentence rules' real text (the UAX #29 cases themselves are
+## `make sentence-conformance`), and the word and grapheme boundaries the change
+## must not move. Two word rows are listed in the tool (ICU's dictionary words).
+.PHONY: verify-intl-segmenter
+verify-intl-segmenter: $(TARGET)
+	@python3 tools/conformance/verify_intl_segmenter.py $(TARGET)
 
 ## The rows of "Open tasks" that Phase 1201 verified are done: one question a
 ## row, and the answer Node v22.22.3 gives it. `--node` asks Node too.
@@ -471,6 +481,11 @@ $(COLOR_CHECK_TARGET): $(BUILD_DIR)/common/Color.o tools/color_check.cpp
 $(BIDI_CHECK_TARGET): $(BUILD_DIR)/text/Bidi.o $(BUILD_DIR)/text/BidiTables.o tools/conformance/bidi_check.cpp
 	@mkdir -p $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) $(BUILD_DIR)/text/Bidi.o $(BUILD_DIR)/text/BidiTables.o tools/conformance/bidi_check.cpp -o $@
+
+## UAX #29's sentence boundaries (tests/sentence), against Unicode's own cases.
+$(SENTENCE_CHECK_TARGET): $(BUILD_DIR)/render/SentenceBounds.o tools/conformance/sentence_check.cpp
+	@mkdir -p $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $(BUILD_DIR)/render/SentenceBounds.o tools/conformance/sentence_check.cpp -o $@
 
 $(BROTLI_CHECK_TARGET): $(BUILD_DIR)/net/Brotli.o $(BUILD_DIR)/net/BrotliTables.o tools/brotli_check.cpp
 	@mkdir -p $(BUILD_DIR)
@@ -1132,6 +1147,16 @@ bidi-conformance: $(BIDI_CHECK_TARGET)
 	@gzip -dc tests/bidi/BidiTest.txt.gz > $(BUILD_DIR)/bidi/BidiTest.txt
 	@gzip -dc tests/bidi/BidiCharacterTest.txt.gz > $(BUILD_DIR)/bidi/BidiCharacterTest.txt
 	@$(BIDI_CHECK_TARGET) $(BUILD_DIR)/bidi/BidiTest.txt $(BUILD_DIR)/bidi/BidiCharacterTest.txt
+
+## UAX #29's sentence boundaries against Unicode's own conformance suite: the
+## cases in tests/sentence/SentenceBreakTest.txt, vendored gzipped as published
+## (tests/sentence/README.md records where from). Needs the rules and the
+## generated class table, not the engine.
+.PHONY: sentence-conformance
+sentence-conformance: $(SENTENCE_CHECK_TARGET)
+	@mkdir -p $(BUILD_DIR)/sentence
+	@gzip -dc tests/sentence/SentenceBreakTest.txt > $(BUILD_DIR)/sentence/SentenceBreakTest.txt
+	@$(SENTENCE_CHECK_TARGET) $(BUILD_DIR)/sentence/SentenceBreakTest.txt
 
 ## The web-platform-tests in tests/wpt (the DOM suites, and the CSS Grid and
 ## Flexbox parsing suites), the tests browsers are tested with, run with their

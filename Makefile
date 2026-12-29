@@ -117,6 +117,7 @@ SRCS = src/common/Color.cpp \
        src/js/Storage.cpp \
        src/js/EventLoop.cpp \
        src/js/CacheStorage.cpp \
+       src/js/IndexedDb.cpp \
        src/js/Worker.cpp \
        src/js/ServiceWorker.cpp \
        src/js/DomBindings.cpp \
@@ -176,7 +177,7 @@ XML_FLOOR ?= 1718
 # Subtests of the web-platform-tests in tests/wpt that must pass. Each of the
 # others is listed with its reason in tests/wpt/expected-failures.txt; the
 # runner also fails on one that fails and is not listed.
-WPT_FLOOR ?= 19822
+WPT_FLOOR ?= 19828
 # The same corpus in the sanitizer build is a second measurement, the way
 # JS_ASAN_FLOOR is a second floor beside the JS one: under ASan the runner
 # reports 12,486 subtests rather than 12,630 — a page whose first `promise_test`

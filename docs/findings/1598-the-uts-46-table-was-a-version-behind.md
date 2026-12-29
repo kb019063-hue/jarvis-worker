@@ -51,8 +51,8 @@ engine changes and their measurements are in
       --expectations /dev/null --min-pass 0 --max-pin-age 999
 
 prints **2,697/2,697** on this head where the base prints 2,604/2,697. Whole suite: `main`
-`786f5e22e` at **19,721 / 20,800 with 1,079 listed** → this head at **19,814 / 20,800 with 986
-listed and 0 unlisted**. 0 unlisted is the load-bearing part: it means no other family in the
+`786f5e22e` at 19,721 / 1,079, `main` `5a58280e1` after Phase 1572 at **19,735 / 20,800 with
+1,065 listed**, this head at **19,828 / 20,800 with 972 listed and 0 unlisted**. 0 unlisted is the load-bearing part: it means no other family in the
 tree moved, so a 1.1-million-code-point table replacement did not disturb `dom/`, `css/`,
 `fetch/` or `streams/`. Each Hangul and ACE value in `tests/suites/1598-…cpp` was computed with
 Python's `unicodedata.normalize('NFC', …)` and `.encode('punycode')` before it was asserted, and

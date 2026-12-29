@@ -1383,7 +1383,7 @@ TEST(intl_relativetimeformat_formats_en_gb_as_node_does) {
                '{"locale":"en-GB","style":"long","numeric":"always","numberingSystem":"latn"}');
             eq('narrow options', JSON.stringify(new Intl.RelativeTimeFormat('en-GB', { style: 'narrow', numeric: 'auto' }).resolvedOptions()),
                '{"locale":"en-GB","style":"narrow","numeric":"auto","numberingSystem":"latn"}');
-            eq('refuses de', threw(RangeError, () => new Intl.RelativeTimeFormat('de')), 'ok');
+            eq('refuses ja', threw(RangeError, () => new Intl.RelativeTimeFormat('ja')), 'ok');
             eq('refuses fr', threw(RangeError, () => new Intl.RelativeTimeFormat('fr')), 'ok');
             eq('en-GB unit RangeError', threw(RangeError, () => rtf('long', 'always').format(1, 'fortnight')), 'ok');
 

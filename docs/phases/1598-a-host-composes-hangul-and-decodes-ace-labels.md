@@ -2,7 +2,7 @@
 
 `url/`'s largest engine bucket was 93 rows listed as `idna-uts46-not-implemented`. The
 subsystem was not missing. Three things inside it were, and Phase 1598 took all three, so
-`IdnaTestV2.any.js` passes **2,697 of 2,697** and the suite reads **19,814 of 20,800**.
+`IdnaTestV2.any.js` passes **2,697 of 2,697** and the suite reads **19,828 of 20,800** on the merged tree.
 
 The write-up of the listing is in [finding 1598](../findings/1598-the-uts-46-table-was-a-version-behind.md);
 this one is about the engine.
@@ -101,12 +101,14 @@ break the corpus's ASCII round-trips quietly.
 | tree | subtests | listed | unlisted |
 | :--- | :--- | ---: | ---: |
 | `main` `786f5e22e` | 19,721 / 20,800 | 1,079 | 0 |
-| **this head** | **19,814 / 20,800** | **986** | **0** |
+| `main` `5a58280e1`, after Phase 1572's lone surrogate | 19,735 / 20,800 | 1,065 | 0 |
+| **this head** | **19,828 / 20,800** | **972** | **0** |
 
-`url/` alone: **7,571 of 8,032 subtests in 31 files, 461 failing subtests in 403 rows**, and its
-word table is now seven words summing to 461 — `send-beacon-no-url-check` 225, `no-window-open`
-225, `anchor-reflection-url-data` 5, `variant-not-run` 2, `lone-surrogate-in-fragment` 2,
-`no-idlharness` 1, `no-browsing-context` 1. `WPT_FLOOR` 19,721 → **19,814**.
+`url/` alone: **7,577 of 8,032 subtests in 31 files, 455 failing subtests in 397 rows**, and its
+word table is six words summing to 455 — `send-beacon-no-url-check` 225, `no-window-open` 225,
+`variant-not-run` 2, `anchor-reflection-url-data` 1, `no-idlharness` 1, `no-browsing-context` 1.
+`lone-surrogate-in-fragment` and four of the anchor rows went with Phase 1572, not with this one.
+`WPT_FLOOR` 19,735 → **19,828**.
 
 Verified with `make wpt` (0 unlisted, so nothing outside `url/IdnaTestV2` moved), the whole unit
 suite, `make check-numbers`, `check_docs`, `check_suites`, and
@@ -115,7 +117,7 @@ suite, `make check-numbers`, `check_docs`, `check_suites`, and
     python3 tools/conformance/run_wpt.py --binary build/litebird --filter url/IdnaTestV2 \
       --expectations /dev/null --min-pass 0 --max-pin-age 999
 
-prints 2,604/2,697 without this phase's engine changes and 2,697/2,697 with them.
+prints 2,604/2,697 without this phase's engine changes and 2,697/2,697 with them, on either base.
 
 ## Still open
 

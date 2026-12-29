@@ -194,8 +194,7 @@ with `--quiet`.
 The runner fails when a subtest fails that is not listed, and when a listed
 one passes, so the list stays what is true today.
 
-**19,822 of 20,800 subtests pass in 507 files. 978 are listed:** the 7 below from the DOM
-suites, these 247 from the CSS parsing suites, the 254 in the section on `dom/events` below,
+**19,828 of 20,800 subtests pass in 507 files. 972 are listed:** the 7 below from the DOMsuites, these 247 from the CSS parsing suites, the 254 in the section on `dom/events` below,
 and the 461 in the section on `url/` after it (Phase 1457 vendored it, Phase 1539 took 36 ofits rows out as a rule). The 73 rows that waited for `formData()` are gone from the list in Phase 1513, which
 taught the engine to read a `multipart/form-data` body back: the 3 of `fetch/api/response`
 (`no-body-form-data`) and the 70 of `url/urlencoded-parser.any.js` (35 inputs, each through a
@@ -306,8 +305,7 @@ and not 522; a fourth, `body-handler-own-attribute`, came with Phase 1525 and is
 | `shadow-retarget-related-target` | 2 | The `relatedTarget` and `offsetX` of a mouse event are not adjusted as the event crosses a shadow boundary, which the two files read out of a closed tree's `composedPath()` |
 | `is-trusted-not-an-own-accessor` | 1 | `isTrusted` should be an own accessor of the instance the UA created; `Object.getOwnPropertyDescriptor(new Event(''), 'isTrusted')` is `undefined` here because the engine puts it on the prototype |
 
-### `url/`: 461 subtests, and the three listings that described them wrongly
-
+### `url/`: 455 subtests, and the three listings that described them wrongly
 Phase 1457 vendored `url/` at the pin — 35 files, 44 blobs checked against the
 upstream tree, plus `common/subset-tests-by-key.js`, which `url-constructor`,
 `url-setters` and the `a-element` pages name in a `// META: script=` line and
@@ -336,8 +334,7 @@ every `\uXXXX` escape above U+007F and ignoring surrogate pairs, while
 failed **588 subtests in 530 rows** and the suite read **19,001 of 20,137, 0
 unlisted** — measured on the merged tree, and equal to what `--shim-body-json` had
 predicted on the unfixed one, subtest for subtest, which is the diagnostic's whole
-reason for existing. **Today it is 461 failing subtests in 403 rows, and 19,814 of 20,800
-for the suite.** Three things moved since that 588: Phase 1492 took this family from 7,509
+reason for existing. **Today it is 455 failing subtests in 397 rows, and 19,828 of 20,800for the suite.** Three things moved since that 588: Phase 1492 took this family from 7,509
 subtests to 8,032, Phase 1513 taught the engine to read a `multipart/form-data` body back and
 removed all 70 of the family's `no-body-form-data` rows with it, and Phase 1539 retired 36
 rows as a rule instead of a listing. **Those 36 held to the subtest across both corpus
@@ -349,14 +346,13 @@ corpus. The table below is counted from this head.
 | :--- | ---: | :--- |
 | `send-beacon-no-url-check` | 225 | `navigator.sendBeacon(<invalid>)` does not throw the `SyntaxError` the URL parser's failure calls for. `failure.html`'s inputs are inline JavaScript literals, so these were never the decode defect |
 | `no-window-open` | 225 | `window.open(<invalid>)` returns `null` instead of throwing, so the test's `.close()` on it raises a `TypeError` that is not the `SyntaxError` asked for |
-| `anchor-reflection-url-data` | 5 | Five `a-element` rows still differ once the data arrives whole: href and origin reflection through the element, which is where the URL parser meets the DOM |
 | `variant-not-run` | 2 | The `(harness)` rows of `url-constructor` and `url-setters`, refused for their `META: variant=` |
-| `lone-surrogate-in-fragment` | 2 | A lone surrogate in a URL's fragment is percent-encoded as the replacement character the standard asks for (`%EF%BF%BD`), and is kept as the surrogate itself (`%ED%A0%80`) |
+| `anchor-reflection-url-data` | 1 | One `a-element` row still differs once the data arrives whole: href and origin reflection through the element, where the URL parser meets the DOM. Four of its five went with Phase 1572's lone surrogate |
 | `no-idlharness` | 1 | `idlharness.any.js` needs `/resources/WebIDLParser.js` and `/resources/idlharness.js`, which this directory does not vendor |
 | `no-browsing-context` | 1 | `historical.any.js` reads `isWindow` off a window the shell does not give it |
 
 
-**Seven words, and they sum to 461.** This table is the `url/` family only, counted from this
+**Six words, and they sum to 455.** This table is the `url/` family only, counted from this
 head's `run_wpt.py --list-failures --filter url/`, which prints a line per failing subtest;
 `expected-failures.txt` is the authority on which file each word sits on. Two things this
 paragraph said a day earlier are now stale and are corrected rather than quietly kept: three
@@ -419,11 +415,10 @@ copy, the tree of #1457 rebased on `f6cf06b48`:
 Two rows of history to keep this table from being read as today: #1488 landed on 27
 December, and the corpus on `main` measures **19,006** rather than the 19,001 the ledger
 then recorded — five rows of `not-fully-active-listeners` had already left the list with
-Phase 1498 and the paragraph above never followed. Phase 1539's 36, Phase 1549's 8 and Phase 1598's 93 make the current figure
-**19,822 of 20,800**: `main` read 19,685 / 1,115 before all three, and each pull request's rows are
-the whole difference on the tree it was measured on. The +24 of #1525, the +36 of #1539, the +8 of #1549 and
-the +93 of #1598 were each measured on a merged tree, never added to a
-quoted figure. `make wpt` is the only number worth quoting from here.
+Phase 1498 and the paragraph above never followed. Phase 1539's 36, Phase 1549's 8, Phase 1572's 6 and Phase 1598's 93 make the current figure
+**19,735 of 20,800**: `main` read 19,685 / 1,115 before either, and each pull request's rows are
+the whole difference on the tree it was measured on. The +24 of #1525, the +36 of #1539, the
++8 of #1549 and the +6 of #1572 were each measured on a merged tree, never added to aquoted figure. `make wpt` is the only number worth quoting from here.
 Both deltas are 647, and `url/` alone accounts for them: every other vendored family
 was run both ways and diffed file by file — `dom/`, `dom/events`, `domparsing`,
 `encoding`, `streams`, `fetch`, `css-flexbox`, `css-grid` — and changes by zero rows.

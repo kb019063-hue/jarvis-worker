@@ -87,7 +87,16 @@ The suite was made to fail: with the expected code changed from 12 to 13 it
 stops at the assertion (`tests/suites/1614-https-crl-dates.cpp:263`), so the
 two refusals are read out of the engine and not assumed.
 
-### 5. No engine change was needed
+### 5. The task file's own links are rewritten
+
+The task file this phase writes in held 14 links written from the repository
+root (`docs/phases/1096-….md`), which GitHub resolves from the file that
+holds them and so shows broken. `tools/docs_relative_links.py`'s own rule
+rewrote them (`../phases/1096-….md`), and the same tool now finds none left
+in that file: a task's file changes only in the pull request for that task,
+so its links are that pull request's to rewrite.
+
+### 6. No engine change was needed
 
 `src/net/ResourceLoader.cpp` is unchanged. The engine already refused both
 fixtures exactly as OpenSSL does; what was missing was a fixture that could

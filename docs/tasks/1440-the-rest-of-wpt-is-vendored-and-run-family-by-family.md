@@ -27,6 +27,16 @@ it gets that far, and why four files of `dom/events/scrolling/` were vendored an
 taken out of the tree: a listing cannot hold a subtest that is sometimes reported and
 sometimes not, nor one that fails on one branch's head and passes in another's lot.
 
+**Phase 1616 added the eighth family, `dom/abort`**: 7 files at the same pin — 6
+tests and the one resource they load — 37 subtests, **35 of them green at the
+first run**, with `abort-signal-any-crash.html` left upstream because its pass
+condition is a garbage collector and a `test-wait` class this runner does not wait
+on. It needed no rule of the road: no engine file moved, and the family's two
+failures went out as a [row of their own](1616-what-the-dom-abort-family-reveals.md).
+That is what a family costs when the API was built once and built properly, and it
+is the shape to look for in the next one: `dom/abort` is 37 subtests and two defects,
+where `dom/events` was 869 and fourteen words.
+
 **Still open:** the next family, and the one after that. Two rules of the road.
 Take a family no other open pull request has named in its `Files:` line — the
 runner's `--filter` makes one family a day's work, and two agents who vendor the

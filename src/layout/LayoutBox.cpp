@@ -1292,6 +1292,13 @@ namespace {
 void resolve_in_flow_horizontal_margins(LayoutBox& box, float containing_width) {
     const ComputedStyle& s = *box.style;
     if (s.is_atomic_inline() || s.is_out_of_flow() || s.is_floated()) return;
+    // A box *in* a vertical mode has the page's horizontal axis as its block
+    // axis whatever its parent's mode (CSS Writing Modes 3 §7.1), so this
+    // equation is not about its margins at all: they are the block axis's,
+    // and an `auto` pair is resolved in `layout_block` where the box's own
+    // block size is known. Chromium 158 keeps `margin: 0 10px` at 10 each for
+    // such a box and gives `margin: 0 auto` 380 each in an 800px body.
+    if (s.writing_mode == "vertical-rl" || s.writing_mode == "vertical-lr") return;
     if (auto p = box.parent.lock()) {
         if (p->box_type == BoxType::FlexNode || p->box_type == BoxType::GridNode) return;
         // CSS Writing Modes 3 §7.1: in a box whose parent is in a vertical
@@ -1736,6 +1743,10 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
     const bool block_axis_vertical =
         s.writing_mode == "vertical-rl" || s.writing_mode == "vertical-lr";
     const bool block_start_is_right = s.writing_mode == "vertical-rl";
+    // `width` is the block size in the mode, so an `auto` one is not a fill of
+    // the containing block but the extent of the content the box holds, which
+    // is measured across once its children are laid out (Phase 1648).
+    const bool block_size_from_content = block_axis_vertical && s.width < 0.0f;
     const bool parent_inline_axis_margins = [&]() {
         if (auto p = parent.lock()) return p->style && p->style->writing_mode != "horizontal-tb";
         return false;
@@ -1772,6 +1783,50 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
     float total_horizontal_spacing = (s.margin_left_auto ? 0.0f : dimensions.margin.left) +
                                      (s.margin_right_auto ? 0.0f : dimensions.margin.right) + h_padding_border;
 
+    // The `min-width`/`max-width` clamps of CSS 2.1 §10.4, the maximum applied
+    // before the minimum so that an over-constrained pair answers the minimum
+    // (Chromium 158 gives `min-width: 160px; max-width: 80px` 160). Called
+    // twice: where the width is resolved below, and again when a vertical
+    // mode's block size comes from the content the box holds, which is only
+    // known once the children are laid out (Phase 1648).
+    auto apply_width_clamps = [&]() {
+        if (s.max_width >= 0.0f) {
+            float max_w = (s.box_sizing == BoxSizing::BorderBox) ?
+                std::max(0.0f, s.max_width - h_padding_border) : s.max_width;
+            dimensions.content.width = std::min(dimensions.content.width, max_w);
+        }
+        if (s.max_width_keyword != SizeKeyword::None) {
+            // A keyword constraint is the content's own size, and is read in
+            // content-box terms whatever `box-sizing` says — measured: `width:
+            // 800px; max-width: min-content; border: 1px` is 50.17 wide in
+            // Chromium 158 (the 48.17 word plus the two borders), where a length
+            // under `border-box` would subtract them. It applies beside a length
+            // `width`, and the maximum is applied before the minimum, as the
+            // lengths do (CSS 2.1 §10.4).
+            // `ignore_width` measures the box's own content where a definite
+            // `width` would be read back as the size (`min_content_width` gives a
+            // definite width's box that width) — the keyword is what the content
+            // needs, not what the width says.
+            const float keyword = std::max(
+                0.0f, s.max_width_keyword == SizeKeyword::MinContent
+                          ? min_content_width(*this, 0.0f, true) - h_padding_border
+                          : max_content_width(*this, 0.0f, 0.0f, true) - h_padding_border);
+            dimensions.content.width = std::min(dimensions.content.width, keyword);
+        }
+        if (s.min_width >= 0.0f) {
+            float min_w = (s.box_sizing == BoxSizing::BorderBox) ?
+                std::max(0.0f, s.min_width - h_padding_border) : s.min_width;
+            dimensions.content.width = std::max(dimensions.content.width, min_w);
+        }
+        if (s.min_width_keyword != SizeKeyword::None) {
+            const float keyword = std::max(
+                0.0f, s.min_width_keyword == SizeKeyword::MinContent
+                          ? min_content_width(*this, 0.0f, true) - h_padding_border
+                          : max_content_width(*this, 0.0f, 0.0f, true) - h_padding_border);
+            dimensions.content.width = std::max(dimensions.content.width, keyword);
+        }
+    };
+
     // 1. Calculate Content Width with BoxSizing & Min/Max constraints
     if (s.width >= 0.0f && !ignore_own_width) {
         if (s.box_sizing == BoxSizing::BorderBox) {
@@ -1779,6 +1834,14 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
         } else {
             dimensions.content.width = s.width;
         }
+    } else if (block_size_from_content) {
+        // CSS Writing Modes 3 §7.3, and the other half of Phase 1610's axis:
+        // `width` is this box's *block* size in a vertical mode, so an `auto`
+        // one is not a fill of the containing block but the extent of what the
+        // box holds, measured across the block axis once its children are laid
+        // out. Chromium 158 lays a `vertical-rl` div holding one 40px box out
+        // 40 wide inside an 800px body, where a fill gives 800.
+        dimensions.content.width = 0.0f;
     } else {
         dimensions.content.width = std::max(0.0f, containing_width - total_horizontal_spacing);
     }
@@ -1856,41 +1919,7 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
     // flex algorithm's own clamps already do: Chromium 158 gives
     // `min-width: 160px; max-width: 80px` 160, and the second layout of a
     // flex item (row 106) must keep the width the flex algorithm gave it.
-    if (s.max_width >= 0.0f) {
-        float max_w = (s.box_sizing == BoxSizing::BorderBox) ?
-            std::max(0.0f, s.max_width - h_padding_border) : s.max_width;
-        dimensions.content.width = std::min(dimensions.content.width, max_w);
-    }
-    if (s.max_width_keyword != SizeKeyword::None) {
-        // A keyword constraint is the content's own size, and is read in
-        // content-box terms whatever `box-sizing` says — measured: `width:
-        // 800px; max-width: min-content; border: 1px` is 50.17 wide in
-        // Chromium 158 (the 48.17 word plus the two borders), where a length
-        // under `border-box` would subtract them. It applies beside a length
-        // `width`, and the maximum is applied before the minimum, as the
-        // lengths do (CSS 2.1 §10.4).
-        // `ignore_width` measures the box's own content where a definite
-        // `width` would be read back as the size (`min_content_width` gives a
-        // definite width's box that width) — the keyword is what the content
-        // needs, not what the width says.
-        const float keyword = std::max(
-            0.0f, s.max_width_keyword == SizeKeyword::MinContent
-                      ? min_content_width(*this, 0.0f, true) - h_padding_border
-                      : max_content_width(*this, 0.0f, 0.0f, true) - h_padding_border);
-        dimensions.content.width = std::min(dimensions.content.width, keyword);
-    }
-    if (s.min_width >= 0.0f) {
-        float min_w = (s.box_sizing == BoxSizing::BorderBox) ?
-            std::max(0.0f, s.min_width - h_padding_border) : s.min_width;
-        dimensions.content.width = std::max(dimensions.content.width, min_w);
-    }
-    if (s.min_width_keyword != SizeKeyword::None) {
-        const float keyword = std::max(
-            0.0f, s.min_width_keyword == SizeKeyword::MinContent
-                      ? min_content_width(*this, 0.0f, true) - h_padding_border
-                      : max_content_width(*this, 0.0f, 0.0f, true) - h_padding_border);
-        dimensions.content.width = std::max(dimensions.content.width, keyword);
-    }
+    apply_width_clamps();
 
     // The width this box hands its children: a measured one (shrink-to-fit,
     // `fit-content`) or a fill of a measured width is not definite either, so
@@ -2373,6 +2402,64 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
         }
     }
 
+    // Phase 1648: the two sizes a box in a vertical mode takes from what it
+    // holds. The block size is the children's margin boxes added across the
+    // page -- the box is not as wide as its containing block -- and the inline
+    // size is the tallest of them, since lines of the mode stack right to left
+    // rather than down the page. Chromium 158: a `vertical-rl` div holding a
+    // 40 by 20 box and a 30 by 10 one is 70 by 20, with children 5px of margin
+    // 50 by 30 and 30 by 10 apiece. Out-of-flow boxes, floats and the marker
+    // boxes of list items are not in that flow and are not counted.
+    float vertical_block_extent = 0.0f;
+    float vertical_inline_extent = 0.0f;
+    if (block_axis_vertical) {
+        for (auto& child : children) {
+            if (!child->style) continue;
+            const ComputedStyle& ccs = *child->style;
+            if (child->is_marker || ccs.is_out_of_flow() || ccs.is_floated() ||
+                ccs.is_table_column() || ccs.is_table_column_group()) {
+                continue;
+            }
+            const Rect child_margin_box = child->dimensions.margin_box();
+            vertical_block_extent += child_margin_box.width;
+            vertical_inline_extent = std::max(vertical_inline_extent, child_margin_box.height);
+        }
+        if (block_size_from_content) {
+            dimensions.content.width = vertical_block_extent;
+            apply_width_clamps();
+        }
+        // CSS 2.1 §10.3.3's `auto` rule, and only that rule: where the
+        // containing block is horizontal, the box's horizontal margins are on
+        // its inline axis, so an `auto` one takes the free space -- but the
+        // leftover of a pair both stated belongs to no margin, as on a block
+        // axis. Chromium 158 gives `margin: 0 auto` on a 40px box in an 800px
+        // body 380 each and `margin: 0 10px` 10 each, where the equation gave
+        // the second pair 750 on the end margin. The width has to be settled
+        // first, which is why this is here and not in the equation.
+        if (!parent_inline_axis_margins &&
+            (s.margin_left_auto || s.margin_right_auto)) {
+            const float border_width = dimensions.content.width + h_padding_border;
+            float fixed_margins = 0.0f;
+            if (!s.margin_left_auto) fixed_margins += dimensions.margin.left;
+            if (!s.margin_right_auto) fixed_margins += dimensions.margin.right;
+            const float free_space =
+                std::max(0.0f, containing_width - (border_width + fixed_margins));
+            if (s.margin_left_auto && s.margin_right_auto) {
+                dimensions.margin.left = free_space / 2.0f;
+                dimensions.margin.right = free_space / 2.0f;
+            } else if (s.margin_left_auto) {
+                dimensions.margin.left = free_space;
+            } else {
+                dimensions.margin.right = free_space;
+            }
+            if (node && node->is_element()) {
+                node->as_element()->set_used_margins(
+                    dimensions.margin.left, dimensions.margin.top,
+                    dimensions.margin.right, dimensions.margin.bottom);
+            }
+        }
+    }
+
     bool bottom_collapses_with_child = false;
     if (can_collapse_bottom_base && !pending_has_clearance) {
         if (has_non_empty_child) {
@@ -2411,6 +2498,13 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
         auto_height = pending_margin.value();
     }
     auto_height = std::max(0.0f, auto_height);
+    // In a vertical mode the inline size is the content's extent across the
+    // axis the lines stack on, not the height the horizontal stacking above
+    // found: `vertical-rl` over a 60-tall box and a 25-tall one is 60 tall
+    // (Chromium 158), and neither is it as tall as the containing block.
+    if (block_axis_vertical && s.height < 0.0f) {
+        auto_height = vertical_inline_extent;
+    }
 
     collapsed_margin_bottom = MarginStrut{};
     collapsed_margin_bottom.append(dimensions.margin.bottom);
@@ -2480,17 +2574,14 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
     // (§7.1 -- `margin-right` in `vertical-rl`), and the cursor advances by the
     // child's margin box across.
     //
-    // What this phase covers, and what it does not: a box that states both of
-    // its sizes -- `width`/`height`, or `block-size`/`inline-size`, which the
-    // cascade maps onto them -- and holds no float of its own. A box in the
-    // mode whose block size is `auto` still takes the size its containing block
-    // gives it here, where Chromium shrinks it to its content, and one whose
-    // inline size is `auto` keeps the height the vertical stacking above found;
-    // a float inside the mode, the lines of a box that holds text (the inline
-    // formatting context still sets them along the horizontal axis, and the
-    // painter still draws every run to the right), and the `sideways-` modes
-    // are row 990's next phases.
-    if (block_axis_vertical && !has_floats && s.width >= 0.0f && s.height >= 0.0f) {
+    // What this covers, and what it does not: a box that holds no float of its
+    // own. Its two sizes are settled by now -- stated, or taken from the
+    // content (Phase 1648) -- so the cursor starts at the edge the box really
+    // has. A float inside the mode, the lines of a box that holds text (the
+    // inline formatting context still sets them along the horizontal axis, and
+    // the painter still draws every run to the right), and the `sideways-`
+    // modes are row 990's next phases.
+    if (block_axis_vertical && !has_floats) {
         const float block_start = block_start_is_right
                                       ? dimensions.content.x + dimensions.content.width
                                       : dimensions.content.x;

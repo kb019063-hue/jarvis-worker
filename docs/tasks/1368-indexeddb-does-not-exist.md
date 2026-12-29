@@ -86,6 +86,21 @@ and `put` inside a `.then()` that the standard allows a `TransactionInactiveErro
 that no browser gives. The counter belongs at the two task call sites — or
 `run_callback` grows a `bool is_task` and only `:344` and `:442` pass true.
 
+**What it does today**, measured on 29 December 2026 at `21b231ce` with
+`./build/litebird --run-script` on a page that opens a store, writes once and
+then writes again from a `setTimeout` 20 ms later:
+
+```
+creating-task: ok
+microtask: allowed
+setTimeout: wrote 2 (a browser throws TransactionInactiveError)
+```
+
+The first two lines are right and must stay right; the third is the fault. It
+also shows that a transaction survives the `complete` it should have fired after
+its first request — so the lifetime and the auto-commit are one piece of work,
+not two.
+
 **The smallest thing that gives a binding what it needs** — two integers and one
 accessor:
 

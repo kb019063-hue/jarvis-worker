@@ -377,10 +377,13 @@ int read_int_option(const JsValue& options, const char* name, int fallback, int 
 /// shortest one: `1.005` is a hair *below* 1.005 as a `double`, and ICU still
 /// answers `1.01` at two fraction digits, which is the number as written and
 /// not the number as stored. `%.*f` prints the stored one, and with it `1.005`
-/// at two digits is `1.00` where every browser says `1.01`.
-std::string shortest_decimal(double value) {
+/// at two digits is `1.00` where every browser says `1.01`. The French relative
+/// formatter requests general format explicitly: the default to_chars overload
+/// can choose fixed at 1e18 and expose binary tails ICU does not print.
+std::string shortest_decimal(double value, bool general_format = false) {
     char buffer[64];
-    const auto result = std::to_chars(buffer, buffer + sizeof buffer, value);
+    const auto result = general_format ? std::to_chars(buffer, buffer + sizeof buffer, value, std::chars_format::general)
+                                       : std::to_chars(buffer, buffer + sizeof buffer, value);
     std::string text(buffer, result.ptr);
 
     // `to_chars` may answer `1e+21`, `1.5e-07`: move the point and drop the
@@ -3449,11 +3452,18 @@ std::string rtf_auto_word(const std::string& locale, RtfStyle style, int unit, i
 // The magnitude as the relative-time pattern writes it. ICU rounds it half to
 // even at three fraction digits, on the number's shortest decimal form: 0.0025
 // is 0.002 and 1.0005 is 1, where NumberFormat, which rounds half away from
-// zero, writes 0.003 and 1.001. Measured against Node's answers.
-std::string rtf_magnitude(double magnitude) {
-    char buf[400];
-    const auto end = std::to_chars(buf, buf + sizeof buf, magnitude, std::chars_format::fixed).ptr;
-    const std::string digits(buf, end);
+// zero, writes 0.003 and 1.001. Measured against Node's answers. French also
+// uses the general shortest form: fixed to_chars prints binary tails at large
+// magnitudes (1e18+128 as ...128 instead of ICU's ...100), unlike general
+// to_chars followed by expansion. Keep the existing English/German path.
+std::string rtf_magnitude(double magnitude, bool french) {
+    std::string digits;
+    if (french) digits = shortest_decimal(magnitude, true);
+    else {
+        char buf[400];
+        const auto end = std::to_chars(buf, buf + sizeof buf, magnitude, std::chars_format::fixed).ptr;
+        digits.assign(buf, end);
+    }
     const std::size_t dot = digits.find('.');
     std::string integer = dot == std::string::npos ? digits : digits.substr(0, dot);
     std::string fraction = dot == std::string::npos ? "" : digits.substr(dot + 1);
@@ -3531,7 +3541,7 @@ std::vector<RtfPart> rtf_format_parts(const RelativeTimeFormatState& state, doub
     const bool past = std::signbit(value);  // -0 is past, as in the standard
     const bool german = rtf_german(state.locale);
     const bool french = rtf_french(state.locale);
-    std::string number = rtf_magnitude(std::fabs(value));
+    std::string number = rtf_magnitude(std::fabs(value), french);
     if (german) {  // the pattern is written with en's separators; swap them for de
         for (char& c : number) c = c == ',' ? '.' : c == '.' ? ',' : c;
     } else if (french) {

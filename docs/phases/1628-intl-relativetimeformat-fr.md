@@ -19,8 +19,10 @@ argument conversion, but emits French decimal commas, U+202F grouping, the
 short style's U+00A0 unit separator for seconds through days, narrow `+`/`-`
 literals, and the French auto words, including `aujourd’hui` and the distinct
 short/narrow year forms. French plural selection uses the rounded integer part
-(0/1 are singular) and preserves ICU's observed 18-digit operand boundary.
-English and German behavior is unchanged. `ja`, other French regions and
+(0/1 are singular) and preserves ICU's observed 18-digit operand boundary. The
+French path expands the general shortest decimal form: `1e18+128` prints
+`…100`, not the binary tail `…128`. English and German behavior is unchanged.
+`ja`, other French regions and
 `supportedLocalesOf` remain outside this phase.
 
 ## Verification

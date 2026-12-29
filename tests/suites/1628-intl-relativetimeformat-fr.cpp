@@ -75,7 +75,7 @@ TEST(intl_relativetimeformat_formats_french) {
         eq('million plural', rtf('fr', 'long', 'always').format(1e6, 'second'), 'dans 1\u202f000\u202f000 secondes');
         eq('18-digit ICU operand', rtf('fr', 'long', 'always').format(1e18, 'second'), 'dans 1\u202f000\u202f000\u202f000\u202f000\u202f000\u202f000 seconde');
         eq('18-digit nonzero remainder', rtf('fr', 'long', 'always').format(1.1e18, 'second'), 'dans 1\u202f100\u202f000\u202f000\u202f000\u202f000\u202f000 secondes');
-        eq('18-digit small remainder', rtf('fr', 'long', 'always').format(1e18 + 128, 'second'), 'dans 1\u202f000\u202f000\u202f000\u202f000\u202f000\u202f128 secondes');
+        eq('18-digit small remainder', rtf('fr', 'long', 'always').format(1e18 + 128, 'second'), 'dans 1\u202f000\u202f000\u202f000\u202f000\u202f000\u202f100 secondes');
         eq('large one', rtf('fr', 'long', 'always').format(1e21, 'year'), 'dans 1\u202f000\u202f000\u202f000\u202f000\u202f000\u202f000\u202f000 an');
 
         eq('long grouped past parts', parts(rtf('fr', 'long', 'always'), -1234.5, 'second'),

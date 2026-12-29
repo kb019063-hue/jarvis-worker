@@ -13,7 +13,8 @@ French plural forms, or the narrow style's separate `+`/`-` literals.
 acceptance and unit/auto-word tables for all eight units. It keeps the shared
 rounding and argument conversion, localizes number parts, and selects the
 singular form for rounded integer parts 0 and 1, plus ICU's observed 18-digit
-trailing-zero boundary. The `fr` and `fr-FR` tags remain distinct in
+trailing-zero boundary. The general shortest decimal form avoids binary tails:
+`1e18+128` prints `…100`. The `fr` and `fr-FR` tags remain distinct in
 `resolvedOptions`, as Node and Chromium report them.
 
 ## Evidence

@@ -41,6 +41,7 @@
 #include <sstream>
 #include <functional>
 #include <limits>
+#include <string_view>
 #include <map>
 #include <unordered_map>
 #include <unordered_set>
@@ -313,7 +314,8 @@ bool svg_opacity_property(const std::string& property) {
 }
 
 bool svg_hint_property(const std::string& property) {
-    return property == "letter-spacing" || property == "word-spacing" || svg_opacity_property(property);
+    return property == "letter-spacing" || property == "word-spacing" || svg_opacity_property(property) ||
+           property == "display" || property == "visibility";
 }
 
 bool svg_opacity_math(const std::string& lower) {
@@ -11888,21 +11890,24 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
         for (const auto& hint : table_hints) matched.push_back({1, -1, &hint});
     }
 
-    // SVG's text-spacing and opacity presentation attributes are a layer below
-    // author declarations, but a `revert-layer` can restore the element's hint.
-    // Unitless nonzero spacing numbers are SVG user units (pixels here); a bare
-    // number in a stylesheet is not a CSS length. Keep hints raw for variables
-    // and CSS-wide keywords so the normal computed path answers them.
+    // SVG's presentation attributes are a layer below author declarations,
+    // but a `revert-layer` can restore the element's hint. Unitless nonzero
+    // spacing numbers are SVG user units (pixels here); a bare number in a
+    // stylesheet is not a CSS length. Keep hints raw for variables and
+    // CSS-wide keywords so the normal computed path answers them.
     std::vector<RawDeclaration> svg_hints;
     if (pseudo_element.empty() && element.element_namespace() == ElementNamespace::SVG) {
-        svg_hints.reserve(5);
-        for (const char* name : {"letter-spacing", "word-spacing", "opacity", "fill-opacity", "stroke-opacity"}) {
+        svg_hints.reserve(7);
+        for (const char* name : {"letter-spacing", "word-spacing", "opacity", "fill-opacity", "stroke-opacity",
+                                 "display", "visibility"}) {
             const std::string* attr = element.attribute(name);
             if (!attr) continue;
             const std::string raw = trim(*attr);
             const std::string lower = ascii_lower(raw);
             std::string value;
-            if (svg_opacity_property(name)) {
+            if (std::string_view(name) == "display" || std::string_view(name) == "visibility") {
+                if (!normalize_value(name, raw, value)) continue;
+            } else if (svg_opacity_property(name)) {
                 if (!normalize_value(name, raw, value)) continue;
             } else if (lower == "normal" || is_global_keyword(lower) || css_holds_var_function(raw)) {
                 value = raw;
@@ -12423,7 +12428,8 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                                 block.entries.end());
             block.set("all", keyword, declaration.important);
             if (keyword == "revert-layer" && element.element_namespace() == ElementNamespace::SVG) {
-                for (const char* name : {"letter-spacing", "word-spacing", "opacity", "fill-opacity", "stroke-opacity"})
+                for (const char* name : {"letter-spacing", "word-spacing", "opacity", "fill-opacity",
+                                         "stroke-opacity", "display", "visibility"})
                     rolls_back_to_a_layer_below(name, keyword, entry);
                 for (auto it = placed.begin(); it != placed.end();) {
                     if (!svg_hint_property(it->first)) it = placed.erase(it);

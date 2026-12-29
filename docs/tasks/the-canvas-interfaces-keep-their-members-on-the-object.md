@@ -182,6 +182,22 @@ Discarded-document state reads, offscreen paint accessors'
 placement and other members remain open; native stack behaviour and
 rendering are unchanged.
 
+**Shared textAlign/textBaseline in Phase 1544**
+([phase](../phases/1544-both-contexts-text-align-baseline.md),
+[finding](../findings/1544-text-align-and-text-baseline-kept-their-own-accessors.md))
+moves both to both branded context prototypes as shared accessor
+pairs with DOMString conversion (the Phase 1456 machinery): brand
+checks on both halves before any conversion, the string-hint
+`@@toPrimitive`/`toString`/`valueOf` order with each property's
+prefix, retention of the previous value on any failure, and only
+the exact enum strings assigned. There is no document-lifetime
+rejection, like `direction`. The 157-reading browser trial mends 69
+with zero LOST and zero wrong. Discarded-document untouched reads,
+the `textBaseline: "top"` measure ascent divergence (pre-existing
+on main) and other members remain open; native storage,
+save/restore, `reset`, resize and `measureText` behaviour are
+unchanged.
+
 **Path boundaries in Phase 1154**
 ([phase](../phases/1154-both-contexts-bound-paths.md),
 [finding](../findings/1154-path-boundaries-kept-a-captured-context.md))

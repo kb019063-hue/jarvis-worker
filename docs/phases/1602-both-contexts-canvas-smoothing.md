@@ -41,8 +41,9 @@ disposal preserves its state.
 ## Verification
 
 The independent 262-reading page `tests/computed/1602-canvas-smoothing.{html,js}`
-was run against Chromium 158, a saved baseline at `786f5e2` and the fixed
-binary. It covers both interfaces, descriptors and sharing, invalid and
+was run against Chromium 158, a saved baseline at `786f5e2`, the merged
+main baseline `387468c` and the fixed binary; both baselines produced the same
+result. It covers both interfaces, descriptors and sharing, invalid and
 cross-interface receivers before conversion, conversion order and exact
 errors, native state and `drawImage` controls, shadow/replacement/deletion,
 foreign-realm errors, and HTML/offscreen lifetime behavior:
@@ -71,6 +72,10 @@ js-conformance dom-conformance url-conformance xml-conformance wpt` passes HTML
 1,973/1,973, JS 1,202/1,203 (the existing iteration failure), DOM 678/678,
 URL 1,188/1,188, XML 1,718/1,718 (261 canonical forms; 2,585 documents), and
 WPT 19,729/20,800 in 507 files (1,071 listed failures, zero unlisted).
+`make diff-trees diff-xml` reports 0 differences across all four 1,500-page
+parse5 modes, 0 XML differences in 4,000 documents and 3,000/3,000 XML
+round trips. `make fuzz` completes with 0 findings across parser, pipeline,
+XML, media, colour, Brotli and network mutation controls.
 
 ## Cost
 

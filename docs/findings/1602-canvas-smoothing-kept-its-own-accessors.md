@@ -27,14 +27,16 @@ disposal; setters still operate afterward, and offscreen is independent.
 
 `TRY_LOT="$PWD/build/litebird" bash tools/watch/try.sh tests/computed/1602-canvas-smoothing`
 prints **262 lines; main 164 different, fixed 0; 164 mended, LOST 0** against
-Chromium 158. The native suite `tests/suites/1602-both-contexts-canvas-smoothing.cpp`
+Chromium 158, including after merging main `387468c`. The native suite
+`tests/suites/1602-both-contexts-canvas-smoothing.cpp`
 passes; it checks receiver brands, exact conversion and errors, native
 fields, state, prototype mutation, realm identity and HTML disposal. The
 same suite also passes under AddressSanitizer and UndefinedBehaviorSanitizer.
 The full `make -j2 test` passes 1,372 suites and 114 cross-origin checks after
 merging main, zero failures; the neighboring line-style suite also passes.
 HTML/JS/DOM/URL/XML conformance and WPT also pass their recorded floors
-(WPT 19,729/20,800, 1,071 listed and zero unlisted). The cost fixture
+(WPT 19,729/20,800, 1,071 listed and zero unlisted). `make diff-trees
+diff-xml` reports zero differences; `make fuzz` reports zero findings. The cost fixture
 separates equivalent primitive work (+13.27%)
 from the added conversion work (+568.97%, including previously missing
 Symbol throws), with a byte-identical baseline control within 2.05% and RSS

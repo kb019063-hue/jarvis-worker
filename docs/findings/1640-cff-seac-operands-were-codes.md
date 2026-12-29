@@ -43,10 +43,11 @@ make -j2 suite SUITE=tests/suites/1640-cff-seac.cpp
 The suite passed, as did the existing 995, 1042 and 1097 CFF suites. Its
 checks include custom charset formats 0/1/2, predefined ISOAdobe, the optional
 width operand, exact raster parity between the two valid endchar arities, and
-self, nested, missing, fractional, out-of-range and unassigned controls. The
-fontTools oracle bounds are `(50, 0, 450, 900)` for `eacute` and `(0, 0,
-725, 950)` for `AB`; the suite checks the corresponding scaled raster boxes
-at 20 and 40 px.
+self, nested, missing, fractional and out-of-range controls. StandardEncoding's
+unassigned slots, including code 255, are separately checked as `.notdef`/SID 0
+components with a visible `.notdef` outline. The fontTools oracle bounds are
+`(50, 0, 450, 900)` for `eacute` and `(0, 0, 725, 950)` for `AB`; the suite
+checks the corresponding scaled raster boxes at 20 and 40 px.
 
 See [Phase 1640](../phases/1640-cff-seac-composition.md) for the implementation
 and scope boundary.

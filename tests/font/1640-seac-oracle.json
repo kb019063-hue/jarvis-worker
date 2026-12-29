@@ -96,5 +96,34 @@
     "yMin": 0
    }
   }
+ },
+ "negative": {
+  "charset": "custom",
+  "glyphs": {
+   ".notdef": {
+    "xMax": 30,
+    "xMin": 10,
+    "yMax": 40,
+    "yMin": 20
+   },
+   "acute": {
+    "xMax": 300,
+    "xMin": 100,
+    "yMax": 850,
+    "yMin": 750
+   },
+   "notdef1": {
+    "xMax": 305,
+    "xMin": 10,
+    "yMax": 856,
+    "yMin": 20
+   },
+   "notdef255": {
+    "xMax": 305,
+    "xMin": 10,
+    "yMax": 856,
+    "yMin": 20
+   }
+  }
  }
 }

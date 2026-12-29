@@ -35,8 +35,10 @@ existing bounded Type 2 interpreter:
   four seac operands.
 - A component is a fresh bounded charstring execution with its own subroutine
   and operator limits, but it cannot start another seac. Self-references,
-  nested seac, missing names, fractional or out-of-range codes, and unassigned
-  codes draw nothing rather than recursing or leaving a partial composite.
+  nested seac, missing names, and fractional or out-of-range codes draw
+  nothing rather than recursing or leaving a partial composite. StandardEncoding's
+  unassigned slots name `.notdef`/SID 0 (including code 255), so they resolve
+  through the font's `.notdef` glyph rather than being treated as missing names.
   CID-keyed and CFF2 seac remains the old draw-nothing path.
 - Charset parsing is best-effort for ordinary outlines: a malformed or
   unsupported charset disables seac lookup without invalidating glyphs that
@@ -64,7 +66,8 @@ passed with `one_suite: 1 suite(s) passed, each alone:
 cff_seac_composes_base_and_accent`. It checks the oracle-scaled ink box and
 bearings at 20 and 40 px, exact coverage parity of the two endchar arities,
 all three custom charset formats, the predefined charset, and the negative
-controls. The 995, 1042 and 1097 suites also passed, covering ordinary CFF,
+controls, plus visible-`.notdef` compositions for StandardEncoding codes 1 and
+255. The 995, 1042 and 1097 suites also passed, covering ordinary CFF,
 CID-keyed CFF and CFF2 loading and rendering.
 
 ## Files

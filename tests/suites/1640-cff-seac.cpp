@@ -4,9 +4,11 @@
 // they are not glyph IDs. Custom charset formats 0, 1 and 2 and the
 // predefined ISOAdobe charset are covered by fontTools-written fixtures.
 // The width-bearing five-operand form draws the same outline as the
-// four-operand form. Self, nested, missing-name, fractional-code, out-of-range
-// and unassigned-code seacs draw nothing rather than recursing or drawing a
-// partial composite. CID-keyed and CFF2 seac remains outside this slice.
+// four-operand form. StandardEncoding's unassigned slots name .notdef/SID 0,
+// including code 255, and are checked with a visible .notdef component.
+// Self, nested, missing-name, fractional-code and out-of-range seacs draw
+// nothing rather than recursing or drawing a partial composite. CID-keyed and
+// CFF2 seac remains outside this slice.
 TEST(cff_seac_composes_base_and_accent) {
     auto read = [](const char* name) {
         std::ifstream f(name, std::ios::binary | std::ios::ate);
@@ -94,14 +96,24 @@ TEST(cff_seac_composes_base_and_accent) {
 
     // Negative controls: A is a valid B+C composition, proving this face
     // loads and can draw seac. AB nests a seac in A; e is self-referential;
-    // the others have no resolvable, valid StandardEncoding component.
+    // the remaining controls have no resolvable, valid component.
     const auto valid_negative = negative.rasterize_glyph(0xE000, 20);
     require(valid_negative.width > 0 && valid_negative.height > 0 &&
             !valid_negative.coverage.empty(), __LINE__);
-    for (const uint32_t cp : {0xE001u, 0xE002u, 0xE003u, 0xE004u, 0xE005u, 0xE006u}) {
+    for (const uint32_t cp : {0xE001u, 0xE002u, 0xE003u, 0xE004u, 0xE005u}) {
         const auto empty = negative.rasterize_glyph(cp, 20);
         require(empty.width == 0 && empty.height == 0 && empty.coverage.empty(), __LINE__);
     }
+
+    // Appendix B maps the unassigned StandardEncoding slots to .notdef/SID 0,
+    // including code 255. The visible .notdef in this face makes both lookups
+    // observable; fontTools' oracle includes that component in these bounds.
+    for (const int px : {20, 40}) {
+        check_oracle_bounds(negative, 0xE006, "negative", "notdef1", px);
+        check_oracle_bounds(negative, 0xE007, "negative", "notdef255", px);
+    }
+    require(negative.rasterize_glyph(0xE006, 20).coverage ==
+            negative.rasterize_glyph(0xE007, 20).coverage, __LINE__);
 
     // Ordinary CFF, CID-keyed CFF and CFF2 faces still load through the same
     // entry point after the new charset state is added.

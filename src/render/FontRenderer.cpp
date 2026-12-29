@@ -6074,7 +6074,6 @@ void TrueTypeFont::parse_cff_charset(uint32_t table_offset, uint32_t table_lengt
 bool TrueTypeFont::cff_standard_glyph(uint8_t code, uint16_t& glyph_id) const {
     if (m_cff_cid || m_cff2 || !m_cff_charset_valid) return false;
     const uint16_t sid = cff_seac_tables::standard_encoding_sids[code];
-    if (sid == 0xFFFFu) return false; // unassigned StandardEncoding code
     for (std::size_t g = 0; g < m_cff_charset_sids.size(); ++g) {
         if (m_cff_charset_sids[g] == sid && g < m_cff_charstrings.count) {
             glyph_id = static_cast<uint16_t>(g);

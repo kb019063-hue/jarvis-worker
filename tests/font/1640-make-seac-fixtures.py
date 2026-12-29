@@ -206,11 +206,14 @@ def main():
 
     # Negative controls. A is a valid B+C seac; AB refers to A, which is
     # itself a seac, and must not be expanded recursively. e refers to itself.
-    # The remaining glyphs have a missing name, a fractional code, an
-    # out-of-range code, and an unassigned StandardEncoding code.
+    # The remaining negative glyphs have a missing name, a fractional code,
+    # or an out-of-range code. StandardEncoding's unassigned slots instead
+    # name .notdef (SID 0), including code 255; a visible .notdef makes that
+    # distinction observable in the independent oracle.
     order_neg = [".notdef", "A", "B", "C", "e", "acute", "AB", "missing",
-                 "badcode", "rangecode", "unassigned"]
+                 "badcode", "rangecode", "notdef1", "notdef255"]
     programs_neg = {
+        ".notdef": rectangle((10, 20, 30, 40)),
         "A": seac(10, 20, 66, 67),
         "B": rectangle((0, 0, 100, 100)),
         "C": rectangle((200, 200, 300, 300)),
@@ -220,14 +223,26 @@ def main():
         "missing": seac(0, 0, 90, 194),       # Z is not in this font
         "badcode": seac(0, 0, 65.5, 194),
         "rangecode": seac(0, 0, 300, 194),
-        "unassigned": seac(0, 0, 1, 194),
+        "notdef1": seac(5, 6, 1, 194),
+        "notdef255": seac(5, 6, 255, 194),
     }
-    write_font(
+    font_neg = write_font(
         "1640-seac-negative.otf", order_neg, programs_neg,
         {0xE000 + i: name for i, name in enumerate(
-            ["A", "AB", "e", "missing", "badcode", "rangecode", "unassigned"])},
+            ["A", "AB", "e", "missing", "badcode", "rangecode",
+             "notdef1", "notdef255"])},
         None,
     )
+    oracle["negative"] = {
+        "charset": "custom",
+        "glyphs": bounds_oracle(
+            font_neg, [".notdef", "acute", "notdef1", "notdef255"]),
+    }
+    got = oracle["negative"]["glyphs"]
+    for name in ("notdef1", "notdef255"):
+        assert close_bounds([got[name][k] for k in ("xMin", "yMin", "xMax", "yMax")],
+                            [10, 20, 305, 856])
+    assert got["notdef1"] == got["notdef255"]
 
     (OUT / "1640-seac-oracle.json").write_text(
         json.dumps(oracle, indent=1, sort_keys=True) + "\n"

@@ -587,13 +587,36 @@ public:
     }
 
     /// Returns false when the value has no JSON form (undefined, functions).
+    ///
+    /// Two walks, one rule: §25.5.2 says nothing about how deep a document may
+    /// be. The plain walk (no replacer, no allow list, no gap) keeps its
+    /// containers in a vector, so depth costs heap and not stack. The indented
+    /// and replacer walks stay recursive, refusing where the engine's native
+    /// stack ends.
     bool write_property(const JsValue& holder, const std::string& key, std::string& out) {
         JsValue value = holder.get_property(key);
+        if (plain_walk()) {
+            Prepared prepared = prepare(holder, key, value, out);
+            if (prepared.kind == Prepared::Skip) return false;
+            if (prepared.kind == Prepared::Container) write_container(prepared.value, out);
+            return true;
+        }
         return write_value(holder, key, value, out);
     }
 
-    bool write_value(const JsValue& holder, const std::string& key, JsValue value, std::string& out) {
-        if (stack_is_exhausted()) js_throw_range_error("Value is nested too deeply to serialise");
+    /// No replacer, no allow list, no gap.
+    bool plain_walk() const { return m_gap.empty() && !m_replacer.is_function() && !m_has_allow_list; }
+
+    /// What §25.5.2 writes for one slot, after `toJSON`, the replacer,
+    /// `[[IsRawJSON]]` and the wrapper unwrapping have each had their turn:
+    /// its text already in `sink`, a container still to walk, or nothing at all
+    /// (which an array writes as `null` and an object leaves out).
+    struct Prepared {
+        enum Kind { Skip, Text, Container } kind{Skip};
+        JsValue value;
+    };
+
+    Prepared prepare(const JsValue& holder, const std::string& key, JsValue value, std::string& sink) {
         // `toJSON` is asked of an object — and of a BigInt primitive too:
         // V8 runs `BigInt.prototype.toJSON` before it refuses to serialise
         // one, so a prototype that answers replaces the refusal entirely.
@@ -610,7 +633,7 @@ public:
         // `[[IsCallable]]`-style branches. Nothing is quoted and nothing is
         // reformatted: the text the object was made with is what goes out, so
         // `1e1000` — a number a `double` cannot hold — survives the round trip.
-        if (is_raw_json(value)) { out += raw_json_text(value); return true; }
+        if (is_raw_json(value)) { sink += raw_json_text(value); return Prepared{Prepared::Text, value}; }
 
         // Step 5: `new Number(8.5)` serialises with ToNumber — the hint the
         // call gives, so valueOf answers first and a toString override is
@@ -632,12 +655,12 @@ public:
         }
 
         switch (value.type) {
-            case JsType::Null: out += "null"; return true;
-            case JsType::Boolean: out += value.bool_val ? "true" : "false"; return true;
-            case JsType::String: quote_into(out, value.string_val.view()); return true;
+            case JsType::Null: sink += "null"; return Prepared{Prepared::Text, value};
+            case JsType::Boolean: sink += value.bool_val ? "true" : "false"; return Prepared{Prepared::Text, value};
+            case JsType::String: quote_into(sink, value.string_val.view()); return Prepared{Prepared::Text, value};
             case JsType::Number:
-                out += std::isfinite(value.number_val) ? js_number_to_string(value.number_val) : "null";
-                return true;
+                sink += std::isfinite(value.number_val) ? js_number_to_string(value.number_val) : "null";
+                return Prepared{Prepared::Text, value};
             case JsType::BigInt:
                 // §25.5.2 has no serialisation for one, wrapper or not:
                 // `JSON.stringify(1n)` and `JSON.stringify(Object(1n))` both
@@ -647,10 +670,129 @@ public:
             case JsType::Symbol:
             case JsType::Function:
             case JsType::NativeFunction:
-                return false;
+                return Prepared{Prepared::Skip, value};
             default:
                 break;
         }
+        return Prepared{Prepared::Container, value};
+    }
+
+    /// The plain walk, with the containers under construction in a vector.
+    void write_container(const JsValue& root, std::string& out) {
+        struct Frame {
+            bool array{false};
+            JsValue value;
+            std::size_t index{0};            ///< array: the place being written
+            std::size_t length{0};           ///< array: its length
+            std::vector<std::string> keys;   ///< object: the keys to write
+            std::size_t key_index{0};
+            std::string outer_indent;
+            bool any{false};
+        };
+        std::vector<Frame> frames;
+
+        // A container that contains itself, directly or through its children,
+        // is refused — the ids on this walk are the containers now open.
+        const auto open = [&](const JsValue& value) {
+            const void* id = value.identity();
+            if (std::find(m_stack.begin(), m_stack.end(), id) != m_stack.end())
+                js_throw_type_error("Converting circular structure to JSON");
+            m_stack.push_back(id);
+            Frame frame;
+            frame.value = value;
+            frame.outer_indent = m_indent;
+            m_indent += m_gap;
+            // SerializeJSONArray asks `? IsArray(value)` (§7.2.2) — a proxy of
+            // an array serializes as one, its length and every place through
+            // the traps; a revoked one throws from the question.
+            frame.array = js_is_array_argument(value);
+            if (frame.array) {
+                // The array's length, not its storage: a length that names
+                // places nothing was written to holds no elements (Phase 288),
+                // and JSON writes those places as `null` exactly as it writes a
+                // hole.
+                frame.length = static_cast<std::size_t>(js_to_number(value.get_property("length")));
+                out += '[';
+            } else {
+                if (!litebird::dom::cross_origin_own_keys(value, false, frame.keys)) {
+                    frame.keys = value.own_keys();
+                }
+                out += '{';
+            }
+            return frame;
+        };
+
+        frames.push_back(open(root));
+        while (!frames.empty()) {
+            Frame& frame = frames.back();
+            if (frame.array) {
+                if (frame.index >= frame.length) {
+                    if (frame.length > 0) newline(out, frame.outer_indent);
+                    out += ']';
+                    m_indent = frame.outer_indent;
+                    m_stack.pop_back();
+                    frames.pop_back();
+                    continue;
+                }
+                const std::string key = std::to_string(frame.index);
+                // Each place is read as `a[i]` reads it, which is the
+                // standard's `Get`. A hole reads `undefined` unless the
+                // index has an accessor of its own or the prototype has
+                // the index, and `undefined` has nothing to write and
+                // becomes null.
+                JsValue element = js_value_is_proxy(frame.value)
+                    ? frame.value.get_property(key)
+                    : js_array_get(frame.value, frame.index);
+                ++frame.index;
+                if (frame.any) out += ',';
+                frame.any = true;
+                newline(out, m_indent);
+                Prepared prepared = prepare(frame.value, key, element, out);
+                if (prepared.kind == Prepared::Skip) { out += "null"; continue; }
+                if (prepared.kind == Prepared::Text) continue;
+                frames.push_back(open(prepared.value));
+                continue;
+            }
+            if (frame.key_index >= frame.keys.size()) {
+                if (frame.any) newline(out, frame.outer_indent);
+                out += '}';
+                m_indent = frame.outer_indent;
+                m_stack.pop_back();
+                frames.pop_back();
+                continue;
+            }
+            const std::string child = frame.keys[frame.key_index++];
+            if (m_has_allow_list && !frame.value.has_own_property(child)) continue;
+            // SerializeJSONObject's K is the *enumerable* own keys
+            // (EnumerableOwnPropertyNames): `own_keys` is already the
+            // enumerable list, and for a proxy it answers the descriptor
+            // ask per key through the traps, so a key that is there but
+            // not enumerable writes nothing.
+            // The member is written into a buffer of its own: its text comes
+            // after the key and the colon, and a member with no JSON form is
+            // left out whole.
+            std::string member;
+            Prepared prepared = prepare(frame.value, child, frame.value.get_property(child), member);
+            if (prepared.kind == Prepared::Skip) continue;
+            if (frame.any) out += ',';
+            frame.any = true;
+            newline(out, m_indent);
+            quote_into(out, child);
+            out += ':';
+            out += member;
+            if (prepared.kind == Prepared::Text) continue;
+            frames.push_back(open(prepared.value));
+        }
+    }
+
+    /// The indented and replacer walks: one C++ frame per container, refusing
+    /// where the native stack ends.
+    bool write_value(const JsValue& holder, const std::string& key, JsValue value, std::string& out) {
+        if (stack_is_exhausted()) js_throw_range_error("Value is nested too deeply to serialise");
+        Prepared prepared = prepare(holder, key, value, out);
+        if (prepared.kind == Prepared::Skip) return false;
+        if (prepared.kind == Prepared::Text) return true;
+        value = prepared.value;
 
         const void* id = value.identity();
         if (std::find(m_stack.begin(), m_stack.end(), id) != m_stack.end()) {

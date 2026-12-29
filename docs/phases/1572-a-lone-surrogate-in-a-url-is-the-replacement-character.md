@@ -43,8 +43,8 @@ that holds one.
 
 ## Measured
 
-`make wpt` on this tree: **19,618 / 20,800 subtests in 507 files, 1,182 fail as
-listed, 0 not listed** — six more passing than the 19,612 of `main`, and the six
+`make wpt` on this tree: **19,727 / 20,800 subtests in 507 files, 1,073 fail as
+listed, 0 not listed** — six more passing than the 19,721 of `main`, and the six
 rows are gone from `tests/wpt/expected-failures.txt`:
 
 | row | word it had |

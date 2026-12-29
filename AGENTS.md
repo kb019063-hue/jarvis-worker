@@ -667,6 +667,7 @@ was when the last watch ended.
 | **Relative links in docs/ are written from the repo root and break on GitHub** ([task](docs/tasks/1404-relative-links-in-docs-are-written-from-the-root.md)) | | | |
 | | | | |
 | ~~**Eleven rows of "Open tasks" are done, and the table still says open**~~ **Done in #1590** ([task](docs/tasks/1574-eleven-rows-of-open-tasks-are-done.md)) | | | |
+| ~~**Five more rows of "Open tasks" are done, and the table still says open**~~ **Done in #1619** ([task](docs/tasks/1619-five-more-rows-of-open-tasks-are-done.md)) | | | |
 | | | | |
 | ~~**`ARCHITECTURE.md`'s Known gaps contradicts the tree in four clauses**~~ **Done in #1479** ([task](docs/tasks/1443-the-frozen-known-gaps-list-contradicts-the-tree.md)) | | | |
 | | | | |
@@ -797,19 +798,19 @@ was when the last watch ended.
 | | | | |
 | ~~**Date numeric timezone offsets are range-checked since Phase 569**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/date-numeric-timezone-offsets-are-range-checked-since-phase.md)) | | | |
 | | | | |
-| **Legacy Date time fields are bounded since Phase 584** ([task](docs/tasks/legacy-date-time-fields-are-bounded-since-phase-584.md)) | | | |
+| ~~**Legacy Date time fields are bounded since Phase 584**~~ **Done in Phase 584** ([phase](docs/phases/584-date-legacy-overflow.md)) ([task](docs/tasks/legacy-date-time-fields-are-bounded-since-phase-584.md)) | | | |
 | | | | |
-| **Date month normalization avoids an unsafe cast since Phase 594** ([task](docs/tasks/date-month-normalization-avoids-an-unsafe-cast-since-phase.md)) | | | |
+| ~~**Date month normalization avoids an unsafe cast since Phase 594**~~ **Done in Phases 594 and 1343** ([phase](docs/phases/594-date-month-overflow.md), [phase](docs/phases/1343-the-year-a-date-may-name-ends-at-a-million-not-four-hundred-thousand.md)) ([task](docs/tasks/date-month-normalization-avoids-an-unsafe-cast-since-phase.md)) | | | |
 | | | | |
 | **A local Date wall clock the zone skips or repeats takes the offset from before the transition since Phase 615** ([task](docs/tasks/a-local-date-wall-clock-the-zone-skips-or-repeats-takes-the.md)) | | | |
 | | | | |
-| **`Reflect.get` and `Reflect.set` use the receiver they are given, since Phase 414** ([task](docs/tasks/reflect-get-and-reflect-set-use-the-receiver-they-are-given.md)) | | | |
+| ~~**`Reflect.get` and `Reflect.set` use the receiver they are given, since Phase 414**~~ **Done in Phases 414 and 462** ([phase](docs/phases/414-the-receiver-nobody-passed.md), [phase](docs/phases/462-reflect-set-defines-on-receiver.md)) ([task](docs/tasks/reflect-get-and-reflect-set-use-the-receiver-they-are-given.md)) | | | |
 | | | | |
 | **A `JSON.parse` reviver is told the text it read, since Phase 405** ([task](docs/tasks/a-json-parse-reviver-is-told-the-text-it-read-since-phase-2.md)) | | | |
 | | | | |
 | **What an iterator still is not** ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
 | | | | |
-| **XML serialization writes `xmlns=""` when it means something, since Phase 360** ([task](docs/tasks/xml-serialization-writes-xmlns-when-it-means-something.md)) | | | |
+| ~~**XML serialization writes `xmlns=""` when it means something, since Phase 360**~~ **Done in Phase 360** ([phase](docs/phases/360-xmlns-empty-is-a-declaration.md)) ([task](docs/tasks/xml-serialization-writes-xmlns-when-it-means-something.md)) | | | |
 | | | | |
 | **Three text properties keep whatever value they are handed: `text-decoration-style`, `text-underline-position` and `text-overflow` had no grammar** ([task](docs/tasks/three-text-properties-keep-whatever-value-they-are-handed.md)) | | | |
 | | | | |
@@ -982,7 +983,7 @@ was when the last watch ended.
 | | | | |
 | ~~**A field named `get` or `set` before a generator did not parse**~~ **Done in Phase 1510** ([phase](docs/phases/1510-a-field-named-get-or-set-before-a-generator-parses.md)) ([task](docs/tasks/1510-a-field-named-get-or-set-before-a-generator-did-not-parse.md)) | src/js/JsParser.cpp | [phase 1510](docs/phases/1510-a-field-named-get-or-set-before-a-generator-parses.md), [finding 1510](docs/findings/1510-get-was-an-accessor-modifier-unless-a-name-followed.md) | 2 test262 grammar tests gained; `get` was taken as a getter modifier before `*`, which cannot start a ClassElementName, so the field name needs the line break ASI gives it |
 | | | | |
-| **`apply` throws the caller's realm's TypeError** ([task](docs/tasks/1540-apply-throws-the-callers-realms-typeerror.md)) | src/js/BuiltinsObject.cpp | [phase 1540](docs/phases/1540-apply-and-call-throw-their-own-realms-typeerror.md), [finding 1540](docs/findings/1540-the-current-realm-was-asked-for-the-error.md) | 2 test262 cross-realm apply tests gained (`built-ins/Function` 507/509); the installing realm's %TypeError.prototype% is captured at the call/apply definitions, as the stack setter captures its home |
+| ~~**`apply` throws the caller's realm's TypeError**~~ **Done in Phase 1540** ([phase](docs/phases/1540-apply-and-call-throw-their-own-realms-typeerror.md)) ([task](docs/tasks/1540-apply-throws-the-callers-realms-typeerror.md)) | src/js/BuiltinsObject.cpp | [phase 1540](docs/phases/1540-apply-and-call-throw-their-own-realms-typeerror.md), [finding 1540](docs/findings/1540-the-current-realm-was-asked-for-the-error.md) | 2 test262 cross-realm apply tests gained (`built-ins/Function` 507/509); the installing realm's %TypeError.prototype% is captured at the call/apply definitions, as the stack setter captures its home |
 | | | | |
 | **Decorators did not parse at all** ([task](docs/tasks/1571-decorators-did-not-parse.md)) | src/js/JsParser.cpp, src/js/JsLexer.cpp, include/litebird/js/JsParser.hpp, include/litebird/js/JsLexer.hpp | [phase 1571](docs/phases/1571-decorator-syntax-parses.md), [finding 1571](docs/findings/1571-every-at-sign-was-an-invalid-token.md) | 20 test262 decorator syntax tests gained (15,645 → 15,665); the DecoratorList grammar parses and is retained on class/member nodes — evaluating the decorators is the class evaluator's follow-up |
 | | | | |

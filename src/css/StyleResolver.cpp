@@ -3824,7 +3824,7 @@ bool box_split_token_valid(const std::string& prop, const std::string& token) {
     std::string lower;
     lower.reserve(token.size());
     for (char c : token) lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-    if (lower.find("var(") != std::string::npos || lower.find("env(") != std::string::npos) return false;
+    if (css_holds_variable_call(lower) || lower.find("env(") != std::string::npos) return false;
     if (lower == "auto") return prop == "margin" || prop == "inset";
     if (lower == "thin" || lower == "medium" || lower == "thick") return prop == "border-width";
     if (prop == "border-style") return border_style_of(lower).has_value();
@@ -5173,7 +5173,7 @@ std::string StyleResolver::evaluate_content(const std::string& raw_in,
                                             bool* plain) const {
     if (plain) *plain = true;
     std::string raw = raw_in;
-    if (raw.find("var(") != std::string::npos && !vars.empty()) {
+    if (css_holds_variable_call(raw) && !vars.empty()) {
         // A reference that is not set and has no fallback makes the
         // declaration invalid at computed-value time (CSS Variables 1 §3): the
         // text is evaluated as before, and a reader is told.
@@ -5399,7 +5399,7 @@ void StyleResolver::apply_declaration(ComputedStyle& style, const std::string& p
     const std::string& name = prop == kPrefixedBackgroundClip ? kBackgroundClip :
                                prop == "-webkit-appearance" ? kAppearance : prop;
     std::string resolved_val = raw_val;
-    if (resolved_val.find("var(") != std::string::npos) {
+    if (css_holds_variable_call(resolved_val)) {
         bool invalid = false;
         resolved_val = resolve_var_functions(resolved_val, style.custom_properties, 0,
                                               name == "appearance" ? &invalid : nullptr);
@@ -5603,7 +5603,7 @@ void StyleResolver::apply_longhand(ComputedStyle& style, const std::string& prop
     }
 
     std::string val = raw_val;
-    if (val.find("var(") != std::string::npos) {
+    if (css_holds_variable_call(val)) {
         val = resolve_var_functions(val, style.custom_properties);
     }
     // A lone CSS-wide keyword is the whole declaration for a longhand too
@@ -8047,7 +8047,15 @@ std::string StyleResolver::resolve_var_functions(
         if (invalid) *invalid = true;
         return "";
     }
-    if (value.find("var(") == std::string::npos) return value;
+    // A reference is a token, so the scan that finds one is the one the declaration
+    // is read by: `CssParser::next_variable_call` answers whether the letters in
+    // front of a `(` name a function, and which one — `foo\2d var(x)` is the
+    // function `foo-var`, `@var(x)` an at-keyword and a block, `\76 ar(x)` the
+    // reference `var(x)`. A substring was asked here before, and it substituted the
+    // calls a value only looks like and missed the ones an escape spells.
+    std::size_t call_name = 0;
+    std::size_t call_open = 0;
+    if (!css_variable_call_at(value, 0, call_name, call_open)) return value;
 
     // Where each "(" closes, found in one pass. Looking for the end of every
     // var( by scanning forward from it reads the rest of the value once per
@@ -8076,15 +8084,12 @@ std::string StyleResolver::resolve_var_functions(
     // appending: text up to a var(, then what the var( stands for.
     std::string result;
     std::size_t pos = 0;
+    std::size_t var_pos = call_name;
+    std::size_t var_open = call_open;
     while (true) {
-        const std::size_t var_pos = value.find("var(", pos);
-        if (var_pos == std::string::npos) {
-            result.append(value, pos, std::string::npos);
-            break;
-        }
         result.append(value, pos, var_pos - pos);
-        const std::size_t content_start = var_pos + 4;
-        std::size_t content_end = closes_at[var_pos + 3];
+        const std::size_t content_start = var_open + 1;
+        std::size_t content_end = closes_at[var_open];
         // A `<declaration-value>` holds no top-level `!` (CSS Syntax 3 §5.4.6),
         // so a var-function whose name or fallback carries one is invalid:
         // `#t { width: var(--u, 3px !important` declares nothing, and the
@@ -8137,7 +8142,10 @@ std::string StyleResolver::resolve_var_functions(
             }
         }
         const bool has_fallback = comma != kNotClosed;
-        const std::string var_name = trimmed(value, content_start, has_fallback ? comma : content_end);
+        // The name the reference gives, decoded: `var(--\79)` is the reference
+        // `var(--y)` is, and a declaration is kept under the name it spells.
+        const std::string var_name = css_decoded_ident(
+            trimmed(value, content_start, has_fallback ? comma : content_end));
 
         auto it = custom_props.find(var_name);
         if (it != custom_props.end()) {
@@ -8157,7 +8165,9 @@ std::string StyleResolver::resolve_var_functions(
         }
         // One past the close -- or the end, when the input closed it.
         pos = content_end + 1 <= value.size() ? content_end + 1 : value.size();
+        if (!css_variable_call_at(value, pos, var_pos, var_open)) break;
     }
+    result.append(value, pos, std::string::npos);
     return result;
 }
 
@@ -9712,7 +9722,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         return value == "revert";
     };
     auto resolve_font_value = [&](const std::string& raw) {
-        if (raw.find("var(") == std::string::npos) return raw;
+        if (!css_holds_variable_call(raw)) return raw;
         // A custom property's bare CSS-wide keyword is not literal text:
         // `initial` makes it guaranteed-invalid, while `inherit` and `unset`
         // select the parent's value. Treat author `revert` likewise when the
@@ -9816,7 +9826,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
     // and lowercased, or empty when it is anything else.
     auto keyword_of = [&](const std::string& raw) {
         std::string value = raw;
-        if (value.find("var(") != std::string::npos) {
+        if (css_holds_variable_call(value)) {
             value = resolve_var_functions(value, style.custom_properties);
         }
         std::string keyword;
@@ -9925,7 +9935,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             }
             if (!seen || declaration->property != name) continue;
             std::string value = declaration->value;
-            if (value.find("var(") != std::string::npos) {
+            if (css_holds_variable_call(value)) {
                 value = resolve_var_functions(value, style.custom_properties);
             }
             std::string keyword;
@@ -9999,7 +10009,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             const bool is_all = covers_writing_mode && p == "all";
             if (p != target && !is_all) continue;
             std::string value = declaration->value;
-            if (value.find("var(") != std::string::npos) {
+            if (css_holds_variable_call(value)) {
                 value = resolve_var_functions(value, style.custom_properties);
             }
             if (is_revert(keyword_of(value))) {
@@ -10093,7 +10103,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         [](const Declaration& d) {
             std::string value = d.value;
             std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) { return std::tolower(c); });
-            return value.find("revert-layer") != std::string::npos || value.find("var(") != std::string::npos;
+            return value.find("revert-layer") != std::string::npos || css_holds_variable_call(value);
         });
     std::unordered_set<const Declaration*> normal_inline_set, important_inline_set;
     if (inline_may_revert_layer) {
@@ -10137,7 +10147,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
         // all four keywords property by property.
         if (prop == "all") {
             std::string value = declaration->value;
-            if (value.find("var(") != std::string::npos) {
+            if (css_holds_variable_call(value)) {
                 value = resolve_var_functions(value, style.custom_properties);
             }
             std::string keyword;
@@ -10368,7 +10378,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             }
         }
         std::string value = declaration->value;
-        if (value.find("var(") != std::string::npos) {
+        if (css_holds_variable_call(value)) {
             const bool appearance = prop == "appearance";
             const bool cell_padding = cell_hint &&
                 (prop == "padding" || prop == "padding-top" || prop == "padding-right" ||

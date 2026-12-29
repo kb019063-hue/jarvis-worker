@@ -362,25 +362,96 @@ inline bool css_is_declaration_value(std::string_view text) {
     return paren == 0 && square == 0 && curly == 0;
 }
 
-// Whether a value holds a `var()` function token anywhere -- an ident `var`,
-// its escapes decoded, whose `(` closes. A value that holds one is valid when
-// it is *parsed*, whatever property it is for: CSS Variables 1 §3.1 puts the
-// grammar after substitution, at computed-value time, so a declaration is not
-// refused for a value the substitution will replace. What is not such a token
-// is skipped the way the tokenizer skips it: a quoted string, a comment, a
-// `url()` (whose text is one url token, quoted or not, and never holds a
-// function), an escaped character, and a longer ident -- `-var(` and `--var(`
-// are idents of their own, not `var`. A `var(` whose `)` an escape takes away
-// (`var(--x\\) extra`) completes nothing either: Chromium 158 refuses it.
-inline bool css_holds_var_function(std::string_view text) {
-    for (std::size_t i = 0; i < text.size();) {
-        const char c = text[i];
-        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
-            i += 2;
-            while (i + 1 < text.size() && !(text[i] == '*' && text[i + 1] == '/')) ++i;
-            i = i + 1 < text.size() ? i + 2 : text.size();
+// --------------------------------------------------------------------------- //
+// One scan for every place a value is asked where its references are.
+//
+// A `var()` is a function token, and a function token is decided by the name in
+// front of its `(` — not by the three letters written anywhere. CSS Syntax 3 §4.2.1
+// and §4.3.7: an ident is a run of name characters, of which an escaped character
+// is one whatever it stands for, and a hex escape takes the one whitespace written
+// after it as part of the escape itself. So `foo\2d var(x)` is the one function
+// `foo-var` and holds no reference, `\76 ar(x)` is `var(x)` and does, `1var(x)` is a
+// dimension and a block, `@var(x)` an at-keyword and a block, `#var(x)` a hash and a
+// block, `myvar(x)` a function of another name; and a string, a comment and the text
+// of a `url()` hold nothing at all. `css_holds_var_function`, `CssParser`'s
+// `variable_call_invalid` and the substitution itself all read this rule, which is
+// the only way the door a value is written at and the door a value is computed at
+// cannot fall out of step with each other again.
+// --------------------------------------------------------------------------- //
+
+/// Whether an ident token may begin at `i`. A digit cannot, and a `-` cannot when a
+/// digit or a `.` follows it and the token is a number rather than a name; an escape
+/// can, unless it is the newline an escape never is (CSS Syntax 3 §4.2.1).
+inline bool css_opens_ident(std::string_view text, std::size_t i) {
+    const char c = text[i];
+    if (c == '\\') {
+        return i + 1 < text.size() && text[i + 1] != '\n' && text[i + 1] != '\r' &&
+               text[i + 1] != '\f';
+    }
+    if (c == '-') {
+        return i + 1 >= text.size() ||
+               (!std::isdigit(static_cast<unsigned char>(text[i + 1])) && text[i + 1] != '.');
+    }
+    if (std::isdigit(static_cast<unsigned char>(c)) != 0) return false;
+    return css_is_ident_char(c) && c != '-';
+}
+
+/// The name of the ident token that begins at `i`, lowercased with its escapes
+/// decoded into the characters they spell, and `i` moved just past it. Lowercased
+/// through the escapes as through the plain letters, because a function's name is
+/// ASCII case-insensitive however the page spells it: `V\41R(` is `VAR(`.
+inline std::string css_consume_ident(std::string_view text, std::size_t& i) {
+    std::string name;
+    while (i < text.size()) {
+        if (text[i] == '\\') {
+            const std::size_t before = name.size();
+            css_consume_escape(text, i, name);
+            for (std::size_t k = before; k < name.size(); ++k) {
+                name[k] = static_cast<char>(std::tolower(static_cast<unsigned char>(name[k])));
+            }
             continue;
         }
+        if (!css_is_ident_char(text[i])) break;
+        name += static_cast<char>(std::tolower(static_cast<unsigned char>(text[i])));
+        ++i;
+    }
+    return name;
+}
+
+/// The numeric token that begins at `i`, and `i` moved past it. The ident that
+/// follows a number is its unit, which is why `1var(x)` is one dimension token and a
+/// block after it, and no function of any name (CSS Syntax 3 §4.3.1).
+inline void css_consume_number(std::string_view text, std::size_t& i) {
+    while (i < text.size() && std::isdigit(static_cast<unsigned char>(text[i]))) ++i;
+    if (i + 1 < text.size() && text[i] == '.' &&
+        std::isdigit(static_cast<unsigned char>(text[i + 1]))) {
+        ++i;
+        while (i < text.size() && std::isdigit(static_cast<unsigned char>(text[i]))) ++i;
+    }
+    if (i < text.size() && (text[i] == 'e' || text[i] == 'E')) {
+        std::size_t j = i + 1;
+        if (j < text.size() && (text[j] == '+' || text[j] == '-')) ++j;
+        if (j < text.size() && std::isdigit(static_cast<unsigned char>(text[j]))) {
+            i = j;
+            while (i < text.size() && std::isdigit(static_cast<unsigned char>(text[i]))) ++i;
+        }
+    }
+    while (i < text.size()) {
+        if (text[i] == '\\') { (void)css_consume_ident(text, i); continue; }
+        if (!css_is_ident_char(text[i])) break;
+        ++i;
+    }
+}
+
+/// Where the next `var()` call is written at or after `from`: `name` is the index its
+/// name begins at and `open` the index of its `(`. False when the text holds none.
+inline bool css_variable_call_at(std::string_view text, std::size_t from,
+                                 std::size_t& name, std::size_t& open) {
+    std::size_t i = from;
+    while (i < text.size()) {
+        const char c = text[i];
+        // A string is one token and a comment is none at all; neither holds a
+        // function, however the text inside it reads.
         if (c == '"' || c == '\'') {
             const char quote = c;
             ++i;
@@ -391,42 +462,92 @@ inline bool css_holds_var_function(std::string_view text) {
             ++i;
             continue;
         }
-        const auto first = static_cast<unsigned char>(c);
-        const bool starts_ident = (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') ||
-                                  first == '_' || first == '-' || first >= 0x80 || c == '\\';
-        if (!starts_ident) {
-            ++i;
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < text.size() && !(text[i] == '*' && text[i + 1] == '/')) ++i;
+            i = i + 1 < text.size() ? i + 2 : text.size();
             continue;
         }
-        std::string name;
-        std::size_t j = i;
-        while (j < text.size()) {
-            if (css_is_ident_char(text[j])) {
-                name += static_cast<char>(std::tolower(static_cast<unsigned char>(text[j])));
-                ++j;
-                continue;
-            }
-            if (text[j] == '\\' && j + 1 < text.size()) {
-                css_consume_escape(text, j, name);
-                continue;
-            }
-            break;
+        // An at-keyword and a hash carry a name of their own, and the bracket after
+        // them opens a simple block: `@var(a; b)` and `#var(a; b)` hold no reference.
+        if (c == '@' || c == '#') {
+            ++i;
+            (void)css_consume_ident(text, i);
+            continue;
         }
-        if (j < text.size() && text[j] == '(') {
-            if (name == "var" && css_paren_closes(text, j)) return true;
-            if (name == "url") {
-                // One url token, its text opaque: `url(var(--c))` is a bad-url
-                // token, not a function with a var() in it, and a quoted url
-                // holds its `)` inside the string (`url("a)var(--c)")` has no
-                // function of the value's own).
-                bool bad = false;
-                i = css_url_token_end(text, j, bad);
-                continue;
-            }
+        if (std::isdigit(static_cast<unsigned char>(c)) != 0 ||
+            (c == '.' && i + 1 < text.size() &&
+             std::isdigit(static_cast<unsigned char>(text[i + 1])))) {
+            css_consume_number(text, i);
+            continue;
         }
-        i = j > i ? j : i + 1;
+        if (css_opens_ident(text, i)) {
+            name = i;
+            const std::string ident = css_consume_ident(text, i);
+            if (i < text.size() && text[i] == '(') {
+                if (ident == "var") { open = i; return true; }
+                if (ident == "url") {
+                    // The address of a `url()` is one token, quoted or not, and
+                    // never holds a function of the value's own.
+                    bool bad = false;
+                    i = css_url_token_end(text, i, bad);
+                    continue;
+                }
+                ++i;  // another function: a reference may stand in its arguments
+            }
+            continue;
+        }
+        ++i;
     }
     return false;
+}
+
+/// Whether `text` writes a `var()` call anywhere.
+inline bool css_holds_variable_call(std::string_view text) {
+    std::size_t name = 0;
+    std::size_t open = 0;
+    return css_variable_call_at(text, 0, name, open);
+}
+
+/// Whether the first token of `text` is a `var()` call, white space set aside: the
+/// question a value that *is* a reference asks, as against one that merely holds it.
+inline bool css_begins_with_variable_call(std::string_view text) {
+    std::size_t name = 0;
+    std::size_t open = 0;
+    if (!css_variable_call_at(text, 0, name, open)) return false;
+    return text.find_first_not_of(" \t\n\r\f", 0) == name;
+}
+
+/// The identifier `text` spells, with every CSS escape decoded into the character it
+/// stands for: the name a `var()` gives is read this way, so `var(--\79)` is the
+/// reference `var(--y)` is and `--\79: 5px` is declared under the name `--y`.
+inline std::string css_decoded_ident(std::string_view text) {
+    if (text.find('\\') == std::string_view::npos) return std::string(text);
+    std::string out;
+    out.reserve(text.size());
+    std::size_t i = 0;
+    while (i < text.size()) {
+        if (text[i] == '\\') { css_consume_escape(text, i, out); continue; }
+        out += text[i];
+        ++i;
+    }
+    return out;
+}
+
+/// Whether a value holds a `var()` function token anywhere -- an ident `var`,
+/// its escapes decoded, whose `(` closes. A value that holds one is valid when
+/// it is *parsed*, whatever property it is for: CSS Variables 1 §3.1 puts the
+/// grammar after substitution, at computed-value time, so a declaration is not
+/// refused for a value the substitution will replace. What is not such a token
+/// is skipped the way the tokenizer skips it: a quoted string, a comment, a
+/// `url()` (whose text is one url token, quoted or not, and never holds a
+/// function), an escaped character, and a longer ident -- `-var(` and `--var(`
+/// are idents of their own, not `var`. A `var(` whose `)` an escape takes away
+/// (`var(--x\\) extra`) completes nothing either: Chromium 158 refuses it.
+inline bool css_holds_var_function(std::string_view text) {
+    std::size_t name = 0;
+    std::size_t open = 0;
+    return css_variable_call_at(text, 0, name, open) && css_paren_closes(text, open);
 }
 
 // `text` with every escape outside a quoted string decoded (§4.3.8): the

@@ -6,8 +6,14 @@ custom element cannot use that accessor to reach its own closed root. The
 root also lacks DOM's available-to-internals state, which must remember
 whether the host was custom/precustomized when it attached the root.
 
-Phase 1638 is in progress, with a 64-snapshot independent Chromium oracle.
-Implementation and completed verification will be recorded in
-[the phase](../phases/1638-element-internals-shadow-root.md).
+Phase 1638 implements the getter and creation-time gate. The expanded
+66-snapshot independent Chromium oracle matches completely (55 mended,
+0 lost), agrees 66/66 with jsdom, and native availability/lifetime checks pass.
+
+Full verification is blocked: the ordinary complete unit run twice hits a
+worker-startup assertion, and a clean base control reproduces the same failure;
+both versions pass that worker suite alone. No root cause or full pass is
+claimed. The PR remains draft/WIP, with a separate worker task and the exact
+measurements recorded in [the phase](../phases/1638-element-internals-shadow-root.md).
 
 Declarative roots and the other Internals/accessibility APIs remain open.

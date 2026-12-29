@@ -62,7 +62,29 @@ ledgers or floors changed. The independent page also agrees 66/66 against
 jsdom 31.0.0. Existing suite 1605 (attachment and 44 ARIA defaults, including
 GC cycle release) still passes with the shared predicate.
 
-Regression checks, own sanitizer and exclusive fuzz are pending.
+## Regression verification
+
+In progress. The first full `make -j2 test` run stopped in the existing
+`worker_concurrent_startup_nested_and_clean_shutdown` suite at
+`wait_for(js, "done === 8")`. Nothing else heavy was running. The same binary
+passed `make -j1 suite SUITE=worker_concurrent_startup_nested_and_clean_shutdown`
+alone immediately afterward (about 2 seconds), without changing a timeout,
+expectation or source. A second complete run hit the same assertion. A freshly built, clean detached
+base control at `f9b09149a` then failed at the exact same assertion, with no
+Phase 1638 code and no tracked edits. Its isolated worker suite also passes
+in about 2 seconds. Nothing heavy ran beside these checks. The base's CI run
+`52494435469` is green, so this is not a declaration that main is globally
+broken; neither the local full failures nor isolated passes are relabelled.
+No timeout, expectation or suite selection is weakened.
+
+The measured separate blocker is filed as
+[worker startup after the full suite](../tasks/1638-worker-startup-fails-after-the-full-suite.md).
+No worker fix is included in this bounded shadow-root task. PR #1638 remains
+draft/WIP and is not ready. The corpus/differential commands after make test
+were not run because the fail-fast chain stopped. A complete ordinary run,
+then the remaining checks below, are still required before handoff.
+
+Own sanitizer and exclusive fuzz are also pending.
 
 ## Added-work cost
 

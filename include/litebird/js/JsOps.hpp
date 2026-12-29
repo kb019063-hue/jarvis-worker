@@ -76,6 +76,16 @@ JsValue js_make_error(JsErrorKind kind, const std::string& message, JsIntrinsics
 std::string js_error_stack_text(const JsValue& error);
 /// Installs the `get`/`set` accessor pair `Error.prototype.stack` is made of.
 void install_error_stack_accessor(JsIntrinsics& realm);
+/// Whether `intrinsics` still names a living realm. A realm's intrinsics
+/// are freed with their interpreter, and pointers to them are kept past
+/// that in more than one place (a function's recorded realm, a realm a
+/// step was handed). The set lives in `JsOps.cpp`, beside the constructor
+/// and destructor that maintain it; the pointer is only ever compared,
+/// never dereferenced, so asking is safe where reading `error_protos`
+/// would not be (Phase 1535, mending the fault #1530's call scopes made
+/// reachable in suite 1345).
+bool js_intrinsics_alive(const JsIntrinsics* intrinsics);
+
 /// §9.4's current Realm Record, made to follow a call: a call runs in the
 /// realm of the function whose code it is (`[[Realm]]`, §10.2.4), and the
 /// realm that was current before it is current again when it returns.
@@ -167,7 +177,12 @@ void js_report_uncaught(const std::exception& ex);
 /// it (a page's `error` listener cancelled the event): it is then neither
 /// printed nor counted. Null when no host is listening.
 extern bool (*js_uncaught_handler)(const JsValue& value);
+/// Every uncaught report: exceptions and unhandled rejections together.
 int js_uncaught_error_count();
+/// Only the uncaught exceptions. An unhandled rejection is reported and
+/// counted above, but the script that rejected ran to completion, so the
+/// CLI's exit status follows this count (Phase 1535).
+int js_uncaught_exception_count();
 
 /// Reports a promise that was rejected with nothing listening.
 void js_report_unhandled_rejection(const JsValue& reason);

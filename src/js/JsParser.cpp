@@ -637,9 +637,16 @@ std::unique_ptr<Stmt> JsParser::parse_declaration_or_statement() {
             result = std::move(decl);
             break;
         }
-        case JsTokenType::Class: {
-            advance();
-            auto decl = std::make_unique<ClassDeclStmt>(parse_class(true));
+        case JsTokenType::Class:
+        case JsTokenType::At: {
+            // A decorated class declaration: the decorators come first, then
+            // `class` is owed; anything else after the list is an error.
+            const size_t first_token = m_current;
+            std::vector<std::shared_ptr<Expr>> decorators;
+            if (check(JsTokenType::At)) decorators = parse_decorator_list();
+            consume(JsTokenType::Class, "Expected 'class' after the decorator list.");
+            auto decl = std::make_unique<ClassDeclStmt>(
+                parse_class(true, std::move(decorators), first_token));
             m_blocks.back()->has_lexical = true;
             if (!decl->cls->name.empty()) {
                 m_blocks.back()->lexical_decls.push_back(LexicalDecl{decl->cls->name, false});
@@ -1747,11 +1754,68 @@ int JsParser::private_declaration_kind(const std::string& name) const {
     return 0;
 }
 
-// Called with `class` already consumed.
-std::shared_ptr<ClassNode> JsParser::parse_class(bool is_declaration) {
+std::vector<std::shared_ptr<Expr>> JsParser::parse_decorator_list() {
+    std::vector<std::shared_ptr<Expr>> decorators;
+    while (check(JsTokenType::At)) {
+        advance();
+        decorators.push_back(parse_decorator());
+    }
+    return decorators;
+}
+
+std::shared_ptr<Expr> JsParser::parse_decorator() {
+    // DecoratorParenthesizedExpression: `@` `(` Expression `)`.
+    if (check(JsTokenType::OpenParen)) {
+        advance();
+        FlagScope scope(m_no_in, false);
+        std::unique_ptr<Expr> expr = parse_expression();
+        consume(JsTokenType::CloseParen, "Expected ')' after the decorator expression.");
+        return expr;
+    }
+    // DecoratorMemberExpression: an IdentifierReference head and `.` chains
+    // of IdentifierName or PrivateIdentifier. The head is read the way
+    // parse_primary reads an identifier in this context: `yield` is a name
+    // only outside a generator, `await` only outside an async function,
+    // and validate_identifier keeps strict-mode reserved words out.
+    const JsToken& head = peek();
+    const FunctionContext& ctx = m_functions.back();
+    const bool yield_is_name =
+        head.type == JsTokenType::Yield && !ctx.is_generator && !ctx.forbid_yield;
+    const bool await_is_name = head.type == JsTokenType::Await && !ctx.is_async;
+    if (head.type != JsTokenType::Identifier && head.type != JsTokenType::Let &&
+        !yield_is_name && !await_is_name) {
+        fail_unexpected();
+    }
+    std::string name = advance().text;
+    validate_identifier(name, is_strict());
+    std::unique_ptr<Expr> expr = std::make_unique<IdentifierExpr>(std::move(name));
+    while (match(JsTokenType::Dot)) {
+        if (check(JsTokenType::PrivateName)) {
+            auto member = std::make_unique<MemberExpr>(std::move(expr), advance().text);
+            member->private_name = true;   // property is the "#name" spelling
+            expr = std::move(member);
+            continue;
+        }
+        const JsToken& prop_token = peek();
+        if (prop_token.type != JsTokenType::Identifier && !prop_token.is_keyword) {
+            fail_unexpected();
+        }
+        expr = std::make_unique<MemberExpr>(std::move(expr), advance().text);
+    }
+    // DecoratorCallExpression: the member expression followed by Arguments.
+    if (check(JsTokenType::OpenParen)) {
+        expr = std::make_unique<CallExpr>(std::move(expr), parse_arguments());
+    }
+    return expr;
+}
+
+// Called with `class` (and any decorators before it) already consumed.
+std::shared_ptr<ClassNode> JsParser::parse_class(bool is_declaration,
+                                                 std::vector<std::shared_ptr<Expr>> decorators,
+                                                 size_t source_token) {
     auto cls = std::make_shared<ClassNode>();
     cls->line = previous().line;
-    const size_t class_token = m_current - 1;       // called with `class` consumed
+    cls->decorators = std::move(decorators);   // `class` (and decorators) consumed
 
     // All parts of a ClassDeclaration or ClassExpression are strict mode code.
     // The context is addressed by index because parsing the members pushes onto m_functions.
@@ -1788,10 +1852,17 @@ std::shared_ptr<ClassNode> JsParser::parse_class(bool is_declaration) {
         if (match(JsTokenType::Semicolon)) continue;
 
         ClassMember member;
+        member.decorators = parse_decorator_list();
         if (check_identifier("static") && can_follow_modifier()) {
             advance();
             member.is_static = true;
             if (check(JsTokenType::OpenBrace)) {
+                // `static { }` is a ClassStaticBlock, which the grammar gives
+                // no DecoratorList; the decorators parsed above belong to no
+                // element here.
+                if (!member.decorators.empty()) {
+                    fail("A class static block may not be decorated");
+                }
                 // static { ... } initialisation block
                 auto fn = std::make_shared<FunctionNode>();
                 fn->is_method = true;
@@ -1883,6 +1954,9 @@ std::shared_ptr<ClassNode> JsParser::parse_class(bool is_declaration) {
             const bool is_constructor = member.kind == ClassMember::Kind::Method && !member.is_static &&
                                         !member.computed_key && member.key == "constructor" &&
                                         !is_async && !is_generator;
+            if (is_constructor && !member.decorators.empty()) {
+                fail("The class constructor may not be decorated");
+            }
             // A MethodDefinition named "constructor" is the class's constructor
             // or it is an error: a getter, a setter, an async method and a
             // generator may not take that name on the instance side. Static
@@ -1942,7 +2016,7 @@ std::shared_ptr<ClassNode> JsParser::parse_class(bool is_declaration) {
     }
     consume(JsTokenType::CloseBrace, "Expected '}' after class body.");
     finish_private_scope();
-    set_source(*cls, class_token);
+    set_source(*cls, source_token);
     m_functions[enclosing].strict = enclosing_strict;
 
     if (!cls->constructor) {
@@ -2946,9 +3020,16 @@ std::unique_ptr<Expr> JsParser::parse_primary() {
             result = std::make_unique<FunctionExpr>(parse_function(false, false));
             break;
         case JsTokenType::Class:
-            advance();
-            result = std::make_unique<ClassExpr>(parse_class(false));
+        case JsTokenType::At: {
+            // A decorated class expression: decorators first, then `class`.
+            const size_t first_token = m_current;
+            std::vector<std::shared_ptr<Expr>> decorators;
+            if (check(JsTokenType::At)) decorators = parse_decorator_list();
+            consume(JsTokenType::Class, "Expected 'class' after the decorator list.");
+            result = std::make_unique<ClassExpr>(
+                parse_class(false, std::move(decorators), first_token));
             break;
+        }
         case JsTokenType::NoSubstitutionTemplate:
         case JsTokenType::TemplateHead:
             result = parse_template(nullptr);

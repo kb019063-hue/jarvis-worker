@@ -875,9 +875,14 @@ JsValue JsInterpreter::eval_bytecode(std::string_view source) {
     } restore_guard{prev_intrinsics};
 
     m_vm.globals().clear();
+    m_vm.clear_lexical_globals();
     m_vm.set_global_object(m_global_object);
+    m_vm.set_global("this", m_global_object);
     for (const auto& binding : m_global_env->bindings()) {
-        m_vm.set_global(binding.name, binding.value);
+        if (binding.is_lexical) {
+            m_vm.add_prior_lexical_global(binding.name, binding.is_const);
+            m_vm.set_global(binding.name, binding.value);
+        }
     }
     auto fn = compile_to_bytecode(source);
     JsValue result = JsValue::make_undefined();
@@ -906,7 +911,7 @@ JsValue JsInterpreter::eval_bytecode(std::string_view source) {
             if (js_is_internal_unwind(error)) throw;
             pending = std::current_exception();
         }
-        // Microtasks can execute tree-walker functions, so publish VM globals
+        // Microtasks can execute tree-walker functions, so publish VM lexicals
         // before the outermost script checkpoint, including after a throw.
         for (const auto& [name, is_const] : fn->global_lexicals) {
             auto it = m_vm.globals().find(name);
@@ -915,11 +920,10 @@ JsValue JsInterpreter::eval_bytecode(std::string_view source) {
             }
         }
         for (const auto& [k, v] : m_vm.globals()) {
+            if (k == "this") continue;
             if (auto* existing = m_global_env->find_own(k); existing && existing->is_lexical) {
                 if (!existing->is_readonly) existing->value = v;
-                continue;
             }
-            m_global_env->define(k, v);
         }
     }
     if (pending) std::rethrow_exception(pending);
@@ -981,6 +985,21 @@ JsObject* kind_prototype_of(const JsValue& fn, JsIntrinsics& realm) {
 } // namespace
 
 void JsInterpreter::init_builtins() {
+    // The runner's script runner: test262's $262.evalScript contract says
+    // "run source as a script", which indirect eval is not -- a script's vars
+    // are non-configurable global properties and its lexical declarations
+    // collide with the ones a previous script made (ECMA-262 §16.1.7), where
+    // an eval's var is configurable and confined to the call (§19.2.1.2).
+    // It sits beside `gc` as shell surface: non-enumerable (the bindings
+    // init_builtins defines are marked builtin below), resolved by name, and
+    // described like any library global. The test262 runner is the caller.
+    m_global_env->define("__litebird_run_script__", JsValue::make_native_function([this](const std::vector<JsValue>& args) {
+        if (args.empty()) return JsValue::make_undefined();
+        const std::string source = js_to_string(args[0]);
+        JsScriptScope script_scope;
+        return run(source);
+    }));
+
     // gc function
     m_global_env->define("gc", JsValue::make_native_function([this](const std::vector<JsValue>&) {
         // Everything this interpreter can reach is reported by its root
@@ -1857,14 +1876,7 @@ void JsInterpreter::init_language_builtins() {
                 if (!scope || !alive->load()) return false;
                 auto* binding = scope->find_own(name);
                 if (binding && binding->is_lexical) return false;
-                if (m_vm.running()) {
-                    if (m_vm.is_lexical_global(name)) return false;
-                    auto it = m_vm.globals().find(name);
-                    if (it != m_vm.globals().end()) {
-                        out = it->second;
-                        return true;
-                    }
-                }
+                if (m_vm.running() && m_vm.is_lexical_global(name)) return false;
                 if (!binding) return false;
                 out = binding->value;
                 return true;
@@ -1877,14 +1889,7 @@ void JsInterpreter::init_language_builtins() {
                 auto* binding = scope->find_own(name);
                 if (binding && binding->is_lexical) return false;
                 if (binding && (binding->is_const || binding->is_readonly)) return false;
-                if (m_vm.running()) {
-                    if (m_vm.is_lexical_global(name)) return false;
-                    auto it = m_vm.globals().find(name);
-                    if (it != m_vm.globals().end()) {
-                        it->second = value;
-                        return true;
-                    }
-                }
+                if (m_vm.running() && m_vm.is_lexical_global(name)) return false;
                 if (!binding) return false;
                 binding->value = value;
                 return true;

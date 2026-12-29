@@ -924,42 +924,6 @@ url/failure.html	window.open(): non-special://host\a should throw	no-window-open
 url/historical.any.js	(harness)	no-browsing-context
 url/idlharness.any.js	(harness)	no-idlharness
 url/url-constructor.any.js	(harness)	variant-not-run
-url/url-setters-stripping.any.js	Setting search with leading U+0009 updates searchParams (https:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with leading U+0009 updates previously obtained searchParams (https:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with middle U+0009 updates searchParams (https:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with middle U+0009 updates previously obtained searchParams (https:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with trailing U+0009 updates searchParams (https:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with trailing U+0009 updates previously obtained searchParams (https:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with leading U+000A updates searchParams (https:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with leading U+000A updates previously obtained searchParams (https:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with middle U+000A updates searchParams (https:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with middle U+000A updates previously obtained searchParams (https:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with trailing U+000A updates searchParams (https:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with trailing U+000A updates previously obtained searchParams (https:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with leading U+000D updates searchParams (https:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with leading U+000D updates previously obtained searchParams (https:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with middle U+000D updates searchParams (https:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with middle U+000D updates previously obtained searchParams (https:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with trailing U+000D updates searchParams (https:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with trailing U+000D updates previously obtained searchParams (https:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with leading U+0009 updates searchParams (wpt++:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with leading U+0009 updates previously obtained searchParams (wpt++:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with middle U+0009 updates searchParams (wpt++:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with middle U+0009 updates previously obtained searchParams (wpt++:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with trailing U+0009 updates searchParams (wpt++:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with trailing U+0009 updates previously obtained searchParams (wpt++:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with leading U+000A updates searchParams (wpt++:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with leading U+000A updates previously obtained searchParams (wpt++:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with middle U+000A updates searchParams (wpt++:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with middle U+000A updates previously obtained searchParams (wpt++:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with trailing U+000A updates searchParams (wpt++:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with trailing U+000A updates previously obtained searchParams (wpt++:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with leading U+000D updates searchParams (wpt++:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with leading U+000D updates previously obtained searchParams (wpt++:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with middle U+000D updates searchParams (wpt++:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with middle U+000D updates previously obtained searchParams (wpt++:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with trailing U+000D updates searchParams (wpt++:)	setter-no-strip-c0-control
-url/url-setters-stripping.any.js	Setting search with trailing U+000D updates previously obtained searchParams (wpt++:)	setter-no-strip-c0-control
 url/url-setters.any.js	(harness)	variant-not-run
 url/urlsearchparams-constructor.any.js	URLSearchParams constructor, DOMException as argument	anchor-reflection-url-data
 css/css-flexbox/parsing/flex-invalid.html	e.style['flex'] = "-2" should not set the property value	flex-negative-number-accepted

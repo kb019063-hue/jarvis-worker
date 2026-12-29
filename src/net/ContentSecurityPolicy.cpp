@@ -178,6 +178,10 @@ bool parse_source(std::string_view raw, CspSource& out) {
             out.kind = CspSource::Kind::UnsafeEval;
             return true;
         }
+        if (lower == "strict-dynamic") {
+            out.kind = CspSource::Kind::StrictDynamic;
+            return true;
+        }
         if (starts_with_icase(inner, "nonce-") && inner.size() > 6) {
             out.kind = CspSource::Kind::Nonce;
             out.token = std::string(inner.substr(6));  // case-sensitive
@@ -311,8 +315,14 @@ EffectiveDirective effective_directive(const CspPolicy& policy, std::string_view
         if (auto found = find_named(policy, "child-src"); found.sources) return found;
         return find_named(policy, "default-src");
     }
-    if (name == "base-uri" || name == "form-action") {
-        // Per CSP3 §6.1.1, base-uri and form-action do not fall back to default-src.
+    if (name == "worker-src") {
+        // Per CSP3 §6.1.1: worker-src -> child-src -> script-src -> default-src.
+        if (auto found = find_named(policy, "child-src"); found.sources) return found;
+        if (auto found = find_named(policy, "script-src"); found.sources) return found;
+        return find_named(policy, "default-src");
+    }
+    if (name == "base-uri" || name == "form-action" || name == "navigate-to") {
+        // Per CSP3 §6.1.1, base-uri, form-action, and navigate-to do not fall back to default-src.
         return {};
     }
     if (name == "default-src") {
@@ -552,12 +562,57 @@ struct InlineHashCache {
     }
 };
 
+bool is_script_directive(std::string_view directive) {
+    const std::string lower = to_lower_ascii(directive);
+    // Per CSP3 §6.7.2.3, 'strict-dynamic' applies to script elements
+    // (script-src / script-src-elem), not worker-src (workers cannot carry
+    // a nonce attribute on `new Worker(url)`).
+    return lower == "script-src" || lower == "script-src-elem";
+}
+
+bool has_strict_dynamic(const std::vector<CspSource>& sources) {
+    for (const auto& s : sources) {
+        if (s.kind == CspSource::Kind::StrictDynamic) return true;
+    }
+    return false;
+}
+
+bool is_mixed_content(bool has_doc, const Url& doc, const Url& target) {
+    if (!has_doc || doc.scheme != "https") return false;
+    return target.scheme == "http" || target.scheme == "ws" || target.scheme == "ftp";
+}
+
+std::string upgrade_url_scheme(std::string_view url) {
+    if (starts_with_icase(url, "http://")) {
+        Url parsed;
+        if (Url::parse(url, nullptr, parsed) && parsed.scheme == "http") {
+            const std::string canonical = parsed.href(true);
+            if (starts_with_icase(canonical, "http://")) {
+                return std::string("https://") + canonical.substr(7);
+            }
+        }
+        return std::string("https://") + std::string(url.substr(7));
+    }
+    if (starts_with_icase(url, "ws://")) {
+        Url parsed;
+        if (Url::parse(url, nullptr, parsed) && parsed.scheme == "ws") {
+            const std::string canonical = parsed.href(true);
+            if (starts_with_icase(canonical, "ws://")) {
+                return std::string("wss://") + canonical.substr(5);
+            }
+        }
+        return std::string("wss://") + std::string(url.substr(5));
+    }
+    return std::string(url);
+}
+
 bool source_list_allows_url(const std::vector<CspSource>& sources,
                             std::string_view directive,
                             const Url& target,
                             bool has_doc,
                             const Url& doc,
-                            std::string_view nonce) {
+                            std::string_view nonce,
+                            bool parser_inserted) {
     const bool allow_ws_upgrade = to_lower_ascii(directive) == "connect-src";
     const int t_port = effective_port(target);
     const int d_port = has_doc ? effective_port(doc) : -1;
@@ -569,6 +624,13 @@ bool source_list_allows_url(const std::vector<CspSource>& sources,
                 return true;
             }
         }
+    }
+
+    // Per CSP3 §6.7.2.3, 'strict-dynamic' causes host, scheme, 'self', and '*'
+    // expressions to be ignored for parser-inserted script requests, while
+    // allowing non-parser-inserted (dynamically created) script requests.
+    if (is_script_directive(directive) && has_strict_dynamic(sources)) {
+        return !parser_inserted;
     }
 
     for (const auto& src : sources) {
@@ -625,6 +687,7 @@ bool source_list_allows_url(const std::vector<CspSource>& sources,
             }
             case CspSource::Kind::UnsafeInline:
             case CspSource::Kind::UnsafeEval:
+            case CspSource::Kind::StrictDynamic:
             case CspSource::Kind::Nonce:
             case CspSource::Kind::Hash:
                 break;
@@ -707,13 +770,16 @@ bool ContentSecurityPolicy::allows_url(std::string_view directive,
                                        std::string_view target_url,
                                        std::string_view document_url,
                                        std::string_view nonce,
-                                       std::vector<CspViolation>* violations) const {
+                                       std::vector<CspViolation>* violations,
+                                       bool parser_inserted) const {
     if (m_policies.empty() && m_report_only_policies.empty()) return true;
 
+    const std::string effective_target_url =
+        upgrades_insecure_requests() ? upgrade_url_scheme(target_url) : std::string(target_url);
     Url doc;
     const bool has_doc = !document_url.empty() && Url::parse(document_url, "", doc);
     Url target;
-    if (!Url::parse(target_url, has_doc ? &doc : nullptr, target)) {
+    if (!Url::parse(effective_target_url, has_doc ? &doc : nullptr, target)) {
         if (!m_policies.empty()) {
             const auto eff = effective_directive(m_policies.front(), directive);
             if (eff.sources) {
@@ -726,19 +792,29 @@ bool ContentSecurityPolicy::allows_url(std::string_view directive,
     }
 
     const std::string blocked_uri = target.href();
+    const bool mixed = is_mixed_content(has_doc, doc, target);
     bool allowed = true;
     for (const auto& policy : m_policies) {
+        if (mixed && policy.find("block-all-mixed-content")) {
+            allowed = false;
+            push_violation(violations, document_url, blocked_uri, "block-all-mixed-content", directive, policy,
+                           "enforce");
+        }
         const auto eff = effective_directive(policy, directive);
         if (!eff.sources) continue;
-        if (!source_list_allows_url(*eff.sources, directive, target, has_doc, doc, nonce)) {
+        if (!source_list_allows_url(*eff.sources, directive, target, has_doc, doc, nonce, parser_inserted)) {
             allowed = false;
             push_violation(violations, document_url, blocked_uri, eff.name, directive, policy, "enforce");
         }
     }
     for (const auto& policy : m_report_only_policies) {
+        if (mixed && policy.find("block-all-mixed-content")) {
+            push_violation(violations, document_url, blocked_uri, "block-all-mixed-content", directive, policy,
+                           "report");
+        }
         const auto eff = effective_directive(policy, directive);
         if (!eff.sources) continue;
-        if (!source_list_allows_url(*eff.sources, directive, target, has_doc, doc, nonce)) {
+        if (!source_list_allows_url(*eff.sources, directive, target, has_doc, doc, nonce, parser_inserted)) {
             push_violation(violations, document_url, blocked_uri, eff.name, directive, policy, "report");
         }
     }
@@ -763,8 +839,10 @@ bool ContentSecurityPolicy::allows_inline_content(std::string_view directive,
         const auto eff = effective_directive(policy, directive);
         if (!eff.sources) return {};
 
-        if (has_nonce_or_hash(*eff.sources)) {
-            // Per CSP3 §6.7.2.3, 'unsafe-inline' is ignored when a nonce or hash is present.
+        if (has_nonce_or_hash(*eff.sources) ||
+            (is_script_directive(directive) && has_strict_dynamic(*eff.sources))) {
+            // Per CSP3 §6.7.2.3, 'unsafe-inline' is ignored when a nonce, hash, or
+            // (for script directives) 'strict-dynamic' is present.
             if (!nonce.empty()) {
                 for (const auto& src : *eff.sources) {
                     if (src.kind == CspSource::Kind::Nonce && src.token == nonce) {
@@ -836,6 +914,25 @@ bool ContentSecurityPolicy::allows_eval(std::vector<CspViolation>* violations) c
         }
     }
     return allowed;
+}
+
+bool ContentSecurityPolicy::upgrades_insecure_requests() const {
+    for (const auto& policy : m_policies) {
+        if (policy.find("upgrade-insecure-requests")) return true;
+    }
+    return false;
+}
+
+bool ContentSecurityPolicy::blocks_all_mixed_content() const {
+    for (const auto& policy : m_policies) {
+        if (policy.find("block-all-mixed-content")) return true;
+    }
+    return false;
+}
+
+std::string ContentSecurityPolicy::upgrade_insecure_url(std::string_view url) const {
+    if (!upgrades_insecure_requests()) return std::string(url);
+    return upgrade_url_scheme(url);
 }
 
 }  // namespace litebird

@@ -19,6 +19,7 @@
 #include "litebird/js/IndexedDb.hpp"
 
 #include "litebird/js/DomBindings.hpp"
+#include "litebird/js/DomEventDispatch.hpp"
 #include "litebird/js/EventLoop.hpp"
 #include "litebird/js/Heap.hpp"
 #include "litebird/js/JsOps.hpp"
@@ -244,6 +245,13 @@ struct Undo {
     int64_t next_key{1};
 };
 
+/// A task a transaction has asked for that may not run yet because an earlier
+/// transaction with an overlapping scope is still going.
+struct HeldTask {
+    std::function<void()> run;
+    JsValue keep;
+};
+
 struct TransactionState : JsExotic {
     std::shared_ptr<DatabaseState> db;
     std::vector<std::string> stores;
@@ -253,6 +261,14 @@ struct TransactionState : JsExotic {
     bool aborted{false};
     bool finished{false};
     bool upgrade{false};
+    uint64_t creation_task{0};        // the task that made it, and ...
+    uint64_t active_task{0};          // ... the task of its last request's answer
+    // The transactions this one waits for, the ones waiting for it, and the work
+    // it has queued but may not run: a scope is one readwrite transaction at a
+    // time, and the second one's requests answer only after the first commits.
+    std::vector<std::weak_ptr<TransactionState>> waiting_for;
+    std::vector<std::weak_ptr<TransactionState>> successors;
+    std::vector<HeldTask> held;
     std::vector<Undo> undo;           // one per store this transaction has written
     std::vector<JsValue> live_requests;
     JsValue error;
@@ -261,6 +277,7 @@ struct TransactionState : JsExotic {
         heap.mark_value(object);
         heap.mark_value(error);
         for (const JsValue& request : live_requests) heap.mark_value(request);
+        for (const HeldTask& task : held) heap.mark_value(task.keep);
     }
 };
 
@@ -336,10 +353,14 @@ JsValue strings_array(const std::vector<std::string>& names) {
 /// `dispatch()` walks listeners and handlers alike, but it does so for an event
 /// target it knows; an IDB request, database or transaction is a plain object
 /// with an `on*` slot, and this is what fires it.
-void call_handler(JsValue target, const char* type, JsValue event) {
+void call_handler(const JsValue& target, const char* type, const JsValue& event) {
     JsValue handler = target.get_property(std::string("on") + type);
     if (handler.type != JsType::Function && handler.type != JsType::NativeFunction) return;
-    js_call_guarded(handler, target, {std::move(event)});
+    // `e.target` is how every IndexedDB sample reaches the request, and an event
+    // that is only called with a handler has no target unless it is dispatched.
+    const bool dispatched = begin_event_dispatch_at_target(event, target, true);
+    js_call_guarded(handler, target, {event});
+    if (dispatched) end_event_dispatch_at_target(event);
 }
 
 struct TransactionState;
@@ -407,19 +428,142 @@ void refuse(JsValue request, const char* name, const std::string& message) {
     abort_unless_prevented(tx, event, "AbortError", "The transaction was aborted because a request failed.");
 }
 
+void finish_transaction(const std::shared_ptr<TransactionState>& tx);
+
+/// The transaction is over: `complete` fires on a task of its own, and the
+/// transactions that were waiting on its scope may run — after that task, so
+/// that a later transaction never answers before the earlier one is complete.
+void commit_now(const std::shared_ptr<TransactionState>& tx) {
+    if (!tx || tx->complete_fired || tx->finished || tx->upgrade) return;
+    tx->complete_fired = true;
+    JsValue object = tx->object;
+    if (object.type == JsType::Object) {
+        call_handler(object, "complete", make_event(current_realm(), "Event", "complete", false, false));
+    }
+    finish_transaction(tx);
+}
+
+void fire_complete(const std::shared_ptr<TransactionState>& tx) {
+    if (!tx || tx->complete_fired || tx->finished || tx->upgrade) return;
+    queue_task([tx]() { commit_now(tx); }, tx->object);
+}
+
 /// One of a transaction's requests is answered. The transaction fires
 /// `complete` on a task of its own when the last one is.
 void settle(const std::shared_ptr<TransactionState>& tx) {
     if (!tx || tx->complete_fired || tx->finished) return;
     if (tx->pending > 0) --tx->pending;
     if (tx->pending > 0) return;
-    tx->complete_fired = true;
-    if (tx->upgrade) return;          // the upgrade's own `complete` is the open request's
-    JsValue object = tx->object;
-    if (object.type != JsType::Object) return;
-    queue_task([object]() {
-        call_handler(object, "complete", make_event(current_realm(), "Event", "complete", false, false));
-    }, object);
+    if (tx->upgrade) {                // the upgrade's own `complete` is the open request's
+        tx->complete_fired = true;
+        return;
+    }
+    fire_complete(tx);
+}
+
+/// Whether a transaction may be used where the script is now: in the task that
+/// made it, or in the task one of its requests is being answered in
+/// (`EventLoop::current_task`, and the design in docs/tasks/1368-...). A
+/// microtask runs inside its task and is neither.
+bool may_be_used(const std::shared_ptr<TransactionState>& tx) {
+    if (!tx || tx->finished) return false;
+    const uint64_t now = EventLoop::default_loop().current_task();
+    return now == tx->creation_task || now == tx->active_task;
+}
+
+/// Every transaction that has not finished, per database. Only the ordering of
+/// overlapping scopes uses it, and it holds weak pointers: a transaction that
+/// was never released leaks nothing.
+std::map<std::string, std::vector<std::weak_ptr<TransactionState>>>& live_transactions() {
+    static std::map<std::string, std::vector<std::weak_ptr<TransactionState>>> live;
+    return live;
+}
+
+bool scopes_overlap(const TransactionState& a, const TransactionState& b) {
+    for (const std::string& left : a.stores) {
+        for (const std::string& right : b.stores) {
+            if (left == right) return true;
+        }
+    }
+    return false;
+}
+
+/// Whether `later` has to wait for `earlier`: they overlap and one of them
+/// writes. Two `readonly` transactions may run together; nothing else may.
+bool conflicts(const TransactionState& later, const TransactionState& earlier) {
+    if (!scopes_overlap(later, earlier)) return false;
+    return later.mode == "readwrite" || earlier.mode == "readwrite";
+}
+
+/// Queues a task for a transaction: now if it may run, or when the transactions
+/// it waits for have finished. `queue_task` is declared below.
+void queue_task(std::function<void()> task, const JsValue& keep);
+
+/// Registers a new transaction against the ones already live on its database,
+/// and returns whether it may run at once. The versionchange transaction is not
+/// registered: it runs before any other can be made.
+void begin_ordering(const std::shared_ptr<TransactionState>& tx) {
+    if (!tx || tx->upgrade || tx->mode == "versionchange") return;
+    std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+    auto& live = live_transactions()[tx->db->key];
+    live.erase(std::remove_if(live.begin(), live.end(), [](const std::weak_ptr<TransactionState>& weak) {
+                   auto held = weak.lock();
+                   return !held || held->finished;
+               }),
+               live.end());
+    for (const std::weak_ptr<TransactionState>& weak : live) {
+        std::shared_ptr<TransactionState> earlier = weak.lock();
+        if (!earlier || earlier->finished || earlier.get() == tx.get()) continue;
+        if (!conflicts(*tx, *earlier)) continue;
+        tx->waiting_for.push_back(earlier);
+        earlier->successors.push_back(tx);
+    }
+    live.push_back(tx);
+}
+
+void queue_or_hold(const std::shared_ptr<TransactionState>& tx, std::function<void()> task, const JsValue& keep) {
+    if (tx && !tx->waiting_for.empty()) {
+        tx->held.push_back(HeldTask{std::move(task), keep});
+        return;
+    }
+    queue_task(std::move(task), keep);
+}
+
+/// The transaction's work is done and its `complete` is queued: whatever was
+/// waiting for it may run now, and in the order the tasks were asked for.
+void finish_transaction(const std::shared_ptr<TransactionState>& tx) {
+    if (!tx) return;
+    std::vector<std::shared_ptr<TransactionState>> ready;
+    {
+        std::lock_guard<std::recursive_mutex> guard(registry_mutex());
+        auto found = live_transactions().find(tx->db->key);
+        if (found != live_transactions().end()) {
+            auto& live = found->second;
+            live.erase(std::remove_if(live.begin(), live.end(), [&](const std::weak_ptr<TransactionState>& weak) {
+                           auto held = weak.lock();
+                           return !held || held->finished || held.get() == tx.get();
+                       }),
+                       live.end());
+        }
+        for (const std::weak_ptr<TransactionState>& weak : tx->successors) {
+            std::shared_ptr<TransactionState> later = weak.lock();
+            if (!later) continue;
+            auto& waits = later->waiting_for;
+            waits.erase(std::remove_if(waits.begin(), waits.end(), [&](const std::weak_ptr<TransactionState>& other) {
+                            auto held = other.lock();
+                            return !held || held->finished || held.get() == tx.get();
+                        }),
+                        waits.end());
+            if (waits.empty()) ready.push_back(later);
+        }
+        tx->successors.clear();
+        tx->waiting_for.clear();
+    }
+    for (const std::shared_ptr<TransactionState>& later : ready) {
+        std::vector<HeldTask> released;
+        released.swap(later->held);
+        for (HeldTask& task : released) queue_task(std::move(task.run), task.keep);
+    }
 }
 
 /// The stores a transaction has written, copied once, before it writes.
@@ -489,8 +633,16 @@ JsValue make_transaction(const std::shared_ptr<DatabaseState>& db, const std::ve
     state->db = db;
     state->stores = stores;
     state->mode = mode;
+    state->creation_task = EventLoop::default_loop().current_task();
     JsValue transaction = make_instance(protos.transaction, state);
     state->object = transaction;
+    begin_ordering(state);
+    // Nothing asked of a transaction, nothing to wait for: it commits when the
+    // task that made it is over, and `complete` fires in a task after that. A
+    // transaction that is asked for something is answered by `settle` instead.
+    queue_task([state]() {
+        if (state->pending == 0) commit_now(state);
+    }, transaction);
     return transaction;
 }
 
@@ -596,7 +748,9 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
             auto state = idb_state_of<StoreState>(self);
             if (!state || !state->tx) refuse_now("TransactionInactiveError", "The transaction is not active.");
             auto tx = state->tx;
-            if (tx->aborted) refuse_now("TransactionInactiveError", "The transaction has been aborted.");
+            if (!may_be_used(tx)) {
+                refuse_now("TransactionInactiveError", "The transaction is not active: this is not the task that made it.");
+            }
             if (args.empty()) refuse_now("TypeError", "Failed to execute 'put' on 'IDBObjectStore': 1 argument required, but only 0 present.");
 
             StoreData* store = nullptr;
@@ -636,8 +790,9 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
             JsValue request = make_request(tx, protos->request);
             request.set_property("source", self);
             request.set_property("transaction", tx->object);
-            queue_task([request, tx, name, value_clone, key_clone, no_key, auto_increment, only_add]() mutable {
+            queue_or_hold(tx, [request, tx, name, value_clone, key_clone, no_key, auto_increment, only_add]() mutable {
                 if (tx->finished) return;       // aborted before this task ran
+                tx->active_task = EventLoop::default_loop().current_task();
                 JsStructuredClone key_clone_used = key_clone;
                 JsValue stored_key = no_key ? JsValue::make_undefined() : value_of_packet(key_clone_used);
                 JsValue answer_key = stored_key;
@@ -699,7 +854,9 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
             auto state = idb_state_of<StoreState>(self);
             if (!state || !state->tx) refuse_now("TransactionInactiveError", "The transaction is not active.");
             auto tx = state->tx;
-            if (tx->aborted) refuse_now("TransactionInactiveError", "The transaction has been aborted.");
+            if (!may_be_used(tx)) {
+                refuse_now("TransactionInactiveError", "The transaction is not active: this is not the task that made it.");
+            }
             // The argument of `get`, `delete` and `count` is a query: a key, or
             // a range a key falls in. `count()` with nothing is every record.
             const std::shared_ptr<RangeState> found_range =
@@ -718,8 +875,9 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
             JsValue request = make_request(tx, protos->request);
             request.set_property("source", self);
             request.set_property("transaction", tx->object);
-            queue_task([request, tx, name, key_clone, has_key, what, ranged, range]() mutable {
+            queue_or_hold(tx, [request, tx, name, key_clone, has_key, what, ranged, range]() mutable {
                 if (tx->finished) return;
+                tx->active_task = EventLoop::default_loop().current_task();
                 JsValue key = has_key ? value_of_packet(key_clone) : JsValue::make_undefined();
                 auto accepts = [&](const JsValue& candidate) {
                     if (ranged) return in_range(candidate, range);
@@ -768,13 +926,17 @@ IndexedDbGlobals make_indexed_db_globals(const std::string& origin_key) {
             auto state = idb_state_of<StoreState>(self);
             if (!state || !state->tx) refuse_now("TransactionInactiveError", "The transaction is not active.");
             auto tx = state->tx;
+            if (!may_be_used(tx)) {
+                refuse_now("TransactionInactiveError", "The transaction is not active: this is not the task that made it.");
+            }
             const std::string name = state->name;
             snapshot_store(tx, name);
             JsValue request = make_request(tx, protos->request);
             request.set_property("source", self);
             request.set_property("transaction", tx->object);
-            queue_task([request, tx, name]() {
+            queue_or_hold(tx, [request, tx, name]() {
                 if (tx->finished) return;
+                tx->active_task = EventLoop::default_loop().current_task();
                 {
                     std::lock_guard<std::recursive_mutex> guard(registry_mutex());
                     auto found = registry().find(tx->db->key);

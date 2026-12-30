@@ -78,9 +78,23 @@ public:
 
     /// Script-entry bookkeeping for JsScriptScope: the number of host-to-script
     /// calls in progress in this agent. Zero means its JavaScript stack is empty.
-    int enter_script() { return ++m_script_depth; }
-    int leave_script() { return --m_script_depth; }
+    int enter_script();
+    int leave_script();
     int script_depth() const { return m_script_depth.load(); }
+
+    /// The task a binding is running inside. A task of the task queue and a
+    /// timer's callback are each a task of their own; a microtask belongs to
+    /// the task that queued it; and a script the host runs with no callback on
+    /// the stack is a task too, or a transaction made from a test's `eval`
+    /// would look like it was made in whatever task ran last. Two callbacks of
+    /// one task read the same number, which is all a binding needs to ask
+    /// "am I still inside the task that made this?" — IndexedDB's transactions
+    /// are the first to ask (docs/tasks/1368-indexeddb-does-not-exist.md).
+    uint64_t current_task() const { return m_current_task.load(); }
+    /// Begins a task: a new number, remembered so `end_task` restores the one
+    /// an enclosing task had.
+    uint64_t begin_task();
+    void end_task();
 
     uint32_t set_timeout(TimerCallback cb, int delay_ms, std::vector<JsRootSet> roots = {});
     uint32_t set_interval(TimerCallback cb, int interval_ms, std::vector<JsRootSet> roots = {});
@@ -223,6 +237,11 @@ private:
     int m_drain_depth{0};
     int m_turn_depth{0};
     std::atomic<int> m_script_depth{0};
+    /// The task counter of `current_task`, its value, and how deep the callbacks
+    /// on the stack go: a script entered inside a callback is not a new task.
+    std::atomic<uint64_t> m_task_counter{0};
+    std::atomic<uint64_t> m_current_task{0};
+    std::atomic<int> m_callback_depth{0};
     bool m_time_skipping{false};
     std::chrono::steady_clock::time_point m_virtual_epoch{std::chrono::steady_clock::now()};
     std::chrono::milliseconds m_clock_skew{0};

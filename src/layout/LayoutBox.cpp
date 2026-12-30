@@ -1623,6 +1623,8 @@ namespace {
 // fit-content (CSS Grid 1 §6.6, CSS Flexbox 1 §9.4): the shrink answers
 // against the area, which is what Chromium 158 gives them.
 static bool item_lays_out_at_its_area(const LayoutBox& box);
+static bool grid_item_fits_content_width(const LayoutBox& box);
+AlignItems resolve_item_align(AlignSelf self, AlignItems container_default);
 }  // namespace
 
 namespace {
@@ -1695,6 +1697,14 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
     const bool is_flex_or_grid_item =
         parent_is_flex_or_grid && !s.is_out_of_flow() && !s.is_floated() &&
         item_lays_out_at_its_area(*this);
+    // A grid item whose `width` is `auto` and whose alignment in its track is
+    // not `stretch` is as wide as its content, not as wide as the track: the
+    // alignment then places that box in the track (CSS Box Alignment 3 §6;
+    // `justify-items: center` centres a box of content width, so an empty item
+    // is a zero-width box at the track's middle, and `end` puts the box at the
+    // track's far edge). A replaced element and an iframe keep their own
+    // sizing, which `item_lays_out_at_its_area` already leaves alone.
+    const bool grid_item_fits_content = grid_item_fits_content_width(*this);
     // A box blocks margin collapse across its own boundary when it establishes
     // an independent formatting context (float, out-of-flow, inline-block,
     // flow-root, non-visible overflow, layout/paint containment, flex/grid/table,
@@ -1883,7 +1893,8 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
     bool width_from_measure = false;
     if (!ignore_own_width &&
         (s.width_fit_content || s.width_keyword != SizeKeyword::None ||
-         (s.is_inline_block() && s.width < 0.0f && !is_flex_or_grid_item))) {
+         (s.is_inline_block() && s.width < 0.0f && !is_flex_or_grid_item) ||
+         grid_item_fits_content)) {
         width_from_measure = true;
         const float min_content = std::max(
             0.0f, min_content_width(*this, 0.0f) - h_padding_border);
@@ -2636,6 +2647,20 @@ AlignItems resolve_item_align(AlignSelf self, AlignItems container_default) {
         case AlignSelf::Auto:
         default:                   return container_default;
     }
+}
+
+// A grid item whose `width` is `auto` and whose alignment in its track is not
+// `stretch` is as wide as its content, not as wide as the track: the alignment
+// then places that box in the track (CSS Box Alignment 3 §6). A replaced
+// element and an iframe keep their own sizing.
+static bool grid_item_fits_content_width(const LayoutBox& box) {
+    auto p = box.parent.lock();
+    if (!p || !p->style || !box.style || p->box_type != BoxType::GridNode) return false;
+    const ComputedStyle& s = *box.style;
+    if (s.is_out_of_flow() || s.is_floated()) return false;
+    if (box.box_type == BoxType::ImageNode || box.is_iframe_node()) return false;
+    if (s.width >= 0.0f || s.width_percent >= 0.0f || s.width_keyword != SizeKeyword::None) return false;
+    return resolve_item_align(s.justify_self, p->style->justify_items) != AlignItems::Stretch;
 }
 
 static bool item_lays_out_at_its_area(const LayoutBox& box) {
@@ -5127,6 +5152,15 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
         dimensions.content.width = (s.box_sizing == BoxSizing::BorderBox)
                                        ? std::max(0.0f, s.width - h_padding_border)
                                        : s.width;
+    } else if (!ignore_own_width && grid_item_fits_content_width(*this)) {
+        // The same measure `layout_block` makes for a grid item that fits its
+        // content (its inline content is laid out here, so it is made here).
+        const float min_content = std::max(
+            0.0f, min_content_width(*this, 0.0f) - h_padding_border);
+        const float max_content = std::max(
+            min_content, max_content_width(*this, 0.0f) - h_padding_border);
+        const float available = std::max(0.0f, containing_width - total_horizontal_spacing);
+        dimensions.content.width = std::min(max_content, std::max(min_content, available));
     } else if (s.is_inline_block() && !ignore_own_width && needs_measure_before_children() &&
                !is_flex_or_grid_item) {
         // §10.3.9: an `inline-block` with `width: auto` is shrink-to-fit, and

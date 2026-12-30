@@ -26,7 +26,7 @@ python3 tools/conformance/run_wpt.py --self-test           # what a .any.js test
 
 Copied from `web-platform-tests/wpt` at commit
 `9af3c02fff5c848c059e5377c911b5480f4da2b1` (28 December 2026), unchanged:
-625 files, `MANIFEST.txt` has the Git blob id of each as that commit has it,
+639 files, `MANIFEST.txt` has the Git blob id of each as that commit has it,
 and the runner checks the files against it before every run. Do not edit a
 test. To take a newer copy, replace the files and write the manifest again
 from upstream's tree: Phase 1492 did that on 28 December, the first time the
@@ -194,8 +194,11 @@ with `--quiet`.
 The runner fails when a subtest fails that is not listed, and when a listed
 one passes, so the list stays what is true today.
 
-**19,863 of 20,837 subtests pass in 513 files. 974 are listed:** the 7 below from the DOM
-suites, the 2 in the section on `dom/abort` after them, these 247 from the CSS parsing suites, the 254 in the section on `dom/events` below,
+**20,080 of 21,117 subtests pass in 527 files. 1,037 are listed:** the 7 below from the DOM
+suites, the 2 in the section on `dom/abort` after them, these 247 from the CSS parsing suites,
+the 254 in the section on `dom/events` below, the 64 in the section on `fetch/api/headers` at
+the end of this file (Phase 1635 vendored the family; they are its three files that fetch a URL
+or open an `XMLHttpRequest`),
 and the 461 in the section on `url/` after it (Phase 1457 vendored it, Phase 1539 took 36 of its rows out as a rule). The 73 rows that waited for `formData()` are gone from the list in Phase 1513, which
 taught the engine to read a `multipart/form-data` body back: the 3 of `fetch/api/response`
 (`no-body-form-data`) and the 70 of `url/urlencoded-parser.any.js` (35 inputs, each through a
@@ -352,7 +355,7 @@ every `\uXXXX` escape above U+007F and ignoring surrogate pairs, while
 failed **588 subtests in 530 rows** and the suite read **19,001 of 20,137, 0
 unlisted** — measured on the merged tree, and equal to what `--shim-body-json` had
 predicted on the unfixed one, subtest for subtest, which is the diagnostic's whole
-reason for existing. **Today it is 455 failing subtests in 397 rows, and 19,828 of 20,800for the suite.** Three things moved since that 588: Phase 1492 took this family from 7,509
+reason for existing. **Today it is 455 failing subtests in 397 rows, and 20,080 of 21,117 for the suite.** Three things moved since that 588: Phase 1492 took this family from 7,509
 subtests to 8,032, Phase 1513 taught the engine to read a `multipart/form-data` body back and
 removed all 70 of the family's `no-body-form-data` rows with it, and Phase 1539 retired 36
 rows as a rule instead of a listing. **Those 36 held to the subtest across both corpus
@@ -366,6 +369,8 @@ corpus. The table below is counted from this head.
 | `no-window-open` | 225 | `window.open(<invalid>)` returns `null` instead of throwing, so the test's `.close()` on it raises a `TypeError` that is not the `SyntaxError` asked for |
 | `variant-not-run` | 2 | The `(harness)` rows of `url-constructor` and `url-setters`, refused for their `META: variant=` |
 | `anchor-reflection-url-data` | 1 | One `a-element` row still differs once the data arrives whole: href and origin reflection through the element, where the URL parser meets the DOM. Four of its five went with Phase 1572's lone surrogate |
+| `needs-server` | 33 | The test fetches a URL (or reads a resource through `fetch`) and this runner serves no HTTP: it stages pages on the filesystem and gives the engine no server to talk to. Four files of `fetch/api/headers` are here for that reason |
+| `no-xmlhttprequest` | 31 | `XMLHttpRequest` does not exist here, and these subtests ask it the same question they ask `fetch` |
 | `no-idlharness` | 1 | `idlharness.any.js` needs `/resources/WebIDLParser.js` and `/resources/idlharness.js`, which this directory does not vendor |
 | `no-browsing-context` | 1 | `historical.any.js` reads `isWindow` off a window the shell does not give it |
 
@@ -621,3 +626,34 @@ Following the two subtests above to the letter makes this fail: with the
 standard's "generate a prefix" as written (issue 44) 265 of those 3,000 trees
 do not come back, and with a prefix kept for its old namespace after a nearer
 element has given it another (issues 45 and 75), 498 do not.
+
+## `fetch/api/headers`, the Headers object
+
+Phase 1635 vendored the family: the 14 files of `fetch/api/headers` at the pin,
+274 subtests. **It reads 210 of 274 with 64 listed**: 33 `needs-server` and 31
+`no-xmlhttprequest`, in the three files that open an `XMLHttpRequest` or fetch a
+URL, which this runner cannot answer.
+
+What the family measures is the Headers object itself, and it found four things
+that were not a rule yet:
+
+- **A Headers holds a list, not a map.** `set-cookie` keeps one entry per value,
+  which is the only name iteration sees apart and `get` joins like any other.
+- **The iterator is the standard's counter, not a snapshot.** Its pairs are a
+  sort-and-combine of the *live* list, recomputed on every step, with a counter
+  that only goes up: a header removed before its turn is skipped, one removed
+  after its turn makes the next pair slip past, and one appended lands in the
+  walk where its name sorts -- a header appended *before* the counter is reached
+  is walked twice. Three subtests of `headers-basic.any.js` ask for exactly that.
+- **`next` belongs to a prototype, and that prototype's own is
+  %IteratorPrototype%**, with the `next` descriptor enumerable, writable and
+  configurable.
+- **The record conversion has an order a Proxy can see.** `[[OwnPropertyKeys]]`,
+  then per key `[[GetOwnProperty]]`, then `[[Get]]`, and a symbol key gets its
+  own-property check before the conversion refuses it -- all 13 subtests of
+  `headers-record.any.js`.
+
+`self.GLOBAL` is now defined for a `.any.js` page, as wptrunner defines it: two of
+these files ask `self.GLOBAL.isWorker()`, and without it they stopped at the
+harness. The same shim took `url/historical.any.js` off the list -- its 8
+subtests pass now -- which is why the list lost a row this phase did not write.

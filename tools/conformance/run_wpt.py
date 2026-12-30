@@ -418,6 +418,11 @@ def any_test_page(page: Path, suite: Path) -> tuple[bytes | None, str]:
     head.append('<script src="/resources/testharnessreport.js"></script>')
     for source in scripts:
         head.append(f'<script src="{source}"></script>')
+    # wptrunner's `.any.js` wrapper defines `self.GLOBAL` for the file, and the
+    # files use it to ask which global they are in (`if (!self.GLOBAL.isWorker())`).
+    # This runner runs windows, so that is what it says.
+    head.append('<script>self.GLOBAL = {isWorker: function () { return false; }, '
+                'isWindow: function () { return true; }};</script>')
     body = re.sub(r"</(script)", r"<\\/\1", text, flags=re.IGNORECASE)
     return ("\n".join(head) + "\n<script>\n" + body + "\n</script>\n").encode("utf-8"), ""
 

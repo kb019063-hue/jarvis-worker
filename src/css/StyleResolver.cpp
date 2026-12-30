@@ -5117,31 +5117,12 @@ static std::string format_counter_value(int v, const std::string& style) {
     return std::to_string(v);
 }
 
-static std::string eval_counter_function(const std::string& inner, const std::unordered_map<std::string, std::vector<int>>* counters) {
-    if (!counters) return std::string();
-    auto args = split_counter_args(inner);
-    if (args.empty()) return std::string();
-    std::string name = css_trim_copy(args[0]);
-    // name is ident, take first token
-    {
-        size_t p=0; while(p<name.size() && std::isspace((unsigned char)name[p])) p++;
-        size_t s=p; while(s<name.size() && css_ident_char(name[s])) s++;
-        name = name.substr(p, s-p);
-    }
-    if (name.empty()) return std::string();
-    std::string lname = css_to_lower(name);
-    std::string style = args.size() >= 2 ? args[1] : std::string();
-    // counter() second arg is style, not separator
-    int val = 0;
-    auto it = counters->find(lname);
-    if (it == counters->end()) it = counters->find(name);
-    if (it != counters->end() && !it->second.empty()) val = it->second.back();
-    // If style is quoted string, it's not a style - but counter() shouldn't have quoted separator
-    return format_counter_value(val, style);
-}
-
-static std::string eval_counters_function(const std::string& inner, const std::unordered_map<std::string, std::vector<int>>* counters) {
-    if (!counters) return std::string();
+static std::string eval_counters_function(const std::string& inner, const std::shared_ptr<const std::vector<std::pair<std::string, int>>>& scope) {
+    // No counter context at all (style resolution, which has no scope to
+    // look in): nothing is evaluated, as before Phase 1655. The layout
+    // always hands a scope down, and there a `counters()` that names no
+    // counter in scope renders the nonexistent-counter value below.
+    if (!scope) return std::string();
     auto args = split_counter_args(inner);
     if (args.empty()) return std::string();
     std::string name = css_trim_copy(args[0]);
@@ -5154,13 +5135,21 @@ static std::string eval_counters_function(const std::string& inner, const std::u
     std::string lname = css_to_lower(name);
     std::string sep = args.size() >= 2 ? decode_counter_string_arg(args[1]) : std::string();
     std::string style = args.size() >= 3 ? args[2] : std::string();
-    auto it = counters->find(lname);
-    if (it == counters->end()) it = counters->find(name);
-    if (it == counters->end() || it->second.empty()) return std::string();
+    // `counters()` over no counter in scope renders Chromium 158's
+    // nonexistent-counter value — the one `counter()` of the same name
+    // gives — as does an empty scope: an inline-block generated box is a
+    // glyph wide (9.64062px in the 16px monospace of Phase 1249's probes)
+    // where the empty string measure is 0px, and the block forms a line
+    // at 12px where an empty list is 0px (Phase 1655, row 126).
+    std::vector<int> values;
+    for (const auto& entry : *scope) {
+        if (entry.first == lname || entry.first == name) values.push_back(entry.second);
+    }
+    if (values.empty()) return format_counter_value(0, style);
     std::string out;
-    for (size_t i=0;i<it->second.size();++i) {
+    for (size_t i=0;i<values.size();++i) {
         if (i) out += sep;
-        out += format_counter_value(it->second[i], style);
+        out += format_counter_value(values[i], style);
     }
     return out;
 }
@@ -5171,7 +5160,7 @@ static std::string eval_counters_function(const std::string& inner, const std::u
 std::string StyleResolver::evaluate_content(const std::string& raw_in,
                                             const Element* element,
                                             const std::unordered_map<std::string, std::string>& vars) const {
-    return evaluate_content(raw_in, element, vars, nullptr);
+    return evaluate_content(raw_in, element, vars, nullptr, nullptr, nullptr);
 }
 
 std::string StyleResolver::evaluate_content(const std::string& raw_in,
@@ -5179,7 +5168,59 @@ std::string StyleResolver::evaluate_content(const std::string& raw_in,
                                             const std::unordered_map<std::string, std::string>& vars,
                                             const std::unordered_map<std::string, std::vector<int>>* counters,
                                             bool* plain) const {
+    return evaluate_content(raw_in, element, vars, counters, plain, nullptr);
+}
+
+std::string StyleResolver::evaluate_content(const std::string& raw_in,
+                                            const Element* element,
+                                            const std::unordered_map<std::string, std::string>& vars,
+                                            const std::unordered_map<std::string, std::vector<int>>* counters,
+                                            bool* plain,
+                                            const std::shared_ptr<const std::vector<std::pair<std::string, int>>>& counter_scope) const {
     if (plain) *plain = true;
+    // The counters `counter()` reads and `counters()` joins (Phase 1655):
+    // the caller's map when it has one — seeded into a list so both read
+    // the same values — else the scope list the layout handed down, in
+    // the order the counters were pushed. Duplicates are the nesting.
+    std::shared_ptr<const std::vector<std::pair<std::string, int>>> scope = counter_scope;
+    if (counters) {
+        auto seeded = std::make_shared<std::vector<std::pair<std::string, int>>>();
+        for (const auto& entry : *counters) {
+            for (int value : entry.second) seeded->push_back({entry.first, value});
+        }
+        scope = seeded;
+    }
+    // What `counter()` reads: the scope list's innermost value for the
+    // name, so both functions see one scope.
+    auto counter_value = [&](const std::string& inner) {
+        auto args = split_counter_args(inner);
+        if (args.empty()) return std::string();
+        std::string name = css_trim_copy(args[0]);
+        {
+            size_t p2 = 0; while (p2 < name.size() && std::isspace((unsigned char)name[p2])) ++p2;
+            size_t s2 = p2; while (s2 < name.size() && css_ident_char(name[s2])) ++s2;
+            name = name.substr(p2, s2 - p2);
+        }
+        std::string style;
+        if (args.size() >= 2) style = args[1];
+        int val = 0;
+        if (scope) {
+            std::string lname = css_to_lower(name);
+            for (auto it = scope->rbegin(); it != scope->rend(); ++it) {
+                if (it->first == lname || it->first == name) {
+                    val = it->second;
+                    break;
+                }
+            }
+        }
+        // No scope to look in (style resolution): nothing, as before
+        // Phase 1655 — the layout's counter-aware evaluation is what
+        // renders a nonexistent counter as its value, and there a scope
+        // (possibly empty) is always handed down, so not finding the
+        // counter is the value 0, not nothing.
+        if (!scope) return std::string();
+        return format_counter_value(val, style);
+    };
     std::string raw = raw_in;
     if (css_holds_variable_call(raw) && !vars.empty()) {
         // A reference that is not set and has no fallback makes the
@@ -5241,9 +5282,9 @@ std::string StyleResolver::evaluate_content(const std::string& raw_in,
                 if (lower_ident == "attr") {
                     result += eval_attr_function(inner, element);
                 } else if (lower_ident == "counter") {
-                    result += eval_counter_function(inner, counters);
+                    result += counter_value(inner);
                 } else if (lower_ident == "counters") {
-                    result += eval_counters_function(inner, counters);
+                    result += eval_counters_function(inner, scope);
                 } else if (lower_ident == "url") {
                     if (plain) *plain = false;
                 } else if (lower_ident == "var") {

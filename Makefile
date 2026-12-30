@@ -1183,8 +1183,9 @@ wpt: $(TARGET)
 	@$(WPT) --min-pass $(WPT_FLOOR) --max-pin-age $(WPT_PIN_AGE)
 
 ## WebAssembly: the specification's own test scripts (tests/wasm-spec, which is
-## 2.0's 87 and the tail-call proposal's two since Phase 1606) and the
-## web-platform-tests of its JavaScript and Web interfaces (tests/wpt-wasm).
+## 2.0's 87, the tail-call proposal's two since Phase 1606, and 3.0
+## multi-memory's 41 since Phase 1687) and the web-platform-tests of its
+## JavaScript and Web interfaces (tests/wpt-wasm).
 ## Fails on any failure that is not listed, and on a listed one that passes.
 .PHONY: wasm-conformance
 wasm-conformance: $(TARGET)

@@ -202,6 +202,9 @@
 //   Call        a: the function; CallIndirect a: the table, b: the type
 //   ReturnCall  the same fields as Call and CallIndirect: the call replaces
 //               the caller's frame instead of pushing one (tail call)
+//   Memory*     a: the memory; MemoryCopy b: the source memory; MemoryInit b:
+//               the data segment; Load*_M and Store*_M a: the memory (when not
+//               0), b: the offset
 #define LITEBIRD_WASM_CONTROL(X) \
     X(Unreachable) X(Jump) X(JumpIf) X(JumpIfZero) X(Branch) X(BranchIf) X(BranchTable) \
     X(Return) X(Call) X(CallIndirect) X(ReturnCall) X(ReturnCallIndirect) X(Drop) X(Select) \
@@ -218,7 +221,8 @@ namespace litebird::wasm {
 #define LITEBIRD_WASM_FIVE_JUMPS(name, ...) \
     Jump##name##_SS, Jump##name##_SL, Jump##name##_SC, Jump##name##_LL, Jump##name##_LC,
 #define LITEBIRD_WASM_ONE(name, ...) name,
-#define LITEBIRD_WASM_TWO(name, ...) name##_S, name##_L,
+#define LITEBIRD_WASM_STORE_TWO(name, ...) name, name##_M,
+#define LITEBIRD_WASM_LOAD_THREE(name, ...) name##_S, name##_L, name##_M,
 enum Op : uint32_t {
     LITEBIRD_WASM_CONTROL(LITEBIRD_WASM_ONE)
     LITEBIRD_WASM_BINARY(LITEBIRD_WASM_FIVE)
@@ -226,8 +230,8 @@ enum Op : uint32_t {
     LITEBIRD_WASM_BINARY_STACK(LITEBIRD_WASM_ONE)
     LITEBIRD_WASM_UNARY(LITEBIRD_WASM_ONE)
     LITEBIRD_WASM_UNARY_FC(LITEBIRD_WASM_ONE)
-    LITEBIRD_WASM_LOAD(LITEBIRD_WASM_TWO)
-    LITEBIRD_WASM_STORE(LITEBIRD_WASM_ONE)
+    LITEBIRD_WASM_LOAD(LITEBIRD_WASM_LOAD_THREE)
+    LITEBIRD_WASM_STORE(LITEBIRD_WASM_STORE_TWO)
     OpCount
 };
 

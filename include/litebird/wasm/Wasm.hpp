@@ -6,7 +6,8 @@
 // sees of either is src/js/BuiltinsWebAssembly.cpp.
 //
 // The core is WebAssembly 2.0 without its vector instructions, with extended
-// constant expressions. A module that uses anything else does not compile.
+// constant expressions, tail calls and multiple memories. A module that uses
+// anything else does not compile.
 //
 // Who owns what. Functions, tables, memories and globals point at each other
 // with plain pointers, in cycles (an instance's table holds the instance's
@@ -127,6 +128,7 @@ struct ElementSegment {
 
 struct DataSegment {
     bool active{true};
+    uint32_t memory{0};
     ConstExpr offset;
     std::string bytes;
 };
@@ -246,12 +248,12 @@ struct Instance {
     std::vector<Func*> funcs;
     std::vector<Table*> tables;
     std::vector<Global*> globals;
-    Memory* memory{nullptr};
+    std::vector<Memory*> memories;
     // The ones of the lists above that are this instance's own.
     std::deque<Func> own_funcs;
     std::deque<Table> own_tables;
     std::deque<Global> own_globals;
-    std::unique_ptr<Memory> own_memory;
+    std::deque<Memory> own_memories;
     // Segments, which `elem.drop` and `data.drop` empty.
     std::vector<std::vector<Cell>> elements;
     std::vector<bool> data_dropped;

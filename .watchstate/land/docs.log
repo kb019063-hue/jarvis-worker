@@ -1,0 +1,13 @@
+check_docs: the shape of the documents
+  ok    check_docs.py's own cases (34)
+  ok    ARCHITECTURE.md: 95,342 / 120,000 bytes (24,658 left)
+  ok    AUDIT.md: 44,193 / 80,000 bytes (35,807 left)
+  diff  against origin/main
+  ok    ARCHITECTURE.md: no new write-up headings
+  ok    AUDIT.md: no new write-up headings
+  note  AGENTS.md: 2 of the 162 rows of "Open tasks" have a row directly under them: line 677 (Eleven rows of "Open tasks" are done, an); line 678 (Five more rows of "Open tasks" are done,). Nothing for you to do but this: put `| | | | |` above a row you add. The others are beside rows that open pull requests hold, and the landing session puts them in at the end of a watch; one put in by hand conflicts with those pull requests
+  ok    AGENTS.md: it has the rows and the lines of origin/main
+  ok    AGENTS.md: its rules are 39,539 / 42,000 bytes (2,461 left)
+  ok    AGENTS.md: 81,455 / 84,000 bytes without them (81,688 in all); 1 row(s) of "Open tasks", 233 bytes, have their text in the table still, and the landing session moves it to docs/tasks/ at the end of a watch
+
+check_docs: 0 failure(s)

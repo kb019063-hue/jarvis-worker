@@ -1,0 +1,4 @@
+  ok    tests/test_suite.cpp has no suite that origin/main has not
+  ok    1049 suite(s) are files of their own in tests/suites/, each in the form of its README
+  ok    377 suites in tests/test_suite.cpp, 201 of them run script: 49 through TestPage, 152 writing their own prologue
+  note  152 suite(s) would merge badly with another new one (`python3 tools/ci/check_suites.py --list`)

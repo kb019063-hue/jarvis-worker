@@ -668,6 +668,7 @@ was when the last watch ended.
 | | | | |
 | ~~**Eleven rows of "Open tasks" are done, and the table still says open**~~ **Done in #1590** ([task](docs/tasks/1574-eleven-rows-of-open-tasks-are-done.md)) | | | |
 | ~~**Five more rows of "Open tasks" are done, and the table still says open**~~ **Done in #1619** ([task](docs/tasks/1619-five-more-rows-of-open-tasks-are-done.md)) | | | |
+| **Four further rows of "Open tasks" are done, and the table still says open** ([task](docs/tasks/1702-four-further-rows-of-open-tasks-are-done.md)) | | | |
 | | | | |
 | ~~**`ARCHITECTURE.md`'s Known gaps contradicts the tree in four clauses**~~ **Done in #1479** ([task](docs/tasks/1443-the-frozen-known-gaps-list-contradicts-the-tree.md)) | | | |
 | | | | |

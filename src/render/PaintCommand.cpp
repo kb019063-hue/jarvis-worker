@@ -501,6 +501,20 @@ bool box_has_transform(const LayoutBox& box) {
 /// a push/pop. Phases are therefore honoured inside such a box, not across it.
 enum class PaintRole { Block, AtomicBlock, Float, OutOfFlow, Inline };
 
+// The children of a flex container in `order`-modified document order (CSS
+// Flexbox 1 section 5.4), the order Phase 1667 places them in and so the order
+// they are painted in: an item that `order` puts later is painted on top of
+// its neighbour. Any other box keeps its children in document order.
+static std::vector<std::shared_ptr<LayoutBox>> paint_order_children(const LayoutBox& box) {
+    std::vector<std::shared_ptr<LayoutBox>> out(box.children.begin(), box.children.end());
+    if (box.style && box.style->is_flex()) {
+        std::stable_sort(out.begin(), out.end(), [](const auto& a, const auto& b) {
+            return a->style->flex_order < b->style->flex_order;
+        });
+    }
+    return out;
+}
+
 PaintRole paint_role(const LayoutBox& box) {
     const ComputedStyle& s = *box.style;
     // An inline generated box is a run of text in its host's line: it has no box of its own to
@@ -2152,7 +2166,7 @@ void paint_block_backgrounds(const std::shared_ptr<LayoutBox>& box, DisplayList&
         }
     }
 
-    for (const auto& child : box->children) {
+    for (const auto& child : paint_order_children(*box)) {
         if (top.take(child)) continue;   // the modal dialog: painted last
         if (box->box_type == BoxType::TableNode &&
             (child->style->is_table_column() || child->style->is_table_column_group())) {
@@ -2184,7 +2198,7 @@ void paint_floats(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopL
     // A box that established an inline formatting context painted its
     // children into its lines, so its subtree is not walked again.
     if (!box->line_boxes.empty()) return;
-    for (const auto& child : box->children) {
+    for (const auto& child : paint_order_children(*box)) {
         if (top.take(child)) continue;   // the modal dialog: painted last
         switch (paint_role(*child)) {
             case PaintRole::Float:
@@ -2204,7 +2218,7 @@ void paint_inline_contents(const std::shared_ptr<LayoutBox>& box, DisplayList& l
     // A box that established an inline formatting context painted its
     // children into its lines, so its subtree is not walked again.
     if (!box->line_boxes.empty()) return;
-    for (const auto& child : box->children) {
+    for (const auto& child : paint_order_children(*box)) {
         if (top.take(child)) continue;   // the modal dialog: painted last
         switch (paint_role(*child)) {
             case PaintRole::Block:
@@ -2235,7 +2249,7 @@ void paint_stacking_contexts(const std::shared_ptr<LayoutBox>& box, DisplayList&
             // its step here (finding 940), and the top layer's `take` still
             // finds a modal dialog that is a direct child of the box.
             const bool has_lines = !parent->line_boxes.empty();
-            for (const auto& child : parent->children) {
+            for (const auto& child : paint_order_children(*parent)) {
                 if (top.take(child)) continue;   // the modal dialog: painted last
                 if (paint_role(*child) == PaintRole::OutOfFlow) {
                     const int z = child->style->has_z_index ? child->style->z_index : 0;

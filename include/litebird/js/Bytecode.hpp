@@ -32,6 +32,12 @@ struct BytecodeFunction {
     bool is_strict{false};
     bool is_constructor{true};
     bool is_method{false};
+    bool is_class_constructor{false};
+    bool is_derived_constructor{false};
+    bool has_own_name{false};
+    bool uses_super{false};
+    uint8_t derived_this_slot{0};
+    uint8_t derived_state_slot{0};
     bool is_async{false};
     bool is_generator{false};
     bool needs_args_array{false};

@@ -38,7 +38,22 @@ and other locales remain outside this phase.
   now assert that Japanese is accepted and that an unbuilt locale (`zh`)
   still throws.
 - `make -j2 suite SUITE=tests/suites/1682-intl-relativetimeformat-ja.cpp`
-  passes.
+  passes, and so do the four older RelativeTimeFormat suites (1507, 1568,
+  1600, 1628).
+- The targeted ASan/UBSan suites pass for 1682, 1507 and 1628
+  (`make -j2 asan-suite SUITE=tests/suites/1682-intl-relativetimeformat-ja.cpp
+  SUITE_FILES=tests/suites/1682-intl-relativetimeformat-ja.cpp`, the
+  `SUITE_FILES` restriction because the 3.9 GB sandbox cannot hold the
+  monolithic sanitizer test file).
+- The full unit set passes as two sequential stretches: 1,422 engine suites
+  and 114 cross-origin checks.
+- Conformance: DOM trees 1,973/1,973, JS 1,202/1,203 (the existing
+  `iteration.dat` failure), DOM 678/678, URL 1,188/1,188, XML 1,718/1,718;
+  WPT 19,863/20,837 with zero unlisted failures. Four HTML differentials
+  have zero differences; the XML differential has zero DIFFER across 4,000
+  documents and the round trip 3,000/3,000. `make fuzz` passes: 400 parser
+  mutations, 400 pipeline runs, 600 XML mutations, 2,400 media cases, 5,009
+  colour inputs, 2,000 Brotli mutations and 207 network cases, zero findings.
 
 Run:
 

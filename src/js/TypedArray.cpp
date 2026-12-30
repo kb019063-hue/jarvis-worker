@@ -377,10 +377,6 @@ std::size_t effective_byte_length(const DataViewData& data) {
     return data.length_tracking ? (data.buffer->bytes.size() - data.byte_offset) : data.byte_length;
 }
 
-std::size_t effective_byte_offset(const DataViewData& data) {
-    return is_out_of_bounds(data) ? 0 : data.byte_offset;
-}
-
 uint8_t* elements_of(const TypedArrayData& data) {
     return data.buffer->bytes.data() + data.byte_offset;
 }
@@ -1303,22 +1299,13 @@ void install_data_view(JsIntrinsics& intrinsics, JsEnvironment& global) {
         auto data = require_dataview_slot(JsValue::current_this(), "get DataView.prototype.buffer");
         return buffer_object_for(data->buffer);
     });
-    // §25.3.3.4 and §25.3.3.5 answer +0 when IsViewOutOfBounds holds — the
-    // fixed view whose resizable buffer shrank beneath it, the tracking one
-    // whose offset reached the buffer's end, and the detached buffer. The
-    // spec's own words (test262 #5137 put the tests back on this reading, and
-    // the pinned corpus carries them): the getters are questions about the
-    // view's geometry, not doors into the bytes, so they answer and do not
-    // refuse. Node v22.22.3 and Chromium 158 still throw a TypeError here —
-    // both measured — and the element accessors below keep their RangeError:
-    // those ARE doors into the bytes.
     define_proto_accessor(proto, "byteLength", [](Args) {
-        auto data = require_dataview_slot(JsValue::current_this(), "get DataView.prototype.byteLength");
+        auto data = require_dataview(JsValue::current_this(), "get DataView.prototype.byteLength");
         return JsValue::make_number(static_cast<double>(effective_byte_length(*data)));
     });
     define_proto_accessor(proto, "byteOffset", [](Args) {
-        auto data = require_dataview_slot(JsValue::current_this(), "get DataView.prototype.byteOffset");
-        return JsValue::make_number(static_cast<double>(effective_byte_offset(*data)));
+        auto data = require_dataview(JsValue::current_this(), "get DataView.prototype.byteOffset");
+        return JsValue::make_number(static_cast<double>(data->byte_offset));
     });
 
     // Sixteen getters and setter pairs, all one shape: the offset, the value

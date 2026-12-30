@@ -2,30 +2,25 @@
 // tests/wasm-spec/core.json.gz. Needed only to renew that file; running it
 // needs nothing but the binary (tools/conformance/run_wasm_spec.py).
 //
-//   node wasm_spec_convert.mjs WABT_DIR SPEC_CORE_DIR OUT.json.gz [FEATURES] [PREFIX]
+//   node wasm_spec_convert.mjs WABT_DIR SPEC_CORE_DIR OUT.json.gz [FEATURES]
 //
-// WABT_DIR is an unpacked `wabt` or `watr` npm package: it assembles the module
-// texts. (`wabt` 1.0.39 omits the memory index of an active data segment, so
-// `multi-memory.json.gz` is assembled with `watr`.) This file splits the
-// scripts into commands and turns constants into bits.
+// WABT_DIR is an unpacked `wabt` npm package: it assembles the module texts.
+// This file splits the scripts into commands and turns constants into bits.
 //
 // FEATURES is a comma-separated list of the proposal features wabt must allow
 // while it assembles, for a suite that is a proposal's own (the core suite needs
 // none and keeps `simd` off): `tail_call` turns on `return_call` and
 // `return_call_indirect`, which is how tests/wasm-spec/tail-call.json.gz was
 // made.
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
 
-const [wabtDir, coreDir, outFile, featureList, keyPrefix = ""] = process.argv.slice(2);
+const [wabtDir, coreDir, outFile, featureList] = process.argv.slice(2);
 const features = { simd: false };
 for (const name of (featureList || "").split(",").filter(Boolean)) features[name] = true;
-const watrPath = resolve(wabtDir, "watr.js");
-const watr = existsSync(watrPath) ? await import(pathToFileURL(watrPath).href) : null;
-const wabt = watr ? null : await createRequire(import.meta.url)(resolve(wabtDir, "index.js"))();
+const wabt = await createRequire(import.meta.url)(resolve(wabtDir, "index.js"))();
 
 // A node is a string (atom), {s: Buffer} (string) or {l: [...], line, a, b}.
 function read(src) {
@@ -81,7 +76,6 @@ function read(src) {
 }
 
 function assemble(text) {
-    if (watr) return Buffer.from(watr.compile(text));
     // One character for each UTF-8 byte: wabt.js keeps only the low byte of each.
     const module = wabt.parseWat("x.wat", Buffer.from(text).toString("latin1"), features);
     try { return Buffer.from(module.toBinary({}).buffer); } finally { module.destroy(); }
@@ -155,7 +149,7 @@ for (const file of readdirSync(coreDir).filter((f) => f.endsWith(".wast")).sort(
     }
     total += commands.length;
     if (!commands.length) continue;
-    files.push(`${JSON.stringify(keyPrefix + file)}: [\n${commands.map((c) => JSON.stringify(c)).join(",\n")}\n]`);
+    files.push(`${JSON.stringify(file)}: [\n${commands.map((c) => JSON.stringify(c)).join(",\n")}\n]`);
 }
 writeFileSync(outFile, gzipSync(`{\n${files.join(",\n")}\n}\n`, { level: 9 }));
 console.log(`${total} commands; ${skippedText} tests of the text format left out`);

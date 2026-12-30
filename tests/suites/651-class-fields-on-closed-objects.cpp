@@ -13,16 +13,13 @@
 //
 // A private name is not a property. §7.3.14 PrivateFieldAdd and §7.3.16
 // PrivateMethodAdd look in the object's [[PrivateElements]] -- not in its
-// property table -- and refuse two things: the *same name twice* (an object a
-// parent constructor handed back (`return o`) is branded once, and a second
-// `new C(o)` with it is a TypeError), and -- since #1679 -- a non-extensible
-// receiver (step 2: "If O.[[Extensible]] is false, throw"), which the pinned
-// nonextensible files require and suite 1679 covers. Phase 651 measured Node
-// installing onto closed objects and deferred the pinned cases; #1679 is
-// that deferred change. The engine had no step 1 at all: the second
-// construction overwrote the slot, with a silent yes where the language
-// throws, in the same code that had just been made to refuse fields on
-// closed objects -- and the two rules pull in opposite directions, which is
+// property table -- so a closed or frozen object takes a field perfectly well,
+// and what they refuse is the *same name twice*: an object a parent
+// constructor handed back (`return o`) is branded once, and a second
+// `new C(o)` with it is a TypeError. The engine had no step 1 at all: the
+// second construction overwrote the slot, with a silent yes where the
+// language throws, in the same code that had just been made to refuse fields
+// on closed objects -- and the two rules pull in opposite directions, which is
 // why they are one suite.
 //
 // The expectations here were taken from Node running the same expressions.
@@ -94,30 +91,28 @@ TEST(class_fields_on_closed_objects_and_private_names_installed_twice) {
         return new D().y === 1;
     });
 
-    // §7.3.14 PrivateFieldAdd steps 1-2 and §7.3.16 PrivateMethodAdd: the
-    // slot is the object's [[PrivateElements]], not a property, but since
-    // #1679 a non-extensible receiver refuses the element (step 2), as does
-    // a name the object already carries (step 1). Suite 1679 covers the
-    // initializer-seals-`this` and return-override shapes.
-    check('a private field on a closed object is refused (#1679)', function () {
+    // §7.3.14 PrivateFieldAdd step 1 and §7.3.16 PrivateMethodAdd step 1: the
+    // slot is the object's [[PrivateElements]], not a property, so a closed
+    // object still takes it; a name it already carries does not.
+    check('a private field on a closed object is installed', function () {
         class B { constructor() { Object.preventExtensions(this); } }
         class D extends B { #p = 1; peek() { return this.#p; } }
-        return typeError(function () { new D(); });
+        return new D().peek() === 1;
     });
-    check('a private field with no initialiser on a closed object is refused', function () {
+    check('a private field with no initialiser on a closed object', function () {
         class B { constructor() { Object.preventExtensions(this); } }
         class D extends B { #p; peek() { return this.#p; } }
-        return typeError(function () { new D(); });
+        return new D().peek() === undefined;
     });
-    check('a private field on a frozen object is refused', function () {
+    check('a private field on a frozen object is installed', function () {
         class B { constructor() { Object.freeze(this); } }
         class D extends B { #p = 5; peek() { return this.#p; } }
-        return typeError(function () { new D(); });
+        return new D().peek() === 5;
     });
-    check('a private method on a closed object is refused', function () {
+    check('a private method on a closed object is installed', function () {
         class B { constructor() { Object.preventExtensions(this); } }
         class D extends B { #m() { return 3; } peek() { return this.#m(); } }
-        return typeError(function () { new D(); });
+        return new D().peek() === 3;
     });
     check('a second construction of the same object throws (field)', function () {
         class A { constructor(o) { return o; } }

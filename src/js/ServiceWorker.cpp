@@ -694,7 +694,7 @@ void finish_with_worker_response(const std::shared_ptr<FetchDispatchState>& disp
     out.status = response->status;
     out.status_text = response->status_text;
     out.url = response->url;
-    if (response->headers) out.headers = response->headers->to_map();
+    if (response->headers) out.headers = response->headers->map;
     const auto body = response->body;
     if (!body || !body->present) {
         finish_fetch_dispatch(dispatch, SWInterceptOutcome::Responded, out);
@@ -1292,7 +1292,7 @@ void sw_thread_main(std::shared_ptr<SWWorkerRecord> worker,
             req->url = reqdata.url;
             req->method = reqdata.method;
             req->headers = std::make_shared<HeadersObject>();
-            req->headers->assign_from_map(reqdata.headers);
+            req->headers->map = reqdata.headers;
             if (!reqdata.body.empty()) {
                 req->body->present = true;
                 req->body->bytes = reqdata.body;
@@ -2091,7 +2091,7 @@ JsValue container_register(const std::shared_ptr<SWContainerState>& state,
             // The widest scope this script may claim.
             std::string allowed_path = path_of(with_path(script, dir_segments(script)));
             if (response->headers) {
-                if (const std::string* header = header_get(response->headers->to_map(), "service-worker-allowed")) {
+                if (const std::string* header = header_get(response->headers->map, "service-worker-allowed")) {
                     Url allowed;
                     if (!Url::parse(*header, script.href(true), allowed)) {
                         Promise::reject(pdata, type_error_value(

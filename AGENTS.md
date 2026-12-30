@@ -101,14 +101,6 @@ run passed on. With no watch on, a finished one waits for the next.
    before**: while a watch is on, the pull request can be taken from that
    moment, as it is. **Read #N's comments again before every push**: the take
    can arrive while you work, and a moved head leaves its lot (#1555, 29 December).
-   **Take the `WIP:` off with the API, and read it back**: in a sandbox `gh pr edit`
-   fails outright — exit 1, "GraphQL: Projects (classic) is being deprecated", and
-   nothing changed, title or body. It reads as a notice about a feature you are not
-   touching, and `gh pr edit … | tail -2` reports the pipeline's status while
-   `>/dev/null 2>&1` drops it: #1616 went into a lot finished, green, un-drafted and
-   still titled `WIP:`, which is no claim on a watch. `gh api -X PATCH
-   "repos/{owner}/{repo}/pulls/N" -f title='…'`, and `gh pr view N --json
-   title,isDraft` before you call it finished.
    - **`do not merge: …`** #N is taken as it is, by the watch that is on
      or by the next. Push nothing more to it, not an empty commit "to start
      CI" either, and do not merge `main` into it, however far `main` has
@@ -676,7 +668,6 @@ was when the last watch ended.
 | | | | |
 | ~~**Eleven rows of "Open tasks" are done, and the table still says open**~~ **Done in #1590** ([task](docs/tasks/1574-eleven-rows-of-open-tasks-are-done.md)) | | | |
 | ~~**Five more rows of "Open tasks" are done, and the table still says open**~~ **Done in #1619** ([task](docs/tasks/1619-five-more-rows-of-open-tasks-are-done.md)) | | | |
-| ~~**Four more rows of "Open tasks" are done, and the table still says open**~~ **Done in #1643** ([task](docs/tasks/1643-four-more-rows-of-open-tasks-are-done.md)) | | | |
 | | | | |
 | ~~**`ARCHITECTURE.md`'s Known gaps contradicts the tree in four clauses**~~ **Done in #1479** ([task](docs/tasks/1443-the-frozen-known-gaps-list-contradicts-the-tree.md)) | | | |
 | | | | |
@@ -688,7 +679,7 @@ was when the last watch ended.
 | | | | |
 | **`justify-content: start` and `normal` share one value, so `start` stretches auto tracks** ([task](docs/tasks/1661-justify-start-and-normal-share-one-value.md)) | | | |
 | | | | |
-| ~~**An empty item with no width is stretched under `justify-items: center`**~~ **Done in Phase 1675** ([phase](docs/phases/1675-an-auto-grid-item-is-as-wide-as-its-content.md), [finding](docs/findings/1675-the-grid-sized-an-auto-item-to-its-track.md)) ([task](docs/tasks/1661-justify-items-centres-an-empty-auto-item.md)) | | | |
+| **An empty item with no width is stretched under `justify-items: center`** ([task](docs/tasks/1661-justify-items-centres-an-empty-auto-item.md)) | | | |
 | | | | |
 | ~~**Response.error(), Response.redirect() and Response.json() are missing**~~ **Done in Phase 1627** ([phase](docs/phases/1627-response-error-redirect-and-json-answer-what-the-browser-does.md), [finding](docs/findings/1627-response-statics-were-not-functions.md)) ([task](docs/tasks/1627-response-error-redirect-and-json-are-missing.md)) | | | |
 | | | | |
@@ -713,8 +704,6 @@ was when the last watch ended.
 | ~~**A sticky box sticks to its scrollport**~~ **Done in Phase 1367** — `position: sticky` is a `Position`, in flow and a layer, shifted into its scrollport's view rectangle and clamped to its containing block ([phase](docs/phases/1367-a-sticky-box-sticks-to-its-scrollport.md), [finding](docs/findings/1367-sticky-was-a-word-the-cascade-dropped.md)) ([task](docs/tasks/1367-a-sticky-box-sticks-to-its-scrollport.md)) | | | |
 | | | | |
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
-| | | | |
-| **A url token that holds a parenthesis ends the declaration that holds it** ([task](docs/tasks/1656-a-url-token-that-holds-a-paren-is-refused.md)) | | | |
 | | | | |
 | **Comment token boundaries outside concrete margin separators** ([task](docs/tasks/1315-comment-token-boundaries.md)) | | | |
 | | | | |
@@ -794,15 +783,13 @@ was when the last watch ended.
 | | | | |
 | **The harness's evalScript runs a script** ([task](docs/tasks/1532-the-harnesss-evalscript-runs-a-script.md)) | | | |
 | | | | |
-| **A DataView whose buffer shrank beneath it answers 0 from byteLength and byteOffset** ([task](docs/tasks/1686-a-dataviews-length-answers-zero-when-out-of-bounds.md)) | | | |
-| | | | |
 | **The refused `delete` and its message are done since Phase 123** ([task](docs/tasks/the-refused-delete-and-its-message-are-done-since-phase-123.md)) — done in [Phase 1094](docs/phases/1094-a-refused-delete-names-its-object.md) | | | |
 | | | | |
 | **An array method no longer copies its receiver, since Phase 129** ([task](docs/tasks/an-array-method-no-longer-copies-its-receiver-since-phase.md)) | | | |
 | | | | |
 | **An array's places are not counted by the collector's threshold** ([task](docs/tasks/1051-an-array-s-places-are-not-counted-by-the-collector.md)) | | | |
 | | | | |
-| ~~**`AggregateError` exists since Phase 285**~~ **Done in Phases 285 and 1330** ([phase](docs/phases/285-an-error-that-collects.md), [phase](docs/phases/1330-a-function-carries-its-realm.md)) ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
+| **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
 | | | | |
 | **A definition names the function it makes, and a spread of a method definition's `name` was `[object Object]`.** ([task](docs/tasks/a-definition-names-the-function-it-makes-and-a-spread-of-a.md)) | | | |
 | | | | |
@@ -891,7 +878,7 @@ was when the last watch ended.
 | | | | |
 | **Canvas shadows exist since Phase 391; since Phase 677 the capture keeps off-canvas pixels and the blur buffer is the capture's bounding box plus the blur's reach; since Phase 693 the filter reads the same off-canvas sources over a plane covering canvas and every source band.** ([task](docs/tasks/canvas-shadows-exist-since-phase-391.md)) | | | |
 | | | | |
-| **Audio/Video (`HTMLMediaElement`, `MediaSource`, Web Audio), WebCodecs/WebGL 1/2 — measured since 229; MP4/Ogg 1464, WebM 1505, MP3 1537, MPEG-TS 1566, graded 1624, layers I/II decode 1567, MPEG-PS 1591, unbounded PES since 1636** ([task](docs/tasks/audio-video-htmlmediaelement-mediasource-web-audio.md)) | `src/render/Mp4Container.cpp`, `src/render/OggContainer.cpp`, `src/render/WebmContainer.cpp`, `src/render/Mp3Container.cpp`, `src/render/MpegTsContainer.cpp`, `src/render/MediaAudioCodecs.cpp`, `src/render/MpegPsContainer.cpp` | [phase 1464](docs/phases/1464-media-container-demux.md) | PCM matches ffmpeg; MPEG audio within an s16 step; TS graded three ways; rest refuses w/ reasons |
+| **Audio/Video (`HTMLMediaElement`, `MediaSource`, Web Audio), WebCodecs and WebGL 1/2 — measured since Phase 229; MP4/Ogg since 1464, WebM 1505, MP3 1537, MPEG-TS 1566 and graded since 1624, layers I/II decode 1567, MPEG-PS 1591** ([task](docs/tasks/audio-video-htmlmediaelement-mediasource-web-audio.md)) | `src/render/Mp4Container.cpp`, `src/render/OggContainer.cpp`, `src/render/WebmContainer.cpp`, `src/render/Mp3Container.cpp`, `src/render/MpegTsContainer.cpp`, `src/render/MediaAudioCodecs.cpp`, `src/render/MpegPsContainer.cpp` | [phase 1464](docs/phases/1464-media-container-demux.md) | PCM matches ffmpeg; MPEG audio within an s16 step; TS graded three ways; rest refuses with reasons |
 | | | | |
 | **WebRTC does not exist** ([task](docs/tasks/1368-webrtc-does-not-exist.md)) | | | |
 | | | | |
@@ -961,7 +948,7 @@ was when the last watch ended.
 | | | | |
 | **A box under `scale`, `translate`, `zoom`, `clip-path`, `clip`, `filter`, `mask-image` or a paused animation is painted as if the rule were not there** ([task](docs/tasks/1123-scale-clip-path-filter-and-mask-change-nothing-in-the-picture.md)) | | | |
 | | | | |
-| ~~**A float, a box with `overflow` other than `visible` and an inline-block grow to their lowest float although they have a height of their own**~~ **Done in Phase 1183** ([phase](docs/phases/1183-a-box-with-a-height-of-its-own-keeps-it.md)) ([task](docs/tasks/1156-a-box-with-a-height-of-its-own-grows-to-its-lowest-float.md)) | | | |
+| **A float, a box with `overflow` other than `visible` and an inline-block grow to their lowest float although they have a height of their own** ([task](docs/tasks/1156-a-box-with-a-height-of-its-own-grows-to-its-lowest-float.md)) | | | |
 | | | | |
 | **A line is only as high as the inline-flex or inline-grid on it** ([task](docs/tasks/1151-a-line-is-only-as-high-as-the-inline-flex-or-grid-on-it.md)) | | | |
 | | | | |
@@ -984,16 +971,14 @@ was when the last watch ended.
 | | | | |
 | **scrollIntoView: transformed geometry and asynchronous boundaries** ([task](docs/tasks/1373-scroll-into-view-boundaries.md)) | | | |
 | | | | |
-| ~~**The `Error.prototype.stack` setter does not ask a proxy receiver, and compares against the wrong realm's prototype**~~ **Done in Phase 1448** ([phase](docs/phases/1448-the-stack-setter-asks-the-receiver-first.md)) ([task](docs/tasks/1448-the-error-stack-setter-does-not-ask-a-proxy-receiver.md)) | src/js/JsOps.cpp | [phase 1448](docs/phases/1448-the-stack-setter-asks-the-receiver-first.md), [finding 1448](docs/findings/1448-the-stack-setter-compared-against-the-wrong-realm-and-skipped-the-proxy.md) | 5 test262 tests in built-ins/Error gained (93/93); realm A's setter on realm B's Error.prototype recursed to a RangeError, and a proxy receiver's traps never fired |
+| **The `Error.prototype.stack` setter does not ask a proxy receiver, and compares against the wrong realm's prototype** ([task](docs/tasks/1448-the-error-stack-setter-does-not-ask-a-proxy-receiver.md)) | src/js/JsOps.cpp | [phase 1448](docs/phases/1448-the-stack-setter-asks-the-receiver-first.md), [finding 1448](docs/findings/1448-the-stack-setter-compared-against-the-wrong-realm-and-skipped-the-proxy.md) | 5 test262 tests in built-ins/Error gained (93/93); realm A's setter on realm B's Error.prototype recursed to a RangeError, and a proxy receiver's traps never fired |
 | | | | |
 | **An error a built-in throws belongs to the built-in's realm, and a call gives the caller's realm back** ([task](docs/tasks/1530-an-error-a-built-in-throws-belongs-to-the-built-ins-realm.md)) | src/js/JsValue.cpp, include/litebird/js/JsOps.hpp | [phase 1530](docs/phases/1530-a-call-runs-in-the-realm-of-the-function-it-calls.md), [finding 1530](docs/findings/1530-the-realm-a-call-ran-in-was-whichever-ran-last.md) | 4 test262 tests in the graded set gained (15,639 → 15,643), 0 lost: a built-in never made its own realm current, and a script function's was never given back |
 | | | | |
-| ~~**A native called from another realm runs in the caller's realm**~~ **Done in Phases 1530 and 1585** ([phase](docs/phases/1530-a-call-runs-in-the-realm-of-the-function-it-calls.md), [phase](docs/phases/1585-the-mirror-of-the-call-realm-rule.md)) ([task](docs/tasks/1530-a-native-called-from-another-realm-runs-in-the-callers.md)) | src/js/JsValue.cpp | | the page's `JSON.parse` and `Object.assign` throw the frame's error when a frame calls them, found and not fixed by Phase 1530; the other direction is fixed and measured |
+| **A native called from another realm runs in the caller's realm** ([task](docs/tasks/1530-a-native-called-from-another-realm-runs-in-the-callers.md)) | src/js/JsValue.cpp | | the page's `JSON.parse` and `Object.assign` throw the frame's error when a frame calls them, found and not fixed by Phase 1530; the other direction is fixed and measured |
 | | | | |
 | ~~**A private name minted in another realm is the same slot**~~ **Done in Phase 1490** ([phase](docs/phases/1490-private-brand-is-not-shared-between-realms.md)) ([task](docs/tasks/1490-a-private-name-minted-in-another-realm-is-the-same-slot.md)) | include/litebird/js/JsInterpreter.hpp | [phase 1490](docs/phases/1490-private-brand-is-not-shared-between-realms.md), [finding 1490](docs/findings/1490-the-serial-reset-in-every-realm-so-two-realms-minted-one-brand.md) | 10 test262 realm brand-check tests gained; each realm's first class minted serial 1, so two realms' `#m` were one slot and the brand check waved foreign instances through |
 | | | | |
 | **Decorators did not parse at all** ([task](docs/tasks/1571-decorators-did-not-parse.md)) | src/js/JsParser.cpp, src/js/JsLexer.cpp, include/litebird/js/JsParser.hpp, include/litebird/js/JsLexer.hpp | [phase 1571](docs/phases/1571-decorator-syntax-parses.md), [finding 1571](docs/findings/1571-every-at-sign-was-an-invalid-token.md) | 20 test262 decorator syntax tests gained (15,645 → 15,665); the DecoratorList grammar parses and is retained on class/member nodes — evaluating the decorators is the class evaluator's follow-up |
 | | | | |
 | **Accessor fields did not parse** ([task](docs/tasks/accessor-fields-did-not-parse.md)) | | | |
-| | | | |
-| ~~**Private elements installed on closed objects**~~ **Done in Phase 1679** — extensible check in `JsValue::define_private`/`define_private_accessor`, reversing Phase 651's deferral ([phase](docs/phases/1679-private-elements-refuse-non-extensible-objects.md), [finding](docs/findings/1679-a-measured-deviation-is-a-debt-the-pin-names.md)) ([task](docs/tasks/1679-private-elements-installed-on-closed-objects.md)) | src/js/JsValue.cpp | [phase 1679](docs/phases/1679-private-elements-refuse-non-extensible-objects.md), [finding 1679](docs/findings/1679-a-measured-deviation-is-a-debt-the-pin-names.md) | 2 graded tests gained (15,669 → 15,671); annexB unchanged |

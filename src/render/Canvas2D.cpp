@@ -4088,23 +4088,20 @@ void CanvasRenderingContext2D::replay_captured() {
     // transparent gradient (or a transparent image).
     const double saved_global_alpha = global_alpha;
     global_alpha = 1.0f; // capture has already applied it to each pixel
-    // Pointwise color filters preserve the captured alpha. A single opacity
-    // filter scales it once, wherever it appears among those color filters.
-    // Multiple opacities and spatial filters retain their previous path.
-    const FilterFunction* opacity_filter = nullptr;
-    bool pointwise = !filter_list.empty();
-    for (const FilterFunction& filter : filter_list) {
-        if (filter.type == FilterType::Opacity && !opacity_filter) {
-            opacity_filter = &filter;
-        } else if (filter.type != FilterType::Brightness && filter.type != FilterType::Contrast &&
-                   filter.type != FilterType::Grayscale && filter.type != FilterType::Sepia &&
-                   filter.type != FilterType::Invert && filter.type != FilterType::HueRotate &&
-                   filter.type != FilterType::Saturate) {
-            pointwise = false;
-            break;
-        }
-    }
-    const bool shadow_passes = shadow_color.a != 0 && (!filter_is_active() || pointwise);
+    // A single opacity filter changes the alpha from which a shadow is cast.
+    // A chain of pointwise colour filters changes RGB but preserves alpha at
+    // every step, so its shadow can still use the captured source silhouette.
+    // Chains containing opacity or spatial filters keep their previous path.
+    const bool single_filter = filter_list.size() == 1;
+    const bool opacity_only = single_filter && filter_list[0].type == FilterType::Opacity;
+    const bool color_only = !filter_list.empty() &&
+        std::all_of(filter_list.begin(), filter_list.end(), [](const FilterFunction& filter) {
+            return filter.type == FilterType::Brightness || filter.type == FilterType::Contrast ||
+                   filter.type == FilterType::Grayscale || filter.type == FilterType::Sepia ||
+                   filter.type == FilterType::Invert || filter.type == FilterType::HueRotate ||
+                   filter.type == FilterType::Saturate;
+        });
+    const bool shadow_passes = shadow_color.a != 0 && (!filter_is_active() || opacity_only || color_only);
     const bool paints_shadow = shadow_blur != 0.0 || shadow_offset_x != 0.0 || shadow_offset_y != 0.0;
     // Replay the primitive through the normal compositing path. The captured
     // alpha already incorporates the source alpha, coverage and global alpha.
@@ -4204,10 +4201,11 @@ void CanvasRenderingContext2D::replay_captured() {
                                        filter_list);
         }
     }
-    // The source has already been filtered into `pixels` above. Scale the
-    // alpha used by paint_shadow too, including off-canvas source pixels.
-    if (pointwise && opacity_filter && shadow_color.a != 0) {
-        const float opacity = std::clamp(opacity_filter->amount, 0.0f, 1.0f);
+    // The source has already been filtered into `pixels` above. For the
+    // opacity-only case, filter the captured alpha used by paint_shadow too,
+    // including the off-canvas pixels that can cast back onto the bitmap.
+    if (opacity_only && shadow_color.a != 0) {
+        const float opacity = std::clamp(filter_list[0].amount, 0.0f, 1.0f);
         const auto scale_alpha = [opacity](uint32_t pixel) {
             Color c = Color::from_argb(pixel);
             c.a = static_cast<uint8_t>(std::round(static_cast<float>(c.a) * opacity));

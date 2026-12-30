@@ -73,22 +73,6 @@ pack dialect, graded against FFmpeg's own reported offsets and
 stamps) and builder-crafted streams are its grading for now. The
 compressed codecs themselves and the HTMLMediaElement wiring for
 these containers are still open.
-**#1636** (29 December 2026) reads the program stream's unbounded
-PES packets (PES_packet_length 0) that Phase 1591 refused: the PES
-header in its first pack, coded segments across the pack headers
-that follow (themselves parsed, marker-checked and counted), one
-sample with its PTS/DTS stamps, its coded `payload_size` excluding
-the pack headers inside its span and its `pes_size` spanning them,
-ending at the pack whose following item is a new top-level item or
-at the file's end
-([`docs/phases/1636-unbounded-pes-across-packs.md`](docs/phases/1636-unbounded-pes-across-packs.md),
-[finding 1636](docs/findings/1636-the-unbounded-packet-ends-at-a-pack-boundary.md));
-FFmpeg's muxer never writes the unbounded form and its demuxer
-resynchronises past it, so the grading is builder-crafted streams
-against the specification's pack arithmetic, recorded in the
-finding. The program stream's oracle grading, Layer III, the
-compressed codecs themselves and the HTMLMediaElement wiring for
-these containers are still open.
 
 **#1567** (29 December 2026) lands the compressed-codecs half's first
 piece — the codec the demux pieces kept refusing: MPEG audio Layers I
@@ -114,9 +98,9 @@ ffmpeg-muxed TS, and four refusals) in its own manifest
 gains an independent TS parser and grows to 286/286
 ([`docs/phases/1624-ts-demux.md`](docs/phases/1624-ts-demux.md),
 [finding 1624](docs/findings/1624-a-crc-that-verified-itself.md)).
-Layer III, the low-sampling-frequency extension's tables, the
-program stream's oracle grading, and the HTMLMediaElement wiring
-for these containers are still open.
+MPEG-PS landed in #1591 (whose media_check/oracle wiring stays open, as
+do Layer III, the low-sampling-frequency extension's tables, and the
+HTMLMediaElement wiring).
 
 ## Files
 

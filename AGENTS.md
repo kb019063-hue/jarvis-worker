@@ -668,6 +668,7 @@ was when the last watch ended.
 | | | | |
 | ~~**Eleven rows of "Open tasks" are done, and the table still says open**~~ **Done in #1590** ([task](docs/tasks/1574-eleven-rows-of-open-tasks-are-done.md)) | | | |
 | ~~**Five more rows of "Open tasks" are done, and the table still says open**~~ **Done in #1619** ([task](docs/tasks/1619-five-more-rows-of-open-tasks-are-done.md)) | | | |
+| ~~**Four more rows of "Open tasks" are done, and the table still says open**~~ **Done in #1643** ([task](docs/tasks/1643-four-more-rows-of-open-tasks-are-done.md)) | | | |
 | | | | |
 | ~~**`ARCHITECTURE.md`'s Known gaps contradicts the tree in four clauses**~~ **Done in #1479** ([task](docs/tasks/1443-the-frozen-known-gaps-list-contradicts-the-tree.md)) | | | |
 | | | | |
@@ -789,7 +790,7 @@ was when the last watch ended.
 | | | | |
 | **An array's places are not counted by the collector's threshold** ([task](docs/tasks/1051-an-array-s-places-are-not-counted-by-the-collector.md)) | | | |
 | | | | |
-| **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
+| ~~**`AggregateError` exists since Phase 285**~~ **Done in Phases 285 and 1330** ([phase](docs/phases/285-an-error-that-collects.md), [phase](docs/phases/1330-a-function-carries-its-realm.md)) ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
 | | | | |
 | **A definition names the function it makes, and a spread of a method definition's `name` was `[object Object]`.** ([task](docs/tasks/a-definition-names-the-function-it-makes-and-a-spread-of-a.md)) | | | |
 | | | | |
@@ -948,7 +949,7 @@ was when the last watch ended.
 | | | | |
 | **A box under `scale`, `translate`, `zoom`, `clip-path`, `clip`, `filter`, `mask-image` or a paused animation is painted as if the rule were not there** ([task](docs/tasks/1123-scale-clip-path-filter-and-mask-change-nothing-in-the-picture.md)) | | | |
 | | | | |
-| **A float, a box with `overflow` other than `visible` and an inline-block grow to their lowest float although they have a height of their own** ([task](docs/tasks/1156-a-box-with-a-height-of-its-own-grows-to-its-lowest-float.md)) | | | |
+| ~~**A float, a box with `overflow` other than `visible` and an inline-block grow to their lowest float although they have a height of their own**~~ **Done in Phase 1183** ([phase](docs/phases/1183-a-box-with-a-height-of-its-own-keeps-it.md)) ([task](docs/tasks/1156-a-box-with-a-height-of-its-own-grows-to-its-lowest-float.md)) | | | |
 | | | | |
 | **A line is only as high as the inline-flex or inline-grid on it** ([task](docs/tasks/1151-a-line-is-only-as-high-as-the-inline-flex-or-grid-on-it.md)) | | | |
 | | | | |
@@ -971,11 +972,11 @@ was when the last watch ended.
 | | | | |
 | **scrollIntoView: transformed geometry and asynchronous boundaries** ([task](docs/tasks/1373-scroll-into-view-boundaries.md)) | | | |
 | | | | |
-| **The `Error.prototype.stack` setter does not ask a proxy receiver, and compares against the wrong realm's prototype** ([task](docs/tasks/1448-the-error-stack-setter-does-not-ask-a-proxy-receiver.md)) | src/js/JsOps.cpp | [phase 1448](docs/phases/1448-the-stack-setter-asks-the-receiver-first.md), [finding 1448](docs/findings/1448-the-stack-setter-compared-against-the-wrong-realm-and-skipped-the-proxy.md) | 5 test262 tests in built-ins/Error gained (93/93); realm A's setter on realm B's Error.prototype recursed to a RangeError, and a proxy receiver's traps never fired |
+| ~~**The `Error.prototype.stack` setter does not ask a proxy receiver, and compares against the wrong realm's prototype**~~ **Done in Phase 1448** ([phase](docs/phases/1448-the-stack-setter-asks-the-receiver-first.md)) ([task](docs/tasks/1448-the-error-stack-setter-does-not-ask-a-proxy-receiver.md)) | src/js/JsOps.cpp | [phase 1448](docs/phases/1448-the-stack-setter-asks-the-receiver-first.md), [finding 1448](docs/findings/1448-the-stack-setter-compared-against-the-wrong-realm-and-skipped-the-proxy.md) | 5 test262 tests in built-ins/Error gained (93/93); realm A's setter on realm B's Error.prototype recursed to a RangeError, and a proxy receiver's traps never fired |
 | | | | |
 | **An error a built-in throws belongs to the built-in's realm, and a call gives the caller's realm back** ([task](docs/tasks/1530-an-error-a-built-in-throws-belongs-to-the-built-ins-realm.md)) | src/js/JsValue.cpp, include/litebird/js/JsOps.hpp | [phase 1530](docs/phases/1530-a-call-runs-in-the-realm-of-the-function-it-calls.md), [finding 1530](docs/findings/1530-the-realm-a-call-ran-in-was-whichever-ran-last.md) | 4 test262 tests in the graded set gained (15,639 → 15,643), 0 lost: a built-in never made its own realm current, and a script function's was never given back |
 | | | | |
-| **A native called from another realm runs in the caller's realm** ([task](docs/tasks/1530-a-native-called-from-another-realm-runs-in-the-callers.md)) | src/js/JsValue.cpp | | the page's `JSON.parse` and `Object.assign` throw the frame's error when a frame calls them, found and not fixed by Phase 1530; the other direction is fixed and measured |
+| ~~**A native called from another realm runs in the caller's realm**~~ **Done in Phases 1530 and 1585** ([phase](docs/phases/1530-a-call-runs-in-the-realm-of-the-function-it-calls.md), [phase](docs/phases/1585-the-mirror-of-the-call-realm-rule.md)) ([task](docs/tasks/1530-a-native-called-from-another-realm-runs-in-the-callers.md)) | src/js/JsValue.cpp | | the page's `JSON.parse` and `Object.assign` throw the frame's error when a frame calls them, found and not fixed by Phase 1530; the other direction is fixed and measured |
 | | | | |
 | ~~**A private name minted in another realm is the same slot**~~ **Done in Phase 1490** ([phase](docs/phases/1490-private-brand-is-not-shared-between-realms.md)) ([task](docs/tasks/1490-a-private-name-minted-in-another-realm-is-the-same-slot.md)) | include/litebird/js/JsInterpreter.hpp | [phase 1490](docs/phases/1490-private-brand-is-not-shared-between-realms.md), [finding 1490](docs/findings/1490-the-serial-reset-in-every-realm-so-two-realms-minted-one-brand.md) | 10 test262 realm brand-check tests gained; each realm's first class minted serial 1, so two realms' `#m` were one slot and the brand check waved foreign instances through |
 | | | | |

@@ -93,6 +93,19 @@ def report_file(path: str, text: str) -> int:
     return len(sites)
 
 
+def hunk_start(header: str) -> int:
+    """The line number the first added line of a diff hunk carries.
+
+    `@@ -a,b +c,d @@` puts the removed side first, and reading that field for a
+    brand-new file reports line 0, which is a real address in no editor. The `+c,d`
+    side is the one that matches the file as it will exist."""
+    for part in header.split():
+        if part.startswith("+"):
+            return int(part[1:].split(",")[0])
+    return 0
+
+
+
 def added_lines(ref: str) -> list[tuple[str, int, str]]:
     """(file, line number, text) for every line this checkout adds against `ref`.
 
@@ -112,8 +125,7 @@ def added_lines(ref: str) -> list[tuple[str, int, str]]:
             if name.startswith("b/"):
                 name = name[2:]
         elif line.startswith("@@ "):
-            head = line.split()[1]                     # -a,b
-            number = int(head.lstrip("-").split(",")[0])
+            number = hunk_start(line)
         elif line.startswith("+") and not line.startswith("+++"):
             out.append((name, number, line[1:]))
             number += 1
@@ -148,6 +160,11 @@ def self_test() -> int:
         good.append(len(scan(mended)) == 0 and mended.replace(SEPARATOR, "") == sample)
     good.append(len(scan(mended)) == 0)
     print(f"  {'ok  ' if good[-1] else 'FAIL'}  {'mend clears and is invisible when stripped':52s}")
+    heads = [hunk_start("@@ -0,0 +1,3 @@"), hunk_start("@@ -42,7 +8,9 @@"),
+             hunk_start("@@ -1 +1,2 @@")]
+    good.append(heads == [1, 8, 1])
+    print(f"  {'ok  ' if heads == [1, 8, 1] else 'FAIL'}  "
+          f"{'hunk header reads the added side':52s} {heads}")
     good.append(SEPARATOR in mend("a " + B + "uZZ b"))
     print(f"  {'ok  ' if good[-1] else 'FAIL'}  {'mend writes the separator after the run':52s}")
     failed = good.count(False)

@@ -668,6 +668,7 @@ was when the last watch ended.
 | | | | |
 | ~~**Eleven rows of "Open tasks" are done, and the table still says open**~~ **Done in #1590** ([task](docs/tasks/1574-eleven-rows-of-open-tasks-are-done.md)) | | | |
 | ~~**Five more rows of "Open tasks" are done, and the table still says open**~~ **Done in #1619** ([task](docs/tasks/1619-five-more-rows-of-open-tasks-are-done.md)) | | | |
+| ~~**Four further rows of "Open tasks" are done, and the table still says open**~~ **Done in #1702** ([task](docs/tasks/1702-four-further-rows-of-open-tasks-are-done.md)) | | | |
 | | | | |
 | ~~**`ARCHITECTURE.md`'s Known gaps contradicts the tree in four clauses**~~ **Done in #1479** ([task](docs/tasks/1443-the-frozen-known-gaps-list-contradicts-the-tree.md)) | | | |
 | | | | |
@@ -810,7 +811,7 @@ was when the last watch ended.
 | | | | |
 | ~~**`Reflect.get` and `Reflect.set` use the receiver they are given, since Phase 414**~~ **Done in Phases 414 and 462** ([phase](docs/phases/414-the-receiver-nobody-passed.md), [phase](docs/phases/462-reflect-set-defines-on-receiver.md)) ([task](docs/tasks/reflect-get-and-reflect-set-use-the-receiver-they-are-given.md)) | | | |
 | | | | |
-| **A `JSON.parse` reviver is told the text it read, since Phase 405** ([task](docs/tasks/a-json-parse-reviver-is-told-the-text-it-read-since-phase-2.md)) | | | |
+| ~~**A `JSON.parse` reviver is told the text it read, since Phase 405**~~ **Done in Phase 405** ([phase](docs/phases/405-the-reviver-was-never-told-what-it-read.md)) ([task](docs/tasks/a-json-parse-reviver-is-told-the-text-it-read-since-phase-2.md)) | | | |
 | | | | |
 | **What an iterator still is not** ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
 | | | | |
@@ -870,11 +871,11 @@ was when the last watch ended.
 | | | | |
 | **`Path2D` exists since Phase 426** ([task](docs/tasks/path2d-exists-since-phase-426.md)) | | | |
 | | | | |
-| **A `Path2D` preserves all four `roundRect` radii since Phase 443** ([task](docs/tasks/a-path2d-preserves-all-four-roundrect-radii-since-phase-443.md)) | | | |
+| ~~**A `Path2D` preserves all four `roundRect` radii since Phase 443**~~ **Done in Phases 443, 454 and 466** ([phase](docs/phases/443-four-radii-through-a-path.md), [phase](docs/phases/454-roundrect-elliptical-radii.md), [phase](docs/phases/466-roundrect-validates-radii.md)) ([task](docs/tasks/a-path2d-preserves-all-four-roundrect-radii-since-phase-443.md)) | | | |
 | | | | |
-| **`roundRect` preserves elliptical corner radii since Phase 454** ([task](docs/tasks/roundrect-preserves-elliptical-corner-radii-since-phase-454.md)) | | | |
+| ~~**`roundRect` preserves elliptical corner radii since Phase 454**~~ **Done in Phases 454, 466 and 475** ([phase](docs/phases/454-roundrect-elliptical-radii.md), [phase](docs/phases/466-roundrect-validates-radii.md), [phase](docs/phases/475-roundrect-negative-dimensions-flip-corners.md)) ([task](docs/tasks/roundrect-preserves-elliptical-corner-radii-since-phase-454.md)) | | | |
 | | | | |
-| **Canvas shadows exist since Phase 391; since Phase 677 the capture keeps off-canvas pixels and the blur buffer is the capture's bounding box plus the blur's reach; since Phase 693 the filter reads the same off-canvas sources over a plane covering canvas and every source band.** ([task](docs/tasks/canvas-shadows-exist-since-phase-391.md)) | | | |
+| ~~**Canvas shadows exist since Phase 391; since Phase 677 the capture keeps off-canvas pixels and the blur buffer is the capture's bounding box plus the blur's reach; since Phase 693 the filter reads the same off-canvas sources over a plane covering canvas and every source band.**~~ **Done in Phases 391, 557, 677 and 700** ([phase](docs/phases/391-canvas-shadows.md), [phase](docs/phases/557-canvas-shadow-blur-gaussian.md), [phase](docs/phases/677-canvas-shadow-off-canvas-sources-and-bounding-box-blur.md), [phase](docs/phases/700-canvas-filter-reads-offcanvas-sources.md)) ([task](docs/tasks/canvas-shadows-exist-since-phase-391.md)) | | | |
 | | | | |
 | **Audio/Video (`HTMLMediaElement`, `MediaSource`, Web Audio), WebCodecs and WebGL 1/2 — since Phase 229; MP4/Ogg since 1464, WebM 1505, MP3 1537, MPEG-TS 1566 and MPEG-PS 1591, both graded since 1624/1699, layers I/II decode 1567** ([task](docs/tasks/audio-video-htmlmediaelement-mediasource-web-audio.md)) | `src/render/Mp4Container.cpp`, `src/render/OggContainer.cpp`, `src/render/WebmContainer.cpp`, `src/render/Mp3Container.cpp`, `src/render/MpegTsContainer.cpp`, `src/render/MediaAudioCodecs.cpp`, `src/render/MpegPsContainer.cpp` | [phase 1464](docs/phases/1464-media-container-demux.md) | PCM matches ffmpeg; MPEG audio within s16 step; TS/PS graded three ways; rest refuses with reasons |
 | | | | |

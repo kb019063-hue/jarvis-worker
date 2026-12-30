@@ -4,7 +4,7 @@
 // formatToParts answer below was read from Node: all three styles, both numeric
 // modes and all eight units, at the rounding and auto-word edges (2.005, 0.995,
 // 1.005) and the no-break space before short plural and narrow singular Monat.
-// ja and fr are still refused; Node answers them.
+// Other locales (zh) are refused; Node answers them.
 TEST(intl_relativetimeformat_formats_de_as_node_does) {
     using namespace litebird;
     TestPage page;
@@ -1288,8 +1288,9 @@ TEST(intl_relativetimeformat_formats_de_as_node_does) {
             eq('de tag', new Intl.RelativeTimeFormat('de').resolvedOptions().locale, 'de');
             eq('narrow options', JSON.stringify(new Intl.RelativeTimeFormat('de-DE', { style: 'narrow', numeric: 'auto' }).resolvedOptions()),
                '{"locale":"de-DE","style":"narrow","numeric":"auto","numberingSystem":"latn"}');
-            eq('refuses ja', threw(RangeError, () => new Intl.RelativeTimeFormat('ja')), 'ok');
+            eq('refuses zh', threw(RangeError, () => new Intl.RelativeTimeFormat('zh')), 'ok');
             eq('accepts fr', new Intl.RelativeTimeFormat('fr').format(1, 'day'), 'dans 1 jour');
+            eq('accepts ja', new Intl.RelativeTimeFormat('ja').format(1, 'day'), '1 日後');
             eq('unit RangeError', threw(RangeError, () => rtf('long', 'always').format(1, 'fortnight')), 'ok');
 
             if (failures.length) return 'FAIL ' + failures.join(' | ');

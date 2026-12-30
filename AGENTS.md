@@ -964,7 +964,7 @@ was when the last watch ended.
 | | | | |
 | **`letter-spacing` and `word-spacing` do not reach the terminal grid; SVG `<text>` does since Phase 1352, and since Phase 1465 a non-zero `letter-spacing` turns off the optional ligatures, so `fi` at `10px` is two glyphs and two spaces as Chromium puts it** ([phase](docs/phases/1465-a-non-zero-letter-spacing-turns-off-the-ligatures.md), [finding](docs/findings/1465-the-ligature-outlived-the-spacing.md)) ([phase](docs/phases/1352-letter-spacing-and-word-spacing-reach-svg-text.md)) ([task](docs/tasks/1320-the-rest-of-the-two-word-separations.md)) | | | |
 | | | | |
-| **SVG presentation properties do not see the cascade: a `<style>` rule for `letter-spacing`, `font-size` or `fill` reaches no SVG element** ([task](docs/tasks/1352-svg-presentation-properties-do-not-see-the-cascade.md)) | | | |
+| ~~**SVG presentation properties do not see the cascade: a `<style>` rule for `letter-spacing`, `font-size` or `fill` reaches no SVG element**~~ **Done in Phase 1700** ([phase](docs/phases/1700-a-nested-svgs-own-diagonal-is-the-percentage-basis-inside-it.md), [finding](docs/findings/1700-the-percentage-basis-was-the-roots-diagonal.md)) ([task](docs/tasks/1352-svg-presentation-properties-do-not-see-the-cascade.md)) | | | |
 | | | | |
 | | | | |
 | **scrollIntoView: transformed geometry and asynchronous boundaries** ([task](docs/tasks/1373-scroll-into-view-boundaries.md)) | | | |

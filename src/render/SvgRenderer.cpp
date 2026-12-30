@@ -2598,7 +2598,14 @@ private:
         // value actually names sibling-index()/sibling-count().
         // The viewport this element's percentage stroke lengths resolve
         // against: the nested `<svg>`'s own, or the root's (Phase 1700).
-        const SvgViewportBasis basis = basis_for(el);
+        // Asked for only when a percentage is actually resolved: a plain
+        // number, px length or keyword is the common case, and a walk to the
+        // nearest `<svg>` per element is not free on a deep tree.
+        std::optional<SvgViewportBasis> basis_holder;
+        const auto basis = [&]() -> const SvgViewportBasis& {
+            if (!basis_holder) basis_holder = basis_for(el);
+            return *basis_holder;
+        };
         std::optional<CalcContext> geometry_math;
         bool geometry_siblings = false;
         const auto geometry_context = [&](const std::string& value) -> CalcContext& {
@@ -2606,7 +2613,7 @@ private:
                 geometry_math = CalcContext{};
                 geometry_math->em = style.font_size;
                 geometry_math->rem = m_resolver.length_value("1rem", 16.0f);
-                geometry_math->percent_basis = basis.diagonal;
+                geometry_math->percent_basis = basis().diagonal;
             }
             if (!geometry_siblings) {
                 const std::string lower = to_lower_ascii(value);
@@ -2649,9 +2656,9 @@ private:
                 if (svg_spacing_number(trimmed, number, unit) && (unit.empty() || unit == "px"))
                     resolved = static_cast<float>(number);
                 else if (svg_spacing_number(trimmed, number, unit) && unit == "%")
-                    resolved = static_cast<float>(number * basis.diagonal / 100.0);
+                    resolved = static_cast<float>(number * basis().diagonal / 100.0);
                 else
-                    resolved = svg_geometry_length_value(value, geometry_context(value), basis.width, basis.height);
+                    resolved = svg_geometry_length_value(value, geometry_context(value), basis().width, basis().height);
             }
             if (!resolved || (std::string_view(property) == "stroke-width" && *resolved < 0.0f))
                 resolved = inherited_px;
@@ -2666,10 +2673,10 @@ private:
             const std::string value = paint_value("stroke-dasharray", el, style, inherited, inherited);
             std::string computed;
             std::vector<float> dash;
-            if (!svg_dasharray_resolve(value, geometry_context(value), basis.width, basis.height, computed, dash)) {
+            if (!svg_dasharray_resolve(value, geometry_context(value), basis().width, basis().height, computed, dash)) {
                 computed.clear();
                 dash.clear();
-                if (!svg_dasharray_resolve(inherited, geometry_context(inherited), basis.width, basis.height,
+                if (!svg_dasharray_resolve(inherited, geometry_context(inherited), basis().width, basis().height,
                                            computed, dash)) {
                     computed = "none";
                     dash.clear();

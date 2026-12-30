@@ -11,11 +11,3 @@ binary.wast:928  a memory index written as a longer LEB128 zero
 binary.wast:947  a memory index written as a longer LEB128 zero
 binary.wast:965  a memory index written as a longer LEB128 zero
 binary.wast:983  a memory index written as a longer LEB128 zero
-# 2.0 forbids a module from declaring or importing more than one memory.
-# Multiple memories are valid in 3.0 (Phase 1687), and these five tests are
-# gone from its suite; Node accepts all five modules too.
-imports.wast:487  a module with two memories, valid in 3.0
-imports.wast:491  a module with two memories, valid in 3.0
-imports.wast:495  a module with two memories, valid in 3.0
-memory.wast:10  a module with two memories, valid in 3.0
-memory.wast:11  a module with two memories, valid in 3.0

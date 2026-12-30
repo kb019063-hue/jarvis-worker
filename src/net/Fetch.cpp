@@ -2,7 +2,6 @@
 #include "litebird/js/DomBindings.hpp"
 #include "litebird/js/EventLoop.hpp"
 #include "litebird/js/Heap.hpp"
-#include "litebird/js/JsBuiltins.hpp"
 #include "litebird/js/JsOps.hpp"
 #include "litebird/js/Json.hpp"
 #include "litebird/js/Promise.hpp"
@@ -70,12 +69,6 @@ bool is_valid_http_token(std::string_view s) {
     return true;
 }
 
-// Fetch §2.2 "header value": a byte sequence with no NUL, LF or CR in it (the
-// observable part of the rule -- a form feed inside a value survives, which
-// tests/wpt's headers-normalize.any.js asks for by name). The check is made on
-// the *normalised* value, because normalising strips the leading and trailing
-// HTTP whitespace first: that is why appending "\rtrace" is not an invalid
-// value but a value that normalises to "trace", and then a forbidden method.
 bool is_valid_header_value(std::string_view s) {
     for (char ch : s) {
         const auto c = static_cast<unsigned char>(ch);
@@ -120,7 +113,6 @@ bool contains_forbidden_method_token(std::string_view value) {
 // constructor.prototype in the global environment).
 struct FetchRealmProtos {
     JsObject* headers_proto{nullptr};
-    JsObject* headers_iterator_proto{nullptr};
     JsObject* response_proto{nullptr};
     JsObject* request_proto{nullptr};
 };
@@ -196,22 +188,6 @@ public:
     explicit ResponseExotic(std::shared_ptr<ResponseObject> r) : response(std::move(r)) {}
     void trace(Heap& heap) override { heap.mark_value(response->body->stream); }
     std::shared_ptr<ResponseObject> response;
-};
-
-// The values a walk over a list holds while script runs beside it (the same
-// shape DomElementBindings' conversion uses): the addresses are taken when the
-// collector asks, so a vector that grew is rooted as it stands then.
-struct WalkRoots {
-    WalkRoots(std::initializer_list<const JsValue*> values) {
-        for (const JsValue* value : values) this->values.push_back(const_cast<JsValue*>(value));
-        Heap::default_heap().add_root_provider(this, [this](std::vector<JsValue*>& roots) {
-            for (JsValue* value : this->values) roots.push_back(value);
-        });
-    }
-    ~WalkRoots() { Heap::default_heap().remove_root_provider(this); }
-    WalkRoots(const WalkRoots&) = delete;
-    WalkRoots& operator=(const WalkRoots&) = delete;
-    std::vector<JsValue*> values;
 };
 
 bool is_abort_signal_js(const JsValue& val) {
@@ -562,8 +538,6 @@ bool HeadersObject::is_forbidden_request_header(std::string_view name, std::stri
     if (lower.rfind("proxy-", 0) == 0 || lower.rfind("sec-", 0) == 0) return true;
     static const std::unordered_set<std::string> kForbidden = {
         "accept-charset",
-        "available-dictionary",
-        "dictionary-id",
         "accept-encoding",
         "access-control-request-headers",
         "access-control-request-method",
@@ -594,13 +568,6 @@ bool HeadersObject::is_forbidden_request_header(std::string_view name, std::stri
     return false;
 }
 
-bool is_forbidden_response_header(std::string_view name) {
-    // Fetch §2.2.2: the names a script may not write into a response's own
-    // header list -- a page cannot set a cookie that way.
-    const std::string lower = to_lower_str(name);
-    return lower == "set-cookie" || lower == "set-cookie2";
-}
-
 bool HeadersObject::is_no_cors_safelisted_request_header(std::string_view name, std::string_view value) {
     const std::string lower = to_lower_str(name);
     if (value.size() > 128) return false;
@@ -623,301 +590,147 @@ bool HeadersObject::is_no_cors_safelisted_request_header(std::string_view name, 
     return false;
 }
 
-std::unordered_map<std::string, std::string> HeadersObject::to_map() const {
-    std::unordered_map<std::string, std::string> combined;
-    for (const auto& [name, value] : list) {
-        auto it = combined.find(name);
-        if (it == combined.end()) {
-            combined.emplace(name, value);
-        } else {
-            it->second += ", " + value;
-        }
-    }
-    return combined;
-}
-
-void HeadersObject::assign_from_map(const std::unordered_map<std::string, std::string>& entries) {
-    list.clear();
-    std::vector<std::string> names;
-    names.reserve(entries.size());
-    for (const auto& [name, _] : entries) names.push_back(name);
-    std::sort(names.begin(), names.end());
-    for (const std::string& name : names) list.emplace_back(name, entries.at(name));
-}
-
 void HeadersObject::set(std::string name, std::string val) {
     const std::string key = to_lower_str(name);
     std::string norm = normalize_header_value(val);
+    if (key == "set-cookie" || key == "set-cookie2") return;
     if (guard == HeadersGuard::Request && is_forbidden_request_header(key, norm)) return;
     if (guard == HeadersGuard::RequestNoCors && !is_no_cors_safelisted_request_header(key, norm)) return;
-    if (guard == HeadersGuard::Response && is_forbidden_response_header(key)) return;
-    remove(key);
-    list.emplace_back(std::move(key), std::move(norm));
+    map[key] = std::move(norm);
 }
 
 void HeadersObject::append(std::string name, std::string val) {
     const std::string key = to_lower_str(name);
     std::string norm = normalize_header_value(val);
+    if (key == "set-cookie" || key == "set-cookie2") return;
     if (guard == HeadersGuard::Request && is_forbidden_request_header(key, norm)) return;
-    if (guard == HeadersGuard::Response && is_forbidden_response_header(key)) return;
     if (guard == HeadersGuard::RequestNoCors) {
-        const std::string combined = has(key) ? get(key) + ", " + norm : norm;
+        auto it = map.find(key);
+        const std::string combined = (it != map.end()) ? (it->second + ", " + norm) : norm;
         if (!is_no_cors_safelisted_request_header(key, combined)) return;
+        map[key] = combined;
+        return;
     }
-    list.emplace_back(std::move(key), std::move(norm));
+    auto it = map.find(key);
+    if (it != map.end()) {
+        it->second += ", " + norm;
+    } else {
+        map[key] = std::move(norm);
+    }
 }
 
-bool HeadersObject::has(std::string_view name) const {
-    const std::string key = to_lower_str(name);
-    for (const auto& [entry_name, _] : list) {
-        if (entry_name == key) return true;
-    }
-    return false;
+bool HeadersObject::has(std::string name) const {
+    return map.find(to_lower_str(name)) != map.end();
 }
 
-std::string HeadersObject::get(std::string_view name) const {
-    const std::string key = to_lower_str(name);
-    std::string joined;
-    for (const auto& [entry_name, value] : list) {
-        if (entry_name != key) continue;
-        if (!joined.empty()) joined += ", ";
-        joined += value;
-    }
-    return joined;
+std::string HeadersObject::get(std::string name) const {
+    auto it = map.find(to_lower_str(name));
+    if (it != map.end()) return it->second;
+    return "";
 }
 
-std::vector<std::string> HeadersObject::get_set_cookie() const {
-    std::vector<std::string> values;
-    for (const auto& [name, value] : list) {
-        if (name == "set-cookie") values.push_back(value);
-    }
-    return values;
-}
-
-void HeadersObject::remove(std::string_view name) {
+void HeadersObject::remove(std::string name) {
     const std::string key = to_lower_str(name);
     if (guard == HeadersGuard::Request && is_forbidden_request_header(key)) return;
-    if (guard == HeadersGuard::Response && is_forbidden_response_header(key)) return;
     if (guard == HeadersGuard::RequestNoCors &&
         key != "accept" && key != "accept-language" && key != "content-language" && key != "content-type") {
         return;
     }
-    list.erase(std::remove_if(list.begin(), list.end(),
-                              [&](const auto& entry) { return entry.first == key; }),
-               list.end());
-}
-
-std::vector<std::pair<std::string, std::string>> HeadersObject::sorted_combined() const {
-    std::vector<std::pair<std::string, std::string>> pairs = list;
-    std::stable_sort(pairs.begin(), pairs.end(),
-                     [](const auto& a, const auto& b) { return a.first < b.first; });
-    std::vector<std::pair<std::string, std::string>> combined;
-    combined.reserve(pairs.size());
-    for (const auto& entry : pairs) {
-        if (entry.first == "set-cookie") {
-            // The one name that is not combined: each cookie is its own pair.
-            combined.push_back(entry);
-        } else if (!combined.empty() && combined.back().first == entry.first) {
-            combined.back().second += ", " + entry.second;
-        } else {
-            combined.push_back(entry);
-        }
-    }
-    return combined;
-}
-
-// Web IDL's ByteString: every code unit must fit a byte, and the failure is the
-// one V8 gives ("the character at index 7 has a value of 256"), because a test
-// that reads a message should read the browser's.
-std::string to_byte_string(const JsValue& value, const char* what) {
-    (void)what;
-    const JsString text = js_to_js_string(value);
-    const Utf16View view(text);
-    std::string bytes;
-    bytes.reserve(view.size());
-    for (std::size_t i = 0; i < view.size(); ++i) {
-        const char16_t unit = view[i];
-        if (unit > 0xFF) {
-            js_throw_type_error(std::string("Cannot convert argument to a ByteString because the character at index ") +
-                                std::to_string(i) + " has a value of " + std::to_string(unit) +
-                                " which is greater than 255.");
-        }
-        bytes.push_back(static_cast<char>(unit));
-    }
-    return bytes;
-}
-
-// A header value is *bytes*; a JS string is UTF-16. The conversion is
-// Latin-1 both ways -- one byte, one code unit -- so a value the page wrote as
-// "newLine\u00a0" comes back with U+00A0 and not with a replacement character.
-JsValue bytes_to_js_string(const std::string& bytes) {
-    std::u16string units;
-    units.reserve(bytes.size());
-    for (char ch : bytes) units.push_back(static_cast<char16_t>(static_cast<unsigned char>(ch)));
-    return JsValue::make_string(JsString::from_utf16(units));
-}
-
-// The header name of an argument: ByteString, then lowercase.
-std::string header_name_argument(const JsValue& value, const char* method) {
-    const std::string name = to_byte_string(value, method);
-    if (!HeadersObject::is_valid_header_name(name)) {
-        js_throw_type_error(std::string("Failed to execute '") + method + "' on 'Headers': Invalid header name.");
-    }
-    return name;
-}
-
-// The header value of an argument: ByteString, trimmed, then checked.
-std::string header_value_argument(const JsValue& value, const char* method) {
-    const std::string normalised = normalize_header_value(to_byte_string(value, method));
-    if (!is_valid_header_value(normalised)) {
-        js_throw_type_error(std::string("Failed to execute '") + method + "' on 'Headers': Invalid header value.");
-    }
-    return normalised;
-}
-
-// The entries of a `sequence<sequence<ByteString>>` initialiser.
-void fill_headers_from_sequence(const JsValue& init, HeadersObject& target) {
-    JsValue method, iterator, next, step, item;
-    WalkRoots roots({&init, &method, &iterator, &next, &step, &item});
-    if (!js_iterator_method(init, method)) {
-        js_throw_type_error("Headers constructor: Argument 1 could not be converted to one of: "
-                            "sequence<sequence<ByteString>>, record<ByteString, ByteString>.");
-    }
-    iterator = method.call_with_this(init, {});
-    if (!iterator.is_object_like()) js_throw_type_error("Iterator result must be an object.");
-    next = iterator.get_property("next");
-    if (!next.is_callable()) js_throw_type_error("Iterator next must be callable.");
-    for (;;) {
-        step = next.call_with_this(iterator, {});
-        if (!step.is_object_like()) js_throw_type_error("Iterator result must be an object.");
-        if (step.get_property("done").is_truthy()) break;
-        item = step.get_property("value");
-        if (!item.is_object_like()) {
-            js_throw_type_error("Headers constructor: expected name/value pair to be length 2, found 1.");
-        }
-        // The pair is itself an iterable of two entries; a pair that yields
-        // more or fewer is refused, with the count V8 reports.
-        JsValue pair_method, pair_iterator, pair_next, pair_step, entry;
-        WalkRoots pair_roots({&item, &pair_method, &pair_iterator, &pair_next, &pair_step, &entry});
-        if (!js_iterator_method(item, pair_method)) {
-            js_throw_type_error("Headers constructor: expected name/value pair to be length 2, found 1.");
-        }
-        pair_iterator = pair_method.call_with_this(item, {});
-        pair_next = pair_iterator.get_property("next");
-        if (!pair_next.is_callable()) js_throw_type_error("Iterator next must be callable.");
-        std::vector<std::string> parts;
-        for (;;) {
-            pair_step = pair_next.call_with_this(pair_iterator, {});
-            if (!pair_step.is_object_like()) js_throw_type_error("Iterator result must be an object.");
-            if (pair_step.get_property("done").is_truthy()) break;
-            entry = pair_step.get_property("value");
-            parts.push_back(to_byte_string(entry, "Headers constructor"));
-            if (parts.size() > 2) break;
-        }
-        if (parts.size() != 2) {
-            js_throw_type_error("Headers constructor: expected name/value pair to be length 2, found " +
-                                std::to_string(parts.size()) + ".");
-        }
-        if (!HeadersObject::is_valid_header_name(parts[0])) {
-            js_throw_type_error("Failed to execute 'Headers' on 'Headers': Invalid header name.");
-        }
-        if (!is_valid_header_value(parts[1])) {
-            js_throw_type_error("Failed to execute 'Headers' on 'Headers': Invalid header value.");
-        }
-        target.append(parts[0], parts[1]);
-    }
-}
-
-// The entries of a `record<ByteString, ByteString>` initialiser, in Web IDL's
-// order (§3.2.21): the own property keys (`[[OwnPropertyKeys]]`, symbol keys
-// dropped), then for each key an own-property check (`[[GetOwnProperty]]`,
-// which is where a non-enumerable one is dropped), and only then the value
-// (`[[Get]]`). A Proxy sees the three traps in that order, one key at a time,
-// and headers-record.any.js logs exactly that.
-void fill_headers_from_record(const JsValue& init, HeadersObject& target) {
-    const bool proxy = js_value_is_proxy(init);
-    const std::vector<std::string> keys = proxy ? js_proxy_own_keys(init) : init.own_keys(true);
-    for (const std::string& key : keys) {
-        const JsValue descriptor = proxy ? js_proxy_get_own_property_descriptor(init, key)
-                                         : js_target_descriptor(init, key);
-        if (descriptor.is_undefined()) continue;
-        if (!descriptor.get_property("enumerable").is_truthy()) continue;
-        if (key.rfind("@@", 0) == 0) {
-            // A symbol key: Web IDL converts it to a ByteString after the
-            // own-property check and before the `Get`, and that conversion is
-            // what refuses a symbol.
-            js_throw_type_error("Cannot convert a Symbol value to a string");
-        }
-        const std::string name = to_byte_string(JsValue::make_string(key), "Headers constructor");
-        const std::string value = to_byte_string(init.get_property(key), "Headers constructor");
-        const std::string normalised = normalize_header_value(value);
-        if (!HeadersObject::is_valid_header_name(name)) {
-            js_throw_type_error("Failed to execute 'Headers' on 'Headers': Invalid header name.");
-        }
-        if (!is_valid_header_value(normalised)) {
-            js_throw_type_error("Failed to execute 'Headers' on 'Headers': Invalid header value.");
-        }
-        target.append(name, normalised);
-    }
+    map.erase(key);
 }
 
 void HeadersObject::extract_headers_init(
     const JsValue& init,
     std::unordered_map<std::string, std::string>& out
 ) {
-    HeadersObject filled;
-    fill_headers_init(init, filled);
-    out = filled.to_map();
-}
+    if (init.type != JsType::Object) return;
 
-void HeadersObject::fill_headers_init(const JsValue& init, HeadersObject& target) {
-    if (init.is_undefined()) return;
-    if (!init.is_object_like()) {
-        js_throw_type_error("Headers constructor: Argument 1 could not be converted to one of: "
-                            "sequence<sequence<ByteString>>, record<ByteString, ByteString>.");
-    }
-    // Web IDL's overload resolution first asks for `@@iterator`: an object that
-    // has one is a sequence, and that includes a Headers -- `new Headers(other)`
-    // copies the pairs it iterates, not the list it holds. Only an object with
-    // no iterator at all falls through to the record or to the list copy.
-    JsValue probe;
-    if (js_iterator_method(init, probe)) {
-        fill_headers_from_sequence(init, target);
-        return;
-    }
-    if (auto* hex = dynamic_cast<HeadersExotic*>(init.object_val->exotic.get())) {
-        if (hex->headers) {
-            for (const auto& entry : hex->headers->list) target.append(entry.first, entry.second);
+    if (init.object_val) {
+        if (auto* hex = dynamic_cast<HeadersExotic*>(init.object_val->exotic.get())) {
+            if (hex->headers) {
+                for (const auto& [k, v] : hex->headers->map) {
+                    out[k] = v;
+                }
+            }
+            return;
+        }
+        if (init.object_val->is_array) {
+            HeadersObject acc;
+            for (const JsValue& pair : init.object_val->array_elements) {
+                if (pair.type == JsType::Object && pair.object_val && pair.object_val->is_array &&
+                    pair.object_val->array_elements.size() >= 2) {
+                    acc.append(
+                        pair.object_val->array_elements[0].to_string(),
+                        pair.object_val->array_elements[1].to_string()
+                    );
+                }
+            }
+            for (const auto& [k, v] : acc.map) {
+                out[k] = v;
+            }
+            return;
+        }
+        for (const auto& [k, v] : init.object_val->properties) {
+            out[k] = v.to_string();
         }
         return;
     }
-    fill_headers_from_record(init, target);
+
+    if (init.properties) {
+        for (const auto& [k, v] : *init.properties) {
+            out[k] = v.to_string();
+        }
+    }
 }
 
-// The iterator a Headers hands out. The standard makes the pairs it walks a
-// *recomputed* sort-and-combine of the live list, with a counter that only ever
-// goes up: a header removed before its turn is skipped, one removed after its
-// turn makes the next pair slip past, and one appended lands in the walk where
-// its name sorts. That is not a defect to tidy away -- the tests browsers share
-// ask for it by name, and `tests/suites/1635` records Node's answers to those
-// shapes.
-JsValue make_headers_iterator(std::shared_ptr<HeadersObject> self, const std::string& kind) {
-    auto index = std::make_shared<std::size_t>(0);
-    return js_make_iterator(
-        [self, kind, index](const std::vector<JsValue>&, JsValue& value) {
-            const std::vector<std::pair<std::string, std::string>> pairs = self->sorted_combined();
-            if (*index >= pairs.size()) return false;
-            const std::pair<std::string, std::string> pair = pairs[(*index)++];
-            if (kind == "keys") {
-                value = bytes_to_js_string(pair.first);
-            } else if (kind == "values") {
-                value = bytes_to_js_string(pair.second);
-            } else {
-                value = JsValue::make_array({bytes_to_js_string(pair.first), bytes_to_js_string(pair.second)});
+void HeadersObject::fill_headers_init(const JsValue& init, HeadersObject& target) {
+    if (init.type != JsType::Object) {
+        js_throw_type_error("Failed to parse headers: HeadersInit must be an object or sequence.");
+    }
+
+    auto append_checked = [&](const std::string& name, const std::string& val) {
+        if (!is_valid_header_name(name)) {
+            js_throw_type_error("Invalid header name: '" + name + "'.");
+        }
+        if (!is_valid_header_value(val)) {
+            js_throw_type_error("Invalid header value for '" + name + "'.");
+        }
+        target.append(name, val);
+    };
+
+    if (init.object_val) {
+        if (auto* hex = dynamic_cast<HeadersExotic*>(init.object_val->exotic.get())) {
+            if (hex->headers) {
+                for (const auto& [k, v] : hex->headers->map) {
+                    append_checked(k, v);
+                }
             }
-            return true;
-        },
-        {}, current_fetch_protos().headers_iterator_proto);
+            return;
+        }
+        if (init.object_val->is_array) {
+            for (const JsValue& pair : init.object_val->array_elements) {
+                if (pair.type != JsType::Object || !pair.object_val || !pair.object_val->is_array ||
+                    pair.object_val->array_elements.size() != 2) {
+                    js_throw_type_error("Failed to parse headers: each header pair must be a sequence of length 2.");
+                }
+                append_checked(
+                    js_to_string(pair.object_val->array_elements[0]),
+                    js_to_string(pair.object_val->array_elements[1])
+                );
+            }
+            return;
+        }
+        for (const std::string& key : init.own_keys()) {
+            append_checked(key, js_to_string(init.get_property(key)));
+        }
+        return;
+    }
+
+    if (init.properties) {
+        for (const auto& [k, v] : *init.properties) {
+            append_checked(k, js_to_string(v));
+        }
+    }
 }
 
 JsValue HeadersObject::create_js_instance(std::shared_ptr<HeadersObject> self) {
@@ -930,90 +743,114 @@ JsValue HeadersObject::create_js_instance(std::shared_ptr<HeadersObject> self) {
             inst.object_val->prototype = proto;
         }
     }
-    inst.set_property("get", js_make_native("get", 1, [self](const std::vector<JsValue>& args) {
-        const std::string name = header_name_argument(args.empty() ? JsValue::make_undefined() : args[0], "get");
-        if (!self->has(name)) return JsValue::make_null();
-        return bytes_to_js_string(self->get(name));
+
+    inst.set_property("get", JsValue::make_native_function([self](const std::vector<JsValue>& args) {
+        if (args.empty()) return JsValue::make_null();
+        std::string k = args[0].to_string();
+        if (!self->has(k)) return JsValue::make_null();
+        return JsValue::make_string(self->get(k));
     }));
 
-    inst.set_property("getSetCookie", js_make_native("getSetCookie", 0, [self](const std::vector<JsValue>&) {
-        std::vector<JsValue> values;
-        for (const std::string& value : self->get_set_cookie()) values.push_back(bytes_to_js_string(value));
-        return JsValue::make_array(values);
+    inst.set_property("has", JsValue::make_native_function([self](const std::vector<JsValue>& args) {
+        if (args.empty()) return JsValue::make_boolean(false);
+        return JsValue::make_boolean(self->has(args[0].to_string()));
     }));
 
-    inst.set_property("has", js_make_native("has", 1, [self](const std::vector<JsValue>& args) {
-        const std::string name = header_name_argument(args.empty() ? JsValue::make_undefined() : args[0], "has");
-        return JsValue::make_boolean(self->has(name));
-    }));
-
-    // A guard of "immutable" (Response.error() and Response.redirect(), Phase
-    // 1627) refuses every change with a TypeError, after the arguments have been
-    // converted the way the standard converts them.
-    inst.set_property("set", js_make_native("set", 2, [self](const std::vector<JsValue>& args) {
-        const std::string name = header_name_argument(args.empty() ? JsValue::make_undefined() : args[0], "set");
-        const std::string value = header_value_argument(args.size() < 2 ? JsValue::make_undefined() : args[1], "set");
-        if (self->guard == HeadersGuard::Immutable) {
-            js_throw_type_error("Failed to execute 'set' on 'Headers': Headers are immutable.");
+    inst.set_property("set", JsValue::make_native_function([self](const std::vector<JsValue>& args) {
+        if (args.size() >= 2) {
+            const std::string name = args[0].to_string();
+            const std::string val = args[1].to_string();
+            if (!HeadersObject::is_valid_header_name(name)) {
+                js_throw_type_error("Failed to execute 'set' on 'Headers': Invalid header name.");
+            }
+            if (!is_valid_header_value(val)) {
+                js_throw_type_error("Failed to execute 'set' on 'Headers': Invalid header value.");
+            }
+            if (self->guard == HeadersGuard::Immutable) {
+                js_throw_type_error("Failed to execute 'set' on 'Headers': Headers are immutable.");
+            }
+            self->set(name, val);
         }
-        self->set(name, value);
         return JsValue::make_undefined();
     }));
 
-    inst.set_property("append", js_make_native("append", 2, [self](const std::vector<JsValue>& args) {
-        const std::string name = header_name_argument(args.empty() ? JsValue::make_undefined() : args[0], "append");
-        const std::string value = header_value_argument(args.size() < 2 ? JsValue::make_undefined() : args[1], "append");
-        if (self->guard == HeadersGuard::Immutable) {
-            js_throw_type_error("Failed to execute 'append' on 'Headers': Headers are immutable.");
+    inst.set_property("append", JsValue::make_native_function([self](const std::vector<JsValue>& args) {
+        if (args.size() >= 2) {
+            const std::string name = args[0].to_string();
+            const std::string val = args[1].to_string();
+            if (!HeadersObject::is_valid_header_name(name)) {
+                js_throw_type_error("Failed to execute 'append' on 'Headers': Invalid header name.");
+            }
+            if (!is_valid_header_value(val)) {
+                js_throw_type_error("Failed to execute 'append' on 'Headers': Invalid header value.");
+            }
+            if (self->guard == HeadersGuard::Immutable) {
+                js_throw_type_error("Failed to execute 'append' on 'Headers': Headers are immutable.");
+            }
+            self->append(name, val);
         }
-        self->append(name, value);
         return JsValue::make_undefined();
     }));
 
-    inst.set_property("delete", js_make_native("delete", 1, [self](const std::vector<JsValue>& args) {
-        const std::string name = header_name_argument(args.empty() ? JsValue::make_undefined() : args[0], "delete");
-        if (self->guard == HeadersGuard::Immutable) {
-            js_throw_type_error("Failed to execute 'delete' on 'Headers': Headers are immutable.");
+    inst.set_property("delete", JsValue::make_native_function([self](const std::vector<JsValue>& args) {
+        if (!args.empty()) {
+            const std::string name = args[0].to_string();
+            if (!HeadersObject::is_valid_header_name(name)) {
+                js_throw_type_error("Failed to execute 'delete' on 'Headers': Invalid header name.");
+            }
+            if (self->guard == HeadersGuard::Immutable) {
+                js_throw_type_error("Failed to execute 'delete' on 'Headers': Headers are immutable.");
+            }
+            self->remove(name);
         }
-        self->remove(name);
         return JsValue::make_undefined();
     }));
 
-    inst.set_property("entries", js_make_native("entries", 0, [self](const std::vector<JsValue>&) {
-        return make_headers_iterator(self, "entries");
-    }));
-
-    inst.set_property("keys", js_make_native("keys", 0, [self](const std::vector<JsValue>&) {
-        return make_headers_iterator(self, "keys");
-    }));
-
-    inst.set_property("values", js_make_native("values", 0, [self](const std::vector<JsValue>&) {
-        return make_headers_iterator(self, "values");
-    }));
-
-    inst.set_property("@@iterator", js_make_native("[Symbol.iterator]", 0, [self](const std::vector<JsValue>&) {
-        return make_headers_iterator(self, "entries");
-    }));
-
-    // `container` is `this`, not a captured instance: a closure holding the
-    // object it is a property of is a cycle the collector cannot see.
-    inst.set_property("forEach", js_make_native("forEach", 1, [self](const std::vector<JsValue>& args) {
-        const JsValue container = JsValue::current_this();
-        if (args.empty() || !args[0].is_callable()) {
-            js_throw_type_error("Failed to execute 'forEach' on 'Headers': parameter 1 is not of type 'Function'.");
+    inst.set_property("entries", JsValue::make_native_function([self](const std::vector<JsValue>&) {
+        std::vector<std::pair<std::string, std::string>> sorted(self->map.begin(), self->map.end());
+        std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) {
+            return a.first < b.first;
+        });
+        std::vector<JsValue> arr;
+        arr.reserve(sorted.size());
+        for (const auto& [k, v] : sorted) {
+            arr.push_back(JsValue::make_array({JsValue::make_string(k), JsValue::make_string(v)}));
         }
-        JsValue callback = args[0];
+        return JsValue::make_array(arr);
+    }));
+
+    inst.set_property("keys", JsValue::make_native_function([self](const std::vector<JsValue>&) {
+        std::vector<std::string> sorted;
+        sorted.reserve(self->map.size());
+        for (const auto& [k, _] : self->map) sorted.push_back(k);
+        std::sort(sorted.begin(), sorted.end());
+        std::vector<JsValue> arr;
+        arr.reserve(sorted.size());
+        for (const auto& k : sorted) arr.push_back(JsValue::make_string(k));
+        return JsValue::make_array(arr);
+    }));
+
+    inst.set_property("values", JsValue::make_native_function([self](const std::vector<JsValue>&) {
+        std::vector<std::pair<std::string, std::string>> sorted(self->map.begin(), self->map.end());
+        std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) {
+            return a.first < b.first;
+        });
+        std::vector<JsValue> arr;
+        arr.reserve(sorted.size());
+        for (const auto& [_, v] : sorted) arr.push_back(JsValue::make_string(v));
+        return JsValue::make_array(arr);
+    }));
+
+    inst.set_property("forEach", JsValue::make_native_function([self](const std::vector<JsValue>& args) {
+        if (args.empty() || !args[0].is_callable()) return JsValue::make_undefined();
+        JsValue cb = args[0];
         JsValue this_arg = args.size() >= 2 ? args[1] : JsValue::make_undefined();
-        WalkRoots call_roots({&callback, &this_arg});
-        std::size_t count = 0;
-        // The walk the iterator makes, so a removal during the callback is seen
-        // exactly as it is seen there.
-        for (;;) {
-            const std::vector<std::pair<std::string, std::string>> pairs = self->sorted_combined();
-            if (count >= pairs.size()) break;
-            const std::pair<std::string, std::string> pair = pairs[count++];
-            callback.call_with_this(this_arg,
-                                    {bytes_to_js_string(pair.second), bytes_to_js_string(pair.first), container});
+        std::vector<std::pair<std::string, std::string>> sorted(self->map.begin(), self->map.end());
+        std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) {
+            return a.first < b.first;
+        });
+        for (const auto& [k, v] : sorted) {
+            cb.call_with_this(this_arg, {JsValue::make_string(v), JsValue::make_string(k)});
         }
         return JsValue::make_undefined();
     }));
@@ -1037,42 +874,15 @@ JsValue HeadersObject::create_constructor() {
     JsValue proto = JsValue::make_object();
     set_to_string_tag(proto, "Headers");
 
-    // The iterator's prototype: `next` and the tag on it, its own [[Prototype]]
-    // the engine's %IteratorPrototype%, which is the shape the tests read with
-    // Object.getPrototypeOf(Object.getPrototypeOf(headers.keys())).
-    // A fresh one for every realm, and registered over whatever was there: the
-    // map holds raw pointers and is keyed by an intrinsics address a torn-down
-    // realm can hand to its successor, so a pointer left in it is not a pointer
-    // that is still alive.
-    JsValue iterator_proto = JsValue::make_undefined();
-    {
-        iterator_proto = JsValue::make_object();
-        if (JsObject* cell = iterator_proto.object_val) {
-            cell->prototype = JsIntrinsics::get().iterator_proto;
-            js_install_iterator_prototype(cell, "Headers Iterator");
-            // The tests browsers share read this descriptor: `next` is
-            // enumerable on a Headers iterator's prototype (Blink builds it so,
-            // and the standard's own tests say so), where the engine's other
-            // iterator prototypes keep it hidden.
-            cell->properties.entry("next").flags |= PropertyMap::Enumerable;
-            auto& self_slot = cell->properties.entry("@@iterator");
-            self_slot.second = js_make_native("[Symbol.iterator]", 0, [](const std::vector<JsValue>&) {
-                return JsValue::current_this();
-            });
-            self_slot.flags = PropertyMap::Configurable | PropertyMap::Writable;
-            register_fetch_proto(&FetchRealmProtos::headers_iterator_proto, cell);
-        }
-    }
-
     JsValue ctor = js_make_native("Headers", 0, [](const std::vector<JsValue>& args) {
-        auto self = std::make_shared<HeadersObject>();
-        HeadersObject::fill_headers_init(args.empty() ? JsValue::make_undefined() : args[0], *self);
-        return HeadersObject::create_js_instance(std::move(self));
+        std::unordered_map<std::string, std::string> init_map;
+        if (!args.empty() && !args[0].is_undefined()) {
+            HeadersObject::extract_headers_init(args[0], init_map);
+        }
+        return HeadersObject::create_js_instance(init_map);
     });
     ctor.set_property("prototype", proto);
-    // Both prototypes are kept alive by the constructor's captured payload: the
-    // map that hands them out holds raw pointers the collector does not see.
-    ctor.set_payload_captured({proto, iterator_proto});
+    ctor.set_payload_captured({proto});
     if (proto.object_val) {
         js_define_hidden(proto.object_val, "constructor", ctor);
         register_fetch_proto(&FetchRealmProtos::headers_proto, proto.object_val);
@@ -1101,12 +911,8 @@ JsValue ResponseObject::create_js_instance(
     self->url = url;
     self->type = type;
     self->headers = std::make_shared<HeadersObject>();
-    // A response's own header list has the response guard: script may read it
-    // but not write `set-cookie` into it (guards are cleared for the headers a
-    // fetch produced, below, where the list is handed over whole).
-    self->headers->guard = HeadersGuard::Response;
     for (const auto& [k, v] : headers) {
-        self->headers->list.emplace_back(to_lower_str(k), v);
+        self->headers->set(k, v);
     }
     return create_js_instance(std::move(self));
 }
@@ -1324,7 +1130,7 @@ std::shared_ptr<RequestObject> RequestObject::construct(
         req->keepalive = input_req->keepalive;
         req->destination = input_req->destination;
         if (input_req->headers) {
-            inherited_headers = input_req->headers->to_map();
+            inherited_headers = input_req->headers->map;
         }
         source_signal = input_req->signal_js;
     } else {
@@ -1640,7 +1446,7 @@ JsValue RequestObject::create_constructor(std::function<ResourceRequestContext()
             copy->method = req->method;
             copy->headers = std::make_shared<HeadersObject>();
             copy->headers->guard = req->headers ? req->headers->guard : HeadersGuard::Request;
-            if (req->headers) copy->headers->assign_from_map(req->headers->to_map());
+            if (req->headers) copy->headers->map = req->headers->map;
             copy->body = std::make_shared<FetchBody>(req->body->clone());
             copy->mode = req->mode;
             copy->credentials = req->credentials;
@@ -1783,7 +1589,7 @@ JsValue FetchAPI::fetch(const std::vector<JsValue>& args,
     const std::string url = req->url;
     const std::string method = req->method;
     const std::unordered_map<std::string, std::string> req_headers =
-        req->headers ? req->headers->to_map() : std::unordered_map<std::string, std::string>{};
+        req->headers ? req->headers->map : std::unordered_map<std::string, std::string>{};
 
     const auto send = [url, method, req_headers, pdata, abort_state, signal, req_context](const std::string& req_body) {
       EventLoop::default_loop().post_task([url, method, req_headers, req_body, pdata, abort_state, signal, req_context]() {

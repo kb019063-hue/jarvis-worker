@@ -9,11 +9,8 @@ Measured on `main` `956680fe4` (probe `.scratch-next/fg/page4.html` of the phase
 grid `auto 50px` with a 30 px first item and an empty second item under `justify-items: center`
 puts the second item at `x = 275`, width 0, in Chromium; the engine puts it at `x = 250`, width 50.
 
-**Done in Phase 1675**: an auto-width grid item under a non-stretch alignment is as wide as its
-content, and the alignment places that box in its track. The empty item is at `x = 275`, width 0, in
-a 300px grid, as Chromium measures it here; `justify-self` takes the same path
-([phase](../phases/1675-an-auto-grid-item-is-as-wide-as-its-content.md),
-[finding](../findings/1675-the-grid-sized-an-auto-item-to-its-track.md)).
+**Still open:** the centring of an item whose width is its content (zero here) inside its track, and
+the same for `justify-self`.
 
 ## Files
 

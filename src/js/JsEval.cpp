@@ -168,27 +168,6 @@ void copy_data_properties(JsValue& target, const JsValue& source,
         return;
     }
 
-    // A proxy has no property table to snapshot: §7.3.24 step 5 asks its
-    // [[OwnPropertyKeys]] — the ownKeys trap, symbols among the strings in
-    // the order the trap gave them — and step 6.b.i asks [[GetOwnProperty]]
-    // of each key as it is reached, which is where that key's enumerability
-    // lives. The generic path below reaches the flattened hook instead, whose
-    // enumeration test is `has` — a different internal method: it ran the
-    // `has` trap, copied a key the target did not own, and found nothing at
-    // all in a proxy whose target was empty (test262's
-    // `object-spread-proxy-*` and `object-rest-proxy-*`).
-    if (js_value_is_proxy(source)) {
-        for (const std::string& key : js_proxy_own_keys(source)) {
-            if (is_excluded(key)) continue;
-            const JsValue descriptor = js_proxy_get_own_property_descriptor(source, key);
-            if (descriptor.is_undefined()) continue;
-            const JsValue enumerable = descriptor.get_property("enumerable");
-            if (!(enumerable.type == JsType::Boolean && enumerable.bool_val)) continue;
-            target.define_property(key, source.get_property(key), PropertyMap::Default);
-        }
-        return;
-    }
-
     // Snapshot every own key (string keys first, then symbol keys in creation
     // order), including non-enumerable ones so a getter that flips a later
     // key's enumerability is observed when that key is reached.

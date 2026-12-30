@@ -431,7 +431,7 @@ void read_imports(JsValue& object, std::shared_ptr<const wasm::Module> module, c
                         refuse("memory import has a larger maximum size " + std::to_string(memory->limits.max) + " than the module's declared maximum " + std::to_string(import.memory.max));
                     }
                 }
-                instance.memories.push_back(memory);
+                instance.memory = memory;
                 break;
             }
             case ExternKind::Global: {
@@ -474,7 +474,7 @@ void finish_instance(JsValue& object) {
         switch (item.kind) {
             case ExternKind::Func: value = function_object(*instance.funcs[item.index]); break;
             case ExternKind::Table: value = object_for(*instance.tables[item.index], kTable); break;
-            case ExternKind::Memory: value = object_for(*instance.memories[item.index], kMemory); break;
+            case ExternKind::Memory: value = object_for(*instance.memory, kMemory); break;
             case ExternKind::Global: value = object_for(*instance.globals[item.index], kGlobal); break;
         }
         holder.define_property(item.name, value, PropertyMap::Enumerable);

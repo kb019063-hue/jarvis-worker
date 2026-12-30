@@ -956,7 +956,7 @@ was when the last watch ended.
 | | | | |
 | **A flex container lays its items out in document order: `order` is read, and never places an item** ([task](docs/tasks/1667-a-flex-container-places-its-items-in-document-order.md)) | | | |
 | | | | |
-| **A flex container paints its items in document order: `order` moves their place, not their paint** ([task](docs/tasks/a-flex-container-paints-its-items-in-order.md)) | | | |
+| **A flex container paints its items in document order: `order` moves their place, not their paint** ([task](docs/tasks/1696-a-flex-container-paints-its-items-in-order.md)) | | | |
 | | | | |
 | **A layered `background`'s computed position is out of order, and a one-layer `background` drops a later longhand's list** ([task](docs/tasks/1155-a-layered-backgrounds-computed-position-is-out-of-order.md)) | | | |
 | | | | |

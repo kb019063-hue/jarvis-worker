@@ -61,12 +61,7 @@ antialiased-edge question the old row had left open is closed as well.
   mended, zero LOST, 368 left over 1,078 readings
   ([phase](../phases/1654-chained-color-filtered-shadows-cover-the-clip.md),
   [finding](../findings/1654-a-color-filter-chain-kept-the-destination-outside-the-shape.md)).
-- **Phase 1676** extends that path to a single opacity mixed with those
-  color filters: 317 of 691 differing answers mended, zero LOST, 374 left
-  over 924 readings
-  ([phase](../phases/1676-opacity-and-color-filtered-shadows-cover-the-clip.md),
-  [finding](../findings/1676-opacity-in-a-color-filter-chain-kept-the-destination.md)).
-  Multiple-opacity or spatial-filter chains, SVG primitives and precision
+  Chains containing opacity or spatial filters, SVG primitives and precision
   remain open.
 - `putImageData` is not a compositing draw (it replaces pixels whatever
   `globalCompositeOperation` says) and is deliberately outside this; a

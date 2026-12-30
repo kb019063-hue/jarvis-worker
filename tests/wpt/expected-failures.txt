@@ -4,70 +4,6 @@ domparsing/XMLSerializer-serializeToString.html	Check if attribute serialization
 domparsing/XMLSerializer-serializeToString.html	Check if "ns1" is generated even if the element already has xmlns:ns1.	serializer-not-well-formed
 domparsing/innerhtml-05.xhtml	innerHTML in XHTML	test-checks-parent-global
 domparsing/xml-serialization.xhtml	DocumentType: 'QUOTATION MARK' (U+0022)	serializer-not-well-formed
-fetch/api/headers/header-values-last-event-id.any.js	fetch() sends the bytes of a non-ASCII Last-Event-ID header value unchanged	needs-server
-fetch/api/headers/header-values-normalize.any.js	XMLHttpRequest with value %01	no-xmlhttprequest
-fetch/api/headers/header-values-normalize.any.js	XMLHttpRequest with value %02	no-xmlhttprequest
-fetch/api/headers/header-values-normalize.any.js	XMLHttpRequest with value %03	no-xmlhttprequest
-fetch/api/headers/header-values-normalize.any.js	XMLHttpRequest with value %04	no-xmlhttprequest
-fetch/api/headers/header-values-normalize.any.js	XMLHttpRequest with value %05	no-xmlhttprequest
-fetch/api/headers/header-values-normalize.any.js	XMLHttpRequest with value %06	no-xmlhttprequest
-fetch/api/headers/header-values-normalize.any.js	XMLHttpRequest with value %07	no-xmlhttprequest
-fetch/api/headers/header-values-normalize.any.js	XMLHttpRequest with value %08	no-xmlhttprequest
-fetch/api/headers/header-values-normalize.any.js	XMLHttpRequest with value %09	no-xmlhttprequest
-fetch/api/headers/header-values-normalize.any.js	XMLHttpRequest with value %0A	no-xmlhttprequest
-fetch/api/headers/header-values-normalize.any.js	XMLHttpRequest with value %0D	no-xmlhttprequest
-fetch/api/headers/header-values-normalize.any.js	XMLHttpRequest with value %0E	no-xmlhttprequest
-fetch/api/headers/header-values-normalize.any.js	XMLHttpRequest with value %0F	no-xmlhttprequest
-fetch/api/headers/header-values-normalize.any.js	XMLHttpRequest with value %10	no-xmlhttprequest
-fetch/api/headers/header-values-normalize.any.js	XMLHttpRequest with value %11	no-xmlhttprequest
-fetch/api/headers/header-values-normalize.any.js	XMLHttpRequest with value %12	no-xmlhttprequest
-fetch/api/headers/header-values-normalize.any.js	XMLHttpRequest with value %13	no-xmlhttprequest
-fetch/api/headers/header-values-normalize.any.js	XMLHttpRequest with value %14	no-xmlhttprequest
-fetch/api/headers/header-values-normalize.any.js	XMLHttpRequest with value %15	no-xmlhttprequest
-fetch/api/headers/header-values-normalize.any.js	XMLHttpRequest with value %16	no-xmlhttprequest
-fetch/api/headers/header-values-normalize.any.js	XMLHttpRequest with value %17	no-xmlhttprequest
-fetch/api/headers/header-values-normalize.any.js	XMLHttpRequest with value %18	no-xmlhttprequest
-fetch/api/headers/header-values-normalize.any.js	XMLHttpRequest with value %19	no-xmlhttprequest
-fetch/api/headers/header-values-normalize.any.js	XMLHttpRequest with value %1A	no-xmlhttprequest
-fetch/api/headers/header-values-normalize.any.js	XMLHttpRequest with value %1B	no-xmlhttprequest
-fetch/api/headers/header-values-normalize.any.js	XMLHttpRequest with value %1C	no-xmlhttprequest
-fetch/api/headers/header-values-normalize.any.js	XMLHttpRequest with value %1D	no-xmlhttprequest
-fetch/api/headers/header-values-normalize.any.js	XMLHttpRequest with value %1E	no-xmlhttprequest
-fetch/api/headers/header-values-normalize.any.js	XMLHttpRequest with value %1F	no-xmlhttprequest
-fetch/api/headers/header-values-normalize.any.js	XMLHttpRequest with value %20	no-xmlhttprequest
-fetch/api/headers/header-values-normalize.any.js	fetch() with value %01	needs-server
-fetch/api/headers/header-values-normalize.any.js	fetch() with value %02	needs-server
-fetch/api/headers/header-values-normalize.any.js	fetch() with value %03	needs-server
-fetch/api/headers/header-values-normalize.any.js	fetch() with value %04	needs-server
-fetch/api/headers/header-values-normalize.any.js	fetch() with value %05	needs-server
-fetch/api/headers/header-values-normalize.any.js	fetch() with value %06	needs-server
-fetch/api/headers/header-values-normalize.any.js	fetch() with value %07	needs-server
-fetch/api/headers/header-values-normalize.any.js	fetch() with value %08	needs-server
-fetch/api/headers/header-values-normalize.any.js	fetch() with value %09	needs-server
-fetch/api/headers/header-values-normalize.any.js	fetch() with value %0A	needs-server
-fetch/api/headers/header-values-normalize.any.js	fetch() with value %0D	needs-server
-fetch/api/headers/header-values-normalize.any.js	fetch() with value %0E	needs-server
-fetch/api/headers/header-values-normalize.any.js	fetch() with value %0F	needs-server
-fetch/api/headers/header-values-normalize.any.js	fetch() with value %10	needs-server
-fetch/api/headers/header-values-normalize.any.js	fetch() with value %11	needs-server
-fetch/api/headers/header-values-normalize.any.js	fetch() with value %12	needs-server
-fetch/api/headers/header-values-normalize.any.js	fetch() with value %13	needs-server
-fetch/api/headers/header-values-normalize.any.js	fetch() with value %14	needs-server
-fetch/api/headers/header-values-normalize.any.js	fetch() with value %15	needs-server
-fetch/api/headers/header-values-normalize.any.js	fetch() with value %16	needs-server
-fetch/api/headers/header-values-normalize.any.js	fetch() with value %17	needs-server
-fetch/api/headers/header-values-normalize.any.js	fetch() with value %18	needs-server
-fetch/api/headers/header-values-normalize.any.js	fetch() with value %19	needs-server
-fetch/api/headers/header-values-normalize.any.js	fetch() with value %1A	needs-server
-fetch/api/headers/header-values-normalize.any.js	fetch() with value %1B	needs-server
-fetch/api/headers/header-values-normalize.any.js	fetch() with value %1C	needs-server
-fetch/api/headers/header-values-normalize.any.js	fetch() with value %1D	needs-server
-fetch/api/headers/header-values-normalize.any.js	fetch() with value %1E	needs-server
-fetch/api/headers/header-values-normalize.any.js	fetch() with value %1F	needs-server
-fetch/api/headers/header-values-normalize.any.js	fetch() with value %20	needs-server
-fetch/api/headers/header-values.any.js	XMLHttpRequest with all valid values	no-xmlhttprequest
-fetch/api/headers/header-values.any.js	fetch() with all valid values	needs-server
-fetch/api/headers/headers-no-cors.any.js	Loading data…	needs-server
 domparsing/xml-serialization.xhtml	DocumentType: 'APOSTROPHE' (U+0027) and 'QUOTATION MARK' (U+0022)	serializer-not-well-formed
 css/css-grid/parsing/grid-template-columns-computed-implicit-track.html	Property grid-template-columns value '100% [a] repeat(1, [b] 200% [c]) [d] 300%' computes to '10px 1px [a b] 2px [c d] 3px'	grid-resolved-tracks
 css/css-grid/parsing/grid-template-columns-computed-implicit-track.html	Property grid-template-columns value '100% [a] repeat(auto-fill, [b] 200% [c]) [d] 300%' computes to '10px 1px [a b] 2px [c d] 3px'	grid-resolved-tracks
@@ -882,6 +818,7 @@ url/failure.html	sendBeacon(): stun://[:1] should throw	send-beacon-no-url-check
 url/failure.html	window.open(): stun://[:1] should throw	no-window-open
 url/failure.html	sendBeacon(): non-special://host\a should throw	send-beacon-no-url-check
 url/failure.html	window.open(): non-special://host\a should throw	no-window-open
+url/historical.any.js	(harness)	no-browsing-context
 url/idlharness.any.js	(harness)	no-idlharness
 url/url-constructor.any.js	(harness)	variant-not-run
 url/url-setters.any.js	(harness)	variant-not-run

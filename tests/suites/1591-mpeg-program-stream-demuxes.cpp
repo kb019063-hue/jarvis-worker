@@ -457,21 +457,14 @@ TEST(the_mpeg_program_stream_demuxes_to_packs_streams_and_pes_samples) {
         assert(parsed.error.find("truncated") != std::string::npos);
     }
 
-    // An unbounded PES (length 0) at the file's end: Phase 1636 reads
-    // it as one sample with no coded payload past its header.
+    // An unbounded PES (length 0): Unsupported, with its reason.
     {
         PsBytes unbounded = pack_mpeg2_ps(90000, 0, 100000, 0);
         const PsBytes pes = {0x00, 0x00, 0x01, 0xE0, 0x00, 0x00, 0x80, 0x00, 0x00};
         unbounded.insert(unbounded.end(), pes.begin(), pes.end());
         const auto parsed = MpegPsContainer::parse(unbounded.data(), unbounded.size());
-        assert(parsed.status == MpegPsContainer::Status::Ok);
-        assert(parsed.tracks.size() == 1);
-        assert(parsed.tracks[0].samples.size() == 1);
-        assert(parsed.tracks[0].samples[0].unbounded);
-        assert(parsed.tracks[0].samples[0].offset == 14);
-        assert(parsed.tracks[0].samples[0].pes_size == 9);
-        assert(parsed.tracks[0].samples[0].payload_size == 0);
-        assert(!parsed.tracks[0].samples[0].has_pts);
+        assert(parsed.status == MpegPsContainer::Status::Unsupported);
+        assert(parsed.error.find("unbounded") != std::string::npos);
     }
 
     // A PES cut past the file: Malformed.

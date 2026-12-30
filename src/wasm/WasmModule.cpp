@@ -39,7 +39,6 @@ constexpr uint32_t kMaxGlobals = 1000000;
 constexpr uint32_t kMaxDataSegments = 100000;
 constexpr uint32_t kMaxElementSegments = 10000000;
 constexpr uint32_t kMaxTables = 100000;
-constexpr uint32_t kMaxMemories = 100000;
 constexpr uint32_t kMaxParams = 1000;
 constexpr uint32_t kMaxResults = 1000;
 constexpr uint32_t kMaxLocals = 50000;
@@ -453,30 +452,23 @@ private:
     void need_memory() {
         if (m_module.memories.empty()) fail("memory index 0 exceeds number of declared memories (0)");
     }
-    uint32_t memory_index() {
+    void memory_index() {
         const size_t at = m_reader.pos();
         const uint32_t value = m_reader.u32("memory index");
         if (value >= m_module.memories.size()) {
             Reader::fail_at("memory index " + std::to_string(value) + " exceeds number of declared memories (" +
                                 std::to_string(m_module.memories.size()) + ")", at);
         }
-        return value;
     }
-    struct MemArg {
-        uint32_t memory;
-        uint32_t offset;
-    };
-    MemArg memarg(uint32_t largest) {
+    uint32_t memarg(uint32_t largest) {
+        need_memory();
         const size_t at = m_reader.pos();
-        uint32_t alignment = m_reader.u32("alignment");
-        const bool has_memory = alignment >= 0x40 && alignment < 0x80;
-        if (has_memory) alignment -= 0x40;
+        const uint32_t alignment = m_reader.u32("alignment");
         if (alignment > largest) {
             Reader::fail_at("invalid alignment; expected maximum alignment is " + std::to_string(largest) +
                                 ", actual alignment is " + std::to_string(alignment), at);
         }
-        const uint32_t memory = has_memory ? memory_index() : (need_memory(), 0u);
-        return MemArg{memory, m_reader.u32("offset")};
+        return m_reader.u32("offset");
     }
 
     void unary(uint32_t op, ValType in, ValType out) {
@@ -497,25 +489,23 @@ private:
         emit_binary(base);
     }
     void load(uint32_t base, uint32_t largest, ValType type) {
-        const MemArg arg = memarg(largest);
+        const uint32_t offset = memarg(largest);
         pop(ValType::I32);
         push(type);
         if (!live()) return;
-        if (arg.memory != 0) {
-            emit(base + 2, arg.memory, arg.offset);
-        } else if (last_is(LocalGet)) {
+        if (last_is(LocalGet)) {
             const uint32_t local = last()->a;
             m_code.ins.pop_back();
-            emit(base + 1, local, arg.offset);
+            emit(base + 1, local, offset);
         } else {
-            emit(base, 0, arg.offset);
+            emit(base, 0, offset);
         }
     }
-    void store(uint32_t base, uint32_t largest, ValType type) {
-        const MemArg arg = memarg(largest);
+    void store(uint32_t op, uint32_t largest, ValType type) {
+        const uint32_t offset = memarg(largest);
         pop(type);
         pop(ValType::I32);
-        emit(arg.memory ? base + 1 : base, arg.memory, arg.offset);
+        emit(op, 0, offset);
     }
     void constant(ValType type, uint64_t value) {
         push(type);
@@ -792,14 +782,13 @@ private:
                 return;
             }
             case 0x3F:
-            case 0x40: {
+            case 0x40:
                 m_name = opcode == 0x3F ? "memory.size" : "memory.grow";
-                const uint32_t memory = memory_index();
+                memory_index();
                 if (opcode == 0x40) pop(ValType::I32);
                 push(ValType::I32);
-                emit(opcode == 0x3F ? MemorySize : MemoryGrow, memory);
+                emit(opcode == 0x3F ? MemorySize : MemoryGrow);
                 return;
-            }
             case 0x41: return constant(ValType::I32, static_cast<uint32_t>(m_reader.s32("immi32")));
             case 0x42: return constant(ValType::I64, static_cast<uint64_t>(m_reader.s64("immi64")));
             case 0x43: return constant(ValType::F32, m_reader.fixed<uint32_t>("immf32"));
@@ -854,30 +843,28 @@ private:
             case 8: {
                 m_name = "memory.init";
                 const uint32_t segment = data_index();
-                const uint32_t memory = memory_index();
+                memory_index();
                 pop_three();
-                emit(MemoryInit, memory, segment);
+                emit(MemoryInit, segment);
                 return;
             }
             case 9:
                 m_name = "data.drop";
                 emit(DataDrop, data_index());
                 return;
-            case 10: {
+            case 10:
                 m_name = "memory.copy";
-                const uint32_t to = memory_index();
-                const uint32_t from = memory_index();
+                memory_index();
+                memory_index();
                 pop_three();
-                emit(MemoryCopy, to, from);
+                emit(MemoryCopy);
                 return;
-            }
-            case 11: {
+            case 11:
                 m_name = "memory.fill";
-                const uint32_t memory = memory_index();
+                memory_index();
                 pop_three();
-                emit(MemoryFill, memory);
+                emit(MemoryFill);
                 return;
-            }
             case 12: {
                 m_name = "table.init";
                 const uint32_t segment = index("element segment index", m_module.elements.size());
@@ -1143,9 +1130,7 @@ private:
         return type;
     }
     void add_memory(const Limits& type, size_t at) {
-        if (m_module->memories.size() >= kMaxMemories) {
-            Reader::fail_at("Exceeding maximum number of memories (" + std::to_string(kMaxMemories) + ")", at);
-        }
+        if (!m_module->memories.empty()) Reader::fail_at("multiple memories are not supported", at);
         m_module->memories.push_back(type);
     }
 
@@ -1194,7 +1179,7 @@ private:
         for (uint32_t i = 0; i < count; ++i) m_module->tables.push_back(table_type(in));
     }
     void memories(Reader& in) {
-        const uint32_t count = in.count("memory count", kMaxMemories);
+        const uint32_t count = in.u32("memory count");
         for (uint32_t i = 0; i < count; ++i) {
             const size_t at = in.pos();
             add_memory(memory_type(in), at);
@@ -1405,7 +1390,6 @@ private:
                     Reader::fail_at("invalid memory index " + std::to_string(memory) + " for data segment (having " +
                                         std::to_string(m_module->memories.size()) + " memories)", at);
                 }
-                segment.memory = memory;
                 segment.offset = constant_expression(in, ValType::I32);
             }
             segment.bytes = in.string("source size");

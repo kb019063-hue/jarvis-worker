@@ -135,21 +135,6 @@ within the hour, and the first lot was started again four times.
    is on, the pull request can be taken from that moment, while its own
    run is still going; a title that loses `WIP:` before the work is all
    pushed gets half the work merged.
-
-   **Take `WIP:` off with the API, and read it back.** Measured on #1685, 29 December
-   2026: `gh pr edit 1685 --title '…'` and `gh pr edit 1685 --body-file F` each exit
-   **1**, each print "GraphQL: Projects (classic) is being deprecated in favor of the
-   new Projects experience … (repository.pullRequest.projectCards)", and neither
-   changes anything — the title and the body read back byte-for-byte as they were. So
-   `gh pr edit` is not flaky here, it is dead, and the failure is easy to lose: the
-   error names a feature nobody mentioned, `gh pr edit … | tail -2` answers with the
-   pipeline's exit status (0), and `>/dev/null 2>&1` discards it. That is how #1616
-   reached a landing lot finished, green, un-drafted and still titled `WIP:` — a title
-   the gate reads, and a claim no watch can take — and its author only found out from
-   `check_pr.py merge` saying NO. `gh api -X PATCH "repos/{owner}/{repo}/pulls/N"
-   -f title='…'`, or `-F body=@F`, does change it, and answers with the new state;
-   `gh pr view N --json title,isDraft,body` is the only thing that says whether your
-   edit landed. Read it back before you call a pull request finished.
    - **`do not merge: a watch is on …`** The landing session takes #N as it
      is. Push nothing more to it and do not merge `main` into it, however
      far `main` has moved: either would start a run of your own and move

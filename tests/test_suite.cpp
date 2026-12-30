@@ -34142,15 +34142,14 @@ TEST(arraybuffer_transfer_detach_and_resize) {
     )JS") == "8,8,false,false|0,0,false,true|8,8,false,false|0,0,10,20,30,40,0,0");
 
     // 2. Detached views: TypedArray zeroes length/byteLength/byteOffset and
-    // drops indices; DataView answers 0 from byteLength/byteOffset (Phase
-    // 1686: 25.3.3.4/25.3.3.5 answer +0 when IsViewOutOfBounds holds, where
-    // the getters used to throw TypeError) and throws on the reads, which
-    // are doors into the bytes.
+    // drops indices; DataView throws TypeError on byteLength/byteOffset/reads.
     assert(text(R"JS(
         [u1.length, u1.byteLength, u1.byteOffset, u1.buffer === b1,
          String(u1[0]), 0 in u1, Object.keys(u1).length,
-         d1.buffer === b1, d1.byteLength, d1.byteOffset].join(',');
-    )JS") == "0,0,0,true,undefined,false,0,true,0,0");
+         d1.buffer === b1].join(',');
+    )JS") == "0,0,0,true,undefined,false,0,true");
+    assert(text("errName(function () { return d1.byteLength; })") == "TypeError");
+    assert(text("errName(function () { return d1.byteOffset; })") == "TypeError");
     assert(text("errName(function () { return d1.getUint8(0); })") == "TypeError");
     assert(text("errName(function () { d1.setUint8(0, 1); })") == "TypeError");
     assert(text("errName(function () { return new DataView(b1); })") == "TypeError");
@@ -34181,22 +34180,20 @@ TEST(arraybuffer_transfer_detach_and_resize) {
         var rdf = new DataView(rb, 0, 4);
         rt[0] = 0x1122; rt[1] = 0x3344;
         rb.resize(8);
-        // (Phase 1686: the DataView getters answer 0 out of bounds; only the
-        // element doors — rf.slice()'s family — still throw.)
         var g8 = [rt.length, rto.length, rf.length, rd.byteLength, rdo.byteLength, rdf.byteLength, rt.join(',')].join('|');
         rb.resize(5);
         var g5 = [rt.length, rt.byteLength, rto.length, rd.byteLength, rdo.byteLength, rf.length].join(',');
         rb.resize(2);
         var g2 = [rt.length, rto.length, rf.length, rf.byteOffset, String(rf[0]),
                   errName(function () { return rf.slice(); }),
-                  rdf.byteLength,
-                  rdf.byteOffset].join(',');
+                  errName(function () { return rdf.byteLength; }),
+                  errName(function () { return rdf.byteOffset; })].join(',');
         rb.resize(1);
-        var g1 = [rto.length, rto.byteOffset, rdo.byteLength].join(',');
+        var g1 = [rto.length, rto.byteOffset, errName(function () { return rdo.byteLength; })].join(',');
         rb.resize(6);
         var g6 = [rt.length, rto.length, rf.length, rf.byteOffset, rdf.byteLength, new Uint8Array(rb).join(',')].join('|');
         g8 + '||' + g5 + '||' + g2 + '||' + g1 + '||' + g6;
-    )JS") == "4|3|2|8|6|4|4386,13124,0,0||2,4,1,5,3,2||1,0,0,0,undefined,TypeError,0,0||0,0,0||3|2|2|0|4|34,0,0,0,0,0");
+    )JS") == "4|3|2|8|6|4|4386,13124,0,0||2,4,1,5,3,2||1,0,0,0,undefined,TypeError,TypeError,TypeError||0,0,TypeError||3|2|2|0|4|34,0,0,0,0,0");
 
     // 5. subarray() preserves length-tracking when end is omitted.
     assert(text(R"JS(

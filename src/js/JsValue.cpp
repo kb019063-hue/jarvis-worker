@@ -1924,30 +1924,24 @@ void JsValue::define_private(const std::string& key, JsValue value, uint8_t flag
     JsObject* cell = property_cell(true);
     PropertyMap* map = cell ? cell->private_map(true) : nullptr;
     if (!map) js_throw_type_error("Cannot define a private member on this value");
-    // §7.3.14 PrivateFieldAdd:
-    //   1. If O.[[PrivateElements]] contains an element whose [[PrivateName]]
-    //      is privateName, throw a TypeError exception.
-    //   2. If O.[[Extensible]] is false, throw a TypeError exception.
-    // The pinned nonextensible suite then requires the TypeError whether a
-    // base closed the object on the way through a constructor chain, a field
-    // initializer sealed `this` itself, or an object was handed back over the
-    // class. Node v22.22.3 currently installs anyway and fails those files.
-    // Duplicate addition of the same name remains a separate TypeError: an
-    // object a parent gave back may be branded once, and a second
-    // initialisation is refused even when it is extensible.
+    // §7.3.14 PrivateFieldAdd, step 1: "If O.[[PrivateElements]] contains an
+    // element whose [[PrivateName]] is privateName, throw a TypeError". The
+    // slots are the object's [[PrivateElements]], not its properties, so step
+    // 2 appends without asking whether the object is extensible — a base class
+    // that closes the object in its constructor leaves the subclass's field
+    // perfectly installable, and Node v22.22.3 agrees. What is refused is the
+    // same name twice: an object a parent gave back (`return o`) is branded
+    // once, and a second `new C(o)` with it is a TypeError, which is what
+    // test262's `privatefieldadd-typeerror` and the
+    // `private-method-double-initialisation` cases measure.
     //
-    // §7.3.16 PrivateMethodAdd has the same two checks, so the two are one
-    // check here; `flags` only decides which error says what.
-    if (!reinstall) {
-        if (map->find(key) != map->end()) {
-            const bool field = (flags & (PropertyMap::Writable | PropertyMap::Enumerable | PropertyMap::Configurable)) ==
-                               PropertyMap::Default;
-            js_throw_type_error(field ? "Cannot initialise the same private field twice"
-                                      : "Cannot initialise the same private member twice");
-        }
-        if (!cell->extensible) {
-            js_throw_type_error("Cannot add a private element to a non-extensible object");
-        }
+    // §7.3.16 PrivateMethodAdd is the same step 1 and nothing else, so the two
+    // are one check here; `flags` only decides which error says what.
+    if (!reinstall && map->find(key) != map->end()) {
+        const bool field = (flags & (PropertyMap::Writable | PropertyMap::Enumerable | PropertyMap::Configurable)) ==
+                           PropertyMap::Default;
+        js_throw_type_error(field ? "Cannot initialise the same private field twice"
+                                  : "Cannot initialise the same private member twice");
     }
     auto& entry = map->entry(key);
     entry.second = std::move(value);
@@ -1960,18 +1954,12 @@ void JsValue::define_private_accessor(const std::string& key, const JsValue& get
     JsObject* cell = property_cell(true);
     PropertyMap* map = cell ? cell->private_map(true) : nullptr;
     if (!map) js_throw_type_error("Cannot define a private member on this value");
-    // `get #a` and `set #a` are one member written in two halves, and the
-    // second half is a reinstall, not a second declaration. A declaration of
-    // a name the object already carries — a constructor entered twice with
-    // the same object — is a TypeError, as is adding a new private element
-    // to a non-extensible object (the NonextensiblePrivate suite).
-    if (!reinstall) {
-        if (map->find(key) != map->end()) {
-            js_throw_type_error("Cannot initialise the same private accessor twice");
-        }
-        if (!cell->extensible) {
-            js_throw_type_error("Cannot add a private element to a non-extensible object");
-        }
+    // PrivateMethodAdd's step 2 again: `get #a` and `set #a` are one member
+    // written in two halves, and the second half is a reinstall, not a second
+    // declaration. A declaration of a name the object already carries — a
+    // constructor entered twice with the same object — is a TypeError.
+    if (!reinstall && map->find(key) != map->end()) {
+        js_throw_type_error("Cannot initialise the same private accessor twice");
     }
     auto& entry = map->entry(key);
     entry.second = getter;

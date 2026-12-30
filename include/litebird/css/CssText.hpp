@@ -234,7 +234,12 @@ inline std::size_t css_url_token_end(std::string_view text, std::size_t at, bool
             if (text[k] == '\\' && k + 1 < text.size()) ++k;
             ++k;
         }
-        if (k >= text.size()) { bad = true; return text.size(); }
+        // An unterminated quote reaches the end of the input without the tokenizer
+        // ever seeing what §4.3.7 calls "non-printable characters, `"`, `'`, `(` or
+        // whitespace" — so the token is a `<url-token>` whose address is the text, and
+        // both references keep it (`--x: url("a.png` reads back). Only a quote that
+        // closes and is followed by something other than `)` is bad.
+        if (k >= text.size()) return text.size();
         ++k;
         while (k < text.size() && css_is_space(text[k])) ++k;
         if (k < text.size() && text[k] == ')') return k + 1;
@@ -243,7 +248,17 @@ inline std::size_t css_url_token_end(std::string_view text, std::size_t at, bool
     }
     while (k < text.size() && text[k] != ')') {
         const char c = text[k];
-        if (c == '\\' && k + 1 < text.size()) { k += 2; continue; }
+        // A valid escape stands for the character it denotes, which is content of
+        // the address and never the url's end: `\28` is a parenthesis, so
+        // `url(a\28 b)` is a whole url token and not a bad one (§4.3.7). A
+        // backslash before a newline is no escape at all, and the url ends there
+        // bad, which is why the branch below is taken for it.
+        if (c == '\\' && k + 1 < text.size() && text[k + 1] != '\n' && text[k + 1] != '\r' &&
+            text[k + 1] != '\f') {
+            std::string ignored;
+            css_consume_escape(text, k, ignored);
+            continue;
+        }
         if (c == '"' || c == '\'' || c == '(') { bad = true; ++k; continue; }
         if (css_is_space(c)) {
             // Whitespace is allowed only before the `)`: skip it, and the next
@@ -495,6 +510,106 @@ inline bool css_variable_call_at(std::string_view text, std::size_t from,
                 }
                 ++i;  // another function: a reference may stand in its arguments
             }
+            continue;
+        }
+        ++i;
+    }
+    return false;
+}
+
+// Whether the text so far ends in the function name `url` — an ident token of exactly
+// three characters, with nothing in front of it that would have made those letters part
+// of another token: an `@` or a `#` (an at-keyword and a hash carry a name of their own,
+// so `(` after them opens a block), a backslash (a name written by escape, which the run
+// below does not read), or an ident character (a longer name, `-url`, `1url`). CSS
+// Syntax 3 §4.3.6: only a real `url(` makes its parentheses an address. Measured:
+// `--x: url(a(b))` is no declaration in either reference and `--x: @url(a(b))` is one
+// (#1656).
+inline bool css_ends_in_url_function(std::string_view text) {
+    const std::size_t end = text.size();
+    std::size_t start = end;
+    while (start > 0 && (css_is_ident_char(text[start - 1]) || text[start - 1] == '-')) --start;
+    if (end - start != 3) return false;
+    if (start > 0) {
+        const char before = text[start - 1];
+        if (before == '@' || before == '#' || before == '\\') return false;
+    }
+    const auto low = [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); };
+    return low(text[start]) == 'u' && low(text[start + 1]) == 'r' && low(text[start + 2]) == 'l';
+}
+
+// Whether a value holds a `<bad-url-token>`. CSS Syntax 3 §4.3.6 makes an unquoted
+// `url(` whose text holds a `(`, a quote, or whitespace followed by anything but `)`
+// a bad url token, and §4.3.7 consumes its remnants to the next `)` — so what follows
+// is a closer with nothing left to close, standing at the top level of the
+// declaration, which §5.4.1 does not allow: the declaration is none. Measured on
+// #1656's page (jsdom 31.0.0 and Chromium 158.0.0 agree at every door):
+// `--x: url(var(--y))`, `--x: url(a(b)c)`, `--x: url( var(--y) )`, `--x: url(a b)`,
+// `--x: url(data:x(y)z)`, `--x: url(a` and `background-image: url(var(--y))` all
+// answer nothing, while `--x: url(a)`, `--x: url("a(b")` and `--x: url(a\28 b)` are
+// values. `css_is_declaration_value` already says so inside its own walk; this is the
+// same rule for the value that holds no `var()` call, and for the doors that ask the
+// question before that one is reached.
+inline bool css_holds_bad_url_token(std::string_view text) {
+    std::size_t i = 0;
+    while (i < text.size()) {
+        const char c = text[i];
+        // A string is one token and a comment is none at all: neither is a url.
+        if (c == '"' || c == '\'') {
+            const char quote = c;
+            ++i;
+            while (i < text.size() && text[i] != quote) {
+                if (text[i] == '\\' && i + 1 < text.size()) ++i;
+                ++i;
+            }
+            ++i;
+            continue;
+        }
+        if (c == '/' && i + 1 < text.size() && text[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < text.size() && !(text[i] == '*' && text[i + 1] == '/')) ++i;
+            i = i + 1 < text.size() ? i + 2 : text.size();
+            continue;
+        }
+        // An at-keyword and a hash carry a name of their own, and the bracket after
+        // them opens a simple block: `@url(a(b))` holds no url token to be bad.
+        if (c == '@' || c == '#') {
+            ++i;
+            (void)css_consume_ident(text, i);
+            continue;
+        }
+        if (std::isdigit(static_cast<unsigned char>(c)) != 0 ||
+            (c == '.' && i + 1 < text.size() &&
+             std::isdigit(static_cast<unsigned char>(text[i + 1])))) {
+            css_consume_number(text, i);
+            continue;
+        }
+        if (css_opens_ident(text, i)) {
+            std::size_t j = i;
+            const std::string ident = css_consume_ident(text, j);
+            if (j < text.size() && text[j] == '(') {
+                if (ident == "url") {
+                    bool bad = false;
+                    const std::size_t end = css_url_token_end(text, j, bad);
+                    // A url that is bad on its own terms is the whole of this question:
+                    // §4.3.6 calls `url(a b)` and `url(a(b)` `<bad-url-token>`s, §4.3.7
+                    // consumes such a token's remnants to the next `)` — or to the end of
+                    // the input, if there is no `)` — and §5.4.1 gives no
+                    // `<declaration-value>` to a declaration that holds one. The addresses
+                    // that are not bad are not refused here either, however they end:
+                    // `url(a.png` and `url("a.png` close as `<url-token>`s, which is what
+                    // `tests/suites/1136-a-mask-image-that-is-no-image-is-refused.cpp` has
+                    // held since Phase 1136 and what both references do.
+                    if (bad) return true;
+                    i = end;
+                    continue;
+                }
+                // Another function: its arguments are the value's own tokens, so a
+                // url inside them is read the same way (`func(url(a(b)))`).
+                i = j + 1;
+                continue;
+            }
+            i = j > i ? j : i + 1;
             continue;
         }
         ++i;

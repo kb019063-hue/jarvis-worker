@@ -681,8 +681,6 @@ was when the last watch ended.
 | | | | |
 | **An empty item with no width is stretched under `justify-items: center`** ([task](docs/tasks/1661-justify-items-centres-an-empty-auto-item.md)) | | | |
 | | | | |
-| ~~**Response.error(), Response.redirect() and Response.json() are missing**~~ **Done in Phase 1627** ([phase](docs/phases/1627-response-error-redirect-and-json-answer-what-the-browser-does.md), [finding](docs/findings/1627-response-statics-were-not-functions.md)) ([task](docs/tasks/1627-response-error-redirect-and-json-are-missing.md)) | | | |
-| | | | |
 | ~~**A rule may not be inserted in front of an `@import`**~~ **Done in Phase 1541** — a style rule, a media rule, a `@supports`, a `@keyframes`, a `@font-face` or a `@container` asked for where an `@import` would end up behind it throws `HierarchyRequestError`; a `@layer` statement and another `@import` may still come first ([phase](docs/phases/1541-a-rule-may-not-be-inserted-in-front-of-an-import.md), [finding](docs/findings/1541-the-import-side-of-the-ordering-was-unchecked.md)) ([task](docs/tasks/1541-a-rule-may-not-be-inserted-in-front-of-an-import.md)) | | | |
 | | | | |
 | ~~**An invalid token in a box shorthand leaves the others applied**~~ **Done in Phase 1382** ([phase](docs/phases/1382-an-invalid-token-in-a-box-shorthand-leaves-the-others-applied.md), [finding](docs/findings/1382-the-split-keeps-the-parts-that-parse.md)) ([task](docs/tasks/1344-an-invalid-token-in-a-box-shorthand-leaves-the-others-applied.md)) | | | |

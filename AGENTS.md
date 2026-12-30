@@ -680,7 +680,7 @@ was when the last watch ended.
 | | | | |
 | **`justify-content: start` and `normal` share one value, so `start` stretches auto tracks** ([task](docs/tasks/1661-justify-start-and-normal-share-one-value.md)) | | | |
 | | | | |
-| **An empty item with no width is stretched under `justify-items: center`** ([task](docs/tasks/1661-justify-items-centres-an-empty-auto-item.md)) | | | |
+| ~~**An empty item with no width is stretched under `justify-items: center`**~~ **Done in Phase 1675** ([phase](docs/phases/1675-an-auto-grid-item-is-as-wide-as-its-content.md), [finding](docs/findings/1675-the-grid-sized-an-auto-item-to-its-track.md)) ([task](docs/tasks/1661-justify-items-centres-an-empty-auto-item.md)) | | | |
 | | | | |
 | ~~**Response.error(), Response.redirect() and Response.json() are missing**~~ **Done in Phase 1627** ([phase](docs/phases/1627-response-error-redirect-and-json-answer-what-the-browser-does.md), [finding](docs/findings/1627-response-statics-were-not-functions.md)) ([task](docs/tasks/1627-response-error-redirect-and-json-are-missing.md)) | | | |
 | | | | |

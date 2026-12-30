@@ -1,7 +1,8 @@
 # Phase 1690 — IndexedDB, step 3, second half: how long a transaction lives
 
-**Phase 1690, finding [1690a](../findings/1690a-the-transaction-outlived-the-task-that-made-it.md)
-and [1690b](../findings/1690b-the-event-a-request-fired-had-no-target.md).**
+**Phase 1690, findings 1690 — [the transaction outlived the task that made
+it](../findings/1690-the-transaction-outlived-the-task-that-made-it.md) and [the
+event a request fired had no target](../findings/1690-the-event-a-request-fired-had-no-target.md).**
 Task: "IndexedDB does not exist"
 ([task](../tasks/1368-indexeddb-does-not-exist.md)), step 3 of the five that
 file lists — the half left open by [Phase 1642](1642-indexeddb-step-3.md), after
@@ -55,7 +56,7 @@ In `src/js/EventLoop.cpp`, `include/litebird/js/EventLoop.hpp` and
   wait for each other.
 - **The event a request fires names the request.** `call_handler` dispatched the
   event at its target, which is what makes `e.target.result` — how every
-  IndexedDB sample reaches the answer — work at all (finding 1690b).
+  IndexedDB sample reaches the answer — work at all (the second finding).
 
 ## How it was verified
 

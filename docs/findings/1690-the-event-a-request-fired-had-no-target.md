@@ -1,4 +1,4 @@
-# Finding 1690b — the event a request fired had no target
+# Finding 1690 — the event a request fired had no target
 
 `call_handler` is how IndexedDB's objects fire events: it reads the object's
 `on<type>` slot and calls it with a fresh `Event`. What it did not do was

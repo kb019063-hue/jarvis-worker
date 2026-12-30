@@ -1,4 +1,4 @@
-# Finding 1690a — the transaction outlived the task that made it
+# Finding 1690 — the transaction outlived the task that made it
 
 IndexedDB's transactions are the one web API whose permissions expire: a
 transaction is active in the task that made it and in the tasks its own requests

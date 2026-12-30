@@ -50,8 +50,8 @@ that fails takes its transaction with it unless the page calls
 `preventDefault()` on the event; and a task that runs after the abort writes
 nothing and answers nothing — which was the fault the phase was written against.
 **The other half is in since Phase 1690** ([phase](../phases/1690-indexeddb-step-3-lifetime.md),
-finding [1690a](../findings/1690a-the-transaction-outlived-the-task-that-made-it.md) and
-[1690b](../findings/1690b-the-event-a-request-fired-had-no-target.md)):
+finding [1690](../findings/1690-the-transaction-outlived-the-task-that-made-it.md) and
+[again](../findings/1690-the-event-a-request-fired-had-no-target.md)):
 the **active/inactive lifetime** — `TransactionInactiveError` outside the task
 that made the transaction and outside its own requests' answers, while a
 microtask of that task is still inside it — and **transactions that run

@@ -196,7 +196,7 @@ void Instance::trace(Heap& heap) {
     for (Func* func : funcs) if (func->owner != owner) heap.mark_object(func->owner);
     for (Table* table : tables) if (table->owner != owner) heap.mark_object(table->owner);
     for (Global* global : globals) if (global->owner != owner) heap.mark_object(global->owner);
-    if (memory && memory->owner != owner) heap.mark_object(memory->owner);
+    for (Memory* memory : memories) if (memory->owner != owner) heap.mark_object(memory->owner);
     for (Func& func : own_funcs) {
         heap.mark_value(func.host);
         heap.mark_value(func.wrapper);
@@ -209,9 +209,9 @@ void Instance::trace(Heap& heap) {
         global.ref.trace(heap);
         if (global.wrapper) heap.mark_object(global.wrapper);
     }
-    if (own_memory) {
-        own_memory->trace(heap);
-        if (own_memory->wrapper) heap.mark_object(own_memory->wrapper);
+    for (Memory& memory : own_memories) {
+        memory.trace(heap);
+        if (memory.wrapper) heap.mark_object(memory.wrapper);
     }
 }
 
@@ -319,13 +319,27 @@ void table_fill(Table& table, uint32_t to, Cell value, uint32_t count) {
     if (outside(to, count, table.slots.size())) trap(TrapKind::TableOutOfBounds);
     for (uint32_t i = 0; i < count; ++i) table.slots.set(to + i, value);
 }
-void memory_init(Instance& instance, uint32_t index, uint32_t to, uint32_t from, uint32_t count) {
+void memory_copy(Memory& to_memory, Memory& from_memory, uint32_t to, uint32_t from, uint32_t count) {
+    std::vector<uint8_t>& to_bytes = *to_memory.bytes;
+    const std::vector<uint8_t>& from_bytes = *from_memory.bytes;
+    if (outside(to, count, to_bytes.size()) || outside(from, count, from_bytes.size())) {
+        trap(TrapKind::MemoryOutOfBounds);
+    }
+    if (count) std::memmove(to_bytes.data() + to, from_bytes.data() + from, count);
+}
+void memory_fill(Memory& target, uint32_t to, uint8_t value, uint32_t count) {
+    std::vector<uint8_t>& bytes = *target.bytes;
+    if (outside(to, count, bytes.size())) trap(TrapKind::MemoryOutOfBounds);
+    if (count) std::memset(bytes.data() + to, value, count);
+}
+void memory_init(Memory& target, Instance& instance, uint32_t index, uint32_t to, uint32_t from, uint32_t count) {
     const std::string& segment = instance.module->data[index].bytes;
-    if (outside(to, count, instance.memory->bytes->size()) ||
+    std::vector<uint8_t>& bytes = *target.bytes;
+    if (outside(to, count, bytes.size()) ||
         outside(from, count, instance.data_dropped[index] ? 0 : segment.size())) {
         trap(TrapKind::MemoryOutOfBounds);
     }
-    if (count) std::memcpy(instance.memory->bytes->data() + to, segment.data() + from, count);
+    if (count) std::memcpy(bytes.data() + to, segment.data() + from, count);
 }
 
 // ---------------------------------------------------------------------------
@@ -354,7 +368,8 @@ void run(ThreadState& here, Func& entry, Cell* fp) {
     static const void* const kLabels[] = {
 #define LABEL(name) &&op_##name,
 #define LABEL_ONE(name, ...) &&op_##name,
-#define LABEL_TWO(name, ...) &&op_##name##_S, &&op_##name##_L,
+#define LABEL_STORE_TWO(name, ...) &&op_##name, &&op_##name##_M,
+#define LABEL_LOAD_THREE(name, ...) &&op_##name##_S, &&op_##name##_L, &&op_##name##_M,
 #define LABEL_FIVE(name, ...) &&op_##name##_SS, &&op_##name##_SL, &&op_##name##_SC, &&op_##name##_LL, &&op_##name##_LC,
 #define LABEL_JUMPS(name, ...) \
     &&op_Jump##name##_SS, &&op_Jump##name##_SL, &&op_Jump##name##_SC, &&op_Jump##name##_LL, &&op_Jump##name##_LC,
@@ -364,8 +379,8 @@ void run(ThreadState& here, Func& entry, Cell* fp) {
         LITEBIRD_WASM_BINARY_STACK(LABEL_ONE)
         LITEBIRD_WASM_UNARY(LABEL_ONE)
         LITEBIRD_WASM_UNARY_FC(LABEL_ONE)
-        LITEBIRD_WASM_LOAD(LABEL_TWO)
-        LITEBIRD_WASM_STORE(LABEL_ONE)
+        LITEBIRD_WASM_LOAD(LABEL_LOAD_THREE)
+        LITEBIRD_WASM_STORE(LABEL_STORE_TWO)
     };
     static_assert(sizeof(kLabels) / sizeof(kLabels[0]) == OpCount);
 
@@ -386,9 +401,9 @@ void run(ThreadState& here, Func& entry, Cell* fp) {
     uint32_t return_count = 0;  // `return`, and a tail call into a host function
 
     const auto reload_memory = [&] {
-        if (!instance->memory) return;
-        memory = instance->memory->bytes->data();
-        memory_size = instance->memory->bytes->size();
+        if (instance->memories.empty()) return;
+        memory = instance->memories[0]->bytes->data();
+        memory_size = instance->memories[0]->bytes->size();
     };
 
 // `fp` points at the arguments of `callee`.
@@ -561,32 +576,30 @@ op_TableInit:
                static_cast<uint32_t>(sp[1]), static_cast<uint32_t>(sp[2]));
     NEXT();
 op_ElemDrop: std::vector<Cell>().swap(instance->elements[ins->a]); NEXT();
-op_MemorySize: *sp++ = static_cast<uint32_t>(memory_size / kPageSize); NEXT();
-op_MemoryGrow:
-    sp[-1] = static_cast<uint32_t>(instance->memory->grow(static_cast<uint32_t>(sp[-1])));
-    if (static_cast<uint32_t>(sp[-1]) != UINT32_MAX) memory_grown(*instance->memory);
+op_MemorySize:
+    *sp++ = ins->a == 0 ? static_cast<uint32_t>(memory_size / kPageSize) : instance->memories[ins->a]->pages();
+    NEXT();
+op_MemoryGrow: {
+    Memory& target = *instance->memories[ins->a];
+    sp[-1] = static_cast<uint32_t>(target.grow(static_cast<uint32_t>(sp[-1])));
+    if (static_cast<uint32_t>(sp[-1]) != UINT32_MAX) memory_grown(target);
     reload_memory();
     NEXT();
+}
 op_MemoryFill:
     sp -= 3;
-    if (outside(static_cast<uint32_t>(sp[0]), static_cast<uint32_t>(sp[2]), memory_size)) trap(TrapKind::MemoryOutOfBounds);
-    if (static_cast<uint32_t>(sp[2])) {
-        std::memset(memory + static_cast<uint32_t>(sp[0]), static_cast<uint8_t>(sp[1]), static_cast<uint32_t>(sp[2]));
-    }
+    memory_fill(*instance->memories[ins->a], static_cast<uint32_t>(sp[0]),
+                static_cast<uint8_t>(sp[1]), static_cast<uint32_t>(sp[2]));
     NEXT();
 op_MemoryCopy:
     sp -= 3;
-    if (outside(static_cast<uint32_t>(sp[0]), static_cast<uint32_t>(sp[2]), memory_size) ||
-        outside(static_cast<uint32_t>(sp[1]), static_cast<uint32_t>(sp[2]), memory_size)) {
-        trap(TrapKind::MemoryOutOfBounds);
-    }
-    if (static_cast<uint32_t>(sp[2])) {
-        std::memmove(memory + static_cast<uint32_t>(sp[0]), memory + static_cast<uint32_t>(sp[1]), static_cast<uint32_t>(sp[2]));
-    }
+    memory_copy(*instance->memories[ins->a], *instance->memories[ins->b],
+                static_cast<uint32_t>(sp[0]), static_cast<uint32_t>(sp[1]), static_cast<uint32_t>(sp[2]));
     NEXT();
 op_MemoryInit:
     sp -= 3;
-    memory_init(*instance, ins->a, static_cast<uint32_t>(sp[0]), static_cast<uint32_t>(sp[1]), static_cast<uint32_t>(sp[2]));
+    memory_init(*instance->memories[ins->a], *instance, static_cast<uint32_t>(ins->b),
+                static_cast<uint32_t>(sp[0]), static_cast<uint32_t>(sp[1]), static_cast<uint32_t>(sp[2]));
     NEXT();
 op_DataDrop: instance->data_dropped[ins->a] = true; NEXT();
 op_RefIsNull: sp[-1] = sp[-1] == 0; NEXT();
@@ -627,26 +640,34 @@ op_##name: { const ctype x = from_cell<ctype>(sp[-1]); sp[-1] = to_cell(expressi
     LITEBIRD_WASM_UNARY(UNARY)
     LITEBIRD_WASM_UNARY_FC(UNARY)
 
-#define LOAD_FROM(address_cell, memory_type, cell_type, to) \
+#define LOAD_FROM(address_cell, base_ptr, size_val, memory_type, cell_type, to) \
     const uint64_t address = static_cast<uint64_t>(static_cast<uint32_t>(address_cell)) + ins->b; \
-    if (address + sizeof(memory_type) > memory_size) trap(TrapKind::MemoryOutOfBounds); \
+    if (address + sizeof(memory_type) > (size_val)) trap(TrapKind::MemoryOutOfBounds); \
     memory_type value; \
-    std::memcpy(&value, memory + address, sizeof value); \
+    std::memcpy(&value, (base_ptr) + address, sizeof value); \
     to = to_cell(static_cast<cell_type>(value)); \
     NEXT();
 #define LOAD(name, code, largest, type, memory_type, cell_type) \
-op_##name##_S: { LOAD_FROM(sp[-1], memory_type, cell_type, sp[-1]) } \
-op_##name##_L: { LOAD_FROM(fp[ins->a], memory_type, cell_type, *sp++) }
+op_##name##_S: { LOAD_FROM(sp[-1], memory, memory_size, memory_type, cell_type, sp[-1]) } \
+op_##name##_L: { LOAD_FROM(fp[ins->a], memory, memory_size, memory_type, cell_type, *sp++) } \
+op_##name##_M: { \
+    const std::vector<uint8_t>& bytes = *instance->memories[ins->a]->bytes; \
+    LOAD_FROM(sp[-1], bytes.data(), bytes.size(), memory_type, cell_type, sp[-1]) \
+}
     LITEBIRD_WASM_LOAD(LOAD)
 
-#define STORE(name, code, largest, type, memory_type) \
-op_##name: { \
+#define STORE_TO(base_ptr, size_val, memory_type) \
     sp -= 2; \
     const uint64_t address = static_cast<uint64_t>(static_cast<uint32_t>(sp[0])) + ins->b; \
-    if (address + sizeof(memory_type) > memory_size) trap(TrapKind::MemoryOutOfBounds); \
+    if (address + sizeof(memory_type) > (size_val)) trap(TrapKind::MemoryOutOfBounds); \
     const memory_type value = static_cast<memory_type>(sp[1]); \
-    std::memcpy(memory + address, &value, sizeof value); \
-    NEXT(); \
+    std::memcpy((base_ptr) + address, &value, sizeof value); \
+    NEXT();
+#define STORE(name, code, largest, type, memory_type) \
+op_##name: { STORE_TO(memory, memory_size, memory_type) } \
+op_##name##_M: { \
+    std::vector<uint8_t>& bytes = *instance->memories[ins->a]->bytes; \
+    STORE_TO(bytes.data(), bytes.size(), memory_type) \
 }
     LITEBIRD_WASM_STORE(STORE)
 #undef NEXT
@@ -717,13 +738,13 @@ void initialize(Instance& instance) {
         table.slots.grow(module.tables[i].limits.min, 0);
         instance.tables.push_back(&table);
     }
-    if (module.imported_memories < module.memories.size()) {
-        const Limits& limits = module.memories.back();
-        instance.own_memory = std::make_unique<Memory>();
-        instance.memory = instance.own_memory.get();
-        instance.memory->owner = instance.owner;
-        instance.memory->limits = limits;
-        if (instance.memory->grow(limits.min) < 0) throw MemoryRefused{limits.min};
+    for (size_t i = module.imported_memories; i < module.memories.size(); ++i) {
+        const Limits& limits = module.memories[i];
+        Memory& memory = instance.own_memories.emplace_back();
+        memory.owner = instance.owner;
+        memory.limits = limits;
+        if (memory.grow(limits.min) < 0) throw MemoryRefused{limits.min};
+        instance.memories.push_back(&memory);
     }
     for (size_t i = module.imported_globals; i < module.globals.size(); ++i) {
         Global& global = instance.own_globals.emplace_back(module.globals[i]);
@@ -750,11 +771,12 @@ void initialize(Instance& instance) {
     for (size_t i = 0; i < module.data.size(); ++i) {
         const DataSegment& segment = module.data[i];
         if (!segment.active) continue;
+        Memory& target = *instance.memories[segment.memory];
         const uint32_t to = static_cast<uint32_t>(evaluate(segment.offset, instance));
-        if (outside(to, static_cast<uint32_t>(segment.bytes.size()), instance.memory->bytes->size())) {
+        if (outside(to, static_cast<uint32_t>(segment.bytes.size()), target.bytes->size())) {
             trap(TrapKind::DataOutOfBounds);
         }
-        memory_init(instance, static_cast<uint32_t>(i), to, 0, static_cast<uint32_t>(segment.bytes.size()));
+        memory_init(target, instance, static_cast<uint32_t>(i), to, 0, static_cast<uint32_t>(segment.bytes.size()));
         instance.data_dropped[i] = true;
     }
     if (module.has_start) {

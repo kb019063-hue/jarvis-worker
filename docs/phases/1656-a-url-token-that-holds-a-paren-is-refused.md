@@ -104,10 +104,21 @@ shapes on both sides of it are in the suite and in the probe (`eof-open`, `eof-q
   links it (`docs/tasks/accessor-fields-did-not-parse.md`), so CI's "Documentation shape" passes
   on the merge; everything of this row's is in budget (AGENTS.md 83,573 / 84,000 bytes without
   the rows).
-- `make -j2 asan-suite SUITE=tests/suites/1656-*.cpp`, the sanitizer lane for this suite alone,
-  as `AGENTS.md` ("What done means") allows it to be asked in a sandbox. Its outcome is said in
-  the pull request, not assumed: this sandbox has 2 cores and 3.9 GB, and `tests/test_suite.cpp`
-  is one translation unit that `cc1plus` was killed for at `-j2`.
+- The sanitizer lane for this suite alone, as `AGENTS.md` ("What done means") allows it to be
+  asked in a sandbox. `make -j2 asan-suite SUITE=tests/suites/1656-*.cpp` built the engine under
+  `-fsanitize=address,undefined`, compiled its 142 engine objects, and was killed for memory at
+  the suites' own translation unit (`g++: fatal error: Killed signal terminated program cc1plus`,
+  `asan rc=2`). The same command at `-j1` got as far as 3.8 GB of RSS on that one file with the
+  sandbox's 3.9 GB gone, and was interrupted there rather than waited for: `make suite` reads all
+  1,143 files of `tests/suites/` into one translation unit through `build-asan/suite_files.inc`
+  — `SUITE=` only says which to run — and the Makefile's own note at line 457, "the one compiler
+  of the unit suites held 2.8 GB of a sandbox's 3.9 when it reached its limit and it was not
+  done", is behind us. The lane was therefore run with `asan-suite`'s exact flags
+  (`-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -O0 -g0`, `ASAN_OPTIONS=detect_leaks=0`,
+  `tools/ci/one_suite.py`) on the same prelude of `tests/test_suite.cpp` with only this row's
+  suite in place of `suite_files.inc` — 60 seconds to compile, and
+  **`a_url_token_holding_a_paren_ends_its_declaration` PASSED alone in its own process**. What it
+  does not cover is the other suites' lines under sanitizers, which is CI's `sanitizers-unit`.
 
 ## The trial page
 

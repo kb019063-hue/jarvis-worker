@@ -223,7 +223,7 @@ Query query_from(const std::shared_ptr<RequestObject>& req, const JsValue& optio
     Query q = parse_options(options);
     q.method = req->method;
     q.url = req->url;
-    if (req->headers) q.headers = req->headers->map;
+    if (req->headers) q.headers = req->headers->to_map();
     return q;
 }
 
@@ -238,7 +238,7 @@ JsValue request_js(const CacheEntryData& entry) {
     req->url = entry.url;
     req->method = entry.method;
     req->headers = std::make_shared<HeadersObject>();
-    req->headers->map = entry.request_headers;
+    req->headers->assign_from_map(entry.request_headers);
     return RequestObject::create_js_instance(std::move(req));
 }
 
@@ -259,7 +259,7 @@ std::string response_rejection(const ResponseObject& response) {
         return "Failed to execute 'put' on 'Cache': response status is 206 (Partial Content).";
     if (!response.body || response.body->unusable())
         return "Failed to execute 'put' on 'Cache': Response body is already used.";
-    if (response.headers && vary_has_star(response.headers->map))
+    if (response.headers && vary_has_star(response.headers->to_map()))
         return "Failed to execute 'put' on 'Cache': Response with Vary header * cannot be put in cache.";
     return {};
 }
@@ -270,7 +270,7 @@ ResponseParts parts_of(const ResponseObject& response, std::string body) {
     parts.status_text = response.status_text;
     parts.url = response.url;
     parts.type = response.type;
-    if (response.headers) parts.headers = response.headers->map;
+    if (response.headers) parts.headers = response.headers->to_map();
     parts.body = std::move(body);
     parts.body_present = response.body && response.body->present;
     return parts;
@@ -300,7 +300,7 @@ CacheEntryData entry_from(const std::shared_ptr<RequestObject>& req, ResponsePar
     CacheEntryData entry;
     entry.method = req->method;
     entry.url = req->url;
-    if (req->headers) entry.request_headers = req->headers->map;
+    if (req->headers) entry.request_headers = req->headers->to_map();
     entry.status = parts.status;
     entry.status_text = std::move(parts.status_text);
     entry.response_url = std::move(parts.url);

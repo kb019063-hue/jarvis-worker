@@ -17,6 +17,7 @@ enum class HeadersGuard {
     None,
     Request,
     RequestNoCors,
+    Response,  // a response's own headers: `set-cookie` is forbidden to script
     /// Response.error() and Response.redirect(): every change throws a TypeError
     /// (Fetch §5.5, the headers guard "immutable").
     Immutable
@@ -24,14 +25,33 @@ enum class HeadersGuard {
 
 class HeadersObject {
 public:
-    std::unordered_map<std::string, std::string> map;
+    /// The header list (Fetch §2.2.2): lowercase name and value, in the order
+    /// they were appended. A list and not a map because `set-cookie` keeps one
+    /// entry per value -- iteration is the only door that sees them apart, and
+    /// `get` joins them with the others, as the standard says.
+    std::vector<std::pair<std::string, std::string>> list;
     HeadersGuard guard{HeadersGuard::None};
+
+    /// The combined view the network layer wants: one entry per name, values
+    /// joined with ", " (which is also what `get` answers).
+    std::unordered_map<std::string, std::string> to_map() const;
+    /// The reverse, for the paths that hand a map in (a cache entry, a worker's
+    /// message): one entry per name, read back as one value.
+    void assign_from_map(const std::unordered_map<std::string, std::string>& entries);
 
     void set(std::string name, std::string val);
     void append(std::string name, std::string val);
-    bool has(std::string name) const;
-    std::string get(std::string name) const;
-    void remove(std::string name);
+    bool has(std::string_view name) const;
+    std::string get(std::string_view name) const;
+    /// `getSetCookie()`: the `set-cookie` values, one per entry, in order.
+    std::vector<std::string> get_set_cookie() const;
+    void remove(std::string_view name);
+    /// Sort and combine (§2.2.2): names sorted, values joined with ", " --
+    /// except `set-cookie`, whose entries stay apart. This is the list an
+    /// iterator walks, and it is recomputed on every step so that a header
+    /// added or removed while a script iterates is seen as the standard's
+    /// iterator sees it.
+    std::vector<std::pair<std::string, std::string>> sorted_combined() const;
 
     static bool is_valid_header_name(std::string_view name);
     static bool is_forbidden_request_header(std::string_view name, std::string_view value = "");

@@ -93,16 +93,20 @@ Run on this checkout after the change:
   `recycled_call_frames_and_direct_dispatch_preserve_semantics`,
   `kept_frames_keep_their_names_and_stack_bounds`,
   `an_init_event_converts_every_argument_before_it_sets_one`,
-  `html_restore_keeps_paint_and_shadows`.
+  `html_restore_keeps_paint_and_shadows`. On the tree with `origin/main` merged (the pushed head),
+  1023 PASSED through the same abort — main's new suites all pass with this change in.
 - Suite 906's timing assertion (`getcomputedstyle_with_many_container_rules`, 209–241 ms against a
   200 ms budget in a whole run) fails the same way on the unmodified tree at `ffb8c8f10`
   (205.8 ms, 971 PASSED) in this sandbox, and passes in isolation on both (31 ms): a whole-run
   timing flake of this two-CPU sandbox, not this phase. The before tree's 971 plus this phase's own
   suite are the 972.
 - `python3 tools/conformance/run_test262.py --binary before=/tmp/lb-before-1708/build/litebird
-  --binary now=build/litebird`: 15,671 vs 15,669, 2 gained, 0 lost.
-- `make js-conformance`: 1202/1203 (99.9%), 0 crashes, 0 timeouts — the corpus's one steady failure
-  (`iteration.dat`, no property named `Symbol.iterator`) is unchanged.
+  --binary now=build/litebird`: 15,671 vs 15,669, 2 gained, 0 lost — the same on this phase's tree
+  and on the merged head.
+- `make js-conformance`: 1203/1203 (100%), 0 crashes, 0 timeouts on the merged head. On this
+  phase's own tree it was 1202/1203: the corpus's one steady failure (`iteration.dat`, no property
+  named `Symbol.iterator`) was fixed by a landing this merge takes; the corpus's stack-overflow
+  case (`deep-nesting.dat`) was rewritten here and passes on both.
 - `make dom-conformance`: 678/678 (100%), 0 crashes, 0 timeouts.
 - `python3 tools/ci/check_docs.py --base origin/main` and `python3 tools/ci/check_suites.py`: see
   the pull request.

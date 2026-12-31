@@ -937,7 +937,7 @@ was when the last watch ended.
 | | | | |
 | **General font-family character and cluster fallback (Phase 656)** ([task](docs/tasks/656-general-family-list-fallback.md)) | | | |
 | | | | |
-| **Danda loses paragraph context at word and digit boundaries** ([task](docs/tasks/927-danda-loses-paragraph-context.md)) | | | |
+| ~~**Danda loses paragraph context at word and digit boundaries**~~ **Done in Phase 1650** ([phase](docs/phases/1650-a-danda-takes-the-paragraphs-script-plan.md), [finding](docs/findings/1650-the-danda-context-is-a-plan-not-a-direction.md)) ([task](docs/tasks/927-danda-loses-paragraph-context.md)) | | | |
 | | | | |
 | **`getComputedStyle` answers for an element of a document that has no window, where the browser gives the empty string** ([task](docs/tasks/a-document-without-a-window-has-computed-styles.md)) | | | |
 | | | | |

@@ -16402,6 +16402,7 @@ double measure_generated(const GeneratedFont& font, const std::string& text) {
     return FontRenderer::instance().measure_text(text, static_cast<float>(font.size), font.weight, font.family,
                                                  font.italic, font.kerning, 5, true, false, font.ligature_flags,
                                                  FontRenderer::kDfltScriptTag,
+                                                 /*script_context_danda=*/0u,
                                                  /*letter_spacing=*/0.0f, /*word_spacing=*/0.0f,
                                                  font.caps_flags, font.lang);
 }

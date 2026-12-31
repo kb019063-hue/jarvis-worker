@@ -86,6 +86,11 @@ struct InlineFragment {
     /// Inherited script context propagated from the enclosing inline formatting
     /// context (`0` = none, `kDfltScriptTag` = `DFLT`, or an OpenType script tag).
     uint32_t script_context{0};
+    /// The danda context plan of the paragraph around this word (Phase 1650):
+    /// the plan an unbounded danda (U+0964/U+0965) takes when the word is
+    /// shaped on its own, resolved from the paragraph's strong script
+    /// endpoints. Painting shapes with the same plan layout measured with.
+    uint32_t script_context_danda{0};
 };
 
 /// Where one of a rewritten line's pieces came from, in the line's visual

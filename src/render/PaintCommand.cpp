@@ -728,6 +728,7 @@ DrawTextCommand fragment_text_command(const InlineFragment& frag) {
     text_cmd.word_spacing = fs.word_spacing_px;
     text_cmd.is_rtl_visual = frag.is_rtl_visual;
     text_cmd.script_context = frag.script_context;
+    text_cmd.script_context_danda = frag.script_context_danda;
     return text_cmd;
 }
 
@@ -794,6 +795,7 @@ void collect_text_clip_runs(const std::shared_ptr<LayoutBox>& box, std::vector<D
                 cmd.font_caps = fs.caps_flags();
                 cmd.is_rtl_visual = frag.is_rtl_visual;
                 cmd.script_context = frag.script_context;
+                cmd.script_context_danda = frag.script_context_danda;
                 out.push_back(std::move(cmd));
             }
         }

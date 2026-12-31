@@ -116,6 +116,19 @@ controls, resource limits and the production-teardown safety boundary are
 recorded in the blocker task. No production Worker/Heap/EventLoop code or
 full-test policy is changed by that diagnostic.
 
+A later isolated concurrent trace now reproduces **late delivery under
+synthetic memory pressure** with only about 109 MiB of cgroup charge under a
+512 MiB hard cap. Both allocators miss the five-second observation, then
+deliver all eight messages/sum 36 after pressure release. Scratch-copy scope
+records show about six seconds in intrinsics setup with milliseconds of CPU
+and other workers queued on the initialization mutex. This establishes a
+bounded pressure-induced stall path, not a captured/proved identical path
+for the old full run and not a production fix. The saved Python controller
+`tools/diagnostics/1638-worker-trace.py` separates the failed original window
+from recovery; neither recovery nor the synthetic procedure's exit 0 is a
+green unit suite. Exact controls, privileged isolation/drop-back details and
+limits are in the blocker task. Production source and test policy are unchanged.
+
 Own sanitizer and exclusive fuzz are also pending.
 
 ## Added-work cost

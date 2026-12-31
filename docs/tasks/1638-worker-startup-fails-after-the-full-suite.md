@@ -316,6 +316,126 @@ existing GC/lifetime task, not silently to the bounded shadow-root feature.
 PR #1638 remains draft/WIP. No full tests were repeated during this bounded
 profile, and no corpus/differential/sanitizer/fuzz result is added by it.
 
+## Isolated concurrent startup trace: a bounded late-delivery reproduction
+
+The person then chose **Trace the remaining stall**. The standalone native
+probe now has a controller-only `concurrent` mode (32 joined warmup workers,
+then eight concurrent workers). Saved controller:
+[`tools/diagnostics/1638-worker-trace.py`](../../tools/diagnostics/1638-worker-trace.py),
+claimed before implementation at `b010f0878`; implemented/tested at
+`5c943cb16`. It builds **scratch copies only** of `Worker.cpp`,
+`JsInterpreter.cpp` and `JsOps.cpp` under ignored `build/bramble1638-trace/`.
+Scope timers record inclusive wall time, thread CPU, page faults and context
+switches around constructor/installer stages, the startup mutex wait, and
+owner message dispatch. Thirteen installer-call sites must match the source
+shape; a mismatch fails closed. The native driver compiles with
+`-Wall -Wextra -Werror`; the copied engine files retain their existing unused
+function warnings. The engine's production files/objects and test runner are
+not changed or replaced.
+
+### Isolation and reproducibility
+
+An administrator provisions a **new empty** dedicated cgroup
+`/sys/fs/cgroup/bramble1638-probe`, with `memory.max=536870912` (512 MiB),
+`memory.swap.max=0`, and `memory.oom.group=1`. The controller refuses a wrong
+limit or a populated group. Only its child enters the group. Parent cgroup
+settings and existing processes are untouched. Where sibling migration
+requires explicit sudo, the child immediately drops to `SUDO_UID/SUDO_GID`
+**before executing the probe** (measured UID 1001); the controller performs
+no automatic sudo. Provisioning example, not a parent-cgroup change:
+
+```sh
+sudo mkdir /sys/fs/cgroup/bramble1638-probe
+sudo sh -ec 'echo 536870912 > /sys/fs/cgroup/bramble1638-probe/memory.max;
+  echo 0 > /sys/fs/cgroup/bramble1638-probe/memory.swap.max;
+  echo 1 > /sys/fs/cgroup/bramble1638-probe/memory.oom.group'
+make -j2 build/litebird
+python3 tools/diagnostics/1638-worker-trace.py build
+sudo python3 tools/diagnostics/1638-worker-trace.py run --allocator default
+sudo python3 tools/diagnostics/1638-worker-trace.py run --allocator arena2
+sudo python3 tools/diagnostics/1638-worker-trace.py run --allocator default --pressure
+sudo python3 tools/diagnostics/1638-worker-trace.py run --allocator arena2 --pressure
+sudo rmdir /sys/fs/cgroup/bramble1638-probe
+```
+
+The `--pressure` arm waits until **all eight Worker constructors return**,
+then sets only the child's `memory.high` to half its warmup charge (about
+43.7 MiB here). Six seconds later it restores `max`. The hard ceiling stays
+512 MiB. A 30-second external controller watchdog kills only the child's
+cgroup on overrun; a `finally` block releases pressure and reaps the child.
+This is a deliberately synthetic kernel-throttling control, **not** an
+ordinary full run, and not a claim that the old sandbox had the same
+`memory.high` setting. The native probe separately records the unchanged
+five-second observation and a later recovery window: a recovery does **not**
+turn the first observation into a pass. JSON explicitly distinguishes
+`original_window_satisfied` from `recovered_all_eight` and records source
+hashes and cgroup events. Only procedure completion uses process status 0.
+
+### Measured final four-arm trace on `5c943cb16`
+
+| arm | original five-second window | all eight delivered after release | recovery elapsed, ms | sampled maximum cgroup charge, bytes |
+| --- | --- | --- | ---: | ---: |
+| default, no synthetic pressure | satisfied | yes, sum 36 | 32.399 | 114,315,264 |
+| two arenas, no synthetic pressure | satisfied | yes, sum 36 | 34.027 | 113,025,024 |
+| default, synthetic pressure | **not satisfied**, done 0 | yes, sum 36 | 7,010.789 | 113,725,440 |
+| two arenas, synthetic pressure | **not satisfied**, done 0 | yes, sum 36 | 7,020.587 | 112,295,936 |
+
+A previous four-arm trial after the same activation-boundary adjustment
+showed the same pass/pass/late/late outcome. The final default pressure arm
+incremented the cgroup's `high` event counter by **110**, the two-arena arm
+by **74**; neither incremented `max`, `oom`, or `oom_kill`. Both no-pressure
+arms had zero new `high` events. Whole process times were 0.239 / 0.192 /
+7.204 / 7.183 seconds. System MemAvailable stayed above 3.5 GiB in the
+post-run sample, with no test/controller left running. This avoided the
+previous sandbox-wide collapse.
+
+Largest observed stage spans (inclusive; **do not sum nested stages**):
+
+| span | default baseline wall, microseconds | default pressure wall / CPU, microseconds | two-arena pressure wall / CPU, microseconds |
+| --- | ---: | ---: | ---: |
+| worker interpreter constructor | 4,712 | 6,052,572 / 1,049 | 6,064,103 / 4,410 |
+| intrinsics installation | 2,295 | 6,050,747 / 1,049 | 6,061,316 / 1,021 |
+| object built-ins installation | 480 | 6,049,620 / 1,049 | 6,059,694 / 1,021 |
+| another worker waiting for startup mutex | 25,279 | 6,068,597 / 18 | 6,084,610 / 5 |
+
+The slow object-installer span had 3 major faults in the default pressure
+arm and 1 with two arenas. All eight owner-dispatch spans appeared, and their
+largest times after pressure release were only 67 / 76 microseconds. The
+records therefore locate a **reproducible pressure-induced stall path**:
+interpreter/intrinsics setup blocks with very little thread CPU while it
+holds the intentionally serial worker-init mutex; other startups queue; the
+five-second observation sees no messages, but all messages arrive after the
+pressure is lifted. In this bounded control the messages are **late, not
+lost**, and this is not a CPU-bound infinite JavaScript loop.
+
+### What is now diagnosed, and the remaining limit
+
+This controlled reproduction ties a concrete memory-pressure/startup-mutex
+convoy to the same *kind* of wait failure seen in the old full process,
+without exhausting host RAM. Combined with the original full-run
+page-fault/RSS evidence and the separate retention controls, it is a more
+specific failure model than "flaky worker timeout." It also shows that
+`MALLOC_ARENA_MAX=2` is **not** a general fix: both allocators miss the first
+window under this explicit pressure.
+
+It still does **not** capture the original full-run failing thread at these
+exact sites: the original instrumentation stopped around constructor
+readiness, and artificial `memory.high` throttling differs from the old
+sandbox's global reclaim pressure. Do not claim the old failure's complete
+causal chain is proved, remove the startup mutex (it protects shared
+initialization), raise/waive the original wait, or count the recovery as a
+green unit suite. There is no production Worker/Heap/EventLoop, collector,
+CI policy, or assertion change. A lifetime/reclamation fix still needs its
+own quiescence and regression proof. The bounded shadow-root PR remains
+draft/WIP and its remaining corpus/differential/sanitizer/fuzz checks remain
+unrun. The cgroup is restored and removed after this experiment.
+
+Raw trace logs and JSON are generated at
+`build/bramble1638-trace/{default,arena2}-{baseline,pressure}.{log,json}`;
+the controller and native source are committed so a new sandbox can rebuild
+them. Python syntax, three source-shape guard cases and three CLI rejection
+cases pass, as do documentation shape, source-list checking and whitespace.
+
 ## Files
 
 `tests/test_suite.cpp` (existing worker suite), `src/js/Worker.cpp`,

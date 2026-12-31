@@ -57,8 +57,12 @@ inside one tree looked right: the field and the listener were in the same tree.
   `4383fab`, whose re-run 52925607937 passed), and no engine suite of this branch
   failed. The run cannot be re-triggered from here (`gh run rerun` and the API
   both answer 403), so the head was pushed again, and run 52934020100 lost the
-  same race by `203.038 ms` on a suite that reads 16 ms of the 1,700 it allows
-  when it runs alone.
+  same race by `203.038 ms`, and a third, 52935630413, by `214.339 ms`, on a suite
+  that reads 16 ms of the 1,700 it allows when it runs alone. It is the fleet's:
+  on the same afternoon #1746's branch (52935398065, `202.454 ms`), #1765's
+  (52928206385, `208.402 ms`), #1755's (52926826785, `270.346 ms`) and `main`
+  itself (52925874894, `241.632 ms`) lost it too, so the head is one flaky job
+  away from green and its author cannot re-trigger the run from a sandbox.
 - Bite proof: taking the block out of `invoke_listeners` again and rebuilding
   fails the suite at its first assertion with **six of the 23 lines** wrong — the
   window and the target of the closed tree (`INPUT#shadowInput` for `DIV#host`),

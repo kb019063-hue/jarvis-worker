@@ -98,8 +98,10 @@ shapes on both sides of it are in the suite and in the probe (`eof-open`, `eof-q
   then `make` aborted at `tests/suites/906-getcomputedstyle-with-many-container-rules.cpp:433`:
   "32 calls with 2 rules took 204.392 ms, more than 200 ms", a wall-clock budget that this sandbox's
   two cores miss while the reference build runs beside them. CI's `Build & unit tests` is the lane
-  that decides it, and `check_pr.py` reports that main's own run of that job passes and fails on one
-  tree at the end of December, which is the same kind of wait. At the first landing the same run
+  that decides it: its run of this head reported the same line at 225.876 ms, and main's own run of
+  `4383fabe`, which has no row of mine in it, reported it at 210.392 ms — the same assertion, the same
+  file. `check_pr.py` says of that job that it passes and fails on one tree at the end of December,
+  and the board line of this row names the budget. At the first landing the same run
   reached **1,250 suites green**, stopping at `worker_mime_policy_enforces_javascript_content_types`,
   a test that waits for worker messages (re-run,
   `worker_concurrent_startup_nested_and_clean_shutdown` stopped it at its own

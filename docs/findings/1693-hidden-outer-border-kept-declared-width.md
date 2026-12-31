@@ -15,7 +15,7 @@ The reftest `collapsed_table_hidden_row_group_suppresses_outer_cell_border` and 
 - Exact reftest fixture, Chromium 158.0.0 versus `build/litebird` at 800×600: **0 differing pixels** after the fix, **240** before it.
 - `make -j2 suite SUITE=tests/suites/1693-hidden-outer-border-takes-no-space.cpp`: **1 suite passed**.
 - Existing Phase 543, 754, 1283 and 1407 suites: **each passed alone**.
-- `python3 tools/conformance/render_check.py --binary build/litebird --no-self-test`: **96/96 pages**.
+- `python3 tools/conformance/render_check.py --binary build/litebird --no-self-test`: **102/102 pages**.
 
 ## Left open
 

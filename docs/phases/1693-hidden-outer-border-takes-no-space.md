@@ -14,7 +14,7 @@ The exact fixture extracted from `tests/render/reftests.json` was rendered at **
 
 - `make -j2 suite SUITE=tests/suites/1693-hidden-outer-border-takes-no-space.cpp` — **1 suite passed**.
 - The existing Phase 543, 754, 1283 and 1407 suites each pass alone.
-- `python3 tools/conformance/render_check.py --binary build/litebird --no-self-test` — **96/96 pages match their reference pixels**.
+- `python3 tools/conformance/render_check.py --binary build/litebird --no-self-test` — **102/102 pages match their reference pixels**.
 
 ## Still open
 

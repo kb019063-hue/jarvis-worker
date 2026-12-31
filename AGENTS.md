@@ -679,7 +679,7 @@ was when the last watch ended.
 | | | | |
 | ~~**The private JSON parser answers what `JSON.parse` answers**~~ **Done in Phase 1509** — the parser behind `fetch().json()`, a JSON module and an import map takes numbers by the grammar, refuses an unnamed escape and a raw control character, refuses content after the value, and defines `__proto__` as an own key ([phase](docs/phases/1509-the-private-json-parser-answers-what-json-parse-answers.md), [finding](docs/findings/1509-the-parser-had-a-language-of-its-own.md)) ([task](docs/tasks/1509-the-private-json-parser-answers-what-json-parse-answers.md)) | | | |
 | | | | |
-| **`justify-content: start` and `normal` share one value, so `start` stretches auto tracks** ([task](docs/tasks/1661-justify-start-and-normal-share-one-value.md)) | | | |
+| ~~**`justify-content: start` and `normal` share one value, so `start` stretches auto tracks**~~ **Done in Phase 1719** ([phase](docs/phases/1719-justify-content-normal-stretches-auto-tracks.md), [finding](docs/findings/1719-justify-content-start-stretched-like-normal.md)) ([task](docs/tasks/1661-justify-start-and-normal-share-one-value.md)) | | | |
 | | | | |
 | **An empty item with no width is stretched under `justify-items: center`** ([task](docs/tasks/1661-justify-items-centres-an-empty-auto-item.md)) | | | |
 | | | | |

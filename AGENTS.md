@@ -720,6 +720,8 @@ was when the last watch ended.
 | | | | |
 | **The approved own-sanitizer-suite build exhausts sandbox headroom** ([task](docs/tasks/1638-own-sanitizer-suite-build-exhausts-sandbox-headroom.md)) | | | |
 | | | | |
+| **Container-rule timing exceeds its budget late in whole-unit CI** ([task](docs/tasks/1638-container-rule-timing-exceeds-budget-late-in-unit-ci.md)) | | | |
+| | | | |
 | **`font-variant`'s other components are dropped** ([task](docs/tasks/1349-small-caps-a-font-does-not-have.md)) | | [phase 1349](docs/phases/1349-font-variant-caps-asks-the-font-for-its-caps.md), [phase 1395](docs/phases/1395-small-caps-a-font-does-not-have-are-synthesized.md), [phase 1487](docs/phases/1487-font-feature-settings-asks-the-font-for-its-caps.md) (the raw tags), [phase 1506](docs/phases/1506-canvas-synthesised-caps-paint-at-the-size-they-measure.md) | found by 1349 |
 | | | | |
 | **The objects a tree hands out, by three implementations** ([task](docs/tasks/913-the-objects-a-tree-hands-out.md)) | | | |

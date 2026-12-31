@@ -410,3 +410,31 @@ allocator/timeout/floor change or CI-label workaround is used to get a result.
 The historical whole-process stall is not declared fixed or reproduced by
 this reconciliation. A green normal whole-process CI result would verify this
 tree in that environment, not prove the old stall's cause.
+
+### First reconciled-head short CI fails a different timing gate
+
+Run [52996620070](https://github.com/kb019063-hue/jarvis-worker/actions/runs/52996620070)
+on `4de1310db` ends: **10 jobs passed, 1 failed, 11 skipped** by existing
+short-run policy. The failure is the unchanged Phase 906 container-rule
+budget, late in the 456-second whole-unit step: 32 calls with 2 rules take
+251.169 ms against 200 ms allowed (control 1.89891 ms, scale 1). It is not
+the earlier Worker failure. No whole-process pass is claimed.
+
+The exact approved normal wrapper for suite 906 passes once on this branch
+and once in the separate, unmodified main archive with its own normally
+compiled test binary. All original task/nested windows and assertions pass;
+2-rule isolated readings are 4.114 ms and 3.788 ms respectively. Main's own
+prior whole CI run 52964693109 passed 22/22 jobs. Neither observation is a
+matched whole-process control for this failure, proof of outside-tree noise,
+or proof that this feature cannot influence long-lived process timing.
+Separate [timing task](../tasks/1638-container-rule-timing-exceeds-budget-late-in-unit-ci.md)
+records every window, controls, safe boundary and source of evidence.
+
+Failed-jobs rerun is also denied HTTP 403 (confirmed with its API, after gh's
+generic refusal); the connection lacks the needed Actions operation. This
+documentation-only evidence increment requests one further normal push CI,
+without changing feature source, tests, assertions, budgets, order, allocator,
+workflow or labels. No local full-default or sanitizer-unit repeat. Keep
+WIP/draft unless the actual final head's short checks pass; do not turn an
+isolated pass into a whole-process pass. A later pass would not close the
+new timing task's causal question.

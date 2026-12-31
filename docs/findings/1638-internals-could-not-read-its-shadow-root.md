@@ -39,3 +39,11 @@ full sanitizer/deep checks remain mandatory on the landing lot before merge.
 Readiness for that pipeline does not turn the interrupted local own-suite
 compile, old allocator control, or pre-reconciliation fuzz into a sanitizer
 unit pass. The two infrastructure tasks remain open.
+
+The first reconciled-head short CI (52996620070) passed ten jobs but failed
+the late Phase 906 container-rule timing assertion (251.169 ms / 200 ms).
+The identical suite passes alone on both clean main and this branch; cause
+remains open in [a separate timing task](../tasks/1638-container-rule-timing-exceeds-budget-late-in-unit-ci.md).
+It is distinct from the historical Worker stall. The PR remains draft/WIP
+pending final-head whole-process CI success; no timing budget or CI policy
+is changed and no causal conclusion is inferred from those isolated passes.

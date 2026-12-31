@@ -41,6 +41,11 @@ float inline_content_height(const ComputedStyle& style) {
 
 struct CounterContext {
     std::unordered_map<std::string, std::vector<int>> stacks;
+    // The document's quote depth (CSS Generated Content 3 §2.4, Phase
+    // 1751): `open-quote`/`close-quote` in generated content move it in
+    // layout (document) order across the whole tree, unlike the counter
+    // stacks above, which are scoped and restored per element.
+    int quote_depth{0};
     // Apply reset: push new level for each name, return names pushed for later pop
     std::vector<std::string> apply_reset(const std::vector<CounterOp>& ops) {
         std::vector<std::string> pushed;
@@ -1722,10 +1727,15 @@ void LayoutTree::build_boxes(
                     // reader of the box's used size (Phase 1249).
                     bool plain = true;
                     if (t_counter_ctx)
-                        final_content = resolver.evaluate_content(pseudo.content_raw, element.get(), pseudo.custom_properties, &t_counter_ctx->stacks, &plain);
+                        final_content = resolver.evaluate_content(pseudo.content_raw, element.get(), pseudo.custom_properties, &t_counter_ctx->stacks, &plain, &pseudo, &t_counter_ctx->quote_depth);
                     else
-                        final_content = resolver.evaluate_content(pseudo.content_raw, element.get(), pseudo.custom_properties, nullptr, &plain);
-                    if (!final_content.empty()) element->set_generated_text(which == 1 ? 0 : 1, final_content, plain);
+                        final_content = resolver.evaluate_content(pseudo.content_raw, element.get(), pseudo.custom_properties, nullptr, &plain, &pseudo, nullptr);
+                    // The evaluated text is kept even when it is empty: a list
+                    // that holds only a `close-quote` at depth 0 (or nothing
+                    // under `quotes: none`) evaluates to nothing, and the
+                    // computed-style reader asks here for the laid-out text
+                    // to size the box (Phase 1751).
+                    element->set_generated_text(which == 1 ? 0 : 1, final_content, plain);
                 } else {
                     final_content = pseudo.content;
                 }

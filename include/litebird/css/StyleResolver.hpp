@@ -707,6 +707,15 @@ struct ComputedStyle {
     std::vector<CounterOp> counter_reset;
     std::vector<CounterOp> counter_increment;
     std::vector<CounterOp> counter_set;
+    /// CSS Generated Content 3 `quotes` (Phase 1751): the opening/closing
+    /// string pairs `open-quote`/`close-quote` insert, one pair per quote
+    /// depth with the last pair reused past the list's end. The initial
+    /// value `auto` is the two curly pairs below; `quotes_none` is
+    /// `quotes: none`, where the depth still moves but nothing is
+    /// inserted. Inherited (both fields travel together).
+    std::vector<std::pair<std::string, std::string>> quotes{
+        {"\u201C", "\u201D"}, {"\u2018", "\u2019"}};
+    bool quotes_none{false};
     Color color{Color::black()};
     Color background_color{Color::transparent()};
     bool has_background_image{false};
@@ -1674,7 +1683,9 @@ public:
     std::string evaluate_content(const std::string& raw, const Element* element,
                                  const std::unordered_map<std::string, std::string>& vars,
                                  const std::unordered_map<std::string, std::vector<int>>* counters,
-                                 bool* plain = nullptr) const;
+                                 bool* plain = nullptr,
+                                 const ComputedStyle* quote_style = nullptr,
+                                 int* quote_depth = nullptr) const;
     /// Parse `counter-*` properties into `ComputedStyle` (Phase 379).
     static std::vector<CounterOp> parse_counter_ops(const std::string& raw, int default_value);
 

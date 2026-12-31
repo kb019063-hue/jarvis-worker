@@ -6,11 +6,22 @@ the tree still reported nine of its 296 lines apart from Chromium 158.0.8127.0 o
 tree, five of them `--x: url(var(--y))`; and `tools/computed/1752-bad-url-token-probe.py`,
 which asks the same shapes of jsdom 31.0.0 and Chromium 158.0.8127.0 as well, found **116 of
 346 graded reads where both references agree and this engine differed** (45 shapes, measured on
-main `6ac3139`); after this branch the same instrument reports **2**. The finding's own
+main `6ac3139`, and re-measured at the base of this re-land, `02d7671ad5`, where the same command
+still prints 116); after this branch the same instrument reports **2**. The finding's own
 line — that the two references "part company over the unterminated one" and that an escaped
 parenthesis is the reason `--x: url(a\28 b)` was held back — was a wrong measurement: they
 agree on both, and the second one this engine refused because of how the url scan read a
 backslash.
+
+**This row was landed once and reverted.** It came in as #1656, and `3cd387b45` took it out of
+main with #1691's lot, because a watch pull request had carried an unlanded control lot into main
+and the Sanitizers lane reported a heap-use-after-free in suite 1516 — a suite this row does not
+write and does not reach, and which main's own binary already stops on in a 2-core sandbox, at its
+`wait_for`. The re-land brings the same three changes onto the tree main is now, and asks the row
+once more of two instruments instead of one: `tools/computed/1752-bad-url-token-probe.py`, which is
+the row's own 45 shapes at 8 doors, and
+`tools/computed/1752-bad-url-token-wide-doors-probe.py`, which asks 25 of the same kind of shape at
+14 doors to see what the row leaves the engines disagreeing on anywhere in the style attribute.
 
 ## The rule, which is the tokenizer's and not the substitution's
 
@@ -97,15 +108,17 @@ shapes on both sides of it are in the suite and in the probe (`eof-open`, `eof-q
   last source change. **No corpus case and no ledger line was written**: those three lanes had
   the references' answers for these shapes already, so the refusal needed nothing recorded,
   which is the check that it follows an agreement rather than inventing one.
-- `python3 tools/ci/check_numbers.py`, `check_rows.py`, `check_suites.py`, and the claim gate
-  `check_pr.py claim 1752` with every file named. `check_docs.py` on this head reports one
-  failure that is not this row's: the row of "Open tasks" for *Accessor fields did not parse* is
-  still in the pre-task-link form at `6a524ddb8`, the commit this branch was cut from, and main
-  links it (`docs/tasks/accessor-fields-did-not-parse.md`), so CI's "Documentation shape" passes
-  on the merge; everything of this row's is in budget (AGENTS.md 83,573 / 84,000 bytes without
-  the rows).
+- `python3 tools/ci/check_numbers.py`, `check_rows.py`, `check_suites.py` and `check_docs.py`, each
+  run on this head after the rename from #1656's paths to #1752's: **0 failures**, and the claim gate
+  `check_pr.py claim 1752` with every file named says the same. Everything of this row's is in budget
+  (AGENTS.md 80,905 / 84,000 bytes without the rows, 81,138 in all, this row's 233 bytes of one row of
+  "Open tasks" included). `make check-srcs`: 144 sources built, 0 problems.
 - The sanitizer lane for this suite alone, as `AGENTS.md` ("What done means") allows it to be
-  asked in a sandbox. `make -j2 asan-suite SUITE=tests/suites/1752-*.cpp` built the engine under
+  asked in a sandbox. It was asked at the first landing of this row, and it is why the sentence
+  below about what CI asks is in the present tense: the three source files carry the same hunks as
+  the reverted head `3249d10` — `git diff 3249d10 -- include/litebird/css/CssText.hpp src/css/CssParser.cpp`
+  prints nothing, and `src/js/DomStyleBindings.cpp` differs from it only by the 315 lines main
+  itself added since `6a524ddb`. `make -j2 asan-suite SUITE=tests/suites/1752-*.cpp` built the engine under
   `-fsanitize=address,undefined`, compiled its 142 engine objects, and was killed for memory at
   the suites' own translation unit (`g++: fatal error: Killed signal terminated program cc1plus`,
   `asan rc=2`). The same command at `-j1` got as far as 3.8 GB of RSS on that one file with the
@@ -133,8 +146,9 @@ python3 tools/computed/1752-bad-url-token-page.py
 WATCH_STATE=/tmp/watch TRY_LOT=build/litebird bash tools/watch/try.sh --cases ': ' tests/computed/1752-bad-url-token
 ```
 
-against main's head (`6ac3139`, its binary built in `git worktree add /tmp/m origin/main` and
-installed as `$WATCH_STATE/pm/litebird`), Chromium 158 the voice:
+against the head this re-land was cut from (`02d7671ad5`, its binary built in
+`git worktree add --detach /tmp/m 02d7671` and installed as `$WATCH_STATE/pm/litebird`),
+Chromium 158.0.8127.0 the voice:
 
 ```
 1752-bad-url-token: 346 lines; differ from the browser: main 119, with it 5; mended 114, LOST 0
@@ -156,9 +170,14 @@ value's serialization does with a leading `.` is a token-boundary question) and 
 
 ## What this row did not close
 
-Two reads stay apart where the references agree: `margin-top: var(--y` unclosed at the end of an
-attribute is a declaration in both (`style.length` 3, computed `5px`) and is dropped here (2 and
-`0px`). The door that knows that shape is #997's EOF recovery, `eof_length_math_property` and
+Twenty-four reads stay apart where the references agree, once the row's own eight doors are widened
+to fourteen: eight of them are declarations inside a `@keyframes` block, which never reaches
+`CssParser::parse_declaration` and so is outside every door this row has; seven are the
+`CSS.supports(property, value)` function, which answers from another reader than the `@supports` rule
+door does — and at that rule door this row's fix reads as both references do; four are a rule whose
+unterminated url swallows its own `}`; and five are `margin-top: var(--y` unclosed at the end of an
+attribute, which is a declaration in both references (`style.length` 3, computed `5px`) and is dropped
+here (2 and `0px`). The door that knows that shape is #997's EOF recovery, `eof_length_math_property` and
 `unclosed_calc_source`, which covers `calc(` and the math functions and no other call; and the
 value both references would store is itself a split — jsdom writes `var(--y)`, Chromium
 `var(--y` — so the mending can only be graded on the count and the computed read. That, plus the

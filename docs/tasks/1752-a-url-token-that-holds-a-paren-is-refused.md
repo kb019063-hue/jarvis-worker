@@ -142,7 +142,7 @@ python3 tools/computed/1752-bad-url-token-page.py
 WATCH_STATE=/tmp/watch TRY_LOT=build/litebird bash tools/watch/try.sh --cases ': ' tests/computed/1752-bad-url-token
 ```
 
-Measured on main `6ac3139`, Chromium 158 the voice: **346 lines, differ from the browser
+Measured on `02d7671ad5`, the head this re-land was cut from, Chromium 158.0.8127.0 the voice: **346 lines, differ from the browser
 main 119, with it 5, mended 114, LOST 0**; 45 cases read whole, main 23, with it 44, **LOST 0**.
 The five lines left are one shape — `margin-top: var(--y` unclosed at the end of an attribute —
 in the table above. The 1555 page re-run says 9 → 5, mended 4, LOST 0.

@@ -32,14 +32,16 @@ inside one tree looked right: the field and the listener were in the same tree.
 
 ## Verification
 
-Rebased onto `main` `63c47ebac` (the 11:22 lot) and re-measured there: the same
-20,317 of 20,837 in 513 files, 520 listed, 0 unlisted, so `WPT_FLOOR` and the
-ledger keep the figures below.
+Rebased twice, last onto `main` `d3f4caa66` — the 11:22 lot and the seven landings
+after it — and re-measured there: **20,328 of 20,856 in 521 files, 528 listed, 0
+unlisted**, which is main's 20,326 and 530 with this phase's two, so `WPT_FLOOR` is
+20,328 and the ledger, `README.md` and the family table say the same.
 
 - `python3 tools/conformance/run_wpt.py --filter dom/events`: **617 of 869**,
   the two `shadow-relatedTarget.html` subtests among the passes and **0 failures
   not listed**. `python3 tools/conformance/run_wpt.py` over the whole pin reads
-  **20,317 of 20,837 in 513 files, 520 listed, 0 unlisted**, from 20,314 and 523.
+  **20,328 of 20,856 in 521 files, 528 listed, 0 unlisted**, from main's own
+  20,326 and 530 on the rebase.
 - `tests/suites/1766-a-related-target-crosses-a-shadow-boundary-raw.cpp`: 23
   lines, **identical through `tools/watch/chrome.sh` and through
   `build/litebird`** before the suite was written — the closed tree at the window

@@ -14,6 +14,7 @@ struct Local {
     bool is_predeclared{false};
     bool is_const{false};
     bool is_captured{false};
+    int with_depth{0};
 };
 
 struct UpvalueDesc {
@@ -23,6 +24,14 @@ struct UpvalueDesc {
     bool is_predeclared{false};
     bool is_const{false};
     bool is_self{false};
+    int with_depth{0};
+};
+
+struct WithScope {
+    int depth{0};
+    bool is_local{false};
+    uint8_t index{0};
+    int scope_depth{0};
 };
 
 class BytecodeCompiler {
@@ -78,13 +87,24 @@ private:
     void emit_local_get(int slot, const std::string& name);
     void emit_local_set(int slot, const std::string& name);
     int add_upvalue(const std::string& name, uint8_t index, bool is_local,
-                    bool is_predeclared, bool is_const, bool is_self);
+                    bool is_predeclared, bool is_const, bool is_self, int with_depth = 0);
     int resolve_upvalue(const std::string& name);
     void emit_upvalue_get(int upval, const std::string& name);
     void emit_upvalue_set(int upval, const std::string& name);
     bool is_self_name(const std::string& name) const;
     void emit_self_write_noop_or_throw(const std::string& name);
     void emit_assign_identifier(const std::string& name);
+    void inherit_withs(BytecodeCompiler* parent);
+    int binding_with_depth(const std::string& name);
+    std::vector<WithScope> intervening_withs(const std::string& name);
+    size_t emit_with_chain_op(OpCode op, const std::string& name,
+                              const std::vector<WithScope>& withs);
+    void emit_static_id_read(const std::string& name, bool quiet_unresolvable);
+    void emit_static_id_set(const std::string& name);
+    void emit_identifier_read(const std::string& name, bool quiet_unresolvable);
+    void emit_store_with_or_fallback(const std::string& name, size_t name_idx);
+    void emit_read_with_or_fallback(const std::string& name, size_t name_idx);
+    bool needs_pre_resolve_target(const Pattern& pattern);
     bool has_captured_local_from(size_t from_slot) const;
     void emit_close_upvalues_from(size_t from_slot);
     void emit_function_value(const FunctionNode& node, const std::string* name_hint = nullptr,
@@ -206,8 +226,13 @@ private:
         int catch_depth{0};
         int array_catch_depth{0};
         size_t unwinder_depth{0};
+        size_t with_scope_count{0};
+        int with_depth{0};
     };
     std::vector<ReturnHandler> m_return_handlers;
+    int m_outer_with_depth{0};
+    int m_with_depth{0};
+    std::vector<WithScope> m_with_scopes;
     struct CompletionUnwinder {
         enum class Kind { RestoreFrame, SettleTry };
         Kind kind{Kind::RestoreFrame};

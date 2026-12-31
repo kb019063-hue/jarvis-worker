@@ -4414,6 +4414,20 @@ void queue_message_port_delivery(const std::shared_ptr<MessagePortState>& state)
         }
         dom::Realm* realm = dom::find_realm(state->realm_id);
         if (!realm || !realm->alive || !target.is_object()) return;
+        // A document the window's tree has let go of runs none of its tasks:
+        // Chromium 158 discards the frame's copy of the port with the frame,
+        // so no message it was sent ever arrives, and a realm this engine keeps
+        // standing (Phase 1182) has to be told not to deliver (Phase 1739).
+        // The whole queue goes with it: the document cannot become active
+        // again, so a message left behind could only be delivered wrongly.
+        if (realm->document && dom::document_is_detached_frame(*realm->document)) {
+            {
+                std::lock_guard<std::mutex> lock(state->pending_mutex);
+                state->pending.clear();
+                state->delivery_queued = false;
+            }
+            return;
+        }
         JsIntrinsics* previous = &JsIntrinsics::get();
         if (realm->intrinsics) JsIntrinsics::set_current(realm->intrinsics);
         struct Restore {

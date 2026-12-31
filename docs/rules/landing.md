@@ -927,3 +927,31 @@ as it names Lander's own mistakes.
      the one that deviates, `made main worse`) Junco puts to Lander
      (`Junco: for Lander: #N …`) and #N waits; Lander supervises
      Junco, Junco supervises Virel.
+
+## Superseded on 30 December 2026: AGENTS.md lines held for the revert of #1691
+
+The revert of the #1691 merge (own mend, 30 December 2026) took these lines out of AGENTS.md with the unlanded lot tree. Their text stands here word for word until their pull requests land again, each by its own merge:
+
+   **Take the `WIP:` off with the API, and read it back**: in a sandbox `gh pr edit`
+   fails outright — exit 1, "GraphQL: Projects (classic) is being deprecated", and
+   nothing changed, title or body. It reads as a notice about a feature you are not
+   touching, and `gh pr edit … | tail -2` reports the pipeline's status while
+   `>/dev/null 2>&1` drops it: #1616 went into a lot finished, green, un-drafted and
+   still titled `WIP:`, which is no claim on a watch. `gh api -X PATCH
+   "repos/{owner}/{repo}/pulls/N" -f title='…'`, and `gh pr view N --json
+   title,isDraft` before you call it finished.
+| ~~**Four more rows of "Open tasks" are done, and the table still says open**~~ **Done in #1643** ([task](docs/tasks/1643-four-more-rows-of-open-tasks-are-done.md)) | | | |
+| ~~**An empty item with no width is stretched under `justify-items: center`**~~ **Done in Phase 1675** ([phase](docs/phases/1675-an-auto-grid-item-is-as-wide-as-its-content.md), [finding](docs/findings/1675-the-grid-sized-an-auto-item-to-its-track.md)) ([task](docs/tasks/1661-justify-items-centres-an-empty-auto-item.md)) | | | |
+| | | | |
+| ~~**Response.error(), Response.redirect() and Response.json() are missing**~~ **Done in Phase 1627** ([phase](docs/phases/1627-response-error-redirect-and-json-answer-what-the-browser-does.md), [finding](docs/findings/1627-response-statics-were-not-functions.md)) ([task](docs/tasks/1627-response-error-redirect-and-json-are-missing.md)) | | | |
+| **A url token that holds a parenthesis ends the declaration that holds it** ([task](docs/tasks/1656-a-url-token-that-holds-a-paren-is-refused.md)) | | | |
+| | | | |
+| **A DataView whose buffer shrank beneath it answers 0 from byteLength and byteOffset** ([task](docs/tasks/1686-a-dataviews-length-answers-zero-when-out-of-bounds.md)) | | | |
+| | | | |
+| ~~**`AggregateError` exists since Phase 285**~~ **Done in Phases 285 and 1330** ([phase](docs/phases/285-an-error-that-collects.md), [phase](docs/phases/1330-a-function-carries-its-realm.md)) ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
+| **Audio/Video (`HTMLMediaElement`, `MediaSource`, Web Audio), WebCodecs/WebGL 1/2 — measured since 229; MP4/Ogg 1464, WebM 1505, MP3 1537, MPEG-TS 1566, graded 1624, layers I/II decode 1567, MPEG-PS 1591, unbounded PES since 1636** ([task](docs/tasks/audio-video-htmlmediaelement-mediasource-web-audio.md)) | `src/render/Mp4Container.cpp`, `src/render/OggContainer.cpp`, `src/render/WebmContainer.cpp`, `src/render/Mp3Container.cpp`, `src/render/MpegTsContainer.cpp`, `src/render/MediaAudioCodecs.cpp`, `src/render/MpegPsContainer.cpp` | [phase 1464](docs/phases/1464-media-container-demux.md) | PCM matches ffmpeg; MPEG audio within an s16 step; TS graded three ways; rest refuses w/ reasons |
+| ~~**A float, a box with `overflow` other than `visible` and an inline-block grow to their lowest float although they have a height of their own**~~ **Done in Phase 1183** ([phase](docs/phases/1183-a-box-with-a-height-of-its-own-keeps-it.md)) ([task](docs/tasks/1156-a-box-with-a-height-of-its-own-grows-to-its-lowest-float.md)) | | | |
+| ~~**The `Error.prototype.stack` setter does not ask a proxy receiver, and compares against the wrong realm's prototype**~~ **Done in Phase 1448** ([phase](docs/phases/1448-the-stack-setter-asks-the-receiver-first.md)) ([task](docs/tasks/1448-the-error-stack-setter-does-not-ask-a-proxy-receiver.md)) | src/js/JsOps.cpp | [phase 1448](docs/phases/1448-the-stack-setter-asks-the-receiver-first.md), [finding 1448](docs/findings/1448-the-stack-setter-compared-against-the-wrong-realm-and-skipped-the-proxy.md) | 5 test262 tests in built-ins/Error gained (93/93); realm A's setter on realm B's Error.prototype recursed to a RangeError, and a proxy receiver's traps never fired |
+| ~~**A native called from another realm runs in the caller's realm**~~ **Done in Phases 1530 and 1585** ([phase](docs/phases/1530-a-call-runs-in-the-realm-of-the-function-it-calls.md), [phase](docs/phases/1585-the-mirror-of-the-call-realm-rule.md)) ([task](docs/tasks/1530-a-native-called-from-another-realm-runs-in-the-callers.md)) | src/js/JsValue.cpp | | the page's `JSON.parse` and `Object.assign` throw the frame's error when a frame calls them, found and not fixed by Phase 1530; the other direction is fixed and measured |
+| | | | |
+| ~~**Private elements installed on closed objects**~~ **Done in Phase 1679** — extensible check in `JsValue::define_private`/`define_private_accessor`, reversing Phase 651's deferral ([phase](docs/phases/1679-private-elements-refuse-non-extensible-objects.md), [finding](docs/findings/1679-a-measured-deviation-is-a-debt-the-pin-names.md)) ([task](docs/tasks/1679-private-elements-installed-on-closed-objects.md)) | src/js/JsValue.cpp | [phase 1679](docs/phases/1679-private-elements-refuse-non-extensible-objects.md), [finding 1679](docs/findings/1679-a-measured-deviation-is-a-debt-the-pin-names.md) | 2 graded tests gained (15,669 → 15,671); annexB unchanged |

@@ -133,6 +133,10 @@ LISTED_FINDING = re.compile(r"^- \*\*Finding \d+\*\* — \[")
 # If lines are meant to go (a section rewritten, the table tidied), that is a
 # pull request of its own, and it changes these two numbers for itself, with
 # the reason here, and the next one puts them back.
+# What is taken out is now said, not merely tolerated: `check_kept` prints a WARN
+# naming the count and the first line when some are gone and the number is inside
+# MAY_LOSE_LINES (30 December 2026, finding 1685: an agent cutting one sentence of
+# the rules with `sed` read the bare ok as the guarantee its words describe).
 MAY_LOSE_ROWS = 2
 MAY_LOSE_LINES = 40
 
@@ -144,6 +148,27 @@ def rows_of(lines: list[str]) -> list[str]:
     if span is None:
         return []
     return [line for line in lines[span[0]:span[1]] if not check_rows.is_empty_row(line)]
+
+
+def gone_lines(base_text: str, here_text: str, base_rules: str = "", here_rules: str = "") -> list[str]:
+    """The lines of the base's AGENTS.md and docs/rules/ that stand nowhere in this
+    copy: what `lost` weighs against MAY_LOSE_LINES, and what `check_kept` prints
+    when the weight is inside it. (30 December 2026: a `sed` edit of the rules cut
+    #1555's sentence about a moved head leaving its lot in two and lost its tail,
+    and the check said only "it has the rows and the lines of origin/main" —
+    finding 1685. The tolerance is #452's and stays; a count of 0 was what was
+    missing, because the ok was read as the guarantee its words describe.)"""
+    there = collections.Counter(here_text.split("\n"))
+    there.update(here_rules.split("\n"))
+    gone: list[str] = []
+    for line in base_text.split("\n") + base_rules.split("\n"):
+        if line.startswith("|") or not line.strip():
+            continue  # the table is counted in rows; a blank line is nobody's
+        if there[line] > 0:
+            there[line] -= 1
+        else:
+            gone.append(line)
+    return gone
 
 
 def lost(base_text: str, here_text: str, done_text: str = "", base_rules: str = "", here_rules: str = "") -> list[str]:
@@ -169,19 +194,10 @@ def lost(base_text: str, here_text: str, done_text: str = "", base_rules: str = 
         gone = [check_rows.title_of(row) or row[2:60] for row in rows_base if check_rows.title_of(row) not in titles]
         which = f': "{gone[0][:60]}"' + (f" and {len(gone) - 1} more" if len(gone) > 1 else "") if gone else ""
         problems.append(f"\"Open tasks\" has {len(rows_base)} rows on the base and {len(rows_here)} here{which}")
-    there = collections.Counter(here)
-    there.update(here_rules.split("\n"))
-    gone_lines = []
-    for line in base + base_rules.split("\n"):
-        if line.startswith("|") or not line.strip():
-            continue  # the table is counted in rows; a blank line is nobody's
-        if there[line] > 0:
-            there[line] -= 1
-        else:
-            gone_lines.append(line)
-    if len(gone_lines) > MAY_LOSE_LINES:
-        problems.append(f"{len(gone_lines)} lines of the base outside the table are not here, nor in {RULES}/, the first: "
-                        f"\"{gone_lines[0].strip()[:70]}\"")
+    gone = gone_lines(base_text, here_text, base_rules, here_rules)
+    if len(gone) > MAY_LOSE_LINES:
+        problems.append(f"{len(gone)} lines of the base outside the table are not here, nor in {RULES}/, the first: "
+                        f"\"{gone[0].strip()[:70]}\"")
     return problems
 
 
@@ -245,9 +261,18 @@ def check_kept(base: str | None, tree: str | None = None) -> int:
         done = moved.stdout if moved.returncode == 0 else ""
     else:
         done = (ROOT / check_rows.ARCHIVE).read_text(encoding="utf-8") if (ROOT / check_rows.ARCHIVE).exists() else ""
-    problems = lost(old.stdout, here, done, rules_at(against), rules_at(tree))
+    base_rules, here_rules = rules_at(against), rules_at(tree)
+    problems = lost(old.stdout, here, done, base_rules, here_rules)
     if not problems:
         print(f"  ok    {name}: it has the rows and the lines of {which}")
+        gone = gone_lines(old.stdout, here, base_rules, here_rules)
+        if gone:
+            short = against if against == base else against[:7]
+            print(f"  WARN  {name}: {len(gone)} line(s) of them are not here, inside the "
+                  f"{MAY_LOSE_LINES} this file may lose — the first: \"{gone[0].strip()[:70]}\""
+                  + (f", and {len(gone) - 1} more" if len(gone) > 1 else "") + f". "
+                  f"`git diff {short} -- {name}` says whether this pull request took it; if it "
+                  f"did, that is a line of the rules gone, whatever the tolerance allows.")
         return 0
     print(f"  FAIL  {name}: " + problems[0])
     for problem in problems[1:]:
@@ -299,6 +324,16 @@ def own_cases() -> int:
                                      base_rules="\n".join(f"A line of the rules, the {n}th." for n in range(10, 100)),
                                      here_rules="\n".join(f"A line of the rules, the {n}th." for n in range(10, 50)))],
          ["50 lines of the base outside the table are not here, nor in docs/r"]),
+        ("one line of the rules gone: counted, and inside the tolerance it may lose",
+         (lambda cut: (len(gone_lines(whole, cut)), lost(whole, cut)))(
+             whole.replace("A line of the rules, the 7th.", "a rewrite of the passage")), (1, [])),
+        ("forty-one gone: counted, and past the tolerance, so it fails",
+         (lambda cut: (len(gone_lines(whole, cut)), len(lost(whole, cut)) > 0))(
+             "\n".join(line for line in whole.split("\n")
+                       if not re.fullmatch(r"A line of the rules, the (?:[0-9]|1[0-9]|2[0-9]|3[0-9]|40)th\.", line))),
+         (41, True)),
+        ("...and a line that stands in a file of docs/rules/ is not counted gone",
+         len(gone_lines(whole, document(30, 99), "", "A line of the rules, the 99th.")), 0),
         ("the rules are what stands above the table", len(rules_of(whole.split("\n"))), 103),
         ("rules under their budget are in order", rules_weight(whole.split("\n"), None)[0], "ok"),
         ("rules over it, which this pull request made longer, fail",

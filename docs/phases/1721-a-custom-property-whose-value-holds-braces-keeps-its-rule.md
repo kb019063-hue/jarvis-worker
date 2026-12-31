@@ -89,9 +89,16 @@ in both engines.
   `make wpt` 19,863/20,837 subtests in 513 files, 974 listed failures,
   **0 unlisted**; `make diff-trees` 1,500 trees equal in each of its four
   runs; `make diff-xml` 4,000 documents, 0 DIFFER, 3,000/3,000 round
-  trips (lxml from a virtualenv, as on Phase 1631). The one-process
-  `make -j2 test` and the sanitizer build are CI's here (4 GB; see the
-  pull request).
+  trips (lxml from a virtualenv, as on Phase 1631).
+- `make -j2 test` in this sandbox: 973 suites passed, then suite 906
+  aborted on its time bound (`taken <= allowed`) — it passes alone at
+  36 ms of 200 allowed, and first in its stretch. From 906 as a
+  `LITEBIRD_SUITE_CUTS` stretch: 175 more passed, then the websocket
+  handshake suite threw `std::system_error` spawning a thread — it
+  passes first in the next stretch, which runs the last 284:
+  973 + 175 + 284 = the binary's 1,432 engine suites, in three
+  processes, both aborts the sandbox-timing class the Makefile's
+  stretch notes document. The sanitizer build is CI's here (4 GB).
 
 ## What is still open
 

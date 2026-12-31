@@ -927,7 +927,7 @@ was when the last watch ended.
 | | | | |
 | ~~**A table cell's 1px padding is answered by `getComputedStyle` and not laid out**~~ **Done in Phase 1112** ([phase](docs/phases/1112-table-cell-padding.md), [finding](docs/findings/1112-table-cell-padding.md)) ([task](docs/tasks/990-a-table-cells-1px-padding-is-answered-and-not-laid-out.md)) | | | |
 | | | | |
-| **A feature of the block size in a container query is not evaluated, even on a `size` container** ([task](docs/tasks/876-a-block-size-feature-in-a-container-query.md)) | | | |
+| ~~**A feature of the block size in a container query is not evaluated, even on a `size` container**~~ **Done in Phase 1741** ([phase](docs/phases/1741-a-block-size-feature-in-a-container-query-is-evaluated.md), [finding](docs/findings/1741-the-block-size-was-not-in-either-reader.md)) ([task](docs/tasks/876-a-block-size-feature-in-a-container-query.md)) | | | |
 | | | | |
 | **`matchMedia` and a sheet's `media` attribute honour `not` and `only` since Phase 949, an unknown media type matches nothing (`not bogus` matches) and an unknown or malformed feature cannot match — the landing session's keep-true tables kept, a query that ends inside a parenthesis closed where the text ends, and the window the evaluator asks is the page's own viewport.** ([task](docs/tasks/868-matchmedia-and-a-sheets-media-drop-not.md)) | | | |
 | | | | |

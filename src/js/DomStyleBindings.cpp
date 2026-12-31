@@ -14099,6 +14099,72 @@ double query_container_width_px(Realm& realm, const Element& at, const Block& bl
     return -1.0;
 }
 
+// The block size a query container's `height` gives it, resolved as the
+// cascade's `fast_height_px` resolves it (task 876): the mirror of
+// `query_container_width_px` on the block axis -- a length as written, or a
+// percentage of its containing block's own block size, each read up the
+// tree, the initial containing block being the viewport. `auto` is not read
+// (the block size is then indefinite). What that leaves unresolved is -1.
+double query_container_height_px(Realm& realm, const Element& at, const Block& block, int depth) {
+    if (depth > 32) return -1.0;
+    std::string height;
+    const bool have = declared_in(block, "height", height) == Found::Yes;
+    std::shared_ptr<Node> keep;
+    const Element* parent = parent_element_of(at, keep);
+    const auto containing = [&]() -> double {
+        if (!parent) {
+            std::shared_ptr<Document> doc = at.owner_document();
+            return doc ? double(doc->viewport_height()) : 768.0;
+        }
+        Block up;
+        compute_block(realm, *parent, up, tree_root_of(*parent), {}, tree_host_of(*parent), true);
+        return query_container_height_px(realm, *parent, up, depth + 1);
+    };
+    // A block size is definite only when the box declares one; `height:
+    // auto` leaves it indefinite, and a size query against an indefinite size
+    // is one no query container is selected for (CSS Containment 3 §4.2,
+    // CSS Conditional 5 §5.4). This differs from `query_container_width_px`:
+    // an inline size `auto` is definite for a block box; a block size `auto`
+    // is not.
+    if (!have) return -1.0;
+    std::string value = ascii_lower(height);
+    while (!value.empty() && std::isspace(static_cast<unsigned char>(value.back()))) value.pop_back();
+    while (!value.empty() && std::isspace(static_cast<unsigned char>(value.front()))) value.erase(value.begin());
+    if (!value.empty() && value.back() == '%') {
+        try {
+            const double pct = std::stod(value.substr(0, value.size() - 1));
+            const double base = containing();
+            return (base >= 0.0) ? base * pct / 100.0 : -1.0;
+        } catch (...) { return -1.0; }
+    }
+    if (value.empty() || value == "auto" || value == "normal" || value == "none"
+        || value == "min-content" || value == "max-content" || value == "fit-content") {
+        return -1.0;
+    }
+    double px = 0;
+    if (length_px(realm, at, value, px)) return px;
+    return -1.0;
+}
+
+// Whether a query container supports block-size queries: `container-type:
+// size`. `inline-size` supports inline-size queries only (CSS Containment 3
+// §4.2), so a condition with a block feature does not select it (CSS
+// Conditional 5 §5.4).
+bool block_query_container(const Block& block) {
+    std::string value;
+    if (declared_in(block, "container-type", value) == Found::Yes) {
+        return ascii_lower(value) == "size";
+    }
+    if (declared_in(block, "container", value) != Found::Yes) return false;
+    const std::string lower = ascii_lower(value);
+    // A `size` type in the shorthand; `inline-size` is not one. The type is
+    // the part after the `/`, if the shorthand writes one.
+    const size_t slash = lower.find('/');
+    const std::string_view type = slash == std::string_view::npos ? std::string_view(lower)
+                                                                  : std::string_view(lower).substr(slash + 1);
+    return type.find("size") != std::string_view::npos && type.find("inline-size") == std::string_view::npos;
+}
+
 bool container_rule_evaluates(Realm& realm, const SheetRule& rule, const Element& element) {
     // The prelude is read by the same parser the cascade uses, so that the
     // two readers of a container query cannot answer differently: a name
@@ -14112,7 +14178,11 @@ bool container_rule_evaluates(Realm& realm, const SheetRule& rule, const Element
         // for every feature in it, and none is selected when a feature is
         // one this engine cannot evaluate: the condition is unknown, and an
         // `or` beside an operand that is true does not make it true.
-        if (q.has_condition && !container_condition_known(q.condition)) continue;
+        // Whether this condition asks for the block size decides which
+        // ancestors are valid query containers and what this reader has to
+        // read (CSS Conditional 5 §5.4, §6.1).
+        const bool needs_block = container_condition_has_block_axis(q.condition);
+        if (q.has_condition && !container_condition_known(q.condition, needs_block)) continue;
         const Node* walked_root = nullptr;
         const Element* walked_host = tree_host_of(element);
         for (const Element* at = parent_element_of(element, keep); at; at = parent_element_of(*at, keep)) {
@@ -14128,16 +14198,25 @@ bool container_rule_evaluates(Realm& realm, const SheetRule& rule, const Element
                 if (!q.name.empty() && query_container_has_name(block, q.name)) return true;
                 continue;
             }
-            if (!inline_query_container(block)) continue;
+            // The query container must be valid for every feature of the
+            // condition: a block-axis feature needs `container-type: size`
+            // (CSS Conditional 5 §5.4), and a size feature is answered by
+            // either (an inline-size feature by either too).
+            const bool container_ok = needs_block ? block_query_container(block)
+                                                  : inline_query_container(block);
+            if (!container_ok) continue;
             if (!q.name.empty() && !query_container_has_name(block, q.name)) continue;
             // The nearest query container of that name decides this condition;
             // a farther one is not tried, but the next condition of the list
             // may name another.
-            // The width the container's box has: a length, a percentage of
-            // its containing block, or `auto` (finding 1275).
+            // The two sizes the container's box has: a length, a percentage of
+            // its containing block, or `auto` (finding 1275, task 876).
             const double px = query_container_width_px(realm, *at, block, 0);
+            const double block_px = needs_block ? query_container_height_px(realm, *at, block, 0) : 0.0;
             if (px >= 0
-                && container_condition_result(q.condition, static_cast<float>(px)) == ContainerResult::True) {
+                && container_condition_result(q.condition, static_cast<float>(px),
+                                              /*block_known=*/needs_block,
+                                              static_cast<float>(block_px)) == ContainerResult::True) {
                 return true;
             }
             break;

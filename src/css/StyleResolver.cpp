@@ -8905,6 +8905,75 @@ float StyleResolver::fast_width_px(const std::shared_ptr<Element>& el) const {
     return -1.0f;
 }
 
+float StyleResolver::fast_height_px(const std::shared_ptr<Element>& el) const {
+    // The block size the box declares: its inline style first, then the last
+    // author rule that names it and declares one. The mirror of
+    // `fast_width_px` on the block axis (task 876): a container query's
+    // block-axis feature is read against this.
+    std::string declared;
+    bool have = false;
+    std::string inline_val;
+    if (get_inline_property(*el, "height", inline_val)) {
+        declared = inline_val;
+        have = true;
+    } else {
+        // Author sheets: last matching height wins
+        for (const auto& sheet : m_author_sheets) {
+            for (const auto& rule : sheet.rules) {
+                if (!rule.container_queries.empty()) continue;
+                if (!rule.media_queries.empty()) {
+                    bool ok=true; for(auto& mq: rule.media_queries) if(!mq.matches(m_viewport_width,m_viewport_height,"screen",device_width(),device_height())){ ok=false; break; } if(!ok) continue;
+                }
+                bool has_h=false; for(auto& d: rule.declarations) if(d.property=="height") has_h=true; if(!has_h) continue;
+                for (const auto& sel : rule.selectors) {
+                    bool match = false;
+                    for (const auto& part : sel.parts) if(!part.id.empty() && part.id==el->get_attribute("id")) { match = true; break; }
+                    if (!match) match = matches_selector(el, sel);
+                    if (!match) continue;
+                    for(auto& d: rule.declarations) if(d.property=="height"){ declared = d.value; have = true; }
+                }
+            }
+        }
+    }
+    // A percentage resolves against the containing block's own block size,
+    // itself read the same way up the tree, the initial containing block
+    // being the viewport -- the mirror of `fast_width_px`'s containing-block
+    // walk.
+    const auto containing = [&]() -> float {
+        std::shared_ptr<Node> up = el->parent();
+        while (up && !up->is_element()) up = up->parent();
+        if (!up) return m_viewport_height;
+        return fast_height_px(std::dynamic_pointer_cast<Element>(up));
+    };
+    // A block size is definite only when the box declares one. `height:
+    // auto` (and what `parse_length` cannot read) leaves it indefinite, and a
+    // size query against an indefinite size is one no query container is
+    // selected for (CSS Containment 3 §4.2, CSS Conditional 5 §5.4). This
+    // differs from `fast_width_px`: an inline size `auto` is the containing
+    // block's width (definite for a block box); a block size `auto` is the
+    // box's content (indefinite).
+    if (!have) return -1.0f;
+    std::string value = declared;
+    for (char& c : value) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    value = std::string(css_trim_view(value));
+    if (!value.empty() && value.back() == '%') {
+        try {
+            const float pct = std::stof(value.substr(0, value.size() - 1));
+            const float base = containing();
+            return (base >= 0.0f) ? base * pct / 100.0f : -1.0f;
+        } catch (...) { return -1.0f; }
+    }
+    if (value.empty() || value == "auto" || value == "normal" || value == "none"
+        || value == "min-content" || value == "max-content" || value == "fit-content") {
+        return -1.0f;
+    }
+    float h = parse_length(declared, -1.0f);
+    if (h >= 0) return h;
+    // try directly parsing px
+    try { size_t pos=value.find("px"); if(pos!=std::string::npos){ return std::stof(value.substr(0,pos)); } } catch(...){}
+    return -1.0f;
+}
+
 std::vector<std::string> StyleResolver::fast_container_names(const std::shared_ptr<Element>& el) const {
     // The names of a query container, read the way `fast_container_type`
     // reads its type: the element's own `container-name` or `container`
@@ -9007,6 +9076,54 @@ float StyleResolver::query_container_inline_size(const std::shared_ptr<Element>&
     return -1.0f;
 }
 
+void StyleResolver::query_container_sizes(const std::shared_ptr<Element>& element, const std::string& name,
+                                          bool needs_block, float& inline_out, float& block_out) const {
+    inline_out = -1.0f;
+    block_out = -1.0f;
+    if (!element) return;
+    const Element* key = element.get();
+    const std::string cache_key = name + (needs_block ? "\x01block" : "\x01inline");
+    auto cit = m_container_size_cache.find(key);
+    if (cit != m_container_size_cache.end()) {
+        auto nit = cit->second.find(cache_key);
+        if (nit != cit->second.end()) {
+            inline_out = nit->second.first;
+            block_out = nit->second.second;
+            return;
+        }
+    }
+    auto parent = element->parent();
+    while (parent) {
+        if (parent->is_element()) {
+            auto raw = std::dynamic_pointer_cast<Element>(parent);
+            ContainerType ct = fast_container_type(raw);
+            // A query with a block feature is not answered by an `inline-size`
+            // container: it is not a valid query container for it (CSS
+            // Conditional 5 §5.4), so an outer `size` one is selected.
+            const bool valid = (ct == ContainerType::Size) || (ct == ContainerType::InlineSize && !needs_block);
+            if (valid) {
+                bool named_ok = name.empty();
+                if (!named_ok) {
+                    for (const auto& candidate : fast_container_names(raw)) {
+                        if (candidate == name) { named_ok = true; break; }
+                    }
+                }
+                if (named_ok) {
+                    const float w = fast_width_px(raw);
+                    float b = -1.0f;
+                    if (needs_block) b = fast_height_px(raw);
+                    inline_out = (w >= 0 ? w : -1.0f);
+                    block_out = b;
+                    m_container_size_cache[key][cache_key] = {inline_out, block_out};
+                    return;
+                }
+            }
+        }
+        parent = parent->parent();
+    }
+    m_container_size_cache[key][cache_key] = {-1.0f, -1.0f};
+}
+
 bool StyleResolver::has_named_container_ancestor(const std::shared_ptr<Element>& element, const std::string& name) const {
     if (!element || name.empty()) return false;
     auto parent = element->parent();
@@ -9041,12 +9158,19 @@ bool StyleResolver::container_queries_match(const std::shared_ptr<Element>& elem
                 }
                 continue;
             }
-            if (!container_condition_known(q.condition)) continue;
-            // The nearest query container of that name decides the condition;
-            // no such container makes it unknown.
-            const float container_inline = query_container_inline_size(element, q.name);
+            // Whether this condition asks for the block size decides both
+            // the selection and what the reader has to read: a block feature
+            // is unknown to a reader that has no query container's block size
+            // (CSS Conditional 5 §5.4, §6.1).
+            const bool needs_block = container_condition_has_block_axis(q.condition);
+            if (!container_condition_known(q.condition, needs_block)) continue;
+            // The nearest query container valid for every feature of the
+            // condition decides it; no such container makes it unknown.
+            float container_inline = -1.0f, container_block = -1.0f;
+            query_container_sizes(element, q.name, needs_block, container_inline, container_block);
             if (container_inline < 0.0f) continue;
-            if (container_condition_result(q.condition, container_inline) == ContainerResult::True) {
+            if (container_condition_result(q.condition, container_inline, /*block_known=*/needs_block,
+                                           container_block) == ContainerResult::True) {
                 any = true;
                 break;
             }

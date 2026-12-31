@@ -1,4 +1,4 @@
-# Finding 1775: a shared reader that was one of five writers
+# Finding 1775: a shared reader that was one of seven callers
 
 ## What #1670 claimed, and what was still true
 
@@ -18,6 +18,24 @@ The same drift showed up twice more in the same survey: three of the six callers
 so a hung `gh` in the loop agents run while waiting on a watch never returns and never errors — the
 watch simply stops reporting, which looks like a quiet fleet — and each had invented its own error
 shape.
+
+## The survey was wrong, and only the grep was right
+
+I wrote in the pull-request body that five tools ran `gh` themselves. There were **seven call sites
+across six tools**. Missing were `tools/watch/rule.py`, which asked GitHub for the branch rules with its
+own timeout and a bare `json.loads` — a second instance of the very bug I had just described, found two
+files from where I found the first — and `tools/ci/ghpost.py`, the tool #1717 built to be the safe way
+to write, which was running `gh` directly like all the rest.
+
+That second one deserves the emphasis: a module created so that agents stopped bypassing the checks was
+itself bypassing the transport. Neither miss came from thinking too hard about the wrong thing; both
+came from answering "how many callers are there?" from memory instead of from a search. So the phase
+ends with the enforcement inside the suite rather than only in the prose, and with the enforcement case
+negative-controlled, because a check nobody has watched fail is a decoration.
+
+Which sharpens the finding. "Make one function the only way" is correct, but the first count of what
+that replaces is a list assembled before looking, and a list assembled before looking is always short.
+The count has to come from the grep, and the grep has to run in CI.
 
 ## The general finding
 

@@ -1,8 +1,9 @@
 # One place knows how to call gh
 
-`ghjson.exec_gh` is now the only code in the fleet's tools that runs `gh`. Five tools were doing it
-themselves, and the drift that follows from that had already produced one bug that #1670 believed it
-had fixed.
+`ghjson.exec_gh` is now the only code in the fleet's tools that runs `gh`. **Seven** call sites across
+six tools were doing it themselves — my survey in the pull-request body said five, and it was wrong
+until a grep found the rest — and the drift had already produced one bug that #1670 believed it had
+fixed.
 
 ## What the survey showed
 
@@ -14,6 +15,8 @@ had fixed.
 | `vendor.gh` | raises `RuntimeError` | **none** | `ghjson.loads` |
 | `run_report.gh_json` | prints, `sys.exit(2)`, or returns a `missing` default | **none** | **bare `json.loads`** |
 | `ghjson.gh` | raises `RuntimeError` | 300 s | `loads` |
+| `rule.ask` | returns `None` on anything | 40 s | **bare `json.loads`** |
+| `ghpost.gh` | returns the process | **none** | — |
 
 `run_report.py` is the one that contradicts #1670's premise. It reads check-runs and job lists —
 payloads that carry run titles, annotations and step names, all text a person or a tool wrote — with
@@ -63,7 +66,7 @@ about `subprocess`.
 
 ## Verified
 
-- `ghjson --self-test` **29/29** — eight new: a failed call returns the process rather than raising;
+- `ghjson --self-test` **30/30** — nine new: a failed call returns the process rather than raising;
   a hung one raises naming its timeout; a missing `gh` raises instead of returning empty;
   `read_pages` walks to the short page; honours a limit; raises on an unreadable page; raises on a
   page that is not a list; and stops an endpoint that never ends.
@@ -83,6 +86,8 @@ about `subprocess`.
   not "helpfully" merge them.
 - `gate.gh` keeps its 60 s on purpose. If a lander needs a different number, it belongs on that call,
   not on the shared default.
-- Nothing enforces "new tools must use `ghjson`". The rule says it; a check could grep for
-  `subprocess.run(("gh"` outside `ghjson.py`, and that is a small addition if the fleet wants the
-  drift to stop permanently rather than at this commit.
+- Nothing outside this module enforced the shape until now; this phase does. `ghjson --self-test`
+  walks every `tools/*/*.py` and fails, naming the file, if any of them runs `gh` through
+  `subprocess` itself. Negative-controlled: a planted offender makes the case FAIL with its path, and
+  the suite returns to 30/30 when it is removed. The drift cannot resume quietly, which was the whole
+  objection to writing this up as prose.

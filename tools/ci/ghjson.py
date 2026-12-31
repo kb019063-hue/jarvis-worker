@@ -45,6 +45,7 @@ import json
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 # A backslash followed by `u` that does not begin a four-hex-digit escape. In a
 # JSON *document* that is illegal, and it is what GitHub hands back for a body
@@ -531,6 +532,22 @@ def self_test() -> int:
             module.read = real_read
     finally:
         subprocess.run = real_run
+
+    # --- the transport is the transport: no tool runs gh somewhere else.
+    # The grep is the finding of #1775 made permanent. Six callers had drifted past this module --
+    # one of them parsing with a bare json.loads, so the repair below never ran -- and every one of
+    # them was written by someone who believed ghjson was already the only way. Belief is not a
+    # check; this is.
+    offenders = []
+    for candidate in sorted(Path(__file__).resolve().parents[1].glob("*/*.py")):
+        if candidate.name == "ghjson.py":
+            continue
+        body = candidate.read_text(encoding="utf-8", errors="replace")
+        if re.search(r'subprocess\.run\(\s*\(?\s*("gh"|\("gh")', body) or 'subprocess.run(("gh"' in body:
+            offenders.append(str(candidate.relative_to(Path(__file__).resolve().parents[2])))
+    good.append(not offenders)
+    print(f"  {'ok  ' if good[-1] else 'FAIL'}  {'no tool runs gh except through this module':52s}"
+          f"{'' if not offenders else '  ' + ', '.join(offenders[:4])}")
 
     failed = good.count(False)
     print(f"ghjson --self-test: {len(good) - failed}/{len(good)} checks pass")

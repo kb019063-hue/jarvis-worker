@@ -854,7 +854,7 @@ void install_date_builtins(JsIntrinsics& realm) {
     });
     realm.add_global("Date", date_ctor);
 
-    auto& to_primitive = dp->properties.entry("@@toPrimitive");
+    auto& to_primitive = dp->properties.entry("@@\x01toPrimitive");
     to_primitive.second = js_make_method("[Symbol.toPrimitive]", 1, [](Args args) {
         JsValue receiver = self();
         if (!receiver.is_object_like()) {
@@ -940,7 +940,7 @@ void install_date_builtins(JsIntrinsics& realm) {
         proto_cell->has_accessors = true;
     }
     {
-        auto& tag = instant_prototype.object_val.get()->properties.entry("@@toStringTag");
+        auto& tag = instant_prototype.object_val.get()->properties.entry("@@\x01toStringTag");
         tag.second = JsValue::make_string("Temporal.Instant");
         tag.flags = PropertyMap::Configurable;
     }
@@ -949,7 +949,7 @@ void install_date_builtins(JsIntrinsics& realm) {
     temporal.object_val.get()->prototype = nullptr;   // a namespace object
     temporal.define_property("Instant", instant_ctor, PropertyMap::Writable | PropertyMap::Configurable);
     {
-        auto& tag = temporal.object_val.get()->properties.entry("@@toStringTag");
+        auto& tag = temporal.object_val.get()->properties.entry("@@\x01toStringTag");
         tag.second = JsValue::make_string("Temporal");
         tag.flags = PropertyMap::Configurable;
     }

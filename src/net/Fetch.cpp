@@ -142,7 +142,7 @@ void register_fetch_proto(JsObject* FetchRealmProtos::* member, JsObject* proto)
 
 void set_to_string_tag(JsValue& proto, const char* tag) {
     if (!proto.object_val) return;
-    auto& slot = proto.object_val->properties.entry("@@toStringTag");
+    auto& slot = proto.object_val->properties.entry("@@\x01toStringTag");
     slot.second = JsValue::make_string(tag);
     slot.flags = PropertyMap::Configurable;
 }
@@ -276,7 +276,7 @@ bool is_valid_referrer_policy(std::string_view p) {
 
 bool is_url_search_params_js(const JsValue& val) {
     if (!val.is_object()) return false;
-    JsValue tag = val.get_property("@@toStringTag");
+    JsValue tag = val.get_property("@@\x01toStringTag");
     return tag.type == JsType::String && tag.to_string() == "URLSearchParams";
 }
 

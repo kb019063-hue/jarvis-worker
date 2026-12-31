@@ -4830,7 +4830,7 @@ double dash_value_to_number(const JsValue& value, JsObject* error_prototype, con
     ScopedJsRoots prim_roots{&prim};
     if (value.is_object_like()) {
         ScopedJsRoots value_roots{&value};
-        JsValue exotic = value.get_property("@@toPrimitive");
+        JsValue exotic = value.get_property("@@\x01toPrimitive");
         ScopedJsRoots exotic_roots{&exotic};
         if (!exotic.is_nullish()) {
             if (!exotic.is_function()) {
@@ -4875,7 +4875,7 @@ std::string dom_string_value_to_string(const JsValue& value, JsObject* error_pro
     ScopedJsRoots prim_roots{&prim};
     if (value.is_object_like()) {
         ScopedJsRoots value_roots{&value};
-        JsValue exotic = value.get_property("@@toPrimitive");
+        JsValue exotic = value.get_property("@@\x01toPrimitive");
         ScopedJsRoots exotic_roots{&exotic};
         if (!exotic.is_nullish()) {
             if (!exotic.is_function()) {

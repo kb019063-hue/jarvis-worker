@@ -1292,7 +1292,7 @@ void install_data_view(JsIntrinsics& intrinsics, JsEnvironment& global) {
     constructor.define_property("prototype", proto_value, 0);
     js_define_hidden(proto, "constructor", constructor);
     // §25.3.4.20: { writable: false, enumerable: false, configurable: true }.
-    proto_value.define_property("@@toStringTag", JsValue::make_string("DataView"),
+    proto_value.define_property("@@\x01toStringTag", JsValue::make_string("DataView"),
                                 PropertyMap::Configurable);
 
     define_proto_accessor(proto, "buffer", [](Args) {
@@ -1524,7 +1524,7 @@ void install_array_buffer(JsIntrinsics& intrinsics, JsEnvironment& global) {
     }
     js_define_hidden(proto, "constructor", constructor);
     // §25.1.5.4: { writable: false, enumerable: false, configurable: true }.
-    proto_value.define_property("@@toStringTag", JsValue::make_string("ArrayBuffer"),
+    proto_value.define_property("@@\x01toStringTag", JsValue::make_string("ArrayBuffer"),
                                 PropertyMap::Configurable);
 
     define_proto_accessor(proto, "byteLength", [](Args) {
@@ -1952,7 +1952,7 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
     // strict, and the brand does not change.
     {
         // Named as `Function.prototype.toString` spells a symbol key
-        // ("[Symbol.toStringTag]", not the engine's "@@toStringTag"), because
+        // ("[Symbol.toStringTag]", not the engine's "@@\x01toStringTag"), because
         // that name is what a script reads back: the getter's own `name` and
         // the source text are the same string. Iterator.prototype's tag is
         // written the same way.
@@ -1961,7 +1961,7 @@ void install_typed_array_prototype(JsIntrinsics& intrinsics, JsEnvironment& glob
             if (!data) return JsValue::make_undefined();
             return JsValue::make_string(element_name(data->type));
         });
-        auto& entry = proto->properties.entry("@@toStringTag");
+        auto& entry = proto->properties.entry("@@\x01toStringTag");
         entry.second = std::move(tag_get);
         entry.setter.reset();
         entry.flags = PropertyMap::Configurable | PropertyMap::Accessor;

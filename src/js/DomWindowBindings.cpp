@@ -338,7 +338,7 @@ JsValue css_namespace(Realm& realm) {
         if (CssParser::supports_condition(text)) return boolean(true);
         return boolean(CssParser::supports_declaration_text(text));
     }), kMemberFlags);
-    css.define_property("@@toStringTag", str("CSS"), PropertyMap::Configurable);
+    css.define_property("@@\x01toStringTag", str("CSS"), PropertyMap::Configurable);
     return css;
 }
 

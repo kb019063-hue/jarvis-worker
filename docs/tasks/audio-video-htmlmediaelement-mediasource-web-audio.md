@@ -1,12 +1,12 @@
 # Audio/Video (`HTMLMediaElement`, `MediaSource`, Web Audio), WebCodecs, and WebGL 1/2 — measured by CI oracle since Phase 229
 
-**Audio/Video (`HTMLMediaElement`, `MediaSource`, Web Audio), WebCodecs, and WebGL 1/2 — measured by CI oracle since Phase 229** ([`docs/phases/229-media-webgl-and-codecs-oracle.md`](docs/phases/229-media-webgl-and-codecs-oracle.md), [finding 233](docs/findings/233-audio-video-webgl-and-codecs-unmeasured.md)). `make verify-media-webgl-codecs` (`tools/conformance/verify_media_webgl_codecs.py`, `tests/conformance/media_webgl_codecs.json`, wired into CI `Build & unit tests` and `asan-verify`) grades **25 normative spec checks** with **5 built-in negative controls** under the `PASS`/`KNOWN`/`FIXED`/`FAIL` contract: **25/25 pass, 0 `KNOWN`** (**`audio_video=12/12`**, **`webcodecs=5/5`**, **`webgl=8/8`**). Phase 253 ([finding 257](docs/findings/257-a-media-element-kept-nothing.md), [phase](docs/phases/253-an-honest-media-element.md)) promoted 6 `HTMLMediaElement` state/constant/range-error/`canPlayType`/`play()` cases; Phase 275 ([finding 279](docs/findings/279-webgl-contexts-and-rasterizer-were-missing.md), [phase](docs/phases/275-webgl-software-pipeline.md)) landed the CPU software WebGL 1.0/2.0 pipeline + GLSL ES 1.00/3.00 compiler/evaluator and cleared all 6 WebGL cases plus `webgl_clear_paints_canvas_green` (**65/66** in `tests/render/reftests.json`); **Phase 287** ([finding 292](docs/findings/292-media-decode-mse-web-audio-and-webcodecs-were-missing.md), [phase](docs/phases/287-media-audio-mse-and-webcodecs.md)) added the RIFF/WAVE PCM/IEEE-float decoder, `HTMLMediaElement` `data:` WAV loading (`readyState`, `duration`, `buffered`/`seekable` `TimeRanges`, `MediaError`, `play()`), W3C MSE (`MediaSource`, `SourceBuffer`, `SourceBufferList`), W3C Web Audio (`BaseAudioContext`, `AudioContext`, `OfflineAudioContext` DSP renderer, `AudioBuffer`, `decodeAudioData`, `GainNode`, `OscillatorNode`, `AudioBufferSourceNode`, `AnalyserNode`, `BiquadFilterNode`), and W3C WebCodecs (`VideoFrame`, `AudioData`, `EncodedVideoChunk`, `EncodedAudioChunk`, `VideoDecoder`/`VideoEncoder`/`AudioDecoder`/`AudioEncoder`, VP8 keyframe bridge), clearing the final 7 `KNOWN` cases. Still open beyond the 25-case oracle: streaming container demuxers (MP4/WebM/Ogg/MP3), compressed audio/video codecs (H.264/VP9/AV1/Opus/AAC/Vorbis), and hardware audio playback.
+**Audio/Video (`HTMLMediaElement`, `MediaSource`, Web Audio), WebCodecs, and WebGL 1/2 — measured by CI oracle since Phase 229** ([`docs/phases/229-media-webgl-and-codecs-oracle.md`](../phases/229-media-webgl-and-codecs-oracle.md), [finding 233](../findings/233-audio-video-webgl-and-codecs-unmeasured.md)). `make verify-media-webgl-codecs` (`tools/conformance/verify_media_webgl_codecs.py`, `tests/conformance/media_webgl_codecs.json`, wired into CI `Build & unit tests` and `asan-verify`) grades **25 normative spec checks** with **5 built-in negative controls** under the `PASS`/`KNOWN`/`FIXED`/`FAIL` contract: **25/25 pass, 0 `KNOWN`** (**`audio_video=12/12`**, **`webcodecs=5/5`**, **`webgl=8/8`**). Phase 253 ([finding 257](../findings/257-a-media-element-kept-nothing.md), [phase](../phases/253-an-honest-media-element.md)) promoted 6 `HTMLMediaElement` state/constant/range-error/`canPlayType`/`play()` cases; Phase 275 ([finding 279](../findings/279-webgl-contexts-and-rasterizer-were-missing.md), [phase](../phases/275-webgl-software-pipeline.md)) landed the CPU software WebGL 1.0/2.0 pipeline + GLSL ES 1.00/3.00 compiler/evaluator and cleared all 6 WebGL cases plus `webgl_clear_paints_canvas_green` (**65/66** in `tests/render/reftests.json`); **Phase 287** ([finding 292](../findings/292-media-decode-mse-web-audio-and-webcodecs-were-missing.md), [phase](../phases/287-media-audio-mse-and-webcodecs.md)) added the RIFF/WAVE PCM/IEEE-float decoder, `HTMLMediaElement` `data:` WAV loading (`readyState`, `duration`, `buffered`/`seekable` `TimeRanges`, `MediaError`, `play()`), W3C MSE (`MediaSource`, `SourceBuffer`, `SourceBufferList`), W3C Web Audio (`BaseAudioContext`, `AudioContext`, `OfflineAudioContext` DSP renderer, `AudioBuffer`, `decodeAudioData`, `GainNode`, `OscillatorNode`, `AudioBufferSourceNode`, `AnalyserNode`, `BiquadFilterNode`), and W3C WebCodecs (`VideoFrame`, `AudioData`, `EncodedVideoChunk`, `EncodedAudioChunk`, `VideoDecoder`/`VideoEncoder`/`AudioDecoder`/`AudioEncoder`, VP8 keyframe bridge), clearing the final 7 `KNOWN` cases. Still open beyond the 25-case oracle: streaming container demuxers (MP4/WebM/Ogg/MP3), compressed audio/video codecs (H.264/VP9/AV1/Opus/AAC/Vorbis), and hardware audio playback.
 
 **#1464** (27 December 2026) lands the container-demux first piece of this
 row's open list: MP4 (ISO/IEC 14496-12 and QuickTime's dialect) and Ogg
 (RFC 3533) demux to sample tables and identified codecs
-([`docs/phases/1464-media-container-demux.md`](docs/phases/1464-media-container-demux.md),
-[finding 1464](docs/findings/1464-the-samples-were-counted-and-never-located.md)).
+([`docs/phases/1464-media-container-demux.md`](../phases/1464-media-container-demux.md),
+[finding 1464](../findings/1464-the-samples-were-counted-and-never-located.md)).
 PCM tracks (`twos`, `sowt`, `raw `, `lpcm`, ISO's `ipcm`/`fpcm` per its
 `pcmC`) decode through the WAVE path; every compressed codec (AAC, H.264,
 HEVC, Opus, Vorbis, FLAC, ALAC) and fragmented MP4 is refused with its
@@ -18,8 +18,8 @@ the EBML/Matroska layer (RFC 8794 + Matroska) demuxes to tracks and
 blocks — DocType, Info's scale and duration, Tracks' entries, Clusters'
 SimpleBlocks/BlockGroups with Xiph, fixed and EBML lacing, every frame
 located, counted and timestamped
-([`docs/phases/1505-webm-demux.md`](docs/phases/1505-webm-demux.md),
-[finding 1505](docs/findings/1505-the-muxer-holds-a-frame-the-file-does-not.md));
+([`docs/phases/1505-webm-demux.md`](../phases/1505-webm-demux.md),
+[finding 1505](../findings/1505-the-muxer-holds-a-frame-the-file-does-not.md));
 every codec WebM carries stays refused at decode; the oracle's demux half
 grows to 60/60 with eight WebM fixtures graded three ways (manifest,
 independent EBML parser, ffmpeg's own demux through the PyAV wheel).
@@ -32,8 +32,8 @@ and durations — ID3v2 preambles skipped by syncsafe size, the MPEG audio
 frame tables per version group, every frame located, counted and
 sample-accurately timestamped, Xing/Info and VBRI read for the muxer's
 own counts
-([`docs/phases/1537-mp3-demux.md`](docs/phases/1537-mp3-demux.md),
-[finding 1537](docs/findings/1537-the-muxer-counts-its-frames-before-the-flush.md));
+([`docs/phases/1537-mp3-demux.md`](../phases/1537-mp3-demux.md),
+[finding 1537](../findings/1537-the-muxer-counts-its-frames-before-the-flush.md));
 every layer MPEG audio carries stays refused at decode; the oracle's
 demux half grows to 153/153 with eight MP3 fixtures graded three ways,
 in the file's own manifest `tests/conformance/media_demux_mp3.json`.
@@ -46,8 +46,8 @@ CRC-32/MPEG checked (repeated tables update in place and keep their
 samples), elementary tracks by stream_type with a programme's PCR
 PID, and PES packets reassembled per PID with their PTS/DTS stamps,
 every sample located by its file offset and sizes
-([`docs/phases/1566-mpeg-transport-stream-demux.md`](docs/phases/1566-mpeg-transport-stream-demux.md),
-[finding 1566](docs/findings/1566-a-field-read-at-the-wrong-shift-agrees-with-itself.md));
+([`docs/phases/1566-mpeg-transport-stream-demux.md`](../phases/1566-mpeg-transport-stream-demux.md),
+[finding 1566](../findings/1566-a-field-read-at-the-wrong-shift-agrees-with-itself.md));
 every compressed codec stays refused at decode. PSI sections and PES
 headers that span TS packets are refused with their reason, and no
 oracle manifest or `media_check` probe grades this container yet —
@@ -62,8 +62,8 @@ checked), system headers with their buffer-bound entries, the
 program stream map naming each stream id's type, and PES packets
 located by their lengths under MPEG-1 and MPEG-2 headers with
 PTS/DTS stamps, padding counted and skipped
-([`docs/phases/1591-mpeg-program-stream-demux.md`](docs/phases/1591-mpeg-program-stream-demux.md),
-[finding 1591](docs/findings/1591-the-reference-packet-is-not-the-pes-packet.md));
+([`docs/phases/1591-mpeg-program-stream-demux.md`](../phases/1591-mpeg-program-stream-demux.md),
+[finding 1591](../findings/1591-the-reference-packet-is-not-the-pes-packet.md));
 every compressed codec stays refused at decode. Unbounded PES
 packets (length 0, split across packs) are refused with their
 reason, the PSM's CRC is read past unchecked as FFmpeg's demuxer
@@ -82,8 +82,8 @@ scalefactor selection of B.5, the requantization constants, and Annex
 B's subband synthesis — matrix, per-channel ring, window), with the
 decode graded against ffmpeg's own decode through the PyAV wheel under
 a recorded difference bound of one s16 step
-([`docs/phases/1567-mp3-layer-decode.md`](docs/phases/1567-mp3-layer-decode.md),
-[finding 1567](docs/findings/1567-what-one-band-cannot-see.md)); the
+([`docs/phases/1567-mp3-layer-decode.md`](../phases/1567-mp3-layer-decode.md),
+[finding 1567](../findings/1567-what-one-band-cannot-see.md)); the
 oracle's demux half grows to 223/223, MPEG-TS (#1566) having landed
 between the two pieces.
 
@@ -96,8 +96,8 @@ with every expectation the layout's own arithmetic gives, an
 ffmpeg-muxed TS, and four refusals) in its own manifest
 `tests/conformance/media_demux_ts.json`, and the oracle's demux half
 gains an independent TS parser and grows to 286/286
-([`docs/phases/1624-ts-demux.md`](docs/phases/1624-ts-demux.md),
-[finding 1624](docs/findings/1624-a-crc-that-verified-itself.md)).
+([`docs/phases/1624-ts-demux.md`](../phases/1624-ts-demux.md),
+[finding 1624](../findings/1624-a-crc-that-verified-itself.md)).
 **#1699** (30 December 2026) grades the program stream the same way —
 #1591's finding recorded that no oracle manifest or `media_check`
 probe graded it yet: the probe answers a PS file's packs, system
@@ -106,8 +106,8 @@ the generator gains the ps family (a hand-built MPEG-2-dialect PS, a
 hand-built MPEG-1-dialect PS, an ffmpeg-muxed PS, and four refusals)
 in its own manifest `tests/conformance/media_demux_ps.json`, and the
 oracle's demux half gains an independent PS parser and grows to
-471/471 ([`docs/phases/1699-ps-demux.md`](docs/phases/1699-ps-demux.md),
-[finding 1699](docs/findings/1699-the-merged-tree-is-not-the-tree.md)).
+471/471 ([`docs/phases/1699-ps-demux.md`](../phases/1699-ps-demux.md),
+[finding 1699](../findings/1699-the-merged-tree-is-not-the-tree.md)).
 One absence is recorded there: #1636's unbounded-PES spanning merged
 in the morning lot and was taken back when the watch reverted that
 lot at midday, so main refuses an unbounded PES again today and the
@@ -120,8 +120,8 @@ bitrate and sample-rate tables and selects Layer II's fifth
 allocation table for every LSF stream, as ISO/IEC 13818-3 and
 FFmpeg's `ff_mpa_l2_select_table` state it — the demux half
 (#1537) had walked those frames for a year while the decode half
-refused them ([`docs/phases/1704-lsf-mpeg-audio-decode.md`](docs/phases/1704-lsf-mpeg-audio-decode.md),
-[finding 1704](docs/findings/1704-the-extension-has-its-own-table.md));
+refused them ([`docs/phases/1704-lsf-mpeg-audio-decode.md`](../phases/1704-lsf-mpeg-audio-decode.md),
+[finding 1704](../findings/1704-the-extension-has-its-own-table.md));
 the mp3 family gains four LSF fixtures (encoded Layer II at
 22.05 kHz mono and 24 kHz stereo, hand-built Layer I at 22.05 kHz
 and MPEG-2.5 Layer II at 11.025 kHz) graded against FFmpeg's own
@@ -134,7 +134,7 @@ extensions) and the HTMLMediaElement wiring stay open.
 
 ## Described in
 
-[`docs/phases/229-media-webgl-and-codecs-oracle.md`](docs/phases/229-media-webgl-and-codecs-oracle.md), [finding 233](docs/findings/233-audio-video-webgl-and-codecs-unmeasured.md); [`docs/phases/253-an-honest-media-element.md`](docs/phases/253-an-honest-media-element.md), [finding 257](docs/findings/257-a-media-element-kept-nothing.md); [`docs/phases/275-webgl-software-pipeline.md`](docs/phases/275-webgl-software-pipeline.md), [finding 279](docs/findings/279-webgl-contexts-and-rasterizer-were-missing.md); [`docs/phases/287-media-audio-mse-and-webcodecs.md`](docs/phases/287-media-audio-mse-and-webcodecs.md), [finding 292](docs/findings/292-media-decode-mse-web-audio-and-webcodecs-were-missing.md); WHATWG HTML §4.8.11 & §4.12.5, W3C MSE, W3C Web Audio, W3C WebCodecs, Khronos WebGL 1.0/2.0
+[`docs/phases/229-media-webgl-and-codecs-oracle.md`](../phases/229-media-webgl-and-codecs-oracle.md), [finding 233](../findings/233-audio-video-webgl-and-codecs-unmeasured.md); [`docs/phases/253-an-honest-media-element.md`](../phases/253-an-honest-media-element.md), [finding 257](../findings/257-a-media-element-kept-nothing.md); [`docs/phases/275-webgl-software-pipeline.md`](../phases/275-webgl-software-pipeline.md), [finding 279](../findings/279-webgl-contexts-and-rasterizer-were-missing.md); [`docs/phases/287-media-audio-mse-and-webcodecs.md`](../phases/287-media-audio-mse-and-webcodecs.md), [finding 292](../findings/292-media-decode-mse-web-audio-and-webcodecs-were-missing.md); WHATWG HTML §4.8.11 & §4.12.5, W3C MSE, W3C Web Audio, W3C WebCodecs, Khronos WebGL 1.0/2.0
 
 ## Note
 

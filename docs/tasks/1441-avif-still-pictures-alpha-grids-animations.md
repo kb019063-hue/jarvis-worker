@@ -1,8 +1,8 @@
 # AVIF, still: alpha, grids, animations.
 
 **AVIF, still: alpha, grids, animations.** The alpha half of the row is
-done: since Phase 1441 ([`docs/phases/1441-avif-alpha-auxiliary-item.md`](../phases/1441-avif-alpha-auxiliary-item.md),
-[finding 1441](../findings/1441-the-alpha-was-not-a-name-the-container-knew.md))
+done: since Phase 1441 ([`docs/phases/1441-avif-alpha-auxiliary-item.md`](docs/phases/1441-avif-alpha-auxiliary-item.md),
+[finding 1441](docs/findings/1441-the-alpha-was-not-a-name-the-container-knew.md))
 an AVIF's alpha auxiliary image — a second `av01` item whose `auxC` names an
 alpha URN and whose `iref` box of type `auxl` points at the primary — is
 located by that relationship, refused cleanly when it lies about its type,
@@ -35,8 +35,8 @@ future pull request to fix; nothing here changed the check.
 
 ## Described in
 
-[`docs/phases/1441-avif-alpha-auxiliary-item.md`](../phases/1441-avif-alpha-auxiliary-item.md),
-[finding 1441](../findings/1441-the-alpha-was-not-a-name-the-container-knew.md);
+[`docs/phases/1441-avif-alpha-auxiliary-item.md`](docs/phases/1441-avif-alpha-auxiliary-item.md),
+[finding 1441](docs/findings/1441-the-alpha-was-not-a-name-the-container-knew.md);
 ISO/IEC 23000-22 §2.3.2.1 and MIAF §7.3.6.3 (the alpha auxiliary image), the
 AV1 Image File Format specification
 

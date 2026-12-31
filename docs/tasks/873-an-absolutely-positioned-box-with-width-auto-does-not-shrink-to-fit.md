@@ -1,7 +1,7 @@
 # An absolutely positioned box with `width: auto` is as wide as its containing block
 
-**Done in Phase 887** ([phase](../phases/887-abspos-auto-width-shrinks-to-fit.md),
-[finding](../findings/887-solving-an-auto-width-after-laying-out-its-children.md)).
+**Done in Phase 887** ([phase](docs/phases/887-abspos-auto-width-shrinks-to-fit.md),
+[finding](docs/findings/887-solving-an-auto-width-after-laying-out-its-children.md)).
 
 CSS 2.1 §10.3.7: an absolutely positioned box with `width: auto` and `left`
 or `right` `auto` is as wide as its content needs (shrink-to-fit). Here it

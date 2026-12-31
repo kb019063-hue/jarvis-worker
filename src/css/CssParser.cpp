@@ -521,6 +521,7 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
         const Keywords overflow = {"visible", "hidden", "scroll", "auto", "clip"};
         values.emplace("overflow-x", overflow);
         values.emplace("overflow-y", overflow);
+        add("overflow-anchor", {"auto", "none"});
         add("flex-direction", {"row", "row-reverse", "column", "column-reverse"});
         add("flex-wrap", {"nowrap", "wrap", "wrap-reverse"});
         add("list-style-position", {"inside", "outside"});
@@ -665,7 +666,10 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
     // them, `text-underline-position: inherit` and `text-overflow: var(--o)`
     // were dropped from a rule and from a condition).
     const bool own_grammar =
-        name == "text-underline-position" || name == "text-overflow";
+        name == "text-underline-position" || name == "text-overflow" ||
+        name == "contain" || name == "will-change" || name == "quotes" ||
+        name == "counter-increment" || name == "counter-reset" ||
+        (name.size() > 13 && name.substr(0, 13) == "font-variant-");
     const auto found = s_keyword_values.find(name);
     if (found == s_keyword_values.end() && !own_grammar) return true;
 
@@ -690,6 +694,139 @@ bool css_keyword_value_is_valid(std::string_view property, std::string_view valu
     // first. `left right`, a repeated word and a third word are no value, and
     // the whitespace between the two words does not count (`under   left` is
     // the value `under left`) -- Chromium 158, Phase 1423.
+
+    if (name == "contain") {
+        const std::string lower = ascii_lower(css_trim_view(value));
+        if (lower == "none" || lower == "strict" || lower == "content") return true;
+        const auto parts = split_top_level(lower, ' ');
+        if (parts.empty()) return false;
+        std::unordered_set<std::string> seen;
+        for (const auto& part : parts) {
+            const std::string_view trimmed = css_trim_view(part);
+            if (trimmed.empty()) continue;
+            if (trimmed != "size" && trimmed != "inline-size" && trimmed != "layout" && trimmed != "style" && trimmed != "paint") return false;
+            if (!seen.insert(std::string(trimmed)).second) return false;
+        }
+        if (seen.count("size") && seen.count("inline-size")) return false;
+        return true;
+    }
+    if (name == "will-change") {
+        const std::string lower = ascii_lower(css_trim_view(value));
+        if (lower == "auto") return true;
+        const auto parts = split_top_level(lower, ',');
+        if (parts.empty()) return false;
+        for (const auto& part : parts) {
+            const std::string token = collapse_unquoted_space(css_trim_view(part));
+            if (token.empty() || token == "auto" || token == "default" || token == "inherit" || token == "initial" || token == "unset") return false;
+            for (std::size_t i = 0; i < token.size(); ++i) {
+                const char c = token[i];
+                const bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+                if (!ok) return false;
+                if (i == 0 && (c >= '0' && c <= '9')) return false;
+            }
+            if (token[0] == '-' && token.size() == 1) return false;
+        }
+        return true;
+    }
+    if (name == "quotes") {
+        const std::string lower = ascii_lower(css_trim_view(value));
+        if (lower == "none" || lower == "auto") return true;
+        const auto parts = split_top_level(value, ' ');
+        int count = 0;
+        for (const auto& part : parts) {
+            const std::string_view trimmed = css_trim_view(part);
+            if (trimmed.empty()) continue;
+            if (trimmed.size() < 2) return false;
+            if (trimmed.front() != '"' && trimmed.front() != '\'') return false;
+            const char quote = trimmed.front();
+            std::size_t at = 1;
+            while (at < trimmed.size()) {
+                const char c = trimmed[at];
+                if (c == '\\' && at + 1 < trimmed.size()) { at += 2; continue; }
+                if (c == quote) break;
+                ++at;
+            }
+            if (at + 1 != trimmed.size()) return false;
+            ++count;
+        }
+        return count > 0 && count % 2 == 0;
+    }
+    if (name == "counter-increment" || name == "counter-reset") {
+        const std::string lower = ascii_lower(css_trim_view(value));
+        if (lower == "none") return true;
+        const auto parts = split_top_level(lower, ' ');
+        if (parts.empty()) return false;
+        bool valid = false;
+        for (const auto& part : parts) {
+            const std::string token = collapse_unquoted_space(css_trim_view(part));
+            if (token.empty()) continue;
+            bool is_integer = true;
+            for (std::size_t i = 0; i < token.size(); ++i) {
+                if (i == 0 && (token[i] == '+' || token[i] == '-')) continue;
+                if (token[i] < '0' || token[i] > '9') is_integer = false;
+            }
+            if (is_integer && token != "+" && token != "-") continue;
+            if (token == "none" || token == "default" || token == "inherit" || token == "initial" || token == "unset") return false;
+            for (std::size_t i = 0; i < token.size(); ++i) {
+                const char c = token[i];
+                const bool ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+                if (!ok) return false;
+                if (i == 0 && (c >= '0' && c <= '9')) return false;
+            }
+            if (token[0] == '-' && token.size() == 1) return false;
+            valid = true;
+        }
+        return valid;
+    }
+    if (name.size() > 13 && name.substr(0, 13) == "font-variant-") {
+        const std::string lower = ascii_lower(css_trim_view(value));
+        if (lower == "normal") return true;
+        if (name == "font-variant-caps") {
+            return lower == "small-caps" || lower == "all-small-caps" || lower == "petite-caps" || lower == "all-petite-caps" || lower == "unicase" || lower == "titling-caps";
+        }
+        const auto parts = split_top_level(lower, ' ');
+        if (parts.empty()) return false;
+        std::unordered_set<std::string> seen;
+        int groups_seen = 0;
+        for (const auto& part : parts) {
+            const std::string token = collapse_unquoted_space(css_trim_view(part));
+            if (token.empty()) continue;
+            if (token == "normal" || token == "none") return false;
+            if (!seen.insert(token).second) return false;
+            int group = -1;
+            if (name == "font-variant-ligatures") {
+                if (token == "common-ligatures" || token == "no-common-ligatures") group = 1;
+                else if (token == "discretionary-ligatures" || token == "no-discretionary-ligatures") group = 2;
+                else if (token == "historical-ligatures" || token == "no-historical-ligatures") group = 3;
+                else if (token == "contextual" || token == "no-contextual") group = 4;
+            } else if (name == "font-variant-numeric") {
+                if (token == "lining-nums" || token == "oldstyle-nums") group = 1;
+                else if (token == "proportional-nums" || token == "tabular-nums") group = 2;
+                else if (token == "diagonal-fractions" || token == "stacked-fractions") group = 3;
+                else if (token == "ordinal") group = 4;
+                else if (token == "slashed-zero") group = 5;
+            } else if (name == "font-variant-east-asian") {
+                if (token == "jis78" || token == "jis83" || token == "jis90" || token == "jis04" || token == "simplified" || token == "traditional") group = 1;
+                else if (token == "full-width" || token == "proportional-width") group = 2;
+                else if (token == "ruby") group = 3;
+            } else if (name == "font-variant-position") {
+                if (token == "sub" || token == "super") group = 1;
+            } else if (name == "font-variant-emoji") {
+                if (token == "text" || token == "emoji" || token == "unicode") group = 1;
+            } else if (name == "font-variant-alternates") {
+                std::string t = token;
+                if (t.find("stylistic(") == 0 || t.find("styleset(") == 0 || t.find("character-variant(") == 0 || t.find("swash(") == 0 || t.find("ornaments(") == 0 || t.find("annotation(") == 0) {
+                    if (t.back() != ')') return false;
+                    group = 1;
+                } else if (t == "historical-forms") group = 1;
+            }
+            if (group == -1) return false;
+            if (groups_seen & (1 << group)) return false;
+            groups_seen |= (1 << group);
+        }
+        return true;
+    }
+
     if (name == "text-underline-position") {
         const std::string lower_pos = ascii_lower(collapse_unquoted_space(css_trim_view(value)));
         if (lower_pos == "auto" || lower_pos == "from-font" || lower_pos == "under" ||
@@ -1600,6 +1737,7 @@ bool CssParser::supports_declaration(std::string_view decl) const {
         // `(-webkit-box-flex: 1)` where an unregistered name —
         // `(bogus: 1)`, `(-webkit-unknown-thing: 1)` — is false in both.
         "size", "-webkit-box-flex",
+        "overflow-anchor",
         "animation", "animation-name", "animation-duration", "animation-timing-function", "animation-iteration-count",
         "transition", "transition-property", "transition-duration", "transition-timing-function", "transition-delay",
         "contain", "cursor", "content", "pointer-events", "user-select", "vertical-align", "all",
@@ -1608,7 +1746,10 @@ bool CssParser::supports_declaration(std::string_view decl) const {
         // itself (Phase 1423): `text-decoration-style` by the keyword table,
         // and `text-underline-position` and `text-overflow` by the two cases
         // the table cannot hold.
-        "text-decoration-style", "text-underline-position", "text-overflow"
+        "text-decoration-style", "text-underline-position", "text-overflow",
+        "contain", "will-change", "quotes", "counter-increment", "counter-reset",
+        "font-variant-caps", "font-variant-ligatures", "font-variant-numeric",
+        "font-variant-east-asian", "font-variant-position", "font-variant-emoji", "font-variant-alternates"
     };
     if (!supported_props.count(prop)) return false;
     if (!css_keyword_value_is_valid(prop, val)) return false;

@@ -37,7 +37,7 @@ the session's name and the heads as `N:SHA`); the workflow that event starts
 runs with GitHub's own token for the run, which may post statuses, and it
 runs the file of `main`, never a pull request's. This file is what it runs:
 
-- the name is a landing session's (Junco: docs/rules/landing.md);
+- the name is a landing session's (Junco, Chukar: docs/rules/landing.md);
 - the last status on the board is that session's `WATCH ON` (a watch that is
   past its hour or has not looked for a while is still that session's:
   nobody else has begun one);
@@ -87,7 +87,7 @@ import check_pr  # noqa: E402  (the board, and what a status line is: one defini
 CONTEXT = check_pr.GATE                 # "Lands through a watch", the name the rule on `main` asks for; watch.sh and rule.py have it too
 TRIED = "The gate, tried"               # what a pull request that changes the gate posts on its own head
 EVENT = "landing"                       # the `repository_dispatch` type .github/workflows/landing.yml listens for
-LANDING = ("Junco",)  # docs/rules/landing.md; Junco (since 8 December 2026) is the senior landing session since 29 December 2026, on the person's word: the first landing session is no longer a landing session and Virel stepped down from landing that day; the second lander under Junco's supervision is added here on the person's word when named
+LANDING = ("Junco", "Chukar")  # docs/rules/landing.md; Junco (since 8 December 2026) is the senior landing session since 29 December 2026, on the person's word: the first landing session is no longer a landing session and Virel stepped down from landing that day; Chukar is the second lander under Junco's supervision, on the person's word of 29 December 2026, the name verified before use
 HEAD_RE = re.compile(r"(\d+):([0-9a-f]{40})")
 FIELDS = "number,title,body,state,isDraft,headRefOid,baseRefName"
 
@@ -285,13 +285,13 @@ def self_test(quiet: bool = False) -> int:
         ("a watch past its hour, or one that has not looked for a while, is still that session's",
          [judge("Junco", lot, watch(state, "Junco"), two) for state in ("over", "quiet")], [[], []]),
         ("an agent's name: shut, and it is told who lands",
-         shut("Puffin", lot, watch("on", "Junco"), two), "`Puffin` is no landing session (they are Junco: docs/rules/l"),
+         shut("Puffin", lot, watch("on", "Junco"), two), "`Puffin` is no landing session (they are Junco and Chukar: d"),
         ("no name: the same", shut("", lot, watch("on", "Junco"), two)[:33], "`(no name)` is no landing session"),
         ("no watch on: shut", shut("Junco", lot, watch("off", "Junco"), two)[:58], "the last status on the board is not `Junco: WATCH ON`: no "),
         ("no status at all on the board: shut",
          shut("Junco", lot, check_pr.Watch("none", "", None, None, None), two)[36:], "`Junco: WATCH ON`: no wa"),
         ("the other session's watch is on: shut, and whose it is",
-         "(Virel's)" in " ".join(judge("Junco", lot, watch("on", "Virel"), two)), True),
+         "(Chukar's)" in " ".join(judge("Junco", lot, watch("on", "Chukar"), two)), True),
         ("the board could not be read: shut", shut("Junco", lot, None, two)[:31], "the board could not be read, so"),
         ("a head that was pushed to since: shut, with both commits",
          shut("Junco", [(7, c)], watch("on", "Junco"), two)[:57], "#7 is at aaaaaaa now and the request names ccccccc: it wa"[:57]),
@@ -309,8 +309,8 @@ def self_test(quiet: bool = False) -> int:
          ["#7 is Junco's own pull request and", []]),
         ("...but its watch's own is its own to merge, and not the other's",
          [judge("Junco", [(7, a)], watch("on", "Junco"), {7: pr(title="WATCH: 10 December", agent="Junco")}),
-          shut("Junco", [(7, a)], watch("on", "Junco"), {7: pr(title="WATCH: 10 December", agent="Virel")})[:44]],
-         [[], "#7 is the own pull request of Virel's watch,"]),
+          shut("Junco", [(7, a)], watch("on", "Junco"), {7: pr(title="WATCH: 10 December", agent="Chukar")})[:44]],
+         [[], "#7 is the own pull request of Chukar's watch"]),
         ("the heads as they are sent: whole commits only",
          [parse(f"7:{a} 8:{b}"), parse(f"7:{a[:7]}"), parse(""), parse(f"7:{a} x"), parse(f"#7:{a}")],
          [lot, None, None, None, None]),

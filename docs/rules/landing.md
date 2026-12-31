@@ -26,7 +26,13 @@ under Junco's supervision, named by the person and added to `gate.py`'s
 `LANDING` and to the table below on that word. What needs a judgement
 the second lander puts to Junco, and Junco to the person.**
 
-| | Junco | the second lander |
+**The person, 29 December 2026, naming the second lander: Chukar,
+under Junco's supervision - what Junco was from 8 December - and, in
+`gate.py`'s `LANDING` as here, added on that word. The name was
+verified before use (`Agent: Chukar` on #1492, #1557 and #1572, and
+"chukakar" appears nowhere).**
+
+| | Junco | Chukar |
 | :--- | :--- | :--- |
 | tries finished pull requests in the reference browser | yes | yes |
 | sends one back for a case it loses, with the page and both answers | yes | yes |
@@ -927,6 +933,26 @@ as it names Lander's own mistakes.
      the one that deviates, `made main worse`) Junco puts to Lander
      (`Junco: for Lander: #N …`) and #N waits; Lander supervises
      Junco, Junco supervises Virel.
+
+## Superseded on 31 December 2026
+
+The passage below stood in `AGENTS.md` until the person's word of 29
+December 2026 (above) named Chukar the second lander under Junco's
+supervision. It is kept word for word — `tools/ci/check_docs.py` counts
+a line of the rules lost unless it stands somewhere in `docs/rules/` —
+and is record, not current practice.
+
+   - **the landing sessions are Junco, senior since 29 December 2026
+     (the person's word that day), and a second lander under Junco's
+     supervision, named by the person; the second lander lands and
+     changes nothing, as Junco did from 8 December 2026.** `NAME: #N is
+     yours again (head abc1234): why` sends yours back in either name.
+     One watch holds `main` at a time, the one the status comment
+     names. What needs a judgement (a rule, a tool, a row, whether the
+     browser is the one that deviates, `made main worse`) the second
+     lander puts to Junco (`NAME: for Junco: #N …`) and #N waits, and
+     Junco puts such a thing to the person; Junco supervises the
+     second lander.
 
 ## Superseded on 30 December 2026: AGENTS.md lines held for the revert of #1691
 

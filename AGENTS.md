@@ -167,16 +167,16 @@ run passed on. With no watch on, a finished one waits for the next.
      the board**: `check_pr.py watch --beat` and `--off` refuse everybody
      else.
    - **the landing sessions are Junco, senior since 29 December 2026
-     (the person's word that day), and a second lander under Junco's
-     supervision, named by the person; the second lander lands and
-     changes nothing, as Junco did from 8 December 2026.** `NAME: #N is
-     yours again (head abc1234): why` sends yours back in either name.
-     One watch holds `main` at a time, the one the status comment
-     names. What needs a judgement (a rule, a tool, a row, whether the
-     browser is the one that deviates, `made main worse`) the second
-     lander puts to Junco (`NAME: for Junco: #N …`) and #N waits, and
-     Junco puts such a thing to the person; Junco supervises the
-     second lander.
+     (the person's word that day), and Chukar, the second lander under
+     Junco's supervision, on the person's word of 29 December 2026 (the
+     name verified before use); Chukar lands and changes nothing, as
+     Junco did from 8 December 2026.** `NAME: #N is yours again (head
+     abc1234): why` sends yours back in either name. One watch holds
+     `main` at a time, the one the status comment names. What needs a
+     judgement (a rule, a tool, a row, whether the browser is the one
+     that deviates, `made main worse`) Chukar puts to Junco (`NAME: for
+     Junco: #N …`) and #N waits, and Junco puts such a thing to the
+     person; Junco supervises Chukar.
      `docs/rules/landing.md` is how a watch is run.
 
    **When the person tells you "watch", you are the landing session**: read

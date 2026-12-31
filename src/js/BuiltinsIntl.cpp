@@ -843,16 +843,17 @@ CompactDigits compact_round(const std::string& fixed, int min_fraction, int max_
     by_fraction.split.integer = point == std::string::npos ? text : text.substr(0, point);
     by_fraction.split.fraction = point == std::string::npos ? std::string() : text.substr(point + 1);
     by_fraction.last = -max_fraction;
+    // The fraction rounding pads its own minimum here; the significant one
+    // pads its own inside `precision_split`.
+    while (static_cast<int>(by_fraction.split.fraction.size()) < min_fraction) {
+        by_fraction.split.fraction.push_back('0');
+    }
 
     CompactDigits by_sig;
     by_sig.split = precision_split(fixed, min_sig, max_sig);
     by_sig.last = raw.exp - max_sig;
 
-    CompactDigits out = by_sig.last < by_fraction.last ? by_sig : by_fraction;
-    while (static_cast<int>(out.split.fraction.size()) < (out.last == by_fraction.last ? min_fraction : 0)) {
-        out.split.fraction.push_back('0');
-    }
-    return out;
+    return by_sig.last < by_fraction.last ? by_sig : by_fraction;
 }
 
 /// The `one` category of a rounded compact number, which French and German
@@ -887,19 +888,16 @@ std::string compact_text(const NumberFormatState& state, const LocaleData& local
     CompactDigits rounded;
     for (int attempt = 0; attempt < 3; ++attempt) {
         const std::string scaled = digits_text(raw, raw.exp - divisor);
-        rounded = state.more_precision
-                      ? compact_round(scaled, state.min_fraction, state.max_fraction, state.min_sig, state.max_sig)
-                      : CompactDigits{};
-        if (!state.more_precision) {
-            // One pair only, when the script asked for one.
-            if (state.sig_digits) {
-                rounded.split = precision_split(scaled, state.min_sig, state.max_sig);
-            } else {
-                const std::string text = round_fraction(scaled, state.max_fraction, state.min_fraction);
-                const std::size_t point = text.find('.');
-                rounded.split.integer = point == std::string::npos ? text : text.substr(0, point);
-                rounded.split.fraction = point == std::string::npos ? std::string() : text.substr(point + 1);
-            }
+        if (state.more_precision) {
+            // Neither digit option was named, so both pairs round.
+            rounded = compact_round(scaled, state.min_fraction, state.max_fraction, state.min_sig, state.max_sig);
+        } else if (state.sig_digits) {
+            rounded.split = precision_split(scaled, state.min_sig, state.max_sig);
+        } else {
+            const std::string text = round_fraction(scaled, state.max_fraction, state.min_fraction);
+            const std::size_t point = text.find('.');
+            rounded.split.integer = point == std::string::npos ? text : text.substr(0, point);
+            rounded.split.fraction = point == std::string::npos ? std::string() : text.substr(point + 1);
         }
         std::string integer = rounded.split.integer;
         const std::size_t lead = integer.find_first_not_of('0');

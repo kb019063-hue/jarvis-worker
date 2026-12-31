@@ -23,8 +23,9 @@ Chromium 158, `tools/watch/chrome.sh` against `build/litebird`, three doors:
   — the box of the *target the listener sees*, which is `#host` outside the
   tree. The engine answers `130, 80` to all three.
 - **The pair.** `pageX`/`pageY` and `layerX`/`layerY` were not measured; the
-  scroll and layer rules are [Phase 1074](../phases/1074-a-mouse-events-layers-are-worked-out-at-the-first-read.md)'s
-  and no test in the vendored corpus asks them across a boundary.
+  layer rule is [Phase 1074](../phases/1074-an-init-event-keeps-its-event-on-a-refused-argument.md)'s
+  (`layerX` is worked out at the first read) and no test in the vendored corpus
+  asks either across a boundary.
 
 **Still open:** `offsetX` and `offsetY` on any target (both halves above);
 `event.composedPath()` of the two `shadow-relatedTarget.html` subtests was

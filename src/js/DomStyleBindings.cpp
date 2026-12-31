@@ -9208,9 +9208,15 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             // which is what jsdom 31.0.0 and Chromium 158.0.0 both do at the
             // attribute, at a `cssText` write and in a sheet alike
             // (CSS Variables 1 §3; finding N).
+            // A `<bad-url-token>` is no part of a value either: `url(var(--y))`
+            // leaves a stray closer behind when §4.3.7 consumes its remnants, so
+            // the declaration is none (§4.3.6, §5.4.1; #1656, where both
+            // references refuse it at the attribute, at a `cssText` write, in a
+            // sheet and through `setProperty` alike).
             if (valid_declaration_name(declaration.name) &&
                 (!declaration.value.empty() || is_custom_property(declaration.name)) &&
-                !unmatched && !variable_call_invalid(declaration.value)) {
+                !unmatched && !variable_call_invalid(declaration.value) &&
+                !css_holds_bad_url_token(declaration.value)) {
                 out.push_back(std::move(declaration));
             }
         }
@@ -9222,12 +9228,11 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
     // Whether `current` ends in the function name `url`, an ident of its own:
     // a comment inside that function's parentheses is the url token's text.
     int url_depth = 0;
-    const auto current_ends_with_url = [&current] {
-        const std::size_t size = current.size();
-        if (size < 3) return false;
-        if (ascii_lower(current.substr(size - 3)) != "url") return false;
-        return size == 3 || !css_is_ident_char(current[size - 4]);
-    };
+    // A `<bad-url-token>` opens no frame of its own and its remnant ends at the next
+    // `)`, which is then reconsumed as the closer of the frame the url stood in
+    // (§4.3.6, §4.3.7; #1656, measured at `--x: var(--nope, url(a(b)); margin-top: …`).)
+    bool url_bad = false;
+    const auto current_ends_with_url = [&current] { return css_ends_in_url_function(current); };
     for (std::size_t i = 0; i < text.size(); ++i) {
         const char c = text[i];
         if (quote) {
@@ -9253,6 +9258,7 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
                 if (c == '\r' && i + 1 < text.size() && text[i + 1] == '\n') ++i;
                 current.clear();
                 url_depth = 0;
+                url_bad = false;
                 quote = 0;   // the newline closed the string, as a bad string
                 unmatched = false;
                 stray_brace = false;
@@ -9332,16 +9338,26 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             // Inside an unquoted url( token a `(` is text, not a nest: the
             // first `)` closes the token, braces and brackets inside it
             // included (`--x: url(a(b); width: 40px` keeps its width in
-            // Chromium 158, Phase 1721).
-            if (url_depth == 0) {
+            // Chromium 158, Phase 1721). It is also the first character
+            // §4.3.6 gives a bad url token, which is why this scan marks the
+            // value with it and closes the outer frame at the remnant (1752).
+            if (url_depth > 0) {
+                url_bad = true;   // the address holds a `(`: the token is bad, no frame
+            } else {
                 open.push_back('(');
                 if (current_ends_with_url()) ++url_depth;
             }
             current += c;
         } else if (c == ')') {
+            const bool closes_url = url_depth > 0;
             if (!open.empty() && open.back() == '(') open.pop_back();
             else if (shield) unmatched = true;
-            if (url_depth > 0) --url_depth;
+            if (closes_url) --url_depth;
+            if (closes_url && url_bad) {
+                url_bad = false;
+                if (!open.empty() && open.back() == '(') open.pop_back();
+                else if (shield) unmatched = true;
+            }
             current += c;
         } else if (shield && c == '[' && url_depth == 0) {
             open.push_back('[');
@@ -9369,6 +9385,7 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
                 // goes on after the brace and the list keeps its rest.
                 current.clear();
                 url_depth = 0;
+                url_bad = false;
                 unmatched = false;
                 stray_brace = false;
                 segment_start = i + 1;
@@ -9376,6 +9393,7 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
                 // The declaration's own closer, without it.
                 finish(false, i);
                 url_depth = 0;
+                url_bad = false;
                 segment_start = i + 1;
             } else {
                 // Inside an open function or bracket block: a stray token,
@@ -9386,7 +9404,7 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             }
         } else if (c == ';' && open.empty()) {
             finish(false, i);
-            url_depth = 0;
+            url_depth = 0;            url_bad = false;
             segment_start = i + 1;
         } else {
             current += c;
@@ -10340,13 +10358,12 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
         char quote = 0;
         // An unquoted `url(`'s text is one token: a comment inside it is the
         // token's own text, not whitespace (`url(a/*q*/b)` is the url
-        // `a/*q*/b`, Chromium 158), so it is kept as written.
+        // `a/*q*/b`, Chromium 158), so it is kept as written. A `(` inside it makes
+        // the token bad and opens no frame, and the `)` that ends the remnant closes
+        // the frame the url stood in as well (§4.3.6, §4.3.7; #1656).
         int url_depth = 0;
-        const auto body_ends_with_url = [&body] {
-            if (body.size() < 3) return false;
-            if (ascii_lower(body.substr(body.size() - 3)) != "url") return false;
-            return body.size() == 3 || !css_is_ident_char(body[body.size() - 4]);
-        };
+        bool url_bad = false;
+        const auto body_ends_with_url = [&body] { return css_ends_in_url_function(body); };
         while (at < css.size()) {
             const char c = css[at++];
             if (quote) {
@@ -10377,7 +10394,12 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                 if (url_depth == 0) open.push_back('{');
                 body += c;
             } else if (c == '(') {
-                if (url_depth == 0) {
+                // The `(` of §4.3.6 inside an unquoted url is the first
+                // character of a bad url token and opens no frame of the
+                // value's own, which is how Phase 1721 reads it too.
+                if (url_depth > 0) {
+                    url_bad = true;
+                } else {
                     open.push_back('(');
                     if (body_ends_with_url()) ++url_depth;
                 }
@@ -10386,8 +10408,13 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                 if (url_depth == 0) open.push_back('[');
                 body += c;
             } else if (c == ')') {
+                const bool closes_url = url_depth > 0;
                 if (!open.empty() && open.back() == '(') open.pop_back();
-                if (url_depth > 0) --url_depth;
+                if (closes_url) --url_depth;
+                if (closes_url && url_bad) {
+                    url_bad = false;
+                    if (!open.empty() && open.back() == '(') open.pop_back();
+                }
                 body += c;
             } else if (c == ']') {
                 if (!open.empty() && open.back() == '[') open.pop_back();
@@ -18594,7 +18621,8 @@ struct StyleState : JsExotic {
         // length, nothing to read back — and the block keeps what it held before
         // the write (CSSOM §5.2, CSS Syntax 3 §5.3.5, CSS Variables 1 §3;
         // finding N).
-        if (script_value_refused(text) || variable_call_invalid(text)) return;
+        if (script_value_refused(text) || variable_call_invalid(text) ||
+            css_holds_bad_url_token(text)) return;  // §4.3.6's bad url token, #1656
         const std::string before = block.text(true);
         // The text is not the whole store: a `mask-image` written over a
         // two-layer `mask` gives the same text back (`mask: none, none`) and a

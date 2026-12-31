@@ -4,7 +4,8 @@ A `:host` rule is meant for a shadow tree's own stylesheet: it styles the host
 of that tree (CSS Scoping 1 §3). A `:host` written in the document's stylesheet
 matches nothing in Chromium 158. Here the layout cascade matches it on every
 element that has a shadow root, so the host is painted with the colour of a rule
-the browser never applies. This is one defect of the three that row 118 holds.
+the browser never applies, and its `::before` is generated from one. This is one
+defect of the three that row 118 holds.
 
 Measured on 3 December 2026 with a document `<style>:host{color:rgb(9,9,9)}</style>`
 and `<p id=o1>host one</p>` with an open shadow root holding a `<slot>`:
@@ -13,23 +14,33 @@ and `<p id=o1>host one</p>` with an open shadow root holding a `<slot>`:
 | :--- | :--- | :--- |
 | the host's painted text colour | `rgb(0, 0, 0)` | `#090909` |
 | `getComputedStyle(host).color` | `rgb(0, 0, 0)` | `rgb(0, 0, 0)` |
+| the document's `:host::before` | not generated | painted |
 
-The paint and the computed style disagree in the engine. The computed style is right;
-the layout cascade is the one that is wrong. The shadow tree's own `:host` rules are
-right in both orders (measured the same day: `rgb(2, 2, 2)` in both).
+The paint and the computed style disagreed in the engine. The computed style was
+right; the layout cascade was the one that was wrong. The shadow tree's own `:host`
+rules were right in both orders (measured the same day: `rgb(2, 2, 2)` in both).
 
 ## What is open
 
-- The layout cascade's light-DOM path matches a `:host` selector from a document
-  stylesheet. It must not: a selector with a `:host` (or `:host()`) pseudo-class in a
-  document sheet matches nothing.
+- The layout cascade's light-DOM candidate loop matched a `:host` selector from a
+  document stylesheet. It must not: a selector with a top-level `:host` pseudo-class
+  in a document sheet matches nothing. The same skip applies to the pseudo-element
+  path (`cascade_pseudo_element`), for the same reason.
+- `:not(:host)` and `:is(:host)` are still tested as Chromium tests them: `div:not(:host)`
+  still matches a plain `div`.
+- Not part of this task: a shadow tree's own `:host::before`. Chromium generates it
+  (`content` `"S"`); the engine does not, because the host has no shadow-scope ancestor
+  and the pseudo-element path never reaches the tree's sheets for it. A separate row.
 - Not part of this task: `getComputedStyle` of the host reading the shadow tree's own
   rules (the rest of row 118), and the `:host()` specificity, which measures right now.
 
 ## Files
 
-`src/css/StyleResolver.cpp` (the light-DOM candidate loop of the author cascade, in
-`resolve_style`), `tests/suites/`
+`src/css/StyleResolver.cpp` (the light-DOM candidate loop of `resolve_style`, and the
+`take` of `cascade_pseudo_element`), `tests/suites/1729-a-document-host-rule-styles-the-host.cpp`, `tests/suites/799-generated-content-rules-take-the-specificity-of-their-arguments.cpp`
+(part 7, whose rows expected the defect),
+`docs/phases/1729-a-document-host-rule-styles-the-host.md`,
+`docs/findings/1729-a-document-host-rule-styles-the-host.md`.
 
 ## Described in
 

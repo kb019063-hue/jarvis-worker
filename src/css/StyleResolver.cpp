@@ -2184,6 +2184,20 @@ int StyleResolver::layer_rank(const std::string& layer_name) const {
     return static_cast<int>(it - m_layer_order.begin());
 }
 
+// CSS Scoping 1 §3: `:host` matches the host of a shadow tree from that tree's
+// own stylesheet. In a document stylesheet it matches nothing, so a selector
+// whose compound carries a top-level `:host` never styles an element here.
+// Only the top-level pseudo-class counts: `:not(:host)` and `:is(:host)` are
+// still tested by the matcher, as Chromium tests them.
+static bool has_top_level_host_pseudo(const Selector& selector) {
+    for (const auto& part : selector.parts) {
+        for (const auto& pc : part.pseudo_classes) {
+            if (pc.name == "host") return true;
+        }
+    }
+    return false;
+}
+
 std::vector<StyleResolver::IndexedSelector> StyleResolver::indexed_candidates(
     const std::shared_ptr<Element>& element) const {
     std::vector<IndexedSelector> candidates = m_author_selector_index.universal;
@@ -9175,7 +9189,7 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
         }
         return total;
     };
-    auto take = [&](const StyleSheet& sheet, bool user_agent) {
+    auto take = [&](const StyleSheet& sheet, bool user_agent, bool document_sheet) {
         for (const auto& rule : sheet.rules) {
             bool media_matches = true;
             for (const auto& mq : rule.media_queries) {
@@ -9187,6 +9201,7 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
                 // Only a selector that names this pseudo-element can style it,
                 // and only the last part's pseudo-element counts: `a::before b`
                 // is not a selector for `b`'s before box.
+                if (document_sheet && has_top_level_host_pseudo(sel)) continue;
                 if (!matches_selector_for_pseudo(element, sel, which)) continue;
                 const int lrank = layer_rank(rule.layer_name);
                 const Specificity spec = specificity_of(sel);
@@ -9206,7 +9221,7 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
             }
         }
     };
-    if (with_user_agent_sheet) take(m_ua_sheet, true);
+    if (with_user_agent_sheet) take(m_ua_sheet, true, false);
     ShadowRoot* shadow_scope = nullptr;
     auto curr_p = element->parent();
     while (curr_p) {
@@ -9217,9 +9232,9 @@ ComputedStyle StyleResolver::cascade_pseudo_element(const std::shared_ptr<Elemen
         curr_p = curr_p->parent();
     }
     if (shadow_scope) {
-        for (const auto& sheet : shadow_scope->parsed_stylesheets()) take(sheet, false);
+        for (const auto& sheet : shadow_scope->parsed_stylesheets()) take(sheet, false, false);
     } else {
-        for (const auto& sheet : m_author_sheets) take(sheet, false);
+        for (const auto& sheet : m_author_sheets) take(sheet, false, true);
     }
 
     std::stable_sort(matched.begin(), matched.end(), [](const Matched& a, const Matched& b) {
@@ -9509,6 +9524,7 @@ ComputedStyle StyleResolver::resolve_style(const std::shared_ptr<Element>& eleme
             if (!container_queries_match(element, rule.container_queries)) continue;
 
             const auto& sel = rule.selectors[candidate.selector_index];
+            if (has_top_level_host_pseudo(sel)) continue;
             Specificity spec;
             if (match_selector_impl(element, sel, &spec)) {
                 const int rank = layer_rank(rule.layer_name);

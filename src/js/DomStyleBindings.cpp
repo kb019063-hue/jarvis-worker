@@ -4535,20 +4535,62 @@ std::string position_far(const std::string& text) {
 //   calc(10% + 5px)        calc(10% + 5px) both terms stay, percentage first
 //   calc(0% + 0px)         0%              a zero of a percentage-typed calc()
 //   2em / 1rem / 1cm / 1in -32px / 16px / 37.7953px / 96px   a length is px
-//   1vw / 1ch / 1lh        1vw / 1ch / 1lh  units the engine cannot resolve
+//   1vw / 1vh              8px / 6px       a share of the 800 by 600 viewport
+//                                          (Phase 1769, finding 1769)
+//   1ch / 1ex / 1lh        1ch / 1ex / 1lh  a face's own metrics, not known here
 //
-// A unit the engine has no number for -- a viewport's, a font's own metrics --
-// keeps its text, as it does for every other computed length in the engine.
+// `CalcContext` knows a font size and a query container but no viewport, and
+// `length_px` knows `em`, `rem` and the absolute units; the viewport units are
+// a share of the document's own viewport (CSS Values 4 §5), so they are made
+// into px here, before either is asked. A unit the engine still has no number
+// for -- a face's own metrics -- keeps its text, as it does for every other
+// computed length in the engine.
 std::string position_resolved(const std::string& text, Realm& realm, const Element& from, const Block& block,
                               const litebird::CalcContext& context) {
     const std::string lower = ascii_lower(text);
+    // The px one unit of the viewport is worth. The dynamic (`d*`), small
+    // (`s*`) and large (`l*`) prefixes name the same viewport in this engine,
+    // which has one window and no dynamic toolbar: Chromium 158 at 800 by 600
+    // answers 8px for each of `1vw`, `1dvw`, `1svw` and `1lvw`. No document
+    // means no viewport to be a share of, so the unit keeps its text.
+    const auto viewport_unit_px = [&](const std::string& unit, double& px) -> bool {
+        const auto doc = from.owner_document();
+        if (!doc) return false;
+        const double width = doc->viewport_width();
+        const double height = doc->viewport_height();
+        if (unit == "vw" || unit == "svw" || unit == "lvw" || unit == "dvw") px = width / 100.0;
+        else if (unit == "vh" || unit == "svh" || unit == "lvh" || unit == "dvh") px = height / 100.0;
+        else if (unit == "vmin" || unit == "svmin" || unit == "lvmin" || unit == "dvmin")
+            px = std::min(width, height) / 100.0;
+        else if (unit == "vmax" || unit == "svmax" || unit == "lvmax" || unit == "dvmax")
+            px = std::max(width, height) / 100.0;
+        else return false;
+        return true;
+    };
     bool math = false;
     for (const char* fn : {"calc", "min", "max", "clamp", "abs", "sign"}) {
         if (is_function_value(lower, fn)) { math = true; break; }
     }
     if (math) {
+        // `calc_eval_text` is exactly this parse and eval. Keep the tree for a
+        // moment so a dimension in a viewport unit can be turned into its px
+        // before the evaluator sees it; a percentage stays a percentage, so a
+        // mixed `calc(5% + 1vw)` still computes `calc(5% + 8px)`.
+        litebird::CalcNode root;
+        if (!litebird::calc_parse(lower, root)) return text;
+        const auto replace = [&](auto& self, litebird::CalcNode& node) -> void {
+            if (node.kind == litebird::CalcNode::Dimension) {
+                double factor = 0.0;
+                if (viewport_unit_px(node.unit, factor)) {
+                    node.number *= factor;
+                    node.unit = "px";
+                }
+            }
+            for (auto& child : node.children) self(self, child);
+        };
+        replace(replace, root);
         litebird::CalcTriple triple;
-        if (!litebird::calc_eval_text(lower, context, triple) || !triple.dimension) return text;
+        if (!litebird::calc_eval(root, context, triple) || !triple.dimension) return text;
         const bool typed_percentage = lower.find('%') != std::string::npos;
         if (triple.percent == 0.0 && triple.px == 0.0) return typed_percentage ? "0%" : "0px";
         if (triple.px == 0.0) return format_number(triple.percent) + "%";
@@ -4557,7 +4599,10 @@ std::string position_resolved(const std::string& text, Realm& realm, const Eleme
                px_text(std::fabs(triple.px)) + ")";
     }
     if (!lower.empty() && lower.back() == '%') return text;
-    double px = 0;
+    std::size_t at = 0;
+    double number = 0.0, factor = 0.0, px = 0.0;
+    if (parse_css_number(lower, at, number) && viewport_unit_px(lower.substr(at), factor))
+        return px_text(number * factor);
     if (length_px(realm, from, lower, px, &block)) return px_text(px);
     return text;
 }

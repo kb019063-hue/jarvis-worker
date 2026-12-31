@@ -168,6 +168,23 @@ void copy_data_properties(JsValue& target, const JsValue& source,
         return;
     }
 
+    // A proxy has no property table to walk: its keys are its
+    // [[OwnPropertyKeys]] — the `ownKeys` trap's list, the symbols among them
+    // in the trap's order — and whether one is copied is its
+    // [[GetOwnProperty]] answer, asked key by key (ECMA-262 §7.3.24 steps 5
+    // and 6.c.ii). Reading the cell instead left every spread and every rest
+    // of a proxy empty, which is what test262's four `object-spread-proxy-*`
+    // and two `object-rest-proxy-*` cases measure.
+    if (js_value_is_proxy(source)) {
+        for (const auto& key : js_own_property_keys(source)) {
+            if (is_excluded(key)) continue;
+            if (!js_own_property_is_enumerable(source, key)) continue;
+            JsValue prop_val = source.get_property(key);
+            target.define_property(key, std::move(prop_val), PropertyMap::Default);
+        }
+        return;
+    }
+
     // Snapshot every own key (string keys first, then symbol keys in creation
     // order), including non-enumerable ones so a getter that flips a later
     // key's enumerability is observed when that key is reached.

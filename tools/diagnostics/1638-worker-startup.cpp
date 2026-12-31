@@ -13,7 +13,7 @@
 // realms-trimmed additionally returns free allocator pages after a census;
 // that is an isolated diagnostic intervention, not a test-runner change.
 // Linux/glibc diagnostic. At most 64 constructions; 512 MiB RSS guard.
-// concurrent is a controller-only mode: 32 joined warmup workers, then eight
+// concurrent and concurrent-ready are controller-only modes: 32 joined warmup workers, then eight
 // concurrent workers. Run it through 1638-worker-trace.py for safe isolation.
 // The agents-collected arm collects ONLY its own isolated, ended realm before
 // leaving its native agent. It never collects another live agent or mutates the
@@ -36,6 +36,7 @@
 #include <stdexcept>
 #include <string>
 #include <sys/resource.h>
+#include <sys/syscall.h>
 #include <thread>
 #include <unistd.h>
 #include <vector>
@@ -55,6 +56,27 @@ extern "C" void bramble1638_record(const char* phase, long long wall_us,
         at_us, tid, phase, wall_us, cpu_us, minor, major, voluntary, involuntary);
 }
 namespace {
+// Native driver stages complement the scratch engine scopes. Inclusive times;
+// recording happens after the measured end, never inside the measured span.
+struct NativeTraceScope {
+    const char* phase;
+    Clock::time_point start = Clock::now();
+    rusage before{};
+    bool active;
+    explicit NativeTraceScope(const char* name): phase(name), active(getrusage(RUSAGE_THREAD,&before)==0) {}
+    ~NativeTraceScope() {
+        rusage after{};
+        if (!active || getrusage(RUSAGE_THREAD,&after)!=0) return;
+        const auto end = Clock::now();
+        const auto cpu = [](const rusage& r) {
+            return (r.ru_utime.tv_sec+r.ru_stime.tv_sec)*1000000LL+r.ru_utime.tv_usec+r.ru_stime.tv_usec;
+        };
+        bramble1638_record(phase,std::chrono::duration_cast<std::chrono::microseconds>(end-start).count(),
+            cpu(after)-cpu(before),after.ru_minflt-before.ru_minflt,after.ru_majflt-before.ru_majflt,
+            after.ru_nvcsw-before.ru_nvcsw,after.ru_nivcsw-before.ru_nivcsw,syscall(SYS_gettid),
+            std::chrono::duration_cast<std::chrono::microseconds>(end.time_since_epoch()).count());
+    }
+};
 struct Timing {
     double total_ms{}, construct_ms{}, ready_ms{}, teardown_ms{}, collect_ms{};
 };
@@ -169,7 +191,7 @@ Timing one_realm(JsInterpreter& owner, const std::string& mode) {
     JsIntrinsics::set_current(&owner.intrinsics());
     return timing;
 }
-void concurrent_wave(JsInterpreter& owner) {
+void concurrent_wave(JsInterpreter& owner, bool prestarted) {
     for (int n=0; n<32; ++n) { check_room(); one_worker(owner); }
     census("concurrent-warmup", 32, {});
     bramble1638_record("trace-warmup",0,0,0,0,0,0,0,0);
@@ -177,31 +199,60 @@ void concurrent_wave(JsInterpreter& owner) {
     char start{};
     if (::read(STDIN_FILENO,&start,1)!=1) throw std::runtime_error("concurrent mode needs a controller start byte");
     trace_enabled.store(true);
-    const auto began = Clock::now();
-    owner.eval("var done=0,sum=0;for(var i=1;i<=8;i++){(function(n){"
-               "var x=new Worker('data:text/javascript,postMessage('+n+');self.close();');"
-               "x.onmessage=function(e){sum+=e.data;done++;};})(i);}");
-    std::cout << "TRACE_WAVE_CONSTRUCTED elapsed_ms=" << elapsed(began) << '\n' << std::flush;
-    auto wait = [&](std::chrono::seconds budget) {
+    auto wait_for = [&](const char* condition, std::chrono::seconds budget) {
         const auto until = Clock::now()+budget;
         while (Clock::now()<until) {
             EventLoop::default_loop().tick();
             EventLoop::default_loop().run_microtasks();
-            if (owner.eval("done===8").is_truthy()) return true;
+            if (owner.eval(condition).is_truthy()) return true;
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
-        return owner.eval("done===8").is_truthy();
+        return owner.eval(condition).is_truthy();
     };
+    const auto began = Clock::now();
+    if (prestarted) {
+        owner.eval("var done=0,sum=0,readyCount=0,xs=[];for(var i=1;i<=8;i++){"
+                   "var x=new Worker('data:text/javascript,onmessage=function(e){postMessage(e.data);self.close();};postMessage(0);');"
+                   "x.onmessage=function(e){if(e.data===0){readyCount++;}else{sum+=e.data;done++;}};xs.push(x);}");
+        if (!wait_for("readyCount===8",std::chrono::seconds(5)))
+            throw std::runtime_error("prestarted control did not become ready before pressure");
+        std::cout << "TRACE_READY count=" << owner.eval("readyCount").to_number()
+                  << " elapsed_ms=" << elapsed(began) << '\n' << std::flush;
+    } else {
+        owner.eval("var done=0,sum=0;for(var i=1;i<=8;i++){(function(n){"
+                   "var x=new Worker('data:text/javascript,postMessage('+n+');self.close();');"
+                   "x.onmessage=function(e){sum+=e.data;done++;};})(i);}");
+    }
+    std::cout << "TRACE_WAVE_CONSTRUCTED elapsed_ms=" << elapsed(began) << '\n' << std::flush;
+    const auto observed = prestarted ? Clock::now() : began;
+    if (prestarted) {
+        // Only this new arm waits for an explicit pressure-activation ACK.
+        // Preserve the earlier startup-wave timing boundary for comparison.
+        char dispatch{};
+        if (::read(STDIN_FILENO,&dispatch,1)!=1 || dispatch!='D')
+            throw std::runtime_error("prestarted mode needs a controller dispatch byte");
+    }
+    if (prestarted) {
+        NativeTraceScope send("owner-send-wave");
+        owner.eval("for(var i=0;i<8;i++){xs[i].postMessage(i+1);}");
+    }
+    const auto wait = [&](std::chrono::seconds budget) { return wait_for("done===8",budget); };
+    const double submitted_ms = elapsed(observed);
     const bool within = wait(std::chrono::seconds(5));
-    std::cout << "TRACE_FIRST_WINDOW done=" << owner.eval("done").to_number()
-              << " within_five_seconds=" << within << " elapsed_ms=" << elapsed(began) << '\n' << std::flush;
+    const double first_done = owner.eval("done").to_number();
+    const double first_ms = elapsed(observed);
+    std::cout << "TRACE_FIRST_WINDOW done=" << first_done
+              << " helper_satisfied=" << within << " elapsed_ms=" << first_ms
+              << " end_to_end_within_five_seconds=" << (within && first_ms<=5000)
+              << " submit_ms=" << submitted_ms << '\n' << std::flush;
     // Diagnostic observation only: a late recovery is NOT a passing original
-    // five-second assertion. The external controller must release pressure.
+    // nominal five-second helper. Its tick/eval calls may themselves overshoot.
+    // The external controller must release pressure.
     const bool recovered = within || wait(std::chrono::seconds(10));
     const double sum = owner.eval("sum").to_number();
     std::cout << "TRACE_RECOVERY done=" << owner.eval("done").to_number()
-              << " sum=" << sum << " elapsed_ms=" << elapsed(began) << '\n' << std::flush;
-    WorkerObject::shutdown_all_workers();
+              << " sum=" << sum << " elapsed_ms=" << elapsed(observed) << '\n' << std::flush;
+    { NativeTraceScope shutdown("shutdown-all-workers"); WorkerObject::shutdown_all_workers(); }
     trace_enabled.store(false);
     if (!recovered || sum!=36) throw std::runtime_error("concurrent diagnostic did not recover all eight messages");
     check_room();
@@ -209,18 +260,24 @@ void concurrent_wave(JsInterpreter& owner) {
 } // namespace
 int main(int argc, char** argv) {
     if (argc != 2) {
-        std::cerr << "usage: 1638-worker-startup workers|realms|realms-trimmed|agents|agents-collected|concurrent\n";
+        std::cerr << "usage: 1638-worker-startup workers|realms|realms-trimmed|agents|agents-collected|concurrent|concurrent-ready\n";
         return 2;
     }
     const std::string mode = argv[1];
-    if (mode != "workers" && mode != "realms" && mode != "realms-trimmed" && mode != "agents" && mode != "agents-collected" && mode != "concurrent") {
+    if (mode != "workers" && mode != "realms" && mode != "realms-trimmed" && mode != "agents" && mode != "agents-collected" && mode != "concurrent" && mode != "concurrent-ready") {
         std::cerr << "unknown mode\n";
         return 2;
     }
     try {
+        if (mode=="concurrent" || mode=="concurrent-ready") {
+            auto owner = std::make_unique<JsInterpreter>(nullptr);
+            owner->eval("var ready=false,w=null;");
+            concurrent_wave(*owner, mode=="concurrent-ready");
+            { NativeTraceScope destroy("owner-destruction"); owner.reset(); }
+            return 0;
+        }
         JsInterpreter owner(nullptr);
         owner.eval("var ready=false,w=null;");
-        if (mode=="concurrent") { concurrent_wave(owner); return 0; }
         std::vector<Timing> recent;
         census(mode, 0, recent);
         for (int n=1; n<=64; ++n) {

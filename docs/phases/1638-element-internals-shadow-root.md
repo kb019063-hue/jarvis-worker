@@ -129,6 +129,18 @@ from recovery; neither recovery nor the synthetic procedure's exit 0 is a
 green unit suite. Exact controls, privileged isolation/drop-back details and
 limits are in the blocker task. Production source and test policy are unchanged.
 
+The follow-up ready-worker control removes interpreter construction from the
+numbered-message window. Kernel wait-channel samples identify the synthetic
+`mem_cgroup_handle_over_high` sleep on the slow startup thread, but also on
+the owner while sending to already-ready workers. Thus startup serialization
+can amplify the delay but is not necessary for all pressure-induced delay.
+One ready arm returned the original-helper-style predicate true only after
+about 8.06 seconds end-to-end; the diagnostic now records predicate success
+separately from strict observed elapsed time. The original helper is not a
+hard deadline and is unchanged. This narrows the artificial control's kernel
+mechanism, not the old full run's exact cause. Exact eight-arm results and
+source hashes are saved in the blocker task; no production fix/readiness claim.
+
 Own sanitizer and exclusive fuzz are also pending.
 
 ## Added-work cost

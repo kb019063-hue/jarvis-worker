@@ -16,12 +16,16 @@ immediately drops to SUDO_UID/SUDO_GID before executing its binary.
 
 Only the child enters the group. After all eight constructors return, synthetic
 --pressure sets memory.high to half the warmup charge for six seconds, then
-restores max; memory.max stays 512 MiB.
+restores max; memory.max stays 512 MiB. With --wave ready, first wait for all
+eight worker handlers to be installed and all ready messages delivered, then
+activate pressure and acknowledge the gate before the numbered dispatch wave.
+Read-only /proc task wait channels and cgroup memory.pressure are sampled.
 A low-memory simulation can perturb scheduling: it is NOT proof of the old full
 run's cause. A late recovery is NOT a passing original five-second assertion.
 No production source is edited; copies and generated outputs stay under build/.
 """
 import argparse
+from collections import Counter
 import hashlib
 import json
 import os
@@ -137,6 +141,14 @@ def read_group(name):
     return (GROUP/name).read_text().strip()
 
 
+def read_pressure():
+    # PSI is optional in some sandbox kernels. Absence is not a zero sample.
+    try:
+        return read_group('memory.pressure')
+    except FileNotFoundError:
+        return None
+
+
 def run(args):
     # Require an empty, specifically named, hard-capped group. No parent edits.
     for name, expected in [('memory.max','536870912'),('memory.swap.max','0'),('memory.oom.group','1')]:
@@ -152,7 +164,7 @@ def run(args):
     env.pop('MALLOC_ARENA_MAX',None)
     if args.allocator == 'arena2':
         env['MALLOC_ARENA_MAX'] = '2'
-    label = args.allocator + ('-pressure' if args.pressure else '-baseline')
+    label = args.allocator + ('-pressure' if args.pressure else '-baseline') + ('-ready' if args.wave == 'ready' else '')
     start = time.monotonic()
     # The controller is single-threaded. Drop explicit sudo privileges in the
     # child immediately after migration, before executing any probe code.
@@ -168,10 +180,8 @@ def run(args):
             os.setgroups([])
             os.setgid(drop_gid)
             os.setuid(drop_uid)
-    process = subprocess.Popen([str(binary),'concurrent'],cwd=ROOT,env=env,
-        stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,preexec_fn=enter_group)
     selector = selectors.DefaultSelector()
-    selector.register(process.stdout,selectors.EVENT_READ)
+    process = None
     warmup_charge = None
     pressure_started = None
     released = False
@@ -179,7 +189,11 @@ def run(args):
     buffer = b''
     samples = []
     before_events = read_group('memory.events')
+    before_pressure = read_pressure()
     try:
+        process = subprocess.Popen([str(binary),'concurrent-ready' if args.wave == 'ready' else 'concurrent'],cwd=ROOT,env=env,
+            stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,preexec_fn=enter_group)
+        selector.register(process.stdout,selectors.EVENT_READ)
         with (BUILD/(label+'.log')).open('wb') as log:
             while selector.get_map():
                 now = time.monotonic()
@@ -206,7 +220,8 @@ def run(args):
                             warmup_charge = int(read_group('memory.current'))
                             process.stdin.write(b'S')
                             process.stdin.flush()
-                            process.stdin.close()
+                            if args.wave != 'ready':
+                                process.stdin.close()
                             log.write(f'CONTROLLER warmup_charge={warmup_charge} high=max\n'.encode())
                         if args.pressure and line.startswith(b'TRACE_WAVE_CONSTRUCTED '):
                             if warmup_charge is None or pressure_started is not None:
@@ -215,30 +230,50 @@ def run(args):
                             (GROUP/'memory.high').write_text(str(high))
                             pressure_started = time.monotonic()
                             log.write(f'CONTROLLER pressure_started high={high}\n'.encode())
+                        if args.wave == 'ready' and line.startswith(b'TRACE_WAVE_CONSTRUCTED '):
+                            process.stdin.write(b'D')
+                            process.stdin.flush()
+                            process.stdin.close()
+                            log.write(b'CONTROLLER dispatch_ack\n')
+                tasks = []
+                # Read-only observations. A disappearing task is normal; no ptrace,
+                # signal, stack dump, or access to other sandbox processes.
+                for task in Path(f'/proc/{process.pid}/task').glob('*'):
+                    try:
+                        tasks.append(dict(tid=int(task.name),wchan=(task/'wchan').read_text().strip()))
+                    except (FileNotFoundError, ProcessLookupError, PermissionError):
+                        pass
                 samples.append(dict(t=round(now-start,3),charge=int(read_group('memory.current')),
-                    events=read_group('memory.events')))
+                    events=read_group('memory.events'),pressure=read_pressure(),tasks=tasks))
         rc = process.wait(timeout=3)
     finally:
         (GROUP/'memory.high').write_text('max')
-        if process.poll() is None:
+        if process is not None and process.poll() is None:
             (GROUP/'cgroup.kill').write_text('1')
             process.wait(timeout=3)
         selector.close()
+        if process is not None:
+            process.stdin.close()
+            process.stdout.close()
     output = (BUILD/(label+'.log')).read_text()
-    window = re.search(r'within_five_seconds=([01])',output)
+    window = re.search(r'helper_satisfied=([01])',output)
+    strict_window = re.search(r'end_to_end_within_five_seconds=([01])',output)
     recovery = re.search(r'TRACE_RECOVERY done=8\.000 sum=36\.000',output)
     result = dict(original_window_satisfied=bool(int(window[1])) if window else None,
-        recovered_all_eight=bool(recovery),allocator=args.allocator,synthetic_pressure=args.pressure,returncode=rc,
+        end_to_end_within_five_seconds=bool(int(strict_window[1])) if strict_window else None,
+        recovered_all_eight=bool(recovery),allocator=args.allocator,wave=args.wave,synthetic_pressure=args.pressure,returncode=rc,
         interrupted=interrupted,seconds=round(time.monotonic()-start,3),
         peak_sampled_charge=max((s['charge'] for s in samples),default=0),
         before_events=before_events,after_events=read_group('memory.events'),
+        before_pressure=before_pressure,after_pressure=read_pressure(),
+        sampled_wait_channels=dict(Counter(task['wchan'] for sample in samples for task in sample['tasks'])),
         source_head=(BUILD/'source-head.txt').read_text().strip(),probe_uid=drop_uid if drop_uid is not None else os.getuid(),
         diagnostic_source_sha256={name:hashlib.sha256((ROOT/'tools/diagnostics'/name).read_bytes()).hexdigest()
             for name in ('1638-worker-trace.py','1638-worker-startup.cpp')})
     (BUILD/(label+'.json')).write_text(json.dumps(dict(result=result,samples=samples),indent=2)+'\n')
     print(json.dumps(result),flush=True)
     for line in output.splitlines():
-        if line.startswith(('TRACE_GATE','TRACE_WAVE_','TRACE_FIRST_','TRACE_RECOVERY','CONTROLLER','bounded diagnostic')):
+        if line.startswith(('TRACE_GATE','TRACE_READY','TRACE_WAVE_','TRACE_FIRST_','TRACE_RECOVERY','CONTROLLER','bounded diagnostic')):
             print(line,flush=True)
     if rc or interrupted:
         raise SystemExit(rc or 1)
@@ -251,6 +286,7 @@ def main():
     runner = sub.add_parser('run')
     runner.add_argument('--allocator',choices=('default','arena2'),default='default')
     runner.add_argument('--pressure',action='store_true')
+    runner.add_argument('--wave',choices=('startup','ready'),default='startup')
     args = parser.parse_args()
     if args.command == 'build':
         build()

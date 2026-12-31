@@ -456,15 +456,155 @@ focused sanitizer and exclusive fuzz checks were not started after the
 full-test blocker. A complete ordinary run remains required before handoff;
 no suite sharding, skips, exclusions or expectation changes stand in for it.
 
-## Next bounded discrimination (claimed, not yet measured)
+## Ready-worker discrimination: kernel throttling, not only startup serialization
 
-The person selected **Continue bounded diagnosis**. Compare the existing
-startup wave with eight workers whose message handlers are already installed
-and whose ready messages have all reached the owner **before** applying the
-same synthetic pressure. Then send the numbered messages. This tests whether
-pressure delays allocation/dispatch even without interpreter construction in
-the measured window; it does not remove the protected startup mutex. Add
-read-only per-thread kernel wait-state samples and cgroup memory-pressure
-counters to distinguish reclaim/throttling sleep from CPU-bound work. Keep
-the same dedicated 512 MiB cap, six-second intervention, 30-second watchdog,
-privilege drop, original-window/recovery distinction and no production edits.
+The person selected **Continue bounded diagnosis**. Claimed at `d6b89f73f`,
+then extended the same two standalone diagnostics, without editing production
+sources. `run --wave ready` creates eight workers that install a handler and
+post a ready marker. All eight ready markers must reach the owner **before**
+pressure activation. The owner then blocks on a second controller gate; the
+controller sets `memory.high`, acknowledges the gate, and only then does the
+owner send numbers 1 through 8. Each worker echoes its number and closes.
+The startup arm is unchanged in purpose; neither arm bypasses the real worker
+initialization mutex. Use the provisioning/build commands above, then:
+
+```sh
+# Each run is a fresh process, run one at a time, not alongside full tests.
+sudo python3 tools/diagnostics/1638-worker-trace.py run --wave ready --allocator default
+sudo python3 tools/diagnostics/1638-worker-trace.py run --wave ready --allocator arena2
+sudo python3 tools/diagnostics/1638-worker-trace.py run --wave ready --allocator default --pressure
+sudo python3 tools/diagnostics/1638-worker-trace.py run --wave ready --allocator arena2 --pressure
+```
+
+The controller now also samples only its child's `/proc/PID/task/TID/wchan`
+(read-only; no ptrace or signals). Native driver spans cover sending the
+numbered wave, joining workers, and destroying the owner. Kernel PSI files
+are absent in this sandbox; `before_pressure` / `after_pressure` are **null,
+not zero**. `memory.events` and per-thread wait-channel observations are
+available. Wait-channel sample counts are observations, **not** durations or
+full kernel stacks; `0` can mean running or unavailable and is not classified
+as CPU work.
+
+### Timing semantics corrected and made explicit
+
+The real suite's `wait_for` checks a five-second loop condition, but its
+`tick`, `run_microtasks`, and `eval` calls can block; it also checks the
+predicate once after the loop. Thus a **true helper result does not establish
+completion within five wall-clock seconds**. The earlier
+`original_window_satisfied` field records that helper-style result, not a
+strict deadline. The earlier pressure results were false and remain false;
+the prior wording must not be read as a claim that this helper enforces a
+hard deadline. No production helper or assertion was changed.
+
+Native `TRACE_FIRST_WINDOW` now labels that result `helper_satisfied` and
+separately reports `end_to_end_within_five_seconds`, measured elapsed time,
+and `submit_ms`. JSON preserves `original_window_satisfied` for the helper
+result and adds `end_to_end_within_five_seconds`. The ready-arm elapsed time
+includes the activation ACK and synchronous send loop, which precede the
+helper; startup-arm time includes constructor calls as before. The end-to-end
+field conservatively records the time the driver observes the count, not an
+independently timestamped instant of the final message. It is diagnostic only.
+
+### Final eight-arm measurements
+
+Final diagnostic-source SHA256 identifiers (the build's `source_head` is the
+claim commit; these hashes identify the edited sources actually measured):
+
+- Python: `57e335e7f6338d41be32f314e663e303914182826216fc04f9c7e1c6d919a943`.
+- Native: `27eedd38cabca4ba2a303563a3304bf4c2cfede5c4ab3ccc1f624b0ffe7ed503`.
+
+All eight runs exited 0, recovered all eight values with sum 36, and ran as
+UID 1001 under the same 512 MiB/swap-zero cap. No `max`, `oom`, or `oom_kill`
+event occurred. Largest sampled charge was **114,012,160 bytes**. Pressure
+is held for **up to** six seconds: an earlier process exit releases it in
+cleanup. No parent-cgroup setting was changed.
+
+| wave / allocator / pressure | first observed done | helper result | observed end-to-end <=5s | first observation, ms | recovery, ms | new high events |
+| --- | ---: | --- | --- | ---: | ---: | ---: |
+| startup / default / none | 8 | true | true | 31.716 | 31.739 | 0 |
+| startup / two arenas / none | 8 | true | true | 31.594 | 31.619 | 0 |
+| startup / default / synthetic | 0 | **false** | false | 5,002.601 | 6,098.958 | 51 |
+| startup / two arenas / synthetic | 0 | **false** | false | 5,001.448 | 6,062.244 | 51 |
+| ready / default / none | 8 | true | true | 5.491 | 5.510 | 0 |
+| ready / two arenas / none | 8 | true | true | 5.818 | 5.840 | 0 |
+| ready / default / synthetic | 8 | true | true | 6.562 | 6.603 | 0 |
+| ready / two arenas / synthetic | 8 | **true** | **false** | 8,059.095 | 8,059.121 | 68 |
+
+The final default-ready synthetic arm incurred **no new high event** before
+exiting; lowering the threshold alone does not guarantee a charge/throttle on
+a short path. It is not a matched-throttle negative proof. Earlier ready
+trials, with the same policy, varied: default sometimes delivered in about
+6 ms but spent roughly 2–4 seconds before process exit; two arenas repeatedly
+spent about 4 seconds in submission. A preliminary two-arena ready trial
+returned helper=true at about 8 seconds too. These are allocation/scheduling
+sensitive observations, not a claim of a stable allocator speed advantage.
+
+### Discriminating trace evidence
+
+- **Startup/default:** thread 11979 spent **6,066,994 microseconds wall /
+  4,304 CPU** in interpreter construction; its object-builtins span was
+  **6,062,609 / 496**. The same thread was sampled **62 times** sleeping in
+  `mem_cgroup_handle_over_high` from controller-relative 0.173 to 6.082 s.
+  Another worker's longest recorded init-lock wait was 2,020,602 / 20.
+- **Startup/two arenas:** thread 12020 spent **6,039,835 / 424** in construction,
+  and was sampled **61 times** in `mem_cgroup_handle_over_high` between
+  0.175 and 6.082 s. Other workers' init-lock waits reached
+  **6,056,968 / 5**. Both startup slow constructors had **zero major faults**
+  in this trial: disk-backed major faults are not required for this synthetic
+  over-high throttle. The owner remained able to make its first done=0
+  observation near five seconds while the startup thread was still delayed.
+- **Ready/two arenas:** all eight ready messages were delivered in **36.119 ms
+  before pressure**. There is no interpreter startup in the subsequent
+  numbered-message window. Yet owner thread 11809 took **4,020,787 / 423**
+  in `owner-send-wave` (2 minor faults, 0 major) and was sampled **39 times**
+  in `mem_cgroup_handle_over_high` over 0.234–4.068 s. An owner-dispatch span
+  then took **4,026,905 / 78**, with the owner waiting on a futex in samples
+  while two worker threads were separately sampled in over-high sleep.
+  The inclusive dispatch span alone does not identify which shared lock or
+  allocation caused that second delay. The first helper result was true
+  although the end-to-end observation took **8,059.095 ms**.
+- Driver shutdown and owner-destruction spans in these final pressure arms
+  were all below 100 microseconds; the long final two-arena ready spans are
+  before recovery, not an inferred teardown stall. Nested spans overlap and
+  must not be summed.
+
+**Conclusion for this control:** this is not a whole-process stop or an
+intrinsically six-second object-builtins algorithm. The kernel's over-high
+throttle directly delays a particular allocating thread. During startup that
+thread can hold the initialization mutex and amplify the delay to queued
+workers. But startup serialization is **not necessary** for pressure-delayed
+submission/dispatch: already-ready workers also show a multi-second path.
+Changing/removing that mutex alone is therefore not a justified general fix.
+The synthetic delay is not evidence of lost messages; all final runs recover.
+
+**Remaining causal limit:** `memory.high` is an explicit artificial throttle,
+not the global near-OOM/reclaim setting of the original full run. These
+samples identify its kernel wait path, not a captured wait path from the old
+failure. They neither prove the old run slept in this function nor choose a
+safe lifetime/reclamation fix. No production Worker/Heap/EventLoop, original
+wait/expectation, allocator policy or CI policy changed; no full-run readiness
+claim is made. Further causal work would need evidence from a safely bounded
+approximation of the original pressure mechanism, not merely more repetitions
+of this same over-high experiment.
+
+### Safety/checks and artifacts
+
+An initial pilot tried to read the unavailable PSI file after spawning and
+failed before entering cleanup. Only the diagnostic child remained blocked
+at its gate; it was immediately killed via the dedicated group's `cgroup.kill`.
+No other process was moved or killed. The controller now reads optional PSI
+before spawning and encloses spawning/selector registration in its cleanup
+boundary. Eight small guard/fault-injection checks pass: unique/missing/
+duplicate source shapes, absent PSI, permission errors not masked as absent,
+wrong cap/populated-group refusal before spawn, and injected selector-setup
+failure after spawn restoring high=max, killing/reaping the child and closing
+its streams. Invalid wave, allocator and native-mode CLI cases are rejected.
+Python syntax, strict native rebuild, docs/source-list and whitespace checks
+pass. The original five lifetime-mode paths are unchanged.
+
+Final logs/JSON remain generated under `build/bramble1638-trace/`; earlier
+ready repetitions are under its `ready-repeats/` subdirectory. No large raw
+trace artifacts are committed. After completion the empty diagnostic group
+was restored/removed; no job remains running. Post-run system MemAvailable
+was about 3.6 GiB. PR #1638 remains draft/WIP with its ordinary full run and
+remaining feature-specific verification pending.

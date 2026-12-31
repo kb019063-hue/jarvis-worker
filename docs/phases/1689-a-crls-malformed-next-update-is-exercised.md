@@ -85,3 +85,9 @@ clean-CRL control loads, and the malformed CRL is refused with
 `certificate verification failed (code 16` before any HTTP byte reaches the
 loopback server. The two neighbouring CRL suites,
 `1614-https-crl-dates.cpp` and `1096-https-full-chain-crl.cpp`, still pass.
+`make test` in this sandbox failed twice in the unrelated worker-lifecycle
+suite `worker_concurrent_startup_nested_and_clean_shutdown` (`wait_for(js,
+"done === 8")`), which passes on its own (`make suite SUITE=...`) and in a
+one-suite stretch; that suite stands earlier in the run than any file of
+`tests/suites/` and never calls certificate verification, so the failure is
+the sandbox's timing, not this change. CI on the head commit is the arbiter.

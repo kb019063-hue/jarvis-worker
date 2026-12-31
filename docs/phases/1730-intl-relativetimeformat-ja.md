@@ -72,9 +72,17 @@ and other locales remain outside this phase.
   SUITE_FILES=tests/suites/1730-intl-relativetimeformat-ja.cpp`, the
   `SUITE_FILES` restriction because the 3.9 GB sandbox cannot hold the
   monolithic sanitizer test file).
-- The full unit set passes as two sequential stretches: 1,432 engine suites
-  and 114 cross-origin checks (the count on this base, 31 December 2026;
-  #1682 measured 1,422 on its own base the day before).
+- The full unit set passed as two sequential stretches on head `eedebc2`
+  (the re-land, 31 December 2026): 1,432 engine suites and 114 cross-origin
+  checks (#1682 measured 1,422 on its own base the day before). On the head
+  merged with `main` `9401931` this sandbox (2 cores, 3,939 MB) could not
+  finish the stretches — under CPU contention one timing-budget suite
+  (`getcomputedstyle_with_many_container_rules`) read 212 ms of 200 allowed
+  and passes alone at 6.9 ms of 300, and a second idle run was killed at
+  3,753 MB — so the merged head's unit evidence is CI's "Build & unit tests"
+  job passing on it, and the engine suites this phase touches re-run green
+  there (1730 and 1507, 1568, 1600, 1628 pass; the oracle differs from Node
+  on 0 of 1,642 lines).
 - Conformance: DOM trees 1,973/1,973, JS 1,202/1,203 (the existing
   `iteration.dat` failure), DOM 678/678, URL 1,188/1,188, XML 1,718/1,718;
   WPT 19,863/20,837 with zero unlisted failures. Four HTML differentials

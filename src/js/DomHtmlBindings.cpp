@@ -6224,6 +6224,7 @@ void associate_canvas_2d(Realm& realm, const JsValue& context, const JsValue& ca
         state->canvas = element;
         if (auto document = element ? element->owner_document() : nullptr)
             state->lost = document->has_window() && !browsing_realm_of(*document);
+        if (state->lost && context.canvas_context()) context.canvas_context()->discard_html_document();
         JsValue value = JsValue::make_object();
         value.object_val->exotic = state;
         set_slot(context, "canvasCoordinateLifetime", value);
@@ -7415,6 +7416,7 @@ void discard_canvas_document(const Document& document) {
             // discarded, so a retained context cannot close or query a path
             // that belonged to the ended document (Phase 1724).
             if (auto context = canvas->canvas_context()) {
+                context->discard_html_document();
                 context->begin_path();
                 context->image_smoothing_enabled = true;
                 context->image_smoothing_quality = "low";

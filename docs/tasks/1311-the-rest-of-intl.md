@@ -83,8 +83,11 @@ the component options — `weekday`, `era`, `year`, `month`, `day`, `hour`,
   uses for this pattern. `en-GB` followed in [phase 1568](../phases/1568-intl-relativetimeformat-en-gb.md),
   and `de` and `de-DE` in [phase 1600](../phases/1600-intl-relativetimeformat-de.md).
   `fr` and `fr-FR` landed in [phase 1628](../phases/1628-intl-relativetimeformat-fr.md),
-  including French patterns, narrow signs, spacing and plural operands. `ja`
-  and `supportedLocalesOf` remain open.
+  including French patterns, narrow signs, spacing and plural operands; `ja`
+  and `ja-JP` landed in [phase 1730](../phases/1730-intl-relativetimeformat-ja.md),
+  with Japanese unit words, the auto words (`今`, `1 分以内`, `一昨日`,
+  `先週`, `前四半期`, `今年`), the narrow style's missing space and `前`/`後`
+  suffixes. `supportedLocalesOf` remains open.
 - **`Number.prototype.toLocaleString`, `BigInt.prototype.toLocaleString`,
   `Date.prototype.toLocale{,Date,Time}String`, and `Array` / `%TypedArray%`
   `toLocaleString` 2-arg forwarding** — done in

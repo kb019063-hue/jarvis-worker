@@ -98,7 +98,9 @@ TEST(generated_content_lists_and_attr) {
         auto el = doc->get_element_by_id("i");
         assert(el);
         std::string c = resolver.resolve_pseudo_element(el, 1, resolver.resolve_style(el, nullptr)).content;
-        assert(c == "\"hi\"");
+        // Phase 1751: `auto` quotes are the curly pairs Chromium paints
+        // (U+201C/U+201D at depth 0), so the evaluated text is those.
+        assert(c == "\u201Chi\u201D");
     }
 
     // 6. url() and counter() items are skipped but do not invalidate the list

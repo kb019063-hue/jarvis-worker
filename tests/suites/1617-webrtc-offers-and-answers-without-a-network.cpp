@@ -63,7 +63,7 @@ TEST(webrtc_offers_and_answers_without_a_network) {
     EventLoop::default_loop().tick();
     assert(ev("pc.signalingState") == "have-local-offer");
     assert(ev("pc.localDescription.type + ' @ sdp equal: ' + (pc.localDescription.sdp === offer.sdp)") == "offer @ sdp equal: true");
-    assert(ev("pc.pendingLocalDescription.type + ',' + pc.currentLocalDescription.type") == "offer,offer");
+    assert(ev("pc.pendingLocalDescription.type + ',' + pc.currentLocalDescription") == "offer,null");
     assert(ev("String(events)") == "1");
     assert(ev("pc.remoteDescription") == "null");
 
@@ -120,17 +120,19 @@ TEST(webrtc_offers_and_answers_without_a_network) {
     EventLoop::default_loop().tick();
 
     // ---- pranswer, rollback, and the closed connection --------------------
-    assert(ev("var pc5 = new RTCPeerConnection(); pc5.setLocalDescription({type: 'offer', sdp: offer.sdp})"
-              ".then(function () { return 'ok'; }) instanceof Promise") == "true");
+    assert(ev("var pc5 = new RTCPeerConnection(); var ans5 = null;"
+              " pc5.setRemoteDescription(offer).then(function () { return pc5.createAnswer(); })"
+              ".then(function (a) { ans5 = a; }) instanceof Promise") == "true");
     EventLoop::default_loop().tick();
-    assert(ev("pc5.signalingState") == "have-local-offer");
-    assert(ev("pc5.setLocalDescription({type: 'pranswer', sdp: offer.sdp}).then(function () { return 'ok'; }) instanceof Promise") == "true");
+    EventLoop::default_loop().tick();
+    assert(ev("pc5.signalingState") == "have-remote-offer");
+    assert(ev("pc5.setLocalDescription({type: 'pranswer', sdp: ans5.sdp}).then(function () { return 'ok'; }) instanceof Promise") == "true");
     EventLoop::default_loop().tick();
     assert(ev("pc5.signalingState") == "have-local-pranswer");
-    assert(ev("pc5.setLocalDescription({type: 'answer', sdp: offer.sdp}).then(function () { return 'ok'; }) instanceof Promise") == "true");
+    assert(ev("pc5.setLocalDescription(ans5).then(function () { return 'ok'; }) instanceof Promise") == "true");
     EventLoop::default_loop().tick();
     assert(ev("pc5.signalingState") == "stable");
-    assert(ev("var pc6 = new RTCPeerConnection(); pc6.setLocalDescription({type: 'offer', sdp: offer.sdp})"
+    assert(ev("var pc6 = new RTCPeerConnection(); pc6.setLocalDescription()"
               ".then(function () { return pc6.setLocalDescription({type: 'rollback'}); })"
               ".then(function () { return pc6.signalingState; }) instanceof Promise") == "true");
     EventLoop::default_loop().tick();
@@ -146,18 +148,18 @@ TEST(webrtc_offers_and_answers_without_a_network) {
     assert(ev("pc7.setRemoteDescription(offer).then(function () {}, function (e) { refused.push(e.name); }) instanceof Promise") == "true");
     EventLoop::default_loop().tick();
     assert(ev("refused.join(',')") == "InvalidStateError,InvalidStateError,InvalidStateError,InvalidStateError");
-    assert(ev("(function () { try { pc7.createDataChannel('x'); return 'no throw'; } catch (e) { return e.constructor.name; } })()") == "TypeError");
+    assert(ev("(function () { try { pc7.createDataChannel('x'); return 'no throw'; } catch (e) { return e.name; } })()") == "InvalidStateError");
     assert(ev("(function () { try { pc.setLocalDescription({type: 'banana'}); return 'no throw'; } catch (e) { return e.constructor.name; } })()") == "TypeError");
-    assert(ev("(function () { try { pc.setLocalDescription({}); return 'no throw'; } catch (e) { return e.constructor.name; } })()") == "TypeError");
+    assert(ev("(function () { try { pc.setRemoteDescription({}); return 'no throw'; } catch (e) { return e.constructor.name; } })()") == "TypeError");
     assert(ev("(function () { try { pc.setLocalDescription(5); return 'no throw'; } catch (e) { return e.constructor.name; } })()") == "TypeError");
     assert(ev("var refused2 = []; pc.setRemoteDescription({type: 'offer'}).then(function () {}, function (e) { refused2.push(e.name); }) instanceof Promise") == "true");
     EventLoop::default_loop().tick();
-    assert(ev("refused2.join(',')") == "InvalidStateError");
-    // A remote description whose SDP has no m= line is refused.
+    assert(ev("refused2.join(',')") == "OperationError");
+    // A remote description whose SDP misses required session lines is refused with OperationError.
     assert(ev("var refused3 = []; pc.setRemoteDescription({type: 'offer', sdp: 'v=0\\r\\ns=-\\r\\n'})"
               ".then(function () {}, function (e) { refused3.push(e.name); }) instanceof Promise") == "true");
     EventLoop::default_loop().tick();
-    assert(ev("refused3.join(',')") == "SyntaxError");
+    assert(ev("refused3.join(',')") == "OperationError");
     // The brand check: another object is refused, as a browser refuses it.
     assert(ev("(function () { try { RTCPeerConnection.prototype.createOffer.call({}); return 'no throw'; }"
               " catch (e) { return e.constructor.name; } })()") == "TypeError");
@@ -179,7 +181,8 @@ TEST(webrtc_offers_and_answers_without_a_network) {
            "true,0,0,ufrag1");
     assert(ev("(function () { var j = cand.toJSON(); return [j.candidate !== undefined, j.sdpMid, j.sdpMLineIndex,"
               " j.usernameFragment].join(','); })()") == "true,0,0,ufrag1");
-    assert(ev("new RTCIceCandidate({candidate: 'candidate:1 1 UDP 2130706431 192.0.2.1 9 typ host'}).sdpMid") == "null");
+    assert(ev("new RTCIceCandidate({candidate: 'candidate:1 1 UDP 2130706431 192.0.2.1 9 typ host', sdpMLineIndex: 0}).sdpMid") == "null");
+    assert(ev("(function () { try { new RTCIceCandidate({candidate: 'candidate:1 1 UDP 2130706431 192.0.2.1 9 typ host'}); return 'no throw'; } catch (e) { return e.constructor.name; } })()") == "TypeError");
     assert(ev("(function () { try { new RTCIceCandidate({}); return 'no throw'; } catch (e) { return e.constructor.name; } })()") == "TypeError");
     assert(ev("(function () { try { RTCIceCandidate(); return 'no throw'; } catch (e) { return e.constructor.name; } })()") == "TypeError");
 

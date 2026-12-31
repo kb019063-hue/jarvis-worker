@@ -1556,6 +1556,7 @@ const std::unordered_map<std::string, PropertyRule>& property_rules() {
         rules["text-decoration-style"] = {ValueKind::Keyword, {}};
         rules["text-underline-position"] = {ValueKind::UnderlinePosition, {}};
         rules["text-overflow"] = {ValueKind::TextOverflow, {}};
+        rules["overflow-anchor"] = {ValueKind::Keyword, {}};
         // A column rule's width takes the same three keywords and the same
         // lengths as the other two (Phase 790): jsdom 31 and Chromium 158 both
         // refuse a negative length and a percentage for it, as they do for an
@@ -2515,6 +2516,89 @@ bool normalize_mask_image(const std::string& value, std::string& out) {
 // components are not a position: `right 10px bottom` is refused.
 // A length written as a bare number is a length in pixels: `0 0` is
 // `0px 0px` in the browser's store, as it is for a background's position.
+
+// One part of a `<position>` (CSS Values 4 §5.4.1): an edge word, optionally
+// followed by the length-percentage it offsets by, or a bare `center` that
+// takes whichever axis the named edges leave. `axis` is 1 horizontal, 2
+// vertical, 0 for a centre awaiting its axis.
+struct PositionPart {
+    int axis{0};
+    std::string edge;
+    bool has_length{false};
+    std::string length;
+};
+
+// Splits a position's words into its parts. The three- and four-word
+// edge-offset forms are what this walks: `left 10px top 20px` is two parts,
+// `center left 10px` is a centre and one part, `left top 20px` likewise. A
+// word that is neither an edge nor — beside an edge — a length-percentage
+// makes the walk fail. The two-word legacy forms are their own answers and
+// are not this walk's.
+bool position_parts_parse(const std::vector<std::string>& words,
+                          std::vector<PositionPart>& parts) {
+    const auto axis_of = [](const std::string& word) {
+        if (word == "left" || word == "right") return 1;
+        if (word == "top" || word == "bottom") return 2;
+        if (word == "center") return 0;
+        return -1;
+    };
+    for (std::size_t i = 0; i < words.size();) {
+        const int axis = axis_of(words[i]);
+        if (axis == 1 || axis == 2) {
+            PositionPart part;
+            part.axis = axis;
+            part.edge = words[i];
+            if (i + 1 < words.size() && axis_of(words[i + 1]) < 0 &&
+                is_length_percentage(words[i + 1])) {
+                part.has_length = true;
+                part.length = words[i + 1];
+                i += 2;
+            } else {
+                i += 1;
+            }
+            parts.push_back(part);
+        } else if (axis == 0) {
+            parts.push_back(PositionPart{});  // a centre, axis undecided
+            i += 1;
+        } else {
+            return false;
+        }
+    }
+    // A centre takes whichever axis the named parts leave; two named parts
+    // must sit on different axes, and a walk of more parts than axes or of
+    // two centres beside a named part is no position.
+    int taken = 0;
+    for (const PositionPart& part : parts) taken += part.axis != 0 ? 1 : 0;
+    if (parts.size() != 2) return false;
+    if (taken == 2 && parts[0].axis == parts[1].axis) return false;
+    if (taken == 0) return false;  // `center center` is the two-word form
+    for (PositionPart& part : parts) {
+        if (part.axis == 0) part.axis = parts[0].axis == 1 || parts[1].axis == 1 ? 2 : 1;
+    }
+    if (parts[0].axis == parts[1].axis) return false;
+    return true;
+}
+
+// The store's own form of one `<position>` entry, what Chromium 158's store
+// keeps: the parts read horizontal first (`bottom 20px left 10px` is stored
+// `left 10px bottom 20px`, `center left 10px` is `left 10px center`) and each
+// part keeps its edge and its length as written (`right 10px` stays).
+bool position_parts_text(const std::vector<PositionPart>& parts, std::string& out) {
+    const PositionPart* horizontal = nullptr;
+    const PositionPart* vertical = nullptr;
+    for (const PositionPart& part : parts) {
+        if (part.axis == 1) horizontal = &part;
+        else if (part.axis == 2) vertical = &part;
+    }
+    if (!horizontal || !vertical) return false;
+    const auto text_of = [](const PositionPart& part) {
+        if (part.edge.empty()) return std::string("center");
+        return part.has_length ? part.edge + " " + part.length : part.edge;
+    };
+    out = text_of(*horizontal) + " " + text_of(*vertical);
+    return true;
+}
+
 std::string canonical_length(const std::string& text) {
     std::size_t digits = 0;
     while (digits < text.size() &&
@@ -2839,6 +2923,38 @@ bool is_custom_ident(const std::string& lower) {
     return true;
 }
 
+
+bool normalize_counter(const std::string& value, std::string& out) {
+    if (ascii_lower(trim(value)) == "none") {
+        out = "none";
+        return true;
+    }
+    const std::vector<std::string> parts = split_components(trim(value));
+    if (parts.empty()) return false;
+    std::vector<std::string> normalized;
+    for (std::size_t i = 0; i < parts.size(); ) {
+        const std::string token = ascii_lower(parts[i]);
+        if (token == "none" || token == "default" || token == "inherit" || token == "initial" || token == "unset") return false;
+        if (!is_custom_ident(token)) return false;
+        normalized.push_back(parts[i]); // Keep case
+        ++i;
+        if (i < parts.size()) {
+            const std::string next = parts[i];
+            bool is_integer = true;
+            for (std::size_t j = 0; j < next.size(); ++j) {
+                if (j == 0 && (next[j] == '+' || next[j] == '-')) continue;
+                if (next[j] < '0' || next[j] > '9') is_integer = false;
+            }
+            if (is_integer && next != "+" && next != "-") {
+                normalized.push_back(next);
+                ++i;
+            }
+        }
+    }
+    out = join_strings(normalized, " ");
+    return true;
+}
+
 bool normalize_will_change(const std::string& value, std::string& out) {
     if (ascii_lower(trim(value)) == "auto") {
         out = "auto";
@@ -2868,8 +2984,8 @@ bool canonical_content_strings(const std::string& value, std::string& out);
 
 bool normalize_quotes(const std::string& value, std::string& out) {
     const std::string trimmed = trim(value);
-    if (ascii_lower(trimmed) == "none") {
-        out = "none";
+    if (ascii_lower(trimmed) == "none" || ascii_lower(trimmed) == "auto") {
+        out = ascii_lower(trimmed);
         return true;
     }
     // Each string token is read whole and handed to the same decoder the
@@ -3691,6 +3807,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
         };
         std::string normalized;
         bool changed = false;
+        bool edge_offsets = false;
         for (const auto& item : split_top_level_commas(value)) {
             const std::vector<std::string> words = split_components(trim(item));
             std::string one = trim(item);
@@ -3699,7 +3816,14 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                 if (axis == 1) one = words[0] + " center";
                 else if (axis == 2) one = "center " + words[0];
                 else if (axis == 0) one = "center center";
-                else one = words[0];   // a length keeps its own text
+                else {
+                    // A lone length is the x offset and the y centres: `10px`
+                    // is stored `10px center`, a bare `0` is `0px` (Chromium
+                    // 158).
+                    std::string normalized;
+                    if (!normalize_length(words[0], normalized)) return false;
+                    one = normalized + " center";
+                }
             } else if (words.size() == 2) {
                 const int first_axis = axis_of(words[0]);
                 const int second_axis = axis_of(words[1]);
@@ -3707,12 +3831,24 @@ bool normalize_value(const std::string& property, const std::string& text, std::
                     ((first_axis == 2 && second_axis != 2) || (first_axis == 0 && second_axis == 1))) {
                     one = words[1] + " " + words[0];
                 }
+            } else if (words.size() == 3 || words.size() == 4) {
+                // The three- and four-word edge-offset forms are kept whole
+                // and stored horizontal first (Chromium 158: `center left
+                // 10px` is stored `left 10px center`, `bottom 20px left 10px`
+                // is `left 10px bottom 20px`); a walk that is no position
+                // refuses the declaration. The answer is this branch's own
+                // whether or not a word moved: the grammar after it keeps
+                // only the two-word forms.
+                std::vector<PositionPart> parts;
+                if (!position_parts_parse(words, parts)) return false;
+                if (!position_parts_text(parts, one)) return false;
+                edge_offsets = true;
             }
             if (one != trim(item)) changed = true;
             if (!normalized.empty()) normalized += ", ";
             normalized += one;
         }
-        if (changed) {
+        if (changed || edge_offsets) {
             out = normalized;
             return true;
         }
@@ -3798,6 +3934,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
         out = join_strings(normalized, ", ");
         return true;
     }
+    if (property == "counter-increment" || property == "counter-reset") return normalize_counter(value, out);
     if (property == "contain") return normalize_contain(value, out);
     if (property == "filter") return normalize_filter(value, out);
     if (property == "mask-image") return normalize_mask_image(value, out);
@@ -4398,20 +4535,62 @@ std::string position_far(const std::string& text) {
 //   calc(10% + 5px)        calc(10% + 5px) both terms stay, percentage first
 //   calc(0% + 0px)         0%              a zero of a percentage-typed calc()
 //   2em / 1rem / 1cm / 1in -32px / 16px / 37.7953px / 96px   a length is px
-//   1vw / 1ch / 1lh        1vw / 1ch / 1lh  units the engine cannot resolve
+//   1vw / 1vh              8px / 6px       a share of the 800 by 600 viewport
+//                                          (Phase 1769, finding 1769)
+//   1ch / 1ex / 1lh        1ch / 1ex / 1lh  a face's own metrics, not known here
 //
-// A unit the engine has no number for -- a viewport's, a font's own metrics --
-// keeps its text, as it does for every other computed length in the engine.
+// `CalcContext` knows a font size and a query container but no viewport, and
+// `length_px` knows `em`, `rem` and the absolute units; the viewport units are
+// a share of the document's own viewport (CSS Values 4 §5), so they are made
+// into px here, before either is asked. A unit the engine still has no number
+// for -- a face's own metrics -- keeps its text, as it does for every other
+// computed length in the engine.
 std::string position_resolved(const std::string& text, Realm& realm, const Element& from, const Block& block,
                               const litebird::CalcContext& context) {
     const std::string lower = ascii_lower(text);
+    // The px one unit of the viewport is worth. The dynamic (`d*`), small
+    // (`s*`) and large (`l*`) prefixes name the same viewport in this engine,
+    // which has one window and no dynamic toolbar: Chromium 158 at 800 by 600
+    // answers 8px for each of `1vw`, `1dvw`, `1svw` and `1lvw`. No document
+    // means no viewport to be a share of, so the unit keeps its text.
+    const auto viewport_unit_px = [&](const std::string& unit, double& px) -> bool {
+        const auto doc = from.owner_document();
+        if (!doc) return false;
+        const double width = doc->viewport_width();
+        const double height = doc->viewport_height();
+        if (unit == "vw" || unit == "svw" || unit == "lvw" || unit == "dvw") px = width / 100.0;
+        else if (unit == "vh" || unit == "svh" || unit == "lvh" || unit == "dvh") px = height / 100.0;
+        else if (unit == "vmin" || unit == "svmin" || unit == "lvmin" || unit == "dvmin")
+            px = std::min(width, height) / 100.0;
+        else if (unit == "vmax" || unit == "svmax" || unit == "lvmax" || unit == "dvmax")
+            px = std::max(width, height) / 100.0;
+        else return false;
+        return true;
+    };
     bool math = false;
     for (const char* fn : {"calc", "min", "max", "clamp", "abs", "sign"}) {
         if (is_function_value(lower, fn)) { math = true; break; }
     }
     if (math) {
+        // `calc_eval_text` is exactly this parse and eval. Keep the tree for a
+        // moment so a dimension in a viewport unit can be turned into its px
+        // before the evaluator sees it; a percentage stays a percentage, so a
+        // mixed `calc(5% + 1vw)` still computes `calc(5% + 8px)`.
+        litebird::CalcNode root;
+        if (!litebird::calc_parse(lower, root)) return text;
+        const auto replace = [&](auto& self, litebird::CalcNode& node) -> void {
+            if (node.kind == litebird::CalcNode::Dimension) {
+                double factor = 0.0;
+                if (viewport_unit_px(node.unit, factor)) {
+                    node.number *= factor;
+                    node.unit = "px";
+                }
+            }
+            for (auto& child : node.children) self(self, child);
+        };
+        replace(replace, root);
         litebird::CalcTriple triple;
-        if (!litebird::calc_eval_text(lower, context, triple) || !triple.dimension) return text;
+        if (!litebird::calc_eval(root, context, triple) || !triple.dimension) return text;
         const bool typed_percentage = lower.find('%') != std::string::npos;
         if (triple.percent == 0.0 && triple.px == 0.0) return typed_percentage ? "0%" : "0px";
         if (triple.px == 0.0) return format_number(triple.percent) + "%";
@@ -4420,7 +4599,10 @@ std::string position_resolved(const std::string& text, Realm& realm, const Eleme
                px_text(std::fabs(triple.px)) + ")";
     }
     if (!lower.empty() && lower.back() == '%') return text;
-    double px = 0;
+    std::size_t at = 0;
+    double number = 0.0, factor = 0.0, px = 0.0;
+    if (parse_css_number(lower, at, number) && viewport_unit_px(lower.substr(at), factor))
+        return px_text(number * factor);
     if (length_px(realm, from, lower, px, &block)) return px_text(px);
     return text;
 }
@@ -6202,11 +6384,21 @@ bool background_layer(const std::string& layer, bool allow_color,
             if (word == "center") return 0;
             return -1;
         };
-        const int first_axis = axis_of(pos_tokens[0]);
-        const int second_axis = axis_of(pos_tokens[1]);
-        const bool swap = first_axis >= 0 && second_axis >= 0 &&
-                          ((first_axis == 2 && second_axis != 2) || (first_axis == 0 && second_axis == 1));
-        pos = swap ? pos_tokens[1] + " " + pos_tokens[0] : pos_tokens[0] + " " + pos_tokens[1];
+        if (pos_tokens.size() >= 3 && pos_tokens.size() <= 4) {
+            // The three- and four-word edge-offset forms are kept whole, not
+            // cut to their first two words (`none left 10px top 20px` keeps
+            // the position `left 10px top 20px`, Chromium 158), horizontal
+            // part first; a walk that is no position refuses the layer.
+            std::vector<PositionPart> parts;
+            if (!position_parts_parse(pos_tokens, parts)) return false;
+            if (!position_parts_text(parts, pos)) return false;
+        } else {
+            const int first_axis = axis_of(pos_tokens[0]);
+            const int second_axis = axis_of(pos_tokens[1]);
+            const bool swap = first_axis >= 0 && second_axis >= 0 &&
+                              ((first_axis == 2 && second_axis != 2) || (first_axis == 0 && second_axis == 1));
+            pos = swap ? pos_tokens[1] + " " + pos_tokens[0] : pos_tokens[0] + " " + pos_tokens[1];
+        }
     }
     if (!size_tokens.empty()) {
         size = size_tokens[0];
@@ -7038,6 +7230,12 @@ public:
     /// The layout keeps what each of the two boxes holds apart, and a used
     /// size is read for one of them (Phase 1249).
     bool generated_after{false};
+    /// The block of a named pseudo-element that is not a generated box --
+    /// `::first-line`, `::selection`, `::marker` and the rest of Phase 1763's
+    /// set. It inherits from its originating element exactly as a generated
+    /// box does (CSS Pseudo-Elements 4 §1.1), but no box is generated for it
+    /// and `content` keeps its initial value.
+    bool origin_inherited{false};
 
     void clear() {
         entries.clear();
@@ -7046,6 +7244,7 @@ public:
         orphan = false;
         generated = false;
         generated_after = false;
+        origin_inherited = false;
     }
 
     const Entry* find(const std::string& name) const {
@@ -8685,14 +8884,12 @@ private:
                     values = {color};
                     return true;
                 }
-                std::string color;
-                for (const auto& part : parts) {
-                    std::string normalized;
-                    if (normalize_color(part, normalized)) color = normalized;
-                }
-                if (parts.size() == 1 && !color.empty()) raw = color;
-                values = {color};
-                return true;
+                // The strict grammar's refusal is the declaration's refusal:
+                // the loose scan that took the last colour word of any text
+                // accepted what the browser refuses (`background: red blue`
+                // colours nothing, Chromium 158 -- both references drop the
+                // declaration and the computed colour is transparent).
+                return false;
             }
         }
         return false;
@@ -9063,9 +9260,15 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             // which is what jsdom 31.0.0 and Chromium 158.0.0 both do at the
             // attribute, at a `cssText` write and in a sheet alike
             // (CSS Variables 1 §3; finding N).
+            // A `<bad-url-token>` is no part of a value either: `url(var(--y))`
+            // leaves a stray closer behind when §4.3.7 consumes its remnants, so
+            // the declaration is none (§4.3.6, §5.4.1; #1656, where both
+            // references refuse it at the attribute, at a `cssText` write, in a
+            // sheet and through `setProperty` alike).
             if (valid_declaration_name(declaration.name) &&
                 (!declaration.value.empty() || is_custom_property(declaration.name)) &&
-                !unmatched && !variable_call_invalid(declaration.value)) {
+                !unmatched && !variable_call_invalid(declaration.value) &&
+                !css_holds_bad_url_token(declaration.value)) {
                 out.push_back(std::move(declaration));
             }
         }
@@ -9077,12 +9280,11 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
     // Whether `current` ends in the function name `url`, an ident of its own:
     // a comment inside that function's parentheses is the url token's text.
     int url_depth = 0;
-    const auto current_ends_with_url = [&current] {
-        const std::size_t size = current.size();
-        if (size < 3) return false;
-        if (ascii_lower(current.substr(size - 3)) != "url") return false;
-        return size == 3 || !css_is_ident_char(current[size - 4]);
-    };
+    // A `<bad-url-token>` opens no frame of its own and its remnant ends at the next
+    // `)`, which is then reconsumed as the closer of the frame the url stood in
+    // (§4.3.6, §4.3.7; #1656, measured at `--x: var(--nope, url(a(b)); margin-top: …`).)
+    bool url_bad = false;
+    const auto current_ends_with_url = [&current] { return css_ends_in_url_function(current); };
     for (std::size_t i = 0; i < text.size(); ++i) {
         const char c = text[i];
         if (quote) {
@@ -9108,6 +9310,7 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
                 if (c == '\r' && i + 1 < text.size() && text[i + 1] == '\n') ++i;
                 current.clear();
                 url_depth = 0;
+                url_bad = false;
                 quote = 0;   // the newline closed the string, as a bad string
                 unmatched = false;
                 stray_brace = false;
@@ -9184,26 +9387,45 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             current += c;
             current += text[++i];
         } else if (c == '(') {
-            open.push_back('(');
-            if (current_ends_with_url()) ++url_depth;
+            // Inside an unquoted url( token a `(` is text, not a nest: the
+            // first `)` closes the token, braces and brackets inside it
+            // included (`--x: url(a(b); width: 40px` keeps its width in
+            // Chromium 158, Phase 1721). It is also the first character
+            // §4.3.6 gives a bad url token, which is why this scan marks the
+            // value with it and closes the outer frame at the remnant (1752).
+            if (url_depth > 0) {
+                url_bad = true;   // the address holds a `(`: the token is bad, no frame
+            } else {
+                open.push_back('(');
+                if (current_ends_with_url()) ++url_depth;
+            }
             current += c;
         } else if (c == ')') {
+            const bool closes_url = url_depth > 0;
             if (!open.empty() && open.back() == '(') open.pop_back();
             else if (shield) unmatched = true;
-            if (url_depth > 0) --url_depth;
+            if (closes_url) --url_depth;
+            if (closes_url && url_bad) {
+                url_bad = false;
+                if (!open.empty() && open.back() == '(') open.pop_back();
+                else if (shield) unmatched = true;
+            }
             current += c;
-        } else if (shield && c == '[') {
+        } else if (shield && c == '[' && url_depth == 0) {
             open.push_back('[');
             current += c;
-        } else if (shield && c == ']') {
+        } else if (shield && c == ']' && url_depth == 0) {
             if (!open.empty() && open.back() == '[') open.pop_back();
             else unmatched = true;
             current += c;
-        } else if (shield && c == '{') {
+        } else if (shield && c == '{' && url_depth == 0) {
             open.push_back('{');
             current += c;
         } else if (shield && c == '}') {
-            if (!open.empty() && open.back() == '{') {
+            if (url_depth > 0) {
+                // A brace inside an unquoted url( token is its text.
+                current += c;
+            } else if (!open.empty() && open.back() == '{') {
                 // The `{` block's own closer: part of the value.
                 open.pop_back();
                 current += c;
@@ -9215,6 +9437,7 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
                 // goes on after the brace and the list keeps its rest.
                 current.clear();
                 url_depth = 0;
+                url_bad = false;
                 unmatched = false;
                 stray_brace = false;
                 segment_start = i + 1;
@@ -9222,6 +9445,7 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
                 // The declaration's own closer, without it.
                 finish(false, i);
                 url_depth = 0;
+                url_bad = false;
                 segment_start = i + 1;
             } else {
                 // Inside an open function or bracket block: a stray token,
@@ -9232,7 +9456,7 @@ std::vector<RawDeclaration> parse_declarations(const std::string& text, bool che
             }
         } else if (c == ';' && open.empty()) {
             finish(false, i);
-            url_depth = 0;
+            url_depth = 0;            url_bad = false;
             segment_start = i + 1;
         } else {
             current += c;
@@ -10186,13 +10410,12 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
         char quote = 0;
         // An unquoted `url(`'s text is one token: a comment inside it is the
         // token's own text, not whitespace (`url(a/*q*/b)` is the url
-        // `a/*q*/b`, Chromium 158), so it is kept as written.
+        // `a/*q*/b`, Chromium 158), so it is kept as written. A `(` inside it makes
+        // the token bad and opens no frame, and the `)` that ends the remnant closes
+        // the frame the url stood in as well (§4.3.6, §4.3.7; #1656).
         int url_depth = 0;
-        const auto body_ends_with_url = [&body] {
-            if (body.size() < 3) return false;
-            if (ascii_lower(body.substr(body.size() - 3)) != "url") return false;
-            return body.size() == 3 || !css_is_ident_char(body[body.size() - 4]);
-        };
+        bool url_bad = false;
+        const auto body_ends_with_url = [&body] { return css_ends_in_url_function(body); };
         while (at < css.size()) {
             const char c = css[at++];
             if (quote) {
@@ -10216,23 +10439,44 @@ void parse_rules(const std::string& css, std::size_t& at, std::vector<SheetRuleP
                 body += c;
                 body += css[at++];
             } else if (c == '{') {
-                open.push_back('{');
+                // Inside an unquoted url( token a `{` is text, not a nest:
+                // pushing it here ran the block on into the next rules
+                // (`--x: url(a{b)` in one rule unmade the rules after it,
+                // Phase 1721).
+                if (url_depth == 0) open.push_back('{');
                 body += c;
             } else if (c == '(') {
-                open.push_back('(');
-                if (body_ends_with_url()) ++url_depth;
+                // The `(` of §4.3.6 inside an unquoted url is the first
+                // character of a bad url token and opens no frame of the
+                // value's own, which is how Phase 1721 reads it too.
+                if (url_depth > 0) {
+                    url_bad = true;
+                } else {
+                    open.push_back('(');
+                    if (body_ends_with_url()) ++url_depth;
+                }
                 body += c;
             } else if (c == '[') {
-                open.push_back('[');
+                if (url_depth == 0) open.push_back('[');
                 body += c;
             } else if (c == ')') {
+                const bool closes_url = url_depth > 0;
                 if (!open.empty() && open.back() == '(') open.pop_back();
-                if (url_depth > 0) --url_depth;
+                if (closes_url) --url_depth;
+                if (closes_url && url_bad) {
+                    url_bad = false;
+                    if (!open.empty() && open.back() == '(') open.pop_back();
+                }
                 body += c;
             } else if (c == ']') {
                 if (!open.empty() && open.back() == '[') open.pop_back();
                 body += c;
             } else if (c == '}') {
+                if (url_depth > 0) {
+                    // A brace inside an unquoted url( token is its text.
+                    body += c;
+                    continue;
+                }
                 // Only a `{` on top may close; a `}` under an open `(`
                 // or `[` is a token of what is being read, not the end.
                 if (!open.empty() && open.back() == '{') {
@@ -11830,9 +12074,46 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
 
     block.generated = pseudo_element == "before" || pseudo_element == "after";
     block.generated_after = pseudo_element == "after";
-    // A generated box has its originating element to inherit from; every
-    // other pseudo-element the reader computes (`::backdrop`) has nothing.
-    block.orphan = !pseudo_element.empty() && !block.generated;
+    // A generated box has its originating element to inherit from; so has a
+    // named pseudo-element of Phase 1763's set (CSS Pseudo-Elements 4 §1.1).
+    // `::backdrop` alone has nothing.
+    static const char* const kOriginInherited[] = {
+        "first-line", "first-letter", "selection", "marker", "placeholder",
+        "target-text", "column", "details-content", "file-selector-button", "grammar-error",
+        "spelling-error", "cue", "view-transition",
+    };
+    const bool named_pseudo = !pseudo_element.empty() &&
+        (std::find(std::begin(kOriginInherited), std::end(kOriginInherited), pseudo_element) !=
+             std::end(kOriginInherited) ||
+         pseudo_element.rfind("highlight(", 0) == 0);
+    block.origin_inherited = named_pseudo;
+    block.orphan = !pseudo_element.empty() && !block.generated && !named_pseudo;
+    // The three pseudo-elements whose author rules the browser applies only
+    // on the element kinds they belong to: `::placeholder` on the
+    // placeholder-capable controls (HTML: `input` of a text-entry type, and
+    // `textarea`), `::details-content` on a `details`, and
+    // `::file-selector-button` on an `input[type=file]` (Chromium 158,
+    // probed: on a `<p>` the same rules read nothing and the pseudo answers
+    // its user-agent style).
+    const bool pseudo_rule_applies = !named_pseudo ||
+        (pseudo_element != "placeholder" && pseudo_element != "details-content" &&
+         pseudo_element != "file-selector-button") ||
+        [&]() -> bool {
+            if (pseudo_element == "details-content") return element.tag_name() == "details";
+            if (pseudo_element == "file-selector-button")
+                return element.tag_name() == "input" && element.attribute("type") &&
+                       ascii_lower(*element.attribute("type")) == "file";
+            // `::placeholder`: a `textarea`, or an `input` whose type is one
+            // the placeholder attribute shows on (the default `text`
+            // included).
+            if (element.tag_name() == "textarea") return true;
+            if (element.tag_name() != "input") return false;
+            std::string type;
+            if (const std::string* t = element.attribute("type")) type = ascii_lower(*t);
+            static const char* const kTextEntry[] = {"text", "search", "url", "tel", "email", "password"};
+            if (type.empty()) return true;
+            return std::find(std::begin(kTextEntry), std::end(kTextEntry), type) != std::end(kTextEntry);
+        }();
     float viewport_width = 1024.0f;
     float viewport_height = 768.0f;
     float device_width = 1024.0f;
@@ -11862,6 +12143,25 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
                 {"background-color", "rgba(0, 0, 0, 0.1)", false},
             };
             for (const auto& declaration : ua) matched.push_back({-1, 0, &declaration});
+        } else if (named_pseudo) {
+            // The user-agent pseudo-element's own box, what the references
+            // answer for the named set (Chromium 158, probed -- Phase 1763):
+            // `::marker` and `::file-selector-button` are inline-blocks,
+            // `::cue` and `::view-transition` blocks, the rest inline; the
+            // three host-bound ones take their own box only where the host
+            // is one they apply to and read `inline` elsewhere, which is
+            // also the word for the names that are never host-bound.
+            static const std::vector<RawDeclaration> ua_inline = {{"display", "inline", false}};
+            static const std::vector<RawDeclaration> ua_block = {{"display", "block", false}};
+            static const std::vector<RawDeclaration> ua_inline_block = {{"display", "inline-block", false}};
+            const std::vector<RawDeclaration>* ua = &ua_inline;
+            if (pseudo_element == "marker") ua = &ua_inline_block;
+            else if (pseudo_element == "file-selector-button")
+                ua = pseudo_rule_applies ? &ua_inline_block : &ua_inline;
+            else if (pseudo_element == "cue" || pseudo_element == "view-transition") ua = &ua_block;
+            else if (pseudo_element == "placeholder") ua = pseudo_rule_applies ? &ua_block : &ua_inline;
+            else if (pseudo_element == "details-content") ua = pseudo_rule_applies ? &ua_block : &ua_inline;
+            for (const auto& declaration : *ua) matched.push_back({-1, 0, &declaration});
         }
     } else if (element.has_attribute("hidden") && !element.is_foreign()) {
         block.set("display", "none", false);
@@ -11954,7 +12254,18 @@ void compute_block(Realm& realm, const Element& element, Block& block, const Nod
             return;
         }
         // A pseudo-element's cascade takes only the selectors whose subject
-        // names it, and matches the originating element by the rest.
+        // names it, and matches the originating element by the rest. A
+        // host-bound pseudo-element's rules are no declarations on a host
+        // they do not belong to: `#p::placeholder` styles no `<p>` (Chromium
+        // 158, Phase 1763).
+        if (!pseudo_element.empty() && !pseudo_rule_applies &&
+            (pseudo_element == "placeholder" || pseudo_element == "details-content" ||
+             pseudo_element == "file-selector-button")) {
+            for (const auto& nested : rule.nested) {
+                if (nested) self(self, *nested, layer, css_layer);
+            }
+            return;
+        }
         const long specificity = pseudo_element.empty()
                                      ? rule.selector.matching_specificity(element, nullptr, tree_host, true)
                                      : rule.selector.matching_specificity_for_pseudo(element, pseudo_element,
@@ -13084,9 +13395,10 @@ double font_size_px(Realm& realm, const Element& element, const Block* own = nul
         return false;
     };
     bool done = false;
-    if (own && own->generated) {
+    if (own && (own->generated || own->origin_inherited)) {
         // A generated box's own declaration comes first, against its
-        // originating element's size (CSS Pseudo-Elements 4 §4.1).
+        // originating element's size (CSS Pseudo-Elements 4 §4.1); a named
+        // pseudo-element inherits the same way (Phase 1763).
         done = link(*own, element);
     }
     // Each ancestor is computed against its own tree root: the walk crosses
@@ -13178,9 +13490,10 @@ double font_weight_of(Realm& realm, const Element& element, const Block* own = n
         return false;
     };
     bool done = false;
-    if (own && own->generated) {
+    if (own && (own->generated || own->origin_inherited)) {
         // A generated box's own declaration comes first; its parent is its
-        // originating element, which the walk below starts at.
+        // originating element, which the walk below starts at. A named
+        // pseudo-element inherits the same way (Phase 1763).
         done = step(*own, element);
     }
     const Node* walked_root = nullptr;
@@ -13972,6 +14285,16 @@ Found declared_in(const Block& block, const std::string& name, std::string& valu
         // A shorthand the table takes apart answers for its longhand, as the
         // inline style does. One it does not take apart is unknown, as before.
         if (expanded_longhand(entry, name, value)) return Found::Yes;
+        // A shorthand the table knows whose text does not expand is a
+        // declaration the grammar refused, and it declares no longhand: the
+        // longhand keeps its initial (or inherited) value, which is what the
+        // browser answers (`background: red, none right bottom` computes `0%
+        // 0%` and `background: red blue` a transparent colour, Chromium 158).
+        // A var() the table cannot look through, or a shorthand it does not
+        // take apart, stays unknown: its longhands are not known.
+        if (find_inline_shorthand(entry.name) &&
+            ascii_lower(entry.value).find("var(") == std::string::npos)
+            continue;
         return Found::Unknown;
     }
     return Found::No;
@@ -14099,6 +14422,72 @@ double query_container_width_px(Realm& realm, const Element& at, const Block& bl
     return -1.0;
 }
 
+// The block size a query container's `height` gives it, resolved as the
+// cascade's `fast_height_px` resolves it (task 876): the mirror of
+// `query_container_width_px` on the block axis -- a length as written, or a
+// percentage of its containing block's own block size, each read up the
+// tree, the initial containing block being the viewport. `auto` is not read
+// (the block size is then indefinite). What that leaves unresolved is -1.
+double query_container_height_px(Realm& realm, const Element& at, const Block& block, int depth) {
+    if (depth > 32) return -1.0;
+    std::string height;
+    const bool have = declared_in(block, "height", height) == Found::Yes;
+    std::shared_ptr<Node> keep;
+    const Element* parent = parent_element_of(at, keep);
+    const auto containing = [&]() -> double {
+        if (!parent) {
+            std::shared_ptr<Document> doc = at.owner_document();
+            return doc ? double(doc->viewport_height()) : 768.0;
+        }
+        Block up;
+        compute_block(realm, *parent, up, tree_root_of(*parent), {}, tree_host_of(*parent), true);
+        return query_container_height_px(realm, *parent, up, depth + 1);
+    };
+    // A block size is definite only when the box declares one; `height:
+    // auto` leaves it indefinite, and a size query against an indefinite size
+    // is one no query container is selected for (CSS Containment 3 §4.2,
+    // CSS Conditional 5 §5.4). This differs from `query_container_width_px`:
+    // an inline size `auto` is definite for a block box; a block size `auto`
+    // is not.
+    if (!have) return -1.0;
+    std::string value = ascii_lower(height);
+    while (!value.empty() && std::isspace(static_cast<unsigned char>(value.back()))) value.pop_back();
+    while (!value.empty() && std::isspace(static_cast<unsigned char>(value.front()))) value.erase(value.begin());
+    if (!value.empty() && value.back() == '%') {
+        try {
+            const double pct = std::stod(value.substr(0, value.size() - 1));
+            const double base = containing();
+            return (base >= 0.0) ? base * pct / 100.0 : -1.0;
+        } catch (...) { return -1.0; }
+    }
+    if (value.empty() || value == "auto" || value == "normal" || value == "none"
+        || value == "min-content" || value == "max-content" || value == "fit-content") {
+        return -1.0;
+    }
+    double px = 0;
+    if (length_px(realm, at, value, px)) return px;
+    return -1.0;
+}
+
+// Whether a query container supports block-size queries: `container-type:
+// size`. `inline-size` supports inline-size queries only (CSS Containment 3
+// §4.2), so a condition with a block feature does not select it (CSS
+// Conditional 5 §5.4).
+bool block_query_container(const Block& block) {
+    std::string value;
+    if (declared_in(block, "container-type", value) == Found::Yes) {
+        return ascii_lower(value) == "size";
+    }
+    if (declared_in(block, "container", value) != Found::Yes) return false;
+    const std::string lower = ascii_lower(value);
+    // A `size` type in the shorthand; `inline-size` is not one. The type is
+    // the part after the `/`, if the shorthand writes one.
+    const size_t slash = lower.find('/');
+    const std::string_view type = slash == std::string_view::npos ? std::string_view(lower)
+                                                                  : std::string_view(lower).substr(slash + 1);
+    return type.find("size") != std::string_view::npos && type.find("inline-size") == std::string_view::npos;
+}
+
 bool container_rule_evaluates(Realm& realm, const SheetRule& rule, const Element& element) {
     // The prelude is read by the same parser the cascade uses, so that the
     // two readers of a container query cannot answer differently: a name
@@ -14112,7 +14501,11 @@ bool container_rule_evaluates(Realm& realm, const SheetRule& rule, const Element
         // for every feature in it, and none is selected when a feature is
         // one this engine cannot evaluate: the condition is unknown, and an
         // `or` beside an operand that is true does not make it true.
-        if (q.has_condition && !container_condition_known(q.condition)) continue;
+        // Whether this condition asks for the block size decides which
+        // ancestors are valid query containers and what this reader has to
+        // read (CSS Conditional 5 §5.4, §6.1).
+        const bool needs_block = container_condition_has_block_axis(q.condition);
+        if (q.has_condition && !container_condition_known(q.condition, needs_block)) continue;
         const Node* walked_root = nullptr;
         const Element* walked_host = tree_host_of(element);
         for (const Element* at = parent_element_of(element, keep); at; at = parent_element_of(*at, keep)) {
@@ -14128,16 +14521,25 @@ bool container_rule_evaluates(Realm& realm, const SheetRule& rule, const Element
                 if (!q.name.empty() && query_container_has_name(block, q.name)) return true;
                 continue;
             }
-            if (!inline_query_container(block)) continue;
+            // The query container must be valid for every feature of the
+            // condition: a block-axis feature needs `container-type: size`
+            // (CSS Conditional 5 §5.4), and a size feature is answered by
+            // either (an inline-size feature by either too).
+            const bool container_ok = needs_block ? block_query_container(block)
+                                                  : inline_query_container(block);
+            if (!container_ok) continue;
             if (!q.name.empty() && !query_container_has_name(block, q.name)) continue;
             // The nearest query container of that name decides this condition;
             // a farther one is not tried, but the next condition of the list
             // may name another.
-            // The width the container's box has: a length, a percentage of
-            // its containing block, or `auto` (finding 1275).
+            // The two sizes the container's box has: a length, a percentage of
+            // its containing block, or `auto` (finding 1275, task 876).
             const double px = query_container_width_px(realm, *at, block, 0);
+            const double block_px = needs_block ? query_container_height_px(realm, *at, block, 0) : 0.0;
             if (px >= 0
-                && container_condition_result(q.condition, static_cast<float>(px)) == ContainerResult::True) {
+                && container_condition_result(q.condition, static_cast<float>(px),
+                                              /*block_known=*/needs_block,
+                                              static_cast<float>(block_px)) == ContainerResult::True) {
                 return true;
             }
             break;
@@ -14358,6 +14760,122 @@ std::string length_clamped_to_zero(const std::string& text) {
     if (at == text.size() || text.substr(at) != "px") return text;
     if (number >= 0.0) return text;
     return "0px";
+}
+
+// One part's component on its axis: a near edge keeps the length it
+// offsets by -- a calc among them evaluated where it holds no percentage
+// (`calc(10px + 1px)` is `11px`) -- and a far one is measured from the
+// other side (`right 10px` is `calc(100% - 10px)`, `right 0px` is `100%`,
+// `right 10%` is `90%`, `right 125%` is `-25%`); a bare edge is its own
+// percentage (`left` is `0%`) and a centre is `50%` (Chromium 158,
+// probed).
+std::string position_axis_component(Realm& realm, const Element& subject, const Element& from,
+                                   const Block& block, const PositionPart& part) {
+    if (part.edge.empty()) return "50%";  // a centre
+    const bool near_edge = part.edge == "left" || part.edge == "top";
+    if (!part.has_length) return near_edge ? "0%" : "100%";
+    std::string length = part.length;
+    std::string normalized;
+    if (normalize_length(length, normalized)) length = normalized;
+    const bool percent = !length.empty() && length.back() == '%';
+    const bool math = is_function_value(length, "calc") || is_function_value(length, "min") ||
+                      is_function_value(length, "max") || is_function_value(length, "clamp");
+    const bool has_percent = length.find('%') != std::string::npos;
+    // A calc that holds no percentage is one length: the browser answers
+    // its value (`calc(10px + 1px)` is `11px`).
+    const auto evaluate = [&]() -> std::string {
+        if (!math || has_percent) return std::string();
+        const double value = resolve_math_with_basis(length, 0.0, root_font_size(realm, from),
+                                                     font_size_px(realm, from, &block));
+        return std::isfinite(value) ? px_text(value) : std::string();
+    };
+    if (near_edge) {
+        if (!percent) {
+            const std::string evaluated = evaluate();
+            if (!evaluated.empty()) return evaluated;
+        }
+        return length;
+    }
+    // A far edge is measured from the other side. Zero of any kind is the
+    // edge itself (`right 0px` is `100%`, Chromium 158); a percentage is
+    // its own arithmetic (`right 10%` is `90%`, `right 125%` is `-25%`);
+    // a length is the calc the difference writes.
+    if (percent) {
+        std::size_t at = 0;
+        double number = 0;
+        if (!parse_css_number(length, at, number)) return std::string();
+        return format_number(100.0 - number) + "%";
+    }
+    const std::string evaluated = evaluate();
+    if (!evaluated.empty()) {
+        if (evaluated == "0px") return "100%";
+        return "calc(100% - " + evaluated + ")";
+    }
+    if (length == "0px" || length == "0") return "100%";
+    return "calc(100% - " + length + ")";
+}
+
+// One entry of a computed `<position>` list: the three- and four-word
+// edge-offset forms resolve to the two components the browser answers
+// (`left 10px top 20px` is `10px 20px`, `center left 10px` is `10px
+// 50%`). False for a walk that is no position, where the value is
+// refused and the initial stands.
+bool computed_position_entry(Realm& realm, const Element& subject, const Element& from,
+                            const Block& block, const std::string& item, int depth,
+                            std::string& out) {
+    const std::vector<std::string> words = split_components(ascii_lower(trim(item)));
+    if (words.size() < 3 || words.size() > 4) return false;
+    std::vector<PositionPart> parts;
+    if (!position_parts_parse(words, parts)) return false;
+    const PositionPart* horizontal = nullptr;
+    const PositionPart* vertical = nullptr;
+    for (const PositionPart& part : parts) {
+        if (part.axis == 1) horizontal = &part;
+        else if (part.axis == 2) vertical = &part;
+    }
+    if (!horizontal || !vertical) return false;
+    out = position_axis_component(realm, subject, from, block, *horizontal) + " " +
+          position_axis_component(realm, subject, from, block, *vertical);
+    return true;
+}
+
+// One axis of a computed position, what `background-position-x` and
+// `-y` answer: a bare edge is its own percentage, an edge with a length
+// offsets by it (`right 10px` is `calc(100% - 10px)`, Chromium 158), a
+// lone length keeps itself, and `center` is `50%`. An axis the walk does
+// not name keeps the text as it was written.
+std::string computed_position_axis(Realm& realm, const Element& subject, const Element& from,
+                                  const Block& block, const std::string& value, bool horizontal) {
+    const std::vector<std::string> words = split_components(ascii_lower(trim(value)));
+    const auto axis_of = [](const std::string& word) {
+        if (word == "left" || word == "right") return 1;
+        if (word == "top" || word == "bottom") return 2;
+        if (word == "center") return 0;
+        return -1;
+    };
+    if (words.size() == 1) {
+        const int axis = axis_of(words[0]);
+        if (axis == 1 || axis == 2) {
+            const bool near_edge = words[0] == "left" || words[0] == "top";
+            return near_edge ? "0%" : "100%";
+        }
+        if (axis == 0) return "50%";
+        std::string normalized;
+        if (normalize_length(words[0], normalized)) return normalized;
+        return words[0];
+    }
+    if (words.size() == 2 && axis_of(words[0]) >= 1 && axis_of(words[0]) <= 2 &&
+        axis_of(words[1]) < 0 && is_length_percentage(words[1])) {
+        const int axis = axis_of(words[0]);
+        if ((axis == 1) != horizontal) return value;  // an edge of the other axis
+        PositionPart part;
+        part.axis = axis;
+        part.edge = words[0];
+        part.has_length = true;
+        part.length = words[1];
+        return position_axis_component(realm, subject, from, block, part);
+    }
+    return value;
 }
 
 std::string resolved(Realm& realm, const Element& subject, const Element& from, const Block& block,
@@ -14790,26 +15308,27 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
                 continue;
             }
             if (name == "mask-position") {
-                // A four-part position is one offset per axis: a near edge
-                // keeps its length (`left 10px` is `10px`) and a far one is
-                // measured from the other side (`right 10px` is
-                // `calc(100% - 10px)`, `right 0px` is `100%`) -- which is what
-                // Chromium 158 answers, and what its `background-position`
-                // does too.
+                // A four-part position is one offset per axis, resolved the
+                // way `background-position` resolves its own: a near edge
+                // keeps its length (`left 10px` is `10px`), a far one is
+                // measured from the other side (`right 10px` is `calc(100% -
+                // 10px)`, a percentage its own arithmetic, `right 10%` is
+                // `90%` -- Chromium 158). The walk is the four-word form
+                // only: a three-word one is no mask position (the store
+                // refuses it).
                 const auto words = split_components(one);
-                if (words.size() == 4) {
-                    const auto offset = [](const std::string& edge, const std::string& length) {
-                        if (edge != "right" && edge != "bottom") return length;
-                        if (length == "0px" || length == "0%" || length == "0") return std::string("100%");
-                        return "calc(100% - " + length + ")";
-                    };
-                    std::string x, y;
-                    for (std::size_t k = 0; k + 1 < words.size(); k += 2) {
-                        if (words[k] == "left" || words[k] == "right") x = offset(words[k], words[k + 1]);
-                        else y = offset(words[k], words[k + 1]);
+                std::vector<PositionPart> parts;
+                if (words.size() == 4 && position_parts_parse(words, parts)) {
+                    const PositionPart* horizontal = nullptr;
+                    const PositionPart* vertical = nullptr;
+                    for (const PositionPart& part : parts) {
+                        if (part.axis == 1) horizontal = &part;
+                        else if (part.axis == 2) vertical = &part;
                     }
-                    if (!x.empty() && !y.empty()) {
-                        computed_entries.push_back(x + " " + y);
+                    if (horizontal && vertical) {
+                        computed_entries.push_back(
+                            position_axis_component(realm, subject, from, block, *horizontal) + " " +
+                            position_axis_component(realm, subject, from, block, *vertical));
                         continue;
                     }
                 }
@@ -14842,6 +15361,15 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         }
         return join_strings(computed, ", ");
     }
+    if (name == "background-position-x" || name == "background-position-y") {
+        // One axis of the position, as its own longhand: the browser computes
+        // the edge offset (`background-position-x: right 10px` is `calc(100%
+        // - 10px)`, Chromium 158). A list is not this answer's; a value the
+        // axis grammar does not name keeps the text it was written in.
+        if (value.find(',') != std::string::npos) return value;
+        return computed_position_axis(realm, subject, from, block, value, name == "background-position-x");
+    }
+
     if (name == "object-position") {
         // Phase 1552: one `<position>`, computed as Chromium computes one --
         // `center` is `50% 50%`, `left 10px` is `0% 10px`, and a far edge is
@@ -14859,6 +15387,26 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         }
     }
     if (name == "background-position") {
+        // A position the block holds as single axes composes from them: the
+        // x and the y the block declares, `0%` where an axis is missing
+        // (`background-position-x: right` computes the pair `100% 0%`,
+        // Chromium 158). A list on either axis is the layer machinery's, not
+        // this compose.
+        if (!background_list_done) {
+            const Entry* position_x = block.find("background-position-x");
+            const Entry* position_y = block.find("background-position-y");
+            if ((position_x || position_y) &&
+                (!position_x || position_x->value.find(',') == std::string::npos) &&
+                (!position_y || position_y->value.find(',') == std::string::npos)) {
+                const std::string x_text = position_x
+                    ? computed_position_axis(realm, subject, from, block, position_x->value, true)
+                    : std::string("0%");
+                const std::string y_text = position_y
+                    ? computed_position_axis(realm, subject, from, block, position_y->value, false)
+                    : std::string("0%");
+                return x_text + " " + y_text;
+            }
+        }
         // A background layer always has a position: the declaration may leave
         // it out (`background: none, none red`), and the computed value is then
         // the initial one on every layer, which is what Chromium 158 answers
@@ -14884,6 +15432,22 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
             if (word == "bottom") { axis = 2; percent = "100%"; return true; }
             return false;
         };
+        // A length the pair carries is the text the store keeps, but a calc
+        // that holds no percentage is one length: the browser answers its
+        // value unwrapped (`calc(10px + 1px) center` computes `11px 50%`,
+        // Chromium 158). One that holds a percentage waits for the box and
+        // keeps its calc (`calc(10% + 5px) center` computes `calc(10% + 5px)
+        // 50%`).
+        const auto position_length_word = [&](const std::string& word) -> std::string {
+            std::string normalized;
+            if (!normalize_length(word, normalized)) return word;
+            const bool math = is_function_value(normalized, "calc") || is_function_value(normalized, "min") ||
+                              is_function_value(normalized, "max") || is_function_value(normalized, "clamp");
+            if (!math || normalized.find('%') != std::string::npos) return normalized;
+            const double evaluated = resolve_math_with_basis(normalized, 0.0, root_font_size(realm, from),
+                                                             font_size_px(realm, from, &block));
+            return std::isfinite(evaluated) ? px_text(evaluated) : normalized;
+        };
         const std::vector<std::string> items = split_top_level_commas(lower);
         std::string joined;
         for (const auto& item : items) {
@@ -14892,8 +15456,15 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
             int axis = 0;
             std::string percent;
             if (words.size() == 1) {
-                // One keyword names its own axis and centres the other.
-                if (!axis_word(words[0], axis, percent)) return value;
+                // One keyword names its own axis and centres the other; one
+                // length is the x offset and the y centres (`10px` is `10px
+                // 50%`, Chromium 158).
+                if (!axis_word(words[0], axis, percent)) {
+                    if (!is_length_percentage(words[0])) return value;
+                    joined += joined.empty() ? "" : ", ";
+                    joined += position_length_word(words[0]) + " 50%";
+                    continue;
+                }
                 joined += joined.empty() ? "" : ", ";
                 joined += axis == 2 ? "50% " + percent : percent + " 50%";
                 continue;
@@ -14944,18 +15515,21 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
                         vertical = second_percent;
                     }
                 } else {
-                    horizontal = first_word ? first_percent : words[0];
-                    vertical = second_word ? second_percent : words[1];
+                    horizontal = first_word ? first_percent : position_length_word(words[0]);
+                    vertical = second_word ? second_percent : position_length_word(words[1]);
                 }
                 joined += joined.empty() ? "" : ", ";
                 joined += horizontal + " " + vertical;
                 continue;
             }
-            // Four parts keep the two-edge form they were written in.
+            // The three- and four-word edge-offset forms resolve to the two
+            // components the browser answers (`left 10px top 20px` is `10px
+            // 20px`, `right 10% bottom 20px` is `90% calc(100% - 20px)`); a
+            // walk that is no position is a declaration the browser refuses,
+            // and the entry answers the initial value.
             std::string one;
-            for (const auto& word : words) {
-                if (!one.empty()) one += " ";
-                one += axis_word(word, axis, percent) ? percent : word;
+            if (!computed_position_entry(realm, subject, from, block, item, depth, one)) {
+                one = "0% 0%";
             }
             joined += joined.empty() ? "" : ", ";
             joined += one;
@@ -15072,9 +15646,10 @@ std::string resolved(Realm& realm, const Element& subject, const Element& from, 
         CssColor cc;
         if (lower.find("currentcolor") != std::string::npos) {
             std::string cc_str = "rgb(0, 0, 0)";
-            if (name == "color" && block.generated) {
+            if (name == "color" && (block.generated || block.origin_inherited)) {
                 // A generated box's parent is its originating element, which
-                // is asked for its own block.
+                // is asked for its own block; a named pseudo-element
+                // inherits the same way (Phase 1763).
                 Block own_block;
                 compute_block(realm, from, own_block, tree_root_of(from));
                 cc_str = computed_value(realm, from, own_block, "color", depth + 1);
@@ -15823,7 +16398,8 @@ std::string computed_longhand(Realm& realm, const Element& element, const Block&
         // node is the shadow root the step crossed.
         const Node* walked_root = nullptr;
         const Element* walked_host = tree_host_of(element);
-        for (const Element* at = block.generated ? &element : parent_element_of(element, next); at;
+        for (const Element* at = (block.generated || block.origin_inherited) ? &element
+                                                                            : parent_element_of(element, next); at;
              at = parent_element_of(*at, next)) {
             keep = next;
             if (!walked_root || (keep && dynamic_cast<const ShadowRoot*>(keep.get()))) {
@@ -16402,6 +16978,7 @@ double measure_generated(const GeneratedFont& font, const std::string& text) {
     return FontRenderer::instance().measure_text(text, static_cast<float>(font.size), font.weight, font.family,
                                                  font.italic, font.kerning, 5, true, false, font.ligature_flags,
                                                  FontRenderer::kDfltScriptTag,
+                                                 /*script_context_danda=*/0u,
                                                  /*letter_spacing=*/0.0f, /*word_spacing=*/0.0f,
                                                  font.caps_flags, font.lang);
 }
@@ -18167,7 +18744,8 @@ struct StyleState : JsExotic {
         // length, nothing to read back — and the block keeps what it held before
         // the write (CSSOM §5.2, CSS Syntax 3 §5.3.5, CSS Variables 1 §3;
         // finding N).
-        if (script_value_refused(text) || variable_call_invalid(text)) return;
+        if (script_value_refused(text) || variable_call_invalid(text) ||
+            css_holds_bad_url_token(text)) return;  // §4.3.6's bad url token, #1656
         const std::string before = block.text(true);
         // The text is not the whole store: a `mask-image` written over a
         // two-layer `mask` gives the same text back (`mask: none, none`) and a

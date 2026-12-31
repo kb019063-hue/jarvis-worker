@@ -944,6 +944,292 @@ def parse_ts_independently(data: bytes) -> dict:
     return out
 
 
+def parse_ps_independently(data: bytes) -> dict:
+    """An independent MPEG-PS walk, from ISO/IEC 13818-1 §2.5 and
+    ISO/IEC 11172-1 §2.3/§2.4 written against the specifications
+    rather than the engine: pack headers in both dialects with their
+    SCR and mux rate, system headers with their bounds and per-stream
+    buffer entries, the program stream map's stream types (its CRC
+    read past, not checked, as ffmpeg's demuxer does), and PES
+    packets located by their lengths — stuffing skipped, the MPEG-2
+    header and the MPEG-1 buffer/stamp header decoded, the PTS/DTS
+    stamps read. A PES packet whose length is 0 is refused
+    Unsupported, as the engine refuses it."""
+    out: dict = {"status": "Ok", "error": "", "packs": 0, "packs_mpeg1": 0,
+                 "packs_mpeg2": 0, "mux_rate": 0, "first_scr": 0, "last_scr": 0,
+                 "system_headers": 0, "rate_bound": 0, "audio_bound": 0,
+                 "video_bound": 0, "padding_bytes": 0, "has_psm": False,
+                 "psm_version": -1, "tracks": []}
+    if len(data) < 5 or data[:3] != b"\x00\x00\x01" or data[3] != 0xBA \
+            or not ((data[4] & 0xC0) == 0x40 or (data[4] & 0xF0) == 0x20):
+        out["status"] = "NotMpegPs"
+        out["error"] = "the bytes do not open with a pack header start code"
+        return out
+
+    class Bits:
+        def __init__(self, buf):
+            self.buf = buf
+            self.at = 0
+
+        def get(self, nbits):
+            value = 0
+            for _ in range(nbits):
+                if self.at // 8 >= len(self.buf):
+                    return None
+                value = (value << 1) | ((self.buf[self.at // 8] >> (7 - self.at % 8)) & 1)
+                self.at += 1
+            return value
+
+        def marker(self):
+            return self.get(1) == 1
+
+    def stamp(v):
+        if len(v) < 5 or not (v[0] & 1 and v[2] & 1 and v[4] & 1):
+            return None
+        return (((v[0] >> 1) & 0x07) << 30) | (v[1] << 22) | \
+               (((v[2] >> 1) & 0x7F) << 15) | (v[3] << 7) | ((v[4] >> 1) & 0x7F)
+
+    def malformed(message):
+        out["status"] = "Malformed"
+        out["error"] = message
+        return out
+
+    type_kind = {0x01: "video", 0x02: "video", 0x10: "video", 0x1B: "video",
+                 0x24: "video", 0x03: "audio", 0x04: "audio", 0x0F: "audio",
+                 0x11: "audio", 0x81: "audio"}
+    tracks: dict = {}
+    bounds: dict = {}
+
+    def track_for(stream_id):
+        track = tracks.get(stream_id)
+        if track is None:
+            kind = "video" if 0xE0 <= stream_id <= 0xEF else \
+                   ("audio" if 0xC0 <= stream_id <= 0xDF else "data")
+            track = {"stream_id": stream_id, "kind": kind, "stream_type": None,
+                     "samples": [], "buffer": None}
+            tracks[stream_id] = track
+        return track
+
+    total_len = len(data)
+    pos = 0
+    while pos < total_len:
+        if total_len - pos < 4 or data[pos:pos + 3] != b"\x00\x00\x01":
+            return malformed(f"expected a start code at offset {pos}")
+        code = data[pos + 3]
+        if code == 0xBA:
+            if total_len - pos < 5:
+                return malformed(f"a pack header at offset {pos} is truncated")
+            discriminator = data[pos + 4]
+            is_mpeg2 = (discriminator & 0xC0) == 0x40
+            if not is_mpeg2 and (discriminator & 0xF0) != 0x20:
+                return malformed(f"the pack header at offset {pos} opens with neither an "
+                                 "MPEG-2 nor an MPEG-1 identifier")
+            fixed = 14 if is_mpeg2 else 12
+            if total_len - pos < fixed:
+                return malformed(f"a pack header at offset {pos} is truncated")
+            bits = Bits(data[pos + 4:pos + fixed])
+            if is_mpeg2:
+                bits.get(2)
+                scr_top = bits.get(3)
+                ok = bits.marker()
+                scr_mid = bits.get(15)
+                ok = ok and bits.marker()
+                scr_low = bits.get(15)
+                ok = ok and bits.marker()
+                bits.get(9)
+                ok = ok and bits.marker()
+                mux_rate = bits.get(22)
+                ok = ok and bits.marker() and bits.marker()
+                bits.get(5)
+                stuffing = bits.get(3)
+            else:
+                bits.get(4)
+                scr_top = bits.get(3)
+                ok = bits.marker()
+                scr_mid = bits.get(15)
+                ok = ok and bits.marker()
+                scr_low = bits.get(15)
+                ok = ok and bits.marker() and bits.marker()
+                mux_rate = bits.get(22)
+                ok = ok and bits.marker()
+                stuffing = 0
+            if not ok or None in (scr_top, scr_mid, scr_low, mux_rate, stuffing):
+                return malformed(f"a pack header marker bit is not set at offset {pos}")
+            header_size = fixed + stuffing
+            if pos + header_size > total_len:
+                return malformed(f"a pack header and its stuffing at offset {pos} run past the file")
+            scr = (scr_top << 30) | (scr_mid << 15) | scr_low
+            if out["packs"] == 0:
+                out["first_scr"] = scr
+                out["mux_rate"] = mux_rate
+            out["last_scr"] = scr
+            out["packs"] += 1
+            out["packs_mpeg2" if is_mpeg2 else "packs_mpeg1"] += 1
+            pos += header_size
+            continue
+        if code == 0xBB:
+            if total_len - pos < 6:
+                return malformed(f"a system header at offset {pos} is truncated")
+            header_length = int.from_bytes(data[pos + 4:pos + 6], "big")
+            if pos + 6 + header_length > total_len:
+                return malformed(f"a system header at offset {pos} runs past the file")
+            if header_length < 6 or (header_length - 6) % 3 != 0:
+                return malformed(f"a system header at offset {pos} is not whole entries")
+            bits = Bits(data[pos + 6:pos + 6 + header_length])
+            ok = bits.marker()
+            rate_bound = bits.get(22)
+            ok = ok and bits.marker()
+            audio_bound = bits.get(6)
+            bits.get(1); bits.get(1); bits.get(1); bits.get(1)
+            ok = ok and bits.marker()
+            video_bound = bits.get(5)
+            bits.get(1); bits.get(7)
+            if not ok or None in (rate_bound, audio_bound, video_bound):
+                return malformed(f"a system header marker bit is not set at offset {pos}")
+            out["rate_bound"] = rate_bound
+            out["audio_bound"] = audio_bound
+            out["video_bound"] = video_bound
+            out["system_headers"] += 1
+            while bits.at < header_length * 8:
+                stream_id = bits.get(8)
+                entry_flags = bits.get(2)
+                scale = bits.get(1)
+                bound = bits.get(13)
+                if None in (stream_id, entry_flags, scale, bound) or entry_flags != 3:
+                    return malformed(f"a system header stream entry at offset {pos} is not whole")
+                bounds[stream_id] = (scale, bound)
+            pos += 6 + header_length
+            continue
+        if code == 0xBC:
+            if total_len - pos < 6:
+                return malformed(f"a program stream map at offset {pos} is truncated")
+            map_length = int.from_bytes(data[pos + 4:pos + 6], "big")
+            if pos + 6 + map_length > total_len:
+                return malformed(f"a program stream map at offset {pos} runs past the file")
+            if map_length < 10:
+                return malformed(f"a program stream map at offset {pos} is shorter than its fixed part and CRC")
+            current = (data[pos + 6] & 0x80) != 0
+            version = data[pos + 6] & 0x1F
+            if (data[pos + 7] & 0x01) == 0:
+                return malformed(f"a program stream map marker bit is not set at offset {pos}")
+            info_length = int.from_bytes(data[pos + 8:pos + 10], "big")
+            at = pos + 10 + info_length + 2
+            entries_end = pos + 6 + map_length - 4
+            if at > entries_end:
+                return malformed(f"a program stream map's descriptors at offset {pos} run past the map")
+            while at < entries_end:
+                if entries_end - at < 4:
+                    return malformed(f"a program stream map entry at offset {pos} runs past the map")
+                stream_type = data[at]
+                stream_id = data[at + 1]
+                es_info = int.from_bytes(data[at + 2:at + 4], "big")
+                at += 4 + es_info
+                if at > entries_end:
+                    return malformed(f"a program stream map entry at offset {pos} runs past the map")
+                if current:
+                    track = track_for(stream_id)
+                    track["stream_type"] = stream_type
+                    track["kind"] = type_kind.get(stream_type, "data")
+            if current:
+                out["has_psm"] = True
+                out["psm_version"] = version
+            pos += 6 + map_length
+            continue
+        if code in (0xBE, 0xBF):
+            if total_len - pos < 6:
+                return malformed(f"a packet at offset {pos} is truncated")
+            length = int.from_bytes(data[pos + 4:pos + 6], "big")
+            if pos + 6 + length > total_len:
+                return malformed(f"a packet at offset {pos} runs past the file")
+            if code == 0xBE:
+                out["padding_bytes"] += length
+            pos += 6 + length
+            continue
+        if code == 0xB9:
+            pos += 4
+            continue
+        if not ((0xC0 <= code <= 0xDF) or (0xE0 <= code <= 0xEF) or code in (0xBD, 0xFD)):
+            return malformed(f"unexpected start code 0x{code:02x} at offset {pos}")
+        if total_len - pos < 6:
+            return malformed(f"a PES packet at offset {pos} is truncated")
+        pes_length = int.from_bytes(data[pos + 4:pos + 6], "big")
+        if pes_length == 0:
+            out["status"] = "Unsupported"
+            out["error"] = (f"a PES packet on stream 0x{code:02x} at offset {pos} "
+                            "has an unbounded length (0)")
+            return out
+        end = pos + 6 + pes_length
+        if end > total_len:
+            return malformed(f"a PES packet on stream 0x{code:02x} at offset {pos} runs past the file")
+        p = pos + 6
+        while p < end and data[p] == 0xFF:
+            p += 1
+        if p >= end:
+            return malformed(f"a PES header on stream 0x{code:02x} at offset {pos} is all stuffing bytes")
+        sample = {"offset": pos, "pes_size": 6 + pes_length}
+        header_byte = data[p]
+        if (header_byte & 0xC0) == 0x80:
+            if end - p < 3:
+                return malformed(f"a PES header on stream 0x{code:02x} at offset {pos} is truncated")
+            flags = data[p + 1]
+            header_data_length = data[p + 2]
+            header_end = p + 3 + header_data_length
+            if header_end > end:
+                return malformed(f"a PES header on stream 0x{code:02x} at offset {pos} runs past its PES packet")
+            if flags & 0x80:
+                if header_data_length < 5:
+                    return malformed(f"a PES header on stream 0x{code:02x} flags a PTS its header cannot hold")
+                value = stamp(data[p + 3:p + 8])
+                if value is None:
+                    return malformed(f"a PTS stamp on stream 0x{code:02x} is not a stamp")
+                sample["pts"] = value
+                if flags & 0x40:
+                    if header_data_length < 10:
+                        return malformed(f"a PES header on stream 0x{code:02x} flags a DTS its header cannot hold")
+                    value = stamp(data[p + 8:p + 13])
+                    if value is None:
+                        return malformed(f"a DTS stamp on stream 0x{code:02x} is not a stamp")
+                    sample["dts"] = value
+            sample["payload_size"] = end - header_end
+        else:
+            if (header_byte & 0xC0) == 0x40:
+                if end - p < 2:
+                    return malformed(f"a PES header on stream 0x{code:02x} at offset {pos} is truncated")
+                p += 2
+                if p >= end:
+                    return malformed(f"a PES header on stream 0x{code:02x} at offset {pos} ends inside its buffer field")
+                header_byte = data[p]
+            if (header_byte & 0xE0) == 0x20:
+                if end - p < 5:
+                    return malformed(f"a PES header on stream 0x{code:02x} at offset {pos} is truncated")
+                value = stamp(data[p:p + 5])
+                if value is None:
+                    return malformed(f"a PTS stamp on stream 0x{code:02x} is not a stamp")
+                sample["pts"] = value
+                p += 5
+                if header_byte & 0x10:
+                    if end - p < 5:
+                        return malformed(f"a PES header on stream 0x{code:02x} at offset {pos} is truncated")
+                    value = stamp(data[p:p + 5])
+                    if value is None:
+                        return malformed(f"a DTS stamp on stream 0x{code:02x} is not a stamp")
+                    sample["dts"] = value
+                    p += 5
+            elif header_byte == 0x0F:
+                p += 1
+            else:
+                return malformed(f"a PES header on stream 0x{code:02x} at offset {pos} "
+                                 "does not open with a recognised header byte")
+            sample["payload_size"] = end - p
+        track_for(code)["samples"].append(sample)
+        pos = end
+    for track in tracks.values():
+        if track["stream_id"] in bounds:
+            track["buffer"] = bounds[track["stream_id"]]
+    out["tracks"] = list(tracks.values())
+    return out
+
+
 def probe_media(binary: Path, media_path: str, pcm_out: "str | None" = None):
     cmd = [str(binary.parent / "media_check"), "--probe-media", media_path]
     if pcm_out is not None:
@@ -1274,13 +1560,14 @@ def verify_demux(binary: Path, corpus: dict, quiet: bool = False) -> tuple[int, 
                 check(f"{fx['name']} engine duration floor",
                       int(kv.get("duration_ns") or 0) >= exp["duration_ns_at_least"],
                       f"probe {kv.get('duration_ns')} vs manifest floor {exp['duration_ns_at_least']}")
-            # The decode is refused for every MPEG audio layer, and the probe
-            # says so with its recorded reason, before any file is written.
+            # Without an output path the probe writes nothing and says so;
+            # the decode itself is graded just below.
             check(f"{fx['name']} pcm refused", kv.get("pcm_written") == "0" and bool(kv.get("pcm_refused")),
                   f"probe said pcm_written={kv.get('pcm_written')}, pcm_refused={kv.get('pcm_refused')!r}")
-            # The decode: layers I and II decode to planar float PCM through
-            # the WAVE path's contract; layer III stays refused with its
-            # recorded reason. The manifest records ffmpeg's own decode (the
+            # The decode: every layer decodes to planar float PCM through
+            # the WAVE path's contract (Layer III in the low-sampling
+            # extension stays refused with its recorded reason). The
+            # manifest records ffmpeg's own decode (the
             # sample count and the interleaved s16 md5, from the generator's
             # PyAV run at build time); where the wheel exists, the engine's
             # PCM is converted to s16 and compared sample against sample,
@@ -1333,8 +1620,11 @@ def verify_demux(binary: Path, corpus: dict, quiet: bool = False) -> tuple[int, 
                             a = struct.unpack("<%dh" % n, engine_s16[:2 * n])
                             b = struct.unpack("<%dh" % n, pd["bytes"][:2 * n])
                             diff = max((abs(x - y) for x, y in zip(a, b)), default=0)
-                            check(f"{fx['name']} decode frames vs ffmpeg", pd["samples"] == dec["pcm_frames"],
-                                  f"ffmpeg {pd['samples']} vs manifest {dec['pcm_frames']}")
+                            # pcm_frames counts frames per channel (the engine's
+                            # num_frames); ffmpeg's interleaved count spans channels.
+                            check(f"{fx['name']} decode frames vs ffmpeg",
+                                  pd["samples"] // chans == dec["pcm_frames"],
+                                  f"ffmpeg {pd['samples'] // chans} per channel vs manifest {dec['pcm_frames']}")
                             check(f"{fx['name']} decode difference bound",
                                   diff <= dec["max_diff_bound"],
                                   f"engine vs ffmpeg max |s16 diff| {diff}, bound {dec['max_diff_bound']}")
@@ -1465,6 +1755,146 @@ def verify_demux(binary: Path, corpus: dict, quiet: bool = False) -> tuple[int, 
                 check(f"{fx['name']} pyav packets", pd is not None and pd["packets"] == want,
                       f"ffmpeg demuxed {pd['packets'] if pd else None}, manifest says {want}")
 
+        elif exp["container"] == "mpegps":
+            ind = parse_ps_independently(data)
+            check(f"{fx['name']} independent status", ind.get("status") == exp["status"],
+                  f"independent parser said {ind.get('status')}: {ind.get('error', '')}")
+            if exp["status"] != "Ok":
+                reason = kv.get("reason", "")
+                check(f"{fx['name']} reason", exp.get("reason_contains", "") in reason,
+                      f"probe said {reason!r}, manifest wants {exp.get('reason_contains')!r}")
+                continue
+            for field in ("packs", "packs_mpeg1", "packs_mpeg2", "mux_rate", "first_scr",
+                          "last_scr", "system_headers", "rate_bound", "audio_bound",
+                          "video_bound", "padding_bytes"):
+                if field in exp:
+                    check(f"{fx['name']} engine {field}", kv.get(field) == str(exp[field]),
+                          f"probe {kv.get(field)} vs manifest {exp[field]}")
+                    check(f"{fx['name']} independent {field}", ind.get(field) == exp[field],
+                          f"independent parser {ind.get(field)} vs manifest {exp[field]}")
+            if "has_psm" in exp:
+                check(f"{fx['name']} engine has psm", kv.get("has_psm") == str(exp["has_psm"]),
+                      f"probe {kv.get('has_psm')} vs manifest {exp['has_psm']}")
+                check(f"{fx['name']} independent has psm",
+                      (1 if ind.get("has_psm") else 0) == exp["has_psm"],
+                      f"independent parser {ind.get('has_psm')} vs manifest {exp['has_psm']}")
+            if "psm_version" in exp:
+                check(f"{fx['name']} engine psm version", kv.get("psm_version") == str(exp["psm_version"]),
+                      f"probe {kv.get('psm_version')} vs manifest {exp['psm_version']}")
+                check(f"{fx['name']} independent psm version", ind.get("psm_version") == exp["psm_version"],
+                      f"independent parser {ind.get('psm_version')} vs manifest {exp['psm_version']}")
+            check(f"{fx['name']} engine tracks", kv.get("tracks") == str(exp["tracks"]),
+                  f"probe {kv.get('tracks')} vs manifest {exp['tracks']}")
+            check(f"{fx['name']} independent tracks", len(ind.get("tracks", [])) == exp["tracks"],
+                  f"independent parser saw {len(ind.get('tracks', []))}")
+            trk = ind["tracks"][0]
+            check(f"{fx['name']} engine track stream id",
+                  kv.get("track0_stream_id") == str(exp["track0_stream_id"]),
+                  f"probe {kv.get('track0_stream_id')} vs manifest {exp['track0_stream_id']}")
+            check(f"{fx['name']} independent track stream id", trk["stream_id"] == exp["track0_stream_id"],
+                  f"independent parser {trk['stream_id']} vs manifest {exp['track0_stream_id']}")
+            check(f"{fx['name']} engine track kind", kv.get("track0_kind") == exp["track0_kind"],
+                  f"probe {kv.get('track0_kind')!r} vs manifest {exp['track0_kind']!r}")
+            check(f"{fx['name']} independent track kind", trk["kind"] == exp["track0_kind"],
+                  f"independent parser {trk['kind']!r} vs manifest {exp['track0_kind']!r}")
+            check(f"{fx['name']} engine codec", kv.get("track0_codec") == exp["track0_codec"],
+                  f"probe {kv.get('track0_codec')!r} vs manifest {exp['track0_codec']!r}")
+            check(f"{fx['name']} engine samples", kv.get("track0_samples") == str(exp["track0_samples"]),
+                  f"probe {kv.get('track0_samples')} vs manifest {exp['track0_samples']}")
+            check(f"{fx['name']} independent samples", len(trk["samples"]) == exp["track0_samples"],
+                  f"independent parser counted {len(trk['samples'])}")
+            if "track0_buffer_bound" in exp:
+                check(f"{fx['name']} engine buffer bound",
+                      kv.get("track0_buffer_bound") == str(exp["track0_buffer_bound"]),
+                      f"probe {kv.get('track0_buffer_bound')} vs manifest {exp['track0_buffer_bound']}")
+                check(f"{fx['name']} independent buffer bound",
+                      (trk.get("buffer") is not None) == bool(exp["track0_buffer_bound"]),
+                      f"independent parser buffer {trk.get('buffer')} vs manifest {exp['track0_buffer_bound']}")
+                if exp["track0_buffer_bound"] == 1 and "track0_buffer_scale" in exp:
+                    check(f"{fx['name']} engine buffer scale",
+                          kv.get("track0_buffer_scale") == str(exp["track0_buffer_scale"]),
+                          f"probe {kv.get('track0_buffer_scale')} vs manifest {exp['track0_buffer_scale']}")
+                    check(f"{fx['name']} independent buffer scale",
+                          trk["buffer"][0] == exp["track0_buffer_scale"],
+                          f"independent parser {trk['buffer'][0]} vs manifest {exp['track0_buffer_scale']}")
+                    check(f"{fx['name']} engine buffer size",
+                          kv.get("track0_buffer_size") == str(exp["track0_buffer_size"]),
+                          f"probe {kv.get('track0_buffer_size')} vs manifest {exp['track0_buffer_size']}")
+                    check(f"{fx['name']} independent buffer size",
+                          trk["buffer"][1] == exp["track0_buffer_size"],
+                          f"independent parser {trk['buffer'][1]} vs manifest {exp['track0_buffer_size']}")
+            if "sample0_offset" in exp:
+                check(f"{fx['name']} engine sample0 offset",
+                      kv.get("track0_sample0_offset") == str(exp["sample0_offset"]),
+                      f"probe {kv.get('track0_sample0_offset')} vs manifest {exp['sample0_offset']}")
+                check(f"{fx['name']} independent sample0 offset",
+                      trk["samples"][0]["offset"] == exp["sample0_offset"],
+                      f"independent parser {trk['samples'][0]['offset']} vs manifest {exp['sample0_offset']}")
+                check(f"{fx['name']} engine sample0 pes size",
+                      kv.get("track0_sample0_pes_size") == str(exp["sample0_pes_size"]),
+                      f"probe {kv.get('track0_sample0_pes_size')} vs manifest {exp['sample0_pes_size']}")
+                check(f"{fx['name']} independent sample0 pes size",
+                      trk["samples"][0]["pes_size"] == exp["sample0_pes_size"],
+                      f"independent parser {trk['samples'][0]['pes_size']} vs manifest {exp['sample0_pes_size']}")
+                check(f"{fx['name']} engine sample0 payload size",
+                      kv.get("track0_sample0_payload_size") == str(exp["sample0_payload_size"]),
+                      f"probe {kv.get('track0_sample0_payload_size')} vs manifest {exp['sample0_payload_size']}")
+                check(f"{fx['name']} independent sample0 payload size",
+                      trk["samples"][0]["payload_size"] == exp["sample0_payload_size"],
+                      f"independent parser {trk['samples'][0]['payload_size']} vs manifest {exp['sample0_payload_size']}")
+            if "sample0_has_pts" in exp:
+                check(f"{fx['name']} engine sample0 has pts",
+                      kv.get("track0_sample0_has_pts") == str(exp["sample0_has_pts"]),
+                      f"probe {kv.get('track0_sample0_has_pts')} vs manifest {exp['sample0_has_pts']}")
+                check(f"{fx['name']} independent sample0 has pts",
+                      ("pts" in trk["samples"][0]) == bool(exp["sample0_has_pts"]),
+                      f"independent parser sample {trk['samples'][0]} vs manifest {exp['sample0_has_pts']}")
+            if "sample0_pts" in exp:
+                check(f"{fx['name']} engine sample0 pts",
+                      kv.get("track0_sample0_pts") == str(exp["sample0_pts"]),
+                      f"probe {kv.get('track0_sample0_pts')} vs manifest {exp['sample0_pts']}")
+                check(f"{fx['name']} independent sample0 pts",
+                      trk["samples"][0].get("pts") == exp["sample0_pts"],
+                      f"independent parser {trk['samples'][0].get('pts')} vs manifest {exp['sample0_pts']}")
+            if "sample0_has_dts" in exp:
+                check(f"{fx['name']} engine sample0 has dts",
+                      kv.get("track0_sample0_has_dts") == str(exp["sample0_has_dts"]),
+                      f"probe {kv.get('track0_sample0_has_dts')} vs manifest {exp['sample0_has_dts']}")
+                check(f"{fx['name']} independent sample0 has dts",
+                      ("dts" in trk["samples"][0]) == bool(exp["sample0_has_dts"]),
+                      f"independent parser sample {trk['samples'][0]} vs manifest {exp['sample0_has_dts']}")
+            if "sample0_dts" in exp:
+                check(f"{fx['name']} engine sample0 dts",
+                      kv.get("track0_sample0_dts") == str(exp["sample0_dts"]),
+                      f"probe {kv.get('track0_sample0_dts')} vs manifest {exp['sample0_dts']}")
+                check(f"{fx['name']} independent sample0 dts",
+                      trk["samples"][0].get("dts") == exp["sample0_dts"],
+                      f"independent parser {trk['samples'][0].get('dts')} vs manifest {exp['sample0_dts']}")
+            if "sampleN_pts" in exp:
+                check(f"{fx['name']} engine sampleN has pts",
+                      kv.get("track0_sampleN_pts") == str(exp["sampleN_pts"]),
+                      f"probe {kv.get('track0_sampleN_pts')} vs manifest {exp['sampleN_pts']}")
+            if "sampleN_pts_value" in exp:
+                check(f"{fx['name']} engine sampleN pts",
+                      kv.get("track0_sampleN_pts_value") == str(exp["sampleN_pts_value"]),
+                      f"probe {kv.get('track0_sampleN_pts_value')} vs manifest {exp['sampleN_pts_value']}")
+                check(f"{fx['name']} independent sampleN pts",
+                      trk["samples"][-1].get("pts") == exp["sampleN_pts_value"],
+                      f"independent parser {trk['samples'][-1].get('pts')} vs manifest {exp['sampleN_pts_value']}")
+            if "decode" in exp:
+                dec = exp["decode"]
+                check(f"{fx['name']} decode written",
+                      kv.get("pcm_written") == ("1" if dec["pcm_written"] else "0"),
+                      f"probe pcm_written={kv.get('pcm_written')}, reason {kv.get('pcm_refused', '')!r}")
+                check(f"{fx['name']} decode refusal reason",
+                      dec["reason_contains"] in kv.get("pcm_refused", ""),
+                      f"probe {kv.get('pcm_refused', '')!r} vs manifest {dec['reason_contains']!r}")
+            if pyav is not None and fx.get("pyav_opens"):
+                pd = pyav_demux(str(root_path))
+                want = exp.get("pyav_packets", exp["track0_samples"])
+                check(f"{fx['name']} pyav packets", pd is not None and pd["packets"] == want,
+                      f"ffmpeg demuxed {pd['packets'] if pd else None}, manifest says {want}")
+
     # The fuzz half: deterministic byte flips must never crash the parsers.
     import random
     rng = random.Random(1464)
@@ -1508,6 +1938,10 @@ def run_corpus(binary: Path, corpus_path: Path, strict: bool = False, quiet: boo
     if ts_manifest.exists():
         corpus.setdefault("demux_fixtures", {"fixtures": []})["fixtures"].extend(
             json.loads(ts_manifest.read_text(encoding="utf-8"))["fixtures"])
+    ps_manifest = ROOT / "tests" / "conformance" / "media_demux_ps.json"
+    if ps_manifest.exists():
+        corpus.setdefault("demux_fixtures", {"fixtures": []})["fixtures"].extend(
+            json.loads(ps_manifest.read_text(encoding="utf-8"))["fixtures"])
     cases = corpus["cases"]
     wav_uri = make_pcm_wav_data_uri()
     script_src = build_probe_script(cases, wav_uri)

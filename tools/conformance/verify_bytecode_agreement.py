@@ -1577,22 +1577,91 @@ AGREES: list[Case] = [
     Case("(function f(a=gc(),b=()=>a,x){gc();return a.alive_cells>=0&&b()===a&&arguments.length===3&&arguments[2]===77})(undefined,undefined,77)", "GC during default expression preserves %args, closures, and unmapped arguments"),
     Case("(function(a){gc();a=9;gc();return arguments[0]+':'+a})(1)", "mapped arguments preserves live cell across GC"),
     Case("(function(x){return (0,eval)('1+2')+':'+x})(99)", "indirect eval inside function remains compilable"),
-]
-
-# Whole methods/classes are not yet compiled; the compiler-body test is not
-# evidence that these end-to-end scripts run on the VM.
-SUPER_REFUSES: list[Case] = [
+    # Phase 1727: classes, super/[[HomeObject]], and private members.
+    # Former SUPER_REFUSES entries:
     Case("class A{m(){delete super.x}} new A().m()", "class method delete super"),
     Case("class A{m(){delete super[null.boom]}} new A().m()", "computed key must not run"),
     Case("class A{static m(){delete super.x}} A.m()", "static method delete super"),
     Case("var o={m(){delete super.x}};o.m()", "object method delete super"),
+    # Object literal [[HomeObject]] / super:
+    Case("var b={x:10,get y(){return this.v+1},m(k){return this.v+k}};var o={__proto__:b,v:5,m(){return super.x+super.y+super.m(2)}};o.m()", "object literal super read, getter, and method"),
+    Case("var o={__proto__:{x:1},m(){return ()=>super.x}};o.m()()", "arrow captures HomeObject for super"),
+    Case("var o={__proto__:{set s(v){this.got=v}},m(){super.s=9;return this.got}};o.m()", "super property write invokes prototype setter with receiver"),
+    Case("var o={__proto__:{x:5},m(){super.x=99;return [o.x,Object.getPrototypeOf(o).x].join(',')}};o.m()", "super property write defines on receiver without mutating prototype"),
+    Case("var b={};Object.defineProperty(b,'r',{value:1,writable:false});var o={__proto__:b,m(){'use strict';try{super.r=2;return 'ok'}catch(e){return e.name}}};o.m()", "strict super write to readonly data property throws TypeError"),
+    Case("var b={x:3};var o={__proto__:b,m(){var s='';var k={toString(){s+='k';return 'x'}};var r=(super[k]+=4);return [s,r,o.x,b.x].join(',')}};o.m()", "super computed compound converts key on read and write"),
+    Case("var b={x:0};var o={__proto__:b,m(){super.x||=7;super.x&&=9;super.z??=11;return [o.x,o.z].join(',')}};o.m()", "super logical assignments"),
+    Case("var b={x:4};var o={__proto__:b,m(){var s='';var k={toString(){s+='k';return 'x'}};var p=super[k]++;return [s,p,o.x,b.x].join(',')}};o.m()", "super postfix update returns old numeric value"),
+    Case("var o={__proto__:null,m(){try{return super.x}catch(e){return e.name}}};o.m()", "null super base throws TypeError on read"),
+    Case("var o={__proto__:null,m(){var hit=0;try{super[hit++,'x']}catch(e){return hit+':'+e.name}}};o.m()", "null super base evaluates computed key before throwing"),
+    Case("var o={__proto__:null,m(){var rhs=0;try{super.x=(rhs++,1)}catch(e){return rhs+':'+e.name}}};o.m()", "null super base evaluates RHS before throwing on simple write"),
+    Case("var b1={x:1},b2={x:2},o={__proto__:b1,m(){return super.x}};var r1=o.m();Object.setPrototypeOf(o,b2);r1+':'+o.m()", "super follows dynamic prototype mutation"),
+    Case("var sk=Symbol('k');var o={__proto__:{[sk](x){return this.v+x}},v:3,[sk](x){return super[sk](x)*10}};o[sk](4)", "symbol-keyed super method call"),
+    Case("var o={__proto__:{x:7},get g(){return super.x},set g(v){super.x=v}};o.g=9;[o.g,o.x].join(',')", "object literal getter and setter with super"),
+    # Classes, extends, super(), derived constructor semantics:
+    Case("class A{constructor(x){this.x=x}m(){return this.x*2}} new A(7).m()", "basic class declaration constructor and method"),
+    Case("class B{constructor(x){this.x=x}m(){return this.x+1}} class D extends B{constructor(x){super(x);this.y=x+10}m(){return super.m()+':'+this.y}} new D(5).m()", "derived class constructor super() and super.m()"),
+    Case("class B{constructor(x){this.x=x}} class D extends B{} new D(9).x", "synthesized default derived constructor forwards arguments"),
+    Case("class B{constructor(){this.v=1}} class D extends B{constructor(){try{return this.v}catch(e){return {err:e.name}}}} new D().err", "derived constructor this before super throws ReferenceError"),
+    Case("class B{constructor(){this.v=1}} class D extends B{constructor(a=this.v){super()}} try{new D()}catch(e){e.name}", "derived constructor default parameter this TDZ throws ReferenceError"),
+    Case("class B{constructor(x){this.x=x}} class D extends B{constructor(a=(super(4),this.x+1)){this.a=a}} new D().a", "super() inside derived constructor parameter default binds this"),
+    Case("class B{constructor(x){this.x=x}} class D extends B{constructor(){(()=>super(8))()}} new D().x", "arrow calling super() inside derived constructor binds outer this"),
+    Case("class B{} class D extends B{constructor(){try{return 42}catch(e){return {}}}} try{new D()}catch(e){e.name}", "derived constructor primitive return throws TypeError in caller"),
+    Case("class B{} class D extends B{constructor(){return {custom:1}}} new D().custom", "derived constructor object return without super()"),
+    Case("class B{} class D extends B{constructor(){return}} try{new D()}catch(e){e.name}", "derived constructor undefined return without super() throws ReferenceError"),
+    Case("class B{constructor(){this.n=(this.n||0)+1}} class D extends B{constructor(){super();try{super()}catch(e){this.err=e.name}}} var d=new D();[d.n,d.err].join(',')", "duplicate super() runs parent constructor then throws ReferenceError"),
+    Case("class B{} class D extends B{constructor(){var s=0;try{delete super[s++]}catch(e){return {s:s,e:e.name}}}} var r=new D();r.s+':'+r.e", "delete super[expr] in derived constructor checks this TDZ before expr"),
+    Case("class A extends null{constructor(){return {ok:1}}} new A().ok", "class extends null returns explicit object"),
+    Case("class A extends null{constructor(){super()}} try{new A()}catch(e){e.name}", "class extends null throws TypeError on super()"),
+    Case("try{(class A extends 123{})}catch(e){e.name}", "class extends non-constructor throws TypeError"),
+    Case("try{(class A extends (()=>{}) {})}catch(e){e.name}", "class extends arrow throws TypeError"),
+    Case("try{(class A extends (function(){}).bind(null) {})}catch(e){e.name}", "class extends bound function missing prototype throws TypeError"),
+    Case("class A{} try{A()}catch(e){e.name}", "named class invoked without new throws TypeError"),
+    Case("const C=class{}; try{C()}catch(e){e.name+':'+C.name}", "anonymous class expression invoked without new and named C"),
+    Case("class A{constructor(){this.nt=new.target}} class B extends A{} [new A().nt===A,new B().nt===B,Reflect.construct(A,[],B).nt===B].join(',')", "new.target and Reflect.construct across class hierarchy"),
+    Case("class List extends Array{sum(){return this.reduce((a,b)=>a+b,0)}} var l=new List(1,2,3);[l instanceof List,l instanceof Array,l.length,l.sum(),new List(3).hasOwnProperty(0)].join(',')", "class extends Array preserves length, methods, and holes"),
+    Case("class MyErr extends Error{} var e=new MyErr('boom');[e instanceof MyErr,e instanceof Error,e.message].join(',')", "class extends Error"),
+    Case("class A{static s(){return 1}} class B{static s(){return 2}} class C extends A{static g(){return super.s()}} var x=C.g();Object.setPrototypeOf(C,B);x+':'+C.g()", "static method super follows dynamic constructor prototype"),
+    Case("class A{constructor(a,b){this.s=a+b}} var B=A.bind(null,10);class D extends B{constructor(x){super(x);this.y=1}} var d=new D(5);[d instanceof D,d instanceof A,d.s,d.y].join(',')", "class extends bound constructor"),
+    Case("var P=new Proxy(class{constructor(x){this.x=x}},{});class D extends P{y=2} var d=new D(3);d.x+':'+d.y", "class extends Proxy constructor"),
+    # Descriptors, TDZ, naming, fields, static blocks:
+    Case("class A{m(){} get g(){return 1} set g(v){} static sm(){} static get sg(){return 2} static set sg(v){}} var d1=Object.getOwnPropertyDescriptor(A,'prototype');var d2=Object.getOwnPropertyDescriptor(A.prototype,'constructor');var d3=Object.getOwnPropertyDescriptor(A.prototype,'m');var d4=Object.getOwnPropertyDescriptor(A.prototype,'g');var d5=Object.getOwnPropertyDescriptor(A,'sm');var d6=Object.getOwnPropertyDescriptor(A,'sg');[d1.writable,d1.enumerable,d1.configurable,d2.writable,d2.enumerable,d2.configurable,d3.writable,d3.enumerable,d3.configurable,typeof d4.get,typeof d4.set,d4.enumerable,d4.configurable,d5.writable,d5.enumerable,typeof d6.get,typeof d6.set].join(',')", "class prototype, constructor, method, and accessor descriptors"),
+    Case("{var r;try{new A()}catch(e){r=e.name}class A{} r}", "block class declaration TDZ"),
+    Case("class C{static m(){try{C=1;return 'ok'}catch(e){return e.name}}} C.m()", "class inner name binding is immutable const"),
+    Case("var k=Symbol('tag');var o1={a:class{static name(){}}};var o2={[k]:class{static name(){}}};var o3={[k]:class{static name='f'}};[typeof o1.a.name,o2[k].name,o3[k].name].join(',')", "class SetFunctionName vs static method and static field name"),
+    Case("class C{static get [Symbol.toStringTag](){return 'C'}} C.toString().indexOf('class C')===0", "Function.prototype.toString preserves class source"),
+    Case("try{(class A{static ['proto'+'type']=1})}catch(e){e.name}", "computed static field named prototype throws TypeError"),
+    Case("class B{static sm(){return 10} m(){return 20}} class D extends B{static a=1;static{this.b=this.a+super.sm()}static c=()=>super.sm()+this.b;f=super.m()+1;g=()=>super.m()+this.f} var d=new D();[D.a,D.b,D.c(),d.f,d.g()].join(',')", "static fields, static blocks, instance fields, and super in arrows"),
+    Case("class A{f=Object.freeze(this);g=1} try{new A()}catch(e){e.name}", "public field on frozen instance throws TypeError"),
+    Case("var traps=[];var P=class{constructor(){return new Proxy({},{defineProperty(t,k,d){traps.push(k);return Reflect.defineProperty(t,k,d)}})}};class D extends P{x=42} new D();traps.join(',')", "public field on Proxy invokes defineProperty trap"),
+    Case("var sk=Symbol('fn');class A{[sk]=()=>{};a=function(){}} var a=new A();[a[sk].name,a.a.name].join(',')", "instance field initializers infer computed symbol and static names"),
+    Case("class A{x=new.target;static s=new.target} [new A().x,A.s].map(v=>String(v)).join(',')", "new.target is undefined inside instance and static field initializers"),
+    # Private members, #in, accessor fields, nested shadowing, GC, cross-engine:
+    Case("class A{#x=10;static #s=20;get #y(){return this.#x+1}set #y(v){this.#x=v}#m(d){return this.#y+d}run(){return [this.#m(5),(this.#y=30),this.#x,A.#s,#x in this,#s in A,#x in {}].join(',')}} new A().run()", "private fields, methods, accessors, static private, and #in"),
+    Case("class A{#x=1;check(o){try{return o.#x}catch(e){return e.name}}} new A().check({})+':'+new A().check(null)", "private read missing brand or null throws TypeError"),
+    Case("class A{#x=1;write(o){try{o.#x=2;return 'ok'}catch(e){return e.name}}} new A().write({})+':'+new A().write(null)", "private write missing brand or null throws TypeError"),
+    Case("class A{#m(){} tryWrite(){try{this.#m=1;return 'ok'}catch(e){return e.name}}} new A().tryWrite()", "writing private method throws TypeError"),
+    Case("class A{get #g(){return 1} tryWrite(){try{this.#g=2;return 'ok'}catch(e){return e.name}}} new A().tryWrite()", "writing getter-only private accessor throws TypeError"),
+    Case("class A{#x=1;inc(){this.#x+=4;return [this.#x++,this.#x,++this.#x].join(',')}} new A().inc()", "private compound assignment and updates"),
+    Case("class A{#x=0;log(){this.#x||=5;this.#x&&=8;return this.#x}} new A().log()", "private logical assignments"),
+    Case("class A{#x=0;#y=0;destr(){[this.#x,this.#y]=[3,4];({a:this.#x}={a:9});return this.#x+this.#y}} new A().destr()", "array and object destructuring assignment to private members"),
+    Case("class A{#x=0;run(){var out=[];for(this.#x of [10,20])out.push(this.#x);return out.join(',')}} new A().run()", "for-of target private member"),
+    Case("class A{#x=1;inPrim(){try{return #x in 1}catch(e){return e.name}}} new A().inPrim()", "private #in on primitive throws TypeError"),
+    Case("class A{f=Object.freeze(this);#x=7;getX(){return this.#x}} new A().getX()", "private field installs on frozen instance"),
+    Case("class Outer{#a=1;#b=2;test(){class Inner{#a=10;read(o){return this.#a+':'+o.#b}}return new Inner().read(this)}} new Outer().test()", "nested class shadows #a and reads outer #b"),
+    Case("class A{accessor x=1;static accessor y=2} var a=new A();var r1=a.x+':'+A.y;a.x=5;A.y=9;r1+'|'+a.x+':'+A.y", "auto-accessor class fields desugar to private backing slots"),
+    Case("function mk(){return class{#x=1;get(){return this.#x}}} var C1=mk(),C2=mk();var c1=new C1(),c2=new C2();try{c1.get.call(c2)}catch(e){e.name}", "two evaluations of one class expression have distinct private brands"),
+    Case("class A{static #s=1;static getS(){return this.#s}} class B extends A{} try{B.getS()}catch(e){e.name}", "subclass does not inherit static private brand"),
+    Case("class B{constructor(a){this.a=a}} class D extends B{x=(gc(),this.a+1);constructor(a){super((gc(),a*2))}} var d=new D(6);d.a+':'+d.x", "GC during super() arguments and field initializers"),
+    Case("var AstBase=(0,eval)('(class{constructor(x){this.x=x}f=9})');class VmSub extends AstBase{g=3} var s=new VmSub(4);[s.x,s.f,s.g].join(',')", "VM subclass extends AST base class"),
 ]
 
 # The compiler refuses these. Kept here so the count of what is left has a
 # number, and so the day one of them starts working shows up as a failure
 # rather than as silence.
 REFUSES: list[Case] = [
-    *SUPER_REFUSES,
+    # Four `delete super` cases moved to AGREES in Phase 1727 alongside classes,
+    # super/[[HomeObject]], and private members.
     # Eight cases left this list on 4 December 2026, when Phase 747 made a
     # duplicate lexical declaration a parse-time SyntaxError. Each named a name
     # twice — `catch([a]){let a=3}` and its six relatives — so the **parser**

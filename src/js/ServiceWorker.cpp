@@ -24,7 +24,10 @@
 // (transfer lists included) and materializes at the receiver, and a
 // worker enumerates its window clients with clients.matchAll/get.
 //
-// Persistence (step 6) is not here: registrations live for the process.
+// Persistence (step 6): when the host sets a directory, registrations
+// are written under it (one directory per origin) on every change and
+// read back at startup, respawning persisted workers from their saved
+// bytes; caches persist alongside (CacheStorage.cpp).
 
 #include "litebird/js/ServiceWorker.hpp"
 #include "litebird/js/CacheStorage.hpp"
@@ -43,6 +46,9 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <filesystem>
+#include <fstream>
+#include <system_error>
 #include <map>
 #include <mutex>
 #include <thread>
@@ -179,6 +185,17 @@ struct SWWorkerRecord {
     // comparison an update makes (step 4). Guarded by `mutex`.
     std::vector<std::string> import_urls;
     std::string import_bytes;
+    // The imports as (URL, bytes) pairs: what a restart replays
+    // instead of refetching (step 6). `imports` is what this worker
+    // pulled in; `restored_imports` is what a restored worker was
+    // given to replay, consumed in order by importScripts.
+    std::vector<std::pair<std::string, std::string>> imports;
+    std::vector<std::pair<std::string, std::string>> restored_imports;
+    size_t restored_import_next{0};
+    // "" for a fresh worker; for one restored from disk, the state it
+    // comes back in ("activated" or "installed") -- its install (and
+    // activate) already happened before the restart.
+    std::string restored_state;
     std::string state{"installing"};   // the spec's six, minus activations
     bool skip_waiting{false};
     bool claim{false};
@@ -282,6 +299,10 @@ SWRegistry& sw_registry() {
     return registry;
 }
 
+// Step 6: rewrite one origin's registration file from memory (a no-op
+// when persistence is off). Defined with the load side, below.
+void persist_origin_registrations(const std::string& origin_key);
+
 std::shared_ptr<SWRegistrationRecord> find_registration(const std::string& origin,
                                                         const std::string& scope_url) {
     auto& registry = sw_registry();
@@ -342,14 +363,19 @@ std::shared_ptr<SWContainerState> get_or_create_container_state(
 }
 
 bool erase_registration(const std::shared_ptr<SWRegistrationRecord>& record) {
-    auto& registry = sw_registry();
-    std::lock_guard<std::mutex> lock(registry.mutex);
-    const auto it = registry.by_origin.find(record->origin_key);
-    if (it == registry.by_origin.end()) return false;
-    auto& regs = it->second;
-    const auto before = regs.size();
-    regs.erase(std::remove(regs.begin(), regs.end(), record), regs.end());
-    return regs.size() != before;
+    bool removed = false;
+    {
+        auto& registry = sw_registry();
+        std::lock_guard<std::mutex> lock(registry.mutex);
+        const auto it = registry.by_origin.find(record->origin_key);
+        if (it == registry.by_origin.end()) return false;
+        auto& regs = it->second;
+        const auto before = regs.size();
+        regs.erase(std::remove(regs.begin(), regs.end(), record), regs.end());
+        removed = regs.size() != before;
+    }
+    if (removed) persist_origin_registrations(record->origin_key);
+    return removed;
 }
 
 // ------------------------------------------------------- wrappers & events
@@ -981,7 +1007,29 @@ void sw_thread_main(std::shared_ptr<SWWorkerRecord> worker,
                 ictx.bypass_service_worker = true;
                 ictx.mode = RequestMode::NoCors;
                 const std::string absolute = parsed.href(true);
-                const auto resp = ResourceLoader::load_for_page(absolute, ictx);
+                // A worker restored from disk (step 6) replays the
+                // imports it saved before the restart instead of
+                // refetching them; the saved bytes are its identity.
+                bool replayed = false;
+                std::string saved_body;
+                {
+                    std::lock_guard<std::mutex> lock(worker->mutex);
+                    if (worker->restored_import_next < worker->restored_imports.size() &&
+                        worker->restored_imports[worker->restored_import_next].first == absolute) {
+                        saved_body = worker->restored_imports[worker->restored_import_next].second;
+                        ++worker->restored_import_next;
+                        replayed = true;
+                    }
+                }
+                ResourceResponse resp;
+                if (replayed) {
+                    resp.success = true;
+                    resp.status_code = 200;
+                    resp.content_type = "text/javascript";
+                    resp.body = saved_body;
+                } else {
+                    resp = ResourceLoader::load_for_page(absolute, ictx);
+                }
                 if (!resp.success || resp.status_code >= 400)
                     js_throw_error(JsErrorKind::Error,
                                    "NetworkError: Failed to execute 'importScripts' on 'WorkerGlobalScope': " +
@@ -997,6 +1045,7 @@ void sw_thread_main(std::shared_ptr<SWWorkerRecord> worker,
                     std::lock_guard<std::mutex> lock(worker->mutex);
                     worker->import_urls.push_back(absolute);
                     worker->import_bytes += "\n" + absolute + "\n" + resp.body;
+                    if (!replayed) worker->imports.emplace_back(absolute, resp.body);
                 }
                 interp.run(resp.body);
             }
@@ -1459,6 +1508,7 @@ void sw_thread_main(std::shared_ptr<SWWorkerRecord> worker,
                 record->installing = nullptr;
             }
             set_worker_state(worker, "activated");
+            persist_origin_registrations(record->origin_key);
             resolve_skip_promises(worker);
             if (previous && previous != worker) {
                 make_worker_redundant(previous, record);
@@ -1642,6 +1692,13 @@ void sw_thread_main(std::shared_ptr<SWWorkerRecord> worker,
         return;
     }
 
+    if (!worker->restored_state.empty()) {
+        // Restored from disk (step 6): this worker already went
+        // through install (and activate, if it is the active one)
+        // before the restart, so evaluating its script is all that
+        // happens -- the lifecycle does not run again.
+        set_worker_state(worker, worker->restored_state);
+    } else {
     // Install, as the first task after evaluation.
     loop.post_task([worker, record, &dispatch_to_script, &begin_activation]() {
         auto ev = std::make_shared<LifecycleEvent>();
@@ -1664,13 +1721,19 @@ void sw_thread_main(std::shared_ptr<SWWorkerRecord> worker,
             {
                 std::lock_guard<std::mutex> lock(record->mutex);
                 if (activate_now) {
-                    record->installing = nullptr;
+                    // The installing slot clears when activation
+                    // settles and the worker becomes active (the
+                    // spec's order): until then this worker is still
+                    // the registration's installing worker, state
+                    // "activating" -- clearing here would leave a
+                    // window with no worker in any slot at all.
                 } else {
                     replaced_waiting = record->waiting;
                     record->waiting = worker;
                     record->installing = nullptr;
                 }
             }
+            persist_origin_registrations(record->origin_key);
             if (replaced_waiting && replaced_waiting != worker)
                 make_worker_redundant(replaced_waiting, record);
             if (activate_now) {
@@ -1681,6 +1744,7 @@ void sw_thread_main(std::shared_ptr<SWWorkerRecord> worker,
         };
         dispatch_to_script("install", ev);
     });
+    }
 
     // Pump this worker's loop until it is told to stop, as a dedicated
     // worker's thread does.
@@ -1716,6 +1780,230 @@ std::shared_ptr<SWWorkerRecord> make_worker(const std::shared_ptr<SWRegistration
     worker->registration = record;
     return worker;
 }
+// ------------------------------------------------------- persistence
+// (step 6) One directory per origin under the host's root, one
+// registration.bin in it: every registration of the origin with its
+// active and waiting workers' script and import bytes (an installing
+// worker is mid-flight and is not saved -- a restart discards it, as
+// a browser's does). Rewritten on every registration change,
+// atomically (a .tmp sibling renamed over); read back at startup,
+// respawning each saved worker from its bytes.
+std::string& sw_persist_dir() {
+    static std::string dir;
+    return dir;
+}
+
+std::string sw_origin_dir_name(const std::string& key) {
+    std::string out;
+    for (const unsigned char c : key)
+        out += (std::isalnum(c) || c == '.' || c == '-' || c == '_') ? static_cast<char>(c) : '_';
+    return out.empty() ? std::string("_") : out;
+}
+
+struct SWBinWriter {
+    std::string out;
+    void u64(uint64_t v) { for (int i = 0; i < 8; ++i) out += static_cast<char>((v >> (8 * i)) & 0xff); }
+    void str(const std::string& s) { u64(s.size()); out += s; }
+};
+
+struct SWBinReader {
+    const std::string& data;
+    size_t pos = 0;
+    bool ok = true;
+    uint64_t u64() {
+        if (pos + 8 > data.size()) { ok = false; return 0; }
+        uint64_t v = 0;
+        for (int i = 0; i < 8; ++i) v |= static_cast<uint64_t>(static_cast<unsigned char>(data[pos + i])) << (8 * i);
+        pos += 8;
+        return v;
+    }
+    std::string str() {
+        const uint64_t n = u64();
+        if (!ok || n > data.size() - pos) { ok = false; return {}; }
+        std::string s = data.substr(pos, static_cast<size_t>(n));
+        pos += static_cast<size_t>(n);
+        return s;
+    }
+};
+
+struct SWPersistedWorker {
+    std::string script_url;
+    std::string script_bytes;
+    std::vector<std::pair<std::string, std::string>> imports;
+    std::string slot;    // "active" | "waiting"
+};
+
+struct SWPersistedRegistration {
+    std::string scope_url;
+    std::string script_url;
+    std::vector<SWPersistedWorker> workers;
+};
+
+SWPersistedWorker snapshot_sw_worker(const std::shared_ptr<SWWorkerRecord>& worker, const char* slot) {
+    SWPersistedWorker out;
+    out.slot = slot;
+    std::lock_guard<std::mutex> lock(worker->mutex);
+    out.script_url = worker->script_url;
+    out.script_bytes = worker->script_bytes;
+    out.imports = worker->imports;
+    return out;
+}
+
+void persist_origin_registrations(const std::string& origin_key) {
+    const std::string& dir = sw_persist_dir();
+    if (dir.empty()) return;
+    std::vector<SWPersistedRegistration> regs;
+    {
+        auto& registry = sw_registry();
+        std::vector<std::shared_ptr<SWRegistrationRecord>> records;
+        {
+            std::lock_guard<std::mutex> lock(registry.mutex);
+            const auto it = registry.by_origin.find(origin_key);
+            if (it != registry.by_origin.end()) records = it->second;
+        }
+        for (const auto& record : records) {
+            SWPersistedRegistration reg;
+            std::shared_ptr<SWWorkerRecord> active, waiting;
+            {
+                std::lock_guard<std::mutex> lock(record->mutex);
+                reg.scope_url = record->scope_url;
+                reg.script_url = record->script_url;
+                active = record->active;
+                waiting = record->waiting;
+            }
+            if (active) reg.workers.push_back(snapshot_sw_worker(active, "active"));
+            if (waiting) reg.workers.push_back(snapshot_sw_worker(waiting, "waiting"));
+            regs.push_back(std::move(reg));
+        }
+    }
+    SWBinWriter w;
+    w.out = "LBSW1";
+    w.str(origin_key);
+    w.u64(regs.size());
+    for (const auto& reg : regs) {
+        w.str(reg.scope_url);
+        w.str(reg.script_url);
+        w.u64(reg.workers.size());
+        for (const auto& worker : reg.workers) {
+            w.str(worker.slot);
+            w.str(worker.script_url);
+            w.str(worker.script_bytes);
+            w.u64(worker.imports.size());
+            for (const auto& [url, body] : worker.imports) { w.str(url); w.str(body); }
+        }
+    }
+    std::error_code ec;
+    const std::filesystem::path origin_dir =
+        std::filesystem::path(dir) / sw_origin_dir_name(origin_key);
+    std::filesystem::create_directories(origin_dir, ec);
+    const std::filesystem::path target = origin_dir / "registration.bin";
+    const std::filesystem::path tmp = origin_dir / "registration.bin.tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out) return;
+        out.write(w.out.data(), static_cast<std::streamsize>(w.out.size()));
+    }
+    std::filesystem::rename(tmp, target, ec);
+}
+
+void load_persisted_registrations_file(const std::filesystem::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) return;
+    const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (bytes.size() < 5 || bytes.compare(0, 5, "LBSW1") != 0) return;
+    SWBinReader r{bytes};
+    r.pos = 5;
+    const std::string origin_key = r.str();
+    const uint64_t count = r.u64();
+    std::vector<SWPersistedRegistration> regs;
+    for (uint64_t i = 0; i < count && r.ok; ++i) {
+        SWPersistedRegistration reg;
+        reg.scope_url = r.str();
+        reg.script_url = r.str();
+        const uint64_t workers = r.u64();
+        for (uint64_t j = 0; j < workers && r.ok; ++j) {
+            SWPersistedWorker worker;
+            worker.slot = r.str();
+            worker.script_url = r.str();
+            worker.script_bytes = r.str();
+            const uint64_t imports = r.u64();
+            for (uint64_t k = 0; k < imports && r.ok; ++k) {
+                std::string url = r.str();
+                std::string body = r.str();
+                if (r.ok) worker.imports.emplace_back(std::move(url), std::move(body));
+            }
+            if (r.ok) reg.workers.push_back(std::move(worker));
+        }
+        if (r.ok) regs.push_back(std::move(reg));
+    }
+    if (!r.ok) return;
+    for (auto& reg : regs) {
+        if (reg.workers.empty()) continue;
+        auto record = std::make_shared<SWRegistrationRecord>();
+        record->origin_key = origin_key;
+        record->scope_url = reg.scope_url;
+        record->script_url = reg.script_url;
+        {
+            auto& registry = sw_registry();
+            std::lock_guard<std::mutex> lock(registry.mutex);
+            auto& list = registry.by_origin[origin_key];
+            if (std::find(list.begin(), list.end(), record) == list.end()) list.push_back(record);
+        }
+        for (const auto& pw : reg.workers) {
+            auto worker = make_worker(record, pw.script_url, pw.script_bytes);
+            {
+                std::lock_guard<std::mutex> lock(worker->mutex);
+                worker->imports = pw.imports;
+                worker->restored_imports = pw.imports;
+                for (const auto& [url, body] : pw.imports) {
+                    worker->import_urls.push_back(url);
+                    worker->import_bytes += "\n" + url + "\n" + body;
+                }
+                worker->restored_state = pw.slot == "active" ? "activated" : "installed";
+                worker->state = worker->restored_state;
+            }
+            if (pw.slot == "active") record->active = worker;
+            else if (pw.slot == "waiting") record->waiting = worker;
+            else continue;
+            spawn_worker_thread(worker, record, pw.script_bytes, nullptr);
+        }
+    }
+}
+
+void load_persisted_registrations() {
+    const std::string& dir = sw_persist_dir();
+    if (dir.empty()) return;
+    std::error_code ec;
+    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        if (entry.is_directory(ec))
+            load_persisted_registrations_file(entry.path() / "registration.bin");
+    }
+}
+
+void terminate_all_service_workers() {
+    std::vector<std::shared_ptr<SWWorkerRecord>> workers;
+    {
+        auto& registry = sw_registry();
+        std::lock_guard<std::mutex> lock(registry.mutex);
+        for (auto& [origin, regs] : registry.by_origin) {
+            (void)origin;
+            for (const auto& reg : regs) {
+                std::lock_guard<std::mutex> rlock(reg->mutex);
+                for (auto* slot : {&reg->installing, &reg->waiting, &reg->active})
+                    if (*slot) workers.push_back(*slot);
+            }
+        }
+    }
+    for (const auto& worker : workers)
+        if (worker->control) worker->control->terminated.store(true, std::memory_order_release);
+    for (const auto& worker : workers) {
+        if (worker->thread.joinable()) {
+            if (worker->thread.get_id() == std::this_thread::get_id()) worker->thread.detach();
+            else worker->thread.join();
+        }
+    }
+}
+
 
 ResourceRequestContext container_context(const std::shared_ptr<SWContainerState>& state) {
     if (state->context_fn) return state->context_fn();
@@ -1904,6 +2192,7 @@ void compare_and_maybe_spawn(const std::shared_ptr<SWRegistrationRecord>& record
     }
     created = true;
     spawn_worker_thread(worker, record, main_bytes, spawn_pdata);
+    persist_origin_registrations(record->origin_key);
     if (replaced_installing && replaced_installing != worker)
         make_worker_redundant(replaced_installing, record);
     fire_updatefound(record);
@@ -2462,6 +2751,31 @@ void resolve_ready_containers(const std::shared_ptr<SWRegistrationRecord>& recor
 }
 
 } // namespace
+
+void enable_service_worker_persistence(const std::string& dir) {
+    sw_persist_dir() = dir;
+    cache_storage_set_persistence_dir(dir);
+    if (dir.empty()) return;
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    load_persisted_registrations();
+}
+
+void restart_service_worker_storage() {
+    terminate_all_service_workers();
+    {
+        auto& registry = sw_registry();
+        std::lock_guard<std::mutex> lock(registry.mutex);
+        registry.by_origin.clear();
+        registry.containers.clear();
+    }
+    cache_storage_reload_from_disk();
+    load_persisted_registrations();
+}
+
+void set_service_worker_storage_limit(uint64_t bytes) {
+    cache_storage_set_origin_limit(bytes);
+}
 
 JsValue make_fetch_event_constructor() {
     JsValue proto = JsValue::make_object();

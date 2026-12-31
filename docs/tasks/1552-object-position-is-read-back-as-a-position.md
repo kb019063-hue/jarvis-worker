@@ -53,13 +53,28 @@ folded after the resolution — `right calc(5%) bottom 0` computes `95% 100%`,
 `right 1em bottom 0` computes `calc(100% - 16px) 100%`. Graded on 39 assertions,
 measured through `tools/watch/chrome.sh` on 29 December 2026.
 
-**Still open:** a viewport or font-metric unit is resolved by no computed length
-in the engine, so a `<position>` keeps it as written — `1vw 0` computes
-`1vw 0px` where Chromium 158 computes `8px 0px` (800px viewport), `1vmin 0`
-`1vmin 0px` against `6px 0px`, `1ch 0` against `10.1797px 0px`, `1ex 0` against
-`8.75px 0px` — and `1lh` is not a length unit in `normalize_length` at all, so
-`object-position: 1lh 0` is refused here where Chromium keeps it. The same three
-rules still fail at the **`background-position`** door, which is #1556's and
+**Mended in Phase 1769**
+([phase](../phases/1769-a-computed-position-resolves-the-viewport.md),
+[finding](../findings/1769-the-viewport-was-no-length-the-cascade-knew.md)):
+the viewport half of the paragraph below. `position_resolved` now turns a
+`vw`/`vh`/`vmin`/`vmax` dimension (and the `d*`/`s*`/`l*` spellings) into px
+from the document's own viewport before it asks `length_px` or `calc_eval`, so
+`1vw 0` computes `8px 0px` at 800 by 600, `1vmin 0` `6px 0px`,
+`calc(1vw + 5px) 0` `13px 0px` and `calc(1vw + 5%) 0` `calc(5% + 8px) 0px`,
+and the far-edge fold gets a length it knows. 21 readings of Chromium 158.0.0
+were taken before the change; the suite holds all of them, declaration and
+computed value. The stored value needed no change.
+
+**Still open:** a font-metric unit is resolved by no computed length in the
+engine, so a `<position>` keeps it as written — `1ch 0` computes `1ch 0px`
+where Chromium 158 answers `10.1797px 0px`, and `1ex 0` `8.75px 0px` — and
+`1lh` is not a length unit in `normalize_length` at all, so
+`object-position: 1lh 0` is refused here where Chromium keeps it. Those two
+need the chosen face's metrics and the used line-height, not the `em / 2`
+stand-in another reader uses. Giving `CalcContext` a viewport of its own would
+resolve viewport units in every computed length of the engine at once; Phase
+1769's conversion is local to `position_resolved`. The same three rules still
+fail at the **`background-position`** door, which is #1556's and
 untouched: `background-position: calc(5%) 0` computes `calc(5%) 0` here and
 `5% 0px` in Chromium, `2em 3em` `2em 3em` against `32px 48px`. The paint
 path reads the pair the cascade keeps
@@ -77,7 +92,8 @@ and its own pull request's work, not this row's.
 `position_far`, `position_resolved`, `normalize_value`, `computed_value`),
 `tests/suites/1552-object-position-is-read-back-as-a-position.cpp`,
 `tests/suites/1582-object-position-keeps-a-negative-offset.cpp`,
-`tests/suites/1611-a-computed-position-is-two-lengths.cpp`
+`tests/suites/1611-a-computed-position-is-two-lengths.cpp`,
+`tests/suites/1769-a-computed-position-resolves-the-viewport.cpp`
 
 ## Described in
 
@@ -86,7 +102,9 @@ and its own pull request's work, not this row's.
 [phase 1582](../phases/1582-object-position-keeps-a-negative-offset.md),
 [finding 1582](../findings/1582-the-offset-that-was-not-a-width.md),
 [phase 1611](../phases/1611-the-computed-position-collapses.md),
-[finding 1611](../findings/1611-the-calc-that-was-a-percentage.md); the
+[finding 1611](../findings/1611-the-calc-that-was-a-percentage.md),
+[phase 1769](../phases/1769-a-computed-position-resolves-the-viewport.md),
+[finding 1769](../findings/1769-the-viewport-was-no-length-the-cascade-knew.md); the
 `<position>` grammar and its two-edge form: CSS Values 3 §8.1, CSS Backgrounds 3
 §2.4; a computed `<length-percentage>`: CSS Values 3 §5.1.1; the neighbouring `background-position` work:
 `docs/tasks/1155-a-layered-backgrounds-computed-position-is-out-of-order.md`.

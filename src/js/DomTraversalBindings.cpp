@@ -2027,7 +2027,8 @@ struct Ctx {
             x_out = frag.rect.x + fonts.measure_text(slice, fs, fw, fam, it, false,
                                                      style ? style->font_width_class() : 5,
                                                      true, false, TrueTypeFont::kLigNormal,
-                                                     0u, 0.0f, 0.0f, TrueTypeFont::kCapsNone, lang);
+                                                     0u, /*danda=*/0u, 0.0f, 0.0f,
+                                                     TrueTypeFont::kCapsNone, lang);
             return true;
         }
         float x = ref.line->rect.x;
@@ -2044,14 +2045,14 @@ struct Ctx {
                 const std::string prefix = utf8_prefix(ti.units, piece.begin, upto);
                 x += fonts.measure_text(prefix, fs, fw, fam, it, false,
                                         style ? style->font_width_class() : 5,
-                                        true, false, TrueTypeFont::kLigNormal, 0u, 0.0f, 0.0f,
+                                        true, false, TrueTypeFont::kLigNormal, 0u, /*danda=*/0u, 0.0f, 0.0f,
                                         TrueTypeFont::kCapsNone, lang);
                 x_out = x;
                 return true;
             }
             x += fonts.measure_text(utf8_prefix(ti.units, piece.begin, piece.end), fs, fw, fam, it, false,
                                     style ? style->font_width_class() : 5,
-                                    true, false, TrueTypeFont::kLigNormal, 0u, 0.0f, 0.0f,
+                                    true, false, TrueTypeFont::kLigNormal, 0u, /*danda=*/0u, 0.0f, 0.0f,
                                     TrueTypeFont::kCapsNone, lang);
         }
         return false;
@@ -2174,7 +2175,7 @@ struct Ctx {
             const std::string lang = style ? style->lang : std::string();
             const float frag_w = fonts.measure_text(utf8_prefix(ti.units, begin, end), fs, fw, fam, ital, false,
                                                     style ? style->font_width_class() : 5,
-                                                    true, false, TrueTypeFont::kLigNormal, 0u, 0.0f, 0.0f,
+                                                    true, false, TrueTypeFont::kLigNormal, 0u, /*danda=*/0u, 0.0f, 0.0f,
                                                     TrueTypeFont::kCapsNone, lang);
             const bool from_source = fi < ref.line->sources.size();
             const float fx0 = from_source ? frag.rect.x : x;
@@ -2197,13 +2198,13 @@ struct Ctx {
                     const std::string tail = utf8_prefix(ti.units, o, end);
                     px = fx0 + fonts.measure_text(tail, fs, fw, fam, ital, false,
                                                   style ? style->font_width_class() : 5,
-                                                  true, false, TrueTypeFont::kLigNormal, 0u, 0.0f, 0.0f,
+                                                  true, false, TrueTypeFont::kLigNormal, 0u, /*danda=*/0u, 0.0f, 0.0f,
                                                   TrueTypeFont::kCapsNone, lang);
                 } else {
                     const std::string prefix = utf8_prefix(ti.units, begin, o);
                     px = fx0 + fonts.measure_text(prefix, fs, fw, fam, ital, false,
                                                   style ? style->font_width_class() : 5,
-                                                  true, false, TrueTypeFont::kLigNormal, 0u, 0.0f, 0.0f,
+                                                  true, false, TrueTypeFont::kLigNormal, 0u, /*danda=*/0u, 0.0f, 0.0f,
                                                   TrueTypeFont::kCapsNone, lang);
                 }
                 out.push_back(LinePoint{px, point, fi, fx0, fx1, from_source && frag.is_rtl_visual});

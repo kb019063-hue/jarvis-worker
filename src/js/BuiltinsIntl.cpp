@@ -11,10 +11,12 @@
 // What is here:
 //
 //   Intl.getCanonicalLocales(locales)
-//   Intl.NumberFormat(locales, options)          style: decimal | percent | currency
+//   Intl.NumberFormat(locales, options)          style: decimal | percent | currency;
+//                                                notation: standard | scientific | engineering;
+//                                                significant digits too (Phase 1678)
 //   Intl.NumberFormat.supportedLocalesOf(locales)
 //   new Intl.NumberFormat(...).format(number)    a getter, returning a bound function
-//   ...resolvedOptions()                         locale, style, the digits, grouping
+//   ...resolvedOptions()                         locale, style, the digits, grouping, notation
 //
 // The four locale patterns are `en-US`, `en-GB`, `fr-FR` and `de-DE`. They are
 // the answer four separate things: the group and decimal separators, whether the
@@ -25,9 +27,11 @@
 // against a reading of CLDR.
 //
 // The limits, said plainly:
-//   - no notation (scientific, engineering, compact), no significant-digit
-//     options, no `formatToParts`, no `formatRange`, no
-//     `unit`/`currencySign`;
+//   - `notation: "compact"` is read and answers standard notation, because its
+//     per-locale patterns are CLDR data this engine has not carried; no
+//     `formatToParts`, no `formatRange`, no `unit`/`currencySign`, and none of
+//     the 2023 rounding options (`roundingIncrement`, `roundingMode`,
+//     `roundingPriority`, `trailingZeroDisplay`);
 //   - locale matching is a lookup: an exact tag this engine knows, else the
 //     language's default (`en` -> `en-US`), else `en-US`. `localeMatcher` and
 //     `-u-` extension keywords are read as text and ignored;
@@ -119,10 +123,17 @@ const LocaleData& locale_data(const std::string& name) {
     return kLocales[0];
 }
 
+/// The pattern data a resolved tag is formatted from (`en` -> `en-US`), defined
+/// with the resolver below and read here by the symbol tables.
+const char* locale_data_name(const std::string& tag);
+
 /// The symbol a locale uses for a currency, or the code itself for
 /// `currencyDisplay: "code"` and for a currency this table has no symbol for.
-std::string currency_text(const std::string& locale, const std::string& code, bool as_code) {
+std::string currency_text(const std::string& tag, const std::string& code, bool as_code) {
     if (as_code) return code;
+    // Phase 1677 answers `en` where it used to answer `en-US`; the symbol
+    // table is keyed by the language's data, so the tag is read by its name.
+    const std::string locale = locale_data_name(tag);
     if (code == "USD") return locale == "en-US" ? "$" : (locale == "fr-FR" ? "$US" : (locale == "en-GB" ? "US$" : "$"));
     if (code == "GBP") return locale == "fr-FR" ? "£GB" : "£";
     if (code == "EUR") return "€";
@@ -298,15 +309,64 @@ bool locale_supported(const std::string& tag) {
     return false;
 }
 
-/// §9.2.2 `LookupMatcher`, bounded: an exact tag, then the language's default
-/// pattern, then `en-US`.
+/// The tags this engine answers a requested locale with, and the pattern data
+/// each one is formatted from. A bare language is a tag of its own -- Node
+/// answers `new Intl.NumberFormat('en').resolvedOptions().locale` as `en`, not
+/// `en-US` -- and its patterns are the language's default region's.
+struct AvailableLocale {
+    const char* tag;
+    const char* data;
+};
+
+/// The tag without its extensions: `fr-CA-u-nu-latn` asks about `fr-CA`.
+std::string base_tag(const std::string& tag) {
+    for (const char* marker : {"-u-", "-x-", "-t-"}) {
+        const std::size_t at = tag.find(marker);
+        if (at != std::string::npos) return tag.substr(0, at);
+    }
+    return tag;
+}
+
+constexpr AvailableLocale kAvailableLocales[] = {
+    {"en", "en-US"}, {"en-US", "en-US"}, {"en-GB", "en-GB"},
+    {"fr", "fr-FR"}, {"fr-FR", "fr-FR"},
+    // `fr-CA` is a tag Node answers as itself; the patterns it is formatted
+    // from here are `fr-FR`'s, which is the one thing this set does not carry
+    // for it (the number grouping differs in ICU's Canadian data).
+    {"fr-CA", "fr-FR"},
+    {"de", "de-DE"}, {"de-DE", "de-DE"},
+};
+
+const char* locale_data_name(const std::string& tag) {
+    for (const AvailableLocale& available : kAvailableLocales) {
+        if (tag == available.tag) return available.data;
+    }
+    return "en-US";
+}
+
+bool locale_available(const std::string& tag) {
+    for (const AvailableLocale& available : kAvailableLocales) {
+        if (tag == available.tag) return true;
+    }
+    return false;
+}
+
+/// §9.2.3 `BestAvailableLocale`: the requested tag if it is one this engine
+/// answers, then the same tag with subtags cut from the right until one is,
+/// then `en-US`. Phase 1677: before it, `resolve_locale` substituted a
+/// language's default region *before* looking for a shorter tag, so `en` came
+/// back as `en-US`, `de` as `de-DE` and `en-ZZ` as `en-US` -- three answers
+/// Chromium gives as `en`, `de` and `en`. `fr-CA` is the one it still cannot
+/// answer as Node does, because the patterns it would be formatted from are
+/// `fr-FR`'s: it truncates to `fr`.
 std::string resolve_locale(const std::vector<std::string>& requested) {
     for (const std::string& tag : requested) {
-        if (locale_supported(tag)) return tag;
-        const std::string language = tag.substr(0, tag.find('-'));
-        if (language == "en") return "en-US";
-        if (language == "fr") return "fr-FR";
-        if (language == "de") return "de-DE";
+        std::string candidate = base_tag(tag);
+        while (!candidate.empty()) {
+            if (locale_available(candidate)) return candidate;
+            const std::size_t dash = candidate.rfind('-');
+            candidate = dash == std::string::npos ? std::string() : candidate.substr(0, dash);
+        }
     }
     return "en-US";
 }
@@ -317,6 +377,19 @@ std::string resolve_locale(const std::vector<std::string>& requested) {
 
 enum class NumberStyle { Decimal, Percent, Currency };
 enum class SignDisplay { Auto, Always, Never, ExceptZero, Negative };
+/// How the magnitude is named. `compact` is read and not answered yet (Phase
+/// 1678 leaves it where the task file has it); the two exponential notations
+/// write a mantissa and an `E` exponent (ECMA-402 1.5, "ToRawPrecision").
+enum class Notation { Standard, Scientific, Engineering };
+
+const char* notation_name(Notation notation) {
+    switch (notation) {
+    case Notation::Scientific: return "scientific";
+    case Notation::Engineering: return "engineering";
+    case Notation::Standard: break;
+    }
+    return "standard";
+}
 
 const char* sign_display_name(SignDisplay sign) {
     switch (sign) {
@@ -339,6 +412,12 @@ struct NumberFormatState : JsExotic {
     int min_integer{1};
     int min_fraction{0};
     int max_fraction{3};
+    Notation notation{Notation::Standard};
+    /// The significant-digit options, when either was given: they take the
+    /// rounding over from the fraction digits (ECMA-402 1.5, "SetNumberFormatDigitOptions").
+    bool sig_digits{false};
+    int min_sig{1};
+    int max_sig{21};
 };
 
 template <typename T>
@@ -356,8 +435,7 @@ NumberFormatState* number_format_of(const char* what) {
     return state;
 }
 
-int read_int_option(const JsValue& options, const char* name, int fallback, int low, int high) {
-    const JsValue value = options.get_property(name);
+int read_int_option_value(const JsValue& value, const char* name, int fallback, int low, int high) {
     if (value.is_undefined()) return fallback;
     const double number = js_to_number(value);
     if (std::isnan(number)) {
@@ -368,6 +446,68 @@ int read_int_option(const JsValue& options, const char* name, int fallback, int 
         js_throw_range_error(std::string("Value ") + name + " is out of range");
     }
     return static_cast<int>(truncated);
+}
+
+int read_int_option(const JsValue& options, const char* name, int fallback, int low, int high) {
+    return read_int_option_value(options.get_property(name), name, fallback, low, high);
+}
+
+/// ECMA-402 `GetOption` (string type, value list): one read, a `ToString`
+/// when the value is present, a `RangeError` outside the list, and the empty
+/// string when the option is absent. The constructors read their options in
+/// the standard's fixed sequence because the sequence is observable — every
+/// read is a `[[Get]]` a getter or proxy can see — so the mends that add a
+/// missing read go through here rather than open-coding another copy.
+std::string read_enum_option(const JsValue& options, const char* name,
+                             std::initializer_list<const char*> values, const char* context) {
+    const JsValue value = options.get_property(name);
+    if (value.is_undefined()) return std::string();
+    const std::string text = js_to_string(value);
+    for (const char* allowed : values) {
+        if (text == allowed) return text;
+    }
+    js_throw_range_error("Value " + text + " out of range for Intl." + context +
+                         " options property " + name);
+}
+
+/// The `localeMatcher` read every constructor opens with (`GetOptionsObject`
+/// then this `GetOption`): `lookup` or `best fit`, `RangeError` otherwise.
+void read_locale_matcher_option(const JsValue& options, const char* context) {
+    const JsValue matcher = options.get_property("localeMatcher");
+    if (!matcher.is_undefined()) {
+        const std::string text = js_to_string(matcher);
+        if (text != "lookup" && text != "best fit") {
+            js_throw_range_error("Value " + text + " out of range for Intl." + context +
+                                 " options property localeMatcher");
+        }
+    }
+}
+
+/// A well-formed numbering system: three to eight alphanumerics, segments
+/// joined by single dashes (`(3*8alphanum) *("-" (3*8alphanum))`).
+bool numbering_system_well_formed(const std::string& text) {
+    std::size_t segment = 0;
+    for (std::size_t i = 0; i <= text.size(); ++i) {
+        if (i == text.size() || text[i] == '-') {
+            const std::size_t length = i - segment;
+            if (length < 3 || length > 8) return false;
+            segment = i + 1;
+        } else if (!is_alnum(text[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// The `numberingSystem` read, validated as the standard validates it.
+std::string read_numbering_system_option(const JsValue& options) {
+    const JsValue value = options.get_property("numberingSystem");
+    if (value.is_undefined()) return std::string();
+    const std::string text = js_to_string(value);
+    if (!numbering_system_well_formed(text)) {
+        js_throw_range_error("Invalid numbering system: " + text);
+    }
+    return text;
 }
 
 /// The decimal text of a non-negative `double`: the shortest string that reads
@@ -464,6 +604,141 @@ std::string group_integer(const std::string& integer, const char* separator) {
     return out;
 }
 
+/// A number's digits and where its point sits: the value is
+/// `digits * 10^(exp - digits.size())`, with no leading zero in `digits` and
+/// the sole digit `0` for zero. `exp` counts the digits to the left of the
+/// point, so it is 0 or negative for a value below one.
+struct RawDigits {
+    std::string digits;
+    int exp{1};
+};
+
+RawDigits raw_digits_of(const std::string& fixed) {
+    std::string digits;
+    std::size_t point = fixed.size();
+    for (std::size_t i = 0; i < fixed.size(); ++i) {
+        if (fixed[i] == '.') {
+            point = i;
+            continue;
+        }
+        digits.push_back(fixed[i]);
+    }
+    int exp = static_cast<int>(point);
+    const std::size_t lead = digits.find_first_not_of('0');
+    if (lead == std::string::npos) return RawDigits{"0", 1};
+    digits.erase(0, lead);
+    exp -= static_cast<int>(lead);
+    return RawDigits{digits, exp};
+}
+
+int floor_div(int a, int b) {
+    int q = a / b;
+    if ((a % b != 0) && ((a < 0) != (b < 0))) --q;
+    return q;
+}
+
+/// Rounds to `keep` digits, half away from zero. A carry that makes the number
+/// one digit longer moves the point instead of the value: 9.99 at one digit is
+/// `10`, which is the digit `1` and an exponent one higher.
+void round_at(RawDigits& raw, int keep) {
+    if (keep < 1) keep = 1;
+    if (static_cast<int>(raw.digits.size()) <= keep) return;
+    const bool up = raw.digits[static_cast<std::size_t>(keep)] >= '5';
+    raw.digits.resize(static_cast<std::size_t>(keep));
+    if (!up) return;
+    int i = keep - 1;
+    for (; i >= 0; --i) {
+        char& digit = raw.digits[static_cast<std::size_t>(i)];
+        if (digit == '9') {
+            digit = '0';
+        } else {
+            digit = static_cast<char>(digit + 1);
+            break;
+        }
+    }
+    if (i < 0) {
+        raw.digits.insert(raw.digits.begin(), '1');
+        ++raw.exp;
+    }
+}
+
+/// A number split where it prints: the integer digits and the fraction ones.
+struct SplitText {
+    std::string integer;
+    std::string fraction;
+};
+
+/// The fraction as it reads: its trailing zeros dropped, then zeros added
+/// until it is `min_keep` long. What the zeros meant is in the exponent.
+std::string trim_fraction(std::string fraction, int min_keep) {
+    while (!fraction.empty() && fraction.back() == '0') fraction.pop_back();
+    while (static_cast<int>(fraction.size()) < min_keep) fraction.push_back('0');
+    return fraction;
+}
+
+/// The digits written where the exponent puts them: `width` integer digits.
+SplitText split_at_exponent(const RawDigits& raw, int width) {
+    SplitText out;
+    const std::size_t w = static_cast<std::size_t>(width < 1 ? 1 : width);
+    if (w >= raw.digits.size()) {
+        out.integer = raw.digits + std::string(w - raw.digits.size(), '0');
+    } else {
+        out.integer = raw.digits.substr(0, w);
+        out.fraction = raw.digits.substr(w);
+    }
+    return out;
+}
+
+/// ECMA-402 1.5's ToRawPrecision: `max_sig` significant digits, the fraction
+/// stripped of its trailing zeros and then padded so that `min_sig`
+/// significant digits are written, which for a value below one is the zeros
+/// between the point and the digits counted in.
+SplitText precision_split(const std::string& fixed, int min_sig, int max_sig) {
+    RawDigits raw = raw_digits_of(fixed);
+    round_at(raw, max_sig);
+    const int e = raw.exp - 1;
+    SplitText out;
+    if (e < 0) {
+        out.integer = "0";
+        out.fraction = std::string(static_cast<std::size_t>(-(e + 1)), '0') + raw.digits;
+    } else if (e >= max_sig - 1) {
+        out.integer = raw.digits + std::string(static_cast<std::size_t>(e + 1) - raw.digits.size(), '0');
+        return out;
+    } else {
+        out.integer = raw.digits.substr(0, static_cast<std::size_t>(e + 1));
+        out.fraction = raw.digits.substr(static_cast<std::size_t>(e + 1));
+    }
+    out.fraction = trim_fraction(out.fraction, min_sig - (e + 1));
+    return out;
+}
+
+/// The mantissa and the exponent of ECMA-402 1.5's `scientific` and
+/// `engineering` notations: a mantissa of one significant digit (scientific)
+/// or of one to three integer digits (engineering), rounded at the fraction
+/// digits the options asked for, and the exponent written after an `E`.
+SplitText exponent_split(const std::string& fixed, const NumberFormatState& state, int& exponent) {
+    RawDigits raw = raw_digits_of(fixed);
+    exponent = state.notation == Notation::Scientific ? raw.exp - 1 : 3 * floor_div(raw.exp - 1, 3);
+    int width = raw.exp - exponent;
+    round_at(raw, state.sig_digits ? state.max_sig : width + state.max_fraction);
+    // A carry moves the exponent, and with it the width the mantissa keeps.
+    exponent = state.notation == Notation::Scientific ? raw.exp - 1 : 3 * floor_div(raw.exp - 1, 3);
+    width = raw.exp - exponent;
+    SplitText out = split_at_exponent(raw, width);
+    out.fraction = trim_fraction(out.fraction, state.sig_digits ? state.min_sig - width : state.min_fraction);
+    return out;
+}
+
+/// The text of a split number: the integer part padded to the minimum and
+/// grouped, then the locale's decimal point and the fraction.
+std::string split_text(const SplitText& split, int min_integer, const LocaleData& locale, bool grouping) {
+    std::string integer = split.integer;
+    while (static_cast<int>(integer.size()) < min_integer) integer.insert(integer.begin(), '0');
+    if (grouping) integer = group_integer(integer, locale.group);
+    if (split.fraction.empty()) return integer;
+    return integer + std::string(locale.decimal) + split.fraction;
+}
+
 std::string apply_number_affixes(const NumberFormatState& state, const LocaleData& locale,
                                  const std::string& number, bool negative, bool zero, bool nan) {
     // NaN has no sign category even if its floating-point sign bit is set.
@@ -501,13 +776,30 @@ std::string format_number(const NumberFormatState& state, const JsValue& argumen
         std::string integer = bigint_to_string(data);
         if (negative) integer.erase(0, 1);
         if (state.style == NumberStyle::Percent && !zero) integer += "00";
-        while (static_cast<int>(integer.size()) < state.min_integer) integer.insert(integer.begin(), '0');
-        if (state.grouping) integer = group_integer(integer, locale.group);
-        std::string number = integer;
-        if (state.min_fraction > 0) {
-            number += std::string(locale.decimal) + std::string(static_cast<std::size_t>(state.min_fraction), '0');
+        std::string number;
+        if (!state.sig_digits && state.notation == Notation::Standard) {
+            while (static_cast<int>(integer.size()) < state.min_integer) integer.insert(integer.begin(), '0');
+            if (state.grouping) integer = group_integer(integer, locale.group);
+            number = integer;
+            if (state.min_fraction > 0) {
+                number += std::string(locale.decimal) + std::string(static_cast<std::size_t>(state.min_fraction), '0');
+            }
+            return apply_number_affixes(state, locale, number, negative, zero, false);
         }
-        return apply_number_affixes(state, locale, number, negative, zero, false);
+        // A BigInt has no fraction, and the same two doors answer it: so many
+        // significant digits (Node v22.22.3 rounds 123456789012345678901234567890n
+        // at three to `123,000,000,000,000,000,000,000,000,000`), and the
+        // exponential notations.
+        std::string text;
+        if (state.notation == Notation::Standard) {
+            text = split_text(precision_split(integer, state.min_sig, state.max_sig), state.min_integer, locale,
+                              state.grouping);
+        } else {
+            int exponent = 0;
+            const SplitText split = exponent_split(integer, state, exponent);
+            text = split_text(split, state.min_integer, locale, state.grouping) + "E" + std::to_string(exponent);
+        }
+        return apply_number_affixes(state, locale, text, negative, zero, false);
     }
 
     double value = js_to_number(prim);
@@ -524,18 +816,34 @@ std::string format_number(const NumberFormatState& state, const JsValue& argumen
         value = std::fabs(value);
         if (state.style == NumberStyle::Percent) value *= 100.0;
 
-        // Sign selection is based on the rounded magnitude, not the original
-        // input: -0.49 formatted with zero fraction digits is negative zero.
-        const std::string digits = round_fraction(shortest_decimal(value), state.max_fraction,
-                                                  state.min_fraction);
-        zero = digits.find_first_not_of("0.") == std::string::npos;
-        const std::size_t point = digits.find('.');
-        std::string integer = point == std::string::npos ? digits : digits.substr(0, point);
-        const std::string fraction = point == std::string::npos ? std::string() : digits.substr(point + 1);
-        while (static_cast<int>(integer.size()) < state.min_integer) integer.insert(integer.begin(), '0');
-        if (state.grouping) integer = group_integer(integer, locale.group);
-        number = integer;
-        if (!fraction.empty()) number += std::string(locale.decimal) + fraction;
+        // The digits, rounded where the options say, and written either as a
+        // plain number or as a mantissa and an exponent (ECMA-402 1.5).
+        std::string text;
+        if (state.notation == Notation::Standard && !state.sig_digits) {
+            // The plain path keeps the rounding it had: a fixed-point text
+            // rounded at so many fraction digits and padded to the minimum.
+            const std::string digits = round_fraction(shortest_decimal(value), state.max_fraction,
+                                                      state.min_fraction);
+            zero = digits.find_first_not_of("0.") == std::string::npos;
+            const std::size_t point = digits.find('.');
+            SplitText split;
+            split.integer = point == std::string::npos ? digits : digits.substr(0, point);
+            split.fraction = point == std::string::npos ? std::string() : digits.substr(point + 1);
+            text = split_text(split, state.min_integer, locale, state.grouping);
+        } else {
+            SplitText split;
+            int exponent = 0;
+            if (state.notation == Notation::Standard) {
+                split = precision_split(shortest_decimal(value), state.min_sig, state.max_sig);
+            } else {
+                split = exponent_split(shortest_decimal(value), state, exponent);
+            }
+            const std::string all = split.integer + split.fraction;
+            zero = all.find_first_not_of('0') == std::string::npos;
+            text = split_text(split, state.min_integer, locale, state.grouping);
+            if (state.notation != Notation::Standard) text += "E" + std::to_string(exponent);
+        }
+        number = text;
     }
     return apply_number_affixes(state, locale, number, negative, zero, nan);
 }
@@ -568,6 +876,8 @@ void apply_options(const JsValue& options_in, NumberFormatState& state) {
         }
     }
 
+    (void)read_numbering_system_option(options);
+
     const JsValue style = options.get_property("style");
     if (!style.is_undefined()) {
         const std::string text = js_to_string(style);
@@ -582,39 +892,72 @@ void apply_options(const JsValue& options_in, NumberFormatState& state) {
         }
     }
 
-    if (state.style == NumberStyle::Currency) {
-        const JsValue currency = options.get_property("currency");
-        if (currency.is_undefined()) {
-            js_throw_type_error("Currency code is required with currency style.");
-        }
-        const std::string code = js_to_string(currency);
-        if (code.size() != 3 || !std::all_of(code.begin(), code.end(), is_alpha)) {
-            js_throw_range_error("Invalid currency code : " + code);
-        }
-        state.currency = code;
-        for (char& c : state.currency) c = upper(c);
+    // SetNumberFormatUnitOptions reads the currency and unit options in
+    // this order whether or not the style uses them: `currency` is required
+    // only under style currency, and the rest are validated here and used
+    // only there (`unit` styles are refused at `style` above).
+    const JsValue currency = options.get_property("currency");
+    std::string currency_code;
+    if (!currency.is_undefined()) currency_code = js_to_string(currency);
+    std::string currency_display;
+    {
         const JsValue display = options.get_property("currencyDisplay");
         if (!display.is_undefined()) {
-            const std::string text = js_to_string(display);
-            if (text == "code") {
-                state.currency_as_code = true;
-            } else if (text != "symbol") {
-                js_throw_range_error("Value " + text +
+            currency_display = js_to_string(display);
+            if (currency_display != "code" && currency_display != "symbol" &&
+                currency_display != "narrowSymbol" && currency_display != "name") {
+                js_throw_range_error("Value " + currency_display +
                                      " out of range for Intl.NumberFormat options property currencyDisplay");
             }
         }
+    }
+    (void)read_enum_option(options, "currencySign", {"standard", "accounting"}, "NumberFormat");
+    {
+        const JsValue unit = options.get_property("unit");
+        if (!unit.is_undefined()) (void)js_to_string(unit);
+        const JsValue unit_display = options.get_property("unitDisplay");
+        if (!unit_display.is_undefined()) (void)js_to_string(unit_display);
+    }
+    // `notation` is read here, in the standard's order, and this engine now
+    // answers two of its four values. `compact` is read and answers standard
+    // notation: its three widths are CLDR patterns per locale, and this engine
+    // carries none of them (Phase 1678).
+    const std::string notation_text =
+        read_enum_option(options, "notation", {"standard", "scientific", "engineering", "compact"},
+                         "NumberFormat");
+    if (notation_text == "scientific") state.notation = Notation::Scientific;
+    else if (notation_text == "engineering") state.notation = Notation::Engineering;
+
+    if (state.style == NumberStyle::Currency) {
+        if (currency.is_undefined()) {
+            js_throw_type_error("Currency code is required with currency style.");
+        }
+        if (currency_code.size() != 3 || !std::all_of(currency_code.begin(), currency_code.end(), is_alpha)) {
+            js_throw_range_error("Invalid currency code : " + currency_code);
+        }
+        state.currency = currency_code;
+        for (char& c : state.currency) c = upper(c);
+        if (currency_display == "code") {
+            state.currency_as_code = true;
+        } else if (!currency_display.empty() && currency_display != "symbol") {
+            js_throw_range_error("Value " + currency_display +
+                                 " out of range for Intl.NumberFormat options property currencyDisplay");
+        }
+        // Chromium 158 answers a currency under `scientific`/`engineering`
+        // with the decimal defaults (none and three fraction digits), not the
+        // currency's own two: `€1.235E4` where Node v22.22.3 writes `€1.23E4`.
+        // The browser is the reference this engine is held to (Phase 1678).
         const int minor = currency_fraction_digits(state.currency);
-        state.min_fraction = minor;
-        state.max_fraction = minor;
+        if (state.notation == Notation::Standard) {
+            state.min_fraction = minor;
+            state.max_fraction = minor;
+        }
     } else if (state.style == NumberStyle::Percent) {
         // §16.3's per-style defaults: a percent has no fraction digits unless
         // the script asks, where a decimal has three at most.
         state.min_fraction = 0;
         state.max_fraction = 0;
     }
-
-    const JsValue grouping = options.get_property("useGrouping");
-    if (!grouping.is_undefined()) state.grouping = grouping.is_truthy();
 
     state.min_integer = read_int_option(options, "minimumIntegerDigits", state.min_integer, 1, 21);
     state.min_fraction = read_int_option(options, "minimumFractionDigits", state.min_fraction, 0, 100);
@@ -623,6 +966,51 @@ void apply_options(const JsValue& options_in, NumberFormatState& state) {
         js_throw_range_error(
             "Value minimumFractionDigits is greater than maximumFractionDigits");
     }
+
+    // The significant-digit options take the rounding over from the fraction
+    // digits when either is given (ECMA-402 1.5, SetNumberFormatDigitOptions);
+    // the fraction digits above still format when they are not. Chromium 158's
+    // two messages are the ones written here.
+    const JsValue min_sig_value = options.get_property("minimumSignificantDigits");
+    const JsValue max_sig_value = options.get_property("maximumSignificantDigits");
+    if (!min_sig_value.is_undefined() || !max_sig_value.is_undefined()) {
+        state.sig_digits = true;
+        if (!min_sig_value.is_undefined()) {
+            const double number = js_to_number(min_sig_value);
+            if (!std::isnan(number) && std::trunc(number) >= 1 && std::trunc(number) <= 21) {
+                state.min_sig = static_cast<int>(std::trunc(number));
+            } else {
+                js_throw_range_error("minimumSignificantDigits value is out of range.");
+            }
+        }
+        if (!max_sig_value.is_undefined()) {
+            const double number = js_to_number(max_sig_value);
+            if (!std::isnan(number) && std::trunc(number) >= 1 && std::trunc(number) <= 21) {
+                state.max_sig = static_cast<int>(std::trunc(number));
+            } else {
+                js_throw_range_error("maximumSignificantDigits value is out of range.");
+            }
+        }
+        if (state.min_sig > state.max_sig) {
+            js_throw_range_error("maximumSignificantDigits value is out of range.");
+        }
+    }
+
+    // The rounding options of 2023 are read and validated in the standard's
+    // order; the rounding they ask for is not implemented.
+    {
+        const JsValue rounding_increment = options.get_property("roundingIncrement");
+        if (!rounding_increment.is_undefined()) (void)js_to_number(rounding_increment);
+    }
+    (void)read_enum_option(options, "roundingMode",
+                           {"ceil", "floor", "expand", "trunc", "halfCeil", "halfFloor", "halfExpand", "halfTrunc", "halfEven"},
+                           "NumberFormat");
+    (void)read_enum_option(options, "roundingPriority", {"auto", "morePrecision", "lessPrecision"}, "NumberFormat");
+    (void)read_enum_option(options, "trailingZeroDisplay", {"auto", "stripIfInteger"}, "NumberFormat");
+    (void)read_enum_option(options, "compactDisplay", {"short", "long"}, "NumberFormat");
+
+    const JsValue grouping = options.get_property("useGrouping");
+    if (!grouping.is_undefined()) state.grouping = grouping.is_truthy();
 
     const JsValue sign = options.get_property("signDisplay");
     if (!sign.is_undefined()) {
@@ -1241,12 +1629,12 @@ std::string format_date(const DateFormatState& state, const JsValue& argument, s
     };
 
     if (state.numeric_default) {
-        const std::string pattern = kDefaultDate[state.locale == "en-US" ? 0
-                                                 : state.locale == "de-DE" ? 3
+        const std::string pattern = kDefaultDate[locale_data_name(state.locale) == "en-US" ? 0
+                                                 : locale_data_name(state.locale) == "de-DE" ? 3
                                                                            : 1];
         out += render_pattern(locale, pattern, fields, zone_short, zone_long, parts);
         if (state.component_time) {
-            const bool french = state.locale == "fr-FR";
+            const bool french = locale_data_name(state.locale) == "fr-FR";
             append("literal", french ? locale.short_join : locale.compact_join);
             out += render_pattern(locale, state.time_pattern, fields, zone_short, zone_long, parts);
         }
@@ -1266,7 +1654,7 @@ std::string format_date(const DateFormatState& state, const JsValue& argument, s
         // style asks for, even beside a component time.
         const bool verbose = state.component_date ? state.text_month
                                                   : state.date_style == DateStyle::Full || state.date_style == DateStyle::Long;
-        const bool short_join = state.component_date ? state.locale == "fr-FR" : state.date_style == DateStyle::Short;
+        const bool short_join = state.component_date ? locale_data_name(state.locale) == "fr-FR" : state.date_style == DateStyle::Short;
         append("literal", verbose ? locale.verbose_join : short_join ? locale.short_join : locale.compact_join);
     }
     if (state.component_time) {
@@ -1345,6 +1733,18 @@ void apply_date_options(const JsValue& options_in, DateFormatState& state) {
                     "Value " + text + " out of range for Intl.DateTimeFormat options property localeMatcher");
             }
         }
+    }
+
+    if (object) {
+        // `calendar` and `numberingSystem` are read here, between
+        // `localeMatcher` and `hour12`, as CreateDateTimeFormat orders them:
+        // their getters fire and their abrupt completions land at this
+        // point. Applying either (canonicalising the calendar, numbering
+        // from the system) is task 1311's remaining work, so the values are
+        // read — and `numberingSystem` validated — and then let go.
+        const JsValue calendar = options.get_property("calendar");
+        if (!calendar.is_undefined()) (void)js_to_string(calendar);
+        (void)read_numbering_system_option(options);
     }
 
     const JsValue zone = object ? options.get_property("timeZone") : JsValue::make_undefined();
@@ -1741,22 +2141,18 @@ std::vector<std::string> canonical_list_locales(const JsValue& locales) {
 }
 
 std::string resolve_list_locale(const std::vector<std::string>& requested) {
-    for (const std::string& tag : requested) {
-        const std::string base = strip_locale_extensions(tag);
-        if (locale_supported(base)) return base;
-        const std::string language = base.substr(0, base.find('-'));
-        if (language == "en") return "en-US";
-        if (language == "fr") return "fr-FR";
-        if (language == "de") return "de-DE";
-    }
-    return "en-US";
+    // One resolver for every `Intl` object since phase 1677; the list and
+    // display-name data is keyed by the language's default region, so the
+    // index below reads `locale_data_name`.
+    return resolve_locale(requested);
 }
 
 int list_locale_index(const std::string& locale) {
-    if (locale == "en-US") return 0;
-    if (locale == "en-GB") return 1;
-    if (locale == "fr-FR") return 2;
-    if (locale == "de-DE") return 3;
+    const std::string data = locale_data_name(locale);
+    if (data == "en-US") return 0;
+    if (data == "en-GB") return 1;
+    if (data == "fr-FR") return 2;
+    if (data == "de-DE") return 3;
     return 0;
 }
 
@@ -2125,6 +2521,11 @@ const char* plural_range(const PluralRulesState& state, const std::string& start
 
 void apply_plural_options(const JsValue& options, PluralRulesState& state) {
     if (options.is_undefined()) return;
+    // InitializePluralRules' read order: `localeMatcher`, `type`, `notation`,
+    // `compactDisplay`, then the digit options. The notation pair is read
+    // and validated here and let go — `resolvedOptions` does not carry them
+    // yet — which is still another program than never reading them.
+    read_locale_matcher_option(options, "PluralRules");
     const JsValue type = options.get_property("type");
     if (!type.is_undefined()) {
         const std::string text = js_to_string(type);
@@ -2136,23 +2537,14 @@ void apply_plural_options(const JsValue& options, PluralRulesState& state) {
             js_throw_range_error("Value " + text + " out of range for Intl.PluralRules options property type");
         }
     }
-
-    // The six rounding options of the number format this engine has no
-    // machinery for are refused by name rather than read and dropped: a
-    // category computed from a rounding the page asked for and did not get is
-    // a wrong answer, and one that says it cannot answer is not.
-    for (const char* refused : {"roundingIncrement", "roundingMode", "roundingPriority", "trailingZeroDisplay",
-                                "minimumSignificantDigits", "maximumSignificantDigits"}) {
-        if (!options.get_property(refused).is_undefined()) {
-            js_throw_range_error(std::string("Intl.PluralRules option ") + refused +
-                                 " is not implemented in this engine: see docs/tasks/1311-the-rest-of-intl.md");
-        }
-    }
+    (void)read_enum_option(options, "notation", {"standard", "compact"}, "PluralRules");
+    (void)read_enum_option(options, "compactDisplay", {"short", "long"}, "PluralRules");
 
     state.min_integer = read_int_option(options, "minimumIntegerDigits", 1, 1, 21);
     state.min_fraction = read_int_option(options, "minimumFractionDigits", 0, 0, 100);
-    const bool has_max = !options.get_property("maximumFractionDigits").is_undefined();
-    state.max_fraction = read_int_option(options, "maximumFractionDigits", 3, 0, 100);
+    const JsValue max_fraction_value = options.get_property("maximumFractionDigits");
+    const bool has_max = !max_fraction_value.is_undefined();
+    state.max_fraction = read_int_option_value(max_fraction_value, "maximumFractionDigits", 3, 0, 100);
     // A minimum widens the maximum unless the caller set one smaller, which the
     // standard calls out of range: `{minimumFractionDigits: 5}` reads back
     // `5, 5`, while `{5, 2}` is a `RangeError`.
@@ -2160,6 +2552,19 @@ void apply_plural_options(const JsValue& options, PluralRulesState& state) {
         js_throw_range_error("maximumFractionDigits value is out of range.");
     }
     if (!has_max && state.max_fraction < state.min_fraction) state.max_fraction = state.min_fraction;
+
+    // The six rounding options of the number format this engine has no
+    // machinery for are refused by name at their standard positions rather
+    // than read and dropped: a category computed from a rounding the page
+    // asked for and did not get is a wrong answer, and one that says it
+    // cannot answer is not.
+    for (const char* refused : {"minimumSignificantDigits", "maximumSignificantDigits", "roundingIncrement",
+                                "roundingMode", "roundingPriority", "trailingZeroDisplay"}) {
+        if (!options.get_property(refused).is_undefined()) {
+            js_throw_range_error(std::string("Intl.PluralRules option ") + refused +
+                                 " is not implemented in this engine: see docs/tasks/1311-the-rest-of-intl.md");
+        }
+    }
 }
 
 JsValue construct_plural_rules(Args args, JsObject* fallback) {
@@ -2184,8 +2589,20 @@ JsValue construct_plural_rules(Args args, JsObject* fallback) {
     apply_plural_options(args.size() > 1 ? args[1] : JsValue::make_undefined(), state);
     const std::string resolved = resolve_locale(requested);
     // ICU answers the language for a locale a page named (`en` for `en-US`),
-    // and keeps the whole tag for the default locale a page did not.
-    state.locale = asked && !requested.empty() ? resolved.substr(0, resolved.find('-')) : resolved;
+    // and keeps the whole tag for the default locale a page did not. Phase
+    // 1677: the fallback is `en-US` too, so the question is whether *any*
+    // requested tag named a language the engine carries, not whether the
+    // answer is `en-US` -- `new Intl.PluralRules('zz')` is `en-US` and
+    // `new Intl.PluralRules('en-us')` is `en`.
+    bool named_a_language = false;
+    for (const std::string& tag : requested) {
+        const std::string language = base_tag(tag).substr(0, base_tag(tag).find('-'));
+        if (language == "en" || language == "fr" || language == "de") {
+            named_a_language = true;
+            break;
+        }
+    }
+    state.locale = asked && named_a_language ? resolved.substr(0, resolved.find('-')) : resolved;
 
     JsObject* cell = Heap::default_heap().allocate_object();
     cell->prototype = prototype ? prototype : JsIntrinsics::get().object_proto;
@@ -2280,7 +2697,10 @@ std::string collator_locale_for(const std::vector<std::string>& requested) {
         if (language != "en" && language != "fr" && language != "de") continue;
         // Node v22.22.3 answers `en-US` for that tag and the bare language for
         // the other three, and drops a region it does not carry.
-        std::string resolved = base == "en-US" ? "en-US" : language;
+        // Node keeps the two tags its collation carries whole and answers the
+        // bare language for the rest: `en-US` and `fr-CA` are those two
+        // (phase 1677 measured `fr-CA`, which used to come back as `fr`).
+        std::string resolved = (base == "en-US" || base == "fr-CA") ? base : language;
         const std::string kept = collator_kept_extension(tag);
         if (!kept.empty()) resolved += "-u-" + kept;
         return resolved;
@@ -2446,6 +2866,9 @@ JsValue construct_segmenter(Args args, JsObject* fallback) {
 
     SegmenterState state;
     const std::vector<std::string> requested = canonical_locales(locales_arg);
+    if (options_arg.is_object_like()) {
+        read_locale_matcher_option(options_arg, "Segmenter");
+    }
     state.granularity = read_segmenter_granularity(options_arg);
     state.locale = resolve_locale(requested);
 
@@ -3278,9 +3701,9 @@ DisplayNamesState* display_names_of(const char* what) {
 
 
 // ---- Intl.RelativeTimeFormat -------------------------------------------
-// English, German and French exact tags; other locales are refused by name,
-// not answered in English. `supportedLocalesOf` is not built: its answer
-// depends on the locales that are, so it is absent rather than wrong.
+// English, German, French and Japanese exact tags; other locales are refused
+// by name, not answered in English. `supportedLocalesOf` is not built: its
+// answer depends on the locales that are, so it is absent rather than wrong.
 
 enum class RtfStyle : int { Long = 0, Short = 1, Narrow = 2 };
 enum class RtfNumeric : int { Always = 0, Auto = 1 };
@@ -3389,6 +3812,35 @@ std::string rtf_auto_word_fr(RtfStyle style, int unit, int kind) {
     return last[unit - 4][kind + 1];
 }
 
+// ja and ja-JP share all data; the requested tag remains distinct in
+// resolvedOptions. One set of unit words serves all three styles; narrow only
+// drops the ASCII space between the number and the unit, while the auto
+// "within a minute/hour" words keep it in every style. Measured against
+// Node v22.22.3.
+bool rtf_japanese(const std::string& locale) { return locale == "ja" || locale == "ja-JP"; }
+
+std::string rtf_unit_text_ja(int unit) {
+    static const char* forms[] = {"秒", "分", "時間", "日", "週間", "か月", "四半期", "年"};
+    return forms[unit];
+}
+
+std::string rtf_auto_word_ja(int unit, int kind) {
+    if (unit == 0) return kind == 0 ? "今" : "";
+    if (unit == 1) return kind == 0 ? "1 分以内" : "";
+    if (unit == 2) return kind == 0 ? "1 時間以内" : "";
+    if (unit == 3) {
+        static const char* days[] = {"一昨日", "昨日", "今日", "明日", "明後日"};
+        return kind >= -2 && kind <= 2 ? days[kind + 2] : "";
+    }
+    if (kind < -1 || kind > 1) return "";
+    static const char* last[][3] = {
+        {"先週", "今週", "来週"},
+        {"先月", "今月", "来月"},
+        {"前四半期", "今四半期", "翌四半期"},
+        {"昨年", "今年", "来年"}};
+    return last[unit - 4][kind + 1];
+}
+
 // French's plural operand is the rounded integer part: 0 and 1 use the
 // singular, including fractions such as 1.5. ICU also returns `one` for an
 // integer with 18 trailing zeroes (1e18, 2e18, ...): the plural quantity
@@ -3409,6 +3861,7 @@ bool rtf_french_plural(const std::string& number) {
 std::string rtf_unit_text(const std::string& locale, RtfStyle style, int unit, bool plural) {
     if (rtf_german(locale)) return rtf_unit_text_de(style, unit, plural);
     if (rtf_french(locale)) return rtf_unit_text_fr(style, unit, plural);
+    if (rtf_japanese(locale)) return rtf_unit_text_ja(unit);
     if (style == RtfStyle::Long) return std::string(kRtfUnits[unit]) + (plural ? "s" : "");
     if (rtf_british(locale)) {
         static const char* british[] = {"sec", "min", "hr", "day", "wk", "mo", "qtr", "yr"};
@@ -3431,6 +3884,7 @@ std::string rtf_auto_word(const std::string& locale, RtfStyle style, int unit, i
     if (kind == 3) return "";
     if (rtf_german(locale)) return rtf_auto_word_de(unit, kind);
     if (rtf_french(locale)) return rtf_auto_word_fr(style, unit, kind);
+    if (rtf_japanese(locale)) return rtf_auto_word_ja(unit, kind);
     if (kind == 2 || kind == -2) return "";
     if (unit == 0) return kind == 0 ? "now" : "";
     if (unit == 1 || unit == 2) return kind == 0 ? std::string("this ") + kRtfUnits[unit] : "";
@@ -3452,13 +3906,14 @@ std::string rtf_auto_word(const std::string& locale, RtfStyle style, int unit, i
 // The magnitude as the relative-time pattern writes it. ICU rounds it half to
 // even at three fraction digits, on the number's shortest decimal form: 0.0025
 // is 0.002 and 1.0005 is 1, where NumberFormat, which rounds half away from
-// zero, writes 0.003 and 1.001. Measured against Node's answers. French also
-// uses the general shortest form: fixed to_chars prints binary tails at large
-// magnitudes (1e18+128 as ...128 instead of ICU's ...100), unlike general
-// to_chars followed by expansion. Keep the existing English/German path.
-std::string rtf_magnitude(double magnitude, bool french) {
+// zero, writes 0.003 and 1.001. Measured against Node's answers. French and
+// Japanese also use the general shortest form: fixed to_chars prints binary
+// tails at large magnitudes (1e18+128 as ...128 instead of ICU's ...100),
+// unlike general to_chars followed by expansion. Keep the existing
+// English/German path.
+std::string rtf_magnitude(double magnitude, bool general_shortest) {
     std::string digits;
-    if (french) digits = shortest_decimal(magnitude, true);
+    if (general_shortest) digits = shortest_decimal(magnitude, true);
     else {
         char buf[400];
         const auto end = std::to_chars(buf, buf + sizeof buf, magnitude, std::chars_format::fixed).ptr;
@@ -3541,7 +3996,8 @@ std::vector<RtfPart> rtf_format_parts(const RelativeTimeFormatState& state, doub
     const bool past = std::signbit(value);  // -0 is past, as in the standard
     const bool german = rtf_german(state.locale);
     const bool french = rtf_french(state.locale);
-    std::string number = rtf_magnitude(std::fabs(value), french);
+    const bool japanese = rtf_japanese(state.locale);
+    std::string number = rtf_magnitude(std::fabs(value), french || japanese);
     if (german) {  // the pattern is written with en's separators; swap them for de
         for (char& c : number) c = c == ',' ? '.' : c == '.' ? ',' : c;
     } else if (french) {
@@ -3561,6 +4017,14 @@ std::vector<RtfPart> rtf_format_parts(const RelativeTimeFormatState& state, doub
             parts.push_back({"literal", word, -1});
             return parts;
         }
+    }
+    if (japanese) {
+        rtf_number_parts(number, unit, parts, ",", '.');
+        std::string tail = state.style == RtfStyle::Narrow ? "" : " ";
+        tail += rtf_unit_text_ja(unit);
+        tail += past ? "前" : "後";
+        parts.push_back({"literal", tail, -1});
+        return parts;
     }
     const bool plural = french ? rtf_french_plural(number) : number != "1";
     if (french) {
@@ -3625,9 +4089,9 @@ std::string rtf_locale(const std::vector<std::string>& requested) {
     if (requested.empty()) return "en-US";
     const std::string& first = requested.front();
     if (first == "en" || first == "en-US" || first == "en-GB" || first == "de" || first == "de-DE" ||
-        rtf_french(first)) return first;
+        rtf_french(first) || rtf_japanese(first)) return first;
     js_throw_range_error("Intl.RelativeTimeFormat: the locale \"" + first +
-                         "\" is not built yet; only en, en-US, en-GB, de, de-DE, fr and fr-FR are");
+                         "\" is not built yet; only en, en-US, en-GB, de, de-DE, fr, fr-FR, ja and ja-JP are");
 }
 
 JsValue construct_relative_time_format(Args args, JsObject* fallback) {
@@ -3654,6 +4118,10 @@ JsValue construct_relative_time_format(Args args, JsObject* fallback) {
         js_throw_type_error("Intl.RelativeTimeFormat options must be an object");
     }
     if (options_arg.is_object_like()) {
+        // InitializeRelativeTimeFormat reads `localeMatcher`, then
+        // `numberingSystem`, ahead of `style` and `numeric`.
+        read_locale_matcher_option(options_arg, "RelativeTimeFormat");
+        (void)read_numbering_system_option(options_arg);
         const JsValue style = options_arg.get_property("style");
         if (!style.is_undefined()) {
             const std::string text = js_to_string(style);
@@ -3738,13 +4206,22 @@ void install_intl_builtins(JsEnvironment& global) {
                                 PropertyMap::Default);
         }
         out.define_property("minimumIntegerDigits", JsValue::make_number(state->min_integer), PropertyMap::Default);
-        out.define_property("minimumFractionDigits", JsValue::make_number(state->min_fraction), PropertyMap::Default);
-        out.define_property("maximumFractionDigits", JsValue::make_number(state->max_fraction), PropertyMap::Default);
+        // The rounding options are reported as the pair that rounds, in the
+        // order Node v22.22.3 reports them: the significant digits when they
+        // were asked for, else the fraction digits.
+        if (state->sig_digits) {
+            out.define_property("minimumSignificantDigits", JsValue::make_number(state->min_sig), PropertyMap::Default);
+            out.define_property("maximumSignificantDigits", JsValue::make_number(state->max_sig), PropertyMap::Default);
+        } else {
+            out.define_property("minimumFractionDigits", JsValue::make_number(state->min_fraction), PropertyMap::Default);
+            out.define_property("maximumFractionDigits", JsValue::make_number(state->max_fraction), PropertyMap::Default);
+        }
         // The resolved value is `"auto"` while grouping is on, and `false`
         // when it is off, which is what Node v22.22.3 answers.
         out.define_property("useGrouping",
                             state->grouping ? JsValue::make_string("auto") : JsValue::make_boolean(false),
                             PropertyMap::Default);
+        out.define_property("notation", JsValue::make_string(notation_name(state->notation)), PropertyMap::Default);
         out.define_property("signDisplay", JsValue::make_string(sign_display_name(state->sign_display)),
                             PropertyMap::Default);
         return out;
@@ -3819,7 +4296,7 @@ void install_intl_builtins(JsEnvironment& global) {
             // The widths the locale's default pattern actually prints: a
             // two-digit day and month in `en-GB` and `fr-FR`, one digit in
             // `en-US` and `de-DE`.
-            const bool two = state->locale == "en-GB" || state->locale == "fr-FR";
+            const bool two = locale_data_name(state->locale) == "en-GB" || locale_data_name(state->locale) == "fr-FR";
             out.define_property("year", JsValue::make_string("numeric"), PropertyMap::Default);
             out.define_property("month", JsValue::make_string(two ? "2-digit" : "numeric"), PropertyMap::Default);
             out.define_property("day", JsValue::make_string(two ? "2-digit" : "numeric"), PropertyMap::Default);
@@ -4139,7 +4616,7 @@ void install_intl_builtins(JsEnvironment& global) {
             {}, segment_iter_proto);
     });
     segments_iterator.mark_not_constructor();
-    js_define_hidden(segments_proto, "@@iterator", segments_iterator);
+    js_define_hidden(segments_proto, kIteratorKey, segments_iterator);
 
     js_define_method(segmenter_constructor, "supportedLocalesOf", 1, [](Args args) {
         JsValue locales_arg = args.empty() ? JsValue::make_undefined() : args[0];

@@ -55,6 +55,13 @@ private:
     /// end (fall-through), with a plain `break` leaving the switch. One block
     /// scope surrounds the whole switch, as in the tree-walker.
     void compile_switch(const SwitchStmt* stmt);
+    void emit_resolve_load(const std::string& name);
+    void emit_resolve_ref(const std::string& name, uint8_t& out_is_local, uint8_t& out_idx);
+    void emit_super_ref(const SuperMemberExpr* sm);
+    void compile_class(const ClassNode& cls, const std::string* name_hint,
+                       bool has_stack_hint, bool name_from_definition);
+    std::shared_ptr<BytecodeFunction> compile_field_initializer(
+        const Expr* init_expr, const std::string* static_name_hint, bool has_stack_hint);
     static void require_simple_function(const FunctionNode& node);
 
     void begin_scope();
@@ -81,7 +88,8 @@ private:
     bool has_captured_local_from(size_t from_slot) const;
     void emit_close_upvalues_from(size_t from_slot);
     void emit_function_value(const FunctionNode& node, const std::string* name_hint = nullptr,
-                             bool is_function_expr = false);
+                             bool is_function_expr = false,
+                             const ClassNode* class_owner = nullptr);
     /// Finds a function-scoped `var` slot at depth 0 for Annex B.3.3 updates.
     int resolve_var_local(const std::string& name) const;
     /// The BindingIdentifier case of a declarator: `var a = v`, including

@@ -879,11 +879,8 @@ void install_iterator_builtins(JsIntrinsics& realm) {
     JsObject* ip = realm.iterator_proto;
 
     // %IteratorPrototype%[@@iterator] ( ) (§27.1.2.1): name must be "[Symbol.iterator]".
-    // Keep the legacy "Symbol.iterator" string alias pointing to the same function
-    // so both key lookups share one identity.
     JsValue self_iter_fn = js_make_method("[Symbol.iterator]", 0, [](Args) { return self(); });
     js_define_hidden(ip, kIteratorKey, self_iter_fn);
-    js_define_hidden(ip, "Symbol.iterator", self_iter_fn);
 
     // %IteratorPrototype%[@@dispose] ( ): explicit resource management —
     // RequireObjectCoercible(this), then GetMethod("return") and a call

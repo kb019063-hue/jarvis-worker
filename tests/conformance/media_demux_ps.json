@@ -1,0 +1,185 @@
+{
+  "schema": "litebird.ps_demux_fixtures.v1",
+  "made_by": "tools/conformance/make_media_demux_fixtures.py --only ps; PyAV means the fixture was muxed by the PyAV wheel's ffmpeg, hand-built means the bytes were laid out by the script per ISO/IEC 13818-1 and ISO/IEC 11172-1; no fixture is overwritten by a rerun",
+  "fixtures": [
+    {
+      "name": "ps_hand.ps",
+      "path": "tests/media/ps/ps_hand.ps",
+      "kind": "ps",
+      "made_by": "hand-built (ISO/IEC 13818-1 \u00a72.5, ISO/IEC 11172-1 \u00a72.3/\u00a72.4): two MPEG-2 packs (SCR 90000 then 270000, mux rate 100000), a system header, a PSM (stream_type 0x1B on 0xE0, 0x03 on 0xC0), an MPEG-2 video PES (payload 40, PTS=DTS=180000), padding, an MPEG-1 audio PES, a private stream 2 packet, an MPEG-1 private-stream-1 PES, a stamp-less audio PES, the program end code",
+      "pyav_opens": false,
+      "expect": {
+        "container": "mpegps",
+        "status": "Ok",
+        "packs": 2,
+        "packs_mpeg1": 0,
+        "packs_mpeg2": 2,
+        "mux_rate": 100000,
+        "first_scr": 90000,
+        "last_scr": 270000,
+        "system_headers": 1,
+        "rate_bound": 100000,
+        "audio_bound": 1,
+        "video_bound": 1,
+        "padding_bytes": 7,
+        "has_psm": 1,
+        "psm_version": 0,
+        "tracks": 3,
+        "track0_stream_id": 224,
+        "track0_kind": "video",
+        "track0_codec": "H.264 video",
+        "track0_samples": 1,
+        "track0_buffer_bound": 1,
+        "track0_buffer_scale": 1,
+        "track0_buffer_size": 230,
+        "sample0_offset": 59,
+        "sample0_pes_size": 59,
+        "sample0_payload_size": 40,
+        "sample0_has_pts": 1,
+        "sample0_pts": 180000,
+        "sample0_has_dts": 1,
+        "sample0_dts": 180000,
+        "sampleN_pts": 1,
+        "sampleN_pts_value": 180000,
+        "decode": {
+          "pcm_written": false,
+          "reason_contains": "compressed codec"
+        }
+      }
+    },
+    {
+      "name": "ps_mpeg1_hand.ps",
+      "path": "tests/media/ps/ps_mpeg1_hand.ps",
+      "kind": "ps",
+      "made_by": "hand-built (ISO/IEC 11172-1 \u00a72.3): one MPEG-1 pack (SCR 123456, mux rate 777) and one MPEG-1 audio PES (payload 5, PTS 999), no system header and no PSM",
+      "pyav_opens": false,
+      "expect": {
+        "container": "mpegps",
+        "status": "Ok",
+        "packs": 1,
+        "packs_mpeg1": 1,
+        "packs_mpeg2": 0,
+        "mux_rate": 777,
+        "first_scr": 123456,
+        "last_scr": 123456,
+        "system_headers": 0,
+        "rate_bound": 0,
+        "audio_bound": 0,
+        "video_bound": 0,
+        "padding_bytes": 0,
+        "has_psm": 0,
+        "psm_version": -1,
+        "tracks": 1,
+        "track0_stream_id": 192,
+        "track0_kind": "audio",
+        "track0_codec": "audio stream",
+        "track0_samples": 1,
+        "track0_buffer_bound": 0,
+        "sample0_offset": 12,
+        "sample0_pes_size": 16,
+        "sample0_payload_size": 5,
+        "sample0_has_pts": 1,
+        "sample0_pts": 999,
+        "sample0_has_dts": 0,
+        "sampleN_pts": 1,
+        "sampleN_pts_value": 999,
+        "decode": {
+          "pcm_written": false,
+          "reason_contains": "compressed codec"
+        }
+      }
+    },
+    {
+      "name": "ps_mp2_muxed.ps",
+      "path": "tests/media/ps/ps_mp2_muxed.ps",
+      "kind": "ps",
+      "made_by": "ffmpeg's vob muxer (MP2 audio, 128 kbps mono 44.1 kHz, one second of a 440 Hz sine) through the PyAV wheel; the engine's probe read the file's own facts at build time and the manifest records them",
+      "pyav_opens": true,
+      "expect": {
+        "container": "mpegps",
+        "status": "Ok",
+        "packs": 9,
+        "packs_mpeg1": 0,
+        "packs_mpeg2": 9,
+        "mux_rate": 361,
+        "first_scr": 0,
+        "last_scr": 122585,
+        "system_headers": 1,
+        "rate_bound": 361,
+        "audio_bound": 1,
+        "video_bound": 0,
+        "padding_bytes": 1852,
+        "has_psm": 0,
+        "psm_version": -1,
+        "tracks": 1,
+        "track0_stream_id": 192,
+        "track0_kind": "audio",
+        "track0_codec": "audio stream",
+        "track0_samples": 9,
+        "track0_buffer_bound": 1,
+        "pyav_packets": 40,
+        "decode": {
+          "pcm_written": false,
+          "reason_contains": "compressed codec"
+        },
+        "track0_buffer_scale": 0,
+        "track0_buffer_size": 32,
+        "sample0_offset": 29,
+        "sample0_pes_size": 2019,
+        "sample0_payload_size": 2001,
+        "sample0_has_pts": 1,
+        "sample0_pts": 45000,
+        "sample0_has_dts": 0,
+        "sampleN_pts": 0
+      }
+    },
+    {
+      "name": "refused_marker.ps",
+      "path": "tests/media/ps/refused_marker.ps",
+      "kind": "ps",
+      "made_by": "hand-built: the pack header's second marker bit is cleared",
+      "pyav_opens": false,
+      "expect": {
+        "container": "mpegps",
+        "status": "Malformed",
+        "reason_contains": "marker bit"
+      }
+    },
+    {
+      "name": "refused_truncated_pack.ps",
+      "path": "tests/media/ps/refused_truncated_pack.ps",
+      "kind": "ps",
+      "made_by": "hand-built: the pack header is cut at eight bytes",
+      "pyav_opens": false,
+      "expect": {
+        "container": "mpegps",
+        "status": "Malformed",
+        "reason_contains": "truncated"
+      }
+    },
+    {
+      "name": "refused_unbounded.ps",
+      "path": "tests/media/ps/refused_unbounded.ps",
+      "kind": "ps",
+      "made_by": "hand-built: a video PES packet whose length is 0 (unbounded)",
+      "pyav_opens": false,
+      "expect": {
+        "container": "mpegps",
+        "status": "Unsupported",
+        "reason_contains": "unbounded"
+      }
+    },
+    {
+      "name": "refused_pes_overrun.ps",
+      "path": "tests/media/ps/refused_pes_overrun.ps",
+      "kind": "ps",
+      "made_by": "hand-built: the last three bytes of the video PES are missing",
+      "pyav_opens": false,
+      "expect": {
+        "container": "mpegps",
+        "status": "Malformed",
+        "reason_contains": "runs past the file"
+      }
+    }
+  ]
+}

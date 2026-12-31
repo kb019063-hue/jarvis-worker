@@ -320,3 +320,22 @@ fuzz nor the allocator/pressure diagnostics substitutes for those two gaps.
 No production feature/Worker/Heap/EventLoop source, timeout, allocator policy,
 CI policy, expectation ledger or scoreboard changed in this step. No ready
 handoff, final short-CI head, or merge is claimed; PR #1638 remains draft/WIP.
+
+## Reconciliation requested before readiness (in progress)
+
+The person requested reconciliation with current main, then readiness once
+all required work is verified. Merged `origin/main` at `2ad04f9a0` into this
+branch with no conflicts. The branch-specific delta remains 17 scoped files;
+README is byte-identical to that main, so no suite counts were rewritten.
+The eligible-root flag/getter/shared precustomized predicate and dedicated
+suite are preserved through the automatic merge.
+
+Fresh merged-tree native/browser and normal corpus/differential results are
+pending. The earlier local unsafe full-process/default and sanitizer-unit
+compiles are not repeated. The existing full `ci.yml` workflow can verify
+whole-process and sanitizer coverage on its normal runners, using this
+branch and its actual head, with no workflow, floor, assertion, allocator,
+label or timeout changes. A run must actually complete before it is evidence;
+no historical control or local fuzz pass is substituted. Keep draft/WIP until
+verification supports the person's requested ready handoff. Only the landing
+session merges the PR.

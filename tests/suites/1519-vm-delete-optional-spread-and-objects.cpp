@@ -310,8 +310,7 @@ TEST(vm_delete_optional_spread_and_objects) {
     }
 
     // Retained boundary refusals stay explicitly refused.
-    refuse("void 0");
+    refuse("with ({}) {}");
     refuse("var o = { m() { delete super.x; } }; o.m()");
     refuse("var o = { get x() { delete super.x; } }; o.x");
-    refuse("for (var k in {a: 1}) {}");
 }

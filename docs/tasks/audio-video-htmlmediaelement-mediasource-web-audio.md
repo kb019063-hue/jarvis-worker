@@ -54,6 +54,25 @@ oracle manifest or `media_check` probe grades this container yet —
 the suite's builder-crafted fixtures are its grading for now. The
 MPEG program stream (PS), the compressed codecs themselves, and the
 HTMLMediaElement wiring for these containers are still open.
+**#1591** (29 December 2026) lands the program-stream piece of that
+list: the MPEG program stream (ISO/IEC 13818-1 §2.5, ISO/IEC
+11172-1) demuxes to packs, streams and PES samples — MPEG-1 and
+MPEG-2 pack headers (SCR, mux rate, stuffing, every marker bit
+checked), system headers with their buffer-bound entries, the
+program stream map naming each stream id's type, and PES packets
+located by their lengths under MPEG-1 and MPEG-2 headers with
+PTS/DTS stamps, padding counted and skipped
+([`docs/phases/1591-mpeg-program-stream-demux.md`](docs/phases/1591-mpeg-program-stream-demux.md),
+[finding 1591](docs/findings/1591-the-reference-packet-is-not-the-pes-packet.md));
+every compressed codec stays refused at decode. Unbounded PES
+packets (length 0, split across packs) are refused with their
+reason, the PSM's CRC is read past unchecked as FFmpeg's demuxer
+does, and no oracle manifest or `media_check` probe grades this
+container yet — two real ffmpeg-muxed first-pack fixtures (one per
+pack dialect, graded against FFmpeg's own reported offsets and
+stamps) and builder-crafted streams are its grading for now. The
+compressed codecs themselves and the HTMLMediaElement wiring for
+these containers are still open.
 
 **#1567** (29 December 2026) lands the compressed-codecs half's first
 piece — the codec the demux pieces kept refusing: MPEG audio Layers I
@@ -68,9 +87,33 @@ a recorded difference bound of one s16 step
 oracle's demux half grows to 223/223, MPEG-TS (#1566) having landed
 between the two pieces.
 
-The MPEG program stream (PS) (#1591's claimed piece), Layer III, the
-low-sampling-frequency extension's tables, and the HTMLMediaElement
-wiring for these containers are still open.
+**#1624** (29 December 2026) grades the transport stream the way the
+other containers are graded — #1566's finding recorded that no oracle
+manifest or `media_check` probe graded it yet: the probe answers a TS
+file's programmes, tracks, PES samples and stamps with the decode
+refused by name, the generator gains the ts family (a hand-built TS
+with every expectation the layout's own arithmetic gives, an
+ffmpeg-muxed TS, and four refusals) in its own manifest
+`tests/conformance/media_demux_ts.json`, and the oracle's demux half
+gains an independent TS parser and grows to 286/286
+([`docs/phases/1624-ts-demux.md`](docs/phases/1624-ts-demux.md),
+[finding 1624](docs/findings/1624-a-crc-that-verified-itself.md)).
+**#1699** (30 December 2026) grades the program stream the same way —
+#1591's finding recorded that no oracle manifest or `media_check`
+probe graded it yet: the probe answers a PS file's packs, system
+bounds, map, tracks and PES samples with the decode refused by name,
+the generator gains the ps family (a hand-built MPEG-2-dialect PS, a
+hand-built MPEG-1-dialect PS, an ffmpeg-muxed PS, and four refusals)
+in its own manifest `tests/conformance/media_demux_ps.json`, and the
+oracle's demux half gains an independent PS parser and grows to
+471/471 ([`docs/phases/1699-ps-demux.md`](docs/phases/1699-ps-demux.md),
+[finding 1699](docs/findings/1699-the-merged-tree-is-not-the-tree.md)).
+One absence is recorded there: #1636's unbounded-PES spanning merged
+in the morning lot and was taken back when the watch reverted that
+lot at midday, so main refuses an unbounded PES again today and the
+oracle records that refusal; the spanning grading joins the manifest
+when #1636 re-lands. Layer III, the low-sampling-frequency
+extension's tables, and the HTMLMediaElement wiring stay open.
 
 ## Files
 

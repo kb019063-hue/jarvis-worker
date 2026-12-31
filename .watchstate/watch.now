@@ -1,0 +1,31 @@
+a watch is on until 23:30 UTC on 29 December (Junco last looked at 21:37)  (the board is #1378)
+
+finished and mergeable, CI green or still going: the landing session takes these
+    #1376 [Junco] ffba057  1 commit(s) behind main, and it merges: into the lot
+    #1655 [Copperfin] 52d2abc  87 commit(s) behind main, and it merges: into the lot
+    #1663 [Stilt] 11a3592  48 commit(s) behind main, and it merges: into the lot
+    #1665 [Sanderling] a9a716e  48 commit(s) behind main, and it merges: into the lot
+    #1666 [Goldcrest] a0e2c26  48 commit(s) behind main, and it merges: into the lot
+    #1667 [Kittiwake] 18a447a  48 commit(s) behind main, and it merges: into the lot
+    #1668 [Pintail] 572432b  48 commit(s) behind main, and it merges: into the lot
+    #1669 [Wheatear] bec2e16  48 commit(s) behind main, and it merges: into the lot
+    #1670 [Scoter] 0781c2a  48 commit(s) behind main, and it merges: into the lot
+    #1671 [Dunlin] 2dec3fb  48 commit(s) behind main, and it merges: into the lot
+
+not now
+    #1474 [Anhinga] c335adc  it does not merge with main any more (docs/tasks-done.md, docs/tasks/the-bytecode-vm-has-a-differential-oracle-since-phase-259.md)
+    #1515 [Redstart] 4eed07c  it does not merge with main any more (Makefile, README.md, ROADMAP.md, docs/metrics.json and more)
+    #1545 [Godwit] 2d2f70d  CI failed on its head commit (Build & unit tests: failure)
+    #1556 [-] 5af8489  it is a draft: `gh pr ready 1556` when it is finished
+    #1559 [Pochard] 41e9e40  CI failed on its head commit (Build & unit tests: failure; XML (W3C suite, Expat and libxml2) and web-platform-tests: failure; Script DOM conformance (jsdom-verified corpus) and URLs (web-platform-tests): failure)
+    #1615 [Godwit] 279c4fb  it does not merge with main any more (docs/tasks-done.md)
+    #1625 [Redstart] 20ec445  it is a draft: `gh pr ready 1625` when it is finished
+    #1634 [Weaver] e92550a  it is a draft: `gh pr ready 1634` when it is finished
+    #1635 [Corvane] 26a9e47  it is a draft: `gh pr ready 1635` when it is finished
+    #1636 [Guillemot] 83fda20  its title still begins with WIP:
+    #1638 [Bramble] 91c67fe  its title still begins with WIP:
+    #1640 [Mallow] b4c3b34  its title still begins with WIP:
+    #1643 [Bracken] 37a0842  it does not merge with main any more (AGENTS.md)
+    #1650 [Arena] 8d5f86f  its title still begins with WIP:
+    #1656 [Lanner] 609b8f6  it is a draft: `gh pr ready 1656` when it is finished
+    #1662 [Razorbill] eea6c6e  its title still begins with WIP:

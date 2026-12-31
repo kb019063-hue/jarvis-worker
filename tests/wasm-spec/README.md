@@ -5,6 +5,19 @@
 commands, each with the line of the script it came from. The licence is
 `LICENSE` (Apache 2.0).
 
+`tail-call.json.gz` is the tail-call proposal's own two scripts:
+`test/core/return_call.wast` and `return_call_indirect.wast` of
+`WebAssembly/tail-call` at commit `a6003d06ae` (29 December 2026), turned into
+JSON the same way: 108 commands, with 11 tests of the text format left out
+because no JavaScript interface reads them. Both suites are run by
+`make wasm-conformance`, and by hand with
+`python3 tools/conformance/run_wasm_spec.py --suites tail-call.json.gz`.
+
+    node tools/conformance/wasm_spec_convert.mjs node_modules/wabt test/core tests/wasm-spec/tail-call.json.gz tail_call
+
+The last argument is the proposal feature wabt must allow while it assembles
+(the core suite passes none, and keeps `simd` off).
+
 ```bash
 make wasm-conformance                                        # this and tests/wpt-wasm
 python3 tools/conformance/run_wasm_spec.py --filter memory   # some of the scripts

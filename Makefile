@@ -25,8 +25,9 @@ SRCS = src/common/Color.cpp \
        src/dom/Document.cpp \
        src/dom/ImportMap.cpp \
        src/dom/Comment.cpp \
-       src/dom/ShadowRoot.cpp \
-       src/dom/CustomElementRegistry.cpp \
+      src/dom/ShadowRoot.cpp \
+      src/dom/AccessibleRole.cpp \
+      src/dom/CustomElementRegistry.cpp \
        src/dom/IntersectionObserver.cpp \
        src/dom/ResizeObserver.cpp \
        src/dom/History.cpp \
@@ -54,6 +55,7 @@ SRCS = src/common/Color.cpp \
        src/render/WebmContainer.cpp \
        src/render/Mp3Container.cpp \
        src/render/MpegTsContainer.cpp \
+       src/render/MpegPsContainer.cpp \
        src/render/Av1CdfTables.cpp \
        src/render/Av1EntropyDecoder.cpp \
        src/render/Av1TileEntropyDecoder.cpp \
@@ -120,6 +122,7 @@ SRCS = src/common/Color.cpp \
        src/js/IndexedDb.cpp \
        src/js/Worker.cpp \
        src/js/ServiceWorker.cpp \
+       src/js/DomWebrtcBindings.cpp \
        src/js/DomBindings.cpp \
        src/js/DomEventBindings.cpp \
        src/js/DomNodeBindings.cpp \
@@ -177,7 +180,7 @@ XML_FLOOR ?= 1718
 # Subtests of the web-platform-tests in tests/wpt that must pass. Each of the
 # others is listed with its reason in tests/wpt/expected-failures.txt; the
 # runner also fails on one that fails and is not listed.
-WPT_FLOOR ?= 20185
+WPT_FLOOR ?= 20313
 # The same corpus in the sanitizer build is a second measurement, the way
 # JS_ASAN_FLOOR is a second floor beside the JS one: under ASan the runner
 # reports 12,486 subtests rather than 12,630 — a page whose first `promise_test`
@@ -258,7 +261,7 @@ DEEP_RANDOM ?= 300
 DEEP_ASAN_RANDOM ?= 150
 DEEP_ASAN_DEPTH ?= 10000
 
-.PHONY: all clean test test-in-stretches run conformance js-conformance test262 dom-conformance url-conformance xml-conformance wpt diff-strings verify-regexp verify-string-unicode diff-trees diff-xml fuzz fuzz-media verify-media verify-avif fuzz-color verify-color verify-svg-ctm verify-brotli fuzz-brotli fuzz-network verify-gc-stress verify-gc-stress-full gc-oracle deep asan asan-core asan-deep tsan bench bench-floats bench-collections bench-styles check-numbers metrics metrics-suites bench-css bench-attributes bench-tokenizer-attributes bench-surrogates bench-js-core bench-pages verify-promise-iterators verify-collection-iterators security-fetch security-https security-worker security-websocket check-suites help
+.PHONY: all clean test test-in-stretches run conformance js-conformance test262 dom-conformance url-conformance xml-conformance wpt diff-strings verify-regexp verify-string-unicode diff-trees diff-xml fuzz fuzz-media verify-media verify-avif fuzz-color verify-color verify-svg-ctm verify-brotli fuzz-brotli fuzz-network verify-gc-stress verify-gc-stress-full gc-oracle deep asan asan-core asan-deep tsan bench bench-floats bench-collections bench-styles check-numbers metrics metrics-suites bench-css bench-attributes bench-tokenizer-attributes bench-surrogates bench-js-core bench-pages verify-promise-iterators verify-collection-iterators security-fetch security-https security-worker security-websocket check-suites help check-srcs
 
 all: $(TARGET)
 
@@ -599,6 +602,17 @@ check-numbers:
 ## writing it themselves is reported, not failed on. See tools/ci/check_suites.py.
 check-suites:
 	@python3 tools/ci/check_suites.py
+
+## Every source under src/ is built, and built once. The engine's sources are named
+## by a hand-maintained `SRCS` block above, and until now nothing compared it with
+## the directory: a file added to `src/` and forgotten in the list, or six lines lost
+## to a merge that took one side of this Makefile whole, passed every check here and
+## died in the linker, where the undefined symbols name no file and point at nothing
+## near the list (CI lot 52141293196). `NOT BUILT`, `NOT ON DISK`, `LISTED TWICE`; a
+## source with a rule of its own (`src/main.cpp`) is built, and a comment is not a
+## rule. See tools/ci/check_srcs.py.
+check-srcs:
+	@python3 tools/ci/check_srcs.py
 
 ## Refresh every marked figure from docs/metrics.json and the tree, and raise the
 ## `--min-pass` floors in ci.yml to the scores the tree reaches. This is what to
@@ -1168,7 +1182,8 @@ sentence-conformance: $(SENTENCE_CHECK_TARGET)
 wpt: $(TARGET)
 	@$(WPT) --min-pass $(WPT_FLOOR) --max-pin-age $(WPT_PIN_AGE)
 
-## WebAssembly: the specification's own test scripts (tests/wasm-spec) and the
+## WebAssembly: the specification's own test scripts (tests/wasm-spec, which is
+## 2.0's 87 and the tail-call proposal's two since Phase 1606) and the
 ## web-platform-tests of its JavaScript and Web interfaces (tests/wpt-wasm).
 ## Fails on any failure that is not listed, and on a listed one that passes.
 .PHONY: wasm-conformance
@@ -1621,7 +1636,7 @@ clean:
 
 help:
 	@echo "Promise iterator check: make verify-promise-iterators (34 async cases, 3-second limit)"
-	@echo "Targets: all (default), test, run, bench-floats, bench-collections, bench-styles, conformance, js-conformance, test262, dom-conformance, url-conformance, xml-conformance, wpt, diff-strings, verify-regexp, diff-trees, diff-xml, fuzz, fuzz-media, verify-media, verify-avif, fuzz-color, verify-color, verify-brotli, fuzz-brotli, fuzz-network, verify-gc-stress (verify-gc-stress-full), gc-oracle, deep, asan (asan-core, asan-deep), tsan, bench, bench-css, bench-attributes, bench-tokenizer-attributes, bench-surrogates, bench-js-core, bench-pages, verify-promise-iterators, verify-collection-iterators, security-fetch, security-https, security-worker, security-websocket, check-numbers, check-suites, clean"
+	@echo "Targets: all (default), test, run, bench-floats, bench-collections, bench-styles, conformance, js-conformance, test262, dom-conformance, url-conformance, xml-conformance, wpt, diff-strings, verify-regexp, diff-trees, diff-xml, fuzz, fuzz-media, verify-media, verify-avif, fuzz-color, verify-color, verify-brotli, fuzz-brotli, fuzz-network, verify-gc-stress (verify-gc-stress-full), gc-oracle, deep, asan (asan-core, asan-deep), tsan, bench, bench-css, bench-attributes, bench-tokenizer-attributes, bench-surrogates, bench-js-core, bench-pages, verify-promise-iterators, verify-collection-iterators, security-fetch, security-https, security-worker, security-websocket, check-numbers, check-suites, check-srcs, clean"
 	@echo "One suite alone: make suite SUITE=NAME (the word in TEST), or SUITE=tests/suites/N-yours.cpp; make asan-suite SUITE=... in the sanitizer build"
 	@echo "Not on a machine with less than 8 GB, a sandbox: asan, asan-unit, deep, and the suites' binary of a sanitizer build with CI's flags. CI runs them before every merge (tools/ci/enough_memory.sh)"
 	@echo "Parts of asan-core, which CI runs as jobs side by side: asan-build, asan-unit, asan-verify, asan-js, asan-dom, asan-xml, asan-wpt, asan-xml-generated, asan-fuzz"

@@ -1573,7 +1573,32 @@ bool dispatch(Realm& realm, const JsValue& target, const JsValue& event, bool tr
         JsValue seen_target = target;
         bool at_target = true;
         std::shared_ptr<Node> root;
+        // The tree the target is in. A non-composed event stops at the edge of
+        // *that* tree and at no other: a light node assigned to a slot is
+        // dispatched through the slot and its shadow tree's own nodes, and out
+        // past the host, because the tree the node is in is the document's
+        // (DOM §2.7, "get the parent"; Chromium 158, measured; Phase 1657).
+        std::shared_ptr<Node> target_root = at;
+        while (target_root->parent()) target_root = target_root->parent();
+        const std::shared_ptr<Node> origin = at;
         while (at) {
+            // A relatedTarget the retargeting hides is shown as the target
+            // itself, and the path ends there: the host that both turn into
+            // and every node above it hear nothing (Chromium 158, measured;
+            // Phase 1657). Two nodes that retargeting does not touch -- the
+            // same element twice in one tree, or a pair inside the target's
+            // own tree -- still bubble as usual.
+            if (JsValue* related_field = state.field("relatedTarget")) {
+                if (Node* related = node_ptr(*related_field)) {
+                    std::shared_ptr<Node> tree = ShadowRoot::tree_of(*at);
+                    std::shared_ptr<Node> adjusted =
+                        ShadowRoot::retargeted_into(related->shared_from_this(), tree.get());
+                    if (adjusted && node_ptr(seen_target) == adjusted.get() &&
+                        (adjusted.get() != related || node_ptr(seen_target) != start)) {
+                        break;
+                    }
+                }
+            }
             PathEntry entry;
             entry.object = wrap(realm, at);
             entry.target = seen_target;
@@ -1583,15 +1608,26 @@ bool dispatch(Realm& realm, const JsValue& target, const JsValue& event, bool tr
             node_path.push_back(at);
             at_target = false;
             root = at;
+            // A light node's parent on the event's path is the slot it is
+            // assigned to, so the slot and the shadow tree it is in hear the
+            // event too: `light>s1>inner>#document-fragment>host>...`
+            // (Chromium 158, measured; Phase 1657).
             auto parent = at->parent();
+            if (std::shared_ptr<Node> slot = ShadowRoot::assigned_slot_of(*at)) parent = slot;
             if (!parent && at->is_document_fragment()) {
                 if (auto* shadow = dynamic_cast<ShadowRoot*>(at.get())) {
-                    if (!state.composed) break;
-                    // Outside the shadow tree the event appears to come from the host.
+                    if (!state.composed && at == target_root) break;
+                    // Outside the shadow tree the event appears to come from the
+                    // host -- but only when the target was in that tree: a light
+                    // node assigned to a slot walks out through the tree it is
+                    // distributed into and is still its own target on the far
+                    // side (Chromium 158, measured; Phase 1657).
                     parent = shadow->host();
                     if (parent) {
-                        seen_target = wrap(realm, parent);
-                        at_target = true;
+                        if (ShadowRoot::retargeted_into(origin, at.get())) {
+                            seen_target = wrap(realm, parent);
+                            at_target = true;
+                        }
                     }
                 }
             }

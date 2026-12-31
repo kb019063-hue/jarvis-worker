@@ -103,14 +103,15 @@ TEST(a_rotated_or_sheared_drawimage_samples_at_the_quality_its_footprint_asks_fo
     //    by the 1.5 by 1.55 box, and the answers part ways with `low`'s
     //    tent across the whole fill. Row 0 reads, for x = 0..7:
     //    `low` 183, 135, 72, 120, 183, 135, 191, 191 and
-    //    `medium` 152, 131, 114, 124, 141, 131, 169, 169.
+    //    `medium` 138, 145, 113, 110, 142, 145, 0, 0. The last two
+    //    medium centres are outside the sheared destination, so both are zero.
     // ----------------------------------------------------------------
     const std::string sheared_low = S("draw('low',true,'shear')");
     const std::string sheared_medium = S("draw('medium',true,'shear')");
     const int shear_low_row0[8] = {183, 135, 72, 120, 183, 135, 191, 191};
-    const int shear_box_row0[8] = {152, 131, 114, 124, 141, 131, 169, 169};
+    const int shear_box_row0[8] = {138, 145, 113, 110, 142, 145, 0, 0};
     const int shear_low_row3[8] = {64, 120, 72, 135, 183, 120, 72, 64};
-    const int shear_box_row3[8] = {90, 124, 115, 131, 140, 124, 106, 90};
+    const int shear_box_row3[8] = {0, 110, 113, 145, 142, 110, 117, 0};
     // The destination's own bounds skip the pixels whose centre maps
     // outside it: row 0 is painted for x = 0..5 and row 3 for x = 1..6 —
     // the shear slides the destination a quarter pixel right per row — and

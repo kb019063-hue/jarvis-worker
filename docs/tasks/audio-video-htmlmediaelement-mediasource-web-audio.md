@@ -137,7 +137,30 @@ gapless trim through the 529-sample priming
 [finding 1728](docs/findings/1728-the-band-the-count1-region-filled.md));
 the corpus's CBR, VBR and hand-built Layer III fixtures decode
 within one s16 step of FFmpeg, exact frame counts. The LSF
-extension's Layer III and the HTMLMediaElement wiring stay open.
+extension's Layer III stays open.
+**#1711** (31 December 2026) wires the element to the demuxed
+containers — the wiring named open since #1464: the element's load
+path sniffs every container the row's demuxers parse and answers what
+the engine can honestly answer. Files whose audio decodes (WAV PCM,
+an MP4's PCM tracks, MPEG audio's layers I and II and MPEG-1
+layer III (the decoder #1728 landed), a TS or PS audio track whose PES payload is
+layer 1/2) load metadata —
+`HAVE_ENOUGH_DATA`, the container's own duration (the MP4 track's
+`mdhd` arithmetic, the MP3 demuxer's frames-times-samples, the
+TS/PS PES PTS span over the 90 kHz clock), `buffered` and
+`currentSrc` set; files whose codecs stay refused (vorbis, opus,
+flac, the extension's
+layer III, AAC, avc1, every WebM codec) answer the
+resource-selection failure the specification answers —
+`MEDIA_ERR_SRC_NOT_SUPPORTED` with the codec's recorded refusal
+reason, `HAVE_NOTHING`, NaN duration, `currentSrc` empty — so
+`play()` rejects `NotSupportedError` instead of resolving into
+silence. The corpus's `audio_video` half grows to 25 cases (38/38
+with the demux-fixtures arms' families), and `canPlayType`'s answers
+stay with a mended comment
+([`docs/phases/1711-media-element-container-wiring.md`](docs/phases/1711-media-element-container-wiring.md),
+[finding 1711](docs/findings/1711-the-demuxers-facts-are-not-the-elements-facts.md)).
+The compressed codecs themselves stay open.
 
 ## Files
 

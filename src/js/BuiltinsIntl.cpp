@@ -4010,9 +4010,9 @@ DisplayNamesState* display_names_of(const char* what) {
 
 
 // ---- Intl.RelativeTimeFormat -------------------------------------------
-// English, German and French exact tags; other locales are refused by name,
-// not answered in English. `supportedLocalesOf` is not built: its answer
-// depends on the locales that are, so it is absent rather than wrong.
+// English, German, French and Japanese exact tags; other locales are refused
+// by name, not answered in English. `supportedLocalesOf` is not built: its
+// answer depends on the locales that are, so it is absent rather than wrong.
 
 enum class RtfStyle : int { Long = 0, Short = 1, Narrow = 2 };
 enum class RtfNumeric : int { Always = 0, Auto = 1 };
@@ -4121,6 +4121,35 @@ std::string rtf_auto_word_fr(RtfStyle style, int unit, int kind) {
     return last[unit - 4][kind + 1];
 }
 
+// ja and ja-JP share all data; the requested tag remains distinct in
+// resolvedOptions. One set of unit words serves all three styles; narrow only
+// drops the ASCII space between the number and the unit, while the auto
+// "within a minute/hour" words keep it in every style. Measured against
+// Node v22.22.3.
+bool rtf_japanese(const std::string& locale) { return locale == "ja" || locale == "ja-JP"; }
+
+std::string rtf_unit_text_ja(int unit) {
+    static const char* forms[] = {"秒", "分", "時間", "日", "週間", "か月", "四半期", "年"};
+    return forms[unit];
+}
+
+std::string rtf_auto_word_ja(int unit, int kind) {
+    if (unit == 0) return kind == 0 ? "今" : "";
+    if (unit == 1) return kind == 0 ? "1 分以内" : "";
+    if (unit == 2) return kind == 0 ? "1 時間以内" : "";
+    if (unit == 3) {
+        static const char* days[] = {"一昨日", "昨日", "今日", "明日", "明後日"};
+        return kind >= -2 && kind <= 2 ? days[kind + 2] : "";
+    }
+    if (kind < -1 || kind > 1) return "";
+    static const char* last[][3] = {
+        {"先週", "今週", "来週"},
+        {"先月", "今月", "来月"},
+        {"前四半期", "今四半期", "翌四半期"},
+        {"昨年", "今年", "来年"}};
+    return last[unit - 4][kind + 1];
+}
+
 // French's plural operand is the rounded integer part: 0 and 1 use the
 // singular, including fractions such as 1.5. ICU also returns `one` for an
 // integer with 18 trailing zeroes (1e18, 2e18, ...): the plural quantity
@@ -4141,6 +4170,7 @@ bool rtf_french_plural(const std::string& number) {
 std::string rtf_unit_text(const std::string& locale, RtfStyle style, int unit, bool plural) {
     if (rtf_german(locale)) return rtf_unit_text_de(style, unit, plural);
     if (rtf_french(locale)) return rtf_unit_text_fr(style, unit, plural);
+    if (rtf_japanese(locale)) return rtf_unit_text_ja(unit);
     if (style == RtfStyle::Long) return std::string(kRtfUnits[unit]) + (plural ? "s" : "");
     if (rtf_british(locale)) {
         static const char* british[] = {"sec", "min", "hr", "day", "wk", "mo", "qtr", "yr"};
@@ -4163,6 +4193,7 @@ std::string rtf_auto_word(const std::string& locale, RtfStyle style, int unit, i
     if (kind == 3) return "";
     if (rtf_german(locale)) return rtf_auto_word_de(unit, kind);
     if (rtf_french(locale)) return rtf_auto_word_fr(style, unit, kind);
+    if (rtf_japanese(locale)) return rtf_auto_word_ja(unit, kind);
     if (kind == 2 || kind == -2) return "";
     if (unit == 0) return kind == 0 ? "now" : "";
     if (unit == 1 || unit == 2) return kind == 0 ? std::string("this ") + kRtfUnits[unit] : "";
@@ -4184,13 +4215,14 @@ std::string rtf_auto_word(const std::string& locale, RtfStyle style, int unit, i
 // The magnitude as the relative-time pattern writes it. ICU rounds it half to
 // even at three fraction digits, on the number's shortest decimal form: 0.0025
 // is 0.002 and 1.0005 is 1, where NumberFormat, which rounds half away from
-// zero, writes 0.003 and 1.001. Measured against Node's answers. French also
-// uses the general shortest form: fixed to_chars prints binary tails at large
-// magnitudes (1e18+128 as ...128 instead of ICU's ...100), unlike general
-// to_chars followed by expansion. Keep the existing English/German path.
-std::string rtf_magnitude(double magnitude, bool french) {
+// zero, writes 0.003 and 1.001. Measured against Node's answers. French and
+// Japanese also use the general shortest form: fixed to_chars prints binary
+// tails at large magnitudes (1e18+128 as ...128 instead of ICU's ...100),
+// unlike general to_chars followed by expansion. Keep the existing
+// English/German path.
+std::string rtf_magnitude(double magnitude, bool general_shortest) {
     std::string digits;
-    if (french) digits = shortest_decimal(magnitude, true);
+    if (general_shortest) digits = shortest_decimal(magnitude, true);
     else {
         char buf[400];
         const auto end = std::to_chars(buf, buf + sizeof buf, magnitude, std::chars_format::fixed).ptr;
@@ -4273,7 +4305,8 @@ std::vector<RtfPart> rtf_format_parts(const RelativeTimeFormatState& state, doub
     const bool past = std::signbit(value);  // -0 is past, as in the standard
     const bool german = rtf_german(state.locale);
     const bool french = rtf_french(state.locale);
-    std::string number = rtf_magnitude(std::fabs(value), french);
+    const bool japanese = rtf_japanese(state.locale);
+    std::string number = rtf_magnitude(std::fabs(value), french || japanese);
     if (german) {  // the pattern is written with en's separators; swap them for de
         for (char& c : number) c = c == ',' ? '.' : c == '.' ? ',' : c;
     } else if (french) {
@@ -4293,6 +4326,14 @@ std::vector<RtfPart> rtf_format_parts(const RelativeTimeFormatState& state, doub
             parts.push_back({"literal", word, -1});
             return parts;
         }
+    }
+    if (japanese) {
+        rtf_number_parts(number, unit, parts, ",", '.');
+        std::string tail = state.style == RtfStyle::Narrow ? "" : " ";
+        tail += rtf_unit_text_ja(unit);
+        tail += past ? "前" : "後";
+        parts.push_back({"literal", tail, -1});
+        return parts;
     }
     const bool plural = french ? rtf_french_plural(number) : number != "1";
     if (french) {
@@ -4357,9 +4398,9 @@ std::string rtf_locale(const std::vector<std::string>& requested) {
     if (requested.empty()) return "en-US";
     const std::string& first = requested.front();
     if (first == "en" || first == "en-US" || first == "en-GB" || first == "de" || first == "de-DE" ||
-        rtf_french(first)) return first;
+        rtf_french(first) || rtf_japanese(first)) return first;
     js_throw_range_error("Intl.RelativeTimeFormat: the locale \"" + first +
-                         "\" is not built yet; only en, en-US, en-GB, de, de-DE, fr and fr-FR are");
+                         "\" is not built yet; only en, en-US, en-GB, de, de-DE, fr, fr-FR, ja and ja-JP are");
 }
 
 JsValue construct_relative_time_format(Args args, JsObject* fallback) {

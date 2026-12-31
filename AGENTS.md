@@ -668,6 +668,7 @@ was when the last watch ended.
 | | | | |
 | ~~**Eleven rows of "Open tasks" are done, and the table still says open**~~ **Done in #1590** ([task](docs/tasks/1574-eleven-rows-of-open-tasks-are-done.md)) | | | |
 | | | | |
+| ~~**Four rows of "Open tasks" are done: a dispatch, a form, a refusal and an inline background**~~ **Done in #1743** ([task](docs/tasks/1743-four-rows-of-open-tasks-are-done-dispatch-forms-refusals-inline.md)) | | | |
 | ~~**`ARCHITECTURE.md`'s Known gaps contradicts the tree in four clauses**~~ **Done in #1479** ([task](docs/tasks/1443-the-frozen-known-gaps-list-contradicts-the-tree.md)) | | | |
 | | | | |
 | **Two of three defects left; one was taken in Phase 1572** ([task](docs/tasks/1492-what-the-newer-tests-reveal.md)) | | | |
@@ -690,6 +691,8 @@ was when the last watch ended.
 | | | | |
 | ~~**The `dom/abort` family lists two defects now that it is vendored**~~ **Done in Phases 1688 and 1681** ([phase 1688](docs/phases/1688-a-detached-frames-timeout-does-not-abort.md), [phase 1681](docs/phases/1681-a-composite-signal-is-linked-to-the-signals-that-abort-on-their-own.md)) ([task](docs/tasks/1616-what-the-dom-abort-family-reveals.md)) | | | |
 | | | | |
+| **The `hr-time` family lists three gaps now that it is vendored** ([task](docs/tasks/1715-what-the-hr-time-family-reveals.md)) | | | |
+| | | | |
 | ~~**The reftest copy (tests/wpt-reftests) has no date, so no run says how old it is**~~ **Done in #1563** ([pull request](https://github.com/kb019063-hue/jarvis-worker/pull/1563), no phase: a check in the runner and a document) ([task](docs/tasks/1563-the-reftest-copy-has-no-date.md)) | | | |
 | | | | |
 | **An absolutely positioned box among text: an inline one is never painted, a block one breaks its line** ([task](docs/tasks/873-an-absolutely-positioned-box-among-text.md)) | | | |
@@ -697,6 +700,8 @@ was when the last watch ended.
 | ~~**A sticky box sticks to its scrollport**~~ **Done in Phase 1367** — `position: sticky` is a `Position`, in flow and a layer, shifted into its scrollport's view rectangle and clamped to its containing block ([phase](docs/phases/1367-a-sticky-box-sticks-to-its-scrollport.md), [finding](docs/findings/1367-sticky-was-a-word-the-cascade-dropped.md)) ([task](docs/tasks/1367-a-sticky-box-sticks-to-its-scrollport.md)) | | | |
 | | | | |
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
+| | | | |
+| **A url token that holds a parenthesis ends the declaration that holds it** ([task](docs/tasks/1752-a-url-token-that-holds-a-paren-is-refused.md)) | | | |
 | | | | |
 | **A custom property whose value holds braces ends the enclosing rule early in layout** ([task](docs/tasks/1721-a-custom-property-whose-value-holds-braces-ends-the-enclosing-rule-early-in-layout.md)) | | | |
 | | | | |
@@ -719,13 +724,13 @@ was when the last watch ended.
 | | | | |
 | **Duplicate declarations keep their first collection index** ([task](docs/tasks/1256-duplicate-declarations-keep-their-first-index.md)) | | | |
 | | | | |
-| **A dispatch, its three phases and its listeners, by three implementations** ([task](docs/tasks/925-a-dispatch-its-phases-and-its-listeners.md)) | | | |
+| ~~**A dispatch, its three phases and its listeners, by three implementations**~~ **Done in Phase 925** ([phase](docs/phases/925-a-dispatch-its-phases-and-its-listeners.md)) ([task](docs/tasks/925-a-dispatch-its-phases-and-its-listeners.md)) | | | |
 | | | | |
-| **A form's state, its validity and its data, by three implementations** ([task](docs/tasks/945-a-forms-state-its-validity-and-its-data.md)) | | | |
+| ~~**A form's state, its validity and its data, by three implementations**~~ **Done in Phases 945, 992, 1020, 1336, 1436 and 1478** ([phase](docs/phases/945-a-forms-state-its-validity-and-its-data.md), [phase](docs/phases/992-the-value-sanitisers-are-asked.md), [phase](docs/phases/1020-a-datalist-has-its-options-and-an-inputs-list-is-its-datalist.md), [phase](docs/phases/1336-a-forms-file-input-formdata-and-validation-are-asked.md), [phase](docs/phases/1436-validationmessage-answers-the-sentence-chromium-writes.md), [phase](docs/phases/1478-form-validity-flags-are-judged-in-decimal.md)) ([task](docs/tasks/945-a-forms-state-its-validity-and-its-data.md)) | | | |
 | | | | |
 | **The accessibility tree does not exist** ([task](docs/tasks/1368-the-accessibility-tree-does-not-exist.md)) | | | |
 | | | | |
-| **When a DOM call throws, and with what, by three implementations** ([task](docs/tasks/969-when-a-dom-call-throws.md)) | | | |
+| ~~**When a DOM call throws, and with what, by three implementations**~~ **Done in Phase 969** ([phase](docs/phases/969-when-a-dom-call-throws.md)) ([task](docs/tasks/969-when-a-dom-call-throws.md)) | | | |
 | | | | |
 | | | | |
 | **A string is not serialised canonically** ([task](docs/tasks/847-a-string-is-not-serialised-canonically.md)) | | | |
@@ -835,13 +840,15 @@ was when the last watch ended.
 | | | | |
 | **AVIF still pictures read their alpha auxiliary item since Phase 1441; grids, animations and `irot`/`imir`/`clap` stay refused** ([task](docs/tasks/1441-avif-still-pictures-alpha-grids-animations.md)) | `src/render/AvifContainer.cpp`, `src/render/ImageDecoder.cpp` | [phase 1441](docs/phases/1441-avif-alpha-auxiliary-item.md) | The alpha channel matched libheif sample for sample on every fixture; the trailing-bit strictness defect the fixtures route around is recorded in the phase file for a future pull request |
 | | | | |
+| ~~**A 1D transform block is refused by the AV1 decoder**~~ **Done in Phase 1736** ([phase](docs/phases/1736-the-av1-decoder-refused-1d-transform-blocks.md), [finding](docs/findings/1736-a-1d-transform-block-was-refused-whole.md)) ([task](docs/tasks/1736-a-1d-transform-block-is-refused.md)) | `src/render/Av1IntraDecoder.cpp`, `src/render/Av1EntropyDecoder.cpp` | [phase 1736](docs/phases/1736-the-av1-decoder-refused-1d-transform-blocks.md) | Thirteen stills elementwise identical to dav1d with loop filters off on every plane; the 2896 double-scale, the transposed context offsets, the missing superblock loop and the CDF rate were each worth a refusal or a fork before the 1D scan itself |
+| | | | |
 | ~~**Canvas `filter` exists since Phase 406**~~ **Done in Phase 406** ([phase](docs/phases/406-canvas-filter.md)) ([task](docs/tasks/canvas-filter-exists-since-phase-406.md)) | | | |
 | | | | |
 | **Canvas text styles exist since Phase 417; since Phase 717 an `ex` is the font's measured x-height in both length parsers and `textRendering`'s `optimizeSpeed` unkerns when `fontKerning` is `auto`; since Phase 1483 `letterSpacing` spaces every character (the last one's gap in the advance, not the ink) and a non-zero one turns the optional ligatures off, 70 of 70 fresh-canvas Chromium readings within 0.02px; since Phase 1529 `optimizeSpeed` drops the optional ligatures (`AB` 32 -> 44 on the `977-space` fixture) and keeps `calt`; `fontVariantCaps` asks the face for its features since Phase 1392.** ([task](docs/tasks/canvas-text-styles-exist-since-phase-417.md)) | | | |
 | | | | |
 | ~~**Canvas shadows exist since Phase 391; since Phase 677 the capture keeps off-canvas pixels and the blur buffer is the capture's bounding box plus the blur's reach; since Phase 693 the filter reads the same off-canvas sources over a plane covering canvas and every source band.**~~ **Done in Phases 391, 557, 677 and 700** ([phase](docs/phases/391-canvas-shadows.md), [phase](docs/phases/557-canvas-shadow-blur-gaussian.md), [phase](docs/phases/677-canvas-shadow-off-canvas-sources-and-bounding-box-blur.md), [phase](docs/phases/700-canvas-filter-reads-offcanvas-sources.md)) ([task](docs/tasks/canvas-shadows-exist-since-phase-391.md)) | | | |
 | | | | |
-| **Audio/Video (`HTMLMediaElement`, `MediaSource`, Web Audio), WebCodecs and WebGL 1/2 — since Phase 229; MP4/Ogg 1464, WebM 1505, MP3 1537, TS 1566, PS 1591, graded 1624/1699, layers I/II decode 1567/1704, layer III 1728** ([task](docs/tasks/audio-video-htmlmediaelement-mediasource-web-audio.md)) | `src/render/Mp4Container.cpp`, `src/render/OggContainer.cpp`, `src/render/WebmContainer.cpp`, `src/render/Mp3Container.cpp`, `src/render/MpegTsContainer.cpp`, `src/render/MediaAudioCodecs.cpp`, `src/render/MpegPsContainer.cpp` | [phase 1464](docs/phases/1464-media-container-demux.md) | PCM matches ffmpeg; MPEG audio within one s16 step; TS/PS three-way graded; rest refused with reasons |
+| **Audio/Video (`HTMLMediaElement`, MSE, Web Audio), WebCodecs, WebGL — 229; MP4/Ogg 1464, WebM 1505, MP3 1537, TS 1566, PS 1591, graded 1624/1699, layers I/II 1567/1704, layer III 1728, wiring 1711** ([task](docs/tasks/audio-video-htmlmediaelement-mediasource-web-audio.md)) | `src/render/Mp4Container.cpp`, `src/render/OggContainer.cpp`, `src/render/WebmContainer.cpp`, `src/render/Mp3Container.cpp`, `src/render/MpegTsContainer.cpp`, `src/render/MpegPsContainer.cpp`, `src/render/MediaAudioCodecs.cpp`, `src/js/DomHtmlBindings.cpp` | [phase 1464](docs/phases/1464-media-container-demux.md) | PCM matches ffmpeg; MPEG audio in s16 step; TS/PS graded three ways; refused by name; element loads |
 | | | | |
 | **WebRTC does not exist** ([task](docs/tasks/1368-webrtc-does-not-exist.md)) | | | |
 | | | | |
@@ -860,6 +867,8 @@ was when the last watch ended.
 | **The geometry a script reads disagrees with the painted layout.** ([task](docs/tasks/the-geometry-a-script-reads-disagrees-with-the-painted.md)) | | | |
 | | | | |
 | **A shadow tree's `:host` rules do not reach the host element's own style** ([task](docs/tasks/799-a-shadow-trees-host-rules-do-not-reach-the-host-elements-own-style.md)) | | | |
+| | | | |
+| **A `:host` rule in the document's own stylesheet styles the host element** ([task](docs/tasks/1729-a-document-host-rule-styles-the-host.md)) | | | |
 | | | | |
 | **A generated box's used size is not answered for a flex item that grows, a vertical writing mode or a legacy display keyword** ([task](docs/tasks/930-a-generated-boxs-used-size-is-not-answered-where-the-layout-decides-it.md)); the size bounds' two spellings and the min sizes' initial `auto` since Phases 1504, 1547, and the logical sizes' push into the box and the used reads since Phase 1584 | | | |
 | | | | |
@@ -885,7 +894,7 @@ was when the last watch ended.
 | | | | |
 | **Atomic inline placement across wrapped bidi lines still differs from Chromium** ([task](docs/tasks/1446-atomic-inline-placement-across-wrapped-bidi-lines.md)) | | | |
 | | | | |
-| **An inline box's background colour is painted over its line box, and a gradient on it is not painted** ([task](docs/tasks/1106-an-inline-boxs-background-colour-is-painted-over-its-line-box.md)) | | | |
+| ~~**An inline box's background colour is painted over its line box, and a gradient on it is not painted**~~ **Done in Phases 1106, 1153 and 1497** ([phase](docs/phases/1106-a-generated-box-paints-its-background-picture.md), [phase](docs/phases/1153-an-inline-boxs-background-is-its-content-area-and-its-gradient-paints.md), [phase](docs/phases/1497-wrapped-inline-gradient-strip-height.md)) ([task](docs/tasks/1106-an-inline-boxs-background-colour-is-painted-over-its-line-box.md)) | | | |
 | | | | |
 | ~~**A table cell's 1px padding is answered by `getComputedStyle` and not laid out**~~ **Done in Phase 1112** ([phase](docs/phases/1112-table-cell-padding.md), [finding](docs/findings/1112-table-cell-padding.md)) ([task](docs/tasks/990-a-table-cells-1px-padding-is-answered-and-not-laid-out.md)) | | | |
 | | | | |

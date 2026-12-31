@@ -231,6 +231,91 @@ full repeats risk making this small sandbox unresponsive; the next useful
 investigation is a bounded allocation/startup profile or agent/realm lifetime
 reproducer, with the original failing assertion preserved.
 
+## Bounded startup/realm profile (reproducible source saved)
+
+The person next chose **Continue bounded diagnosis**. Another replacement
+sandbox recovered pushed `f0ef02b3c`; generated binaries were gone again.
+The standalone reproducer is now saved as
+[`tools/diagnostics/1638-worker-startup.cpp`](../../tools/diagnostics/1638-worker-startup.cpp),
+claimed before implementation in `51b4943cd`. It does not link into or change
+the engine, test runner, Worker, Heap or EventLoop. Its header gives the build
+command using the Makefile's exact engine object list.
+
+Build `make -j2 build/litebird`, compile the diagnostic as documented, then
+run **each mode in a separate process**, first with `MALLOC_ARENA_MAX` unset
+and then with it set to 2. Each process has 64 sequential constructions,
+censuses at 0/8/32/64, and a 512 MiB RSS guard; the measured runs additionally
+used an external `timeout 30s`. No full suite or memory-exhausting ballast is
+used. `workers` waits for ready, terminates/joins, nulls the wrapper and
+drains tasks. The other modes create/destroy an empty interpreter without
+worker machinery. `agents-collected` collects only its own isolated ended
+realm **before leaving that native agent**, with no escaping jobs/values;
+it never sweeps another live agent.
+
+All ten mode/allocator combinations exited 0, together in about 6.5 seconds
+including compilation. `-Wall -Wextra -Werror` is clean. Missing, invalid and
+extra arguments are rejected with status 2 (3/3 checks). Raw logs in this
+sandbox are `build/1638-MODE-{default,arena2}.log`; the following stable counts
+and representative resource/timing measurements survive in this task.
+
+At 64 constructions, before any trim (the owner stays at **965 cells**):
+
+| mode | other-agent cells, both allocators | default RSS, KiB | default allocator-used bytes |
+| --- | ---: | ---: | ---: |
+| `workers` | 64,704 (1,011 per worker) | 183,608 | 175,096,272 |
+| `realms` (same native agent, owner collections) | 0 | 98,408 | 3,027,168 |
+| `agents` (fresh native agent, no final collection there) | 62,016 (969 per agent) | 174,204 | 166,735,568 |
+| `agents-collected` (same setup, collect before leaving) | 0 | 17,028 | 2,918,224 |
+
+The two-arena arm gives identical cell counts: RSS 183,728 / 98,152 /
+174,204 / 16,996 KiB respectively. It does not remove the foreign-agent
+retention. A second census after 64 changes no cell count.
+
+### Two effects isolated, not a production fix
+
+1. **Agent-local collection/lifetime is a concrete retained-cell mechanism.**
+   Plain ended interpreters reproduce it without Worker messaging or OS
+   threads; collecting that ended realm while still in its native agent
+   removes the retained foreign cells. Source agrees:
+   `Heap::collect_garbage` uses `Heap::current_agent()` and marks cells of
+   other agents as not its own to judge; owner-agent collections cannot sweep
+   them. `worker_thread_main` enters a new agent but has no final collection
+   after all agent-owned state is destroyed. This narrows the census's
+   retained-cell cause beyond an opaque allocator hypothesis. It does not
+   prove this is the only contributor to the full-process failure.
+2. **Free allocator pages are a separate RSS contributor.** The same-agent
+   `realms` arm has no extra live cells after collection, but glibc reports
+   **85,380,896 free arena bytes**. The isolated `realms-trimmed` arm repeats
+   that work and calls `malloc_trim(0)` only after each diagnostic census:
+   at 64 its RSS changes **98,356 → 16,016 KiB** (default),
+   **98,400 → 16,060 KiB** (two arenas), while the cell count and
+   3,027,168 allocator-used bytes stay unchanged. This directly distinguishes
+   allocator-held free pages from retained engine cells in this small case.
+   It is **not** a recommendation to pre-collect or trim the full test runner.
+
+### Startup cost in the bounded case
+
+For the last 32 workers, ready latency (construction call through delivered
+ready message) has median **3.472 ms default / 3.413 ms two arenas**;
+whole create/ready/join medians are **3.496 / 3.424 ms**. The default arm's
+largest whole-step sample in that group is 4.864 ms and the two-arena arm's
+5.846 ms. These are small-run observations, not a speedup claim. The profile
+does **not** reproduce a five-second startup wait under these bounded
+conditions. `agents-collected` takes a median 0.926 / 0.946 ms for its two
+isolated collections; that is measured control work, not a cost promise for
+real Worker teardown with callbacks, ports, modules or nested workers.
+
+**Remaining boundary:** the memory-retention mechanisms above are isolated;
+the full-run stall's exact lock/allocation/page-fault path is still not.
+A safe production agent-retirement change would need to prove callbacks,
+pending error/message deliveries, nested agents, module graphs and every
+agent-owned root are quiescent before reclamation, with its own lifetime
+and sanitizer tests. Do not turn the isolated native-agent control into an
+unconditional Worker teardown sweep. That broader work belongs to the
+existing GC/lifetime task, not silently to the bounded shadow-root feature.
+PR #1638 remains draft/WIP. No full tests were repeated during this bounded
+profile, and no corpus/differential/sanitizer/fuzz result is added by it.
+
 ## Files
 
 `tests/test_suite.cpp` (existing worker suite), `src/js/Worker.cpp`,

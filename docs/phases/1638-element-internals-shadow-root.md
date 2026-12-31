@@ -104,6 +104,18 @@ linked task. No engine/test source or CI allocator policy changed. The
 allocator-sensitive outcome is confirmed, its specific mechanism is not;
 this PR stays draft/WIP. The remaining corpus/differential checks are unrun.
 
+The subsequent bounded reproducer is saved in
+`tools/diagnostics/1638-worker-startup.cpp` (not linked into the engine).
+It isolates two memory contributors: plain retired agents retain 969 cells
+each without agent-local final collection, while the isolated same-agent
+collection control leaves zero foreign cells; same-agent freed allocator
+pages can separately keep RSS high and release under the diagnostic-only
+trim control. Worker ready latency stays about 3.4 ms in the bounded case,
+so the full-run startup stall itself remains unreproduced there. Exact
+controls, resource limits and the production-teardown safety boundary are
+recorded in the blocker task. No production Worker/Heap/EventLoop code or
+full-test policy is changed by that diagnostic.
+
 Own sanitizer and exclusive fuzz are also pending.
 
 ## Added-work cost

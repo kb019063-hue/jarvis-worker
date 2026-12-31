@@ -2988,6 +2988,7 @@ void WorkerObject::worker_thread_main(std::string script_source) {
     self_obj.set_property("ErrorEvent", env->get("ErrorEvent"));
     self_obj.set_property("CloseEvent", env->get("CloseEvent"));
     self_obj.set_property("PromiseRejectionEvent", env->get("PromiseRejectionEvent"));
+    self_obj.set_property("RTCDataChannel", env->get("RTCDataChannel"));
     self_obj.set_property("onmessage", JsValue::make_null());
     self_obj.set_property("onerror", JsValue::make_null());
 

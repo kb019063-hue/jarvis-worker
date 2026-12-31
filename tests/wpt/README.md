@@ -194,14 +194,14 @@ with `--quiet`.
 The runner fails when a subtest fails that is not listed, and when a listed
 one passes, so the list stays what is true today.
 
-**19,864 of 20,837 subtests pass in 513 files. 973 are listed:** the 7 below from the DOM
-suites, the 1 in the section on `dom/abort` after them, these 247 from the CSS parsing suites, the 254 in the section on `dom/events` below,
-and the 461 in the section on `url/` after it (Phase 1457 vendored it, Phase 1539 took 36 of its rows out as a rule). The 73 rows that waited for `formData()` are gone from the list in Phase 1513, which
+**20,314 of 20,837 subtests pass in 513 files. 523 are listed in 517 rows:** the 7 below from the DOM
+suites, the 1 in the section on `dom/abort` after them, the 1 of `dom/nodes`, these 255 from the CSS parsing suites (247 grid and 8 flexbox), the 254 in the section on `dom/events` below,
+and the 5 in the section on `url/` after it (Phase 1457 vendored it, Phase 1539 took 36 of its rows out as a rule). The 73 rows that waited for `formData()` are gone from the list in Phase 1513, which
 taught the engine to read a `multipart/form-data` body back: the 3 of `fetch/api/response`
 (`no-body-form-data`) and the 70 of `url/urlencoded-parser.any.js` (35 inputs, each through a
 Request and a Response). The encoding suite's
 script tests had 1 row here until Phase 1434 and have none now; the section below says what it was.
-Phase 1598 took the family's whole IDNA bucket (93 rows) and the word with them.
+Phase 1598 took the family's whole IDNA bucket (93 rows) and the word with them. Phase 1625 took its `url/failure.html` bucket (392 rows, 450 subtests) and the two words `no-window-open` and `send-beacon-no-url-check` with it.
 
 
 | Reason | Subtests | What it is |
@@ -332,7 +332,7 @@ and not 522; a fourth, `body-handler-own-attribute`, came with Phase 1525 and is
 | `shadow-retarget-related-target` | 2 | The `relatedTarget` and `offsetX` of a mouse event are not adjusted as the event crosses a shadow boundary, which the two files read out of a closed tree's `composedPath()` |
 | `is-trusted-not-an-own-accessor` | 1 | `isTrusted` should be an own accessor of the instance the UA created; `Object.getOwnPropertyDescriptor(new Event(''), 'isTrusted')` is `undefined` here because the engine puts it on the prototype |
 
-### `url/`: 455 subtests, and the three listings that described them wrongly
+### `url/`: 5 subtests left, and the four listings that described them wrongly
 Phase 1457 vendored `url/` at the pin — 35 files, 44 blobs checked against the
 upstream tree, plus `common/subset-tests-by-key.js`, which `url-constructor`,
 `url-setters` and the `a-element` pages name in a `// META: script=` line and
@@ -361,25 +361,23 @@ every `\uXXXX` escape above U+007F and ignoring surrogate pairs, while
 failed **588 subtests in 530 rows** and the suite read **19,001 of 20,137, 0
 unlisted** — measured on the merged tree, and equal to what `--shim-body-json` had
 predicted on the unfixed one, subtest for subtest, which is the diagnostic's whole
-reason for existing. **Today it is 455 failing subtests in 397 rows, and 19,828 of 20,800for the suite.** Three things moved since that 588: Phase 1492 took this family from 7,509
+reason for existing. **Phase 1598 left it at 455 failing subtests in 397 rows; Phase 1625 took the family to 5 subtests in 5 rows, and the suite to 20,314 of 20,837.** Four things moved since that 588: Phase 1492 took this family from 7,509
 subtests to 8,032, Phase 1513 taught the engine to read a `multipart/form-data` body back and
 removed all 70 of the family's `no-body-form-data` rows with it, and Phase 1539 retired 36
-rows as a rule instead of a listing. **Those 36 held to the subtest across both corpus
+rows as a rule instead of a listing. Phase 1625 retired 392 rows more — `sendBeacon()` and `window.open()` now parse the URL they are given and throw before they answer `false` or `null`. **Those 36 held to the subtest across both corpus
 changes**, which is what checking the blob is for: `url/url-setters-stripping.any.js` is the
 same file at `9af3c02fff5c` as at `f2b7b7add0`, so the rows were never an artefact of one
 corpus. The table below is counted from this head.
 
 | Reason | Subtests | What it is |
 | :--- | ---: | :--- |
-| `send-beacon-no-url-check` | 225 | `navigator.sendBeacon(<invalid>)` does not throw the `SyntaxError` the URL parser's failure calls for. `failure.html`'s inputs are inline JavaScript literals, so these were never the decode defect |
-| `no-window-open` | 225 | `window.open(<invalid>)` returns `null` instead of throwing, so the test's `.close()` on it raises a `TypeError` that is not the `SyntaxError` asked for |
 | `variant-not-run` | 2 | The `(harness)` rows of `url-constructor` and `url-setters`, refused for their `META: variant=` |
 | `anchor-reflection-url-data` | 1 | One `a-element` row still differs once the data arrives whole: href and origin reflection through the element, where the URL parser meets the DOM. Four of its five went with Phase 1572's lone surrogate |
 | `no-idlharness` | 1 | `idlharness.any.js` needs `/resources/WebIDLParser.js` and `/resources/idlharness.js`, which this directory does not vendor |
 | `no-browsing-context` | 1 | `historical.any.js` reads `isWindow` off a window the shell does not give it |
 
 
-**Six words, and they sum to 455.** This table is the `url/` family only, counted from this
+**Four words, and they sum to 5.** Two of the six this paragraph counted are retired: `send-beacon-no-url-check` (225) and `no-window-open` (225) were 450 of the family's 455 subtests, and they were one defect of order, not two — both methods answered before they had parsed their argument. `url/failure.html` now reads 1,387 of 1,387 and holds no row on this page. This table is the `url/` family only, counted from this
 head's `run_wpt.py --list-failures --filter url/`, which prints a line per failing subtest;
 `expected-failures.txt` is the authority on which file each word sits on. Two things this
 paragraph said a day earlier are now stale and are corrected rather than quietly kept: three

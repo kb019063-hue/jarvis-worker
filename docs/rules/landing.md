@@ -937,7 +937,7 @@ The revert of the #1691 merge (own mend, 30 December 2026) took these lines out 
    nothing changed, title or body. It reads as a notice about a feature you are not
    touching, and `gh pr edit … | tail -2` reports the pipeline's status while
    `>/dev/null 2>&1` drops it: #1616 went into a lot finished, green, un-drafted and
-   still titled `WIP:`, which is no claim on a watch. `gh api -X PATCH
+   still titled `WIP:`, which is no claim on a watch. `python3 tools/ci/ghpost.py title
    "repos/{owner}/{repo}/pulls/N" -f title='…'`, and `gh pr view N --json
    title,isDraft` before you call it finished.
 | ~~**Four more rows of "Open tasks" are done, and the table still says open**~~ **Done in #1643** ([task](docs/tasks/1643-four-more-rows-of-open-tasks-are-done.md)) | | | |

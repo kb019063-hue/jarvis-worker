@@ -1427,18 +1427,25 @@ void JsInterpreter::init_builtins() {
         win_obj.set_property("ServiceWorkerRegistration", sw_globals.registration_ctor);
         win_obj.set_property("ServiceWorker", sw_globals.worker_ctor);
     }
-    // WebRTC, step 1 (docs/tasks/1368-webrtc-does-not-exist.md): offers and
-    // answers without a network. A window-only interface; a worker's realm
-    // does not install it, as a browser's does not.
+    // WebRTC (docs/tasks/1368-webrtc-does-not-exist.md): Window exposes all
+    // six interfaces; worker realms expose only RTCDataChannel, matching
+    // WebRTC 1.0's [Exposed] attributes and Chromium 158.
     {
         auto webrtc_globals = make_webrtc_globals();
-        for (const auto& [name, value] : std::initializer_list<std::pair<const char*, JsValue>>{
-                 {"RTCPeerConnection", webrtc_globals.peer_connection_ctor},
-                 {"RTCSessionDescription", webrtc_globals.session_description_ctor},
-                 {"RTCIceCandidate", webrtc_globals.ice_candidate_ctor},
-                 {"RTCDataChannel", webrtc_globals.data_channel_ctor}}) {
-            m_global_env->define(name, value);
-            win_obj.set_property(name, value);
+        if (m_document) {
+            for (const auto& [name, value] : std::initializer_list<std::pair<const char*, JsValue>>{
+                     {"RTCPeerConnection", webrtc_globals.peer_connection_ctor},
+                     {"RTCSessionDescription", webrtc_globals.session_description_ctor},
+                     {"RTCIceCandidate", webrtc_globals.ice_candidate_ctor},
+                     {"RTCDataChannel", webrtc_globals.data_channel_ctor},
+                     {"RTCError", webrtc_globals.rtc_error_ctor},
+                     {"RTCErrorEvent", webrtc_globals.rtc_error_event_ctor}}) {
+                m_global_env->define(name, value);
+                win_obj.set_property(name, value);
+            }
+        } else {
+            m_global_env->define("RTCDataChannel", webrtc_globals.data_channel_ctor);
+            win_obj.set_property("RTCDataChannel", webrtc_globals.data_channel_ctor);
         }
     }
 

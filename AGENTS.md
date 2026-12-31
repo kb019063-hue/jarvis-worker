@@ -668,7 +668,10 @@ was when the last watch ended.
 | | | | |
 | ~~**Eleven rows of "Open tasks" are done, and the table still says open**~~ **Done in #1590** ([task](docs/tasks/1574-eleven-rows-of-open-tasks-are-done.md)) | | | |
 | | | | |
+| ~~**Four rows of "Open tasks" are done: a declaration, a walk, a style API and a RegExp**~~ **Done in #1732** ([task](docs/tasks/1732-four-rows-of-open-tasks-are-done.md)) | | | |
 | ~~**Four further rows of "Open tasks" are done, and the table still says open**~~ **Done in #1702** ([task](docs/tasks/1702-four-further-rows-of-open-tasks-are-done.md)) | | | |
+| | | | |
+| ~~**Seven more rows of "Open tasks" are done, and the table still says open**~~ **Done in #1719** ([task](docs/tasks/1719-seven-more-rows-of-open-tasks-are-done.md)) | | | |
 | | | | |
 | ~~**`ARCHITECTURE.md`'s Known gaps contradicts the tree in four clauses**~~ **Done in #1479** ([task](docs/tasks/1443-the-frozen-known-gaps-list-contradicts-the-tree.md)) | | | |
 | | | | |
@@ -678,9 +681,9 @@ was when the last watch ended.
 | | | | |
 | ~~**The private JSON parser answers what `JSON.parse` answers**~~ **Done in Phase 1509** — the parser behind `fetch().json()`, a JSON module and an import map takes numbers by the grammar, refuses an unnamed escape and a raw control character, refuses content after the value, and defines `__proto__` as an own key ([phase](docs/phases/1509-the-private-json-parser-answers-what-json-parse-answers.md), [finding](docs/findings/1509-the-parser-had-a-language-of-its-own.md)) ([task](docs/tasks/1509-the-private-json-parser-answers-what-json-parse-answers.md)) | | | |
 | | | | |
-| **`justify-content: start` and `normal` share one value, so `start` stretches auto tracks** ([task](docs/tasks/1661-justify-start-and-normal-share-one-value.md)) | | | |
+| ~~**`justify-content: start` and `normal` share one value, so `start` stretches auto tracks**~~ **Done in Phase 1731** ([phase](docs/phases/1731-justify-content-normal-stretches-auto-tracks.md), [finding](docs/findings/1731-justify-content-start-stretched-like-normal.md)) ([task](docs/tasks/1661-justify-start-and-normal-share-one-value.md)) | | | |
 | | | | |
-| **An empty item with no width is stretched under `justify-items: center`** ([task](docs/tasks/1661-justify-items-centres-an-empty-auto-item.md)) | | | |
+| ~~**An empty item with no width is stretched under `justify-items: center`**~~ **Done in Phase 1713** ([phase](docs/phases/1713-a-grid-item-under-a-non-stretch-alignment-is-as-wide-as-its-content.md), [finding](docs/findings/1713-the-grid-sized-an-auto-item-to-its-track.md)) ([task](docs/tasks/1661-justify-items-centres-an-empty-auto-item.md)) | | | |
 | | | | |
 | ~~**A rule may not be inserted in front of an `@import`**~~ **Done in Phase 1541** — a style rule, a media rule, a `@supports`, a `@keyframes`, a `@font-face` or a `@container` asked for where an `@import` would end up behind it throws `HierarchyRequestError`; a `@layer` statement and another `@import` may still come first ([phase](docs/phases/1541-a-rule-may-not-be-inserted-in-front-of-an-import.md), [finding](docs/findings/1541-the-import-side-of-the-ordering-was-unchecked.md)) ([task](docs/tasks/1541-a-rule-may-not-be-inserted-in-front-of-an-import.md)) | | | |
 | | | | |
@@ -704,20 +707,22 @@ was when the last watch ended.
 | | | | |
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
 | | | | |
+| **A custom property whose value holds braces ends the enclosing rule early in layout** ([task](docs/tasks/1721-a-custom-property-whose-value-holds-braces-ends-the-enclosing-rule-early-in-layout.md)) | | | |
+| | | | |
 | **Comment token boundaries outside concrete margin separators** ([task](docs/tasks/1315-comment-token-boundaries.md)) | | | |
 | | | | |
 | **A stylesheet's rule list, inserted, deleted and read by three implementations** ([task](docs/tasks/853-a-stylesheet-s-rule-list-inserted-and-deleted.md)) | | | |
 | | | | |
-| **A misplaced `@import` throws the wrong error** ([task](docs/tasks/853-a-misplaced-import-throws-the-wrong-error.md)) | | [phase 1179](docs/phases/1179-an-import-is-a-stylesheet-the-page-can-read.md) | mended 35, LOST 0 |
+| ~~**A misplaced `@import` throws the wrong error**~~ **Done in Phase 928** ([phase](docs/phases/928-misplaced-css-import-errors.md)) ([task](docs/tasks/853-a-misplaced-import-throws-the-wrong-error.md)) | | [phase 1179](docs/phases/1179-an-import-is-a-stylesheet-the-page-can-read.md) | mended 35, LOST 0 |
 | | | | |
 | **A group rule is serialised on one line** ([task](docs/tasks/853-a-group-rule-is-serialised-on-one-line.md)) | | | |
 | | | | |
-| **An attribute selector keeps its source quotes** ([task](docs/tasks/853-an-attribute-selector-keeps-its-source-quotes.md)) | | | |
+| ~~**An attribute selector keeps its source quotes**~~ **Done in Phase 891** ([phase](docs/phases/891-attribute-value-serialization.md)) ([task](docs/tasks/853-an-attribute-selector-keeps-its-source-quotes.md)) | | | |
 | | | | |
 | **`::part()` styles a shadow tree's parts from the outer document** ([task](docs/tasks/1569-part-styles-a-shadow-tree-from-the-outer-document.md)) | | | |
 | | | | |
 | | | | |
-| **A walk of a tree, two objects, by three implementations** ([task](docs/tasks/881-a-walk-of-a-tree-two-objects.md)) | | | |
+| ~~**A walk of a tree, two objects, by three implementations**~~ **Done in Phase 881** ([phase](docs/phases/881-a-walk-of-a-tree-two-objects.md)) ([task](docs/tasks/881-a-walk-of-a-tree-two-objects.md)) | | | |
 | | | | |
 | **A selection, its anchor and its focus, by three implementations** ([task](docs/tasks/894-a-selection-its-anchor-and-its-focus.md)) | | | |
 | | | | |
@@ -737,12 +742,12 @@ was when the last watch ended.
 | | | | |
 | **When a DOM call throws, and with what, by three implementations** ([task](docs/tasks/969-when-a-dom-call-throws.md)) | | | |
 | | | | |
-| **One declaration, every door it can be written at, by three implementations** ([task](docs/tasks/973-one-declaration-every-door.md)) | | | |
+| ~~**One declaration, every door it can be written at, by three implementations**~~ **Done in Phases 973, 983, 996 and 998** ([phase](docs/phases/973-one-declaration-every-door.md), [phase](docs/phases/983-a-columns-shorthand-is-parsed-into-its-two-longhands.md), [phase](docs/phases/996-a-two-axis-border-radius-is-kept.md), [phase](docs/phases/998-recovering-length-calculations-at-eof.md)) ([task](docs/tasks/973-one-declaration-every-door.md)) | | | |
 | | | | |
 | | | | |
 | **A string is not serialised canonically** ([task](docs/tasks/847-a-string-is-not-serialised-canonically.md)) | | | |
 | | | | |
-| **A style declaration's API, written and read back by three implementations** ([task](docs/tasks/814-a-style-declarations-api.md)) | | | |
+| ~~**A style declaration's API, written and read back by three implementations**~~ **Done in Phases 814 and 1514** ([phase](docs/phases/814-a-style-declarations-api.md), [phase](docs/phases/1514-a-variables-semicolon-ends-the-value.md)) ([task](docs/tasks/814-a-style-declarations-api.md)) | | | |
 | | | | |
 | **`transition` is a list of layers, and reads back from them** ([task](docs/tasks/962-a-transition-sets-four-longhands-not-five.md)) | | | |
 | | | | |
@@ -788,7 +793,7 @@ was when the last watch ended.
 | | | | |
 | **An array's places are not counted by the collector's threshold** ([task](docs/tasks/1051-an-array-s-places-are-not-counted-by-the-collector.md)) | | | |
 | | | | |
-| **`AggregateError` exists since Phase 285** ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
+| ~~**`AggregateError` exists since Phase 285**~~ **Done in Phase 285** ([phase](docs/phases/285-an-error-that-collects.md)) ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
 | | | | |
 | **A definition names the function it makes, and a spread of a method definition's `name` was `[object Object]`.** ([task](docs/tasks/a-definition-names-the-function-it-makes-and-a-spread-of-a.md)) | | | |
 | | | | |
@@ -799,7 +804,7 @@ was when the last watch ended.
 | ~~**The legacy Date year setter exists since Phase 576**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/the-legacy-date-year-setter-exists-since-phase-576.md)) | | | |
 | | | | |
 | | | | |
-| **Annex B's legacy `RegExp` statics and `compile` since Phase 1077** ([task](docs/tasks/1077-the-legacy-regexp-statics-and-compile.md)) | | | |
+| ~~**Annex B's legacy `RegExp` statics and `compile` since Phase 1077**~~ **Done in Phase 1077** ([phase](docs/phases/1077-the-legacy-regexp-statics-and-compile.md)) ([task](docs/tasks/1077-the-legacy-regexp-statics-and-compile.md)) | | | |
 | | | | |
 | ~~**Date numeric timezone offsets are range-checked since Phase 569**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/date-numeric-timezone-offsets-are-range-checked-since-phase.md)) | | | |
 | | | | |
@@ -867,11 +872,11 @@ was when the last watch ended.
 | | | | |
 | ~~**A 1D transform block is refused by the AV1 decoder**~~ **Done in Phase 1736** ([phase](docs/phases/1736-the-av1-decoder-refused-1d-transform-blocks.md), [finding](docs/findings/1736-a-1d-transform-block-was-refused-whole.md)) ([task](docs/tasks/1736-a-1d-transform-block-is-refused.md)) | `src/render/Av1IntraDecoder.cpp`, `src/render/Av1EntropyDecoder.cpp` | [phase 1736](docs/phases/1736-the-av1-decoder-refused-1d-transform-blocks.md) | Thirteen stills elementwise identical to dav1d with loop filters off on every plane; the 2896 double-scale, the transposed context offsets, the missing superblock loop and the CDF rate were each worth a refusal or a fork before the 1D scan itself |
 | | | | |
-| **Canvas `filter` exists since Phase 406** ([task](docs/tasks/canvas-filter-exists-since-phase-406.md)) | | | |
+| ~~**Canvas `filter` exists since Phase 406**~~ **Done in Phase 406** ([phase](docs/phases/406-canvas-filter.md)) ([task](docs/tasks/canvas-filter-exists-since-phase-406.md)) | | | |
 | | | | |
 | **Canvas text styles exist since Phase 417; since Phase 717 an `ex` is the font's measured x-height in both length parsers and `textRendering`'s `optimizeSpeed` unkerns when `fontKerning` is `auto`; since Phase 1483 `letterSpacing` spaces every character (the last one's gap in the advance, not the ink) and a non-zero one turns the optional ligatures off, 70 of 70 fresh-canvas Chromium readings within 0.02px; since Phase 1529 `optimizeSpeed` drops the optional ligatures (`AB` 32 -> 44 on the `977-space` fixture) and keeps `calt`; `fontVariantCaps` asks the face for its features since Phase 1392.** ([task](docs/tasks/canvas-text-styles-exist-since-phase-417.md)) | | | |
 | | | | |
-| **`Path2D` exists since Phase 426** ([task](docs/tasks/path2d-exists-since-phase-426.md)) | | | |
+| ~~**`Path2D` exists since Phase 426**~~ **Done in Phase 426** ([phase](docs/phases/426-path2d.md)) ([task](docs/tasks/path2d-exists-since-phase-426.md)) | | | |
 | | | | |
 | ~~**A `Path2D` preserves all four `roundRect` radii since Phase 443**~~ **Done in Phases 443, 454 and 466** ([phase](docs/phases/443-four-radii-through-a-path.md), [phase](docs/phases/454-roundrect-elliptical-radii.md), [phase](docs/phases/466-roundrect-validates-radii.md)) ([task](docs/tasks/a-path2d-preserves-all-four-roundrect-radii-since-phase-443.md)) | | | |
 | | | | |
@@ -893,11 +898,11 @@ was when the last watch ended.
 | | | | |
 | **Every waiting animation callback runs in one frame** ([task](docs/tasks/1476-every-waiting-animation-callback-runs-in-one-frame.md)) | | | |
 | | | | |
-| **`::before` and `::after` generate since Phase 215** ([task](docs/tasks/before-and-after-generate-since-phase-215.md)) | | | |
+| ~~**`::before` and `::after` generate since Phase 215**~~ **Done in Phase 215** ([phase](docs/phases/215-the-icon-that-had-no-box.md)) ([task](docs/tasks/before-and-after-generate-since-phase-215.md)) | | | |
 | | | | |
 | **The geometry a script reads disagrees with the painted layout.** ([task](docs/tasks/the-geometry-a-script-reads-disagrees-with-the-painted.md)) | | | |
 | | | | |
-| **`<dialog>` gets its UA box and centring since Phase 223** ([task](docs/tasks/dialog-gets-its-ua-box-and-centring-since-phase-223.md)) | | | |
+| ~~**`<dialog>` gets its UA box and centring since Phase 223**~~ **Done in Phase 223** ([phase](docs/phases/223-the-dialog-that-was-never-given-a-box.md)) ([task](docs/tasks/dialog-gets-its-ua-box-and-centring-since-phase-223.md)) | | | |
 | | | | |
 | **A shadow tree's `:host` rules do not reach the host element's own style** ([task](docs/tasks/799-a-shadow-trees-host-rules-do-not-reach-the-host-elements-own-style.md)) | | | |
 | | | | |
@@ -939,7 +944,7 @@ was when the last watch ended.
 | | | | |
 | **General font-family character and cluster fallback (Phase 656)** ([task](docs/tasks/656-general-family-list-fallback.md)) | | | |
 | | | | |
-| **Danda loses paragraph context at word and digit boundaries** ([task](docs/tasks/927-danda-loses-paragraph-context.md)) | | | |
+| ~~**Danda loses paragraph context at word and digit boundaries**~~ **Done in Phase 1650** ([phase](docs/phases/1650-a-danda-takes-the-paragraphs-script-plan.md), [finding](docs/findings/1650-the-danda-context-is-a-plan-not-a-direction.md)) ([task](docs/tasks/927-danda-loses-paragraph-context.md)) | | | |
 | | | | |
 | **`getComputedStyle` answers for an element of a document that has no window, where the browser gives the empty string** ([task](docs/tasks/a-document-without-a-window-has-computed-styles.md)) | | | |
 | | | | |
@@ -952,8 +957,6 @@ was when the last watch ended.
 | **A `clip-path` declaration loses its function name after earlier `clip-path` declarations in one process** ([task](docs/tasks/1684-a-clip-path-declaration-loses-its-function-name-after-earlier-ones.md)) | | | |
 | | | | |
 | **A float, a box with `overflow` other than `visible` and an inline-block grow to their lowest float although they have a height of their own** ([task](docs/tasks/1156-a-box-with-a-height-of-its-own-grows-to-its-lowest-float.md)) | | | |
-| | | | |
-| ~~**A line is only as high as the inline-flex or inline-grid on it**~~ **Done in Phases 1158, 1263 and 1612** ([phase](docs/phases/1158-a-line-is-only-as-high-as-the-inline-flex-or-grid-on-it.md), [phase](docs/phases/1263-a-line-boxs-baseline-is-a-whole-pixel.md), [phase](docs/phases/1612-the-two-remainders-of-a-lines-height-measured.md)) ([task](docs/tasks/1151-a-line-is-only-as-high-as-the-inline-flex-or-grid-on-it.md)) | | | |
 | | | | |
 | **An `inline-flex` box is aligned by its last item's baseline, not its first's** ([task](docs/tasks/1546-an-inline-flex-box-is-aligned-by-its-first-items-baseline.md)) | | | |
 | | | | |
@@ -983,7 +986,5 @@ was when the last watch ended.
 | **An error a built-in throws belongs to the built-in's realm, and a call gives the caller's realm back** ([task](docs/tasks/1530-an-error-a-built-in-throws-belongs-to-the-built-ins-realm.md)) | src/js/JsValue.cpp, include/litebird/js/JsOps.hpp | [phase 1530](docs/phases/1530-a-call-runs-in-the-realm-of-the-function-it-calls.md), [finding 1530](docs/findings/1530-the-realm-a-call-ran-in-was-whichever-ran-last.md) | 4 test262 tests in the graded set gained (15,639 → 15,643), 0 lost: a built-in never made its own realm current, and a script function's was never given back |
 | | | | |
 | **A native called from another realm runs in the caller's realm** ([task](docs/tasks/1530-a-native-called-from-another-realm-runs-in-the-callers.md)) | src/js/JsValue.cpp | | the page's `JSON.parse` and `Object.assign` throw the frame's error when a frame calls them, found and not fixed by Phase 1530; the other direction is fixed and measured |
-| | | | |
-| ~~**A private name minted in another realm is the same slot**~~ **Done in Phase 1490** ([phase](docs/phases/1490-private-brand-is-not-shared-between-realms.md)) ([task](docs/tasks/1490-a-private-name-minted-in-another-realm-is-the-same-slot.md)) | include/litebird/js/JsInterpreter.hpp | [phase 1490](docs/phases/1490-private-brand-is-not-shared-between-realms.md), [finding 1490](docs/findings/1490-the-serial-reset-in-every-realm-so-two-realms-minted-one-brand.md) | 10 test262 realm brand-check tests gained; each realm's first class minted serial 1, so two realms' `#m` were one slot and the brand check waved foreign instances through |
 | | | | |
 | **Decorators did not parse at all** ([task](docs/tasks/1571-decorators-did-not-parse.md)) | src/js/JsParser.cpp, src/js/JsLexer.cpp, include/litebird/js/JsParser.hpp, include/litebird/js/JsLexer.hpp | [phase 1571](docs/phases/1571-decorator-syntax-parses.md), [finding 1571](docs/findings/1571-every-at-sign-was-an-invalid-token.md) | 20 test262 decorator syntax tests gained (15,645 → 15,665); the DecoratorList grammar parses and is retained on class/member nodes — evaluating the decorators is the class evaluator's follow-up |

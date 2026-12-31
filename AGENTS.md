@@ -682,10 +682,6 @@ was when the last watch ended.
 | | | | |
 | ~~**A rule may not be inserted in front of an `@import`**~~ **Done in Phase 1541** — a style rule, a media rule, a `@supports`, a `@keyframes`, a `@font-face` or a `@container` asked for where an `@import` would end up behind it throws `HierarchyRequestError`; a `@layer` statement and another `@import` may still come first ([phase](docs/phases/1541-a-rule-may-not-be-inserted-in-front-of-an-import.md), [finding](docs/findings/1541-the-import-side-of-the-ordering-was-unchecked.md)) ([task](docs/tasks/1541-a-rule-may-not-be-inserted-in-front-of-an-import.md)) | | | |
 | | | | |
-| ~~**An invalid token in a box shorthand leaves the others applied**~~ **Done in Phase 1382** ([phase](docs/phases/1382-an-invalid-token-in-a-box-shorthand-leaves-the-others-applied.md), [finding](docs/findings/1382-the-split-keeps-the-parts-that-parse.md)) ([task](docs/tasks/1344-an-invalid-token-in-a-box-shorthand-leaves-the-others-applied.md)) | | | |
-| | | | |
-| ~~**A lone `inherit` answers getComputedStyle, not the used style**~~ **Done in Phase 1388** ([phase](docs/phases/1388-a-lone-css-wide-keyword-answers-the-cascade.md), [finding](docs/findings/1388-a-lone-css-wide-keyword-never-reached-the-cascade.md)) ([task](docs/tasks/1344-a-lone-inherit-answers-getcomputedstyle-not-the-used-style.md)) | | | |
-| | | | |
 | **Reftest pairs from web-platform-tests are graded by pixel agreement since Phase 714** ([task](docs/tasks/714-the-vendored-reftest-pairs-are-triaged-by-hand.md)) | | | |
 | | | | |
 | **The WPT listing is measured at one wall clock and read at two** ([task](docs/tasks/1493-the-wpt-listing-is-measured-at-one-wall-clock-and-read-at-two.md)) | | | |
@@ -772,13 +768,9 @@ was when the last watch ended.
 | | | | |
 | **The harness's evalScript runs a script** ([task](docs/tasks/1532-the-harnesss-evalscript-runs-a-script.md)) | | | |
 | | | | |
-| ~~**The refused `delete` and its message are done since Phase 123**~~ **Done in Phases 123, 249 and 265** ([phase](docs/phases/123-a-strict-delete-refuses.md), [phase](docs/phases/249-array-writes-that-must-refuse.md), [phase](docs/phases/265-a-write-to-an-array-index-asks-the-chain.md)) ([task](docs/tasks/the-refused-delete-and-its-message-are-done-since-phase-123.md)) — done in [Phase 1094](docs/phases/1094-a-refused-delete-names-its-object.md) | | | |
-| | | | |
 | **An array method no longer copies its receiver, since Phase 129** ([task](docs/tasks/an-array-method-no-longer-copies-its-receiver-since-phase.md)) | | | |
 | | | | |
 | **An array's places are not counted by the collector's threshold** ([task](docs/tasks/1051-an-array-s-places-are-not-counted-by-the-collector.md)) | | | |
-| | | | |
-| ~~**`AggregateError` exists since Phase 285**~~ **Done in Phase 285** ([phase](docs/phases/285-an-error-that-collects.md)) ([task](docs/tasks/aggregateerror-exists-since-phase-285.md)) | | | |
 | | | | |
 | **A definition names the function it makes, and a spread of a method definition's `name` was `[object Object]`.** ([task](docs/tasks/a-definition-names-the-function-it-makes-and-a-spread-of-a.md)) | | | |
 | | | | |
@@ -786,24 +778,14 @@ was when the last watch ended.
 | | | | |
 | ~~**Date's GMT and UTC names denote the same function since Phase 566**~~ **Done in Phase 566** ([phase](docs/phases/566-date-gmt-alias.md)) ([task](docs/tasks/dates-gmt-and-utc-names-denote-the-same-function-since.md)) | | | |
 | | | | |
-| ~~**The legacy Date year setter exists since Phase 576**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/the-legacy-date-year-setter-exists-since-phase-576.md)) | | | |
-| | | | |
-| | | | |
-| ~~**Annex B's legacy `RegExp` statics and `compile` since Phase 1077**~~ **Done in Phase 1077** ([phase](docs/phases/1077-the-legacy-regexp-statics-and-compile.md)) ([task](docs/tasks/1077-the-legacy-regexp-statics-and-compile.md)) | | | |
-| | | | |
-| ~~**Date numeric timezone offsets are range-checked since Phase 569**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/date-numeric-timezone-offsets-are-range-checked-since-phase.md)) | | | |
-| | | | |
-| ~~**Legacy Date time fields are bounded since Phase 584**~~ **Done in Phase 584** ([phase](docs/phases/584-date-legacy-overflow.md)) ([task](docs/tasks/legacy-date-time-fields-are-bounded-since-phase-584.md)) | | | |
-| | | | |
-| ~~**Date month normalization avoids an unsafe cast since Phase 594**~~ **Done in Phases 594 and 1343** ([phase](docs/phases/594-date-month-overflow.md), [phase](docs/phases/1343-the-year-a-date-may-name-ends-at-a-million-not-four-hundred-thousand.md)) ([task](docs/tasks/date-month-normalization-avoids-an-unsafe-cast-since-phase.md)) | | | |
 | | | | |
 | **A local Date wall clock the zone skips or repeats takes the offset from before the transition since Phase 615** ([task](docs/tasks/a-local-date-wall-clock-the-zone-skips-or-repeats-takes-the.md)) | | | |
 | | | | |
-| ~~**`Reflect.get` and `Reflect.set` use the receiver they are given, since Phase 414**~~ **Done in Phases 414 and 462** ([phase](docs/phases/414-the-receiver-nobody-passed.md), [phase](docs/phases/462-reflect-set-defines-on-receiver.md)) ([task](docs/tasks/reflect-get-and-reflect-set-use-the-receiver-they-are-given.md)) | | | |
-| | | | |
 | ~~**A `JSON.parse` reviver is told the text it read, since Phase 405**~~ **Done in Phase 405** ([phase](docs/phases/405-the-reviver-was-never-told-what-it-read.md)) ([task](docs/tasks/a-json-parse-reviver-is-told-the-text-it-read-since-phase-2.md)) | | | |
 | | | | |
-| **What an iterator still is not** ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
+| ~~**What an iterator still is not**~~ **Done in Phase 1726** ([phase](docs/phases/1726-an-iterators-symbol-key-is-a-key-of-its-own.md), [finding](docs/findings/1726-the-iterator-key-was-the-string-that-spells-it.md)) ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
+| | | | |
+| **The other well-known symbols are still keyed by their names** ([task](docs/tasks/1726-the-other-well-known-symbol-keys-still-spell-their-names.md)) | | | |
 | | | | |
 | ~~**XML serialization writes `xmlns=""` when it means something, since Phase 360**~~ **Done in Phase 360** ([phase](docs/phases/360-xmlns-empty-is-a-declaration.md)) ([task](docs/tasks/xml-serialization-writes-xmlns-when-it-means-something.md)) | | | |
 | | | | |
@@ -812,8 +794,6 @@ was when the last watch ended.
 | **All three `text-decoration` lines are painted since Phase 217** ([task](docs/tasks/all-three-text-decoration-lines-are-painted-since-phase-217.md)) | | | |
 | | | | |
 | **Background images paint `url()` bitmaps since Phase 662 (Phase 423 built the full root layout box); radial/conic/repeating gradients, `background-clip`/`origin`/`attachment`, multiple layers and the shorthand's position/size pairs remain open.** ([task](docs/tasks/general-vertical-margin-collapse-is-done-phase-376-full.md)) | | | |
-| | | | |
-| ~~**`-webkit-background-clip: text` is not read, where `background-clip: text` is**~~ **Read as the same property in Phase 904** ([task](docs/tasks/868-webkit-background-clip-text-is-not-read.md)) ([phase](docs/phases/904-webkit-background-clip-is-the-plain-name.md), [finding](docs/findings/904-the-prefixed-name-was-not-the-property.md)) | | | |
 | | | | |
 | **Terminal viewport clipping and ink** ([task](docs/tasks/terminal-viewport-clipping-and-ink.md)) | | | |
 | | | | |
@@ -859,15 +839,9 @@ was when the last watch ended.
 | | | | |
 | **Canvas text styles exist since Phase 417; since Phase 717 an `ex` is the font's measured x-height in both length parsers and `textRendering`'s `optimizeSpeed` unkerns when `fontKerning` is `auto`; since Phase 1483 `letterSpacing` spaces every character (the last one's gap in the advance, not the ink) and a non-zero one turns the optional ligatures off, 70 of 70 fresh-canvas Chromium readings within 0.02px; since Phase 1529 `optimizeSpeed` drops the optional ligatures (`AB` 32 -> 44 on the `977-space` fixture) and keeps `calt`; `fontVariantCaps` asks the face for its features since Phase 1392.** ([task](docs/tasks/canvas-text-styles-exist-since-phase-417.md)) | | | |
 | | | | |
-| ~~**`Path2D` exists since Phase 426**~~ **Done in Phase 426** ([phase](docs/phases/426-path2d.md)) ([task](docs/tasks/path2d-exists-since-phase-426.md)) | | | |
-| | | | |
-| ~~**A `Path2D` preserves all four `roundRect` radii since Phase 443**~~ **Done in Phases 443, 454 and 466** ([phase](docs/phases/443-four-radii-through-a-path.md), [phase](docs/phases/454-roundrect-elliptical-radii.md), [phase](docs/phases/466-roundrect-validates-radii.md)) ([task](docs/tasks/a-path2d-preserves-all-four-roundrect-radii-since-phase-443.md)) | | | |
-| | | | |
-| ~~**`roundRect` preserves elliptical corner radii since Phase 454**~~ **Done in Phases 454, 466 and 475** ([phase](docs/phases/454-roundrect-elliptical-radii.md), [phase](docs/phases/466-roundrect-validates-radii.md), [phase](docs/phases/475-roundrect-negative-dimensions-flip-corners.md)) ([task](docs/tasks/roundrect-preserves-elliptical-corner-radii-since-phase-454.md)) | | | |
-| | | | |
 | ~~**Canvas shadows exist since Phase 391; since Phase 677 the capture keeps off-canvas pixels and the blur buffer is the capture's bounding box plus the blur's reach; since Phase 693 the filter reads the same off-canvas sources over a plane covering canvas and every source band.**~~ **Done in Phases 391, 557, 677 and 700** ([phase](docs/phases/391-canvas-shadows.md), [phase](docs/phases/557-canvas-shadow-blur-gaussian.md), [phase](docs/phases/677-canvas-shadow-off-canvas-sources-and-bounding-box-blur.md), [phase](docs/phases/700-canvas-filter-reads-offcanvas-sources.md)) ([task](docs/tasks/canvas-shadows-exist-since-phase-391.md)) | | | |
 | | | | |
-| **Audio/Video (`HTMLMediaElement`, MSE, Web Audio), WebCodecs, WebGL — since 229; MP4/Ogg 1464, WebM 1505, MP3 1537, TS 1566, PS 1591, graded 1624/1699, layers I/II 1567/1704, wiring 1711** ([task](docs/tasks/audio-video-htmlmediaelement-mediasource-web-audio.md)) | `src/render/Mp4Container.cpp`, `src/render/OggContainer.cpp`, `src/render/WebmContainer.cpp`, `src/render/Mp3Container.cpp`, `src/render/MpegTsContainer.cpp`, `src/render/MpegPsContainer.cpp`, `src/render/MediaAudioCodecs.cpp`, `src/js/DomHtmlBindings.cpp` | [phase 1464](docs/phases/1464-media-container-demux.md) | PCM matches ffmpeg; MPEG audio in s16 step; TS/PS graded three ways; refusals recorded; element loads them |
+| **Audio/Video (`HTMLMediaElement`, MSE, Web Audio), WebCodecs, WebGL — 229; MP4/Ogg 1464, WebM 1505, MP3 1537, TS 1566, PS 1591, graded 1624/1699, layers I/II 1567/1704, layer III 1728, wiring 1711** ([task](docs/tasks/audio-video-htmlmediaelement-mediasource-web-audio.md)) | `src/render/Mp4Container.cpp`, `src/render/OggContainer.cpp`, `src/render/WebmContainer.cpp`, `src/render/Mp3Container.cpp`, `src/render/MpegTsContainer.cpp`, `src/render/MpegPsContainer.cpp`, `src/render/MediaAudioCodecs.cpp`, `src/js/DomHtmlBindings.cpp` | [phase 1464](docs/phases/1464-media-container-demux.md) | PCM matches ffmpeg; MPEG audio in s16 step; TS/PS graded three ways; refused by name; element loads |
 | | | | |
 | **WebRTC does not exist** ([task](docs/tasks/1368-webrtc-does-not-exist.md)) | | | |
 | | | | |
@@ -884,8 +858,6 @@ was when the last watch ended.
 | ~~**`::before` and `::after` generate since Phase 215**~~ **Done in Phase 215** ([phase](docs/phases/215-the-icon-that-had-no-box.md)) ([task](docs/tasks/before-and-after-generate-since-phase-215.md)) | | | |
 | | | | |
 | **The geometry a script reads disagrees with the painted layout.** ([task](docs/tasks/the-geometry-a-script-reads-disagrees-with-the-painted.md)) | | | |
-| | | | |
-| ~~**`<dialog>` gets its UA box and centring since Phase 223**~~ **Done in Phase 223** ([phase](docs/phases/223-the-dialog-that-was-never-given-a-box.md)) ([task](docs/tasks/dialog-gets-its-ua-box-and-centring-since-phase-223.md)) | | | |
 | | | | |
 | **A shadow tree's `:host` rules do not reach the host element's own style** ([task](docs/tasks/799-a-shadow-trees-host-rules-do-not-reach-the-host-elements-own-style.md)) | | | |
 | | | | |
@@ -916,8 +888,6 @@ was when the last watch ended.
 | **An inline box's background colour is painted over its line box, and a gradient on it is not painted** ([task](docs/tasks/1106-an-inline-boxs-background-colour-is-painted-over-its-line-box.md)) | | | |
 | | | | |
 | ~~**A table cell's 1px padding is answered by `getComputedStyle` and not laid out**~~ **Done in Phase 1112** ([phase](docs/phases/1112-table-cell-padding.md), [finding](docs/findings/1112-table-cell-padding.md)) ([task](docs/tasks/990-a-table-cells-1px-padding-is-answered-and-not-laid-out.md)) | | | |
-| | | | |
-| ~~**A feature of the block size in a container query is not evaluated, even on a `size` container**~~ **Done in Phase 1741** ([phase](docs/phases/1741-a-block-size-feature-in-a-container-query-is-evaluated.md), [finding](docs/findings/1741-the-block-size-was-not-in-either-reader.md)) ([task](docs/tasks/876-a-block-size-feature-in-a-container-query.md)) | | | |
 | | | | |
 | **`matchMedia` and a sheet's `media` attribute honour `not` and `only` since Phase 949, an unknown media type matches nothing (`not bogus` matches) and an unknown or malformed feature cannot match — the landing session's keep-true tables kept, a query that ends inside a parenthesis closed where the text ends, and the window the evaluator asks is the page's own viewport.** ([task](docs/tasks/868-matchmedia-and-a-sheets-media-drop-not.md)) | | | |
 | | | | |
@@ -971,5 +941,3 @@ was when the last watch ended.
 | **A native called from another realm runs in the caller's realm** ([task](docs/tasks/1530-a-native-called-from-another-realm-runs-in-the-callers.md)) | src/js/JsValue.cpp | | the page's `JSON.parse` and `Object.assign` throw the frame's error when a frame calls them, found and not fixed by Phase 1530; the other direction is fixed and measured |
 | | | | |
 | **Decorators did not parse at all** ([task](docs/tasks/1571-decorators-did-not-parse.md)) | src/js/JsParser.cpp, src/js/JsLexer.cpp, include/litebird/js/JsParser.hpp, include/litebird/js/JsLexer.hpp | [phase 1571](docs/phases/1571-decorator-syntax-parses.md), [finding 1571](docs/findings/1571-every-at-sign-was-an-invalid-token.md) | 20 test262 decorator syntax tests gained (15,645 → 15,665); the DecoratorList grammar parses and is retained on class/member nodes — evaluating the decorators is the class evaluator's follow-up |
-| | | | |
-| ~~**`document.all` was undefined**~~ **Done in Phase 1725** — [[IsHTMLDDA]] exotic: callable returning null, typeof undefined, falsy, `==` only null/undefined/itself ([phase](docs/phases/1725-document-all-is-the-html-dda-exotic-object.md), [finding](docs/findings/1725-the-masquerades-live-at-the-operations.md)) ([task](docs/tasks/1725-document-all-was-undefined.md)) | src/js/JsOps.cpp, src/js/DomDocumentBindings.cpp | [phase 1725](docs/phases/1725-document-all-is-the-html-dda-exotic-object.md), [finding 1725](docs/findings/1725-the-masquerades-live-at-the-operations.md) | 25 annexB tests gained (35 → 10 fails); graded unchanged |

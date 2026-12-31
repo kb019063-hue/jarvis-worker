@@ -6,7 +6,7 @@
       "name": "cbr_44100.mp3",
       "path": "tests/media/mp3/cbr_44100.mp3",
       "kind": "mp3",
-      "made_by": "PyAV (ffmpeg) mux of libmp3lame CBR 128 kbps mono 44.1 kHz, 1 s; the decode is refused here (no MP3 decoder), the frame walk is graded against ffmpeg's demux",
+      "made_by": "PyAV (ffmpeg) mux of libmp3lame CBR 128 kbps mono 44.1 kHz, 1 s; the frame walk and the MPEG-1 Layer III decode are graded against ffmpeg",
       "pyav_opens": true,
       "expect": {
         "container": "mp3",
@@ -23,7 +23,13 @@
         "duration_ns_at_least": 40000000,
         "pyav_duration_us": 1018776,
         "xing_frames": 40,
-        "xing_bytes": 17135
+        "xing_bytes": 17135,"decode": {
+          "layer": 3,
+          "pcm_written": true,
+          "pcm_frames": 44928,
+          "pcm_md5": "ac43bab537789fc6f6253a88ed4a795d",
+          "max_diff_bound": 1
+        }
       },
       "note": "the container's duration is frames times samples per frame; ffmpeg's is shorter by the encoder's delay, which is its own fact"
     },
@@ -45,7 +51,13 @@
         "samples_per_frame": 1152,
         "has_xing": true,
         "xing_frames": 40,
-        "xing_bytes": 16926
+        "xing_bytes": 16926,"decode": {
+          "layer": 3,
+          "pcm_written": true,
+          "pcm_frames": 44928,
+          "pcm_md5": "bbfcb71088aae982577f02203b38e487",
+          "max_diff_bound": 1
+        }
       },
       "note": "the Xing count is lame's own (its delay frame is outside it), the frame walk's count is the file's; both are graded as recorded facts"
     },
@@ -72,7 +84,13 @@
         "has_xing": true,
         "xing_frames": 10,
         "xing_bytes": 4180,
-        "duration_ns": 261224489
+        "duration_ns": 261224489,"decode": {
+          "layer": 3,
+          "pcm_written": true,
+          "pcm_frames": 10368,
+          "pcm_md5": "135bda876927d92beb4543ca84251df1",
+          "max_diff_bound": 1
+        }
       }
     },
     {

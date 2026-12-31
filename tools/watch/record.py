@@ -187,8 +187,7 @@ def fetch_board() -> list[dict]:
     out: list[dict] = []
     page = 1
     while True:
-        answer = gh("api", f"repos/{REPO}/issues/{BOARD}/comments?per_page=100&page={page}")
-        found = ghjson.loads(answer)
+        found = ghjson.read(f"repos/{REPO}/issues/{BOARD}/comments?per_page=100&page={page}")
         out += [{"at": comment["created_at"], "body": comment.get("body") or ""} for comment in found]
         if len(found) < 100:
             return out
@@ -230,9 +229,21 @@ def answer_of(event: dict, comments: list[dict], board: list[dict]) -> str:
 
 
 def answered(event: dict, board: list[dict]) -> str:
-    text = gh("api", "--paginate", f"repos/{REPO}/issues/{event['number']}/comments?per_page=100",
-              "--jq", ".[] | {at: .created_at, body}")
-    return answer_of(event, ghjson.lines(text), board)
+    """The thread of the pull request, paged by hand.
+
+    Not `--paginate --jq`, for the reason in ghjson's docstring: gh parses the response
+    itself when it has to filter or merge it, so a comment holding the shape that makes
+    GitHub's own JSON invalid fails inside gh, where no repair can reach it. Paged the
+    same way fetch_board pages."""
+    out: list[dict] = []
+    page = 1
+    while True:
+        found = ghjson.read(f"repos/{REPO}/issues/{event['number']}/comments?per_page=100&page={page}")
+        out += [{"at": comment["created_at"], "body": comment.get("body") or ""} for comment in found]
+        if len(found) < 100:
+            break
+        page += 1
+    return answer_of(event, out, board)
 
 
 def retired_names() -> set[str]:

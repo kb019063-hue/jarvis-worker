@@ -240,6 +240,48 @@ void EventLoop::collect_gc_roots(std::vector<JsValue*>& roots) const {
 }
 
 // Runs one callback with its captured values registered as in-flight roots.
+// The loop is one per process unless a thread says otherwise (`set_current`),
+// and a worker's script runs on its own thread against this same object: the
+// enclosing task is therefore kept per thread, not in the loop. What a thread
+// is in the middle of is not something another thread can be told about.
+namespace {
+thread_local std::vector<uint64_t> t_task_stack;
+thread_local bool t_script_owned_task = false;
+}  // namespace
+
+uint64_t EventLoop::begin_task() {
+    const uint64_t id = ++m_task_counter;
+    t_task_stack.push_back(m_current_task.load());
+    m_current_task = id;
+    return id;
+}
+
+void EventLoop::end_task() {
+    if (t_task_stack.empty()) return;
+    m_current_task = t_task_stack.back();
+    t_task_stack.pop_back();
+}
+
+int EventLoop::enter_script() {
+    const int depth = ++m_script_depth;
+    // A script the host starts with nothing of this loop's on the stack is a
+    // task of its own; one entered from inside a callback is not.
+    if (depth == 1 && m_callback_depth.load() == 0) {
+        begin_task();
+        t_script_owned_task = true;
+    }
+    return depth;
+}
+
+int EventLoop::leave_script() {
+    const int depth = --m_script_depth;
+    if (depth == 0 && t_script_owned_task) {
+        t_script_owned_task = false;
+        end_task();
+    }
+    return depth;
+}
+
 void EventLoop::run_callback(QueuedCallback& callback) {
     struct InFlight {
         EventLoop& loop;
@@ -263,6 +305,11 @@ void EventLoop::run_callback(QueuedCallback& callback) {
             }
         }
     } in_flight(*this, callback.roots);
+    struct CallbackDepth {
+        std::atomic<int>& depth;
+        explicit CallbackDepth(std::atomic<int>& d) : depth(d) { ++depth; }
+        ~CallbackDepth() { --depth; }
+    } callback_depth(m_callback_depth);
 
     // A callback that throws must not take the loop down with it.
     js_run_guarded(callback.run);
@@ -341,7 +388,9 @@ size_t EventLoop::turn(std::chrono::steady_clock::time_point now, bool nested) {
             task = std::move(m_task_queue.front());
             m_task_queue.pop_front();
         }
+        begin_task();
         run_callback(task);
+        end_task();
         executed_count++;
         // Microtask checkpoint after every task, as HTML specifies.
         executed_count += run_microtasks(nested);
@@ -439,7 +488,9 @@ size_t EventLoop::turn(std::chrono::steady_clock::time_point now, bool nested) {
             nesting_was = m_timer_nesting;
             m_timer_nesting = dt.nesting_level;
         }
+        begin_task();
         run_callback(callback);
+        end_task();
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             m_timer_nesting = nesting_was;

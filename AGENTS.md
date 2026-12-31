@@ -900,7 +900,7 @@ was when the last watch ended.
 | | | | |
 | **A shadow tree's `:host` rules do not reach the host element's own style** ([task](docs/tasks/799-a-shadow-trees-host-rules-do-not-reach-the-host-elements-own-style.md)) | | | |
 | | | | |
-| **A `:host` rule in the document's own stylesheet styles the host element** ([task](docs/tasks/a-document-host-rule-styles-the-host.md)) | | | |
+| **A `:host` rule in the document's own stylesheet styles the host element** ([task](docs/tasks/1729-a-document-host-rule-styles-the-host.md)) | | | |
 | | | | |
 | **A generated box's used size is not answered for a flex item that grows, a vertical writing mode or a legacy display keyword** ([task](docs/tasks/930-a-generated-boxs-used-size-is-not-answered-where-the-layout-decides-it.md)); the size bounds' two spellings and the min sizes' initial `auto` since Phases 1504, 1547, and the logical sizes' push into the box and the used reads since Phase 1584 | | | |
 | | | | |

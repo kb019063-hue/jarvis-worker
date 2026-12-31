@@ -90,6 +90,10 @@ box is reached.
   and not by `DisplayList`. `--render-png` on a page that calls
   `window.scrollTo(0, 50)` paints the first screenful, as it did before this
   change. Chromium's paint of the same page shows the scrolled one.
+- **An escaped box is still clipped by the box it escapes.** An absolutely
+  positioned or fixed descendant whose containing block is outside a clipping box
+  is placed correctly, but painted inside that box's clip, which CSS does not apply
+  to it. Already so before this change; not altered here.
 - **A sticky shift is not painted.** A `position: sticky` box holds its shift
   as a layout value (Phase 1367) and the display list does not apply it.
 - **`filter` and `contain: paint` as containing blocks.** The rule above takes

@@ -325,6 +325,189 @@
         255,
         true
       ]
+    },
+    {
+      "name": "media_element_mp4_pcm_data_uri_loads_metadata",
+      "domain": "audio_video",
+      "spec": "WHATWG HTML \u00a74.8.11.5 \u00b68 (loading a data: URL whose bytes are an MP4 with one ipcm PCM track populates HAVE_ENOUGH_DATA and the mdhd duration 100/8000 s: the engine's MP4 demuxer locates the track, is_pcm() answers, and the element loads metadata). Fixture: the committed tests/media/mp4/ipcm16_8000.mp4, hand-built ISO ipcm by make_media_demux_fixtures.py",
+      "script": "var a = document.createElement('audio'); a.src = 'data:audio/mp4;base64,AAAAHGZ0eXBpc29tAAACAGlzb21pc28ybXA0MQAAAcptb292AAAAUm12aGQAAAAAAAAAAAAAAAAAAB9AAAAAZAABAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAXB0cmFrAAAAOnRraGQAAAAHAAAAAAAAAAAAAAABAAAAAAAAAGQAAAAAAAAAAAAAAAAAAAAAAAEAAAABAAAAAAAAAS5tZGlhAAAAIG1kaGQAAAAAAAAAAAAAAAAAAB9AAAAAZFXEAAAAAAAkaGRscgAAAAAAAAAAc291bgAAAAAAAAAAAAAAAGR1bQAAAADibWluZgAAABBzbWhkAAAAAAAAAAAAAAAkZGluZgAAABxkcmVmAAAAAAAAAAEAAAAMdXJsIAAAAAEAAACmc3RibAAAAEJzdHNkAAAAAAAAAAEAAAAyaXBjbQAAAAAAAAABAAAAAAAAAAAAAQAQAAAAAB9AAAAAAAAOcGNtQwAAAAAAEAAAABhzdHRzAAAAAAAAAAEAAABkAAAAAQAAABxzdHNjAAAAAAAAAAEAAAABAAAAZAAAAAEAAAAUc3RzegAAAAAAAAACAAAAZAAAABRzdGNvAAAAAAAAAAEAAAHuAAAA0G1kYXQAAOAP4R1YKAsuTC4TKf8eQRF4AYTxRuNt2EHSf9E81urfY+0P/RMNjRvEJmYtqi5pKiUh9RNpBFj0p+UU2v3SONH71NXdueoh+jkKHRkJJZQs2i6VKykjlRZVBzj3JOji2+bTINHm0+LbJOg491UHlRYpI5Ur2i6ULAklHRk5CiH6uerV3fvUONH90hTap+VY9GkE9RMlIWkqqi5mLcQmjRsTDQ/9Y+3q3zzWf9FB0m3YRuOE8XgBQRH/HhMpTC4LLlgo4R3gDw=='; var fin = typeof a.duration === 'number' && isFinite(a.duration); return [a.readyState, a.networkState, a.error, fin, fin && Math.abs(a.duration - 0.0125) < 0.01, a.currentSrc !== '', a.buffered.length === 1 && a.buffered.end(0) > 0];",
+      "expected": [
+        4,
+        1,
+        null,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "name": "media_element_mp4_aac_data_uri_refused",
+      "domain": "audio_video",
+      "spec": "WHATWG HTML \u00a74.8.11.5 resource-selection failure step 6 (a media resource whose codecs the user agent cannot decode: MEDIA_ERR_SRC_NOT_SUPPORTED, HAVE_NOTHING, no buffered ranges, currentSrc stays empty). The AAC track is refused with its recorded reason, the codec name the stsd entry carries. Fixture: hand-built mp4a+esds MP4 from make_media_demux_fixtures.py's box builders, embedded inline",
+      "script": "var a = document.createElement('audio'); a.src = 'data:audio/mp4;base64,AAAAHGZ0eXBpc29tAAACAGlzb21pc28ybXA0MQAAAd9tb292AAAAUm12aGQAAAAAAAAAAAAAAAAAAKxEAAAQAAABAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAYV0cmFrAAAAOnRraGQAAAAHAAAAAAAAAAAAAAABAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAEAAAABAAAAAAAAAUNtZGlhAAAAIG1kaGQAAAAAAAAAAAAAAAAAAKxEAAAQAFXEAAAAAAAkaGRscgAAAAAAAAAAc291bgAAAAAAAAAAAAAAAGR1bQAAAAD3bWluZgAAABBzbWhkAAAAAAAAAAAAAAAkZGluZgAAABxkcmVmAAAAAAAAAAEAAAAMdXJsIAAAAAEAAAC7c3RibAAAAFdzdHNkAAAAAAAAAAEAAABHbXA0YQAAAAAAAAABAAAAAAAAAAAAAgAQAAAAAKxEAAAAAAAjZXNkcwAAAAADGQAAAAQRQBUAAAAAAAAAAAAABQISEAAAABhzdHRzAAAAAAAAAAEAAAAEAAAEAAAAABxzdHNjAAAAAAAAAAEAAAABAAAABAAAAAEAAAAUc3RzegAAAAAAAAAQAAAABAAAABRzdGNvAAAAAAAAAAEAAAIDAAAASG1kYXQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'; var msg = a.error && a.error.message || ''; return [a.readyState, a.networkState, Number.isNaN(a.duration), a.error && a.error.code, msg.indexOf('mp4a') >= 0, a.currentSrc === '', a.buffered.length === 0]",
+      "expected": [
+        0,
+        3,
+        true,
+        4,
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "name": "media_element_mp4_avc1_video_data_uri_refused",
+      "domain": "audio_video",
+      "spec": "WHATWG HTML \u00a74.8.11.5 resource-selection failure (an H.264/avc1 video track is a codec this engine cannot decode; the element answers MEDIA_ERR_SRC_NOT_SUPPORTED with the codec named). Fixture: hand-built avc1 MP4 from the generator's box builders, embedded inline",
+      "script": "var a = document.createElement('audio'); a.src = 'data:video/mp4;base64,AAAAHGZ0eXBpc29tAAACAGlzb21pc28ybXA0MQAAAdBtb292AAAAUm12aGQAAAAAAAAAAAAAAAAAAAIAAAAEAAABAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAXZ0cmFrAAAAOnRraGQAAAAHAAAAAAAAAAAAAAABAAAAAAAABAAAAABAAAAAQAAAAAAAAAAAAAEAAAABAAAAAAAAATRtZGlhAAAAIG1kaGQAAAAAAAAAAAAAAAAAAAIAAAAEAFXEAAAAAAAkaGRscgAAAAAAAAAAdmlkZQAAAAAAAAAAAAAAAGR1bQAAAADobWluZgAAABR2bWhkAAAAAQAAAAAAAAAAAAAAJGRpbmYAAAAcZHJlZgAAAAAAAAABAAAADHVybCAAAAABAAAAqHN0YmwAAABEc3RzZAAAAAAAAAABAAAANGF2YzEAAAAAAAAAAQAAAAAAAAAAAAAAAABAAEAASAAAAEgAAAAAAAAAAQAAABj//wAAABhzdHRzAAAAAAAAAAEAAAACAAACAAAAABxzdHNjAAAAAAAAAAEAAAABAAAAAgAAAAEAAAAUc3RzegAAAAAAAAAIAAAAAgAAABRzdGNvAAAAAAAAAAEAAAH0AAAAGG1kYXQAAAAAAAAAAAAAAAAAAAAA'; var msg = a.error && a.error.message || ''; return [a.readyState, a.networkState, Number.isNaN(a.duration), a.error && a.error.code, msg.indexOf('avc1') >= 0, a.currentSrc === '', a.buffered.length === 0]",
+      "expected": [
+        0,
+        3,
+        true,
+        4,
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "name": "media_element_mp3_layer2_data_uri_loads_metadata",
+      "domain": "audio_video",
+      "spec": "WHATWG HTML \u00a74.8.11.5 (an MPEG audio layers I/II stream loads: the demuxer's frames-times-samples duration, 10 frames \u00d7 1152 / 44100 Hz = 0.2612 s). Fixture: the committed tests/media/mp3/layer2_hand.mp3, hand-built ISO/IEC 11172-3 Layer II by make_media_demux_fixtures.py",
+      "script": "var a = document.createElement('audio'); a.src = 'data:audio/mpeg;base64,//0QwBAAACAA3QG6A3QG6AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD//RDAEAAAIFNkJshNkJsgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/9EMAQAAAgpEjIkZEjIkQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA//0QwBAAACDA3QG6A3QG6AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD//RDAEAAAIRNkJshNkJsgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/9EMAQAAAhZEjIkZEjIkQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA//0QwBAAACGA3QG6A3QG6AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD//RDAEAAAIBNkJshNkJsgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/9EMAQAAAgZEjIkZEjIkQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA//0QwBAAACCA3QG6A3QG6AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='; var fin = typeof a.duration === 'number' && isFinite(a.duration); return [a.readyState, a.networkState, a.error, fin, fin && Math.abs(a.duration - 0.2612) < 0.01, a.currentSrc !== '', a.buffered.length === 1 && a.buffered.end(0) > 0];",
+      "expected": [
+        4,
+        1,
+        null,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "name": "media_element_mp3_layer3_data_uri_refused",
+      "domain": "audio_video",
+      "spec": "WHATWG HTML \u00a74.8.11.5 resource-selection failure (MPEG audio layer III stays refused with its recorded reason \u2014 the reason decode_mpeg_audio_layers_1_2 answers \u2014 and play() rejects NotSupportedError because the element has no supported sources). Fixture: four hand-built MPEG-1 Layer III frames (FF FB 10 C0 headers, zero main data), embedded inline",
+      "script": "var a = document.createElement('audio'); a.src = 'data:audio/mpeg;base64,//sQwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/+xDAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/7EMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA//sQwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='; var msg = a.error && a.error.message || ''; var facts = [a.readyState, a.networkState, Number.isNaN(a.duration), a.error && a.error.code, msg.indexOf('layer III') >= 0, a.currentSrc === '', a.buffered.length === 0]; return a.play().then(function(){ return 'resolved'; }, function(e){ return facts.concat([a.readyState, e.name]); });",
+      "async": true,
+      "expected": [
+        0,
+        3,
+        true,
+        4,
+        true,
+        true,
+        true,
+        0,
+        "NotSupportedError"
+      ]
+    },
+    {
+      "name": "media_element_ogg_vorbis_data_uri_refused",
+      "domain": "audio_video",
+      "spec": "WHATWG HTML \u00a74.8.11.5 resource-selection failure (every codec Ogg carries is compressed; the bos packet's \u0001vorbis magic names vorbis audio, refused with its recorded reason). Fixture: hand-built RFC 3533 pages from the generator's ogg_packet_stream, embedded inline",
+      "script": "var a = document.createElement('audio'); a.src = 'data:audio/ogg;base64,T2dnUwACAAAAAAAAAAABAJEfAAAAADjP7nEBHQF2b3JiaXMAAAAAAkSsAAAAAAAAgDgBAAAAAAAOT2dnUwAEAAAAAAAAAAABAJEfAQAAAN30s64BAA=='; var msg = a.error && a.error.message || ''; return [a.readyState, a.networkState, Number.isNaN(a.duration), a.error && a.error.code, msg.indexOf('vorbis') >= 0, a.currentSrc === '', a.buffered.length === 0]",
+      "expected": [
+        0,
+        3,
+        true,
+        4,
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "name": "media_element_ogg_opus_data_uri_refused",
+      "domain": "audio_video",
+      "spec": "WHATWG HTML \u00a74.8.11.5 resource-selection failure (an OpusHead bos names opus audio, refused with its recorded reason). Fixture: hand-built RFC 3533 pages from the generator's ogg_packet_stream, embedded inline",
+      "script": "var a = document.createElement('audio'); a.src = 'data:audio/ogg;base64,T2dnUwACAAAAAAAAAAACAJEfAAAAAHCxfCUBE09wdXNIZWFkAQI4AYC7AAAAAABPZ2dTAAQAAAAAAAAAAAIAkR8BAAAAnqerZgEA'; var msg = a.error && a.error.message || ''; return [a.readyState, a.networkState, Number.isNaN(a.duration), a.error && a.error.code, msg.indexOf('opus') >= 0, a.currentSrc === '', a.buffered.length === 0]",
+      "expected": [
+        0,
+        3,
+        true,
+        4,
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "name": "media_element_webm_opus_data_uri_refused",
+      "domain": "audio_video",
+      "spec": "WHATWG HTML \u00a74.8.11.5 resource-selection failure (an A_OPUS track is a codec this engine cannot decode; the refusal names it as the Matroska registry does). Fixture: hand-built EBML from the generator's minimal_webm builder, embedded inline",
+      "script": "var a = document.createElement('audio'); a.src = 'data:audio/webm;base64,GkXfo59ChoECQveBAkLygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwH/////////FUmpZpIq17GDD0JARImIQEUAAAAAAAAWVK5rn66d14EBg4EChoZBX09QVVPhjbWIQOdwAAAAAACfgQEfQ7Z1jOeBAKOHgQAKAPz//g=='; var msg = a.error && a.error.message || ''; return [a.readyState, a.networkState, Number.isNaN(a.duration), a.error && a.error.code, msg.indexOf('opus') >= 0, a.currentSrc === '', a.buffered.length === 0]",
+      "expected": [
+        0,
+        3,
+        true,
+        4,
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "name": "media_element_ts_mpeg_audio_data_uri_loads_metadata",
+      "domain": "audio_video",
+      "spec": "WHATWG HTML \u00a74.8.11.5 (a transport stream whose audio PID carries stream_type 0x03 MPEG audio and real Layer II PES payloads loads with the PES PTS span as duration: PTS 0 to 90000 at the 90 kHz clock = 1 s). Fixture: hand-built 188-byte-packet TS from the generator's TsBuilder with hand_l2_stream payloads, embedded inline",
+      "script": "var a = document.createElement('audio'); a.src = 'data:video/mp2t;base64,R0AAMKYA////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////AADADQABwQAAAAHhAIgtMDdHQQAwoQD/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////AALAEgABwQAA4QHwAAPhAfAAWJB1FUdBARAAAAHAANiAgAUhAAEAAf/9EMAQAAAgAN0BugN0BugAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA//0QwBAAACBVcyrmVcyrmAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAARwEBMZEA////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABHQQESAAABwADYgIAFIQAFvyH//RDAEAAAIADdAboDdAboAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/9EMAQAAAgVXMq5lXMq5gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEcBATORAP///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'; var fin = typeof a.duration === 'number' && isFinite(a.duration); return [a.readyState, a.networkState, a.error, fin, fin && Math.abs(a.duration - 1.0) < 0.001, a.currentSrc !== '', a.buffered.length === 1 && a.buffered.end(0) > 0];",
+      "expected": [
+        4,
+        1,
+        null,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "name": "media_element_ts_aac_data_uri_refused",
+      "domain": "audio_video",
+      "spec": "WHATWG HTML \u00a74.8.11.5 resource-selection failure (stream_type 0x0F names AAC, refused with the name the stream_type table gives). Fixture: hand-built TS from the generator's TsBuilder, embedded inline",
+      "script": "var a = document.createElement('audio'); a.src = 'data:video/mp2t;base64,R0AAMKYA////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////AADADQABwQAAAAHhAIgtMDdHQQAwoQD/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////AALAEgABwQAA4QHwAA/hAfAAOY3xkEdBATCOAP///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////wAAAcAAI4CABSEAAQAB//FQgAAf/AAAAAAAAAAAAAAAAAAAAAAAAAAA'; var msg = a.error && a.error.message || ''; return [a.readyState, a.networkState, Number.isNaN(a.duration), a.error && a.error.code, msg.indexOf('AAC') >= 0, a.currentSrc === '', a.buffered.length === 0]",
+      "expected": [
+        0,
+        3,
+        true,
+        4,
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "name": "media_element_ps_mpeg_audio_data_uri_loads_metadata",
+      "domain": "audio_video",
+      "spec": "WHATWG HTML \u00a74.8.11.5 (a program stream whose 0xC0 audio PES carry real Layer II payloads loads with the PES PTS span as duration, 1 s). Fixture: hand-built MPEG-2-dialect PS from the generator's pack_mpeg2_ps/system_header_ps/psm_ps/pes_mpeg2_ps builders, embedded inline",
+      "script": "var a = document.createElement('audio'); a.src = 'data:video/mp2p;base64,AAABukQABAAEAQYag/gAAAG7AAmDDUEEIH/AwCAAAAG8AA6A/wAAAAQDwAAAss7ylgAAAcAA2ICABSEAAQAB//0QwBAAACAA3QG6A3QG6AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD//RDAEAAAIFVzKuZVzKuYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAcAA2ICABSEABb8h//0QwBAAACAA3QG6A3QG6AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD//RDAEAAAIFVzKuZVzKuYAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=='; var fin = typeof a.duration === 'number' && isFinite(a.duration); return [a.readyState, a.networkState, a.error, fin, fin && Math.abs(a.duration - 1.0) < 0.001, a.currentSrc !== '', a.buffered.length === 1 && a.buffered.end(0) > 0];",
+      "expected": [
+        4,
+        1,
+        null,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    {
+      "name": "media_element_unrecognized_bytes_refused",
+      "domain": "audio_video",
+      "spec": "WHATWG HTML \u00a74.8.11.5 resource-selection failure (bytes no container the engine demuxes opens: unrecognized media container, MEDIA_ERR_SRC_NOT_SUPPORTED, HAVE_NOTHING)",
+      "script": "var a = document.createElement('audio'); a.src = 'data:audio/mp4;base64,Z2FyYmFnZWdhcmJhZ2VnYXJiYWdl'; var msg = a.error && a.error.message || ''; return [a.readyState, a.networkState, Number.isNaN(a.duration), a.error && a.error.code, msg.indexOf('unrecognized') >= 0, a.currentSrc === '', a.buffered.length === 0]",
+      "expected": [
+        0,
+        3,
+        true,
+        4,
+        true,
+        true,
+        true
+      ]
     }
   ],
   "demux_fixtures": {

@@ -81,6 +81,7 @@ SRCS = src/common/Color.cpp \
        src/render/IndicConjunctTables.cpp \
        src/render/BitmapRenderer.cpp \
        src/render/ImageFilter.cpp \
+       src/kernel/Kernel.cpp \
        src/js/JsValue.cpp \
        src/js/BigInt.cpp \
        src/js/JsString.cpp \

@@ -177,7 +177,9 @@ mended 114, and main 23 → with it 44, both LOST 0; main closed fifty of those 
 stood reverted, and this branch merges that main.
 
 and the same instrument re-run on the page #1613 committed, which is the check that the row
-mend's finding 1514's leftovers without disturbing anything Phase 1555 settled:
+mend's finding 1514's leftovers, now written up as
+`docs/findings/1752-a-bad-url-token-ended-no-declaration.md`, without disturbing anything
+Phase 1555 settled:
 
 ```
 1555-var-token: 296 lines; differ from the browser: main 7, with it 5; mended 2, LOST 0

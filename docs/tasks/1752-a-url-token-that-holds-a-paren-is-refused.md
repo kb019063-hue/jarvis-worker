@@ -132,7 +132,8 @@ CSS Syntax 3 §4.3.6 (the url token and what makes it bad), §4.3.7 (a function 
 url token's remnants), §4.3.8 (an escape is one character of the token it stands in) and §5.4.1
 (a `<declaration-value>` holds no closer that closes nothing); CSS Variables 1 §3;
 [Phase 1752](../phases/1752-a-url-token-that-holds-a-paren-is-refused.md);
-[finding 1514](../findings/1514-a-var-argument-list-was-stored-verbatim.md).
+[finding 1514](../findings/1514-a-var-argument-list-was-stored-verbatim.md) and its own
+[finding 1752](../findings/1752-a-bad-url-token-ended-no-declaration.md).
 
 ## Note
 

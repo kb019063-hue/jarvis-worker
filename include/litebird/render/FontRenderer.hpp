@@ -281,6 +281,14 @@ private:
     /// variable fonts can carry their CharStrings without the 16-bit cap.
     bool read_cff_index2(uint32_t pos, uint32_t limit, CffIndex& out) const;
     bool parse_cff(uint32_t offset, uint32_t length);
+    /// Read a name-keyed CFF 1 charset as SIDs for seac lookup. A bad or
+    /// unsupported charset leaves seac unavailable; it does not invalidate
+    /// the ordinary outlines, which did not need the charset before this.
+    void parse_cff_charset(uint32_t table_offset, uint32_t table_length,
+                           uint32_t charset_offset);
+    /// StandardEncoding code -> the glyph named by that code in this font's
+    /// charset. The operands of endchar's seac form are codes, not glyph IDs.
+    bool cff_standard_glyph(uint8_t code, uint16_t& glyph_id) const;
     /// A CFF2 table (Phase 1097): 5-byte header, one Top DICT of whitelisted
     /// operators, the Global Subr INDEX right after it, FDSelect/FDArray
     /// per-glyph state, and an ItemVariationStore whose region counts give
@@ -294,9 +302,9 @@ private:
     struct CffState;
     bool cff_exec(uint32_t start, uint32_t end, CffState& state, int depth) const;
     /// Load-time validation: every glyph's charstring must run to its end
-    /// (endchar, a return, or seac's by-design draw-nothing), or the face
-    /// refuses -- what the browser's webfont sanitizer does before a face
-    /// is usable at all.
+    /// (endchar, a return, or an unsupported seac's draw-nothing), or the
+    /// face refuses -- what the browser's webfont sanitizer does before a
+    /// face is usable at all.
     bool cff_charstrings_run_to_end() const;
     void append_cff_glyph_edges(
         uint16_t glyph_id,
@@ -318,6 +326,13 @@ private:
     /// coordinate maps straight into the same font units `glyf` uses.
     /// The default (no operator) is 0.001 with a 1000-upem head: identity.
     float m_cff_matrix[6]{1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
+
+    /// Name-keyed CFF 1 charset as SIDs, indexed by glyph ID. The StandardEncoding
+    /// code -> SID table is independent of this font; this vector supplies the
+    /// font-specific SID -> glyph-ID half of a seac lookup. Empty/invalid means
+    /// that no seac component can be resolved, not that the face is invalid.
+    std::vector<uint16_t> m_cff_charset_sids;
+    bool m_cff_charset_valid{false};
 
     /// One Font DICT of a CID-keyed face's FDArray: the Private DICT state
     /// that lives per FD rather than in the Top DICT -- local subroutines,

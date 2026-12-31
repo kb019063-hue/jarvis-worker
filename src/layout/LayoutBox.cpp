@@ -2719,6 +2719,7 @@ AxisDistribution distribute_justify(JustifyContent mode, float remaining,
             break;
         }
         case JustifyContent::FlexStart:
+        case JustifyContent::Normal:
         default:
             break;
     }
@@ -2747,7 +2748,7 @@ AxisDistribution distribute_align_content(AlignContent mode, float remaining,
 }
 
 JustifyContent flip_justify_for_reverse(JustifyContent mode) {
-    if (mode == JustifyContent::FlexStart) return JustifyContent::FlexEnd;
+    if (mode == JustifyContent::FlexStart || mode == JustifyContent::Normal) return JustifyContent::FlexEnd;
     if (mode == JustifyContent::FlexEnd) return JustifyContent::FlexStart;
     return mode;
 }
@@ -4184,15 +4185,15 @@ void LayoutBox::layout_grid(float containing_width) {
     }
 
     // CSS Grid §12.6: stretch auto maxima using the free space left after
-    // flexible tracks. The style currently maps normal and start to the same
-    // value, so the engine cannot yet distinguish those two cases.
+    // flexible tracks -- under justify-content: normal only (Align 3 §10:
+    // start leaves auto tracks at their content width).
     float used = 0.0f;
     size_t auto_count = 0;
     for (size_t c = 0; c < num_cols; ++c) {
         used += col_widths[c];
         if (tracks[c].max_px < 0.0f && tracks[c].max_fr <= 0.0f) ++auto_count;
     }
-    if (auto_count && s.justify_content == JustifyContent::FlexStart) {
+    if (auto_count && s.justify_content == JustifyContent::Normal) {
         const float extra = std::max(0.0f, available - used) / static_cast<float>(auto_count);
         for (size_t c = 0; c < num_cols; ++c)
             if (tracks[c].max_px < 0.0f && tracks[c].max_fr <= 0.0f) col_widths[c] += extra;

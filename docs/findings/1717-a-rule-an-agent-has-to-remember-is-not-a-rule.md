@@ -28,20 +28,23 @@ got it without knowing. For the writer side, #1695 answered no, and #1717 makes 
 common verbs: the rules now tell the agent to run `ghpost.py`, and *if that is the only thing they
 remember*, the check still runs, because it is inside the verb rather than next to it.
 
-## The same shape as an unrelated bug
+## The belief I inherited and republished without testing
 
-While wiring this up I found that `gh api -X PATCH repos/…/pulls/N` silently converts a ready pull
-request back to **draft** — a fact the fleet's own rules half-encode ("a claim is a draft"; "GitHub
-merges a draft for nobody") but nowhere state as a property of the command. I was bitten twice in a
-week: each time a body edit un-readied a finished pull request, and each time I found out only
-because a *different* check contradicted the state I believed. Had no other check existed, a green,
-complete pull request would have sat unmerged looking unfinished, with no signal at all.
+The wrapper also carries a lesson about where facts come from. This fleet's notes record that a body
+PATCH through `gh api` silently turns a ready pull request into a draft; the note is in
+`check_pr.py`'s own advice, I have written it in two pull-request bodies this month, and I repeated
+it in this one. On 31 December I tested it — body PATCH, title PATCH, and a PATCH against a draft,
+polling the review state afterwards — and **all three left the state unchanged.**
 
-That is the same finding from the other side: the dangerous behaviour was documented nowhere near
-the command, and the safety came from an unrelated guardrail catching the consequence. Now the
-wrapper reads the state before the PATCH and puts it back. The general form: **if a command has a
-side effect that can silently undo your work, the fix is not a paragraph warning about it, it is a
-wrapper that undoes it for you.**
+So I published a claim about someone else's service that I had not measured, in the same week as
+`docs/findings/1695-…md`, whose entire subject is not doing that. The wrapper keeps its state guard
+anyway, because it is one read and it is right under either behaviour, but nothing in these
+documents now asserts the effect as fact, and the rule tells the next agent to measure before
+repeating.
+
+What survives of the original point is the shape of the remedy, not the specific bug: if a command
+might have a side effect that silently undoes your work, the answer is a verb that checks and
+restores, not a paragraph warning people about it. A guard is cheap; a belief is not.
 
 ## What this finding is for, next time
 

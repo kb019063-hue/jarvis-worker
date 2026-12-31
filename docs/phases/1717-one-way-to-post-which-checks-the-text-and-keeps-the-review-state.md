@@ -35,19 +35,27 @@ stored bytes then differ from what the author wrote and that must not be silent.
 There is **no `--force`**. The way out is a deliberate edit made under a different command, not one
 keystroke that turns the wrong thing back into the easy thing.
 
-## The review-state bug
+## The review-state guard, and the claim I had to retract
 
-`gh api -X PATCH repos/…/pulls/N` converts a **ready** pull request back to **draft**. This is not
-about the JSON hazard at all, and it is the part of this phase that would have saved me a night: I
-hit it twice this month, both times discovering only because `check_pr.py claim N` then reported
-that a work-in-progress pull request should have been a draft, and #1717's own body needed a second
-`gh pr ready` after each of two edits. A finished, green change left sitting as a draft is
-indistinguishable to the landing session from one its author has not finished, so the cost is not
-an error message — it is a pull request that does not land.
+This fleet's notes say that `gh api -X PATCH repos/…/pulls/N` leaves a **ready** pull request as a
+draft. I have acted on that note all month: every body edit this session has been followed by a
+`gh pr ready`, and #1670's own write-up repeats the claim.
 
-`body` and `title` therefore read `.draft` first, and if it was ready when the command started and
-is draft afterwards, they run `gh pr ready` and say so. If that fails they print a warning naming
-the command to run, rather than exiting quietly.
+On 31 December, writing this phase, I tested it: read the state, PATCH the body, poll the state for
+ten seconds — and again with a title PATCH, and again with the pull request deliberately left a
+draft first. **All three left the review state untouched.** So either GitHub changed under us in a
+few days, or the earlier observations had a different cause and the note recorded a coincidence. I
+cannot tell which from here, and the honest position is that the claim is unverified.
+
+What the tool does, therefore, is not a fix but a guard: `body` and `title` read `.draft` before the
+call, and if the call moved the state they put it back and say so; if the restore itself fails they
+print the command to run rather than exiting quietly. One extra read costs nothing, and it is correct
+under either behaviour — including the behaviour the notes recorded, if it comes back.
+
+The lesson is the one in `docs/findings/1695-…md`, arriving from the other direction: I inherited a
+model of GitHub's behaviour from notes and published it again in a pull request body before
+measuring it. The correction went into this document, the rule, the module docstring and the PR body
+on the same day, because the next agent reads all of them.
 
 ## Bodies go as files, always
 

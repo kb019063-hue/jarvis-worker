@@ -24,12 +24,16 @@ message — three surfaces, and the second time it was even a run of two backsla
 parity rule I had published said was safe. The rule therefore predicts nothing and flags any such
 run; see tools/ci/ghsanity.py and docs/findings/1695-…md.
 
-What it fixes that has nothing to do with that. `gh api -X PATCH repos/…/pulls/N` silently
-converts a ready pull request back to **draft**. Twice this week I edited a body through that
-endpoint and only found out because `check_pr.py claim N` then said a work-in-progress pull request
-should have been a draft; a finished, green change left sitting unmerged looks identical to one
-nobody is ready to land. `body` and `title` read the review state first and put it back, and say
-that they did.
+What it guards, and what it does not claim. This fleet recorded, on 28–30 December, that a body
+PATCH through `gh api` left a ready pull request as a draft — the note is in `check_pr.py`'s own
+advice and I have been bitten by it twice, discovering both times only because some other check
+contradicted the state I believed. On 31 December a controlled test found otherwise: a body PATCH,
+a title PATCH, and a PATCH against a draft all left the review state exactly as it was. Either
+GitHub changed under us or the earlier observations had another cause, and nothing here can tell
+which. So `body` and `title` read the state first and put it back only if it moved: one extra read,
+correct under either behaviour, and deliberately not sold as a fix for a bug measured today. The
+lesson is the one in docs/findings/1695-…md — a belief about someone else's service, inherited from
+notes instead of measured, is not a fact.
 """
 
 from __future__ import annotations
@@ -100,12 +104,12 @@ def guard(text: str, what: str, mend: bool) -> str:
 
 def review_state(number: int) -> bool:
     """True when pull request N is a draft right now."""
-    done = gh("api", f"{repo_slug()}/pulls/{number}", "--jq", ".draft")
+    done = gh("api", f"repos/{repo_slug()}/pulls/{number}", "--jq", ".draft")
     return done.stdout.strip() == "true"
 
 
 def post_comment(number: int, text: str) -> None:
-    done = gh("api", "--method", "POST", f"{repo_slug()}/issues/{number}/comments",
+    done = gh("api", "--method", "POST", f"repos/{repo_slug()}/issues/{number}/comments",
               f"-F", f"body={payload(text)}")
     if done.returncode != 0:
         sys.exit(f"ghpost: the comment was not accepted: {done.stderr.strip()[:200]}")
@@ -116,27 +120,30 @@ def edit_comment(comment_id: int, text: str) -> None:
 
     This is the verb that clears a poisoned comment, so it checks what it writes: repairing one
     outage by posting the same shape again is not a repair."""
-    done = gh("api", "--method", "PATCH", f"{repo_slug()}/issues/comments/{comment_id}",
+    done = gh("api", "--method", "PATCH", f"repos/{repo_slug()}/issues/comments/{comment_id}",
               "-F", f"body={payload(text)}")
     if done.returncode != 0:
         sys.exit(f"ghpost: the comment edit was not accepted: {done.stderr.strip()[:200]}")
 
 
 def set_body(number: int, text: str) -> None:
-    done = gh("api", "--method", "PATCH", f"{repo_slug()}/pulls/{number}",
+    done = gh("api", "--method", "PATCH", f"repos/{repo_slug()}/pulls/{number}",
               "-F", f"body={payload(text)}")
     if done.returncode != 0:
         sys.exit(f"ghpost: the body was not accepted: {done.stderr.strip()[:200]}")
 
 
 def set_title(number: int, title: str) -> None:
-    done = gh("api", "--method", "PATCH", f"{repo_slug()}/pulls/{number}", "-F", f"title={title}")
+    done = gh("api", "--method", "PATCH", f"repos/{repo_slug()}/pulls/{number}", "-F", f"title={title}")
     if done.returncode != 0:
         sys.exit(f"ghpost: the title was not accepted: {done.stderr.strip()[:200]}")
 
 
 def restore_state(number: int, was_draft: bool) -> None:
-    """Put the review state back after a PATCH, which resets it to draft."""
+    """Put the review state back, if the PATCH moved it.
+
+    See the module docstring: the reset is recorded in this fleet's notes but did not
+    reproduce on 31 December, so this is a guard that costs one read, not a cure."""
     now_draft = review_state(number)
     if was_draft or not now_draft:
         return                                  # it started as a draft, or nothing changed
@@ -186,7 +193,7 @@ def self_test() -> int:
         good.append(guard(plain, "a body", mend=False) == plain)
         print(f"  {'ok  ' if good[-1] else 'FAIL'}  {'clean text is returned untouched':52s}")
 
-        # 4. a ready pull request is ready again after the PATCH resets it.
+        # 4. a ready pull request is made ready again if the PATCH left it a draft.
         calls.clear(); state["draft"] = False
         before = review_state(1717)
         set_body(1717, plain); state["draft"] = True          # GitHub's own doing
@@ -219,6 +226,17 @@ def self_test() -> int:
         body_arg = next(a for a in sent if a.startswith("body="))
         good.append(body_arg.startswith("body=@") and Path(body_arg[6:]).read_text() == plain)
         print(f"  {'ok  ' if good[-1] else 'FAIL'}  {'a body is sent as a file, byte for byte':52s}")
+
+        # 8. every path carries the repos/ prefix. A fake transport accepts anything, so a
+        # missing prefix reads as fine here and returns HTTP 404 against GitHub, which is
+        # exactly how this was found: by posting once for real.
+        calls.clear(); state["draft"] = False
+        post_comment(7, plain); set_body(7, plain); set_title(7, "t"); edit_comment(9, plain)
+        paths = [arg for a in calls if a and a[0] == "api" for arg in a
+                 if "/" in arg and "=" not in arg and not arg.startswith("-")]
+        good.append(bool(paths) and all(p.startswith("repos/o/r/") for p in paths))
+        print(f"  {'ok  ' if good[-1] else 'FAIL'}  {'every API path is prefixed for gh':52s}"
+              f"{'' if good[-1] else '  ' + repr(paths[:3])}")
     finally:
         sys.modules[__name__].gh, sys.modules[__name__].repo_slug = real_gh, real_slug
     failed = good.count(False)

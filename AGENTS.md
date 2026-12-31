@@ -726,6 +726,8 @@ was when the last watch ended.
 | | | | |
 | ~~**A dispatch, its three phases and its listeners, by three implementations**~~ **Done in Phase 925** ([phase](docs/phases/925-a-dispatch-its-phases-and-its-listeners.md)) ([task](docs/tasks/925-a-dispatch-its-phases-and-its-listeners.md)) | | | |
 | | | | |
+| **An offset within a closed tree is measured from the viewport** ([phase](docs/phases/1766-a-related-target-crosses-a-shadow-boundary-raw.md), [finding](docs/findings/1766-the-related-target-was-never-retargeted.md)) ([task](docs/tasks/1766-an-offset-within-a-closed-tree-is-measured-from-the-viewport.md)) | | | |
+| | | | |
 | ~~**A form's state, its validity and its data, by three implementations**~~ **Done in Phases 945, 992, 1020, 1336, 1436 and 1478** ([phase](docs/phases/945-a-forms-state-its-validity-and-its-data.md), [phase](docs/phases/992-the-value-sanitisers-are-asked.md), [phase](docs/phases/1020-a-datalist-has-its-options-and-an-inputs-list-is-its-datalist.md), [phase](docs/phases/1336-a-forms-file-input-formdata-and-validation-are-asked.md), [phase](docs/phases/1436-validationmessage-answers-the-sentence-chromium-writes.md), [phase](docs/phases/1478-form-validity-flags-are-judged-in-decimal.md)) ([task](docs/tasks/945-a-forms-state-its-validity-and-its-data.md)) | | | |
 | | | | |
 | **The accessibility tree does not exist** ([task](docs/tasks/1368-the-accessibility-tree-does-not-exist.md)) | | | |

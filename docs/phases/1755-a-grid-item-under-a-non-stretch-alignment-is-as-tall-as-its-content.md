@@ -1,6 +1,6 @@
-# Phase 1751: a grid item under a non-stretch alignment is as tall as its content
+# Phase 1755: a grid item under a non-stretch alignment is as tall as its content
 
-[Finding 1751](../findings/1751-align-self-baseline-was-stretched-to-the-row.md).
+[Finding 1755](../findings/1755-align-self-baseline-was-stretched-to-the-row.md).
 The task is finished:
 [1661-justify-items-centres-an-empty-auto-item](../tasks/1661-justify-items-centres-an-empty-auto-item.md)
 (Phase 1713 did its inline axis).
@@ -48,7 +48,7 @@ unimplemented -- both noted in the finding, neither changed here.
 
 ## Measured
 
-The new suite, `tests/suites/1751-a-grid-item-under-a-non-stretch-alignment-is-as-tall-as-its-content.cpp`,
+The new suite, `tests/suites/1755-a-grid-item-under-a-non-stretch-alignment-is-as-tall-as-its-content.cpp`,
 Phase 1713's table transposed (a 300px grid, `auto 50px` rows, a 30px
 first item): empty under `center` (y=55,h=0), `start` (at the row's start),
 `end`, `align-self: end`, a text item under

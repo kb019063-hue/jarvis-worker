@@ -1,7 +1,7 @@
-# Finding 1751: `align-self: baseline` was stretched to the row
+# Finding 1755: `align-self: baseline` was stretched to the row
 
-- **Phase:** [1751](../phases/1751-a-grid-item-under-a-non-stretch-alignment-is-as-tall-as-its-content.md)
-- **Suite:** `tests/suites/1751-a-grid-item-under-a-non-stretch-alignment-is-as-tall-as-its-content.cpp`
+- **Phase:** [1755](../phases/1755-a-grid-item-under-a-non-stretch-alignment-is-as-tall-as-its-content.md)
+- **Suite:** `tests/suites/1755-a-grid-item-under-a-non-stretch-alignment-is-as-tall-as-its-content.cpp`
 - **Date:** 2026-12-31
 
 ## What a page saw

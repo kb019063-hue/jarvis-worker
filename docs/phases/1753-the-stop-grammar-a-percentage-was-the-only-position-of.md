@@ -9,7 +9,9 @@ with one of them. What is left in the tree instead is the diagnosis, the
 measurement, a suite that pins the half of the grammar that works, the task with
 the fix's shape
 ([task 1753](../tasks/1753-a-gradient-stop-in-lengths-paints-nothing.md)) and
-the correction of a family remainder that was wrong.
+the naming of a family remainder that was wrong — named in the finding, because
+the row it stands in belongs to another task and `check_pr.py` refuses a pull
+request that changes it.
 
 ## What was measured
 
@@ -81,5 +83,5 @@ beginning again at x = 1, 21 and 41, its tail blue, and a bare host showing the
 page through so that a dropped layer cannot pass as a painted one.
 `docs/tasks/1753-a-gradient-stop-in-lengths-paints-nothing.md` — the row, with
 the same table and the function's two offending lines.
-`docs/tasks/1106-an-inline-boxs-background-colour-is-painted-over-its-line-box.md`
-— the family's stale remainder, corrected and measured again.
+`docs/findings/1753-a-percentage-was-the-only-position.md` — the defect, why
+the suites had not seen it, and the silent cost of a dropped declaration.

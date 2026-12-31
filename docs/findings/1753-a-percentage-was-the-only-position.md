@@ -36,6 +36,21 @@ pixels anywhere", which is not what `main` does (a repeating gradient of
 percentage stops paints its stripes); that sentence was the only trace of this
 and it named the wrong axis of the fault.
 
+## The row it was found in, and the row's own staleness
+
+The sentence was in
+[task 1106](../../docs/tasks/1106-an-inline-boxs-background-colour-is-painted-over-its-line-box.md),
+whose file this pull request may not change (`check_pr.py`: "a pull request
+changes the file of its own task"). Its leading table is stale as well, and
+measured again on 27 December 2026 it is not the state of `main`: four hosts of
+a span's `background: rgb(0,128,0)` in `font: 16px monospace`, one line-height
+each, read at x5 off the rendered PNG, put the colour on **19 rows in every
+cell at Chromium's own offsets** — 16px: rows 38 to 56 with the content top at
+40; 20px: 96 to 114, top 96; 30px: 161 to 179, top 156; 40px: 236 to 254, top
+226 — where the table says 16, 20, 30 and 40 rows. Phase 1153 fixed it and the
+table outlived the fix by two weeks. Both corrections belong in that file, and
+neither is in this pull request.
+
 ## What it costs
 
 A dropped declaration is silent: no console line, no fallback colour — the

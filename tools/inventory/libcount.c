@@ -626,7 +626,7 @@ static void json_escape(FILE *out, const char *s)
         if (*p == '"' || *p == '\\')
             fprintf(out, "\\%c", *p);
         else if (*p < 0x20)
-            fprintf(out, "\\u%04x", *p);
+            fprintf(out, "\\" "u%04x", *p);
         else
             fputc(*p, out);
     }

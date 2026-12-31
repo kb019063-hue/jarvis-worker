@@ -91,6 +91,19 @@ draft/WIP and is not ready. The corpus/differential commands after make test
 were not run because the fail-fast chain stopped. A complete ordinary run,
 then the remaining checks below, are still required before handoff.
 
+The requested uninstrumented controls now use the merged head's unchanged
+binary (`48c8e7cc2`, followed only by diagnostic documentation commits).
+The default `make -j2 test` failed the original worker-event wait at
+`tests/test_suite.cpp:22617`; the same binary with `MALLOC_ARENA_MAX=2` passed
+all **1,422 engine suites** unsharded and **114 cross-origin checks**. Both
+arms approached the sandbox RAM limit, so this is not evidence of a large
+RSS saving. A repeat default run stalled under severe page-fault pressure
+and was stopped for sandbox health; it is interrupted, not a completed test
+result. Exact external samples and the separate retention census are in the
+linked task. No engine/test source or CI allocator policy changed. The
+allocator-sensitive outcome is confirmed, its specific mechanism is not;
+this PR stays draft/WIP. The remaining corpus/differential checks are unrun.
+
 Own sanitizer and exclusive fuzz are also pending.
 
 ## Added-work cost

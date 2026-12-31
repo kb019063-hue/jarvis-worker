@@ -165,7 +165,9 @@ passes by substantially reducing RSS. Full-run fault totals cover unequal
 amounts of completed work (one aborts; one finishes), not a work-normalized
 performance comparison. Startup contention, allocation layout/scheduling,
 and resource pressure remain candidates; this is not a proved root cause.
-A further default-allocator repeat is being run to test consistency.
+A further default-allocator repeat was attempted after the control (see
+below); it was interrupted for sandbox health, not counted as a completed
+failure or pass.
 
 ### Small retention census (diagnostic only)
 
@@ -194,6 +196,40 @@ agent/realm retention in [finding 499](../findings/499-the-context-was-ready-bef
 [existing GC/native-capture task](gc-leak-audit-native-capture-tracing.md).
 Do not silently expand Phase 1638 into that lifetime audit or declare those
 standing cells the sole cause of the worker deadline failure.
+
+### Default repeat: interrupted under severe pressure
+
+Ran the same binary again with the default allocator. The engine binary's
+SHA-256 is `8c92bf45b753fc8344d0d00f330b6b2bc30ffbcf6fc701758946f942a671a41c`;
+`build/cross_origin_test` is
+`1513f5dfe2de1fec3de725911174a1fd8950194d43b2639b808073cfa3cd47de`.
+The intervening commit `8b4c8682a` changed this task's notes only, not the
+binary, test source, or engine source.
+
+The repeat reached `worker_event_target_error_and_message_dispatch` at
+464.4 seconds and had not printed a result by the sampler's last point at
+503.065 seconds: **3,837,056 KiB RSS, zero MemAvailable, 119,296 cumulative
+major faults, 13 threads, 23 file handles**. The process-output wait then
+reported `deadline_exceeded`; a diagnostic shell request also timed out
+while the worker suite remained the last printed test. Stopped the entire
+process group with the process tool to avoid losing another sandbox.
+Afterward the sandbox had 3,746 MiB available and no test/sampler remained.
+No make result JSON was produced. The repeat is **INTERRUPTED**, not a
+second assertion-failure result and not a green check. Its log and external
+samples are `build/bramble1638-default-repeat.{log,jsonl}`.
+
+**Current conclusion:** uninstrumented testing confirms a useful controlled
+outcome (default assertion failure versus full two-arena pass), and the
+repeat shows severe default-allocator process pressure/stalling again. It
+does **not** establish a specific allocator bug, a large-RSS reduction, or a
+correct worker/realm teardown fix. The small census shows retained cells in
+retired agents under both allocator settings, linking a measured contributor
+to an existing open lifetime audit, not proving that audit is the whole cause.
+No default full pass, production worker fix, CI change, timeout increase,
+pre-collection or suite exclusion is claimed. Further unrestricted default
+full repeats risk making this small sandbox unresponsive; the next useful
+investigation is a bounded allocation/startup profile or agent/realm lifetime
+reproducer, with the original failing assertion preserved.
 
 ## Files
 

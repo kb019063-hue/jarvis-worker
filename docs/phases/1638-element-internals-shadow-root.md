@@ -339,3 +339,48 @@ label or timeout changes. A run must actually complete before it is evidence;
 no historical control or local fuzz pass is substituted. Keep draft/WIP until
 verification supports the person's requested ready handoff. Only the landing
 session merges the PR.
+
+### Fresh merged-tree checks at bb98a167c
+
+Default `make -j2 build/litebird` completes; `make -j1 suite` for
+`tests/suites/1638-element-internals-shadow-root.cpp` and then
+`tests/suites/1605-element-internals-aria-string-defaults.cpp` both exit 0.
+The former retains its 66 snapshots plus native availability and lifetime
+assertions. Engine SHA256:
+`a1521edbd31e7c54c389ea6f9bac7eab13fd7fd026ca0026cf489c5ed4adaf89`;
+normal test binary:
+`7023fd0661ddda219fd0e2be49ae827ca4886175d512a85f811cabbfbe805650`.
+Fresh `tools/watch/chrome.sh` downloads the established Chromium 158 oracle
+and agrees 66/66 with this engine (empty direct diff). Current-main baseline
+comparison is pending, not inferred from that agreement.
+
+All eight unchanged ordinary make targets complete sequentially, exit 0:
+
+| Target | Actual result | Seconds |
+| --- | --- | ---: |
+| conformance | HTML 1973/1973 | 6.488 |
+| js-conformance | 1203/1203; fixed everyday 90/90 | 16.451 |
+| dom-conformance | 678/678; fixed everyday 68/68 | 2.836 |
+| url-conformance | 1188/1188 | 0.168 |
+| xml-conformance | 1718/1718 counted; 2585 documents, 261 canonical forms; no crash/timeout | 4.270 |
+| wpt | 20326/20856 in 521 files; 530 listed failures, zero unlisted | 27.060 |
+| diff-trees | Four sets of 1500 pages; zero corrected-parse5 differences | 33.889 |
+| diff-xml | 4000 documents, zero agreement-rule differences; 3000/3000 round trips | 10.184 |
+
+The changed JS/WPT totals follow current main; no corpus/ledger/floor or
+expected-failure change is made by this PR. XML mirror hash and ignored
+lxml 6.0.2 setup are exactly as recorded above. Source/suite/CI-parts,
+numbers and docs checks pass; suite-count staleness is informational and
+README remains main's. `git diff origin/main --check` passes. A whitespace
+check of the entire merge patch against the old branch reports four
+pre-existing current-main whitespace locations (1745 phase, WebRTC header
+and source, 1752 fixture); those are not branch-specific changes and are
+left alone.
+
+Full CI dispatch on this branch failed HTTP 403: **Resource not accessible
+by integration**. This is a GitHub permission failure, not a workflow/test
+result. No connection secret or permissions change is attempted. The
+person was told the connection needs attention. Short push-triggered CI
+has not yet been attempted on a non-skip head. Whole-process ordinary and
+own-sanitizer coverage remain unverified on this reconciled tree; the old
+negative diagnosis does not establish a current-main failure or pass.

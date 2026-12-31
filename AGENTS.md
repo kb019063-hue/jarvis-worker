@@ -697,8 +697,6 @@ was when the last watch ended.
 | | | | |
 | **An absolutely positioned box among text: an inline one is never painted, a block one breaks its line** ([task](docs/tasks/873-an-absolutely-positioned-box-among-text.md)) | | | |
 | | | | |
-| ~~**A sticky box sticks to its scrollport**~~ **Done in Phase 1367** — `position: sticky` is a `Position`, in flow and a layer, shifted into its scrollport's view rectangle and clamped to its containing block ([phase](docs/phases/1367-a-sticky-box-sticks-to-its-scrollport.md), [finding](docs/findings/1367-sticky-was-a-word-the-cascade-dropped.md)) ([task](docs/tasks/1367-a-sticky-box-sticks-to-its-scrollport.md)) | | | |
-| | | | |
 | **A declaration list, parsed and serialised by three implementations** ([task](docs/tasks/847-a-declaration-list-parsed-and-serialised.md)) | | | |
 | | | | |
 | **A url token that holds a parenthesis ends the declaration that holds it** ([task](docs/tasks/1752-a-url-token-that-holds-a-paren-is-refused.md)) | | | |
@@ -788,11 +786,7 @@ was when the last watch ended.
 | | | | |
 | ~~**A `JSON.parse` reviver is told the text it read, since Phase 405**~~ **Done in Phase 405** ([phase](docs/phases/405-the-reviver-was-never-told-what-it-read.md)) ([task](docs/tasks/a-json-parse-reviver-is-told-the-text-it-read-since-phase-2.md)) | | | |
 | | | | |
-| ~~**What an iterator still is not**~~ **Done in Phase 1726** ([phase](docs/phases/1726-an-iterators-symbol-key-is-a-key-of-its-own.md), [finding](docs/findings/1726-the-iterator-key-was-the-string-that-spells-it.md)) ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
-| | | | |
 | **The other well-known symbols are still keyed by their names** ([task](docs/tasks/1726-the-other-well-known-symbol-keys-still-spell-their-names.md)) | | | |
-| | | | |
-| ~~**XML serialization writes `xmlns=""` when it means something, since Phase 360**~~ **Done in Phase 360** ([phase](docs/phases/360-xmlns-empty-is-a-declaration.md)) ([task](docs/tasks/xml-serialization-writes-xmlns-when-it-means-something.md)) | | | |
 | | | | |
 | **Three text properties keep whatever value they are handed: `text-decoration-style`, `text-underline-position` and `text-overflow` had no grammar** ([task](docs/tasks/three-text-properties-keep-whatever-value-they-are-handed.md)) | | | |
 | | | | |
@@ -888,8 +882,6 @@ was when the last watch ended.
 | | | | |
 | **A generated box's used size is not answered for `counter()`, `counters()`, `open-quote` or `var()` content, nor for `pre-line` text** ([task](docs/tasks/990-a-generated-boxs-used-size-is-not-answered-for-counter-content.md)) | | | |
 | | | | |
-| ~~**An inline box's rectangle is as tall as its line-height, where Chromium 158 gives the font's own height**~~ **Done in Phases 1212, 1253 and 1422** ([phase](docs/phases/1212-an-inline-boxs-rectangle-is-the-fonts-own-height.md), [phase](docs/phases/1253-an-inline-boxs-content-area-stands-in-its-half-leading.md), [phase](docs/phases/1422-a-smaller-font-in-a-short-line.md)) ([task](docs/tasks/990-an-inline-boxs-rectangle-is-a-line-height-tall.md)) | | | |
-| | | | |
 | **A line box is as tall as its strut's line-height, not as the face's ink that spills out of it; since Phase 1503 a short replaced inline no longer shortens the line — a 4px picture in `font:16px/8px monospace` is 9 tall, as Chromium 158 answers, and 22 of 22 ladder rows agree** ([task](docs/tasks/a-line-box-is-as-tall-as-its-struts-line-height-not-as-the.md)) | | | |
 | | | | |
 | **Atomic inline placement across wrapped bidi lines still differs from Chromium** ([task](docs/tasks/1446-atomic-inline-placement-across-wrapped-bidi-lines.md)) | | | |
@@ -935,10 +927,6 @@ was when the last watch ended.
 | **`aspect-ratio` had no grammar: `red`, `-1`, `16/` and `50%` were declarations, `16/9` was never `16 / 9`, and `CSS.supports` said true to `red`** ([task](docs/tasks/1267-aspect-ratio-is-a-ratio-with-spaces.md)) | | | |
 | | | | |
 | **`letter-spacing` and `word-spacing` do not reach the terminal grid; SVG `<text>` does since Phase 1352, and since Phase 1465 a non-zero `letter-spacing` turns off the optional ligatures, so `fi` at `10px` is two glyphs and two spaces as Chromium puts it** ([phase](docs/phases/1465-a-non-zero-letter-spacing-turns-off-the-ligatures.md), [finding](docs/findings/1465-the-ligature-outlived-the-spacing.md)) ([phase](docs/phases/1352-letter-spacing-and-word-spacing-reach-svg-text.md)) ([task](docs/tasks/1320-the-rest-of-the-two-word-separations.md)) | | | |
-| | | | |
-| ~~**SVG presentation properties do not see the cascade: a `<style>` rule for `letter-spacing`, `font-size` or `fill` reaches no SVG element**~~ **Done in Phase 1700** ([phase](docs/phases/1700-a-nested-svgs-own-diagonal-is-the-percentage-basis-inside-it.md), [finding](docs/findings/1700-the-percentage-basis-was-the-roots-diagonal.md)) ([task](docs/tasks/1352-svg-presentation-properties-do-not-see-the-cascade.md)) | | | |
-| | | | |
-| ~~**A `<use>` instance's viewport is the percentage basis inside it**~~ **Done in Phases 1703 and 1734** ([phase 1703](docs/phases/1703-a-use-instances-viewport-is-the-percentage-basis-inside-it.md), [finding 1703](docs/findings/1703-the-instance-viewport-was-nobody-s-ancestor.md), [phase 1734](docs/phases/1734-a-symbol-with-no-viewbox-takes-the-instance-viewport.md), [finding 1734](docs/findings/1734-the-no-viewbox-symbol-was-unwritten.md)) ([task](docs/tasks/1703-a-use-instances-viewport-is-the-percentage-basis-inside-it.md)) | | | |
 | | | | |
 | | | | |
 | **scrollIntoView: transformed geometry and asynchronous boundaries** ([task](docs/tasks/1373-scroll-into-view-boundaries.md)) | | | |

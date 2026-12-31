@@ -1556,6 +1556,7 @@ const std::unordered_map<std::string, PropertyRule>& property_rules() {
         rules["text-decoration-style"] = {ValueKind::Keyword, {}};
         rules["text-underline-position"] = {ValueKind::UnderlinePosition, {}};
         rules["text-overflow"] = {ValueKind::TextOverflow, {}};
+        rules["overflow-anchor"] = {ValueKind::Keyword, {}};
         // A column rule's width takes the same three keywords and the same
         // lengths as the other two (Phase 790): jsdom 31 and Chromium 158 both
         // refuse a negative length and a percentage for it, as they do for an
@@ -2839,6 +2840,38 @@ bool is_custom_ident(const std::string& lower) {
     return true;
 }
 
+
+bool normalize_counter(const std::string& value, std::string& out) {
+    if (ascii_lower(trim(value)) == "none") {
+        out = "none";
+        return true;
+    }
+    const std::vector<std::string> parts = split_components(trim(value));
+    if (parts.empty()) return false;
+    std::vector<std::string> normalized;
+    for (std::size_t i = 0; i < parts.size(); ) {
+        const std::string token = ascii_lower(parts[i]);
+        if (token == "none" || token == "default" || token == "inherit" || token == "initial" || token == "unset") return false;
+        if (!is_custom_ident(token)) return false;
+        normalized.push_back(parts[i]); // Keep case
+        ++i;
+        if (i < parts.size()) {
+            const std::string next = parts[i];
+            bool is_integer = true;
+            for (std::size_t j = 0; j < next.size(); ++j) {
+                if (j == 0 && (next[j] == '+' || next[j] == '-')) continue;
+                if (next[j] < '0' || next[j] > '9') is_integer = false;
+            }
+            if (is_integer && next != "+" && next != "-") {
+                normalized.push_back(next);
+                ++i;
+            }
+        }
+    }
+    out = join_strings(normalized, " ");
+    return true;
+}
+
 bool normalize_will_change(const std::string& value, std::string& out) {
     if (ascii_lower(trim(value)) == "auto") {
         out = "auto";
@@ -2868,8 +2901,8 @@ bool canonical_content_strings(const std::string& value, std::string& out);
 
 bool normalize_quotes(const std::string& value, std::string& out) {
     const std::string trimmed = trim(value);
-    if (ascii_lower(trimmed) == "none") {
-        out = "none";
+    if (ascii_lower(trimmed) == "none" || ascii_lower(trimmed) == "auto") {
+        out = ascii_lower(trimmed);
         return true;
     }
     // Each string token is read whole and handed to the same decoder the
@@ -3798,6 +3831,7 @@ bool normalize_value(const std::string& property, const std::string& text, std::
         out = join_strings(normalized, ", ");
         return true;
     }
+    if (property == "counter-increment" || property == "counter-reset") return normalize_counter(value, out);
     if (property == "contain") return normalize_contain(value, out);
     if (property == "filter") return normalize_filter(value, out);
     if (property == "mask-image") return normalize_mask_image(value, out);

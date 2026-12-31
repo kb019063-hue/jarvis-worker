@@ -41,7 +41,16 @@ same values ([phase](../phases/1471-svg-opacity-follows-the-document-cascade.md)
 
 **Phase 1639 routes `stroke-dasharray`** ([phase](../phases/1639-svg-stroke-dasharray-follows-the-cascade.md), [finding](../findings/1639-svg-stroke-dasharray-did-not-follow-the-document-cascade.md)): its comma/whitespace list grammar, computed list, variables, comments, inheritance, `all:` and layer rollback now join the painter and script-facing cascades, with presentation attributes retained as lower-priority hints. Negative literals are invalid; evaluated math is clamped to the permitted non-negative range.
 
-**Still open:** percentage stroke lengths under a nested `<svg>`, which resolve against the root viewport's diagonal rather than the nested viewport's own basis.
+**Done in Phase 1700** ([phase](../phases/1700-a-nested-svgs-own-diagonal-is-the-percentage-basis-inside-it.md),
+[finding](../findings/1700-the-percentage-basis-was-the-roots-diagonal.md)): percentage stroke
+lengths under a nested `<svg>` now resolve against that viewport's own normalised
+diagonal. `SvgFontCascade::basis_for` walks to the nearest enclosing `<svg>`, asks
+`svg_viewport_of` for the coordinate system it establishes (`width`/`height` against
+the enclosing viewport, or its `viewBox`) and caches it per `<svg>`; the outermost
+`<svg>` keeps the basis the cascade was built with, so Phase 1521's answers stand.
+The suite paints six documents and ten pixels, and it fails on the base at the first
+one that separates the two bases. Still open, and not this task's: a `<use>` instance
+of a `<symbol>`, whose viewport is the instance's and not a DOM ancestor's.
 
 ## Files
 

@@ -43,7 +43,10 @@ import sys
 # carrying one. Note the pattern needs two characters in the file to mean one
 # backslash in the data; the replacement doubles it, which is a legal escaped
 # backslash and the `u` that follows is then ordinary text.
-BAD_ESCAPE = re.compile(r"\\u(?![0-9a-fA-F]{4})")
+# Built from BACKSLASH rather than a literal so this file never carries the shape it mends:
+# a pull request that edits it would otherwise echo the sequence back through the files API.
+BACKSLASH = chr(92)
+BAD_ESCAPE = re.compile(BACKSLASH * 2 + "u(?![0-9a-fA-F]{4})")
 
 
 # A byte no GitHub JSON body ever carries, used to stand in for a pair of
@@ -63,9 +66,9 @@ def repair(text: str) -> str:
     `u` is doubled, and the pairs come back after."""
     if _GUARD in text:
         return text  # cannot set the pairs aside safely; leave the text alone
-    paired = text.replace("\\\\", _GUARD)
-    mended = BAD_ESCAPE.sub(r"\\\\u", paired)
-    return mended.replace(_GUARD, "\\\\")
+    paired = text.replace(BACKSLASH * 2, _GUARD)
+    mended = BAD_ESCAPE.sub(BACKSLASH * 4 + "u", paired)
+    return mended.replace(_GUARD, BACKSLASH * 2)
 
 
 def loads(text: str):

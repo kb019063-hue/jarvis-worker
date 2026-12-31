@@ -2599,6 +2599,25 @@ std::size_t skip_string_or_comment(std::string_view text, std::size_t i) {
 
 } // namespace
 
+// Whether the `(` at `open` opens an unquoted `url(` token: the ident run
+// ending at the bracket is exactly `url`, as `ends_with_url` reads it in
+// `parse_declaration` and in the CSSOM's `parse_declarations`. Inside such
+// a token (CSS Syntax 3 section 4.3.6) every character but `)` and a quote
+// is text — a `{`, `[` or `(` there opens nothing, which is what keeps
+// `--x: url(a{b); width: 40px` one declaration in Chromium 158 (Phase 1721).
+static bool url_open_bracket(std::string_view text, std::size_t open, std::size_t bound) {
+    std::size_t b = open;
+    while (b > bound) {
+        const unsigned char c = static_cast<unsigned char>(text[b - 1]);
+        if (std::isalnum(c) || c == '-' || c == '_' || c >= 0x80) --b;
+        else break;
+    }
+    if (open - b != 3) return false;
+    return std::tolower(static_cast<unsigned char>(text[b])) == 'u' &&
+           std::tolower(static_cast<unsigned char>(text[b + 1])) == 'r' &&
+           std::tolower(static_cast<unsigned char>(text[b + 2])) == 'l';
+}
+
 std::size_t nested_rule_open_brace(std::string_view text, std::size_t from) {
     // White space and comments before the first token are not part of it.
     std::size_t start = from;
@@ -2623,6 +2642,7 @@ std::size_t nested_rule_open_brace(std::string_view text, std::size_t from) {
             const std::size_t last = skip_string_or_comment(text, i);
             if (last != i) { i = last; continue; }
         }
+        if (c == '\\' && i + 1 < text.size()) { ++i; continue; }
         if (c == '(' || c == '[') { ++depth; continue; }
         if (c == ')' || c == ']') { if (depth > 0) --depth; continue; }
         if (depth > 0) continue;
@@ -2634,12 +2654,19 @@ std::size_t nested_rule_open_brace(std::string_view text, std::size_t from) {
 
 std::size_t matching_close_brace(std::string_view text, std::size_t open) {
     int depth = 0;
+    bool in_url = false;
     for (std::size_t i = open; i < text.size(); ++i) {
         const char c = text[i];
         if (c == '"' || c == '\'' || c == '/') {
             const std::size_t last = skip_string_or_comment(text, i);
             if (last != i) { i = last; continue; }
         }
+        if (c == '\\' && i + 1 < text.size()) { ++i; continue; }
+        if (in_url) {
+            if (c == ')') in_url = false;
+            continue;
+        }
+        if (c == '(' && url_open_bracket(text, i, open)) { in_url = true; continue; }
         if (c == '{') ++depth;
         else if (c == '}' && --depth == 0) return i;
     }
@@ -2693,13 +2720,23 @@ std::string resolve_nested_selector_list(std::string_view parent, std::string_vi
 
 std::size_t declaration_end(std::string_view text, std::size_t from) {
     int depth = 0;
+    bool in_url = false;
     for (std::size_t i = from; i < text.size(); ++i) {
         const char c = text[i];
         if (c == '"' || c == '\'' || c == '/') {
             const std::size_t last = skip_string_or_comment(text, i);
             if (last != i) { i = last; continue; }
         }
-        if (c == '(' || c == '[' || c == '{') ++depth;
+        if (c == '\\' && i + 1 < text.size()) { ++i; continue; }
+        if (in_url) {
+            if (c == ')') { in_url = false; if (depth > 0) --depth; }
+            continue;
+        }
+        if (c == '(') {
+            if (url_open_bracket(text, i, from)) in_url = true;
+            ++depth;
+        }
+        else if (c == '[' || c == '{') ++depth;
         else if (c == ')' || c == ']' || c == '}') { if (depth > 0) --depth; }
         else if (c == ';' && depth == 0) return i + 1;
     }
@@ -3594,6 +3631,14 @@ Declaration CssParser::parse_declaration() {
             }
             continue;
         }
+        if (c == '\\' && m_cursor + 1 < m_css.size()) {
+            // An escaped character is part of the value, not a delimiter:
+            // `\{` opens no block and `\)` closes no function, as the
+            // CSSOM reader already read it (Phase 1721).
+            decl.value += advance();
+            decl.value += advance();
+            continue;
+        }
         if (c == '\'' || c == '"') {
             quote = c;
             decl.value += advance();
@@ -3615,8 +3660,14 @@ Declaration CssParser::parse_declaration() {
             continue;
         }
         if (c == '(') {
-            ++paren_depth;
-            if (ends_with_url()) ++url_depth;
+            // Inside an unquoted url( token a `(` is text, not a nest: the
+            // first `)` closes the token, braces and brackets inside it
+            // included (`--x: url(a{b); width: 40px` is two declarations
+            // in Chromium 158, Phase 1721).
+            if (url_depth == 0) {
+                ++paren_depth;
+                if (ends_with_url()) ++url_depth;
+            }
             decl.value += advance();
             continue;
         }
@@ -3626,9 +3677,9 @@ Declaration CssParser::parse_declaration() {
             decl.value += advance();
             continue;
         }
-        if (c == '[') { ++bracket_depth; decl.value += advance(); continue; }
+        if (c == '[') { if (url_depth == 0) ++bracket_depth; decl.value += advance(); continue; }
         if (c == ']' && bracket_depth > 0) { --bracket_depth; decl.value += advance(); continue; }
-        if (c == '{') { ++block_depth; decl.value += advance(); continue; }
+        if (c == '{') { if (url_depth == 0) ++block_depth; decl.value += advance(); continue; }
         if (c == '}' && block_depth > 0) { --block_depth; decl.value += advance(); continue; }
         if (paren_depth == 0 && bracket_depth == 0 && block_depth == 0 && (c == ';' || c == '}')) break;
         decl.value += advance();

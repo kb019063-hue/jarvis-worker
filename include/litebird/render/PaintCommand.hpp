@@ -156,6 +156,11 @@ struct DrawTextCommand {
     /// Inherited OpenType script context propagated from the inline formatting
     /// context (`0` = none, `DFLT`, or a strong OpenType script tag).
     uint32_t script_context{0};
+    /// The danda context plan of the paragraph around this word (Phase 1650):
+    /// the plan an unbounded danda takes when the word is shaped on its own.
+    /// Carried for the same reason as the script context: layout measured the
+    /// run with it, so the painter has to draw the plan layout measured with.
+    uint32_t script_context_danda{0};
     /// The run's BCP-47 language, carried for the same reason as the family,
     /// the slant and the kerning: layout measured the run under the OpenType
     /// language system this names (`sr` shapes under `SRB ` where `ru` shapes

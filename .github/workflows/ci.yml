@@ -392,6 +392,12 @@ jobs:
         # Both the run that poisoned a pull request's files payload and the comment that blinded
         # the board for a few minutes are fixtures here, so the rule cannot quietly narrow again.
         run: python3 tools/ci/ghsanity.py --self-test
+      - name: ghpost checks what it sends and guards the review state
+        # The commands the rules tell an agent to run are now behind one verb: it refuses the
+        # shape that has made GitHub answer a read with unreadable JSON, and it restores the
+        # review state if a body or title edit moved it. These are the rules, on a transport
+        # that sends nothing.
+        run: python3 tools/ci/ghpost.py --self-test
       - name: next_ids parses what it is trusted for
         # The allocator reads phase and finding numbers out of prose that was
         # not written for it. These are the cases it is trusted for, and the

@@ -608,3 +608,17 @@ trace artifacts are committed. After completion the empty diagnostic group
 was restored/removed; no job remains running. Post-run system MemAvailable
 was about 3.6 GiB. PR #1638 remains draft/WIP with its ordinary full run and
 remaining feature-specific verification pending.
+
+## Capped reclaim control (claimed, not yet measured)
+
+The person selected **Investigate the remaining causal gap**. Next compare
+fresh startup and already-ready message waves under a dedicated 512 MiB
+`memory.max` with `memory.high=max`, using bounded anonymous ballast plus a
+reclaimable regular-file working set. Keep the resident anonymous allocation
+well below the hard cap; leave file cache as the reclaimable headroom and
+record `memory.stat` direct-scan/refault counters, task wait channels, and
+fault/CPU spans. Do not lower the parent cap or consume sandbox-wide RAM.
+The existing six-second over-high control is not the intended mechanism here.
+Any negative result must distinguish actual reclaim evidence from merely
+allocating ballast. No whole default full run, production change, or timeout/
+allocator/CI workaround is authorized by this experiment.

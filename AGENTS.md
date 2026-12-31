@@ -669,7 +669,7 @@ was when the last watch ended.
 | ~~**Eleven rows of "Open tasks" are done, and the table still says open**~~ **Done in #1590** ([task](docs/tasks/1574-eleven-rows-of-open-tasks-are-done.md)) | | | |
 | ~~**Five more rows of "Open tasks" are done, and the table still says open**~~ **Done in #1619** ([task](docs/tasks/1619-five-more-rows-of-open-tasks-are-done.md)) | | | |
 | ~~**Three more rows of "Open tasks" are done, and the table still says open**~~ **Done in #1705** ([task](docs/tasks/1705-three-more-rows-of-open-tasks-are-done.md)) | | | |
-| **Four rows of "Open tasks" are done: a declaration, a walk, a style API and a RegExp** ([task](docs/tasks/1732-four-rows-of-open-tasks-are-done.md)) | | | |
+| ~~**Four rows of "Open tasks" are done: a declaration, a walk, a style API and a RegExp**~~ **Done in #1732** ([task](docs/tasks/1732-four-rows-of-open-tasks-are-done.md)) | | | |
 | ~~**Four further rows of "Open tasks" are done, and the table still says open**~~ **Done in #1702** ([task](docs/tasks/1702-four-further-rows-of-open-tasks-are-done.md)) | | | |
 | | | | |
 | ~~**`ARCHITECTURE.md`'s Known gaps contradicts the tree in four clauses**~~ **Done in #1479** ([task](docs/tasks/1443-the-frozen-known-gaps-list-contradicts-the-tree.md)) | | | |
@@ -719,7 +719,7 @@ was when the last watch ended.
 | **`::part()` styles a shadow tree's parts from the outer document** ([task](docs/tasks/1569-part-styles-a-shadow-tree-from-the-outer-document.md)) | | | |
 | | | | |
 | | | | |
-| **A walk of a tree, two objects, by three implementations** ([task](docs/tasks/881-a-walk-of-a-tree-two-objects.md)) | | | |
+| ~~**A walk of a tree, two objects, by three implementations**~~ **Done in Phase 881** ([phase](docs/phases/881-a-walk-of-a-tree-two-objects.md)) ([task](docs/tasks/881-a-walk-of-a-tree-two-objects.md)) | | | |
 | | | | |
 | **A selection, its anchor and its focus, by three implementations** ([task](docs/tasks/894-a-selection-its-anchor-and-its-focus.md)) | | | |
 | | | | |
@@ -739,12 +739,12 @@ was when the last watch ended.
 | | | | |
 | **When a DOM call throws, and with what, by three implementations** ([task](docs/tasks/969-when-a-dom-call-throws.md)) | | | |
 | | | | |
-| **One declaration, every door it can be written at, by three implementations** ([task](docs/tasks/973-one-declaration-every-door.md)) | | | |
+| ~~**One declaration, every door it can be written at, by three implementations**~~ **Done in Phases 973, 983, 996 and 998** ([phase](docs/phases/973-one-declaration-every-door.md), [phase](docs/phases/983-a-columns-shorthand-is-parsed-into-its-two-longhands.md), [phase](docs/phases/996-a-two-axis-border-radius-is-kept.md), [phase](docs/phases/998-recovering-length-calculations-at-eof.md)) ([task](docs/tasks/973-one-declaration-every-door.md)) | | | |
 | | | | |
 | | | | |
 | **A string is not serialised canonically** ([task](docs/tasks/847-a-string-is-not-serialised-canonically.md)) | | | |
 | | | | |
-| **A style declaration's API, written and read back by three implementations** ([task](docs/tasks/814-a-style-declarations-api.md)) | | | |
+| ~~**A style declaration's API, written and read back by three implementations**~~ **Done in Phases 814 and 1514** ([phase](docs/phases/814-a-style-declarations-api.md), [phase](docs/phases/1514-a-variables-semicolon-ends-the-value.md)) ([task](docs/tasks/814-a-style-declarations-api.md)) | | | |
 | | | | |
 | **`transition` is a list of layers, and reads back from them** ([task](docs/tasks/962-a-transition-sets-four-longhands-not-five.md)) | | | |
 | | | | |
@@ -801,7 +801,7 @@ was when the last watch ended.
 | ~~**The legacy Date year setter exists since Phase 576**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/the-legacy-date-year-setter-exists-since-phase-576.md)) | | | |
 | | | | |
 | | | | |
-| **Annex B's legacy `RegExp` statics and `compile` since Phase 1077** ([task](docs/tasks/1077-the-legacy-regexp-statics-and-compile.md)) | | | |
+| ~~**Annex B's legacy `RegExp` statics and `compile` since Phase 1077**~~ **Done in Phase 1077** ([phase](docs/phases/1077-the-legacy-regexp-statics-and-compile.md)) ([task](docs/tasks/1077-the-legacy-regexp-statics-and-compile.md)) | | | |
 | | | | |
 | ~~**Date numeric timezone offsets are range-checked since Phase 569**~~ **Done in Phase 1201** ([phase](docs/phases/1201-rows-done.md), [finding](docs/findings/1201-rows-done.md)) ([task](docs/tasks/date-numeric-timezone-offsets-are-range-checked-since-phase.md)) | | | |
 | | | | |

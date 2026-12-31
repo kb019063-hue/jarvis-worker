@@ -1,24 +1,27 @@
 # An inline box's background colour is painted over its line box, and a gradient on it is not painted — **done in Phase 1153**
 
-**Still open:** an inline box — a real `<span>` and an inline `::before` or
-`::after` alike — has its background colour painted over the whole of its
-line box, where Chromium 158.0.0 paints the font's content area. In
-`font: 16px monospace` with `background: rgb(0,128,0)`, the rows the colour
-covers, counted from the top of the line box:
+**Measured again on 27 December 2026, and no longer open.** The defect this
+row was opened for — an inline box's background colour painted over its whole
+line box instead of the font's content area — is gone: four hosts of `a span's`
+`background: rgb(0,128,0)` in `font: 16px monospace`, one line-height each,
+read off the rendered PNG at x5, put the colour on **19 rows in every cell, at
+the offsets Chromium's column below names** (the line box's top is the div's
+content top, the divs 40px apart):
 
-| line-height | Chromium | here |
+| line-height | Chromium 158 | this engine, 27 December 2026 |
 | :--- | :--- | :--- |
-| 16px | −2 to +16 (19 rows) | 0 to +15 (16 rows) |
-| 20px | 0 to +18 (19 rows) | 0 to +19 (20 rows) |
-| 30px | +5 to +23 (19 rows) | 0 to +29 (30 rows) |
-| 40px | +10 to +28 (19 rows) | 0 to +39 (40 rows) |
+| 16px | −2 to +17 (19 rows) | rows 38 to 56, the content top at 40 |
+| 20px | 0 to +18 (19 rows) | rows 96 to 114, the content top at 96 |
+| 30px | +5 to +23 (19 rows) | rows 161 to 179, the content top at 156 |
+| 40px | +10 to +28 (19 rows) | rows 236 to 254, the content top at 226 |
 
-A gradient on such a box is not painted at all: with
-`background: linear-gradient(to right, rgb(255,0,0) 50%, rgb(0,0,255) 50%)`,
-or a repeating one, Chromium paints 19 rows over the content area and the
-engine paints none, on the span and on the generated box. Measured on 13
-December 2026 on this pull request's head and on `main` (`57654dcc`), on the
-pages `colour.html` and `grad.html`.
+The table that stood here until then — `0 to +15 (16 rows)`, `0 to +19 (20)`,
+`0 to +29 (30)`, `0 to +39 (40)` — was the measurement of 13 December 2026 on
+`57654dcc`, before Phase 1153, and it outlived the fix by two weeks. A
+gradient on such a box paints too: `linear-gradient(to right, rgb(255,0,0) 50%,
+rgb(0,0,255) 50%)` and `repeating-linear-gradient(to right, rgb(255,0,0) 0%,
+rgb(0,0,255) 25%)` both paint their bands across the content area, on a span
+and on a generated box alike.
 
 Phase 1106 paints a generated box's `url()` picture over that content area
 ([phase](../phases/1106-a-generated-box-paints-its-background-picture.md)):
@@ -73,9 +76,14 @@ the trial's four colour cells, a span's gradient, a `::before`'s gradient, a
 wrapped span and a multi-word span all match Chromium's flat pixels exactly,
 and the 78-page render diff loses none. Still open in this family: a real
 inline element's `url()` picture
-([task 1106](1106-a-real-inline-elements-url-picture-is-not-painted.md));
-`repeating-linear-gradient` rasterizes no gradient pixels anywhere, on plain
-blocks too. [Phase 1497](../phases/1497-wrapped-inline-gradient-strip-height.md)
+([task 1106](1106-a-real-inline-elements-url-picture-is-not-painted.md)); and,
+of gradients, only their length form — a stop whose position is not a
+percentage drops the whole layer, repeating or not, on a plain block as much as
+on an inline box ([task 1753](1753-a-gradient-stop-in-lengths-paints-nothing.md)).
+The sentence that stood here, "`repeating-linear-gradient` rasterizes no
+gradient pixels anywhere, on plain blocks too", was wrong: a repeating gradient
+of percentage stops paints its stripes on `main` on 27 December 2026, measured
+on the four stripe hosts of that task. [Phase 1497](../phases/1497-wrapped-inline-gradient-strip-height.md)
 measured the remaining wrapped-strip height: vertical and angled ramps use
 the current line band's height and vertical origin, while the stacked width
 and horizontal carry continue across lines.

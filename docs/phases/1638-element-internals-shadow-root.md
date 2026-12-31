@@ -33,7 +33,8 @@ custom/precustomized hosts. HTML's Internals getter checks that flag.
 
 ## Implementation and verification
 
-In progress. Browser oracle complete: baseline `f9b09149a` differs on 55 of
+The bounded feature is implemented; overall verification is still blocked.
+Browser oracle complete: baseline `f9b09149a` differs on 55 of
 66 independent Chromium answers. The original 64-answer native negative
 control failed its expected-answer assertion before implementation (signal 6,
 make exit 2).
@@ -87,9 +88,10 @@ cause, an uninstrumented/current-head verification pass, or a worker fix;
 the linked task records exact traces, caveats and the next controlled check.
 Current main was merged at `216bc4d31` to resolve task-board drift and needs
 its own verification. No worker fix is included in this bounded shadow-root task. PR #1638 remains
-draft/WIP and is not ready. The corpus/differential commands after make test
-were not run because the fail-fast chain stopped. A complete ordinary run,
-then the remaining checks below, are still required before handoff.
+draft/WIP and is not ready. At that point the corpus/differential commands
+after make test were not run because the fail-fast chain stopped. Those
+commands are completed in the later resumed-verification section below;
+a complete ordinary whole-unit pass is still required before handoff.
 
 The requested uninstrumented controls now use the merged head's unchanged
 binary (`48c8e7cc2`, followed only by diagnostic documentation commits).
@@ -102,7 +104,8 @@ and was stopped for sandbox health; it is interrupted, not a completed test
 result. Exact external samples and the separate retention census are in the
 linked task. No engine/test source or CI allocator policy changed. The
 allocator-sensitive outcome is confirmed, its specific mechanism is not;
-this PR stays draft/WIP. The remaining corpus/differential checks are unrun.
+this PR stays draft/WIP. The corpus/differential checks were still unrun at
+that point; the later resumed-verification section records their fresh results.
 
 The subsequent bounded reproducer is saved in
 `tools/diagnostics/1638-worker-startup.cpp` (not linked into the engine).

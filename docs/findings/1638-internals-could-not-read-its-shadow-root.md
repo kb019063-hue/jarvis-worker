@@ -12,8 +12,11 @@ Phase 1638 implements the getter and creation-time gate. The expanded
 
 Full verification is blocked: the ordinary complete unit run twice hits a
 worker-startup assertion, and a clean base control reproduces the same failure;
-both versions pass that worker suite alone. No root cause or full pass is
-claimed. The PR remains draft/WIP, with a separate worker task and the exact
+both versions pass that worker suite alone. Fresh focused feature/1605 suites,
+66/66 Chromium agreement, and the eight conformance/differential targets now
+pass their existing gates; this does not replace the original whole-process
+check. No root cause or completed ordinary current-head full pass is claimed.
+The PR remains draft/WIP, with a separate worker task and the exact
 measurements recorded in [the phase](../phases/1638-element-internals-shadow-root.md).
 
 Declarative roots and the other Internals/accessibility APIs remain open.

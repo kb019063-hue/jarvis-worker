@@ -125,8 +125,19 @@ refused them ([`docs/phases/1704-lsf-mpeg-audio-decode.md`](docs/phases/1704-lsf
 the mp3 family gains four LSF fixtures (encoded Layer II at
 22.05 kHz mono and 24 kHz stereo, hand-built Layer I at 22.05 kHz
 and MPEG-2.5 Layer II at 11.025 kHz) graded against FFmpeg's own
-decode, and the demux half stands at 565/565. Layer III (in both
-extensions) and the HTMLMediaElement wiring stay open.
+decode, and the demux half stands at 565/565.
+**#1728** (31 December 2026) lands MPEG-1 Layer III — the piece
+#1567 and #1704 both recorded as its own: side information and
+scalefactors (scfsi reuse included), the bit reservoir with the
+Xing/Info header frame skipped into it, the 34 Huffman codebooks
+with the count-1 rewind rule, mid/side and intensity stereo, the
+MDCT hybrid into the shared synthesis, and the LAME/Lavf tag's
+gapless trim through the 529-sample priming
+([`docs/phases/1728-mpeg1-layer-iii-decode.md`](docs/phases/1728-mpeg1-layer-iii-decode.md),
+[finding 1728](docs/findings/1728-the-band-the-count1-region-filled.md));
+the corpus's CBR, VBR and hand-built Layer III fixtures decode
+within one s16 step of FFmpeg, exact frame counts. The LSF
+extension's Layer III and the HTMLMediaElement wiring stay open.
 
 ## Files
 

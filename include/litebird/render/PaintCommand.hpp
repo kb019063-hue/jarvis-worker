@@ -98,6 +98,12 @@ struct DrawBorderCommand {
 
 struct DrawTextCommand {
     Point position;
+    /// A run of a box in a vertical writing mode (Phase 1761): the pen advances
+    /// down the page from `position.y`, each glyph is drawn a quarter turn
+    /// clockwise, and `position.x` is the line's ascent edge — the side the
+    /// baseline is measured back from — rather than its start edge. False for
+    /// every run of the horizontal mode.
+    bool runs_down{false};
     std::string text;
     Color color;
     float font_size{16.0f};

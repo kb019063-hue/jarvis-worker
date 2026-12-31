@@ -1,4 +1,4 @@
-# One way to post, which checks the text and keeps the review state
+# One way to post, which checks the text and guards the review state
 
 `tools/ci/ghpost.py` is the verb the fleet's rules now point at for posting text to GitHub: a
 comment, a pull-request body, a title, or an existing comment. It checks what you send against the

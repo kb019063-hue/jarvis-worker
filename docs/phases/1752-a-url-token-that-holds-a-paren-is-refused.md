@@ -123,8 +123,8 @@ shapes on both sides of it are in the suite and in the probe (`eof-open`, `eof-q
   (AGENTS.md 83,594 / 84,000 bytes without the rows, 83,827 in all, this row's 233 bytes of one row of
   "Open tasks" included). `make check-srcs`: 144 sources built, 0 problems.
 - The sanitizer lane for this suite alone, as `AGENTS.md` ("What done means") allows it to be
-  asked in a sandbox. It was asked at the first landing of this row, and it is why the sentence
-  below about what CI asks is in the present tense: the three source files carry the same hunks as
+  asked in a sandbox. It was asked at the first landing of this row, and what follows is what was
+  printed then; the three source files carry the same hunks as
   the reverted head `3249d10` — `git diff 3249d10 -- include/litebird/css/CssText.hpp src/css/CssParser.cpp`
   prints nothing, and `src/js/DomStyleBindings.cpp` differs from it only by the 315 lines main
   itself added since `6a524ddb`. `make -j2 asan-suite SUITE=tests/suites/1752-*.cpp` built the engine under
@@ -140,7 +140,14 @@ shapes on both sides of it are in the suite and in the probe (`eof-open`, `eof-q
   `tools/ci/one_suite.py`) on the same prelude of `tests/test_suite.cpp` with only this row's
   suite in place of `suite_files.inc` — 60 seconds to compile, and
   **`a_url_token_holding_a_paren_ends_its_declaration` PASSED alone in its own process**. What it
-  does not cover is the other suites' lines under sanitizers, which is CI's `sanitizers-unit`.
+  does not cover is the other suites' lines under sanitizers, and that is CI's `Sanitizers: unit
+  suites` — which skips on a pull request and runs on the lot. The lane was asked of this merged
+  tree as well, and the tree cannot be built for it here: `make -j2 asan-build` compiled 116 of the
+  engine's objects under `-fsanitize=address,undefined` and was killed at
+  `build-asan/js/DomStyleBindings.o` (`g++: fatal error: Killed signal terminated program cc1plus`,
+  `rc=2`) — the file main grew past 10,000 lines since `6a524ddb`, and the sandbox has 3.9 GB. So the
+  sanitizer answer for this row is the first landing's, on the same hunks; the failure that took it
+  out of main, the heap-use-after-free in suite 1516, belongs to neither.
 
 ## The trial page
 

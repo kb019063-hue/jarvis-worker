@@ -135,7 +135,19 @@ void queue_delivery(Realm& realm, const JsValue& observer) {
     part.microtask_queued = true;
     Realm* r = &realm;
     EventLoop::default_loop().post_microtask([r]() {
-        if (r->alive) deliver_records(*r);
+        if (!r->alive) return;
+        // A document the window's tree has let go of runs none of its tasks.
+        // Chromium 158, whose copy of this frame is discarded when the frame
+        // leaves the tree, never calls an observer's callback for it: the
+        // records go with the realm (Phase 1739). A realm this engine keeps
+        // standing (Phase 1182) has to be told, and this is the delivery.
+        if (r->document && document_is_detached_frame(*r->document)) {
+            ObserverPart& part = r->part<ObserverPart>();
+            part.microtask_queued = false;
+            part.pending.clear();
+            return;
+        }
+        deliver_records(*r);
     });
 }
 

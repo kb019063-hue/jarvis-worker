@@ -22,8 +22,17 @@
 
 namespace litebird {
 
-const char* const kIteratorKey = "@@iterator";
-const char* const kAsyncIteratorKey = "@@asyncIterator";
+// A symbol's property key is a string, and until Phase 1726 it was the
+// string a script spells when it writes the well-known name: `"@@iterator"`
+// found `Symbol.iterator`'s slot, so `'@@iterator' in []` was true and
+// `[]['@@iterator']` was a function where Node answers false and undefined.
+// A well-known symbol's key now carries a byte after the `@@` that no script
+// string carries in practice (`@@\x01iterator`), so the two can never name
+// the same property. The registry still maps the key back to the symbol
+// (`js_symbol_from_key`), which is what `Object.getOwnPropertySymbols` and
+// the messages read.
+const char* const kIteratorKey = "@@\x01iterator";
+const char* const kAsyncIteratorKey = "@@\x01asyncIterator";
 
 /// SpeciesConstructor(O, defaultConstructor) — ECMA-262 §7.3.21. Shared by
 /// every built-in that makes an instance of the receiver's kind: an array's
@@ -1440,6 +1449,15 @@ JsValue js_symbol_for_key(const std::string& key, const std::string& description
 JsValue js_new_symbol(const std::string& description) {
     std::string key = "@@sym:" + std::to_string(g_symbol_counter.fetch_add(1) + 1);
     return js_symbol_for_key(key, description);
+}
+
+bool js_is_symbol_key(const std::string& key) {
+    // The same question as `js_symbol_from_key`, for a caller that only wants
+    // the answer: making the JsValue allocates a string block, and the key
+    // filters of `Object.keys` and `for…in` ask this of every key they walk.
+    if (key.size() < 2 || key[0] != '@' || key[1] != '@') return false;
+    std::lock_guard<std::mutex> lock(g_symbol_mutex);
+    return symbol_registry().find(key) != symbol_registry().end();
 }
 
 bool js_symbol_from_key(const std::string& key, JsValue& out) {

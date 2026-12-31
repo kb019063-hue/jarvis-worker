@@ -17,3 +17,19 @@ Phase 63, section 6; Phase 92, finding 98; Phase 531, finding 531; Phase 560, fi
 ## Note
 
 The one thing not to undo: `next` belongs to the prototype, and the fast path's permission to skip it is a question asked of the prototype, not an assumption made about the iterator
+
+## Phase 1726
+
+**Done** ([phase](../phases/1726-an-iterators-symbol-key-is-a-key-of-its-own.md), [finding](../findings/1726-the-iterator-key-was-the-string-that-spells-it.md)): a symbol's property key is no longer the string that spells it. `kIteratorKey` is
+"@@\x01iterator" and `kAsyncIteratorKey` "@@\x01asyncIterator", the nine literal
+"Symbol.iterator" / "@@iterator" aliases are gone from the built-ins, the `arguments`
+object copies the symbol's key only, and the two key filters ask the symbol registry
+(`js_is_symbol_key`) instead of a key's first two bytes. `'@@iterator' in []` is false,
+`[]['@@iterator']` is undefined, a script's own `@@anything` property enumerates again,
+`iteration.dat` is 1,203/1,203 and test262 is unchanged at 15,669 of 15,686.
+
+**Still open:** the other well-known symbols (`@@species`, `@@toStringTag` and the eleven
+beside them) are keyed exactly as their names still, so a script's own string key of one
+of those names is hidden from `Object.keys` — the same one byte, across `JsBuiltins.hpp`
+and the bindings, [a row of its own](1726-the-other-well-known-symbol-keys-still-spell-their-names.md).
+The row's strike in `AGENTS.md` is in this pull request beside it.

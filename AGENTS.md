@@ -803,7 +803,9 @@ was when the last watch ended.
 | | | | |
 | ~~**A `JSON.parse` reviver is told the text it read, since Phase 405**~~ **Done in Phase 405** ([phase](docs/phases/405-the-reviver-was-never-told-what-it-read.md)) ([task](docs/tasks/a-json-parse-reviver-is-told-the-text-it-read-since-phase-2.md)) | | | |
 | | | | |
-| **What an iterator still is not** ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
+| ~~**What an iterator still is not**~~ **Done in Phase 1726** ([phase](docs/phases/1726-an-iterators-symbol-key-is-a-key-of-its-own.md), [finding](docs/findings/1726-the-iterator-key-was-the-string-that-spells-it.md)) ([task](docs/tasks/what-an-iterator-still-is-not.md)) | | | |
+| | | | |
+| **The other well-known symbols are still keyed by their names** ([task](docs/tasks/1726-the-other-well-known-symbol-keys-still-spell-their-names.md)) | | | |
 | | | | |
 | ~~**XML serialization writes `xmlns=""` when it means something, since Phase 360**~~ **Done in Phase 360** ([phase](docs/phases/360-xmlns-empty-is-a-declaration.md)) ([task](docs/tasks/xml-serialization-writes-xmlns-when-it-means-something.md)) | | | |
 | | | | |

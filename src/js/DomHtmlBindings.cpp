@@ -7080,8 +7080,11 @@ void discard_canvas_document(const Document& document) {
             // (Phase 1665), but later setters still work (and an authored
             // conversion that discards it may write the new value). Only
             // these fields are touched; offscreen and other members are
-            // independent of this bounded change.
+            // independent of this bounded change. The current path is also
+            // discarded, so a retained context cannot close or query a path
+            // that belonged to the ended document (Phase 1724).
             if (auto context = canvas->canvas_context()) {
+                context->begin_path();
                 context->image_smoothing_enabled = true;
                 context->image_smoothing_quality = "low";
                 context->shadow_blur = 0.0;

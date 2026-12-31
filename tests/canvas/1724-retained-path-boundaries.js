@@ -25,5 +25,13 @@ function probe(x) {return x.isPointInStroke(7,2)+','+x.isPointInStroke(7,7)+','+
   ask(kind+' '+op+' receiver isolation',function(){var a=make(kind),b=make(kind);initPath(a.x);initPath(b.x);a.x[op].call(b.x);return probe(a.x)+';'+probe(b.x);});
  });
 });
+['html','off'].forEach(function(kind){var a=make(kind),x=a.x;initPath(x);ask(kind+' before removal existing path',function(){return probe(x);});a.f.remove();ask(kind+' after removal existing path',function(){return probe(x);});});
+['html','off'].forEach(function(kind){['kept','removed','adopt-before','adopt-after'].forEach(function(state){
+ var a=make(kind),x=a.x;x.beginPath();x.rect(2,2,12,12);x.save();var path=new Path2D();path.rect(2,2,12,12);
+ if(state==='adopt-before'&&kind==='html')document.adoptNode(a.c);if(state!=='kept')a.f.remove();if(state==='adopt-after'&&kind==='html')document.adoptNode(a.c);
+ ask(kind+' '+state+' existing fill/stroke',function(){return x.isPointInPath(6,6)+','+x.isPointInStroke(8,2);});
+ ask(kind+' '+state+' supplied Path2D',function(){return x.isPointInPath(path,6,6);});
+ ask(kind+' '+state+' restore existing path',function(){x.restore();return x.isPointInPath(6,6)+','+x.isPointInStroke(8,2);});
+});});
 ['before','after'].forEach(function(when){['beginPath','closePath'].forEach(function(op){var a=make('html'),x=a.x,method=x[op];initPath(x);if(when==='before')document.adoptNode(a.c);a.f.remove();if(when==='after')document.adoptNode(a.c);ask(when+' adoption '+op,function(){method.call(x);return probe(x);});});});
 ask('end',function(){return 'reached';});

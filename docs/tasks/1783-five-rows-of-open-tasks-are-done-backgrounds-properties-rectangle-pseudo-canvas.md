@@ -5,7 +5,13 @@ row below was read whole and probed against the engine on `2ad04f9`
 (`build/litebird --run-script` pages and scripts of my own). The strike
 rule is `AGENTS.md` point 4, enforced by `struck_only` in
 `tools/ci/check_pr.py`; #1590, #1619, #1643, #1702, #1705, #1732 and #1743
-are its earlier uses. #1643's four rows (1448, 1530, 1183, AggregateError)
+are its earlier uses.
+
+**Done in #1783** (no phase, no finding: a document-only pull request): the
+five rows struck in `AGENTS.md` with phase links only (see the Note), and
+this file's own row struck with them. Measured 31 December 2026 on
+`2ad04f9`; every probe in the table answers as its phases left it.
+ #1643's four rows (1448, 1530, 1183, AggregateError)
 remain untouched here: Junco's revert `3cd387b4` carried their strikes out
 with the failed lot, and re-landing them is his split's.
 
@@ -17,7 +23,8 @@ with the failed lot, and re-landing them is his split's.
 | A generated box is always an inline run | Phases 1263, 1305 and 1575 | probe: the clearfix (`content: ""; display: block; clear: both`) makes its block the float's 40px height; a `::before` with `display: block` takes its own line (the element stands two lines). The file: Phases 990, 1129 and 1263 carried every line of the table, Phase 1305 measured the whole table answering Chromium 158, and "**Still open:** nothing of this row" — the floated box's own rectangle, Phase 1305's one remainder, is measured since Phase 1575. The strike cites 1263, 1305 and 1575: the last carrier, the whole-table verification, and the remainder's closer |
 | A canvas operation that reads the destination stops at the shape | Phases 1380, 1550, 1583, 1629 and 1654 | probe (Porter-Duff over the whole clip, empty-source results where the shape has no coverage): `copy` paints its rect and erases outside it; `source-in` keeps the source inside the destination and erases outside the shape; `destination-in` keeps the destination inside the shape and erases outside; `source-out` over an opaque destination leaves nothing; `destination-atop` keeps the destination over the shape and leaves transparent outside. The file names the remainders — opacity and spatial filter chains, blur/clip-edge precision, snapshot cost — which are the shadow-filter family's open items, not a destination-reading operation stopping at its shape |
 
-**Still open:** the strikes themselves, in this pull request.
+**Still open:** nothing of this task. The five struck rows wait for the
+landing session's move to `docs/tasks-done.md`, as every struck row does.
 
 ## Files
 
@@ -41,3 +48,4 @@ The strikes preserve each row byte-for-byte outside the strike itself, with
 phase links only: `AGENTS.md` weighed 76,768 of its 84,000 bytes without the
 waiting rows on 31 December 2026. Every constructed strike passes
 `struck_only` against `main`'s checker before it is committed.
+Struck in #1783 on that shape.

@@ -18,13 +18,17 @@ unwind (`frame.tail_allowed`). The recognition is shallow on purpose: an optiona
 `super` and a bare `return f;` keep the ordinary path, which is today's recursion and is correct.
 
 Staging (`exec_tail_return_stmt`, `noinline`): the callee, its receiver and its arguments are
-evaluated into the thread-local pending-sync-call slot the fast paths already stage calls into —
-a member call passes its base (sloppy boxing as the fast paths do; verified against Node: sloppy
-boxes, strict passes the holder), everything else passes `undefined`; a tagged template passes the
-template object first, the substitutions after (§13.2.8). When the callee is a script function the
-trampoline can unwind (not native, async, or a generator; a closure this heap made), the return
-answers `Flow::TailCall` and a guard clears the slot on every other exit, so nothing recorded
-outlives the return and roots objects through the collector.
+evaluated into locals, and the call is published into the thread-local pending-sync-call slot —
+the same publish the fast paths make — only after everything is evaluated. Evaluating a tail call's
+own arguments can run a nested call (`return target(...args.map(f))`), and a nested call stages
+itself into that slot: a tail call staged early would be overwritten mid-flight (the WebAssembly
+specification's runner calls every export through one, and 9,402 of its commands came back
+`undefined` before the staging moved last). A member call passes its base (sloppy boxing as the
+fast paths do; verified against Node: sloppy boxes, strict passes the holder), everything else
+passes `undefined`; a tagged template passes the template object first, the substitutions after
+(§13.2.8). When the callee is a script function the trampoline can unwind (not native, async, or a
+generator; a closure this heap made), the return answers `Flow::TailCall`; anything else runs the
+ordinary way, as the return's value.
 
 Unwinding (`run_single_return_body`, `drive_trampoline`, both `noinline`): the body loop rebinds
 the recorded callee's node, environment, receiver and arguments into the running frame and runs the
@@ -40,7 +44,9 @@ tail keeps the frameless evaluation of Phase 901.
 position — under a catch, the call has to happen inside the arm's own protection (the trampoline
 would run it after the try block's native scope is gone, and a throw from the tail callee would
 escape the handler); the catch arm itself is in tail position when no finalizer will settle the
-completion, and a try with a finalizer keeps every arm ordinary (§14.15).
+completion, and a try with a finalizer keeps every arm ordinary (§14.15). A for-in/of body is not
+in tail position either (§14.6.2): when it returns, the iterator's close runs between the call's
+completion and the return's, so `exec_for_each` disarms the flag around the body.
 
 The suites that pinned an overflow through a tail-recursive chain
 (`tests/suites/836-recycled-call-frames-and-direct-dispatch.cpp`,
@@ -108,6 +114,9 @@ Run on this checkout after the change:
   named `Symbol.iterator`) was fixed by a landing this merge takes; the corpus's stack-overflow
   case (`deep-nesting.dat`) was rewritten here and passes on both.
 - `make dom-conformance`: 678/678 (100%), 0 crashes, 0 timeouts.
+- `make wasm-conformance`: 27,392/27,400 commands of the WebAssembly specification's own scripts
+  (core and tail-call), 0 fail — the exports' runner is a tail-call client, and this is the check
+  that found the staging order.
 - `python3 tools/ci/check_docs.py --base origin/main` and `python3 tools/ci/check_suites.py`: see
   the pull request.
 

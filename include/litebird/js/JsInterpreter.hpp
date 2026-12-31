@@ -963,22 +963,11 @@ private:
     /// trampoline loop of enter_pending_sync_call_into rebinds and runs at
     /// constant native stack (§10.2.3: the tail call reuses the caller's
     /// frame — a 100,000-deep `return f(n-1)` is no deeper than one level).
-    struct PendingTailCall {
-        JsValue callee;
-        JsValue this_val;
-        std::vector<JsValue> args;
-    };
-    PendingTailCall m_tail_call;
     /// Drops the slot's contents: a recorded tail call must not outlive the
     /// moment its callee starts (the trampoline clears before the body runs)
     /// nor the fallback that answered without it — the slot would root the
     /// callee, the receiver and the arguments through every following GC,
     /// and a collector test that asks an object to die would see it held.
-    void clear_tail_slot() {
-        m_tail_call.callee = JsValue::make_undefined();
-        m_tail_call.this_val = JsValue::make_undefined();
-        m_tail_call.args.clear();
-    }
     /// True only while a synchronous JS body is being run under the
     /// trampoline: a Return inside it may become a tail call. Generator and
     /// coroutine steps, class-field initialisers and everything else leave it

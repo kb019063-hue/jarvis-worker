@@ -1894,10 +1894,11 @@ void JsInterpreter::run_single_return_body(const ReturnStmt* ret, const Function
 
 void JsInterpreter::drive_trampoline(JsValue& out, Flow& flow) {
     while (flow == Flow::TailCall) {
-        const auto* tail_fd = m_tail_call.callee.function_data();
-        prepare_sync_call(tail_fd->node, tail_fd->closure,
-                          m_tail_call.callee, m_tail_call.this_val, m_tail_call.args);
-        clear_tail_slot();
+        // The call the unwinding return staged — exec_tail_return_stmt's
+        // prepare_sync_call, the same publish the fast paths make — is this
+        // iteration's callee. Its node and environment are moved out below,
+        // so the next body's own prepare can stage the following call into
+        // the same slot without anything here reading it live.
         // Own this iteration's slot contents: the body about to run can
         // stage nested calls (a `getF()` tag, an argument expression) into
         // the same thread-local slot, so nothing may keep reading it live.
@@ -4518,59 +4519,47 @@ JsInterpreter::Flow JsInterpreter::exec_return_stmt(const ReturnStmt* ret, const
 }
 
 JsInterpreter::Flow JsInterpreter::exec_tail_return_stmt(const ReturnStmt* ret, const EnvPtr& env, Frame& frame) {
-    JsValue& slot_callee = m_tail_call.callee;
-    JsValue& slot_this = m_tail_call.this_val;
-    auto& slot_args = m_tail_call.args;
-    slot_callee = undefined_value();
-    slot_this = undefined_value();
-    slot_args.clear();
-    // Whatever way this return leaves — the trampoline's record (which
-    // discharges the guard: the loop owns the slot from here), the
-    // ordinary fallback that answered here, or a throw out of the
-    // callee's evaluation — nothing of the recorded call may outlive
-    // it and root objects through the collector.
-    struct TailSlotGuard {
-        JsInterpreter& interp;
-        bool discharged{false};
-        ~TailSlotGuard() { if (!discharged) interp.clear_tail_slot(); }
-    } slot_guard{*this};
+    // The callee, its receiver and its arguments are evaluated into locals —
+    // never into the pending-sync-call slot — because evaluating them can run
+    // a nested call (`return target(...args.map(f))`), and a nested call
+    // stages itself into the same slot the fast paths publish through; a
+    // staged-but-unread tail call would be overwritten mid-flight. The slot
+    // is written once, by prepare_sync_call below, after everything is
+    // evaluated, and the body loop reads it before anything else runs.
     const Expr* value = ret->value.get();
     const Expr* callee_expr = value->kind == NodeKind::Call
         ? static_cast<const CallExpr*>(value)->callee.get()
         : static_cast<const TaggedTemplateExpr*>(value)->tag.get();
-    // The callee is a sub-expression of the return, evaluated before the
-    // tail call starts: whatever shape it is (identifier, member, a
-    // nested call like getF() whose result is the function), this is one
-    // nested evaluation per trampoline level — not recursion into the
-    // outer chain. The receiver mirrors the fast paths: a member call
-    // passes its base (sloppy-mode boxing happens in the callee's own
-    // binding), everything else passes `undefined`.
-    const TailCallee callee_class = classify_tail_callee(callee_expr);
-    if (callee_class == TailCallee::Member) {
+    JsValue fn;
+    JsValue this_val;
+    // The receiver mirrors the fast paths: a member call passes its base
+    // (sloppy-mode boxing happens in the callee's own binding), everything
+    // else passes `undefined`.
+    if (classify_tail_callee(callee_expr) == TailCallee::Member) {
         const auto* member = static_cast<const MemberExpr*>(callee_expr);
-        eval_into(member->object.get(), env, slot_this);
+        eval_into(member->object.get(), env, this_val);
         if (m_chain_short_circuit) {
-            slot_callee = undefined_value();
             frame.return_value = undefined_value();
             frame.returned = true;
             return Flow::Return;
         }
-        slot_callee = member->private_name
-            ? read_private_member(slot_this, member->property, env)
-            : get_member(slot_this, member->property);
+        fn = member->private_name
+            ? read_private_member(this_val, member->property, env)
+            : get_member(this_val, member->property);
     } else {
-        eval_into(callee_expr, env, slot_callee);
-        slot_this = undefined_value();
+        eval_into(callee_expr, env, fn);
+        this_val = undefined_value();
     }
-    if (!slot_callee.is_function()) {
-        std::string described = js_describe_thrown(slot_callee);
-        throw_not_a_function(&described);
-    }
+    struct ArgsGuard {
+        JsInterpreter& interp;
+        std::vector<JsValue> values;
+        ~ArgsGuard() { interp.release_args(values); }
+    } args_guard{*this, {}};
     if (value->kind == NodeKind::Call) {
         const auto* call = static_cast<const CallExpr*>(value);
         if (!call->args.empty()) {
-            slot_args = acquire_args(call->args.size());
-            eval_arguments_into(call->args, env, slot_args);
+            args_guard.values = acquire_args(call->args.size());
+            eval_arguments_into(call->args, env, args_guard.values);
         }
     } else {
         const auto* tt = static_cast<const TaggedTemplateExpr*>(value);
@@ -4586,20 +4575,31 @@ JsInterpreter::Flow JsInterpreter::exec_tail_return_stmt(const ReturnStmt* ret, 
             }
         }
         for (const auto& s : tt->raw) raw.push_back(JsValue::make_string(s));
-        slot_args.push_back(js_template_object_for(tt->source.get(), tt->site_start,
-                                                   cooked, raw, tt->source));
-        for (const auto& e : tt->expressions) slot_args.push_back(evaluate(e.get(), env));
+        args_guard.values.push_back(js_template_object_for(tt->source.get(), tt->site_start,
+                                                           cooked, raw, tt->source));
+        for (const auto& e : tt->expressions) args_guard.values.push_back(evaluate(e.get(), env));
     }
-    const auto* fd = slot_callee.function_data();
+    // §13.3.x: the call's arguments are evaluated before a non-callable
+    // callee is refused — the same order the fast paths answer with.
+    if (!fn.is_function()) {
+        std::string described = js_describe_thrown(fn);
+        throw_not_a_function(&described);
+    }
+    const auto* fd = fn.function_data();
     const bool trampolines = fd && fd->node && fd->native_fn && !fd->is_async &&
                              !fd->is_generator && owns_env(fd->closure.get());
     if (trampolines) {
-        slot_guard.discharged = true;
+        // The call the body loop will rebind. Nothing runs between this
+        // publish and the loop's read: only Flow::TailCall propagates out of
+        // this statement, and no frame on the way runs code for it (a
+        // for-in/of body is not in tail position, §14.6.2 — exec_for_each
+        // disarms the flag — so an IteratorClose cannot land in between).
+        prepare_sync_call(fd->node, fd->closure, fn, this_val, args_guard.values);
         return Flow::TailCall;
     }
     // A native callee, an async, a generator, or a closure this heap did
     // not make: run it the ordinary way, here, as the return's value.
-    frame.return_value = slot_callee.call_with_this(slot_this, slot_args);
+    frame.return_value = fn.call_with_this(this_val, args_guard.values);
     frame.returned = true;
     if (frame.is_async_generator_body) [[unlikely]] await_return_value(frame);
     return Flow::Return;
@@ -4921,7 +4921,14 @@ JsInterpreter::Flow JsInterpreter::exec_for_each(const ForEachStmt* stmt, const 
         EnvPtr owned_iter = bind_iteration(value);
         const EnvPtr& iter_env = owned_iter ? owned_iter : env;
         EnvScope iter_scope(owned_iter);
+        // §14.6.2: the body of a for-in/of is not in tail position — when the
+        // body returns, the iterator's close runs between the call's
+        // completion and the return's, so a call there keeps its ordinary
+        // nesting. Restored so an enclosing body keeps trampolining.
+        const bool body_tail = frame.tail_allowed;
+        frame.tail_allowed = false;
         Flow flow = exec(stmt->body.get(), iter_env, frame);
+        frame.tail_allowed = body_tail;
         LoopAction action = loop_action(this, static_cast<int>(flow), frame.label, labels);
         if (action == LoopAction::Next) return true;
         if (action == LoopAction::Propagate) result = flow;

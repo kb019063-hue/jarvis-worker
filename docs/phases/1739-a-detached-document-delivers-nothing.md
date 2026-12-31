@@ -81,6 +81,6 @@ plain `EventTarget` of a detached realm, and the `AbortSignal.any()` half of
 row 1616, which is #1681's.
 
 **The task it leaves.**
-[`docs/tasks/a-detached-document-delivers-nothing.md`](../tasks/a-detached-document-delivers-nothing.md)
+[`docs/tasks/1739-a-detached-document-delivers-nothing.md`](../tasks/1739-a-detached-document-delivers-nothing.md)
 holds this phase's boundary as it now stands, and the pieces of it that are
 still open.

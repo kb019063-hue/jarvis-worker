@@ -93,10 +93,13 @@ aborts at `getcomputedstyle_with_many_container_rules` — 202.7, 204.3 and
 207.3 ms in three runs against the 200 allowed for its 2-rule window — and a
 build of `main`'s own tree (`git stash`ed, rebuilt, the whole suite run)
 aborts at the same line with **207.335 ms**. Alone, the same window is 27–32
-ms on this head and 31–32.5 ms on `main`'s. CI's `Build & unit tests` on this
-head failed on that same window, 207.311 ms, and the job could not be run
-again from here (`gh run rerun` refused the run); the number is the full-run
-context and not the change, which touches no CSS path.
+ms on this head and 31–32.5 ms on `main`'s. CI's `Build & unit tests` failed on that
+same window twice on this head — 207.311 ms and 213.384 ms — and its runs
+cannot be started again from here (`gh run rerun` refuses the run, and the
+API answers 403); the number is the full-run context and not the change,
+which touches no CSS path. Two other pull requests' runs in the same hour
+failed at the same suite with the same shape (215.667 ms and 213.806 ms of
+200, `#1715` and `#1721`), and both passed on a later run.
 
 ## Still open
 

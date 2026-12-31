@@ -80,6 +80,12 @@ measured again: test262 15,669 of 15,686 with the same 17, `js-conformance`
 and WPT 20,326 of 20,856 in 521 files with 530 listed and 0 unlisted (the 11
 more subtests are `main`'s own vendoring since this phase's base).
 
+CI's `Build & unit tests` failed on this head at that same suite — `32 calls
+with 2 rules took 215.453 ms of 200 allowed (scale 1, control 1.45 ms)` — as it
+did on Phase 1726's head twice and on two other pull requests' runs in the same
+hours (207.311, 213.384, 213.806 and 215.667 ms); the window is 27–32 ms when
+the suite is run alone on this or on `main`'s build.
+
 The unit suite's tail is the sandbox's: with suite 906's timing budget raised
 so the run can get past it, `main`'s tree is killed at the browser-server
 end-to-end suite and this head fails that suite's own assertion there, one

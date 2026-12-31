@@ -1,4 +1,4 @@
-# Finding 1711: a frame's callbacks interleave by document, not by asking order
+# Finding 1740: a frame's callbacks interleave by document, not by asking order
 
 ## The mechanism
 
@@ -25,7 +25,7 @@ path is the browser's order.
 
 ## What a suite can and cannot see
 
-The suite (`1711-a-frame-runs-across-documents`) kills the change
+The suite (`1740-a-frame-runs-across-documents`) kills the change
 deterministically: both subtests ask for their frames in an order that is
 not the document tree's (the root asks last, from a zero timeout behind
 its frames' scripts), so with the ordering removed the frame runs the

@@ -1,4 +1,4 @@
-# Phase 1711: a frame runs across documents
+# Phase 1740: a frame runs across documents
 
 ## What was wrong
 
@@ -43,7 +43,7 @@ is the suite.
 
 ## Verification
 
-`tests/suites/1711-a-frame-runs-across-documents.cpp` — two subtests, each
+`tests/suites/1740-a-frame-runs-across-documents.cpp` — two subtests, each
 settling exactly one frame:
 
 1. **A nested tree, asked for out of tree order.** A parent with a frame

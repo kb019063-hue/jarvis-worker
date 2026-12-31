@@ -17,6 +17,8 @@
 
 namespace litebird {
 
+class Document;
+
 /// Safety ceiling for one-shot page settlement. The wall-time limit remains
 /// the second bound for a page that continuously queues work.
 inline constexpr size_t kPageSettleCallbackLimit = 1'000'000;
@@ -55,6 +57,11 @@ struct TimerTask {
     bool cancelled{false};          // clearTimeout/clearInterval was called
     bool consumed{false};           // a one-shot timer that has been picked up to run
     uint64_t sequence{0};           // creation order, the tie-break for equal due times
+    // The document a frame callback belongs to, if it is a frame: a frame's
+    // callbacks across documents run in document tree order, as a browser
+    // interleaves them by document, not in the order they were asked for
+    // (finding 1711). Null for every timer that is not a frame.
+    const Document* frame_doc{nullptr};
     std::vector<JsRootSet> roots;
 };
 
@@ -88,16 +95,25 @@ public:
     /// of `delay_ms`, and is counted apart from every other timer so that a
     /// host can paint the page after a number of frames without knowing what
     /// else the page's callbacks are doing (findings 1030 and 1049).
-    uint32_t set_animation_frame(TimerCallback cb, int delay_ms, std::vector<JsRootSet> roots = {});
+    /// `doc` is the document the callback belongs to: a frame's callbacks
+    /// across documents run in document tree order, as a browser interleaves
+    /// them by document, not in the order they were asked for (finding 1711).
+    uint32_t set_animation_frame(TimerCallback cb, int delay_ms, std::vector<JsRootSet> roots = {},
+                                 const Document* doc = nullptr);
     /// How many animation frames have run on this loop.
     size_t animation_frames_run() const;
     /// Begins the animation frame whose first callback is due at `now`:
     /// takes every waiting frame callback registered before this moment as
     /// that one frame, however far apart they were asked for, counts the
-    /// frame once and marks those callbacks consumed. Returns false --
-    /// taking nothing, so the callbacks keep waiting -- when no frame
-    /// callback is due or the settle's frame budget is spent. A callback
-    /// asked for while the frame runs belongs to the next frame.
+    /// frame once and marks those callbacks consumed. The frame's callbacks
+    /// are handed back in document tree order -- a parent document's
+    /// callbacks before its iframes', and the iframes in the order their
+    /// frame elements stand in the tree -- as a browser interleaves a frame
+    /// by document, not in the order the callbacks were asked for
+    /// (finding 1711); callbacks of one document keep their asking order.
+    /// Returns false -- taking nothing, so the callbacks keep waiting --
+    /// when no frame callback is due or the settle's frame budget is spent.
+    /// A callback asked for while the frame runs belongs to the next frame.
     bool begin_animation_frame(std::chrono::steady_clock::time_point now,
                                std::vector<TimerTask>& taken);
     /// The time of the frame whose callbacks are running now, if any: every

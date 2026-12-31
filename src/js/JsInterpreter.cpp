@@ -1227,7 +1227,7 @@ void JsInterpreter::init_builtins() {
         if (!timer_doc) return true;
         return dom::browsing_realm_of(*timer_doc) == timer_realm->dom_realm;
     };
-    JsValue raf = js_make_native("requestAnimationFrame", 1, [elapsed_ms, window_document_active, time_origin](const std::vector<JsValue>& args) {
+    JsValue raf = js_make_native("requestAnimationFrame", 1, [elapsed_ms, window_document_active, time_origin, timer_doc](const std::vector<JsValue>& args) {
         const JsValue callback = js_arg(args, 0);
         if (!callback.is_function()) js_throw_type_error("requestAnimationFrame: the callback is not a function");
         if (!window_document_active()) return JsValue::make_number(0);
@@ -1236,7 +1236,10 @@ void JsInterpreter::init_builtins() {
         // counting timeouts (findings 1030 and 1049). Every callback in one
         // frame is handed that frame's one time, as in a browser -- not the
         // moment it happens to run at, which a slow earlier callback in the
-        // same frame would push later for the ones behind it.
+        // same frame would push later for the ones behind it. The document
+        // is handed over with it: a frame runs across the documents of the
+        // page, and the frame's callbacks interleave by document, as a
+        // browser interleaves them (finding 1711).
         uint32_t id = EventLoop::default_loop().set_animation_frame([callback, elapsed_ms, window_document_active, time_origin]() {
             if (!window_document_active()) return;
             const auto frame_time = EventLoop::default_loop().animation_frame_time();
@@ -1255,7 +1258,7 @@ void JsInterpreter::init_builtins() {
                 ? std::ceil(elapsed / kFrameIntervalMs) * kFrameIntervalMs
                 : elapsed;
             callback.call({JsValue::make_number(stamp)});
-        }, kFrameIntervalMs, {js_roots({callback})});
+        }, kFrameIntervalMs, {js_roots({callback})}, timer_doc.get());
         return JsValue::make_number(id);
     });
     m_global_env->define("requestAnimationFrame", raf);

@@ -94,9 +94,15 @@ shapes on both sides of it are in the suite and in the probe (`eof-open`, `eof-q
   computed doors; the kept ones (`url(a)`, `url("a(b")`, `url(a\28 b)`, `url(a\)b)`, `url(a;b)`,
   `var(--nope, url(a;b))`, `url("a.png`, `@url(a(b))`, `#url(a(b))`); and the scan's own
   questions.
-- `make test`, the whole tree: **1,250 suites green**, stopping at
-  `worker_mime_policy_enforces_javascript_content_types`, a test that waits for worker messages
-  (re-run, `worker_concurrent_startup_nested_and_clean_shutdown` stopped it at its own
+- `make test`, the whole tree. On the merged head it reached **996 suites green and no failure**,
+  then `make` aborted at `tests/suites/906-getcomputedstyle-with-many-container-rules.cpp:433`:
+  "32 calls with 2 rules took 204.392 ms, more than 200 ms", a wall-clock budget that this sandbox's
+  two cores miss while the reference build runs beside them. CI's `Build & unit tests` is the lane
+  that decides it, and `check_pr.py` reports that main's own run of that job passes and fails on one
+  tree at the end of December, which is the same kind of wait. At the first landing the same run
+  reached **1,250 suites green**, stopping at `worker_mime_policy_enforces_javascript_content_types`,
+  a test that waits for worker messages (re-run,
+  `worker_concurrent_startup_nested_and_clean_shutdown` stopped it at its own
   `wait_for` instead). Main `6ac3139`, built and run in the same 2-core sandbox, stops earlier,
   at `tests/suites/1516-service-workers-register-install-and-activate.cpp:182`, with 375 green:
   the waits are the sandbox's, and nothing in this row reaches a worker. This is also the gate

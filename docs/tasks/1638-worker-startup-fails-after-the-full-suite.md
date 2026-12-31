@@ -122,6 +122,79 @@ of the independently completed CSSOM task; the diagnostic runs above remain
 on their stated older tree, not on the merged head. Documentation shape and
 the focused claim check pass after that merge.
 
+## Uninstrumented matched controls on the merged head
+
+After the person chose **Confirm the allocator finding**, the sandbox was
+replaced. Recovered all pushed files at `48c8e7cc2` (no source changes since
+`216bc4d31`); the previous scratch binaries/logs were gone. Rebuilt this head
+without startup/heap logging. Both runs below use the **same uninstrumented
+binary** on glibc 2.36, two cores, 3,939 MiB RAM, no swap. An external Python
+sampler reads `/proc/PID/{stat,status,fd}` and `/proc/meminfo` once a second
+and associates samples with the suite names printed by the unchanged test
+runner. It changes no suite or source. No heavy operation ran alongside.
+The default arm explicitly unsets `MALLOC_ARENA_MAX`; the control sets it to
+2. Both unset suite-shard/cut variables and run `make -j2 test` whole.
+
+| measurement | default allocator | `MALLOC_ARENA_MAX=2` |
+| --- | ---: | ---: |
+| make status | 2 | 0 |
+| elapsed seconds, external wrapper | 452.298 | 468.450 |
+| sampled maximum process RSS, KiB | 3,843,336 | 3,806,724 |
+| lowest sampled system MemAvailable, KiB | 0 | 0 |
+| highest sampled process major faults | 27,787 | 57,237 |
+| RSS at first sample of `html_parser_nesting_limit_holds_for_every_kind_of_element`, KiB | 3,795,740 | 3,778,168 |
+
+The default arm failed in **worker_event_target_error_and_message_dispatch**,
+`tests/test_suite.cpp:22617`, at the unchanged
+`wait_for(js, "log.length >= 5 && !!onlyListenerErr && allCount === 3 && internalHandled")`.
+Its two samples during that suite recorded 24,427 then 27,787 cumulative major
+faults and zero MemAvailable. The two-arena arm passed **all 1,422 engine
+suites** unsharded, followed by **114 cross-origin checks, zero failures**.
+The branch now has more suites than the older diagnostic checkout; do not
+compare 1,392 and 1,422 as results on the same tree.
+
+Raw files in this sandbox: `build/bramble1638-{default,arena2}.log`,
+`.jsonl`, and `.result.json`. Binary sources and assertions are unmodified;
+only the sampler and logs are generated under ignored `build/`.
+
+**What this confirms and what it does not:** the default-fail/two-arena-pass
+outcome repeats without internal logging. However, the matched-phase RSS
+samples are close, and **both** runs encounter severe memory pressure. The
+new control does not confirm the earlier speculation that the arena limit
+passes by substantially reducing RSS. Full-run fault totals cover unequal
+amounts of completed work (one aborts; one finishes), not a work-normalized
+performance comparison. Startup contention, allocation layout/scheduling,
+and resource pressure remain candidates; this is not a proved root cause.
+A further default-allocator repeat is being run to test consistency.
+
+### Small retention census (diagnostic only)
+
+A separate native probe, linked against the same engine objects after both
+full arms finished, creates one owner interpreter and then 8, 32 and 64
+workers sequentially. Each worker posts ready and closes; the owner waits for
+ready, explicitly terminates/joins it, nulls its wrapper and drains tasks.
+Each census runs two owner-agent collections, then uses the existing
+`Heap::for_each_cell` API to count cells by agent and glibc `mallinfo2()` to
+separate allocated and free arena bytes. No engine source is changed.
+
+| completed/joined workers | owner-agent cells | other-agent cells | allocator used bytes, default |
+| --- | ---: | ---: | ---: |
+| 0 | 965 | 0 | 2,853,760 |
+| 8 | 965 | 8,088 | 24,407,392 |
+| 32 | 965 | 32,352 | 88,992,576 |
+| 64 | 965 | 64,704 | 175,094,336 |
+
+A second census at 64 was unchanged. With the two-arena setting the agent
+cell counts were **identical** and used bytes at 64 were 175,095,024 (RSS
+183,424 versus 183,604 KiB). This quantifies a standing-cell contributor,
+not a new attribution of the full-suite failure and not a fix made by the
+allocator setting. It is consistent with the already documented separate
+agent/realm retention in [finding 499](../findings/499-the-context-was-ready-before-the-global.md),
+[finding 605](../findings/605-the-packet-was-the-smaller-clone.md), and the
+[existing GC/native-capture task](gc-leak-audit-native-capture-tracing.md).
+Do not silently expand Phase 1638 into that lifetime audit or declare those
+standing cells the sole cause of the worker deadline failure.
+
 ## Files
 
 `tests/test_suite.cpp` (existing worker suite), `src/js/Worker.cpp`,

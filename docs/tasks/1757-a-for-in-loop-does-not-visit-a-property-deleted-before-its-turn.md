@@ -25,7 +25,8 @@ task, completion was that one.
 
 `src/js/JsEval.cpp` (`exec_for_each`'s for-in branch; #1708 and
 #1726 also name this file — different regions), `src/js/VM.cpp`
-(the VM's for-in, same snapshot behaviour)
+(the VM's for-in, same snapshot behaviour),
+`include/litebird/js/VM.hpp` (the for-in state keeps its subject)
 
 ## Described in
 

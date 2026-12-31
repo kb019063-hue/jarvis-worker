@@ -357,6 +357,9 @@ GCStats VM::collect_garbage() {
     for (auto& state : m_object_patterns) {
         roots.push_back(&state.source);
     }
+    for (auto& state : m_for_in_states) {
+        roots.push_back(&state.subject);
+    }
     for (auto& uv : m_upvalue_state->open) {
         roots.push_back(&uv.cell);
     }
@@ -936,6 +939,7 @@ JsValue VM::interpret(std::shared_ptr<BytecodeFunction> function) {
             Heap::default_heap().add_root_provider(this, [this](std::vector<JsValue*>& roots) {
                 for (auto& v : vm.m_stack) roots.push_back(&v);
                 for (auto& state : vm.m_object_patterns) roots.push_back(&state.source);
+                for (auto& state : vm.m_for_in_states) roots.push_back(&state.subject);
                 for (auto& uv : vm.m_upvalue_state->open) roots.push_back(&uv.cell);
                 if (vm.m_global_object.is_object_like()) roots.push_back(&vm.m_global_object);
             });
@@ -1600,20 +1604,36 @@ JsValue VM::run(size_t stop_depth) {
             }
             case OpCode::OpForInInit: {
                 JsValue subject = pop();
-                m_for_in_states.push_back({js_for_in_keys(subject), 0});
+                m_for_in_states.push_back({subject, js_for_in_keys(subject), 0});
                 frame = &m_frames.back();
                 break;
             }
             case OpCode::OpForInStep: {
                 if (m_for_in_states.empty()) throw std::runtime_error("OP_FOR_IN_STEP without OP_FOR_IN_INIT");
-                ForInState& state = m_for_in_states.back();
-                if (state.index < state.keys.size()) {
-                    push(JsValue::make_string(state.keys[state.index++]));
+                // §7.4.9, as in the tree-walker (Phase 1757): ask
+                // HasProperty at each step and pass over keys deleted
+                // before their turn. The key and subject are copied out
+                // before the ask — a proxy has trap runs script, which
+                // may push nested states and reallocate the vector.
+                bool yielded = false;
+                while (true) {
+                    ForInState& state = m_for_in_states.back();
+                    if (state.index >= state.keys.size()) break;
+                    std::string key = state.keys[state.index++];
+                    JsValue subject = state.subject;
+                    if (subject.has_property(key)) {
+                        push(JsValue::make_string(key));
+                        yielded = true;
+                        break;
+                    }
+                }
+                if (yielded) {
                     push(JsValue::make_boolean(true));
                 } else {
                     push(JsValue::make_undefined());
                     push(JsValue::make_boolean(false));
                 }
+                frame = &m_frames.back();
                 break;
             }
             case OpCode::OpForInClose: {

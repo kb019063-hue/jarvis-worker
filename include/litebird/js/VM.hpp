@@ -109,6 +109,10 @@ private:
     };
 
     struct ForInState {
+        // The enumerated object, kept so each step can ask HasProperty
+        // afresh (§7.4.9): a key deleted before its turn is skipped
+        // (Phase 1757). Rooted with the object-pattern sources.
+        JsValue subject;
         std::vector<std::string> keys;
         size_t index{0};
     };

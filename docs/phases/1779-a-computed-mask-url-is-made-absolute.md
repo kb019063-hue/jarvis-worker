@@ -35,7 +35,13 @@ since the alias resolves to the same computed read.
   read, so it needs no branch of its own. A gradient has no url to rewrite, a
   `data:` address resolves to itself, a fragment-only or empty reference keeps
   its text, and the declared value is untouched — each as Phase 963 pinned
-  them for the other families.
+  them for the other families. The table is now told apart by length first
+  (a switch on `name.size()`), because it is asked of every computed
+  longhand read: measured standalone, the seven-name linear scan costs
+  ~42 ns a call, the nine-name scan ~61 ns, and the switch ~5 ns, so this
+  read is cheaper than it was on the base, not dearer — suite 906's
+  control-scaled bound on container-rule reads is the reason this is
+  written down rather than left linear.
 - `tests/suites/1136-…` and `tests/suites/1288-…`: pins of the old relative
   computed form corrected place by place (`sheetKept`'s `mask-image`, and
   suite 1288's four computed `mask`/`mask-image` reads) — the placed
@@ -57,6 +63,12 @@ since the alias resolves to the same computed read.
   sandbox-process artefact, not this change. CI runs the whole binary.
 - `make check-numbers`: 0 failures. `make diff-computed`: 200 cases, 2646
   graded answers, 0 disagreements — no graded computed answer moved.
+- CI run 53002813604 failed only suite 906's bound (202 ms against 200) and
+  the rerun 53007542794 likewise (209 ms, fast control, scale 1); the same
+  in-process failure reproduces on the base code in a sandbox (228 ms) with
+  this phase's files reverted, and 906's own comments record the same shape
+  on 27–28 December. After the length switch above (cheaper than the base
+  scan by measurement), a fresh head was pushed for CI to re-measure.
 
 The oracle basis is Phase 963's own measurement (Chromium 158 and jsdom 31:
 a computed resource url is the absolute address) applied to the one family

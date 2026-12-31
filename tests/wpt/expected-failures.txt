@@ -247,36 +247,8 @@ css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAut
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridMaxContentAndMaxContentFixedAndMaxContent' grid-template-columns value computes to '70px 20px 50px'	grid-resolved-tracks
 css/css-grid/parsing/grid-content-sized-columns-resolution.html	Element 'gridAutoAndMinContentFixedAndMinContent' grid-template-columns value computes to '55px 30px 65px'	grid-resolved-tracks
 dom/abort/abort-signal-any.any.js	Abort events for AbortSignal.any() signals fire in the right order (using AbortController)	abort-any-not-flattened
-dom/events/Event-dispatch-click.html	(harness)	form-activation-on-dispatched-click
-dom/events/Event-dispatch-click.html	disabled checkbox should be checked from dispatchEvent(new MouseEvent("click"))	form-activation-on-dispatched-click
-dom/events/Event-dispatch-click.html	disabled checkbox should get legacy-canceled-activation behavior	form-activation-on-dispatched-click
-dom/events/Event-dispatch-click.html	disabled radio should be checked from dispatchEvent(new MouseEvent("click"))	form-activation-on-dispatched-click
-dom/events/Event-dispatch-click.html	disabled radio should get legacy-canceled-activation behavior	form-activation-on-dispatched-click
-dom/events/Event-dispatch-click.html	pick the first with activation behavior <a href>	form-activation-on-dispatched-click
-dom/events/Event-dispatch-click.html	submit button should not activate if the event listener disables it	form-activation-on-dispatched-click
-dom/events/Event-dispatch-click.tentative.html	checkbox morphed into another type should not mutate checked state	form-activation-on-dispatched-click
-dom/events/Event-dispatch-click.tentative.html	radio morphed into another type should not steal the existing checked state	form-activation-on-dispatched-click
 dom/events/Event-dispatch-on-disabled-elements.html	(harness)	no-user-input-channel
 dom/events/Event-dispatch-redispatch.html	Redispatching mouseup event whose default action dispatches a click event	no-user-input-channel
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <DETAILS><SUMMARY></SUMMARY></DETAILS> of parent <A></A>, only child should be activated.	form-activation-on-dispatched-click
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <DETAILS><SUMMARY></SUMMARY></DETAILS> of parent <AREA></AREA>, only child should be activated.	form-activation-on-dispatched-click
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <DETAILS><SUMMARY></SUMMARY></DETAILS> of parent <FORM><BUTTON type=reset></BUTTON></FORM>, only child should be activated.	form-activation-on-dispatched-click
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <DETAILS><SUMMARY></SUMMARY></DETAILS> of parent <FORM><BUTTON type=submit></BUTTON></FORM>, only child should be activated.	form-activation-on-dispatched-click
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <DETAILS><SUMMARY></SUMMARY></DETAILS> of parent <FORM><INPUT type=image></INPUT></FORM>, only child should be activated.	form-activation-on-dispatched-click
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <DETAILS><SUMMARY></SUMMARY></DETAILS> of parent <FORM><INPUT type=reset></INPUT></FORM>, only child should be activated.	form-activation-on-dispatched-click
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <DETAILS><SUMMARY></SUMMARY></DETAILS> of parent <FORM><INPUT type=submit></INPUT></FORM>, only child should be activated.	form-activation-on-dispatched-click
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <DETAILS><SUMMARY></SUMMARY></DETAILS> of parent <INPUT type=checkbox></INPUT>, only child should be activated.	form-activation-on-dispatched-click
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <DETAILS><SUMMARY></SUMMARY></DETAILS> of parent <INPUT type=radio></INPUT>, only child should be activated.	form-activation-on-dispatched-click
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <DETAILS><SUMMARY></SUMMARY></DETAILS> of parent <LABEL><BUTTON type=button></BUTTON></LABEL>, only child should be activated.	form-activation-on-dispatched-click
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <DETAILS><SUMMARY></SUMMARY></DETAILS> of parent <LABEL><INPUT type=checkbox></INPUT><SPAN></SPAN></LABEL>, only child should be activated.	form-activation-on-dispatched-click
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <FORM><BUTTON type=reset></BUTTON></FORM> of parent <FORM><INPUT type=reset></INPUT></FORM>, only child should be activated.	form-activation-on-dispatched-click
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <FORM><BUTTON type=submit></BUTTON></FORM> of parent <FORM><INPUT type=image></INPUT></FORM>, only child should be activated.	form-activation-on-dispatched-click
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <FORM><BUTTON type=submit></BUTTON></FORM> of parent <FORM><INPUT type=submit></INPUT></FORM>, only child should be activated.	form-activation-on-dispatched-click
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <FORM><INPUT type=image></INPUT></FORM> of parent <FORM><BUTTON type=submit></BUTTON></FORM>, only child should be activated.	form-activation-on-dispatched-click
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <FORM><INPUT type=image></INPUT></FORM> of parent <FORM><INPUT type=submit></INPUT></FORM>, only child should be activated.	form-activation-on-dispatched-click
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <FORM><INPUT type=reset></INPUT></FORM> of parent <FORM><BUTTON type=reset></BUTTON></FORM>, only child should be activated.	form-activation-on-dispatched-click
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <FORM><INPUT type=submit></INPUT></FORM> of parent <FORM><BUTTON type=submit></BUTTON></FORM>, only child should be activated.	form-activation-on-dispatched-click
-dom/events/Event-dispatch-single-activation-behavior.html	When clicking child <FORM><INPUT type=submit></INPUT></FORM> of parent <FORM><INPUT type=image></INPUT></FORM>, only child should be activated.	form-activation-on-dispatched-click
 dom/events/Event-dispatch-throwing-multiple-globals.html	exception thrown in event listener function should result in error event on listener's global	error-event-across-globals
 dom/events/Event-dispatch-throwing-multiple-globals.html	exception thrown in event listener interface object should result in error event on listener's global	error-event-across-globals
 dom/events/Event-isTrusted.any.js	Event-isTrusted.any.js	is-trusted-not-an-own-accessor

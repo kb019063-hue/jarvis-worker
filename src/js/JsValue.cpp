@@ -943,6 +943,9 @@ bool strict_equals(const JsValue& a, const JsValue& b) {
 }
 
 bool JsValue::is_truthy() const {
+    // The [[IsHTMLDDA]] exotic object is falsy though callable:
+    // `if (document.all)` never runs its block (HTML Standard).
+    if (is_html_dda()) return false;
     switch (type) {
         case JsType::Undefined:
         case JsType::Null:

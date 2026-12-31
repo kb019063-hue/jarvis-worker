@@ -811,6 +811,9 @@ std::string js_to_property_key(const JsValue& value) {
 }
 
 const char* js_typeof(const JsValue& value) {
+    // TypeofMasquerade: the [[IsHTMLDDA]] object is callable yet answers
+    // "undefined" (HTML Standard, `document.all`).
+    if (value.is_html_dda()) return "undefined";
     switch (value.type) {
         case JsType::Undefined: return "undefined";
         case JsType::Null: return "object";
@@ -841,6 +844,7 @@ JsValue js_typeof_value(const JsValue& value) {
     };
     // Never destroyed: a value can ask for its type during static destruction.
     static const Answers* const answers = new Answers;
+    if (value.is_html_dda()) return answers->undefined_;   // TypeofMasquerade
     switch (value.type) {
         case JsType::Undefined: return answers->undefined_;
         case JsType::Boolean: return answers->boolean_;
@@ -861,6 +865,15 @@ JsValue js_typeof_value(const JsValue& value) {
 // ---------------------------------------------------------------------------
 
 bool js_loose_equals(const JsValue& a, const JsValue& b) {
+    // §7.2.15 step 3: beside an [[IsHTMLDDA]] object this comparison is
+    // already decided -- equal only to null, undefined or another such
+    // object, never converted (so `document.all == false` is false though
+    // the object is falsy). Before the same-type fast path below, so two
+    // realms' exotic objects still compare equal.
+    if (a.is_html_dda() || b.is_html_dda()) {
+        return (a.is_html_dda() && (b.is_html_dda() || b.is_nullish())) ||
+               (b.is_html_dda() && a.is_nullish());
+    }
     if (a.type == b.type || (a.is_function() && b.is_function())) return strict_equals(a, b);
     if (a.is_nullish() && b.is_nullish()) return true;
     if (a.is_nullish() || b.is_nullish()) return false;
@@ -2591,6 +2604,25 @@ JsValue js_make_method(const char* name, int length, JsValue::NativeFn fn) {
     JsValue method = js_make_native(name, length, std::move(fn));
     js_mark_as_method(method);
     return method;
+}
+
+JsValue JsValue::make_html_dda() {
+    // The [[IsHTMLDDA]] exotic object behind `document.all` (HTML Standard,
+    // "The document.all object"): an ordinary callable with masquerades.
+    // Calling it, with any this and any arguments, returns null -- the
+    // annexB `emulates-undefined` files measure exactly that null (a
+    // String.prototype.matchAll that calls its matcher gets null back).
+    // It is not a constructor: `class C extends document.all` is a
+    // TypeError before `prototype` is ever read. The remaining
+    // masquerades live where the operations live: typeof "undefined"
+    // (js_typeof), falsy (JsValue::is_truthy), and `==` only with null,
+    // undefined and itself (js_loose_equals). SameValue and `===` do not
+    // masquerade: Object.is(document.all, undefined) is false.
+    JsValue v = js_make_method("", 0, [](const std::vector<JsValue>&) {
+        return JsValue::make_null();
+    });
+    v.mark_html_dda();
+    return v;
 }
 
 void install_error_stack_accessor(JsIntrinsics& realm) {

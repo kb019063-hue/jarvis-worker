@@ -4577,10 +4577,6 @@ JsInterpreter::Flow JsInterpreter::exec_do_while(const DoWhileStmt* stmt, const 
 
 JsInterpreter::Flow JsInterpreter::exec_for(const ForStmt* stmt, const EnvPtr& env, Frame& frame,
                                             const std::vector<const std::string*>& labels) {
-    // A loop answers for its body from its own start (§14.7.4); the clear
-    // comes after the initializer, which is a statement the loop ran, not the
-    // loop's own completion.
-    if (frame.track_completion) frame.completion_empty = true;
     EnvPtr owned_loop_env = stmt->has_lexical_init ? std::make_shared<JsEnvironment>(env) : nullptr;
     const EnvPtr& loop_env = owned_loop_env ? owned_loop_env : env;
     EnvScope loop_scope(owned_loop_env);
@@ -4594,6 +4590,14 @@ JsInterpreter::Flow JsInterpreter::exec_for(const ForStmt* stmt, const EnvPtr& e
         for (const auto& name : names) loop_env->declare_lexical(name, is_const);
     }
     if (stmt->init) exec(stmt->init.get(), loop_env, frame);
+
+    // A loop answers for its body from its own start (§14.7.4): the clear
+    // comes after the initializer, which is a statement the loop ran, not
+    // the loop's own completion. Left before the initializer (Phase 1706),
+    // an expression initializer's value seeded the completion and survived
+    // whenever the body wrote no value of its own —
+    // `eval("for(false;false;false);")` answered `false`.
+    if (frame.track_completion) frame.completion_empty = true;
 
     // `for (let i ...)` gives every iteration its own `i`, which is what makes
     // closures created in the body see the value from their own iteration.
@@ -5214,9 +5218,17 @@ JsValue JsInterpreter::apply_binary(JsTokenType op, const JsValue& left, const J
         case JsTokenType::Less:
             return JsValue::make_boolean(js_less_than(left, right) == 1);
         case JsTokenType::Greater:
-            return JsValue::make_boolean(js_less_than(right, left) == 1);
-        case JsTokenType::LessEqual:
-            return JsValue::make_boolean(js_less_than(right, left) == 0);
+        case JsTokenType::LessEqual: {
+            // §13.5.2 compares these right-to-left but converts
+            // left-to-right: `js_less_than` converts its first argument
+            // first, so swapping first (the old form) ran the right
+            // operand's valueOf before the left one's (Phase 1738).
+            // Convert both, left first; the swapped comparison then
+            // converts primitives, which is the identity.
+            JsValue lp = js_to_primitive(left, JsPrimitiveHint::Number);
+            JsValue rp = js_to_primitive(right, JsPrimitiveHint::Number);
+            return JsValue::make_boolean(js_less_than(rp, lp) == (op == JsTokenType::Greater ? 1 : 0));
+        }
         case JsTokenType::GreaterEqual:
             return JsValue::make_boolean(js_less_than(left, right) == 0);
         case JsTokenType::In: {

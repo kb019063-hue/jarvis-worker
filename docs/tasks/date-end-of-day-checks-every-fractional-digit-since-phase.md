@@ -1,6 +1,6 @@
 # Date end-of-day checks every fractional digit since Phase 574
 
-**Date end-of-day checks every fractional digit since Phase 574** ([phase](../phases/574-date-end-of-day.md), [finding](../findings/574-date-end-of-day.md)): for otherwise recognized 24-hour date-times, nonzero minutes, seconds or any fractional digit return NaN without legacy fallback. Zero end-of-day and ordinary-hour millisecond truncation remain intact; fractions beyond three digits are an implementation extension.
+**Date end-of-day checks every fractional digit since Phase 574** ([phase](docs/phases/574-date-end-of-day.md), [finding](docs/findings/574-date-end-of-day.md)): for otherwise recognized 24-hour date-times, nonzero minutes, seconds or any fractional digit return NaN without legacy fallback. Zero end-of-day and ordinary-hour millisecond truncation remain intact; fractions beyond three digits are an implementation extension.
 
 ## Files
 

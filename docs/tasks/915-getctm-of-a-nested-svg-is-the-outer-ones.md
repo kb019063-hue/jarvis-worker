@@ -1,7 +1,7 @@
 # `getCTM()` of a nested `<svg>`, and of what is in it, is the outer one's; the matrix has no `inverse()`
 
-**Done in Phase 920** ([phase](../phases/920-the-nested-viewport-composes-and-the-matrix-answers-inverse.md),
-[finding](../findings/920-the-nested-viewport-was-invisible-and-the-matrix-had-no-inverse.md)).
+**Done in Phase 920** ([phase](docs/phases/920-the-nested-viewport-composes-and-the-matrix-answers-inverse.md),
+[finding](docs/findings/920-the-nested-viewport-was-invisible-and-the-matrix-had-no-inverse.md)).
 
 Since Phase 884 an SVG element answers `getCTM()` and `getScreenCTM()`
 (before it, both threw `TypeError`). A `<svg>` inside a `<svg>` sets up a

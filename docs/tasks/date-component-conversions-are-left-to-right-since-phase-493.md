@@ -1,6 +1,6 @@
 # Date component conversions are left to right since Phase 493
 
-**Date component conversions are left to right since Phase 493** ([phase](../phases/493-date-components-convert-in-order.md), [finding](../findings/493-date-components-used-cpp-argument-order.md)): multi-argument `new Date` and `Date.UTC` passed six ToNumber operations as C++ function arguments, whose order is not guaranteed; the GCC build converted month last. The shared helper now sequences all seven conversions before calendar arithmetic. A throw stops immediately; NaN/infinities still allow later conversions.
+**Date component conversions are left to right since Phase 493** ([phase](docs/phases/493-date-components-convert-in-order.md), [finding](docs/findings/493-date-components-used-cpp-argument-order.md)): multi-argument `new Date` and `Date.UTC` passed six ToNumber operations as C++ function arguments, whose order is not guaranteed; the GCC build converted month last. The shared helper now sequences all seven conversions before calendar arithmetic. A throw stops immediately; NaN/infinities still allow later conversions.
 
 ## Files
 

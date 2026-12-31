@@ -1,6 +1,6 @@
 # A box answers the area it would scroll
 
-**A box answers the area it would scroll**: `scrollWidth`/`scrollHeight` are the box's scrollable overflow — **Phase 1295** ([phase](../phases/1295-a-box-answers-the-area-it-would-scroll.md), [finding](../findings/1295-scrollwidth-answered-the-padding-box.md))
+**A box answers the area it would scroll**: `scrollWidth`/`scrollHeight` are the box's scrollable overflow — **Phase 1295** ([phase](docs/phases/1295-a-box-answers-the-area-it-would-scroll.md), [finding](docs/findings/1295-scrollwidth-answered-the-padding-box.md))
 
 **Phase 1355** made the offsets real: `scrollLeft`/`scrollTop` keep CSS pixels
 clamped to that area, `scroll`/`scrollTo`/`scrollBy` set them, a descendant's

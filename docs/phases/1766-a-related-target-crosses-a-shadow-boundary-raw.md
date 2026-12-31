@@ -32,6 +32,10 @@ inside one tree looked right: the field and the listener were in the same tree.
 
 ## Verification
 
+Rebased onto `main` `63c47ebac` (the 11:22 lot) and re-measured there: the same
+20,317 of 20,837 in 513 files, 520 listed, 0 unlisted, so `WPT_FLOOR` and the
+ledger keep the figures below.
+
 - `python3 tools/conformance/run_wpt.py --filter dom/events`: **617 of 869**,
   the two `shadow-relatedTarget.html` subtests among the passes and **0 failures
   not listed**. `python3 tools/conformance/run_wpt.py` over the whole pin reads

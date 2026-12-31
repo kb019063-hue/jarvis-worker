@@ -1,0 +1,419 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WebRTC ICE candidates, ICE events, addIceCandidate, mDNS UDP gathering, and STUN connectivity</title>
+<iframe id="gate" style="display:none"></iframe>
+<script>
+window.__webrtc_ice_lines = [];
+(function () {
+  var out = window.__webrtc_ice_lines;
+  function rec(k, v) { out.push(k + " => " + v); }
+
+  var gateFrame = document.getElementById("gate");
+  var gateDoc = gateFrame && gateFrame.contentDocument;
+  if (gateDoc && gateDoc.open) gateDoc.open();
+  function finishGate() {
+    if (gateDoc && gateDoc.close) {
+      try { gateDoc.close(); } catch (_) {}
+      gateDoc = null;
+    }
+  }
+
+  function describeErr(fn) {
+    try {
+      var r = fn();
+      return "OK:" + typeof r;
+    } catch (e) {
+      return (e && e.constructor ? e.constructor.name : typeof e) + ":" + (e && e.name ? e.name : "?");
+    }
+  }
+
+  async function describeRej(fn) {
+    try {
+      var r = await fn();
+      return "RESOLVE:" + String(r);
+    } catch (e) {
+      return "REJECT:" + (e && e.constructor ? e.constructor.name : typeof e) + ":" + (e && e.name ? e.name : "?");
+    }
+  }
+
+  function snapCand(c) {
+    return JSON.stringify({
+      candidate: c.candidate,
+      sdpMid: c.sdpMid,
+      sdpMLineIndex: c.sdpMLineIndex,
+      foundation: c.foundation,
+      component: c.component,
+      priority: c.priority,
+      address: c.address,
+      protocol: c.protocol,
+      port: c.port,
+      type: c.type,
+      tcpType: c.tcpType,
+      relatedAddress: c.relatedAddress,
+      relatedPort: c.relatedPort,
+      usernameFragment: c.usernameFragment,
+      relayProtocol: c.relayProtocol,
+      url: c.url,
+      json: c.toJSON()
+    });
+  }
+
+  // 1. Globals, prototypes, and constructor lengths
+  rec("window_ice_globals", [
+    typeof RTCIceCandidate,
+    typeof RTCPeerConnectionIceEvent,
+    typeof RTCPeerConnectionIceErrorEvent,
+    RTCIceCandidate.length,
+    RTCPeerConnectionIceEvent.length,
+    RTCPeerConnectionIceErrorEvent.length
+  ].join(","));
+
+  rec("cand_proto_props", Object.getOwnPropertyNames(RTCIceCandidate.prototype).sort().join(","));
+  rec("ice_ev_proto_props", Object.getOwnPropertyNames(RTCPeerConnectionIceEvent.prototype).sort().join(","));
+  rec("ice_err_ev_proto_props", Object.getOwnPropertyNames(RTCPeerConnectionIceErrorEvent.prototype).sort().join(","));
+
+  rec("ice_ev_chain", [
+    Object.getPrototypeOf(RTCPeerConnectionIceEvent.prototype) === Event.prototype,
+    Object.getPrototypeOf(RTCPeerConnectionIceEvent) === Event,
+    RTCPeerConnectionIceEvent.prototype.constructor === RTCPeerConnectionIceEvent,
+    Object.getPrototypeOf(RTCPeerConnectionIceErrorEvent.prototype) === Event.prototype,
+    Object.getPrototypeOf(RTCPeerConnectionIceErrorEvent) === Event,
+    RTCPeerConnectionIceErrorEvent.prototype.constructor === RTCPeerConnectionIceErrorEvent
+  ].join(","));
+
+  // 2. RTCIceCandidate construction, parsing, IPv6 bracketing, and toJSON()
+  var srflx = "candidate:842163049 1 UDP 1677729535 192.0.2.1 54400 typ srflx raddr 10.0.0.1 rport 50000 generation 0 ufrag abcd network-cost 999";
+  rec("cand_ctor_errors", [
+    describeErr(function () { return RTCIceCandidate({sdpMid: "0"}); }),
+    describeErr(function () { return new RTCIceCandidate(); }),
+    describeErr(function () { return new RTCIceCandidate(undefined); }),
+    describeErr(function () { return new RTCIceCandidate(null); }),
+    describeErr(function () { return new RTCIceCandidate("x"); }),
+    describeErr(function () { return new RTCIceCandidate({}); }),
+    describeErr(function () { return new RTCIceCandidate({candidate: ""}); }),
+    describeErr(function () { return new RTCIceCandidate({candidate: srflx}); }),
+    describeErr(function () { return new RTCIceCandidate({candidate: srflx, sdpMid: null, sdpMLineIndex: null}); }),
+    describeErr(function () { return RTCIceCandidate.prototype.foundation; }),
+    describeErr(function () { return RTCIceCandidate.prototype.toJSON.call({}); })
+  ].join("|"));
+
+  rec("cand_mid_only", snapCand(new RTCIceCandidate({sdpMid: "0"})));
+  rec("cand_idx_only", snapCand(new RTCIceCandidate({sdpMLineIndex: 1})));
+  rec("cand_neg_idx", snapCand(new RTCIceCandidate({sdpMLineIndex: -1, usernameFragment: "u9"})));
+  rec("cand_srflx", snapCand(new RTCIceCandidate({candidate: srflx, sdpMid: "0", sdpMLineIndex: 0})));
+  rec("cand_a_prefix", snapCand(new RTCIceCandidate({candidate: "a=" + srflx, sdpMid: "0"})));
+  rec("cand_tcp_so", snapCand(new RTCIceCandidate({
+    candidate: "candidate:12 2 tcp 100 192.0.2.9 9 typ host tcptype so",
+    sdpMid: "0",
+    usernameFragment: "utcp"
+  })));
+  rec("cand_ipv6", snapCand(new RTCIceCandidate({
+    candidate: "candidate:7 1 udp 4294967295 2001:db8::1 5000 typ prflx raddr 2001:db8::2 rport 0",
+    sdpMid: "0"
+  })));
+  rec("cand_ipv6_bracketed", snapCand(new RTCIceCandidate({
+    candidate: "candidate:7 1 udp 100 [2001:db8::1] 5000 typ host",
+    sdpMid: "0"
+  })));
+  rec("cand_mdns", snapCand(new RTCIceCandidate({
+    candidate: "candidate:42 1 udp 2113937151 e7a1b2c3-1234-4abc-8def-0123456789ab.local 51234 typ host",
+    sdpMid: "0"
+  })));
+  rec("cand_comp3", snapCand(new RTCIceCandidate({
+    candidate: "candidate:1 3 udp 100 192.0.2.2 5000 typ host",
+    sdpMid: "0"
+  })));
+  rec("cand_invalid_cases", [
+    new RTCIceCandidate({candidate: "not-a-candidate", sdpMid: "0"}).foundation,
+    new RTCIceCandidate({candidate: "1 1 udp 100 192.0.2.1 5000 typ host", sdpMid: "0"}).foundation,
+    new RTCIceCandidate({candidate: "candidate:1 1 udp 100 192.0.2.1 70000 typ host", sdpMid: "0"}).port,
+    new RTCIceCandidate({candidate: "candidate:1 1 sctp 100 192.0.2.1 5000 typ host", sdpMid: "0"}).protocol,
+    new RTCIceCandidate({candidate: "candidate:1 1 udp 100 192.0.2.1 5000 typ magic", sdpMid: "0"}).type,
+    new RTCIceCandidate({candidate: "candidate:1 1 tcp 100 192.0.2.1 9 typ host tcptype magic", sdpMid: "0"}).tcpType
+  ].map(String).join(","));
+
+  // 3. RTCPeerConnectionIceEvent and RTCPeerConnectionIceErrorEvent
+  var sampleCand = new RTCIceCandidate({candidate: srflx, sdpMid: "0"});
+  var iceEvDef = new RTCPeerConnectionIceEvent("icecandidate");
+  var iceEvFull = new RTCPeerConnectionIceEvent("icecandidate", {
+    candidate: sampleCand,
+    bubbles: true,
+    cancelable: true
+  });
+  rec("ice_ev_values", [
+    iceEvDef instanceof RTCPeerConnectionIceEvent,
+    iceEvDef instanceof Event,
+    Object.prototype.toString.call(iceEvDef),
+    iceEvDef.candidate === null,
+    iceEvDef.bubbles,
+    iceEvDef.cancelable,
+    iceEvFull.candidate === sampleCand,
+    iceEvFull.bubbles,
+    iceEvFull.cancelable
+  ].join("|"));
+
+  rec("ice_ev_errors", [
+    describeErr(function () { return RTCPeerConnectionIceEvent("icecandidate"); }),
+    describeErr(function () { return new RTCPeerConnectionIceEvent(); }),
+    describeErr(function () { return new RTCPeerConnectionIceEvent("icecandidate", "bad"); }),
+    describeErr(function () { return new RTCPeerConnectionIceEvent("icecandidate", {candidate: {}}); }),
+    describeErr(function () { return RTCPeerConnectionIceEvent.prototype.candidate; })
+  ].join("|"));
+
+  var iceErrDef = new RTCPeerConnectionIceErrorEvent("icecandidateerror", {errorCode: 701});
+  var iceErrFull = new RTCPeerConnectionIceErrorEvent("icecandidateerror", {
+    address: "192.0.2.1",
+    port: 3478,
+    url: "stun:stun.example.org:3478",
+    errorCode: 65537,
+    errorText: "STUN allocate timeout",
+    hostCandidate: "192.0.2.1:3478",
+    bubbles: true
+  });
+  rec("ice_err_ev_values", JSON.stringify({
+    def: [
+      iceErrDef instanceof RTCPeerConnectionIceErrorEvent,
+      iceErrDef instanceof Event,
+      Object.prototype.toString.call(iceErrDef),
+      iceErrDef.address,
+      iceErrDef.port,
+      iceErrDef.url,
+      iceErrDef.errorCode,
+      iceErrDef.errorText,
+      iceErrDef.hostCandidate,
+      iceErrDef.bubbles
+    ],
+    full: [
+      iceErrFull.address,
+      iceErrFull.port,
+      iceErrFull.url,
+      iceErrFull.errorCode,
+      iceErrFull.errorText,
+      iceErrFull.hostCandidate,
+      iceErrFull.bubbles
+    ]
+  }));
+
+  rec("ice_err_ev_errors", [
+    describeErr(function () { return RTCPeerConnectionIceErrorEvent("x", {errorCode: 701}); }),
+    describeErr(function () { return new RTCPeerConnectionIceErrorEvent("x"); }),
+    describeErr(function () { return new RTCPeerConnectionIceErrorEvent("x", {}); }),
+    describeErr(function () { return new RTCPeerConnectionIceErrorEvent("x", null); }),
+    describeErr(function () { return RTCPeerConnectionIceErrorEvent.prototype.errorCode; })
+  ].join("|"));
+
+  // 4. Async addIceCandidate matrix + local mDNS UDP gathering + two-peer STUN connectivity + Worker check
+  (async function () {
+    try {
+      var pcNoRemote = new RTCPeerConnection();
+      rec("add_ice_meta", typeof pcNoRemote.addIceCandidate + ":" + pcNoRemote.addIceCandidate.length);
+      rec("add_ice_brand", await describeRej(function () {
+        return RTCPeerConnection.prototype.addIceCandidate.call({}, null);
+      }));
+      rec("add_before_srd", [
+        await describeRej(function () { return pcNoRemote.addIceCandidate("bad"); }),
+        await describeRej(function () { return pcNoRemote.addIceCandidate(null); }),
+        await describeRej(function () { return pcNoRemote.addIceCandidate(undefined); }),
+        await describeRej(function () { return pcNoRemote.addIceCandidate(); }),
+        await describeRej(function () { return pcNoRemote.addIceCandidate({}); }),
+        await describeRej(function () { return pcNoRemote.addIceCandidate({candidate: srflx}); }),
+        await describeRej(function () { return pcNoRemote.addIceCandidate({candidate: srflx, sdpMid: "0"}); })
+      ].join("|"));
+      pcNoRemote.close();
+
+      var pcOfferSrc = new RTCPeerConnection();
+      pcOfferSrc.createDataChannel("src");
+      var srcOffer = await pcOfferSrc.createOffer();
+      var pcRemote = new RTCPeerConnection();
+      await pcRemote.setRemoteDescription(srcOffer);
+      rec("add_after_srd", [
+        await describeRej(function () { return pcRemote.addIceCandidate(null); }),
+        await describeRej(function () { return pcRemote.addIceCandidate({}); }),
+        await describeRej(function () { return pcRemote.addIceCandidate({candidate: "", sdpMid: "0"}); }),
+        await describeRej(function () { return pcRemote.addIceCandidate({candidate: srflx}); }),
+        await describeRej(function () { return pcRemote.addIceCandidate({candidate: srflx, sdpMid: "missing"}); }),
+        await describeRej(function () { return pcRemote.addIceCandidate({candidate: srflx, sdpMLineIndex: 99}); }),
+        await describeRej(function () { return pcRemote.addIceCandidate({candidate: "garbage", sdpMid: "0"}); }),
+        await describeRej(function () { return pcRemote.addIceCandidate({candidate: srflx, sdpMid: "0"}); }),
+        await describeRej(function () {
+          return pcRemote.addIceCandidate({
+            candidate: "a=candidate:2 1 udp 1677729535 198.51.100.9 54401 typ host",
+            sdpMLineIndex: 0
+          });
+        })
+      ].join("|"));
+      rec("remote_sdp_appended", [
+        pcRemote.remoteDescription.sdp.indexOf("a=candidate:842163049") !== -1,
+        pcRemote.remoteDescription.sdp.indexOf("a=candidate:2 1 udp") !== -1,
+        pcRemote.remoteDescription.sdp.indexOf("a=a=candidate:") === -1
+      ].join(","));
+
+      pcRemote.close();
+      rec("closed_states_and_add", [
+        pcRemote.signalingState,
+        pcRemote.iceConnectionState,
+        pcRemote.connectionState,
+        await describeRej(function () { return pcRemote.addIceCandidate(null); }),
+        await describeRej(function () { return pcRemote.addIceCandidate({}); }),
+        await describeRej(function () { return pcRemote.addIceCandidate({candidate: srflx}); })
+      ].join("|"));
+      pcOfferSrc.close();
+
+      // Live 2-peer Trickle ICE gathering + mDNS privacy + RFC 8489 STUN over UDP
+      var pcA = new RTCPeerConnection();
+      var pcB = new RTCPeerConnection();
+      pcA.createDataChannel("chat");
+
+      var aOrder = [];
+      var aIceStates = [pcA.iceConnectionState];
+      var bIceStates = [pcB.iceConnectionState];
+      var aFirstConnState = pcA.connectionState;
+      var aSawConnecting = false;
+      var gatheredHost = null;
+
+      pcA.addEventListener("icegatheringstatechange", function () {
+        aOrder.push("gather:" + pcA.iceGatheringState);
+      });
+      pcA.addEventListener("iceconnectionstatechange", function () {
+        aIceStates.push(pcA.iceConnectionState);
+      });
+      pcB.addEventListener("iceconnectionstatechange", function () {
+        bIceStates.push(pcB.iceConnectionState);
+      });
+      pcA.addEventListener("connectionstatechange", function () {
+        if (pcA.connectionState === "connecting") aSawConnecting = true;
+      });
+
+      var aGatherComplete = new Promise(function (resolve) {
+        pcA.addEventListener("icecandidate", function (ev) {
+          aOrder.push("cand:" + (ev.candidate === null ? "null" : ev.candidate.type));
+          if (ev.candidate && !gatheredHost) gatheredHost = {ev: ev, cand: ev.candidate};
+          if (ev.candidate) pcB.addIceCandidate(ev.candidate);
+          else resolve();
+        });
+      });
+      pcB.addEventListener("icecandidate", function (ev) {
+        if (ev.candidate) pcA.addIceCandidate(ev.candidate);
+      });
+
+      var bothConnected = Promise.all([
+        new Promise(function (resolve) {
+          if (pcA.iceConnectionState === "connected") resolve("ok");
+          pcA.addEventListener("iceconnectionstatechange", function () {
+            if (pcA.iceConnectionState === "connected") resolve("ok");
+          });
+          setTimeout(function () { resolve("timeout:" + pcA.iceConnectionState); }, 1500);
+        }),
+        new Promise(function (resolve) {
+          if (pcB.iceConnectionState === "connected") resolve("ok");
+          pcB.addEventListener("iceconnectionstatechange", function () {
+            if (pcB.iceConnectionState === "connected") resolve("ok");
+          });
+          setTimeout(function () { resolve("timeout:" + pcB.iceConnectionState); }, 1500);
+        })
+      ]);
+
+      var offerA = await pcA.createOffer();
+      var offerUfrag = offerA.sdp.match(/a=ice-ufrag:([^\r\n]+)/)[1];
+      await pcA.setLocalDescription(offerA);
+      rec("sync_after_sld", (pcA.localDescription.sdp === offerA.sdp) + "," + pcA.iceGatheringState);
+
+      await pcB.setRemoteDescription(offerA);
+      var ansB = await pcB.createAnswer();
+      await pcB.setLocalDescription(ansB);
+      await pcA.setRemoteDescription(ansB);
+
+      await aGatherComplete;
+      var connPair = await bothConnected;
+
+      var mdnsRe = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.local$/i;
+      rec("gather_sequence", aOrder.join(" -> "));
+      rec("gathered_host_shape", [
+        gatheredHost !== null,
+        gatheredHost.ev instanceof RTCPeerConnectionIceEvent,
+        gatheredHost.ev.isTrusted,
+        gatheredHost.cand instanceof RTCIceCandidate,
+        gatheredHost.cand.type,
+        gatheredHost.cand.protocol,
+        gatheredHost.cand.component,
+        gatheredHost.cand.sdpMid,
+        gatheredHost.cand.sdpMLineIndex,
+        gatheredHost.cand.usernameFragment === offerUfrag,
+        mdnsRe.test(gatheredHost.cand.address),
+        gatheredHost.cand.port > 0 && gatheredHost.cand.port <= 65535,
+        (gatheredHost.cand.priority >>> 24) === 126 && (gatheredHost.cand.priority & 0xff) === 255,
+        gatheredHost.cand.relatedAddress === null,
+        gatheredHost.cand.relatedPort === null,
+        gatheredHost.cand.tcpType === null,
+        /^a=candidate:/m.test(pcA.localDescription.sdp),
+        pcA.localDescription.sdp.indexOf(gatheredHost.cand.address) !== -1
+      ].join(","));
+      rec("trickle_stun_connected", [
+        connPair.join("/"),
+        aIceStates.join("->"),
+        bIceStates.join("->"),
+        aFirstConnState,
+        aSawConnecting
+      ].join("|"));
+
+      pcA.close();
+      pcB.close();
+
+      // Non-trickle (embedded SDP a=candidate: lines without addIceCandidate)
+      var p1 = new RTCPeerConnection();
+      var p2 = new RTCPeerConnection();
+      p1.createDataChannel("embedded");
+      var p1Done = new Promise(function (r) { p1.onicecandidate = function (e) { if (!e.candidate) r(); }; });
+      var p2Done = new Promise(function (r) { p2.onicecandidate = function (e) { if (!e.candidate) r(); }; });
+      var p1IceDone = new Promise(function (r) {
+        p1.oniceconnectionstatechange = function () {
+          if (p1.iceConnectionState === "connected") r("connected");
+        };
+        setTimeout(function () { r("timeout:" + p1.iceConnectionState); }, 1500);
+      });
+      var o1 = await p1.createOffer();
+      await p1.setLocalDescription(o1);
+      await p1Done;
+      await p2.setRemoteDescription(p1.localDescription);
+      var a1 = await p2.createAnswer();
+      await p2.setLocalDescription(a1);
+      await p2Done;
+      await p1.setRemoteDescription(p2.localDescription);
+      rec("embedded_sdp_stun_connected", await p1IceDone);
+      p1.close();
+      p2.close();
+
+      // Subclassing RTCPeerConnectionIceEvent & RTCPeerConnectionIceErrorEvent + rollback reset
+      class SubIceEv extends RTCPeerConnectionIceEvent {}
+      class SubIceErrEv extends RTCPeerConnectionIceErrorEvent {}
+      var subEv = new SubIceEv("icecandidate", {candidate: sampleCand});
+      var subErrEv = new SubIceErrEv("icecandidateerror", {errorCode: 701, hostCandidate: "h:1"});
+      var pcRb = new RTCPeerConnection();
+      pcRb.createDataChannel("rb");
+      var rbOffer = await pcRb.createOffer();
+      await pcRb.setLocalDescription(rbOffer);
+      await pcRb.setLocalDescription({type: "rollback"});
+      await new Promise(function (r) { setTimeout(r, 50); });
+      rec("subclass_and_rollback", [
+        subEv instanceof SubIceEv,
+        subEv instanceof RTCPeerConnectionIceEvent,
+        subEv.candidate === sampleCand,
+        subErrEv instanceof SubIceErrEv,
+        subErrEv instanceof RTCPeerConnectionIceErrorEvent,
+        subErrEv.errorCode,
+        subErrEv.hostCandidate,
+        pcRb.signalingState,
+        pcRb.iceGatheringState
+      ].join("|"));
+      pcRb.close();
+    } catch (err) {
+      rec("UNEXPECTED_ASYNC_ERR", String(err && err.stack ? err.stack : err));
+    }
+    window.__webrtc_ice_done = true;
+    if (typeof window.__on_webrtc_ice_done === "function") {
+      window.__on_webrtc_ice_done();
+    }
+    finishGate();
+  })();
+})();
+</script>

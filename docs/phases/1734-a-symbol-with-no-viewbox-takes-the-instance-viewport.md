@@ -60,8 +60,15 @@ stop resolving against the enclosing viewport.
 ## Measured
 
 `make suite SUITE=tests/suites/1734-a-symbol-with-no-viewbox-takes-the-instance-viewport.cpp`
-passes 1/1 on the head with no engine change. Phase 1703's suite and
-`make reftests` remain green; the reftest ledger is unchanged.
+passes 1/1 on the head with no engine change. Phase 1703's suite passes too,
+and `make test` passes the new suite; as in Phase 1689, that full run tripped
+the timing-sensitive `worker_concurrent_startup_nested_and_clean_shutdown`
+suite in this sandbox (`wait_for(js, "done === 8")`), which passes alone under
+`make suite SUITE=worker_concurrent_startup_nested_and_clean_shutdown`. The
+sandbox also lacks the memory to compile `build-asan/test_suite.o` for
+`make asan-suite`, so the sanitizer suite is left to CI; no engine source
+changed. `make reftests` shows only the pre-existing failures and its ledger
+is unchanged.
 
 `getComputedStyle` still answers a percentage as written (as CSSOM and SVG 2
 both say it should), so as Phase 1703 recorded, nothing here is visible to

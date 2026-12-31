@@ -36,9 +36,10 @@ since the alias resolves to the same computed read.
   `data:` address resolves to itself, a fragment-only or empty reference keeps
   its text, and the declared value is untouched — each as Phase 963 pinned
   them for the other families.
-- `tests/suites/1136-…`: one pin corrected, `sheetKept`'s computed
-  `mask-image` of `#t` now reads `url("https://example.test/y.png")` — the
-  placed correction Phase 963 made to suites 910 and 934 for the same reason.
+- `tests/suites/1136-…` and `tests/suites/1288-…`: pins of the old relative
+  computed form corrected place by place (`sheetKept`'s `mask-image`, and
+  suite 1288's four computed `mask`/`mask-image` reads) — the placed
+  correction Phase 963 made to suites 910 and 934 for the same reason.
 - `tests/suites/1779-…`: the mask family (longhand, list, shorthand, alias,
   style attribute), the untouched shapes beside it, the specified read-back,
   and one pin each for the already-whole multi-layer `background` and the
@@ -48,7 +49,9 @@ since the alias resolves to the same computed read.
 
 - `make suite` green for 1779 and for every neighbour that reads a computed
   mask or background url: 963, 934, 910, the five 1000 suites, 1100, 1134,
-  1136 (after its pin), 1200 and 1522.
+  1136 and 1288 (after their pins), 1200 and 1522; and the whole
+  `test_suite` binary run end to end, green but for the one pre-existing
+  worker-startup failure that also fails on the base.
 - `make check-numbers`: 0 failures. `make diff-computed`: 200 cases, 2646
   graded answers, 0 disagreements — no graded computed answer moved.
 

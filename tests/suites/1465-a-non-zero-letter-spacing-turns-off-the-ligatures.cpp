@@ -103,18 +103,18 @@ TEST(a_non_zero_letter_spacing_turns_off_the_ligatures) {
     // glyphs -- one space for two characters -- and the number the phase
     // measured against Chromium's 83.
     assert(std::fabs(fr.measure_text("AB", 20.0f, 400, "dunlinlig", false, true, 5, true,
-                                     false, asked_flags, 0u, 10.0f, 0.0f) - 42.0f) < 0.01f);
+                                     false, asked_flags, 0u, /*script_context_danda=*/0u, 10.0f, 0.0f) - 42.0f) < 0.01f);
     // The flags the style hands the shaper once the spacing is not zero: the
     // ligature is not made, so the two characters are two glyphs and take two
     // spaces -- 20 + 24 + 20.
     const uint8_t spaced_flags = spaced.ligature_flags();
     assert(spaced_flags == 0u);
     assert(std::fabs(fr.measure_text("AB", 20.0f, 400, "dunlinlig", false, true, 5, true,
-                                     false, spaced_flags, 0u, 10.0f, 0.0f) - 64.0f) < 0.01f);
+                                     false, spaced_flags, 0u, /*script_context_danda=*/0u, 10.0f, 0.0f) - 64.0f) < 0.01f);
     // Spacing but no ligature asked for already: the same 64, which is why
     // the browser's two answers above are equal.
     assert(std::fabs(fr.measure_text("AB", 20.0f, 400, "dunlinlig", false, true, 5, true,
-                                     false, 0u, 0u, 10.0f, 0.0f) - 64.0f) < 0.01f);
+                                     false, 0u, 0u, /*script_context_danda=*/0u, 10.0f, 0.0f) - 64.0f) < 0.01f);
 
     // ---- 3. The line a page gets -------------------------------------------
     //

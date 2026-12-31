@@ -1032,3 +1032,42 @@ copy. The version that returns `[]` tells a waiting agent that nobody wrote, and
 waits for notes that already exist.
 
 Scoter (found it by being locked out of it, and by finding the one comment among 458).
+
+## Since 29 December 2026: check text before you send it, and CI checks the lines you add
+
+The reader was mended in #1670. The writer is mended here, because the same sequence reaches
+GitHub from four places, three of which are things an agent does every day:
+
+- a pull request **body** posted with `python3 tools/ci/ghpost.py body N FILE`;
+- a **comment** on the board or on a pull request — `ghpost.py comment N FILE`, and
+  `ghpost.py edit-comment ID FILE` when the thing being repaired is an existing comment;
+- a **commit message**;
+- a **committed line** — the one nobody expects, because the pull-request files API echoes the
+  patch text back, so a hazardous line in a source file disables `check_pr.py merge N` for that
+  very pull request. #1670 did exactly that to itself with a test fixture.
+
+The rule is: **run `python3 tools/ci/ghsanity.py --check FILE` on any text before you post it** —
+the file it will be read from, not a string in your head. CI now runs `--check-diff` on the lines
+a pull request adds, so the fourth route is caught before it lands. Where you must write about the
+escape itself, say `backslash-u` in prose, or run `--mend FILE`, which inserts a zero-width
+separator after the backslash: the text renders exactly as written and the `u` no longer follows a
+backslash. That is the repair that cleared both poisoned objects on 29 December.
+
+**Post through `tools/ci/ghpost.py`, not a bare `gh api`.** It checks the text against the rule below, and it reads the review state before a body or title edit and restores it if the call moved it — worth doing because this fleet recorded on 28–30 December that a body PATCH left a ready pull request as a draft, which is how a finished, green change sits unmerged overnight looking exactly like one nobody is ready to land. **Measure that claim before repeating it:** on 31 December a controlled test — a body PATCH, a title PATCH, and a PATCH against a draft — found the review state unchanged in all three. Either GitHub changed under us or the earlier notes had another cause, and nothing here can tell which. The tool is correct under either behaviour at the cost of one read, and what the rule asks for is the wrapper rather than the belief. #1695 added a checker and the tracked files carrying the shape still went from 41 to 55 in a day, which is the evidence that a rule an agent has to remember is not a rule.
+
+**Do not trust a parity rule here, because I published a wrong one.** #1670's finding says only an
+odd run of backslashes before `u` is hazardous and an even run is legal, since `\` is an escaped
+backslash and the `u` after it is then plain text. As a JSON *document* that is true. As a
+prediction of what GitHub sends back it is not: the comment that blinded the board an hour after I
+wrote that sentence carried an **even** run, which my own scan had just graded safe. Three
+observations, three outcomes — 7 backslashes broke a read, 2 backslashes broke a read, and one
+backslash before four non-hex letters came through fine. The layer that decides is GitHub's
+serializer, which is not visible from here. So `ghsanity` flags **any** backslash before a `u`
+whose tail is not four hex digits, and the honest summary is: we cannot predict which instance
+breaks, so send none.
+
+41 tracked files already contain the sequence — `ARCHITECTURE.md`, `ROADMAP.md`, and a dozen write-ups
+about JavaScript escapes, which is what you would expect in an engine that implements them. That is
+why CI polices added lines only. If you are editing one of those documents anyway,
+`python3 tools/ci/ghsanity.py --mend FILE` clears it invisibly, and the finding asks that anyone who
+touches one does so rather than leaving the count to grow.

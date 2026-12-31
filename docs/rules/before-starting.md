@@ -117,7 +117,7 @@ says how a new entry is added.
    **When a push fails, the work is still only in the sandbox.** Try
    again, then try `gh`, which talks to another host than `git push`
    does: `git diff origin/main > /tmp/p.diff`, and the diff as a comment
-   on your pull request (`gh pr comment N --body-file`, the diff inside
+   on your pull request (`python3 tools/ci/ghpost.py comment N FILE`, the diff inside
    a code block). If that fails too, your reply begins by saying so, and
    carries the diff if it is small: the reply is the one thing that
    outlives the sandbox for certain, and the next turn can read it

@@ -721,19 +721,26 @@ void VM::init_builtins() {
         win_obj.set_property("ServiceWorker", sw_globals.worker_ctor);
     }
 
-    // WebRTC, step 1 (docs/tasks/1368-webrtc-does-not-exist.md), as in the
-    // interpreter's realm: a window-only interface, so a worker's realm does
-    // not install it.
+    // WebRTC (docs/tasks/1368-webrtc-does-not-exist.md), as in the
+    // interpreter's realm: Window exposes all six interfaces; worker realms
+    // expose only RTCDataChannel.
     {
         auto webrtc_globals = make_webrtc_globals();
-        set_global("RTCPeerConnection", webrtc_globals.peer_connection_ctor);
-        set_global("RTCSessionDescription", webrtc_globals.session_description_ctor);
-        set_global("RTCIceCandidate", webrtc_globals.ice_candidate_ctor);
-        set_global("RTCDataChannel", webrtc_globals.data_channel_ctor);
-        win_obj.set_property("RTCPeerConnection", webrtc_globals.peer_connection_ctor);
-        win_obj.set_property("RTCSessionDescription", webrtc_globals.session_description_ctor);
-        win_obj.set_property("RTCIceCandidate", webrtc_globals.ice_candidate_ctor);
-        win_obj.set_property("RTCDataChannel", webrtc_globals.data_channel_ctor);
+        if (document) {
+            for (const auto& [name, value] : std::initializer_list<std::pair<const char*, JsValue>>{
+                     {"RTCPeerConnection", webrtc_globals.peer_connection_ctor},
+                     {"RTCSessionDescription", webrtc_globals.session_description_ctor},
+                     {"RTCIceCandidate", webrtc_globals.ice_candidate_ctor},
+                     {"RTCDataChannel", webrtc_globals.data_channel_ctor},
+                     {"RTCError", webrtc_globals.rtc_error_ctor},
+                     {"RTCErrorEvent", webrtc_globals.rtc_error_event_ctor}}) {
+                set_global(name, value);
+                win_obj.set_property(name, value);
+            }
+        } else {
+            set_global("RTCDataChannel", webrtc_globals.data_channel_ctor);
+            win_obj.set_property("RTCDataChannel", webrtc_globals.data_channel_ctor);
+        }
     }
 
     // URL & URLSearchParams built-ins
@@ -1754,9 +1761,19 @@ JsValue VM::run(size_t stop_depth) {
             case OpCode::OpLessEqual: {
                 JsValue a = peek(1);
                 JsValue b = peek(0);
-                int cmp = (op == OpCode::OpLess || op == OpCode::OpGreaterEqual)
-                              ? js_less_than(a, b)
-                              : js_less_than(b, a);
+                int cmp;
+                if (op == OpCode::OpGreater || op == OpCode::OpLessEqual) {
+                    // Phase 1738, as in the tree-walker: §13.5.2 converts
+                    // left-to-right even where it compares right-to-left;
+                    // swapping into js_less_than first would convert b
+                    // before a. Convert both, a first — the swapped
+                    // comparison then converts primitives (identity).
+                    JsValue pa = js_to_primitive(a, JsPrimitiveHint::Number);
+                    JsValue pb = js_to_primitive(b, JsPrimitiveHint::Number);
+                    cmp = js_less_than(pb, pa);
+                } else {
+                    cmp = js_less_than(a, b);
+                }
                 bool result = (op == OpCode::OpLess || op == OpCode::OpGreater) ? (cmp == 1) : (cmp == 0);
                 pop();
                 pop();

@@ -18,6 +18,7 @@
 #include "litebird/js/Heap.hpp"
 #include "litebird/js/EventLoop.hpp"
 #include "litebird/js/Storage.hpp"
+#include "litebird/js/ServiceWorker.hpp"
 #include "litebird/net/DataUrl.hpp"
 #include "litebird/net/ResourceLoader.hpp"
 #include "litebird/shell/BrowserShell.hpp"
@@ -386,6 +387,7 @@ int main(int argc, char* argv[]) {
 
     if (gui_mode) {
         litebird::Storage::local_storage().persist_to("/tmp/litebird_localstorage.db");
+        litebird::enable_service_worker_persistence("/tmp/litebird-service-workers");
         litebird::WebBrowserServer server(1120.0f, 700.0f);
         if (!server.start_background(gui_port, "0.0.0.0")) {
             std::cerr << "Error: Failed to bind Litebird GUI server on 0.0.0.0:" << gui_port << "\n";
@@ -408,6 +410,7 @@ int main(int argc, char* argv[]) {
         // The browser a person uses keeps localStorage between sessions.
         // Every other mode is one run of one page and starts empty.
         litebird::Storage::local_storage().persist_to("/tmp/litebird_localstorage.db");
+        litebird::enable_service_worker_persistence("/tmp/litebird-service-workers");
         litebird::BrowserShell shell;
         std::string start_url = input_file.empty() ? "examples/browser_portal.html" : input_file;
         shell.navigate_to(start_url);
@@ -439,8 +442,10 @@ int main(int argc, char* argv[]) {
             interp.eval(js_code);
             run_page_loop(loop, std::chrono::seconds(60), wall_limit_seconds);
             // A script that ended with an uncaught exception or a syntax error
-            // is a failure; say so through the exit status.
-            if (litebird::js_uncaught_error_count() > 0) return 1;
+            // is a failure; say so through the exit status. An ignored
+            // rejection is reported on the diagnostic stream but is not a
+            // failure of the script (Phase 1535).
+            if (litebird::js_uncaught_exception_count() > 0) return 1;
         }
         return 0;
     }
@@ -634,7 +639,7 @@ int main(int argc, char* argv[]) {
         js_engine.eval_ast(script);
         js_engine.notify_document_loaded();
         run_page_loop(page_loop, std::chrono::seconds(60), wall_limit_seconds);
-        return litebird::js_uncaught_error_count() > 0 ? 1 : 0;
+        return litebird::js_uncaught_exception_count() > 0 ? 1 : 0;
     }
 
     // The page has loaded. Then let it settle before the one picture is taken:

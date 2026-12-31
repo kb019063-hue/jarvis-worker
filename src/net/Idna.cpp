@@ -84,6 +84,37 @@ const Uts46Decomp* decomp_find(uint32_t cp) {
     return nullptr;
 }
 
+// Hangul is composed by arithmetic, not by a pair table: Unicode 3.12 composes
+// L + V -> LV and LV + T -> LVT over a fixed syllable block, and U+AC00..U+D7A3
+// therefore has no entries in the canonical composition pairs (the table this
+// function reads is derived from decomposition pairs verified through NFC, and
+// every one of those has a combining character with a non-zero ccc). Without it
+// the decomposed jamo a Hangul syllable expands to never came back together, so
+// `new URL("https://튛/x")` punycoded three jamo where the standard punycodes
+// one syllable -- 13 rows of url/IdnaTestV2.any.js.
+bool composition_hangul(uint32_t starter, uint32_t combining, uint32_t& out) {
+    // SIndex = LIndex * NCount + VIndex * TCount + TIndex, with
+    // NCount = VCount * TCount = 588 and SCount = LCount * NCount = 11172. A
+    // syllable with TIndex 0 is an LV; the standard composes these arithmetically,
+    // which is why no pair table (and so not kCompositionPairs) lists them.
+    constexpr uint32_t sbase = 0xAC00, lbase = 0x1100, vbase = 0x1161, tbase = 0x11A7;
+    constexpr uint32_t lcount = 19, vcount = 21, tcount = 28;
+    constexpr uint32_t ncount = vcount * tcount;
+    // L + V -> LV
+    if (starter >= lbase && starter < lbase + lcount && combining >= vbase && combining < vbase + vcount) {
+        out = sbase + (starter - lbase) * ncount + (combining - vbase) * tcount;
+        return true;
+    }
+    // LV + T -> LVT. T index 0 is "no trailing consonant", so it composes to
+    // nothing; a syllable that already has one takes no more.
+    if (starter >= sbase && starter < sbase + lcount * ncount &&
+        (starter - sbase) % tcount == 0 && combining > tbase && combining < tbase + tcount) {
+        out = starter + (combining - tbase);
+        return true;
+    }
+    return false;
+}
+
 bool composition_pair(uint32_t starter, uint32_t combining, uint32_t& out) {
     const uint64_t key = (static_cast<uint64_t>(starter) << 21) | combining;
     std::size_t lo = 0, hi = composition_pair_count();
@@ -98,7 +129,7 @@ bool composition_pair(uint32_t starter, uint32_t combining, uint32_t& out) {
             return true;
         }
     }
-    return false;
+    return composition_hangul(starter, combining, out);
 }
 
 uint8_t bidi_class(uint32_t cp) {
@@ -458,6 +489,61 @@ bool punycode_encode(const std::vector<uint32_t>& input, std::string& out) {
     return true;
 }
 
+// RFC 3492 section 6.3, the decoder. Returns false on each failure the standard
+// names: a digit outside the case-insensitive base-36 set, an insertion position
+// past the end of the input, an overflow of the accumulated delta or weight, a
+// decoded code point that is not one (below U+0080, a surrogate, or past U+10FFFF),
+// and an empty result. WHATWG's "label to ASCII" runs this on every label that
+// begins with the ACE prefix and turns its failure into a validation error, which
+// is what `new URL("https://xn--a-Ä.pt")` needs to throw on: the label's extended
+// part is `Ä`, which is not a digit, so decoding fails. Before this the engine
+// treated the label as ordinary text and punycoded the literal `xn--` again, so the
+// host was accepted -- 8 rows of url/IdnaTestV2.any.js, the ones the corpus comments
+// "P4".
+bool punycode_decode(std::string_view input, std::vector<uint32_t>& out) {
+    constexpr uint32_t base = 36, tmin = 1, tmax = 26, skew = 38, damp = 700;
+    constexpr uint32_t initial_bias = 72, initial_n = 0x80, max32 = 0xFFFFFFFFu;
+    out.clear();
+    std::size_t pos = 0;
+    if (const std::size_t delim = input.rfind('-'); delim != std::string_view::npos) {
+        for (std::size_t i = 0; i < delim; ++i) {
+            const unsigned char c = static_cast<unsigned char>(input[i]);
+            if (c >= 0x80) return false;  // the basic part is ASCII by definition
+            out.push_back(c);
+        }
+        pos = delim + 1;
+    }
+    uint32_t n = initial_n, i = 0, bias = initial_bias;
+    while (pos < input.size()) {
+        const uint32_t oldi = i;
+        uint32_t w = 1;
+        for (uint32_t k = base;; k += base) {
+            if (pos >= input.size()) return false;
+            const unsigned char c = static_cast<unsigned char>(input[pos++]);
+            uint32_t digit;
+            if (c >= 'a' && c <= 'z') digit = c - 'a';
+            else if (c >= 'A' && c <= 'Z') digit = c - 'A';
+            else if (c >= '0' && c <= '9') digit = 26 + (c - '0');
+            else return false;
+            if (digit > (max32 - i) / w) return false;
+            i += digit * w;
+            const uint32_t t = k <= bias ? tmin : (k >= bias + tmax ? tmax : k - bias);
+            if (digit < t) break;
+            if (w > max32 / (base - t)) return false;
+            w *= base - t;
+        }
+        bias = punycode_adapt(i - oldi, static_cast<uint32_t>(out.size() + 1), oldi == 0);
+        const uint32_t length = static_cast<uint32_t>(out.size()) + 1;
+        if (i / length > max32 - n) return false;
+        n += i / length;
+        i %= length;
+        if (n < 0x80 || n > 0x10FFFF || (n >= 0xD800 && n <= 0xDFFF)) return false;
+        out.insert(out.begin() + i, n);
+        ++i;
+    }
+    return !out.empty();
+}
+
 // --- the domain ---------------------------------------------------------------------
 
 bool is_ascii_domain(std::string_view domain) {
@@ -507,13 +593,41 @@ bool domain_to_ascii(std::string_view utf8_domain, std::string& out, bool beStri
 
     std::string result;
     for (std::size_t li = 0; li < labels.size(); ++li) {
-        const auto& label = labels[li];
+        auto label = labels[li];
         if (li > 0) result += '.';
         if (label.empty()) {
             // UTS #46 ToASCII: with VerifyDnsLength set, empty labels are
             // disallowed; otherwise the empty root label passes through.
             if (beStrict) return false;
             continue;
+        }
+        // WHATWG's "label to ASCII" step 4: a label that begins with the ACE prefix
+        // is decoded before anything else is asked of it, and a decode failure is a
+        // validation error. The prefix test is ASCII case-insensitive; the mapping
+        // above has already lowercased ASCII, and beStrict callers may not have.
+        auto ace_prefix = [&label]() {
+            static constexpr char pfx[5] = "xn--";
+            if (label.size() < 4) return false;
+            for (std::size_t k = 0; k < 4; ++k) {
+                const uint32_t cp = label[k];
+                const char lo = static_cast<char>(cp >= 'A' && cp <= 'Z' ? cp + 32 : cp);
+                if (lo != pfx[k]) return false;
+            }
+            return true;
+        };
+        if (ace_prefix()) {
+            std::string body;
+            body.reserve(label.size() - 4);
+            for (std::size_t k = 4; k < label.size(); ++k) {
+                // Only base-36 digits and the delimiter may appear in an encoded
+                // label, and both are ASCII: a non-ASCII code point here (the `Ä` of
+                // `xn--a-Ä.pt`) is the failure the standard wants.
+                if (label[k] >= 0x80) return false;
+                body += static_cast<char>(label[k]);
+            }
+            std::vector<uint32_t> decoded;
+            if (!punycode_decode(body, decoded)) return false;
+            label.swap(decoded);
         }
         if (!check_label(label, beStrict)) return false;
         bool has_non_ascii = false;

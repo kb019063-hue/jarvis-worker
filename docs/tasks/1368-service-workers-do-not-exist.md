@@ -48,10 +48,29 @@ the active worker controls no client and otherwise waits. `register()`
 runs the same comparison. The suite is
 `tests/suites/1542-service-workers-update-their-scripts.cpp`.
 
-**Still open:** the rest, in an order where each can land alone:
-5. **Messages and clients**: `postMessage` both ways, `clients.matchAll`.
-6. **The disk**: registrations and caches that are there after a restart, one
-   directory for each origin, with a limit.
+**Messages and clients since Phase 1576**
+([phase](../phases/1576-service-workers-exchange-messages-with-their-pages.md),
+[finding](../findings/1576-a-workers-reply-went-to-the-wrong-page.md)):
+`postMessage` both ways with structured clone and transferred ports,
+`message` events whose `source` is the page's `Client` (from the worker) or
+the `ServiceWorker` (from the container), `clients.matchAll` and
+`clients.get`, `Client`/`WindowClient` with `focus()` and a record-only
+`navigate()`, `FetchEvent.clientId`, and the lifecycle verb that was missing,
+`registration.unregister()`. The suite is
+`tests/suites/1576-service-workers-exchange-messages.cpp`.
+
+**The disk since Phase 1634**
+([phase](../phases/1634-service-workers-and-their-caches-survive-a-restart.md),
+[finding](../findings/1634-a-restored-worker-must-replay-its-imports-not-refetch-them.md)):
+with a host-set directory, registrations and caches persist under one
+directory per origin and are there after a restart -- active and waiting
+workers respawn from their saved bytes (imports replayed, no lifecycle
+refired), caches with their creation order -- under a per-origin quota
+(16 MiB by default; past it, `QuotaExceededError`). The interactive shell
+and GUI server enable it; every other mode starts empty. The suite is
+`tests/suites/1634-service-workers-survive-a-restart.cpp`.
+
+That was the last step: the task is done.
 
 Push and notifications are not part of this.
 

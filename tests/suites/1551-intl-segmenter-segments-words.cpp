@@ -52,8 +52,8 @@ std::vector<std::string> split_lines(const std::string& text) {
 //     scripts as `Other`, so the boundaries are the possible-word ones and the
 //     dictionary that joins them is data this engine does not carry. Katakana
 //     is a class of its own and agrees, as the `カタカナ・テスト` row shows.
-//   * **`sentence` is still a RangeError**, and its row says so -- that
-//     granularity is the next piece of the row, not this phase's.
+//   * **`sentence` was still a RangeError** when this phase landed; Phase 1578
+//     built it, and the row below says what it answers now.
 TEST(intl_segmenter_segments_words) {
     using namespace litebird;
 
@@ -86,9 +86,8 @@ shape.push("word count=" + [...w.segment('a b c')].length);
 shape.push("word indexes=" + [...w.segment('a b c')].map(x => x.index).join(","));
 shape.push("isWordLike of space=" + String(first_w.isWordLike));
 shape.push("segment length=" + w.segment('ab').length);
-let sentence = null;
-try { new Intl.Segmenter('en', {granularity: 'sentence'}); } catch (e) { sentence = e.constructor.name + ": " + e.message; }
-shape.push("sentence=" + String(sentence));
+// Phase 1578 built the third granularity; before it this line said RangeError.
+shape.push("sentence=" + new Intl.Segmenter('en', {granularity: 'sentence'}).resolvedOptions().granularity);
 let bad = null;
 try { new Intl.Segmenter('en', {granularity: 'bogus'}); } catch (e) { bad = e.constructor.name + ": " + e.message; }
 shape.push("bad granularity=" + String(bad));
@@ -157,7 +156,7 @@ word count=5
 word indexes=0,1,2,3,4
 isWordLike of space=true
 segment length=undefined
-sentence=RangeError: Intl.Segmenter granularity "sentence" is not supported yet; "grapheme" and "word" are
+sentence=sentence
 bad granularity=RangeError: Value bogus out of range for Intl.Segmenter options property granularity
 )LINES";
 

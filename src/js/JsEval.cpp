@@ -430,8 +430,25 @@ JsValue js_call_awaited(const JsValue& sync_iterator, const char* key, const JsV
     }
     const bool done = done_value.is_truthy();
     const bool close_on_rejection = std::string(key) != "return";
+    // AsyncFromSyncIteratorContinuation steps 6-7: valueWrapper is
+    // PromiseResolve(%Promise%, value) — which reads a promise value's
+    // `constructor` (§27.2.1.4) — and an abrupt completion there, with
+    // done false and closeOnRejection true, closes the sync iterator
+    // before the wrapper's promise rejects with the original reason.
+    // `to_promise` alone skipped the read: a poisoned `constructor`
+    // getter neither rejected nor closed (Phase 1620).
+    JsValue value_wrapper = value_value;
+    JsValue resolve_thrown;
+    if (const JsValue* promise_ctor = JsIntrinsics::get().find_global("Promise")) {
+        if (!js_capture_throw(
+                [&] { value_wrapper = Promise::resolve_from(*promise_ctor, value_value); },
+                resolve_thrown)) {
+            if (!done && close_on_rejection) js_close_sync_inner(sync_iterator);
+            return Promise::make_rejected(resolve_thrown);
+        }
+    }
     auto data = std::make_shared<PromiseData>();
-    Promise::subscribe(Promise::to_promise(value_value),
+    Promise::subscribe(Promise::to_promise(value_wrapper),
                        [data, done, sync_iterator, close_on_rejection](bool rejected, const JsValue& settled) {
         if (rejected) {
             if (!done && close_on_rejection) js_close_sync_inner(sync_iterator);
@@ -480,10 +497,23 @@ JsValue js_make_async_from_sync(const JsValue& sync_iterator) {
         if (!js_get_wrapper_method(sync_iterator, "throw", method, thrown))
             return Promise::make_rejected(thrown);
         if (method.is_undefined()) {
-            // No throw method: the sync iterator is given a chance to clean
-            // up, then this rejects with a TypeError. The consumer never
-            // sees a step.
-            js_close_sync_inner(sync_iterator);
+            // No throw method: IteratorClose(syncIterator, NormalCompletion)
+            // gives it a chance to clean up first (§27.1.6.2). A close that
+            // itself goes abrupt — the `return` getter or the call throws —
+            // rejects with that error; a close that completes is followed
+            // by the protocol-violation TypeError. The consumer never sees
+            // a step. (Swallowing the close's error here reported the
+            // TypeError for a poisoned `return` getter: Phase 1620.)
+            JsValue close_thrown;
+            const bool closed = js_capture_throw([&] {
+                JsValue ret = sync_iterator.get_property("return");
+                if (!ret.is_nullish()) {
+                    if (!ret.is_function())
+                        js_throw_type_error("Iterator 'return' is not a function");
+                    ret.call_with_this(sync_iterator, {});
+                }
+            }, close_thrown);
+            if (!closed) return Promise::make_rejected(close_thrown);
             return Promise::make_rejected(js_make_error(
                 JsErrorKind::TypeError, "The iterator does not provide a 'throw' method."));
         }
@@ -566,6 +596,29 @@ JsValue JsInterpreter::run_program(const Program& program, const std::shared_ptr
     // `function` hoisting that would collide with an intervening lexical
     // environment, catch parameter (unless simple catch under Annex B.3.5), or
     // global lexical / restricted property BEFORE mutating anything.
+    //
+    // §19.2.1.4's `arguments` refusal (Phase 1694): a sloppy direct eval
+    // evaluated in an ordinary function's parameter environment may not
+    // declare `arguments` at all — the parameter environment carries the
+    // function's `arguments` object binding, so the declaration would
+    // collide with it however the body is written. The check below walks
+    // intervening environments for the name, which catches a parameter
+    // itself named `arguments`; this one catches the environment the
+    // initializers run in whether or not any parameter bears the name.
+    // Arrows are exempt (their parameter environment is unmarked: no
+    // `arguments` object), as are body evals, whose environment is the
+    // variable environment or a body/lexical child of it, not the
+    // parameter one.
+    if (direct_eval && !strict_eval && target->is_parameter_scope()) {
+        const bool declares_arguments =
+            std::find(program.var_names.begin(), program.var_names.end(), "arguments") !=
+                program.var_names.end() ||
+            std::any_of(program.functions.begin(), program.functions.end(),
+                        [](const auto* decl) { return decl->fn->name == "arguments"; });
+        if (declares_arguments) {
+            js_throw_error(JsErrorKind::SyntaxError, "Identifier 'arguments' has already been declared");
+        }
+    }
     if (eval_mode && !strict_eval) {
         for (JsEnvironment* s = target.get(); s && s != var_target.get(); s = s->parent_raw()) {
             for (const auto& name : program.var_names) {
@@ -595,10 +648,15 @@ JsValue JsInterpreter::run_program(const Program& program, const std::shared_ptr
     // with `configurable: false`) before hoisting or mutating anything.
     // (Cross-`js.eval()` lexical re-declarations stay REPL-like because existing
     // `TestPage` unit suites reuse names like `class C {}` across calls.)
+    // §16.1.7 step 3 (HasLexicalDeclaration): a lexical declaration of a
+    // *second* script refuses the name a previous script declared lexically.
+    // The check was once left to the REPL's tastes because unit suites reused
+    // names like `class C {}` across calls; the suites say so now, and Node
+    // v22.22.3 (vm.runInThisContext) refuses with this sentence.
     if (!eval_mode && body == m_global_env) {
         for (const auto& decl : program.lexical_decls) {
             if (auto* b = m_global_env->find_own(decl.name)) {
-                if (!b->is_lexical && !m_global_env->is_configurable_binding(*b)) {
+                if (b->is_lexical || (!b->is_lexical && !m_global_env->is_configurable_binding(*b))) {
                     js_throw_error(JsErrorKind::SyntaxError,
                                    "Identifier '" + decl.name + "' has already been declared");
                 }
@@ -625,7 +683,10 @@ JsValue JsInterpreter::run_program(const Program& program, const std::shared_ptr
             if (!m_global_env->has_own(name) && global_cell) {
                 auto it = global_cell->properties.find(name);
                 if (it == global_cell->properties.end() && !global_cell->extensible) {
-                    js_throw_type_error("Cannot define property " + name + ", object is not extensible");
+                    // Node v22.22.3 words the *creation* refusal "Cannot add
+                    // property": a global binding is a store-shaped define, not
+                    // Object.defineProperty's.
+                    js_throw_type_error("Cannot add property " + name + ", object is not extensible");
                 }
             }
         }
@@ -648,7 +709,9 @@ JsValue JsInterpreter::run_program(const Program& program, const std::shared_ptr
                         js_throw_type_error("Cannot redefine property: " + name);
                     }
                 } else if (!global_cell->extensible) {
-                    js_throw_type_error("Cannot define property " + name + ", object is not extensible");
+                    // The same store-shaped wording Node v22.22.3 uses for a
+                    // fresh function binding on a non-extensible global.
+                    js_throw_type_error("Cannot add property " + name + ", object is not extensible");
                 }
             }
         }
@@ -909,7 +972,7 @@ void JsInterpreter::exec_annex_b_function_decl(const FunctionDeclStmt* decl, con
 /// evaluated to, which is the only way the key can be a symbol. Both are
 /// needed: the string form is what a symbol's opaque internal text looks like,
 /// and it is the whole answer for every other kind of key.
-static std::string defined_name(const std::string& key, const JsValue* computed, const char* prefix) {
+std::string js_defined_name(const std::string& key, const JsValue* computed, const char* prefix) {
     std::string name = prefix;
     if (computed && computed->type == JsType::Symbol) {
         // The description, not `toString()`: a symbol with none contributes
@@ -926,6 +989,10 @@ static std::string defined_name(const std::string& key, const JsValue* computed,
         return name;
     }
     return name + key;
+}
+
+static std::string defined_name(const std::string& key, const JsValue* computed, const char* prefix) {
+    return js_defined_name(key, computed, prefix);
 }
 
 /// `fd.name`, overridden by the definition that made the function.
@@ -1457,6 +1524,11 @@ JsInterpreter::EnvPtr JsInterpreter::prepare_function_env(const FunctionNode& no
     EnvPtr param_env = env;
     if (node.has_parameter_expressions) {
         param_env = acquire_env(env, /*is_var_scope=*/false, node.is_strict, node.params.size());
+        // An ordinary function's parameter environment carries its
+        // `arguments` object binding in the standard's model, which is
+        // what EvalDeclarationInstantiation consults (Phase 1694); an
+        // arrow's carries no such binding and stays unmarked.
+        if (!node.is_arrow) param_env->mark_parameter_scope();
     }
     {
         EnvScope param_scope(param_env != env ? param_env : nullptr);
@@ -2069,6 +2141,7 @@ std::shared_ptr<GeneratorData> JsInterpreter::spawn_frame(const std::shared_ptr<
     auto frame = std::make_shared<GeneratorData>();
     frame->is_coroutine = is_coroutine;
     frame->frame_env = env;
+    frame->realm = m_realm.get();
     register_generator_script(
         frame.get(), this,
         m_script_or_module_stack.empty() ? ScriptOrModuleRecord{} : m_script_or_module_stack.back());
@@ -2207,6 +2280,11 @@ JsValue advance_sync_generator(const std::shared_ptr<GeneratorData>& frame, cons
 void drive_coroutine(const std::shared_ptr<GeneratorData>& frame, const std::shared_ptr<PromiseData>& promise,
                      const JsValue& sent, bool is_throw) {
     if (frame->cancelled) return;       // the interpreter is gone
+    // The steps here run in the job that resumed the body, and the value an
+    // await or a return hands over is converted by them (PromiseResolve's
+    // `then` lookup, a revoked proxy's refusal). Those belong to the body's
+    // realm, as the call that started it did.
+    CallRealmScope driver_realm(frame->realm);
     if (is_throw) frame->inject_throw(sent);
     resume_frame(*frame, is_throw ? JsValue::make_undefined() : sent);
     if (frame->cancelled) return;
@@ -2225,11 +2303,23 @@ void drive_coroutine(const std::shared_ptr<GeneratorData>& frame, const std::sha
         return;
     }
 
-    // Parked at `await value`. Whatever it settles to is sent back in, from a
-    // microtask: the code after an await never runs synchronously.
+    // Parked at `await value`. Await PromiseResolves first (§27.6.1,
+    // §27.2.1.4): a promise value's `constructor` is read, observably, and
+    // an abrupt read throws at the await point — in this same job, as the
+    // async-generator driver below already does. `to_promise` alone
+    // skipped the read (Phase 1620).
     JsValue awaited = std::move(frame->yielded_value);
     frame->yielded_value = JsValue::make_undefined();
-    Promise::subscribe(Promise::to_promise(awaited),
+    JsValue resolved = awaited;
+    JsValue resolve_thrown;
+    if (const JsValue* promise_ctor = JsIntrinsics::get().find_global("Promise")) {
+        if (!js_capture_throw([&] { resolved = Promise::resolve_from(*promise_ctor, awaited); },
+                              resolve_thrown)) {
+            drive_coroutine(frame, promise, resolve_thrown, /*is_throw=*/true);
+            return;
+        }
+    }
+    Promise::subscribe(Promise::to_promise(resolved),
         [frame, promise](bool rejected, const JsValue& value) {
             drive_coroutine(frame, promise, value, rejected);
         });
@@ -3287,6 +3377,10 @@ bool with_object_has_binding(const JsValue& obj, const std::string& name) {
 }
 
 } // namespace
+
+std::string js_delete_refusal_message(const JsValue& base, const std::string& key) {
+    return delete_refusal_message(base, key);
+}
 
 bool JsInterpreter::try_lookup_global_property(const std::string& name, JsValue& out_value) const {
     if (JsObject* global = m_global_object.object_val) {
@@ -4625,14 +4719,36 @@ JsInterpreter::Flow JsInterpreter::exec_for_each(const ForEachStmt* stmt, const 
         return result;
     }
 
-    if (stmt->is_await && subject.is_object_like() && subject.get_property(kAsyncIteratorKey).is_function()) {
-        // for await over an async iterable: next() returns a promise. The
-        // iterator and its `next` sit in a scope of the loop's own, under
-        // names no script can write, because a scope is what a collection
-        // sees of a frame, running or parked at an await.
+    if (stmt->is_await) {
+        // for await: GetIterator(subject, ASYNC) (§7.4.1, §14.13.5) — the
+        // @@asyncIterator when there is one, otherwise the sync iterator
+        // wrapped by CreateAsyncFromSyncIterator, so each item is awaited
+        // twice (the wrapper's continuation, then this loop's Await) and
+        // closing goes through the wrapper's return. Awaiting the values
+        // straight off js_iterate skipped the wrapper: one suspension and
+        // one PromiseResolve constructor read fewer per item (Phase 1620).
+        // The iterator and its `next` sit in a scope of the loop's own,
+        // under names no script can write, because a scope is what a
+        // collection sees of a frame, running or parked at an await.
         auto held = std::make_shared<JsEnvironment>(env);
         EnvScope held_scope(held);
-        JsValue iterator = subject.get_property(kAsyncIteratorKey).call_with_this(subject, {});
+        JsValue iterator;
+        JsValue async_method =
+            subject.is_nullish() ? JsValue::make_undefined() : subject.get_property(kAsyncIteratorKey);
+        if (async_method.is_function()) {
+            iterator = async_method.call_with_this(subject, {});
+        } else if (!async_method.is_nullish()) {
+            js_throw_type_error("Symbol.asyncIterator is not a function");
+        } else {
+            JsValue sync_method =
+                subject.is_nullish() ? JsValue::make_undefined() : subject.get_property(kIteratorKey);
+            if (!sync_method.is_function())
+                js_throw_type_error(js_describe_thrown(subject) + " is not iterable");
+            JsValue sync_iterator = sync_method.call_with_this(subject, {});
+            if (!sync_iterator.is_object_like())
+                js_throw_type_error("Result of the Symbol.iterator method is not an object");
+            iterator = js_make_async_from_sync(sync_iterator);
+        }
         held->define("%iterator%", iterator);
         if (!iterator.is_object_like()) js_throw_type_error("Result of the Symbol.asyncIterator method is not an object");
         JsValue next = iterator.get_property("next");
@@ -5836,6 +5952,12 @@ JsValue JsInterpreter::eval_call(const CallExpr* expr, const EnvPtr& env) {
 }
 
 JsValue JsInterpreter::eval_new(const NewExpr* expr, const EnvPtr& env) {
+    // `new tag`...`` needs nothing of its own here: the parser now attaches
+    // the template to `new`'s MemberExpression (MemberExpression :
+    // MemberExpression TemplateLiteral), so evaluating the callee is the
+    // tag's own call with the template object (§13.3.2.1) and the result —
+    // what the tag returned — is what this constructs with the parenthesized
+    // arguments, as constructor-invocation.js grades it.
     JsValue ctor = evaluate(expr->callee.get(), env);
     std::vector<JsValue> args = eval_arguments(expr->args, env);
     if (!ctor.is_function()) {
@@ -6137,8 +6259,14 @@ JsValue JsInterpreter::eval_await(const JsValue& value) {
 
     // Anywhere else (the top level of a script) there is no frame to park, so
     // the wait is a blocking one: run the event loop here until the promise
-    // settles.
-    auto promise = Promise::to_promise(value);
+    // settles. Await still PromiseResolves first (§27.6.1): the
+    // `constructor` read happens, and an abrupt one throws from the await
+    // (Phase 1620, as in drive_coroutine above).
+    JsValue resolved = value;
+    if (const JsValue* promise_ctor = JsIntrinsics::get().find_global("Promise")) {
+        resolved = Promise::resolve_from(*promise_ctor, value);
+    }
+    auto promise = Promise::to_promise(resolved);
     promise->handled = true;
     auto& loop = EventLoop::default_loop();
     while (promise->state == PromiseState::Pending) {
@@ -6186,11 +6314,10 @@ JsValue JsInterpreter::eval_tagged_template(const TaggedTemplateExpr* expr, cons
         }
     }
     for (const auto& s : expr->raw) raw.push_back(JsValue::make_string(s));
-    JsValue strings = JsValue::make_array(cooked);
-    strings.define_property("raw", JsValue::make_array(raw), PropertyMap::Hidden);
 
     std::vector<JsValue> args;
-    args.push_back(strings);
+    args.push_back(js_template_object_for(expr->source.get(), expr->site_start,
+                                          cooked, raw, expr->source));
     for (const auto& e : expr->expressions) args.push_back(evaluate(e.get(), env));
     return js_call(fn, this_val, args);
 }

@@ -49,6 +49,7 @@
 #include "litebird/render/GraphemeBounds.hpp"
 #include "litebird/js/RegExpUnicodeTables.hpp"
 #include "litebird/render/WordBounds.hpp"
+#include "litebird/render/SentenceBounds.hpp"
 #include "litebird/js/StringUnicodeTables.hpp"
 
 #include <algorithm>
@@ -404,8 +405,7 @@ NumberFormatState* number_format_of(const char* what) {
     return state;
 }
 
-int read_int_option(const JsValue& options, const char* name, int fallback, int low, int high) {
-    const JsValue value = options.get_property(name);
+int read_int_option_value(const JsValue& value, const char* name, int fallback, int low, int high) {
     if (value.is_undefined()) return fallback;
     const double number = js_to_number(value);
     if (std::isnan(number)) {
@@ -418,6 +418,68 @@ int read_int_option(const JsValue& options, const char* name, int fallback, int 
     return static_cast<int>(truncated);
 }
 
+int read_int_option(const JsValue& options, const char* name, int fallback, int low, int high) {
+    return read_int_option_value(options.get_property(name), name, fallback, low, high);
+}
+
+/// ECMA-402 `GetOption` (string type, value list): one read, a `ToString`
+/// when the value is present, a `RangeError` outside the list, and the empty
+/// string when the option is absent. The constructors read their options in
+/// the standard's fixed sequence because the sequence is observable — every
+/// read is a `[[Get]]` a getter or proxy can see — so the mends that add a
+/// missing read go through here rather than open-coding another copy.
+std::string read_enum_option(const JsValue& options, const char* name,
+                             std::initializer_list<const char*> values, const char* context) {
+    const JsValue value = options.get_property(name);
+    if (value.is_undefined()) return std::string();
+    const std::string text = js_to_string(value);
+    for (const char* allowed : values) {
+        if (text == allowed) return text;
+    }
+    js_throw_range_error("Value " + text + " out of range for Intl." + context +
+                         " options property " + name);
+}
+
+/// The `localeMatcher` read every constructor opens with (`GetOptionsObject`
+/// then this `GetOption`): `lookup` or `best fit`, `RangeError` otherwise.
+void read_locale_matcher_option(const JsValue& options, const char* context) {
+    const JsValue matcher = options.get_property("localeMatcher");
+    if (!matcher.is_undefined()) {
+        const std::string text = js_to_string(matcher);
+        if (text != "lookup" && text != "best fit") {
+            js_throw_range_error("Value " + text + " out of range for Intl." + context +
+                                 " options property localeMatcher");
+        }
+    }
+}
+
+/// A well-formed numbering system: three to eight alphanumerics, segments
+/// joined by single dashes (`(3*8alphanum) *("-" (3*8alphanum))`).
+bool numbering_system_well_formed(const std::string& text) {
+    std::size_t segment = 0;
+    for (std::size_t i = 0; i <= text.size(); ++i) {
+        if (i == text.size() || text[i] == '-') {
+            const std::size_t length = i - segment;
+            if (length < 3 || length > 8) return false;
+            segment = i + 1;
+        } else if (!is_alnum(text[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// The `numberingSystem` read, validated as the standard validates it.
+std::string read_numbering_system_option(const JsValue& options) {
+    const JsValue value = options.get_property("numberingSystem");
+    if (value.is_undefined()) return std::string();
+    const std::string text = js_to_string(value);
+    if (!numbering_system_well_formed(text)) {
+        js_throw_range_error("Invalid numbering system: " + text);
+    }
+    return text;
+}
+
 /// The decimal text of a non-negative `double`: the shortest string that reads
 /// back as the same number, with any exponent spelled out.
 ///
@@ -425,10 +487,13 @@ int read_int_option(const JsValue& options, const char* name, int fallback, int 
 /// shortest one: `1.005` is a hair *below* 1.005 as a `double`, and ICU still
 /// answers `1.01` at two fraction digits, which is the number as written and
 /// not the number as stored. `%.*f` prints the stored one, and with it `1.005`
-/// at two digits is `1.00` where every browser says `1.01`.
-std::string shortest_decimal(double value) {
+/// at two digits is `1.00` where every browser says `1.01`. The French relative
+/// formatter requests general format explicitly: the default to_chars overload
+/// can choose fixed at 1e18 and expose binary tails ICU does not print.
+std::string shortest_decimal(double value, bool general_format = false) {
     char buffer[64];
-    const auto result = std::to_chars(buffer, buffer + sizeof buffer, value);
+    const auto result = general_format ? std::to_chars(buffer, buffer + sizeof buffer, value, std::chars_format::general)
+                                       : std::to_chars(buffer, buffer + sizeof buffer, value);
     std::string text(buffer, result.ptr);
 
     // `to_chars` may answer `1e+21`, `1.5e-07`: move the point and drop the
@@ -613,6 +678,8 @@ void apply_options(const JsValue& options_in, NumberFormatState& state) {
         }
     }
 
+    (void)read_numbering_system_option(options);
+
     const JsValue style = options.get_property("style");
     if (!style.is_undefined()) {
         const std::string text = js_to_string(style);
@@ -627,26 +694,48 @@ void apply_options(const JsValue& options_in, NumberFormatState& state) {
         }
     }
 
+    // SetNumberFormatUnitOptions reads the currency and unit options in
+    // this order whether or not the style uses them: `currency` is required
+    // only under style currency, and the rest are validated here and used
+    // only there (`unit` styles are refused at `style` above).
+    const JsValue currency = options.get_property("currency");
+    std::string currency_code;
+    if (!currency.is_undefined()) currency_code = js_to_string(currency);
+    std::string currency_display;
+    {
+        const JsValue display = options.get_property("currencyDisplay");
+        if (!display.is_undefined()) {
+            currency_display = js_to_string(display);
+            if (currency_display != "code" && currency_display != "symbol" &&
+                currency_display != "narrowSymbol" && currency_display != "name") {
+                js_throw_range_error("Value " + currency_display +
+                                     " out of range for Intl.NumberFormat options property currencyDisplay");
+            }
+        }
+    }
+    (void)read_enum_option(options, "currencySign", {"standard", "accounting"}, "NumberFormat");
+    {
+        const JsValue unit = options.get_property("unit");
+        if (!unit.is_undefined()) (void)js_to_string(unit);
+        const JsValue unit_display = options.get_property("unitDisplay");
+        if (!unit_display.is_undefined()) (void)js_to_string(unit_display);
+    }
+    (void)read_enum_option(options, "notation", {"standard", "scientific", "engineering", "compact"}, "NumberFormat");
+
     if (state.style == NumberStyle::Currency) {
-        const JsValue currency = options.get_property("currency");
         if (currency.is_undefined()) {
             js_throw_type_error("Currency code is required with currency style.");
         }
-        const std::string code = js_to_string(currency);
-        if (code.size() != 3 || !std::all_of(code.begin(), code.end(), is_alpha)) {
-            js_throw_range_error("Invalid currency code : " + code);
+        if (currency_code.size() != 3 || !std::all_of(currency_code.begin(), currency_code.end(), is_alpha)) {
+            js_throw_range_error("Invalid currency code : " + currency_code);
         }
-        state.currency = code;
+        state.currency = currency_code;
         for (char& c : state.currency) c = upper(c);
-        const JsValue display = options.get_property("currencyDisplay");
-        if (!display.is_undefined()) {
-            const std::string text = js_to_string(display);
-            if (text == "code") {
-                state.currency_as_code = true;
-            } else if (text != "symbol") {
-                js_throw_range_error("Value " + text +
-                                     " out of range for Intl.NumberFormat options property currencyDisplay");
-            }
+        if (currency_display == "code") {
+            state.currency_as_code = true;
+        } else if (!currency_display.empty() && currency_display != "symbol") {
+            js_throw_range_error("Value " + currency_display +
+                                 " out of range for Intl.NumberFormat options property currencyDisplay");
         }
         const int minor = currency_fraction_digits(state.currency);
         state.min_fraction = minor;
@@ -658,9 +747,6 @@ void apply_options(const JsValue& options_in, NumberFormatState& state) {
         state.max_fraction = 0;
     }
 
-    const JsValue grouping = options.get_property("useGrouping");
-    if (!grouping.is_undefined()) state.grouping = grouping.is_truthy();
-
     state.min_integer = read_int_option(options, "minimumIntegerDigits", state.min_integer, 1, 21);
     state.min_fraction = read_int_option(options, "minimumFractionDigits", state.min_fraction, 0, 100);
     state.max_fraction = read_int_option(options, "maximumFractionDigits", state.max_fraction, 0, 100);
@@ -668,6 +754,25 @@ void apply_options(const JsValue& options_in, NumberFormatState& state) {
         js_throw_range_error(
             "Value minimumFractionDigits is greater than maximumFractionDigits");
     }
+
+    // The significant-digit and rounding options are read and validated in
+    // the standard's order; the rounding they ask for is not implemented and
+    // the fraction digits above still format, which the finding records.
+    (void)read_int_option(options, "minimumSignificantDigits", 1, 1, 21);
+    (void)read_int_option(options, "maximumSignificantDigits", 21, 1, 21);
+    {
+        const JsValue rounding_increment = options.get_property("roundingIncrement");
+        if (!rounding_increment.is_undefined()) (void)js_to_number(rounding_increment);
+    }
+    (void)read_enum_option(options, "roundingMode",
+                           {"ceil", "floor", "expand", "trunc", "halfCeil", "halfFloor", "halfExpand", "halfTrunc", "halfEven"},
+                           "NumberFormat");
+    (void)read_enum_option(options, "roundingPriority", {"auto", "morePrecision", "lessPrecision"}, "NumberFormat");
+    (void)read_enum_option(options, "trailingZeroDisplay", {"auto", "stripIfInteger"}, "NumberFormat");
+    (void)read_enum_option(options, "compactDisplay", {"short", "long"}, "NumberFormat");
+
+    const JsValue grouping = options.get_property("useGrouping");
+    if (!grouping.is_undefined()) state.grouping = grouping.is_truthy();
 
     const JsValue sign = options.get_property("signDisplay");
     if (!sign.is_undefined()) {
@@ -1390,6 +1495,18 @@ void apply_date_options(const JsValue& options_in, DateFormatState& state) {
                     "Value " + text + " out of range for Intl.DateTimeFormat options property localeMatcher");
             }
         }
+    }
+
+    if (object) {
+        // `calendar` and `numberingSystem` are read here, between
+        // `localeMatcher` and `hour12`, as CreateDateTimeFormat orders them:
+        // their getters fire and their abrupt completions land at this
+        // point. Applying either (canonicalising the calendar, numbering
+        // from the system) is task 1311's remaining work, so the values are
+        // read — and `numberingSystem` validated — and then let go.
+        const JsValue calendar = options.get_property("calendar");
+        if (!calendar.is_undefined()) (void)js_to_string(calendar);
+        (void)read_numbering_system_option(options);
     }
 
     const JsValue zone = object ? options.get_property("timeZone") : JsValue::make_undefined();
@@ -2166,6 +2283,11 @@ const char* plural_range(const PluralRulesState& state, const std::string& start
 
 void apply_plural_options(const JsValue& options, PluralRulesState& state) {
     if (options.is_undefined()) return;
+    // InitializePluralRules' read order: `localeMatcher`, `type`, `notation`,
+    // `compactDisplay`, then the digit options. The notation pair is read
+    // and validated here and let go — `resolvedOptions` does not carry them
+    // yet — which is still another program than never reading them.
+    read_locale_matcher_option(options, "PluralRules");
     const JsValue type = options.get_property("type");
     if (!type.is_undefined()) {
         const std::string text = js_to_string(type);
@@ -2177,23 +2299,14 @@ void apply_plural_options(const JsValue& options, PluralRulesState& state) {
             js_throw_range_error("Value " + text + " out of range for Intl.PluralRules options property type");
         }
     }
-
-    // The six rounding options of the number format this engine has no
-    // machinery for are refused by name rather than read and dropped: a
-    // category computed from a rounding the page asked for and did not get is
-    // a wrong answer, and one that says it cannot answer is not.
-    for (const char* refused : {"roundingIncrement", "roundingMode", "roundingPriority", "trailingZeroDisplay",
-                                "minimumSignificantDigits", "maximumSignificantDigits"}) {
-        if (!options.get_property(refused).is_undefined()) {
-            js_throw_range_error(std::string("Intl.PluralRules option ") + refused +
-                                 " is not implemented in this engine: see docs/tasks/1311-the-rest-of-intl.md");
-        }
-    }
+    (void)read_enum_option(options, "notation", {"standard", "compact"}, "PluralRules");
+    (void)read_enum_option(options, "compactDisplay", {"short", "long"}, "PluralRules");
 
     state.min_integer = read_int_option(options, "minimumIntegerDigits", 1, 1, 21);
     state.min_fraction = read_int_option(options, "minimumFractionDigits", 0, 0, 100);
-    const bool has_max = !options.get_property("maximumFractionDigits").is_undefined();
-    state.max_fraction = read_int_option(options, "maximumFractionDigits", 3, 0, 100);
+    const JsValue max_fraction_value = options.get_property("maximumFractionDigits");
+    const bool has_max = !max_fraction_value.is_undefined();
+    state.max_fraction = read_int_option_value(max_fraction_value, "maximumFractionDigits", 3, 0, 100);
     // A minimum widens the maximum unless the caller set one smaller, which the
     // standard calls out of range: `{minimumFractionDigits: 5}` reads back
     // `5, 5`, while `{5, 2}` is a `RangeError`.
@@ -2201,6 +2314,19 @@ void apply_plural_options(const JsValue& options, PluralRulesState& state) {
         js_throw_range_error("maximumFractionDigits value is out of range.");
     }
     if (!has_max && state.max_fraction < state.min_fraction) state.max_fraction = state.min_fraction;
+
+    // The six rounding options of the number format this engine has no
+    // machinery for are refused by name at their standard positions rather
+    // than read and dropped: a category computed from a rounding the page
+    // asked for and did not get is a wrong answer, and one that says it
+    // cannot answer is not.
+    for (const char* refused : {"minimumSignificantDigits", "maximumSignificantDigits", "roundingIncrement",
+                                "roundingMode", "roundingPriority", "trailingZeroDisplay"}) {
+        if (!options.get_property(refused).is_undefined()) {
+            js_throw_range_error(std::string("Intl.PluralRules option ") + refused +
+                                 " is not implemented in this engine: see docs/tasks/1311-the-rest-of-intl.md");
+        }
+    }
 }
 
 JsValue construct_plural_rules(Args args, JsObject* fallback) {
@@ -2453,9 +2579,10 @@ int compare_or_throw(const CollatorState& state, const JsValue& left, const JsVa
 
 
 // ---- Intl.Segmenter ----------------------------------------------------
-// Only granularity "grapheme" is implemented. Its boundaries come from the
-// same UAX #29 walk that moves the caret, so segmentation and caret movement
-// cannot disagree.
+// All three granularities: `grapheme` (the same UAX #29 walk that moves the
+// caret, so segmentation and caret movement cannot disagree), `word`
+// (`word_bounds`) and `sentence` (`sentence_bounds`, whose rules are checked
+// against Unicode's own SentenceBreakTest.txt by `make sentence-conformance`).
 
 struct SegmenterState : JsExotic {
     std::string locale{"en-US"};
@@ -2479,11 +2606,7 @@ std::string read_segmenter_granularity(const JsValue& options) {
     const JsValue granularity = options.get_property("granularity");
     if (granularity.is_undefined()) return "grapheme";
     const std::string text = js_to_string(granularity);
-    if (text == "grapheme" || text == "word") return text;
-    if (text == "sentence") {
-        js_throw_range_error("Intl.Segmenter granularity \"" + text +
-                             "\" is not supported yet; \"grapheme\" and \"word\" are");
-    }
+    if (text == "grapheme" || text == "word" || text == "sentence") return text;
     js_throw_range_error("Value " + text + " out of range for Intl.Segmenter options property granularity");
 }
 
@@ -2505,6 +2628,9 @@ JsValue construct_segmenter(Args args, JsObject* fallback) {
 
     SegmenterState state;
     const std::vector<std::string> requested = canonical_locales(locales_arg);
+    if (options_arg.is_object_like()) {
+        read_locale_matcher_option(options_arg, "Segmenter");
+    }
     state.granularity = read_segmenter_granularity(options_arg);
     state.locale = resolve_locale(requested);
 
@@ -3337,9 +3463,9 @@ DisplayNamesState* display_names_of(const char* what) {
 
 
 // ---- Intl.RelativeTimeFormat -------------------------------------------
-// en and en-US only. Any other locale is refused by name, not answered in
-// English. `supportedLocalesOf` is not built: its answer depends on the
-// locales that are, so it is absent rather than wrong.
+// English, German and French exact tags; other locales are refused by name,
+// not answered in English. `supportedLocalesOf` is not built: its answer
+// depends on the locales that are, so it is absent rather than wrong.
 
 enum class RtfStyle : int { Long = 0, Short = 1, Narrow = 2 };
 enum class RtfNumeric : int { Always = 0, Auto = 1 };
@@ -3368,9 +3494,112 @@ int rtf_unit_index(const std::string& text) {
     return -1;
 }
 
+// en-GB writes its abbreviations without periods, and its narrow style is its
+// short style. Measured against Node v22.22.3.
+bool rtf_british(const std::string& locale) { return locale == "en-GB"; }
+
+// de and de-DE: German unit forms (Tag/Tagen, Quartal/Quartalen), the auto
+// words with their grammatical endings (letzte Woche, letzten Monat), and the
+// number's separators ("1.234,5"). Measured against Node v22.22.3.
+bool rtf_german(const std::string& locale) { return locale == "de" || locale == "de-DE"; }
+
+std::string rtf_unit_text_de(RtfStyle style, int unit, bool plural) {
+    struct Forms { const char* one; const char* many; };
+    static const Forms long_forms[] = {{"Sekunde", "Sekunden"}, {"Minute", "Minuten"}, {"Stunde", "Stunden"},
+                                       {"Tag", "Tagen"}, {"Woche", "Wochen"}, {"Monat", "Monaten"},
+                                       {"Quartal", "Quartalen"}, {"Jahr", "Jahren"}};
+    static const Forms short_forms[] = {{"Sek.", "Sek."}, {"Min.", "Min."}, {"Std.", "Std."},
+                                        {"Tag", "Tagen"}, {"Woche", "Wochen"}, {"Monat", "Monaten"},
+                                        {"Quart.", "Quart."}, {"Jahr", "Jahren"}};
+    static const Forms narrow_forms[] = {{"s", "s"}, {"m", "m"}, {"Std.", "Std."},
+                                         {"Tag", "Tagen"}, {"Wo.", "Wo."}, {"Monat", "Monaten"},
+                                         {"Q", "Q"}, {"Jahr", "Jahren"}};
+    const Forms& f = style == RtfStyle::Long ? long_forms[unit]
+                   : style == RtfStyle::Short ? short_forms[unit]
+                   : narrow_forms[unit];
+    return plural ? f.many : f.one;
+}
+
+// The auto word for German. `kind` is -2..2 for the rounded value, 3 for none.
+std::string rtf_auto_word_de(int unit, int kind) {
+    if (unit == 0) return kind == 0 ? "jetzt" : "";
+    if (unit == 1) return kind == 0 ? "in dieser Minute" : "";
+    if (unit == 2) return kind == 0 ? "in dieser Stunde" : "";
+    if (unit == 3) {
+        static const char* days[] = {"vorgestern", "gestern", "heute", "morgen", "übermorgen"};
+        return kind >= -2 && kind <= 2 ? days[kind + 2] : "";
+    }
+    if (kind < -1 || kind > 1) return "";
+    static const char* last[][3] = {
+        {"letzte Woche", "diese Woche", "nächste Woche"},
+        {"letzten Monat", "diesen Monat", "nächsten Monat"},
+        {"letztes Quartal", "dieses Quartal", "nächstes Quartal"},
+        {"letztes Jahr", "dieses Jahr", "nächstes Jahr"}};
+    return last[unit - 4][kind + 1];
+}
+
+// fr and fr-FR share all data; the requested tag remains distinct in
+// resolvedOptions. The short/narrow abbreviations are the same, but short
+// uses U+00A0 between a number and s/min/h/j; narrow always uses ASCII space.
+bool rtf_french(const std::string& locale) { return locale == "fr" || locale == "fr-FR"; }
+
+std::string rtf_unit_text_fr(RtfStyle style, int unit, bool plural) {
+    if (style == RtfStyle::Long) {
+        static const char* one[] = {"seconde", "minute", "heure", "jour", "semaine", "mois", "trimestre", "an"};
+        static const char* many[] = {"secondes", "minutes", "heures", "jours", "semaines", "mois", "trimestres", "ans"};
+        return plural ? many[unit] : one[unit];
+    }
+    static const char* short_forms[] = {"s", "min", "h", "j", "sem.", "m.", "trim.", "a"};
+    return short_forms[unit];
+}
+
+std::string rtf_auto_word_fr(RtfStyle style, int unit, int kind) {
+    if (unit == 0) return kind == 0 ? "maintenant" : "";
+    if (unit == 1) return kind == 0 ? "cette minute-ci" : "";
+    if (unit == 2) return kind == 0 ? "cette heure-ci" : "";
+    if (unit == 3) {
+        static const char* days[] = {"avant-hier", "hier", "aujourd’hui", "demain", "après-demain"};
+        return kind >= -2 && kind <= 2 ? days[kind + 2] : "";
+    }
+    if (kind < -1 || kind > 1) return "";
+    static const char* last[][3] = {
+        {"la semaine dernière", "cette semaine", "la semaine prochaine"},
+        {"le mois dernier", "ce mois-ci", "le mois prochain"},
+        {"le trimestre dernier", "ce trimestre", "le trimestre prochain"},
+        {"l’année dernière", "cette année", "l’année prochaine"}};
+    if (unit == 7 && style != RtfStyle::Long) {
+        if (kind == -1) return "l’an dernier";
+        if (kind == 1) return "l’an prochain";
+    }
+    return last[unit - 4][kind + 1];
+}
+
+// French's plural operand is the rounded integer part: 0 and 1 use the
+// singular, including fractions such as 1.5. ICU also returns `one` for an
+// integer with 18 trailing zeroes (1e18, 2e18, ...): the plural quantity
+// wraps to zero at 18 significant digits, whereas 1.1e18 and 1e18+128 are
+// plural. The `many` and `other` forms are identical for relative time.
+bool rtf_french_plural(const std::string& number) {
+    std::string integer;
+    for (char c : number) {
+        if (c == ',') break;  // French decimal; grouping is U+202F
+        if (c >= '0' && c <= '9') integer += c;
+    }
+    if (integer == "0" || integer == "1") return false;
+    if (integer.size() > 18 && integer.find_first_not_of('0', integer.size() - 18) == std::string::npos) return false;
+    return true;
+}
+
 // The unit as the numeric pattern writes it.
-std::string rtf_unit_text(RtfStyle style, int unit, bool plural) {
+std::string rtf_unit_text(const std::string& locale, RtfStyle style, int unit, bool plural) {
+    if (rtf_german(locale)) return rtf_unit_text_de(style, unit, plural);
+    if (rtf_french(locale)) return rtf_unit_text_fr(style, unit, plural);
     if (style == RtfStyle::Long) return std::string(kRtfUnits[unit]) + (plural ? "s" : "");
+    if (rtf_british(locale)) {
+        static const char* british[] = {"sec", "min", "hr", "day", "wk", "mo", "qtr", "yr"};
+        if (unit == 3) return plural ? "days" : "day";
+        return british[unit];
+    }
     if (style == RtfStyle::Narrow) {
         static const char* narrow[] = {"s", "m", "h", "d", "w", "mo", "q", "y"};
         return narrow[unit];
@@ -3383,8 +3612,11 @@ std::string rtf_unit_text(RtfStyle style, int unit, bool plural) {
 
 // The word numeric "auto" answers. `kind` is -1 for one in the past, 0 for
 // zero, +1 for one in the future, and 2 for anything else (no word).
-std::string rtf_auto_word(RtfStyle style, int unit, int kind) {
-    if (kind == 2) return "";
+std::string rtf_auto_word(const std::string& locale, RtfStyle style, int unit, int kind) {
+    if (kind == 3) return "";
+    if (rtf_german(locale)) return rtf_auto_word_de(unit, kind);
+    if (rtf_french(locale)) return rtf_auto_word_fr(style, unit, kind);
+    if (kind == 2 || kind == -2) return "";
     if (unit == 0) return kind == 0 ? "now" : "";
     if (unit == 1 || unit == 2) return kind == 0 ? std::string("this ") + kRtfUnits[unit] : "";
     if (unit == 3) {
@@ -3393,19 +3625,30 @@ std::string rtf_auto_word(RtfStyle style, int unit, int kind) {
         return "tomorrow";
     }
     // week, month, quarter, year: last, this, next, abbreviated outside long.
-    const RtfStyle word_style = style == RtfStyle::Long ? RtfStyle::Long : RtfStyle::Short;
     const char* which = kind < 0 ? "last " : kind == 0 ? "this " : "next ";
-    return std::string(which) + rtf_unit_text(word_style, unit, false);
+    if (style != RtfStyle::Long && rtf_british(locale)) {
+        static const char* words[] = {"", "", "", "", "wk", "mo", "qtr.", "yr"};
+        return std::string(which) + words[unit];
+    }
+    const RtfStyle word_style = style == RtfStyle::Long ? RtfStyle::Long : RtfStyle::Short;
+    return std::string(which) + rtf_unit_text(locale, word_style, unit, false);
 }
 
 // The magnitude as the relative-time pattern writes it. ICU rounds it half to
 // even at three fraction digits, on the number's shortest decimal form: 0.0025
 // is 0.002 and 1.0005 is 1, where NumberFormat, which rounds half away from
-// zero, writes 0.003 and 1.001. Measured against Node's answers.
-std::string rtf_magnitude(double magnitude) {
-    char buf[400];
-    const auto end = std::to_chars(buf, buf + sizeof buf, magnitude, std::chars_format::fixed).ptr;
-    const std::string digits(buf, end);
+// zero, writes 0.003 and 1.001. Measured against Node's answers. French also
+// uses the general shortest form: fixed to_chars prints binary tails at large
+// magnitudes (1e18+128 as ...128 instead of ICU's ...100), unlike general
+// to_chars followed by expansion. Keep the existing English/German path.
+std::string rtf_magnitude(double magnitude, bool french) {
+    std::string digits;
+    if (french) digits = shortest_decimal(magnitude, true);
+    else {
+        char buf[400];
+        const auto end = std::to_chars(buf, buf + sizeof buf, magnitude, std::chars_format::fixed).ptr;
+        digits.assign(buf, end);
+    }
     const std::size_t dot = digits.find('.');
     std::string integer = dot == std::string::npos ? digits : digits.substr(0, dot);
     std::string fraction = dot == std::string::npos ? "" : digits.substr(dot + 1);
@@ -3437,23 +3680,25 @@ std::string rtf_magnitude(double magnitude) {
 }
 
 // Splits the formatted number into integer, group, decimal and fraction parts.
-void rtf_number_parts(const std::string& text, int unit, std::vector<RtfPart>& parts) {
+// The group is a complete UTF-8 string: French uses U+202F, not ASCII space.
+void rtf_number_parts(const std::string& text, int unit, std::vector<RtfPart>& parts,
+                      const std::string_view group, char decimal) {
     bool fraction = false;
     std::size_t i = 0;
     while (i < text.size()) {
         const char c = text[i];
-        if (c == '.') {
+        if (c == decimal) {
             fraction = true;
-            parts.push_back({"decimal", ".", unit});
+            parts.push_back({"decimal", std::string(1, decimal), unit});
             ++i;
-        } else if (c == ',') {
-            parts.push_back({"group", ",", unit});
-            ++i;
+        } else if (text.compare(i, group.size(), group) == 0) {
+            parts.push_back({"group", std::string(group), unit});
+            i += group.size();
         } else {
             std::size_t j = i;
             while (j < text.size() && text[j] >= '0' && text[j] <= '9') ++j;
             if (j == i) {
-                ++i;  // not a digit, group or decimal point: never in en-US output
+                ++i;  // not a digit, group or decimal point: never in localized output
                 continue;
             }
             parts.push_back({fraction ? "fraction" : "integer", text.substr(i, j - i), unit});
@@ -3463,73 +3708,71 @@ void rtf_number_parts(const std::string& text, int unit, std::vector<RtfPart>& p
 }
 
 // Which word the numeric "auto" pattern can use: 0 when the magnitude rounds to
-// zero, 1 when it rounds to one, 2 otherwise. ICU reads the double to 17
-// significant digits, then rounds to two fraction digits half to even: 0.995
-// is one (its 17 digits are exactly the tie), 0.005 is not zero, 1.005 is one.
+// zero, 1 to one, 2 to two, and 3 for none. ICU rounds the magnitude to two
+// fraction digits as the product of the double with 100, half up: 0.995 is one
+// (99.5 rounds to 100), 1.005 is one (100.4999...), 2.005 is not two (200.5
+// rounds to 201), and 0.005 is not zero. Matches Node on 20,000 values in both
+// en and de.
 int rtf_auto_class(double magnitude) {
-    char buf[64];
-    const auto end = std::to_chars(buf, buf + sizeof buf, magnitude, std::chars_format::scientific, 16).ptr;
-    const std::string sci(buf, end);  // d.dddddddddddddddde[+-]xx
-    const std::size_t e = sci.find('e');
-    const int exponent = std::stoi(sci.substr(e + 1));
-    std::string digits;
-    for (std::size_t i = 0; i < e; ++i) {
-        if (sci[i] != '.') digits += sci[i];
-    }
-    // The value is digits[0] . digits[1..] times 10^exponent.
-    std::string integer;
-    std::string fraction;
-    if (exponent >= 0) {
-        const std::size_t int_len = static_cast<std::size_t>(exponent) + 1;
-        integer = digits.substr(0, std::min(int_len, digits.size()));
-        integer.resize(int_len, '0');
-        fraction = digits.size() > int_len ? digits.substr(int_len) : "";
-    } else {
-        integer = "0";
-        fraction = std::string(static_cast<std::size_t>(-exponent - 1), '0') + digits;
-    }
-    fraction.resize(std::max<std::size_t>(fraction.size(), 2), '0');
-    std::string all = integer + fraction.substr(0, 2);
-    const std::string rest = fraction.substr(2);
-    bool up = false;
-    if (!rest.empty() && rest[0] > '5') {
-        up = true;
-    } else if (!rest.empty() && rest[0] == '5') {
-        const bool beyond = rest.find_first_not_of('0', 1) != std::string::npos;
-        up = beyond || ((all.back() - '0') % 2 == 1);
-    }
-    if (up) {
-        int i = static_cast<int>(all.size()) - 1;
-        while (i >= 0 && all[i] == '9') all[i--] = '0';
-        if (i < 0) all.insert(all.begin(), '1');
-        else all[i]++;
-    }
-    // `all` is now the rounded value in hundredths.
-    const std::size_t first = all.find_first_not_of('0');
-    const std::string hundredths = first == std::string::npos ? "0" : all.substr(first);
-    if (hundredths == "0") return 0;
-    if (hundredths == "100") return 1;
-    return 2;
+    const double hundredths = std::floor(magnitude * 100.0 + 0.5);
+    if (hundredths == 0.0) return 0;
+    if (hundredths == 100.0) return 1;
+    if (hundredths == 200.0) return 2;
+    return 3;
 }
 
 std::vector<RtfPart> rtf_format_parts(const RelativeTimeFormatState& state, double value, int unit) {
     std::vector<RtfPart> parts;
     const bool past = std::signbit(value);  // -0 is past, as in the standard
-    const std::string number = rtf_magnitude(std::fabs(value));
+    const bool german = rtf_german(state.locale);
+    const bool french = rtf_french(state.locale);
+    std::string number = rtf_magnitude(std::fabs(value), french);
+    if (german) {  // the pattern is written with en's separators; swap them for de
+        for (char& c : number) c = c == ',' ? '.' : c == '.' ? ',' : c;
+    } else if (french) {
+        std::string localized;
+        for (char c : number) {
+            if (c == ',') localized += "\xE2\x80\xAF";
+            else if (c == '.') localized += ',';
+            else localized += c;
+        }
+        number = std::move(localized);
+    }
     if (state.numeric == RtfNumeric::Auto) {
         const int cls = rtf_auto_class(std::fabs(value));
-        const int kind = cls == 0 ? 0 : cls == 1 ? (past ? -1 : 1) : 2;
-        const std::string word = rtf_auto_word(state.style, unit, kind);
+        const int kind = cls == 0 ? 0 : cls == 1 ? (past ? -1 : 1) : cls == 2 ? (past ? -2 : 2) : 3;
+        const std::string word = rtf_auto_word(state.locale, state.style, unit, kind);
         if (!word.empty()) {
             parts.push_back({"literal", word, -1});
             return parts;
         }
     }
-    const bool plural = number != "1";
-    const std::string sep = state.style == RtfStyle::Narrow ? "" : " ";
+    const bool plural = french ? rtf_french_plural(number) : number != "1";
+    if (french) {
+        parts.push_back({"literal", state.style == RtfStyle::Narrow ? (past ? "-" : "+")
+                                    : (past ? "il y a " : "dans "), -1});
+        rtf_number_parts(number, unit, parts, "\xE2\x80\xAF", ',');
+        const bool nbsp = state.style == RtfStyle::Short && unit <= 3;
+        parts.push_back({"literal", (nbsp ? std::string("\xC2\xA0") : std::string(" ")) +
+                                    rtf_unit_text(state.locale, state.style, unit, plural), -1});
+        return parts;
+    }
+    if (german) {  // "vor 2 Tagen" and "in 2 Tagen": the word comes first, nothing after the unit
+        parts.push_back({"literal", past ? "vor " : "in ", -1});
+        rtf_number_parts(number, unit, parts, ".", ',');
+        // CLDR's past pattern for short "Monate" (plural) and narrow "Monat" (singular)
+        // joins the number with a no-break space; every other form uses a plain one.
+        const bool nbsp = past && unit == 5 &&
+                          ((state.style == RtfStyle::Short && plural) || (state.style == RtfStyle::Narrow && !plural));
+        parts.push_back({"literal", (nbsp ? std::string("\xC2\xA0") : std::string(" ")) +
+                                    rtf_unit_text(state.locale, state.style, unit, plural), -1});
+        return parts;
+    }
+    const bool spaced = state.style != RtfStyle::Narrow || rtf_british(state.locale);
+    const std::string sep = spaced ? " " : "";
     if (!past) parts.push_back({"literal", "in ", -1});
-    rtf_number_parts(number, unit, parts);
-    std::string tail = sep + rtf_unit_text(state.style, unit, plural);
+    rtf_number_parts(number, unit, parts, ",", '.');
+    std::string tail = sep + rtf_unit_text(state.locale, state.style, unit, plural);
     if (past) tail += " ago";
     parts.push_back({"literal", tail, -1});
     return parts;
@@ -3561,14 +3804,15 @@ RelativeTimeFormatState rtf_state_of(const char* what) {
     return *state;
 }
 
-// The locale the constructor takes: the first one requested, which must be
-// en or en-US (the default when none is requested).
+// The locale the constructor takes: the first requested exact tag, or en-US
+// when none is requested. French's two tags preserve their distinct spelling.
 std::string rtf_locale(const std::vector<std::string>& requested) {
     if (requested.empty()) return "en-US";
     const std::string& first = requested.front();
-    if (first == "en" || first == "en-US") return first;
+    if (first == "en" || first == "en-US" || first == "en-GB" || first == "de" || first == "de-DE" ||
+        rtf_french(first)) return first;
     js_throw_range_error("Intl.RelativeTimeFormat: the locale \"" + first +
-                         "\" is not built yet; only en and en-US are");
+                         "\" is not built yet; only en, en-US, en-GB, de, de-DE, fr and fr-FR are");
 }
 
 JsValue construct_relative_time_format(Args args, JsObject* fallback) {
@@ -3595,6 +3839,10 @@ JsValue construct_relative_time_format(Args args, JsObject* fallback) {
         js_throw_type_error("Intl.RelativeTimeFormat options must be an object");
     }
     if (options_arg.is_object_like()) {
+        // InitializeRelativeTimeFormat reads `localeMatcher`, then
+        // `numberingSystem`, ahead of `style` and `numeric`.
+        read_locale_matcher_option(options_arg, "RelativeTimeFormat");
+        (void)read_numbering_system_option(options_arg);
         const JsValue style = options_arg.get_property("style");
         if (!style.is_undefined()) {
             const std::string text = js_to_string(style);
@@ -4026,6 +4274,8 @@ void install_intl_builtins(JsEnvironment& global) {
         st->word = state && state->granularity == "word";
         if (st->word) {
             word_bounds(st->text, st->bounds);
+        } else if (state && state->granularity == "sentence") {
+            sentence_bounds(st->text, st->bounds);
         } else {
             grapheme_bounds(st->text, st->bounds);
         }

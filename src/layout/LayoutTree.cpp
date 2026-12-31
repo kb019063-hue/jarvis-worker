@@ -709,16 +709,78 @@ std::shared_ptr<LayoutBox> blockified_element_item(const std::shared_ptr<LayoutB
 // Whether the element's inline box is the only box of its element among a
 // container's children. `split_inline_box_around_blocks` gives an inline
 // element that contains a block-level child several boxes — the inline
-// pieces beside the blocks — and those are not one item here: the piece and
-// its siblings stay what they were, which is what they were before this
-// blockification existed, rather than becoming several block items where
-// the browser lays one.
+// pieces beside the lifted blocks — and those are gathered back into one
+// item by `split_item_element`/`blockified_split_element_item` below
+// (Phase 1631); this asks only whether what is left is the unsplit case
+// `blockified_element_item` above handles.
 bool inline_box_is_its_element_only_box(const std::shared_ptr<LayoutBox>& inline_box,
                                         const std::vector<std::shared_ptr<LayoutBox>>& siblings) {
     for (const auto& other : siblings) {
         if (other && other != inline_box && other->node == inline_box->node) return false;
     }
     return true;
+}
+
+// The inline element of a flex or grid container a child box belongs to
+// through the split of `split_inline_box_around_blocks` (Phase 1631): an
+// inline piece of the element, or a block-level descendant the split lifted
+// beside the pieces. The element is the ancestor-or-self of the box's node
+// whose own parent is the container's element. A genuine block child of the
+// container answers null (it is its own item, its parent the container),
+// and so does a box of a descendant of a block item, which is never a child
+// of the container to begin with. Out-of-flow and floated boxes are not
+// lifted by the split and are no part of the item.
+std::shared_ptr<Element> split_item_element(const std::shared_ptr<LayoutBox>& container,
+                                            const std::shared_ptr<LayoutBox>& ch) {
+    if (!container || !container->node || !container->node->is_element() ||
+        !ch || !ch->node || !ch->node->is_element() || !ch->style ||
+        ch->style->is_out_of_flow() || ch->style->is_floated()) {
+        return nullptr;
+    }
+    for (auto anc = ch->node; anc; anc = anc->parent()) {
+        if (anc == container->node) return nullptr;
+        if (anc->parent() != container->node) continue;
+        if (anc == ch->node) {
+            // The box itself: only an inline piece carries its element here.
+            if (ch->box_type == BoxType::InlineNode && ch->style->is_inline()) {
+                return std::static_pointer_cast<Element>(anc);
+            }
+            return nullptr;
+        }
+        // A lifted descendant: the ancestor is the item's element. That it
+        // was an inline box is settled by a piece of it in the same run,
+        // which `blockified_split_element_item` requires.
+        return std::static_pointer_cast<Element>(anc);
+    }
+    return nullptr;
+}
+
+// One flex or grid item for a split inline element and the lifted blocks
+// beside its pieces: the element's own style with `display: block` (as
+// `blockified_element_item`), its pieces inside it shedding the box model
+// the item carries, and the in-flow run between the blocks wrapped as a
+// block container's mixed children are (`normalize_block_children`), so the
+// text stands as line boxes above and below the blocks. Phase 1631: before
+// this, the pieces and the lifted block were separate items in a row —
+// `<span>before<div style="height:30px">in</div>after</span>` of an
+// inline-flex was three items 78.27px wide and 30px high, where the browser
+// lays one item 54px high (the two 12px lines and the block).
+std::shared_ptr<LayoutBox> blockified_split_element_item(
+        const std::shared_ptr<LayoutBox>& piece,
+        const std::vector<std::shared_ptr<LayoutBox>>& run,
+        ComputedStylePool& pool) {
+    ComputedStyle item_style = *piece->style;
+    item_style.display = Display::Block;
+    SharedComputedStyle interned = pool.intern(std::move(item_style));
+    auto item = LayoutBox::create_block(piece->node, interned);
+    for (const auto& ch : run) {
+        if (ch && ch->node == piece->node && ch->box_type == BoxType::InlineNode && ch->style) {
+            ch->style = pool.inherited_only(ch->style, Display::Inline);
+        }
+        item->append_child(ch);
+    }
+    normalize_block_children(item, item->style, pool);
+    return item;
 }
 
 // CSS Flexbox 1 §4 and CSS Grid 1 §4: each in-flow child of a flex or grid
@@ -759,6 +821,54 @@ void normalize_flex_or_grid_children(const std::shared_ptr<LayoutBox>& box,
     bool preceded_by_kept_text = false;
     bool changed = false;
 
+    // An inline element child split around block-level descendants
+    // (`split_inline_box_around_blocks`) stands among the container's
+    // children as its inline pieces with the lifted blocks between and
+    // around them. Gather each such run — consecutive boxes of one element
+    // (`split_item_element`) holding at least one of its pieces — back into
+    // the one blockified item it is in the browser (Phase 1631), before the
+    // walk below items what is left. Three separate children that merely
+    // stand in a row (`<span>before</span><div>…</div><span>after</span>`)
+    // are not gathered: the block's parent is the container, so it belongs
+    // to no inline element's run.
+    {
+        std::vector<std::shared_ptr<LayoutBox>> gathered;
+        gathered.reserve(box->children.size());
+        for (std::size_t i = 0; i < box->children.size();) {
+            const auto& ch = box->children[i];
+            const auto element = split_item_element(box, ch);
+            std::size_t j = i + 1;
+            std::shared_ptr<LayoutBox> piece = nullptr;
+            if (element) {
+                if (ch->node == element && ch->box_type == BoxType::InlineNode) piece = ch;
+                while (j < box->children.size() &&
+                       split_item_element(box, box->children[j]) == element) {
+                    const auto& next = box->children[j];
+                    if (!piece && next->node == element &&
+                        next->box_type == BoxType::InlineNode) {
+                        piece = next;
+                    }
+                    ++j;
+                }
+            }
+            if (piece && j > i + 1) {
+                const std::vector<std::shared_ptr<LayoutBox>> run(
+                    box->children.begin() + static_cast<std::ptrdiff_t>(i),
+                    box->children.begin() + static_cast<std::ptrdiff_t>(j));
+                gathered.push_back(blockified_split_element_item(piece, run, pool));
+                changed = true;
+                i = j;
+                continue;
+            }
+            gathered.push_back(ch);
+            ++i;
+        }
+        if (changed) {
+            box->children = std::move(gathered);
+            for (auto& ch : box->children) ch->parent = box;
+        }
+    }
+
     for (const auto& ch : box->children) {
         const bool is_text = ch && ch->style && ch->box_type == BoxType::TextNode &&
                              !ch->style->is_out_of_flow();
@@ -767,9 +877,10 @@ void normalize_flex_or_grid_children(const std::shared_ptr<LayoutBox>& box,
             // (CSS Display 3 §2.7): Chromium 158 gives the `span` of
             // `nav { display: flex }` a 24x12 rectangle and `display: block`.
             // Out of flow or floated, it is not an item; its box stays what
-            // it was. A split element's pieces are not items of their own
-            // (`inline_box_is_its_element_only_box`), and a `br` or a `wbr`
-            // stays in the run of text (`element_stays_in_the_text_run`).
+            // it was. A split element's pieces and lifted blocks were
+            // gathered into one item above (`blockified_split_element_item`),
+            // so what reaches here is an unsplit element, and a `br` or a
+            // `wbr` stays in the run of text (`element_stays_in_the_text_run`).
             if (ch && ch->node && ch->box_type == BoxType::InlineNode && ch->style &&
                 ch->style->is_inline() && !ch->style->is_out_of_flow() && !ch->style->is_floated() &&
                 !element_stays_in_the_text_run(ch->node) &&

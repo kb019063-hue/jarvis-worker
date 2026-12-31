@@ -19,10 +19,11 @@ TEST(getcomputedstyle_with_many_container_rules) {
     const std::string BLUE = "rgb(0, 0, 255)";
     const std::string RED = "rgb(255, 0, 0)";
     // What the cascade that paints leaves on the text of an element no rule
-    // gives a colour: the user-agent sheet's `rgb(34, 34, 34)`. The suite's
-    // pages give every `div` `rgb(0, 0, 0)` of its own, and then this is what
-    // the cascade answers.
-    const std::string PAINTED_NONE = "rgb(34, 34, 34)";
+    // gives a colour: the initial `rgb(0, 0, 0)`, the same the browser and
+    // `getComputedStyle` answer (Phase 1481 removed the UA sheet's invented
+    // `#222222` body floor). The suite's pages give every `div` `rgb(0, 0, 0)`
+    // of its own, and then this is what the cascade answers.
+    const std::string PAINTED_NONE = "rgb(0, 0, 0)";
 
     int wrong = 0;
     const auto check = [&](const std::string& what, const std::string& got, const std::string& want) {

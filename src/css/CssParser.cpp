@@ -92,7 +92,6 @@ CssVarScan scan_functions(std::string_view text, bool inside_url) {
             }
             continue;
         }
-        if (c == '\\') { i += (i + 1 < text.size()) ? 2 : 1; continue; }
         if (c == ')' || c == ']' || c == '}') {
             if (depth > 0) --depth;
             else stray_close = true;
@@ -100,14 +99,25 @@ CssVarScan scan_functions(std::string_view text, bool inside_url) {
             continue;
         }
         if (c == '(' || c == '[' || c == '{') { ++depth; ++i; continue; }
-        if (!(c == '-' || c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) { ++i; continue; }
-        const std::size_t start = i;
-        while (i < text.size()) {
-            if (name_char(text[i])) { ++i; continue; }
-            if (text[i] == '\\') { i += css_escape_length(text, i); continue; }
-            break;
+        // A number takes the letters after it as its unit, and an at-keyword or a hash
+        // carries a name of its own: `1var(x)`, `@var(x)` and `#var(x)` hold no
+        // reference, whatever the three letters written inside them read as.
+        if (c == '@' || c == '#') {
+            ++i;
+            (void)css_consume_ident(text, i);
+            continue;
         }
-        const std::string name = ascii_lower(std::string(text.substr(start, i - start)));
+        if (std::isdigit(static_cast<unsigned char>(c)) != 0 ||
+            (c == '.' && i + 1 < text.size() &&
+             std::isdigit(static_cast<unsigned char>(text[i + 1])))) {
+            css_consume_number(text, i);
+            continue;
+        }
+        if (!css_opens_ident(text, i)) { ++i; continue; }
+        // The one reader of a name, escapes and all: `\76 ar(x)` is `var(x)`, and
+        // `V\41R(x)` is `VAR(x)`, which is the same reference spelled another way
+        // (CSS Syntax 3 §4.3.4, §4.3.8).
+        const std::string name = css_consume_ident(text, i);
         if (i >= text.size() || text[i] != '(') continue;
         // A function: find its argument's text, to its close or to the end.
         const std::size_t open = i + 1;
@@ -1451,7 +1461,7 @@ bool supports_length_value(std::string_view v) {
         "min-content", "max-content", "fit-content"};
     if (keywords.count(lower)) return true;
     if (lower.rfind("fit-content(", 0) == 0 || lower.rfind("calc(", 0) == 0 ||
-        lower.rfind("var(", 0) == 0 || lower.rfind("env(", 0) == 0 ||
+        css_begins_with_variable_call(v) || lower.rfind("env(", 0) == 0 ||
         lower.rfind("min(", 0) == 0 || lower.rfind("max(", 0) == 0 ||
         lower.rfind("clamp(", 0) == 0 ||
         // `attr()` substitutes a length wherever one is written, and both
@@ -2712,50 +2722,16 @@ std::size_t first_argument(std::string_view text, std::size_t from) {
     return i;
 }
 
-/// The character an escape at `i` stands for, and `i` moved just past it. A hex
-/// escape takes up to six digits and one whitespace after them, which is
-/// whitespace the page wrote to end the digits and not a character of the name —
-/// the reason `foo\2d var(` is the one function `foo-var` rather than a name
-/// ending in `var` (CSS Syntax 3 §4.3.4).
-char decoded_escape(std::string_view text, std::size_t& i) {
-    ++i;  // past the backslash
-    if (i >= text.size()) return 0;
-    const unsigned char first = static_cast<unsigned char>(text[i]);
-    if (std::isxdigit(first)) {
-        unsigned long code = 0;
-        int digits = 0;
-        while (i < text.size() && digits < 6 && std::isxdigit(static_cast<unsigned char>(text[i]))) {
-            const unsigned char c = static_cast<unsigned char>(text[i]);
-            const unsigned long digit = std::isdigit(c) ? c - '0'
-                                          : static_cast<unsigned char>(std::tolower(c)) - 'a' + 10;
-            code = code * 16 + digit;
-            ++i; ++digits;
-        }
-        if (i < text.size() && (text[i] == ' ' || text[i] == '\t' || text[i] == '\n' ||
-                                text[i] == '\r' || text[i] == '\f')) ++i;
-        // A code point outside the name characters is a name character of its own
-        // to the scanner, and no `var` either way; `-` keeps the run reading as an
-        // ident, which is all this call has to say about it.
-        return code >= 0x20 && code <= 0x7e ? static_cast<char>(code) : '-';
-    }
-    const char out = text[i];
-    ++i;
-    return out;
-}
-
-/// The name of the function the `(` at `open` closes, lowercased and with its
-/// escapes taken apart, read forward from `start` — where the ident token in front
-/// of the bracket began. Forward, because an escape cannot be read backwards:
-/// `a\var()` is the function `avar`, and only a walk from the start of the token
-/// knows that the backslash belongs to the name and does not end it.
+/// The name of the function the `(` at `open` closes, read forward from `start` —
+/// where the ident token in front of the bracket began. Forward, because an escape
+/// cannot be read backwards: `a\var()` is the function `avar`, and only a walk from
+/// the start of the token knows that the backslash belongs to the name and does not
+/// end it. The walk is `css_consume_ident`'s, the one reader of a name this
+/// repository has, and it returns nothing when the run did not end at the bracket.
 std::string function_name(std::string_view text, std::size_t open, std::size_t start) {
-    std::string name;
-    for (std::size_t i = start; i < open;) {
-        if (text[i] == '\\') { name += decoded_escape(text, i); continue; }
-        name += static_cast<char>(std::tolower(static_cast<unsigned char>(text[i])));
-        ++i;
-    }
-    return name;
+    std::size_t i = start;
+    std::string name = css_consume_ident(text, i);
+    return i == open ? name : std::string();
 }
 
 /// Whether the `(` at `open` opens a `var(` call, and where that call's first
@@ -2787,7 +2763,7 @@ bool variable_call_invalid(std::string_view text) {
             // and `foo\2d var()` are the functions `avar` and `foo-var`. And `\;`
             // is a semicolon character, not the one that ends a value.
             if (name_start == std::string_view::npos) name_start = i;
-            decoded_escape(text, i);
+            (void)css_consume_ident(text, i);
             continue;
         }
         if (c == '"' || c == '\'' || c == '/') {
@@ -2797,6 +2773,24 @@ bool variable_call_invalid(std::string_view text) {
                 name_start = std::string_view::npos;
                 continue;
             }
+        }
+        // An at-keyword and a hash take the letters after them into a token of their
+        // own, and a number takes them as its unit: the bracket after `@var`, `#var`
+        // or `1var` opens a block, not a function called `var` (CSS Syntax 3 §4.2.1,
+        // §4.3.1). Measured: `--x: @var(a; b)` and `--x: #var(a; b)` are kept by both
+        // references, and `--x: 1var(a; b)` is kept, while `--x: var(a; b)` is not.
+        if (c == '@' || c == '#') {
+            ++i;
+            (void)css_consume_ident(text, i);
+            name_start = std::string_view::npos;
+            continue;
+        }
+        if (std::isdigit(static_cast<unsigned char>(c)) != 0 ||
+            (c == '.' && i + 1 < text.size() &&
+             std::isdigit(static_cast<unsigned char>(text[i + 1])))) {
+            css_consume_number(text, i);
+            name_start = std::string_view::npos;
+            continue;
         }
         if (c == '(' || c == '[' || c == '{') {
             std::size_t argument = i;

@@ -8,6 +8,8 @@
 #include "litebird/render/OggContainer.hpp"
 #include "litebird/render/WebmContainer.hpp"
 #include "litebird/render/Mp3Container.hpp"
+#include "litebird/render/MpegTsContainer.hpp"
+#include "litebird/render/MpegPsContainer.hpp"
 #include "litebird/render/Av1Decoder.hpp"
 #include "litebird/render/ImageDecoder.hpp"
 #include "litebird/render/SvgRenderer.hpp"
@@ -78,7 +80,7 @@ int main(int argc, char** argv) {
     const std::string mode = argv[1];
 
     if (mode == "--fuzz-batch") {
-        // Usage: media_check --fuzz-batch <jpeg|gif|webp|vp8|avif|mp4|ogg|webm|mp3|svg> <file1> [file2 ...]
+        // Usage: media_check --fuzz-batch <jpeg|gif|webp|vp8|avif|mp4|ogg|webm|mp3|ts|svg> <file1> [file2 ...]
         if (argc < 4) return 2;
         const std::string kind = argv[2];
         for (int i = 3; i < argc; ++i) {
@@ -121,6 +123,10 @@ int main(int argc, char** argv) {
                 (void)litebird::WebmContainer::parse(b.data(), b.size());
             } else if (kind == "mp3") {
                 (void)litebird::Mp3Container::parse(b.data(), b.size());
+            } else if (kind == "ts") {
+                (void)litebird::MpegTsContainer::parse(b.data(), b.size());
+            } else if (kind == "ps") {
+                (void)litebird::MpegPsContainer::parse(b.data(), b.size());
             } else if (kind == "svg") {
                 std::string markup(reinterpret_cast<const char*>(b.data()), b.size());
                 auto doc = litebird::HtmlParser::parse(markup);
@@ -534,6 +540,138 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    if (litebird::MpegTsContainer::looks_like_mpegts(bytes.data(), bytes.size())) {
+        const auto file = litebird::MpegTsContainer::parse(bytes.data(), bytes.size());
+        const char* ts_status = "Unknown";
+        switch (file.status) {
+            case litebird::MpegTsContainer::Status::Ok: ts_status = "Ok"; break;
+            case litebird::MpegTsContainer::Status::NotMpegTs: ts_status = "NotMpegTs"; break;
+            case litebird::MpegTsContainer::Status::Malformed: ts_status = "Malformed"; break;
+            case litebird::MpegTsContainer::Status::Unsupported: ts_status = "Unsupported"; break;
+        }
+        std::cout << "container=mpegts\n";
+        std::cout << "status=" << ts_status << "\n";
+        std::cout << "packets=" << file.packet_count << "\n";
+        std::cout << "programmes=" << file.programmes.size() << "\n";
+        for (std::size_t p = 0; p < file.programmes.size() && p < 4; ++p) {
+            const auto& prog = file.programmes[p];
+            std::cout << "program" << p << "_number=" << prog.program_number << "\n";
+            std::cout << "program" << p << "_pmt_pid=" << prog.pmt_pid << "\n";
+            std::cout << "program" << p << "_pcr_pid=" << prog.pcr_pid << "\n";
+            std::cout << "program" << p << "_tracks=" << prog.tracks.size() << "\n";
+            for (std::size_t t = 0; t < prog.tracks.size() && t < 4; ++t) {
+                const auto& track = prog.tracks[t];
+                std::cout << "track" << t << "_pid=" << track.pid << "\n";
+                std::cout << "track" << t << "_stream_type=" << unsigned(track.stream_type) << "\n";
+                std::cout << "track" << t << "_codec=" << track.codec_name << "\n";
+                std::cout << "track" << t << "_kind="
+                          << (track.kind == litebird::MpegTsContainer::TrackKind::Audio ? "audio"
+                              : track.kind == litebird::MpegTsContainer::TrackKind::Video ? "video"
+                                                                                          : "data")
+                          << "\n";
+                std::cout << "track" << t << "_samples=" << track.samples.size() << "\n";
+                if (!track.samples.empty()) {
+                    std::cout << "track" << t << "_sample0_offset=" << track.samples[0].offset << "\n";
+                    std::cout << "track" << t << "_sample0_pes_size=" << track.samples[0].pes_size << "\n";
+                    std::cout << "track" << t << "_sample0_payload_size=" << track.samples[0].payload_size << "\n";
+                    std::cout << "track" << t << "_sample0_has_pts="
+                              << (track.samples[0].has_pts ? 1 : 0) << "\n";
+                    if (track.samples[0].has_pts)
+                        std::cout << "track" << t << "_sample0_pts=" << track.samples[0].pts << "\n";
+                    if (track.samples[0].has_dts)
+                        std::cout << "track" << t << "_sample0_dts=" << track.samples[0].dts << "\n";
+                    std::cout << "track" << t << "_sampleN_pts="
+                              << (track.samples.back().has_pts ? 1 : 0) << "\n";
+                    if (track.samples.back().has_pts)
+                        std::cout << "track" << t << "_sampleN_pts_value=" << track.samples.back().pts << "\n";
+                }
+            }
+        }
+        std::cout << "reason=" << file.error << "\n";
+        // Every codec a TS carries is a compressed codec: refused, by name.
+        const char* first_codec = nullptr;
+        for (const auto& prog : file.programmes)
+            for (const auto& track : prog.tracks)
+                if (!track.samples.empty() && first_codec == nullptr) first_codec = track.codec_name.c_str();
+        if (first_codec != nullptr && file.status == litebird::MpegTsContainer::Status::Ok) {
+            std::cout << "pcm_written=" << 0 << "\n";
+            std::cout << "pcm_refused=the track's codec is '" << first_codec
+                      << "', which is a compressed codec, and no compressed codec is read here\n";
+        }
+        return 0;
+    }
+
+    if (litebird::MpegPsContainer::looks_like_mpegps(bytes.data(), bytes.size())) {
+        const auto file = litebird::MpegPsContainer::parse(bytes.data(), bytes.size());
+        const char* ps_status = "Unknown";
+        switch (file.status) {
+            case litebird::MpegPsContainer::Status::Ok: ps_status = "Ok"; break;
+            case litebird::MpegPsContainer::Status::NotMpegPs: ps_status = "NotMpegPs"; break;
+            case litebird::MpegPsContainer::Status::Malformed: ps_status = "Malformed"; break;
+            case litebird::MpegPsContainer::Status::Unsupported: ps_status = "Unsupported"; break;
+        }
+        std::cout << "container=mpegps\n";
+        std::cout << "status=" << ps_status << "\n";
+        std::cout << "packs=" << file.pack_count << "\n";
+        std::cout << "packs_mpeg1=" << file.pack_count_mpeg1 << "\n";
+        std::cout << "packs_mpeg2=" << file.pack_count_mpeg2 << "\n";
+        std::cout << "mux_rate=" << file.mux_rate << "\n";
+        std::cout << "first_scr=" << file.first_scr << "\n";
+        std::cout << "last_scr=" << file.last_scr << "\n";
+        std::cout << "system_headers=" << file.system_header_count << "\n";
+        std::cout << "rate_bound=" << file.system_rate_bound << "\n";
+        std::cout << "audio_bound=" << file.audio_bound << "\n";
+        std::cout << "video_bound=" << file.video_bound << "\n";
+        std::cout << "padding_bytes=" << file.padding_bytes << "\n";
+        std::cout << "has_psm=" << (file.has_psm ? 1 : 0) << "\n";
+        std::cout << "psm_version=" << file.psm_version << "\n";
+        std::cout << "tracks=" << file.tracks.size() << "\n";
+        for (std::size_t t = 0; t < file.tracks.size() && t < 4; ++t) {
+            const auto& track = file.tracks[t];
+            std::cout << "track" << t << "_stream_id=" << unsigned(track.stream_id) << "\n";
+            std::cout << "track" << t << "_kind="
+                      << (track.kind == litebird::MpegPsContainer::TrackKind::Audio ? "audio"
+                          : track.kind == litebird::MpegPsContainer::TrackKind::Video ? "video"
+                                                                                      : "data")
+                      << "\n";
+            std::cout << "track" << t << "_codec=" << track.codec_name << "\n";
+            std::cout << "track" << t << "_samples=" << track.samples.size() << "\n";
+            std::cout << "track" << t << "_buffer_bound=" << (track.has_buffer_bound ? 1 : 0) << "\n";
+            if (track.has_buffer_bound) {
+                std::cout << "track" << t << "_buffer_scale=" << track.buffer_bound_scale << "\n";
+                std::cout << "track" << t << "_buffer_size=" << track.buffer_size_bound << "\n";
+            }
+            if (!track.samples.empty()) {
+                std::cout << "track" << t << "_sample0_offset=" << track.samples[0].offset << "\n";
+                std::cout << "track" << t << "_sample0_pes_size=" << track.samples[0].pes_size << "\n";
+                std::cout << "track" << t << "_sample0_payload_size=" << track.samples[0].payload_size << "\n";
+                std::cout << "track" << t << "_sample0_has_pts="
+                          << (track.samples[0].has_pts ? 1 : 0) << "\n";
+                if (track.samples[0].has_pts)
+                    std::cout << "track" << t << "_sample0_pts=" << track.samples[0].pts << "\n";
+                std::cout << "track" << t << "_sample0_has_dts="
+                          << (track.samples[0].has_dts ? 1 : 0) << "\n";
+                if (track.samples[0].has_dts)
+                    std::cout << "track" << t << "_sample0_dts=" << track.samples[0].dts << "\n";
+                std::cout << "track" << t << "_sampleN_pts="
+                          << (track.samples.back().has_pts ? 1 : 0) << "\n";
+                if (track.samples.back().has_pts)
+                    std::cout << "track" << t << "_sampleN_pts_value=" << track.samples.back().pts << "\n";
+            }
+        }
+        std::cout << "reason=" << file.error << "\n";
+        // Every codec a PS carries is a compressed codec: refused, by name.
+        const char* first_codec = nullptr;
+        for (const auto& track : file.tracks)
+            if (!track.samples.empty() && first_codec == nullptr) first_codec = track.codec_name.c_str();
+        if (first_codec != nullptr && file.status == litebird::MpegPsContainer::Status::Ok) {
+            std::cout << "pcm_written=" << 0 << "\n";
+            std::cout << "pcm_refused=the track's codec is '" << first_codec
+                      << "', which is a compressed codec, and no compressed codec is read here\n";
+        }
+        return 0;
+    }
+
     if (litebird::Mp3Container::looks_like_mp3(bytes.data(), bytes.size())) {
         const auto file = litebird::Mp3Container::parse(bytes.data(), bytes.size());
         const char* status_name = "Unknown";
@@ -571,10 +709,38 @@ int main(int argc, char** argv) {
             std::cout << "frameN_size=" << file.frames.back().size << "\n";
             std::cout << "frameN_sample=" << file.frames.back().sample_index << "\n";
         }
-        // Every MPEG audio layer is a compressed codec: refused, by name.
-        std::cout << "pcm_written=" << 0 << "\n";
-        std::cout << "pcm_refused=the stream's codec is MPEG audio layer "
-                  << file.layer << ", which is a compressed codec, and no compressed codec is read here\n";
+        // The decode: layers I and II decode to planar float PCM; layer III
+        // stays refused with its recorded reason.
+        litebird::MpegAudioPcm pcm;
+        std::string decode_err;
+        litebird::decode_mpeg_audio_layers_1_2(bytes.data(), bytes.size(), pcm, decode_err);
+        const char* decode_status = "Unknown";
+        switch (pcm.status) {
+            case litebird::MpegAudioPcm::Status::Ok: decode_status = "Ok"; break;
+            case litebird::MpegAudioPcm::Status::Malformed: decode_status = "Malformed"; break;
+            case litebird::MpegAudioPcm::Status::Unsupported: decode_status = "Unsupported"; break;
+        }
+        std::cout << "decode_layer=" << pcm.layer << "\n";
+        std::cout << "decode_status=" << decode_status << "\n";
+        std::cout << "decode_mpeg_frames=" << pcm.mpeg_frames << "\n";
+        if (pcm.status == litebird::MpegAudioPcm::Status::Ok) {
+            std::cout << "pcm_frames=" << pcm.num_frames << "\n";
+            std::cout << "pcm_channels=" << pcm.num_channels << "\n";
+            std::cout << "pcm_rate=" << pcm.sample_rate << "\n";
+            if (want_pcm_out && pcm_out.is_open()) {
+                for (const auto& ch : pcm.channels)
+                    for (const float v : ch) pcm_out.write(reinterpret_cast<const char*>(&v), 4);
+                std::cout << "pcm_written=" << 1 << "\n";
+            } else {
+                std::cout << "pcm_written=" << 0 << "\n";
+                std::cout << "pcm_refused="
+                          << (want_pcm_out ? "cannot open the output path" : "no output path was given")
+                          << "\n";
+            }
+        } else {
+            std::cout << "pcm_written=" << 0 << "\n";
+            std::cout << "pcm_refused=" << decode_err << "\n";
+        }
         return 0;
     }
 

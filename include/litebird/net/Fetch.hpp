@@ -16,7 +16,10 @@ class AbortSignal;
 enum class HeadersGuard {
     None,
     Request,
-    RequestNoCors
+    RequestNoCors,
+    /// Response.error() and Response.redirect(): every change throws a TypeError
+    /// (Fetch §5.5, the headers guard "immutable").
+    Immutable
 };
 
 class HeadersObject {
@@ -91,7 +94,9 @@ public:
         const std::string& url = "",
         const std::string& type = "default"
     );
-    static JsValue create_constructor();
+    /// `context_fn` gives the page's base URL, which `Response.redirect` resolves
+    /// its URL against (the same context a `Request` is made in).
+    static JsValue create_constructor(std::function<ResourceRequestContext()> context_fn = {});
 };
 
 class RequestObject {

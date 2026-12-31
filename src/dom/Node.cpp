@@ -800,15 +800,24 @@ void Element::set_aria_active_descendant_element(const std::shared_ptr<Element>&
     rare().explicit_active_descendant = target;
 }
 
-bool Element::aria_controls_elements(std::vector<std::shared_ptr<Element>>& out) const {
+const char* Element::aria_reference_array_attribute(AriaReferenceArray relationship) {
+    static constexpr const char* names[] = {
+        "aria-controls", "aria-describedby", "aria-details", "aria-errormessage", "aria-flowto", "aria-labelledby"
+    };
+    static_assert(sizeof(names) / sizeof(*names) == aria_reference_array_count);
+    return names[static_cast<std::size_t>(relationship)];
+}
+
+bool Element::aria_reference_elements(AriaReferenceArray relationship, std::vector<std::shared_ptr<Element>>& out) const {
     out.clear();
-    if (m_rare && m_rare->explicit_controls) {
-        for (const auto& weak : *m_rare->explicit_controls) {
+    const auto index = static_cast<std::size_t>(relationship);
+    if (m_rare && m_rare->explicit_aria_arrays && (*m_rare->explicit_aria_arrays)[index]) {
+        for (const auto& weak : *(*m_rare->explicit_aria_arrays)[index]) {
             if (auto target = weak.lock(); target && aria_reference_in_scope(*this, *target)) out.push_back(std::move(target));
         }
         return true;
     }
-    const Attribute* attribute = find_attribute_ns("", "aria-controls");
+    const Attribute* attribute = find_attribute_ns("", aria_reference_array_attribute(relationship));
     if (!attribute) return false;
     const std::string& value = attribute->value;
     const auto space = [](char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'; };
@@ -845,10 +854,12 @@ bool Element::aria_controls_elements(std::vector<std::shared_ptr<Element>>& out)
     return true;
 }
 
-void Element::set_aria_controls_elements(const std::vector<std::shared_ptr<Element>>* targets) {
+void Element::set_aria_reference_elements(AriaReferenceArray relationship, const std::vector<std::shared_ptr<Element>>* targets) {
+    const auto index = static_cast<std::size_t>(relationship);
+    const char* attribute = aria_reference_array_attribute(relationship);
     if (!targets) {
-        if (m_rare) m_rare->explicit_controls.reset();
-        remove_attribute_ns("", "aria-controls");
+        if (m_rare && m_rare->explicit_aria_arrays) (*m_rare->explicit_aria_arrays)[index].reset();
+        remove_attribute_ns("", attribute);
         return;
     }
     auto weak = std::make_unique<std::vector<std::weak_ptr<Element>>>();
@@ -858,8 +869,10 @@ void Element::set_aria_controls_elements(const std::vector<std::shared_ptr<Eleme
         // above deliberately retain duplicate tokens (Phase 1533's oracle).
         if (target && seen.insert(target.get()).second) weak->push_back(target);
     }
-    set_attribute_ns("", "aria-controls", "");
-    rare().explicit_controls = std::move(weak);
+    set_attribute_ns("", attribute, "");
+    auto& arrays = rare().explicit_aria_arrays;
+    if (!arrays) arrays = std::make_unique<Rare::AriaWeakLists>();
+    (*arrays)[index] = std::move(weak);
 }
 
 void Element::attribute_changed(const Attribute& attribute, const std::string* old_value) {
@@ -878,7 +891,14 @@ void Element::attribute_changed(const Attribute& attribute, const std::string* o
     if (!ns && local == "style" && (!had_old || old_val != value)) clear_style_attribute_precision();
     if (!ns && m_rare) {
         if (local == "aria-activedescendant") m_rare->explicit_active_descendant.reset();
-        if (local == "aria-controls") m_rare->explicit_controls.reset();
+        if (m_rare->explicit_aria_arrays) {
+            for (std::size_t i = 0; i < aria_reference_array_count; ++i) {
+                if (local == aria_reference_array_attribute(static_cast<AriaReferenceArray>(i))) {
+                    (*m_rare->explicit_aria_arrays)[i].reset();
+                    break;
+                }
+            }
+        }
     }
     mark_needs_layout();
     bump_tree_version();
@@ -921,7 +941,14 @@ void Element::attribute_removed(const Attribute& attribute, const std::string& o
     if (!ns && local == "style") clear_style_attribute_precision();
     if (!ns && m_rare) {
         if (local == "aria-activedescendant") m_rare->explicit_active_descendant.reset();
-        if (local == "aria-controls") m_rare->explicit_controls.reset();
+        if (m_rare->explicit_aria_arrays) {
+            for (std::size_t i = 0; i < aria_reference_array_count; ++i) {
+                if (local == aria_reference_array_attribute(static_cast<AriaReferenceArray>(i))) {
+                    (*m_rare->explicit_aria_arrays)[i].reset();
+                    break;
+                }
+            }
+        }
     }
     mark_needs_layout();
     bump_tree_version();

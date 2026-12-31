@@ -7339,6 +7339,29 @@ void TrueTypeFont::append_cff_glyph_edges(
     }
 }
 
+float TrueTypeFont::glyph_ink_top(uint32_t codepoint, float font_size_px) const {
+    if (!m_loaded || m_units_per_em == 0) return 0.0f;
+    const uint16_t gid = (codepoint < 128) ? m_ascii_glyphs[codepoint] : glyph_index(codepoint);
+    if (gid == 0) return 0.0f;
+    const float scale = font_size_px / static_cast<float>(m_units_per_em);
+    std::vector<Edge> edges;
+    append_glyph_edges(gid, scale, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0, edges);
+    if (edges.empty()) return 0.0f;
+    // The edges run y-down from the baseline (`rasterize_glyph_index` reads
+    // the same sign), so the ink's top above the baseline is the negated
+    // lowest edge end. Curve extrema between endpoints are ignored, as the
+    // rasteriser ignores them: for the flat-topped glyphs this measures
+    // (`x`, `H`) the endpoint is the top.
+    float min_y = edges.front().y0;
+    for (const auto& e : edges) min_y = std::min({min_y, e.y0, e.y1});
+    const float top = -min_y;
+    if (top <= 0.0f) return 0.0f;
+    // FreeType carries bearings in 26.6 fixed point; quantise the same way,
+    // with its rounding (1063 units at 40px is 20.76171875px of outline and
+    // 20.765625px of bearing, which is what a browser answers for `1ex`).
+    return std::round(top * 64.0f) / 64.0f;
+}
+
 GlyphBitmap TrueTypeFont::rasterize_glyph(uint32_t codepoint, int pixel_size) const {
     const int px = std::clamp(pixel_size, 6, 160);
     if (!m_loaded) {
@@ -8139,6 +8162,56 @@ int FontRenderer::text_family_id_for(std::string_view css_family_list) const {
     return result;
 }
 
+bool FontRenderer::font_family_resolves(std::string_view css_family_list) const {
+    if (css_family_list.empty()) return false;
+    // The same walk `text_family_id_for` makes, asking only its `matched`
+    // question: does any entry name a family this host has a face for? The
+    // split on unquoted commas and the keying are copied so the two answers
+    // cannot drift apart on what a list contains.
+    std::string entry;
+    bool quoted = false;
+    auto consider = [&](const std::string& candidate) -> bool {
+        const std::string key = family_key(candidate);
+        if (key.empty()) return false;
+        int found = kNoFamily;
+        if (key == "serif") {
+            found = m_generic_serif;
+        } else if (key == "sans-serif") {
+            found = m_generic_sans;
+        } else if (key == "monospace" || key == "ui-monospace") {
+            found = m_generic_mono;
+        } else if (key == "system-ui" || key == "-apple-system") {
+            found = m_generic_sans;
+        } else if (key == "cursive" || key == "fantasy" || key == "ui-serif" ||
+                   key == "ui-sans-serif" || key == "ui-rounded" || key == "math" ||
+                   key == "emoji" || key == "fangsong") {
+            // Generics this host maps to no face of their own: a browser
+            // still resolves them (to a fallback face measured from the
+            // default), so they count as resolved here even though
+            // `text_family_id_for` leaves them unmatched.
+            return true;
+        } else {
+            const auto it = m_family_by_key.find(key);
+            if (it != m_family_by_key.end()) found = it->second;
+        }
+        if (found == kNoFamily) return false;
+        if (static_cast<std::size_t>(found) < m_families.size() &&
+            m_families[static_cast<std::size_t>(found)].faces.empty())
+            return false;
+        return true;
+    };
+    for (const char c : css_family_list) {
+        if (c == '"' || c == '\'') { quoted = !quoted; continue; }
+        if (c == ',' && !quoted) {
+            if (consider(entry)) return true;
+            entry.clear();
+            continue;
+        }
+        entry.push_back(c);
+    }
+    return consider(entry);
+}
+
 void FontRenderer::set_fallbacks(std::vector<std::string> paths) {
     m_fallback_paths = std::move(paths);
     m_fallbacks.clear();
@@ -8321,6 +8394,25 @@ float FontRenderer::glyph_advance_px(uint32_t codepoint, float font_size, int fo
                                      int width_class) const {
     const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
     return advance_in_family(codepoint, font_size, font_weight, family_id, italic, width_class);
+}
+
+float FontRenderer::glyph_ink_top_px(uint32_t codepoint, float font_size, int font_weight,
+                                     std::string_view css_family, bool italic,
+                                     int width_class) const {
+    const int family_id = css_family.empty() ? kDefaultFamily : text_family_id_for(css_family);
+    // Slant and width reach `face_for` as they do in `advance_in_family`: an
+    // oblique face has its own outline, and the synthetic slant shears x
+    // only, which cannot move the top. Synthetic oblique changes ink, not
+    // pen movement — and not its height either.
+    const TrueTypeFont* font = face_for(codepoint, font_weight, family_id, italic,
+                                        nullptr, width_class);
+    if (font) {
+        const float top = font->glyph_ink_top(codepoint, font_size);
+        if (top > 0.0f) return top;
+    }
+    // No face, or a glyph with no outline: the hardcoded fallback a browser
+    // answers for a font it cannot measure is half an em.
+    return font_size * 0.5f;
 }
 
 float FontRenderer::kerning_px(uint32_t left, uint32_t right, float font_size, int font_weight,

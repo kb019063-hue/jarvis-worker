@@ -25,8 +25,9 @@ SRCS = src/common/Color.cpp \
        src/dom/Document.cpp \
        src/dom/ImportMap.cpp \
        src/dom/Comment.cpp \
-       src/dom/ShadowRoot.cpp \
-       src/dom/CustomElementRegistry.cpp \
+      src/dom/ShadowRoot.cpp \
+      src/dom/AccessibleRole.cpp \
+      src/dom/CustomElementRegistry.cpp \
        src/dom/IntersectionObserver.cpp \
        src/dom/ResizeObserver.cpp \
        src/dom/History.cpp \
@@ -53,6 +54,8 @@ SRCS = src/common/Color.cpp \
        src/render/OggContainer.cpp \
        src/render/WebmContainer.cpp \
        src/render/Mp3Container.cpp \
+       src/render/MpegTsContainer.cpp \
+       src/render/MpegPsContainer.cpp \
        src/render/Av1CdfTables.cpp \
        src/render/Av1EntropyDecoder.cpp \
        src/render/Av1TileEntropyDecoder.cpp \
@@ -74,6 +77,7 @@ SRCS = src/common/Color.cpp \
        src/render/TerminalGraphemeTables.cpp \
        src/render/GraphemeBounds.cpp \
        src/render/WordBounds.cpp \
+       src/render/SentenceBounds.cpp \
        src/render/IndicConjunctTables.cpp \
        src/render/BitmapRenderer.cpp \
        src/render/ImageFilter.cpp \
@@ -115,8 +119,10 @@ SRCS = src/common/Color.cpp \
        src/js/Storage.cpp \
        src/js/EventLoop.cpp \
        src/js/CacheStorage.cpp \
+       src/js/IndexedDb.cpp \
        src/js/Worker.cpp \
        src/js/ServiceWorker.cpp \
+       src/js/DomWebrtcBindings.cpp \
        src/js/DomBindings.cpp \
        src/js/DomEventBindings.cpp \
        src/js/DomNodeBindings.cpp \
@@ -162,6 +168,7 @@ MEDIA_CHECK_TARGET = $(BUILD_DIR)/media_check
 COLOR_CHECK_TARGET = $(BUILD_DIR)/color_check
 BROTLI_CHECK_TARGET = $(BUILD_DIR)/brotli_check
 BIDI_CHECK_TARGET = $(BUILD_DIR)/bidi_check
+SENTENCE_CHECK_TARGET = $(BUILD_DIR)/sentence_check
 CONFORMANCE = python3 tools/conformance/run_tree_construction.py
 JS_CONFORMANCE = python3 tools/conformance/run_js_conformance.py
 DOM_CONFORMANCE = python3 tools/conformance/run_dom_conformance.py
@@ -173,7 +180,7 @@ XML_FLOOR ?= 1718
 # Subtests of the web-platform-tests in tests/wpt that must pass. Each of the
 # others is listed with its reason in tests/wpt/expected-failures.txt; the
 # runner also fails on one that fails and is not listed.
-WPT_FLOOR ?= 19685
+WPT_FLOOR ?= 19863
 # The same corpus in the sanitizer build is a second measurement, the way
 # JS_ASAN_FLOOR is a second floor beside the JS one: under ASan the runner
 # reports 12,486 subtests rather than 12,630 — a page whose first `promise_test`
@@ -206,6 +213,11 @@ WPT_ASAN_ABSENT ?= 120
 # nothing else here notices a copy that is right and old at once (Phase
 # 1357 found one a week older than the standard it was measured against).
 WPT_PIN_AGE ?= 60
+# The same clock on the second vendored copy: the head of
+# tests/wpt-reftests/MANIFEST.txt carries its pin's date (written by
+# tools/reftests/vendor.py), and `make reftests` fails past this many days
+# for the reason Phase 1357 found on the first copy.
+REFTTESTS_PIN_AGE ?= 60
 # Generated documents for `make diff-xml`, and trees for its round trip; the
 # sanitizer build runs fewer of each.
 XML_DIFF_COUNT ?= 4000
@@ -249,7 +261,7 @@ DEEP_RANDOM ?= 300
 DEEP_ASAN_RANDOM ?= 150
 DEEP_ASAN_DEPTH ?= 10000
 
-.PHONY: all clean test test-in-stretches run conformance js-conformance test262 dom-conformance url-conformance xml-conformance wpt diff-strings verify-regexp verify-string-unicode diff-trees diff-xml fuzz fuzz-media verify-media verify-avif fuzz-color verify-color verify-svg-ctm verify-brotli fuzz-brotli fuzz-network verify-gc-stress verify-gc-stress-full gc-oracle deep asan asan-core asan-deep tsan bench bench-floats bench-collections bench-styles check-numbers metrics metrics-suites bench-css bench-attributes bench-tokenizer-attributes bench-surrogates bench-js-core bench-pages verify-promise-iterators verify-collection-iterators security-fetch security-https security-worker security-websocket check-suites help
+.PHONY: all clean test test-in-stretches run conformance js-conformance test262 dom-conformance url-conformance xml-conformance wpt diff-strings verify-regexp verify-string-unicode diff-trees diff-xml fuzz fuzz-media verify-media verify-avif fuzz-color verify-color verify-svg-ctm verify-brotli fuzz-brotli fuzz-network verify-gc-stress verify-gc-stress-full gc-oracle deep asan asan-core asan-deep tsan bench bench-floats bench-collections bench-styles check-numbers metrics metrics-suites bench-css bench-attributes bench-tokenizer-attributes bench-surrogates bench-js-core bench-pages verify-promise-iterators verify-collection-iterators security-fetch security-https security-worker security-websocket check-suites help check-srcs
 
 all: $(TARGET)
 
@@ -271,6 +283,14 @@ $(BUILD_DIR)/relative_navigation_fixture: $(OBJS) tools/conformance/relative_nav
 .PHONY: verify-text-codec
 verify-text-codec: $(TARGET)
 	@python3 tools/conformance/verify_text_codec.py $(TARGET)
+
+## Compare Intl.Segmenter's three granularities with Node, string by string: the
+## sentence rules' real text (the UAX #29 cases themselves are
+## `make sentence-conformance`), and the word and grapheme boundaries the change
+## must not move. Two word rows are listed in the tool (ICU's dictionary words).
+.PHONY: verify-intl-segmenter
+verify-intl-segmenter: $(TARGET)
+	@python3 tools/conformance/verify_intl_segmenter.py $(TARGET)
 
 ## The rows of "Open tasks" that Phase 1201 verified are done: one question a
 ## row, and the answer Node v22.22.3 gives it. `--node` asks Node too.
@@ -466,6 +486,11 @@ $(BIDI_CHECK_TARGET): $(BUILD_DIR)/text/Bidi.o $(BUILD_DIR)/text/BidiTables.o to
 	@mkdir -p $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) $(BUILD_DIR)/text/Bidi.o $(BUILD_DIR)/text/BidiTables.o tools/conformance/bidi_check.cpp -o $@
 
+## UAX #29's sentence boundaries (tests/sentence), against Unicode's own cases.
+$(SENTENCE_CHECK_TARGET): $(BUILD_DIR)/render/SentenceBounds.o tools/conformance/sentence_check.cpp
+	@mkdir -p $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $(BUILD_DIR)/render/SentenceBounds.o tools/conformance/sentence_check.cpp -o $@
+
 $(BROTLI_CHECK_TARGET): $(BUILD_DIR)/net/Brotli.o $(BUILD_DIR)/net/BrotliTables.o tools/brotli_check.cpp
 	@mkdir -p $(BUILD_DIR)
 	$(CXX) $(CXXFLAGS) $(BUILD_DIR)/net/Brotli.o $(BUILD_DIR)/net/BrotliTables.o tools/brotli_check.cpp -o $@
@@ -577,6 +602,17 @@ check-numbers:
 ## writing it themselves is reported, not failed on. See tools/ci/check_suites.py.
 check-suites:
 	@python3 tools/ci/check_suites.py
+
+## Every source under src/ is built, and built once. The engine's sources are named
+## by a hand-maintained `SRCS` block above, and until now nothing compared it with
+## the directory: a file added to `src/` and forgotten in the list, or six lines lost
+## to a merge that took one side of this Makefile whole, passed every check here and
+## died in the linker, where the undefined symbols name no file and point at nothing
+## near the list (CI lot 52141293196). `NOT BUILT`, `NOT ON DISK`, `LISTED TWICE`; a
+## source with a rule of its own (`src/main.cpp`) is built, and a comment is not a
+## rule. See tools/ci/check_srcs.py.
+check-srcs:
+	@python3 tools/ci/check_srcs.py
 
 ## Refresh every marked figure from docs/metrics.json and the tree, and raise the
 ## `--min-pass` floors in ci.yml to the scores the tree reaches. This is what to
@@ -748,9 +784,11 @@ render-conformance: $(TARGET)
 ## `make reftests-write` refreshes tests/wpt-reftests/ledger.txt, the list of
 ## pairs this engine paints apart, from a run — which is the only way a line
 ## enters or leaves it, as `make reference-diff-write` is for the layout ledger.
+## Every run also says how old this copy is (its pin's date is in
+## MANIFEST.txt's head) and `make reftests` fails past REFTTESTS_PIN_AGE days.
 .PHONY: reftests reftests-write
 reftests: $(TARGET)
-	@python3 tools/reftests/run_reftests.py --binary $(TARGET)
+	@python3 tools/reftests/run_reftests.py --binary $(TARGET) --max-pin-age $(REFTTESTS_PIN_AGE)
 
 reftests-write: $(TARGET)
 	@python3 tools/reftests/run_reftests.py --binary $(TARGET) --write
@@ -1125,6 +1163,16 @@ bidi-conformance: $(BIDI_CHECK_TARGET)
 	@gzip -dc tests/bidi/BidiCharacterTest.txt.gz > $(BUILD_DIR)/bidi/BidiCharacterTest.txt
 	@$(BIDI_CHECK_TARGET) $(BUILD_DIR)/bidi/BidiTest.txt $(BUILD_DIR)/bidi/BidiCharacterTest.txt
 
+## UAX #29's sentence boundaries against Unicode's own conformance suite: the
+## cases in tests/sentence/SentenceBreakTest.txt, vendored gzipped as published
+## (tests/sentence/README.md records where from). Needs the rules and the
+## generated class table, not the engine.
+.PHONY: sentence-conformance
+sentence-conformance: $(SENTENCE_CHECK_TARGET)
+	@mkdir -p $(BUILD_DIR)/sentence
+	@gzip -dc tests/sentence/SentenceBreakTest.txt > $(BUILD_DIR)/sentence/SentenceBreakTest.txt
+	@$(SENTENCE_CHECK_TARGET) $(BUILD_DIR)/sentence/SentenceBreakTest.txt
+
 ## The web-platform-tests in tests/wpt (the DOM suites, and the CSS Grid and
 ## Flexbox parsing suites), the tests browsers are tested with, run with their
 ## own testharness.js. Needs nothing but the binary. Fails when fewer than
@@ -1134,7 +1182,8 @@ bidi-conformance: $(BIDI_CHECK_TARGET)
 wpt: $(TARGET)
 	@$(WPT) --min-pass $(WPT_FLOOR) --max-pin-age $(WPT_PIN_AGE)
 
-## WebAssembly: the specification's own test scripts (tests/wasm-spec) and the
+## WebAssembly: the specification's own test scripts (tests/wasm-spec, which is
+## 2.0's 87 and the tail-call proposal's two since Phase 1606) and the
 ## web-platform-tests of its JavaScript and Web interfaces (tests/wpt-wasm).
 ## Fails on any failure that is not listed, and on a listed one that passes.
 .PHONY: wasm-conformance
@@ -1587,7 +1636,7 @@ clean:
 
 help:
 	@echo "Promise iterator check: make verify-promise-iterators (34 async cases, 3-second limit)"
-	@echo "Targets: all (default), test, run, bench-floats, bench-collections, bench-styles, conformance, js-conformance, test262, dom-conformance, url-conformance, xml-conformance, wpt, diff-strings, verify-regexp, diff-trees, diff-xml, fuzz, fuzz-media, verify-media, verify-avif, fuzz-color, verify-color, verify-brotli, fuzz-brotli, fuzz-network, verify-gc-stress (verify-gc-stress-full), gc-oracle, deep, asan (asan-core, asan-deep), tsan, bench, bench-css, bench-attributes, bench-tokenizer-attributes, bench-surrogates, bench-js-core, bench-pages, verify-promise-iterators, verify-collection-iterators, security-fetch, security-https, security-worker, security-websocket, check-numbers, check-suites, clean"
+	@echo "Targets: all (default), test, run, bench-floats, bench-collections, bench-styles, conformance, js-conformance, test262, dom-conformance, url-conformance, xml-conformance, wpt, diff-strings, verify-regexp, diff-trees, diff-xml, fuzz, fuzz-media, verify-media, verify-avif, fuzz-color, verify-color, verify-brotli, fuzz-brotli, fuzz-network, verify-gc-stress (verify-gc-stress-full), gc-oracle, deep, asan (asan-core, asan-deep), tsan, bench, bench-css, bench-attributes, bench-tokenizer-attributes, bench-surrogates, bench-js-core, bench-pages, verify-promise-iterators, verify-collection-iterators, security-fetch, security-https, security-worker, security-websocket, check-numbers, check-suites, check-srcs, clean"
 	@echo "One suite alone: make suite SUITE=NAME (the word in TEST), or SUITE=tests/suites/N-yours.cpp; make asan-suite SUITE=... in the sanitizer build"
 	@echo "Not on a machine with less than 8 GB, a sandbox: asan, asan-unit, deep, and the suites' binary of a sanitizer build with CI's flags. CI runs them before every merge (tools/ci/enough_memory.sh)"
 	@echo "Parts of asan-core, which CI runs as jobs side by side: asan-build, asan-unit, asan-verify, asan-js, asan-dom, asan-xml, asan-wpt, asan-xml-generated, asan-fuzz"

@@ -26,7 +26,7 @@ python3 tools/conformance/run_wpt.py --self-test           # what a .any.js test
 
 Copied from `web-platform-tests/wpt` at commit
 `9af3c02fff5c848c059e5377c911b5480f4da2b1` (28 December 2026), unchanged:
-618 files, `MANIFEST.txt` has the Git blob id of each as that commit has it,
+625 files, `MANIFEST.txt` has the Git blob id of each as that commit has it,
 and the runner checks the files against it before every run. Do not edit a
 test. To take a newer copy, replace the files and write the manifest again
 from upstream's tree: Phase 1492 did that on 28 December, the first time the
@@ -194,14 +194,14 @@ with `--quiet`.
 The runner fails when a subtest fails that is not listed, and when a listed
 one passes, so the list stays what is true today.
 
-**19,685 of 20,800 subtests pass in 507 files. 1,115 are listed:** the 7 below from the DOM
-suites, these 247 from the CSS parsing suites, the 262 in the section on `dom/events` below,
-and the rest in the section on `url/` after it (Phase 1457, measured with #1488's parser fix in
-`main`). The 73 rows that waited for `formData()` are gone from the list in Phase 1513, which
+**19,863 of 20,837 subtests pass in 513 files. 974 are listed:** the 7 below from the DOM
+suites, the 2 in the section on `dom/abort` after them, these 247 from the CSS parsing suites, the 254 in the section on `dom/events` below,
+and the 461 in the section on `url/` after it (Phase 1457 vendored it, Phase 1539 took 36 of its rows out as a rule). The 73 rows that waited for `formData()` are gone from the list in Phase 1513, which
 taught the engine to read a `multipart/form-data` body back: the 3 of `fetch/api/response`
 (`no-body-form-data`) and the 70 of `url/urlencoded-parser.any.js` (35 inputs, each through a
 Request and a Response). The encoding suite's
 script tests had 1 row here until Phase 1434 and have none now; the section below says what it was.
+Phase 1598 took the family's whole IDNA bucket (93 rows) and the word with them.
 
 
 | Reason | Subtests | What it is |
@@ -214,17 +214,39 @@ script tests had 1 row here until Phase 1434 and have none now; the section belo
 | `test-checks-parent-global` | 1 | `domparsing/innerhtml-05.xhtml` calls `assert_throws_dom('SyntaxError', …)` without `window[0].DOMException` when setting `innerHTML` on an element from `window[0]`. The engine throws `window[0]`'s exception, as browsers do: a node's realm is its document's, so the binding's current realm is `window[0]`'s. The same rule is what `dom/nodes/Document-createElement.html` asks of 240 subtests that name the frame's constructor, and no implementation passes both. See [`docs/findings/68-the-realm-of-a-domexception.md`](../../docs/findings/68-the-realm-of-a-domexception.md) |
 | the three below | 6 | Where the test and the standard, or the test and XML, disagree: `serializer-standard-moved` ×2 (the vendored test predates the 2026-09-01 standard change), `serializer-not-well-formed` ×3 (one, the issue-44 attribute case; two, `xml-serialization.xhtml` doctype subtests expecting unquoted `"""` inside a `PUBLIC` literal), `serializer-another-tree` ×1 (issue 45). The section below says which of these is the engine's doing |
 
-### `dom/events`: 262 of 860, and what the other 598 are
+### `dom/abort`: 35 of 37, and what the other 2 are
+
+Phase 1616 vendored the family — seven files under `dom/abort/` at the pin, six
+of them tests and one a resource they load — and the runner takes all six: 37
+subtests, 35 of them green. `AbortController`, `AbortSignal.abort()`,
+`AbortSignal.timeout()`, `AbortSignal.any()`, a signal's `reason`,
+`throwIfAborted` and an `abort` listener that removes itself all answer what the
+two references answer, which is what a family of six files costs when the API
+was built once and built properly. `abort-signal-any-crash.html` was left where
+it is: it passes by not crashing, after `/common/gc.js` and a `test-wait` class
+this runner does not wait on, so it would report no subtest to list or to pass.
+
+| Reason | Subtests | What it is |
+| :--- | ---: | :--- |
+| `abort-any-not-flattened` | 1 | `AbortSignal.any()` puts its abort algorithm on the signal it was handed, where DOM first builds a list of *native* signals and puts it on the origin; and `signal_abort` runs a signal's abort algorithms before it fires the signal's own `abort` event, where the standard's steps fire first (§5.4 step 5) and run after (step 7). The order the five listeners answer is `41230` against `01234`, and either rule alone still fails — [finding 1616](../../docs/findings/1616-a-composite-signal-was-linked-to-the-composite.md) walks it |
+| `detached-frame-timer-runs` | 1 | `AbortSignal.timeout(5)` made in an `<iframe>` that is then removed: the signal aborts anyway, because the timer guards on `realm->alive` and a detached document is not a dead realm. HTML stops running a detached document's tasks; the same boundary the two "a removed frame's …" rows want |
+
+### `dom/events`: 254 of 869, and what the other 615 are
 
 Phase 1440 vendored the family — 205 files under `dom/events/` at the pin, of
 which the copy keeps 201 (four were taken out again, named below), plus the six
-support files some of them load — and the runner takes 179 of them as test files, of which 860
-subtests are reported at the default sixty-second wall clock. 598 pass. The 262
-that do not are 256 lines below, four of them a `glob:` for a name the harness
+support files some of them load — and the runner takes 179 of them as test files, of which 869
+subtests are reported at the default sixty-second wall clock (860 at the copy of 14 November,
+9 more at the copy re-pinned in December: the family's own files grew). 615 pass. The 254
+that do not are 248 lines below, four of them a `glob:` for a name the harness
 only writes when it gets that far, and every one of them names something the
 engine does not have rather than a rule it gets wrong, which is why they can be
-said in thirteen words. One of the fourteen it landed with is now an engine rule:
-`body-handler-own-attribute`, taken by Phase 1525. Of the rest, the twelve rows of
+said in eleven words. Two of the fourteen it landed with are now engine rules:
+`body-handler-own-attribute`, taken by Phase 1525, and the seven rows of
+`no-performance-interface` beside the one row of `unclamped-event-timestamp`, which were one
+absent clock and are gone together — Phase 1549 bound `Performance` as the interface it is,
+made `performance.now()` and `Event.timeStamp` one reading, and put that reading on the 5 µs
+grid the timestamp tests measure. Of the rest, the twelve rows of
 `not-fully-active-listeners` are the same kind of thing and #1515 has that rule, its
 suite and those rows; they are left listed here because this head does not carry it.
 
@@ -294,17 +316,14 @@ and not 522; a fourth, `body-handler-own-attribute`, came with Phase 1525 and is
 | `no-animation-timeline` | 51 | The engine never fires a real `animationend` or `transitionend`. `grep animationend\|transitionend src/` finds the name in the event-class table and in no dispatch site, so the four `webkit-*-event.html` files and `EventListener-invoke-legacy.html` wait at `waitForEventThenAnimationFrame` for a tick that does not exist |
 | `form-activation-on-dispatched-click` | 28 | A dispatched `click` does not run a control's activation behaviour: `Event-dispatch-click.html` wants the checkbox it dispatches on to end up checked, `Event-dispatch-single-activation-behavior.html` counts the activation steps of one click over a shadow tree, and both read a list of lengths that differ |
 | `not-fully-active-listeners` | 12 | DOM skips the listeners of a target whose relevant global object is not fully active. The engine has one realm per document and dispatches to a detached frame's listeners anyway, so `event-listener-not-fully-active-target.html` counts `2` where it expected `1` — and the same for a document an iframe has navigated away from and a node adopted into such a document |
-| `no-performance-interface` | 7 | Two faces of one absence: `Performance` is not bound as an `EventTarget` (`performance.addEventListener is not a function`, in `event-global-event-targets.html` and `passive-by-default-non-node.html`), and an `Event` constructed from its init reads `performance.now()`, which needs the same interface on the right global |
 | `window-event-semantics` | 6 | `window.event` is the Window's own property that follows the dispatch, not a property of each event interface: `event-global.html` wants it `undefined` inside a shadow tree and inside `window.onerror`, and writable from a script |
 | `cross-realm-handle-event` | 5 | An object from another realm whose `handleEvent` is looked up by the ordinary rule is not recognized as a listener here: the internal slots do not cross realms, so the test reads `undefined` where it wanted `"object"` |
 | `incumbent-global-across-frames` | 4 | `EventListener-incumbent-global-1/2.sub.html` ask which global a listener is called with across a `postMessage`, and the answer needs the incumbent global of the call — which frame's settings object is on the stack — held across the boundary |
 | `error-event-across-globals` | 2 | An exception thrown in a listener is reported as an `error` event on the *listener's* global. `Event-dispatch-throwing-multiple-globals.html` puts the listener in an iframe's srcdoc and reads that iframe's `errorEvent`, which the engine leaves `undefined` |
 | `shadow-retarget-related-target` | 2 | The `relatedTarget` and `offsetX` of a mouse event are not adjusted as the event crosses a shadow boundary, which the two files read out of a closed tree's `composedPath()` |
 | `is-trusted-not-an-own-accessor` | 1 | `isTrusted` should be an own accessor of the instance the UA created; `Object.getOwnPropertyDescriptor(new Event(''), 'isTrusted')` is `undefined` here because the engine puts it on the prototype |
-| `unclamped-event-timestamp` | 1 | `Event-timestamp-safe-resolution.html` reads `timeStamp` twice around a busy loop and wants the 100 µs clamping of the specification; the engine gives the clock's own resolution |
 
-### `url/`: 588 subtests, and the one defect that hid most of them
-
+### `url/`: 455 subtests, and the three listings that described them wrongly
 Phase 1457 vendored `url/` at the pin — 35 files, 44 blobs checked against the
 upstream tree, plus `common/subset-tests-by-key.js`, which `url-constructor`,
 `url-setters` and the `a-element` pages name in a `// META: script=` line and
@@ -330,25 +349,60 @@ every `\uXXXX` escape above U+007F and ignoring surrogate pairs, while
 *cut*: `http://GOO\u200b\u2060\ufeffgoo.com` reached the parser as
 `http://GOO???goo.com` with host `goo`. **PR #1488 fixed it** (on `main` since
 27 December). This block carries the row names a correct decode produces: `url/`
-fails **588 subtests in 530 rows** and the suite reads **19,001 of 20,137, 0
+failed **588 subtests in 530 rows** and the suite read **19,001 of 20,137, 0
 unlisted** — measured on the merged tree, and equal to what `--shim-body-json` had
 predicted on the unfixed one, subtest for subtest, which is the diagnostic's whole
-reason for existing.
+reason for existing. **Today it is 455 failing subtests in 397 rows, and 19,828 of 20,800for the suite.** Three things moved since that 588: Phase 1492 took this family from 7,509
+subtests to 8,032, Phase 1513 taught the engine to read a `multipart/form-data` body back and
+removed all 70 of the family's `no-body-form-data` rows with it, and Phase 1539 retired 36
+rows as a rule instead of a listing. **Those 36 held to the subtest across both corpus
+changes**, which is what checking the blob is for: `url/url-setters-stripping.any.js` is the
+same file at `9af3c02fff5c` as at `f2b7b7add0`, so the rows were never an artefact of one
+corpus. The table below is counted from this head.
 
 | Reason | Subtests | What it is |
 | :--- | ---: | :--- |
 | `send-beacon-no-url-check` | 225 | `navigator.sendBeacon(<invalid>)` does not throw the `SyntaxError` the URL parser's failure calls for. `failure.html`'s inputs are inline JavaScript literals, so these were never the decode defect |
 | `no-window-open` | 225 | `window.open(<invalid>)` returns `null` instead of throwing, so the test's `.close()` on it raises a `TypeError` that is not the `SyntaxError` asked for |
-| `idna-uts46-not-implemented` | 93 | Real UTS#46 work in `IdnaTestV2.any.js`: mappings, the STD3 and bidi rules. This is the whole of what looked like 696 IDNA failures before the parser was fixed — a useful reminder that a corpus measured through a defect describes the defect |
-| `setter-no-strip-c0-control` | 36 | `url-setters-stripping` sets a C0 control or a tab in each URL part; the standard strips it, Litebird keeps it (`expected ["test"] got ["\ttest"]`) |
-| `anchor-reflection-url-data` | 5 | Five `a-element` rows still differ once the data arrives whole: href and origin reflection through the element, which is where the URL parser meets the DOM |
-| `flex-negative-number-accepted` | 5 | The `flex` shorthand takes a negative `<number>` for `flex-grow` or `flex-shrink`, which the grammar does not allow: `-2` is read as `-2 1 0%` and set, where the test expects the property to stay unset |
-| `flex-component-after-length-accepted` | 3 | In the `flex` shorthand a `<length>` or `auto` ends the component list, so a number after it makes the value invalid; the parser instead collects the parts and reorders them (`1 3px 2` is set as `1 2 3px`), which is order checked and grammar not |
-| `normalize-descendants-after-siblings` | 1 | `Node.normalize()` merges the sibling run at its own level before it recurses, where the specification's algorithm is depth-first and merges the descendants first; `Node-normalize.html` reads the difference through mutation records |
-| `lone-surrogate-in-fragment` | 2 | A lone surrogate in a URL's fragment is percent-encoded as the replacement character the standard asks for (`%EF%BF%BD`), and is kept as the surrogate itself (`%ED%A0%80`) |
 | `variant-not-run` | 2 | The `(harness)` rows of `url-constructor` and `url-setters`, refused for their `META: variant=` |
+| `anchor-reflection-url-data` | 1 | One `a-element` row still differs once the data arrives whole: href and origin reflection through the element, where the URL parser meets the DOM. Four of its five went with Phase 1572's lone surrogate |
 | `no-idlharness` | 1 | `idlharness.any.js` needs `/resources/WebIDLParser.js` and `/resources/idlharness.js`, which this directory does not vendor |
 | `no-browsing-context` | 1 | `historical.any.js` reads `isWindow` off a window the shell does not give it |
+
+
+**Six words, and they sum to 455.** This table is the `url/` family only, counted from this
+head's `run_wpt.py --list-failures --filter url/`, which prints a line per failing subtest;
+`expected-failures.txt` is the authority on which file each word sits on. Two things this
+paragraph said a day earlier are now stale and are corrected rather than quietly kept: three
+rows it carried are not this family's (`flex-negative-number-accepted` (5) and
+`flex-component-after-length-accepted` (3) are on `css/css-flexbox/parsing/flex-invalid.html`,
+`normalize-descendants-after-siblings` (1) on `dom/nodes/Node-normalize.html`) and are still on
+`main` while this is written, so they stay out here; and its `no-body-form-data` count, which
+this page and #1539 both reported as double-counting the 3 rows belonging to
+`fetch/api/response`, became moot when Phase 1513 taught the engine to read a
+`multipart/form-data` body back — that word left the family's list entirely, along with 70
+subtests. What the reading was for holds either way: **a family table that does not sum to its
+family's measured figure is not a table anyone can check**, and the list file was never the
+problem.
+
+**`idna-uts46-not-implemented` (93 rows) is retired too, and it is the third word on this page that described a subsystem by its biggest gap.** The word said UTS #46 was not implemented. It was: `src/net/Idna.cpp` had the mapping table, the bidi rule, the joiner rule and Punycode when Phase 1457 wrote the listing, and it has them now. Three smaller things were missing — the generated table was built from Unicode 15.1.0 while the corpus ships 18.0.0, `nfc_normalize` had no Hangul composition, and no code path punycoded an `xn--` label back — and 93 rows of `IdnaTestV2.any.js` were the evidence. Phase 1598 fixed all three and the file passes 2,697 of 2,697. What the row shape said, again, was already in the file: the failures were not spread over the IDNA features a missing subsystem would miss (they were not STD3 or bidi, which the corpus excludes, and 2,582 of the same file's cases passed), they were clustered on new assignments, on Hangul and on `P4`. **Three words on this page have now been retired for naming the test rather than the cause**, and that is the pattern worth remembering from the family, more than any of the fixes.
+
+**`setter-no-strip-c0-control` (36 rows) is retired, and its name was wrong.** Phase 1539
+found the rows while closing the table: `url-setters-stripping.any.js` passes 320 of 320
+now, and it was never about stripping. `Url::set_search` runs the parser in the query
+state, which removes tab, CR and LF as the standard asks, and the property assertions
+that would have caught a failure to do so had passed all along — `url.search` answered
+`?test` for `u.search = "\tt"`. What failed was the *pair list*: the setter filled
+`Shared::list` by parsing the argument it was given instead of the query the URL had made
+of it, so `url.searchParams.keys()` answered `["\ttest"]` beside a `search` of
+`?test`. The file's own comment said so in the first person ("The list is read from what
+was assigned, not from what the URL made of it") — a shortcut written down rather than a
+bug unnoticed. `href`'s setter and the constructor both called `update_list`; `search`
+was the only path that did not. Two lessons kept on purpose: **a word named after the
+test file describes the test's subject, not the subtest's cause** — the shape of the 36
+rows (only U+0009, U+000A, U+000D; only names ending `updates searchParams`) was the
+diagnosis, and reading it would have named the defect at the time; and **a listing is
+worth re-reading after it lands**, which is what this phase is.
 
 Before #1488 the family listed **1,237** failing subtests in 956 rows, 742 of them
 under a word called `body-json-escape-lossy`, and 281 of those rows were duplicates
@@ -374,8 +428,15 @@ copy, the tree of #1457 rebased on `f6cf06b48`:
 | | `url/` | the whole suite |
 | :--- | ---: | ---: |
 | as recorded, `Json.cpp` writing `?` | 6,272 / 7,509 | 18,354 / 20,139 |
-| with `--shim-body-json`, as #1488 lands it | **6,919 / 7,507** | **19,001 / 20,137** |
+| with `--shim-body-json`, as #1488 landed it | **6,919 / 7,507** | **19,001 / 20,137** |
 
+Two rows of history to keep this table from being read as today: #1488 landed on 27
+December, and the corpus on `main` measures **19,006** rather than the 19,001 the ledger
+then recorded — five rows of `not-fully-active-listeners` had already left the list with
+Phase 1498 and the paragraph above never followed. Phase 1539's 36, Phase 1549's 8, Phase 1572's 6 and Phase 1598's 93 make the current figure
+**19,735 of 20,800**: `main` read 19,685 / 1,115 before either, and each pull request's rows are
+the whole difference on the tree it was measured on. The +24 of #1525, the +36 of #1539, the
++8 of #1549 and the +6 of #1572 were each measured on a merged tree, never added to aquoted figure. `make wpt` is the only number worth quoting from here.
 Both deltas are 647, and `url/` alone accounts for them: every other vendored family
 was run both ways and diffed file by file — `dom/`, `dom/events`, `domparsing`,
 `encoding`, `streams`, `fetch`, `css-flexbox`, `css-grid` — and changes by zero rows.

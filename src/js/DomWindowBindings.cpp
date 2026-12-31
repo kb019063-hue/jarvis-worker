@@ -20,6 +20,7 @@
 #include "litebird/xml/XmlDom.hpp"
 #include "litebird/xml/XmlParser.hpp"
 #include "litebird/dom/TreeWalk.hpp"
+#include "litebird/js/JsBuiltins.hpp"
 #include "litebird/js/EventLoop.hpp"
 #include "litebird/js/JsInterpreter.hpp"
 #include "litebird/js/Promise.hpp"
@@ -1106,6 +1107,55 @@ void setup_navigator(Iface& I) {
     I.method("sendBeacon", 1, [](Realm&, Args) { return boolean(false); });
 }
 
+// hr-time §2, the `Performance` interface: the window's clock, as an object a
+// page can hold on to, subscribe to, and read. It was there before this phase and
+// it was not — `performance` answered as a plain object the interpreter had built,
+// with a `now` of its own and its own idea of when the page started, so
+// `performance instanceof EventTarget` was false, `performance.addEventListener`
+// threw, `Object.prototype.toString.call(performance)` said `[object Object]`, and
+// the interface itself did not exist as a global (`finding 1549`).
+//
+// What it takes to be the interface is not the two methods. It is that the object
+// is one of this interface, of *this* realm, and is an `EventTarget` like the
+// standard says, because a page dispatches events at it (`event-global-event-targets.html`)
+// and asks whether its `wheel` listeners are passive by default
+// (`passive-by-default-non-node.html`) — the two questions a plain object cannot
+// answer. `now()` and an event's `timeStamp` are then the same reading of the same
+// clock (`dom::time_now`), which is what the spec's one `DOMHighResTimeStamp` type
+// has always meant and what the four high-resolution timestamp tests measure by
+// putting `performance.now()` on either side of the construction.
+// The window's time origin as wall-clock time: the instant its clock was started,
+// which is this instant less what that clock has read since. It is worked out once and
+// kept in the object, because it is an *origin* — a page that stamps a log line with
+// `performance.timeOrigin + performance.now()` and reads it again later must be given
+// the same millisecond twice, and reading the clock each time would move it by a few
+// microseconds at every grid crossing.
+JsValue performance_time_origin(Realm& realm, const JsValue& self) {
+    return cached(self, "timeOrigin",
+                  [&realm]() { return num(js_current_time_ms() - time_now(realm)); });
+}
+
+void setup_performance(Iface& I) {
+    I.method("now", 0, [](Realm& r, Args) {
+        require_brand("Performance");
+        return num(time_now(r));
+    });
+    I.getter("timeOrigin", [](Realm& r) {
+        require_brand("Performance");
+        return performance_time_origin(r, JsValue::current_this());
+    });
+    // The JSON serializer of a `Performance` says what the object knows. The marks and
+    // measures of user timing are not here — they are another row of the table — so the
+    // one thing there is to say is the time origin, and `JSON.stringify(performance)`
+    // reads as it does in a browser that has never been given a mark.
+    I.method("toJSON", 0, [](Realm& r, Args) {
+        require_brand("Performance");
+        JsValue out = JsValue::make_object();
+        out.set_property("timeOrigin", performance_time_origin(r, JsValue::current_this()));
+        return out;
+    });
+}
+
 void setup_screen(Iface& I) {
     static const std::pair<const char*, double> kNumbers[] = {
         {"width", 1024}, {"height", 768}, {"availWidth", 1024}, {"availHeight", 768},
@@ -1948,6 +1998,12 @@ void setup_window(Iface& I) {
         Realm& wr = resolve_window_realm(r);
         return cached(wr.window, "screen", [&]() { return branded(wr, "Screen"); });
     });
+    // The window's `performance` attribute. The interface's one instance is the
+    // window's own, made once and kept in the window's slot, so a page that asks twice
+    // gets one object and an iframe's `performance` is not its parent's.
+    I.getter("performance", [](Realm& r) {
+        return performance_object(resolve_window_realm(r));
+    });
     I.getter("customElements", [](Realm& r) {
         Realm& wr = resolve_window_realm(r);
         return custom_elements_object(wr);
@@ -2543,6 +2599,18 @@ void setup_window(Iface& I) {
 }
 
 } // namespace
+
+// The realm's `Performance`, one per realm: the object the window's
+// `performance` attribute answers with, cached in the window itself so that asking
+// twice gives one object. A realm with no window object yet — a worker's, or a
+// script the host runs on its own — gets one of its own all the same, because the
+// clock belongs to the realm and not to the window (Phase 1549).
+JsValue performance_object(Realm& realm) {
+    if (realm.window.is_object()) {
+        return cached(realm.window, "performance", [&realm]() { return branded(realm, "Performance"); });
+    }
+    return branded(realm, "Performance");
+}
 
 bool is_window_object(const JsValue& value) {
     if (!value.is_object_like() || !value.object_val || !value.object_val->exotic) return false;
@@ -3143,7 +3211,8 @@ void run_inserted_script(Realm& realm, Element& script) {
             if (!resolved_src.empty() && !r->document->csp().empty()) {
                 std::vector<CspViolation> violations;
                 const bool allowed = r->document->csp().allows_url("script-src-elem", resolved_src, r->document->url(),
-                                                                   script_ref->get_attribute("nonce"), &violations);
+                                                                   script_ref->get_attribute("nonce"), &violations,
+                                                                   /*parser_inserted=*/false);
                 dispatch_csp_violations(*r, violations);
                 if (!allowed) {
                     fire(*r, object, "error");
@@ -4289,6 +4358,7 @@ void register_window_interfaces() {
     register_interface({"History", nullptr, setup_history, nullptr, 0, nullptr});
     register_interface({"Navigator", nullptr, setup_navigator, nullptr, 0, nullptr});
     register_interface({"Screen", nullptr, setup_screen, nullptr, 0, nullptr});
+    register_interface({"Performance", "EventTarget", setup_performance, nullptr, 0, nullptr});
     register_interface({"Storage", nullptr, setup_storage, nullptr, 0, nullptr});
     register_interface({"MediaQueryList", "EventTarget", setup_media_query_list, nullptr, 0, nullptr});
     register_interface({"XMLHttpRequestEventTarget", "EventTarget", setup_request_target, nullptr, 0, nullptr});

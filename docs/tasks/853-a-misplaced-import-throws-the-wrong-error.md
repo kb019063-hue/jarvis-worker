@@ -70,3 +70,5 @@ CSSOM §6.4.2 (`insertRule` and the errors it throws), CSS Syntax 3 §5.4,
 
 The engine's `@import` handling for a `<style>` element is separate and already refuses a
 misplaced one; the question here is which error the *script* path reports.
+
+**Done in Phase 1609** ([phase](../phases/1609-insertrule-quoted-brace-import.md), [finding](../findings/1609-a-brace-in-a-quoted-url-was-read-as-a-block.md)): the braced quoted URL of an inserted `@import` is read as a statement, and the first bullet above is closed. The subset parser and the namespace insertion are still open.

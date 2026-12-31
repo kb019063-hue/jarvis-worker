@@ -26,6 +26,7 @@ enum class OpCode : uint8_t {
     OpSetLiteralSlot,   // operand: slot, then a tag byte (0 undefined, 1 null, 2 true, 3 false)
     OpInitLocal,        // clear TDZ on local slot and mark mutable (`let`)
     OpInitConstLocal,   // clear TDZ on local slot and mark immutable (`const`)
+    OpInitConstGlobal,  // mark global lexical slot immutable (`const`)
     OpGetGlobal,
     // The same read, but a name that is not a global of the frame throws a
     // `ReferenceError` instead of pushing `undefined` (ECMA-262 §6.2.5.5,
@@ -50,9 +51,13 @@ enum class OpCode : uint8_t {
     OpNewObject,
     // The object literal with a spread, built left to right on the stack:
     // one empty object is pushed first, and every property defines onto it.
-    OpObjectDefine, // define a `key: value` pair on the object below the operands
-    OpObjectSpread, // Object.keys-order copy of a source's own enumerable properties
-    OpDefineTemplateRaw, // the tagged template's strings.raw, hidden as the tree-walker makes it
+    OpObjectDefine,         // define a `key: value` pair on the object below the operands
+    OpObjectDefineNamed,    // like OpObjectDefine, applying SetFunctionName to method/anonymous fn
+    OpObjectDefineAccessor, // operand: 0=getter, 1=setter; defines/merges accessor with SetFunctionName
+    OpObjectSetProto,       // pop proto, set target's [[Prototype]] if object or null
+    OpObjectSpread,         // Object.keys-order copy of a source's own enumerable properties
+    OpToPropertyKey,        // convert top value in-place to String or keep Symbol
+    OpTemplateObject,       // fold the strings and raw arrays into the realm's cached template object
 
     // Array destructuring: values come one at a time from a cursor the VM
     // holds on a stack of its own, so defaults never see the next pull and
@@ -63,6 +68,9 @@ enum class OpCode : uint8_t {
     OpIteratorStep,     // for-of: push the value and whether it was yielded
     OpIteratorDrain,    // drain the rest into a new array and push it
     OpIteratorClose,    // the normal way out: report a broken `return`, pop it
+    OpForInInit,        // pop subject, push enumerable property-key cursor
+    OpForInStep,        // push next key string and true, or undefined and false
+    OpForInClose,       // pop the current for-in key cursor
     OpIsUndefined,      // push whether the top of stack is undefined
     OpIsNullish,        // push whether the top of stack is null or undefined
 
@@ -99,10 +107,15 @@ enum class OpCode : uint8_t {
     OpGreaterEqual,
     OpLess,
     OpLessEqual,
+    OpIn,
+    OpInstanceOf,
     OpNot,
     OpBitNot,
     OpNegate,
     OpTypeOf,
+    OpDeleteProperty, // operand: prop_const_idx; pops base, pushes bool
+    OpDeleteIndex,    // pops key, pops base, pushes bool
+    OpDeleteGlobal,   // operand: name_const_idx; pushes bool
 
     // Control Flow
     OpJump,
@@ -111,11 +124,18 @@ enum class OpCode : uint8_t {
     OpTry,          // forward offset to catch; save frame, stack and iterator depths
     OpEndTry,       // leave the protected block normally
     OpThrow,        // throw the top value
+    OpThrowTypeError, // operand: msg_const_idx; throw JS TypeError with message
 
     // Functions
     OpCall,
-    OpCallMethod,   // operands: arg_count; stack: [receiver, callee, arg0..arg_{N-1}]
-    OpConstruct,    // operands: arg_count; stack: [ctor, arg0..arg_{N-1}]
+    OpCallSpread,       // stack: [callee, args_array]
+    OpCallMethod,       // operands: arg_count; stack: [receiver, callee, arg0..arg_{N-1}]
+    OpCallMethodSpread, // stack: [receiver, callee, args_array]
+    OpConstruct,        // operands: arg_count; stack: [ctor, arg0..arg_{N-1}]
+    OpConstructSpread,  // stack: [ctor, args_array]
+    OpGetArg,           // operands: args_slot, arg_index; push args[arg_index] or undefined
+    OpBuildRest,        // operands: args_slot, start_index; push fresh array of args[start_index..]
+    OpCreateArguments,  // operands: args_slot, flags, map_count, map_slots...; push arguments object
     OpReturn,
 
     // Swap the top two values, e.g. [base, value] -> [value, base] for
@@ -160,6 +180,7 @@ inline std::string_view opcode_name(OpCode op) {
         case OpCode::OpMarkTDZ:      return "OP_MARK_TDZ";
         case OpCode::OpInitLocal:    return "OP_INIT_LOCAL";
         case OpCode::OpInitConstLocal: return "OP_INIT_CONST_LOCAL";
+        case OpCode::OpInitConstGlobal: return "OP_INIT_CONST_GLOBAL";
         case OpCode::OpGetGlobal:        return "OP_GET_GLOBAL";
         case OpCode::OpGetGlobalChecked: return "OP_GET_GLOBAL_CHECKED";
         case OpCode::OpSetGlobal:    return "OP_SET_GLOBAL";
@@ -173,8 +194,12 @@ inline std::string_view opcode_name(OpCode op) {
     case OpCode::OpArraySpread:  return "OP_ARRAY_SPREAD";
         case OpCode::OpNewObject:    return "OP_NEW_OBJECT";
     case OpCode::OpObjectDefine: return "OP_OBJECT_DEFINE";
+    case OpCode::OpObjectDefineNamed: return "OP_OBJECT_DEFINE_NAMED";
+    case OpCode::OpObjectDefineAccessor: return "OP_OBJECT_DEFINE_ACCESSOR";
+    case OpCode::OpObjectSetProto: return "OP_OBJECT_SET_PROTO";
     case OpCode::OpObjectSpread: return "OP_OBJECT_SPREAD";
-    case OpCode::OpDefineTemplateRaw: return "OP_DEFINE_TEMPLATE_RAW";
+    case OpCode::OpToPropertyKey: return "OP_TO_PROPERTY_KEY";
+    case OpCode::OpTemplateObject: return "OP_TEMPLATE_OBJECT";
     case OpCode::OpSetLiteralSlot: return "OP_SET_LITERAL_SLOT";
     case OpCode::OpIteratorInit:     return "OP_ITERATOR_INIT";
     case OpCode::OpIteratorNext:     return "OP_ITERATOR_NEXT";
@@ -182,6 +207,9 @@ inline std::string_view opcode_name(OpCode op) {
     case OpCode::OpIteratorStep:     return "OP_ITERATOR_STEP";
     case OpCode::OpIteratorDrain:    return "OP_ITERATOR_DRAIN";
     case OpCode::OpIteratorClose:    return "OP_ITERATOR_CLOSE";
+    case OpCode::OpForInInit:        return "OP_FOR_IN_INIT";
+    case OpCode::OpForInStep:        return "OP_FOR_IN_STEP";
+    case OpCode::OpForInClose:       return "OP_FOR_IN_CLOSE";
     case OpCode::OpIsUndefined:      return "OP_IS_UNDEFINED";
     case OpCode::OpIsNullish:        return "OP_IS_NULLISH";
     case OpCode::OpObjectPatternInit:     return "OP_OBJECT_PATTERN_INIT";
@@ -211,19 +239,31 @@ inline std::string_view opcode_name(OpCode op) {
         case OpCode::OpGreaterEqual: return "OP_GREATER_EQUAL";
         case OpCode::OpLess:         return "OP_LESS";
         case OpCode::OpLessEqual:    return "OP_LESS_EQUAL";
+        case OpCode::OpIn:           return "OP_IN";
+        case OpCode::OpInstanceOf:   return "OP_INSTANCE_OF";
         case OpCode::OpNot:          return "OP_NOT";
         case OpCode::OpBitNot:       return "OP_BIT_NOT";
         case OpCode::OpNegate:       return "OP_NEGATE";
         case OpCode::OpTypeOf:       return "OP_TYPE_OF";
+        case OpCode::OpDeleteProperty: return "OP_DELETE_PROPERTY";
+        case OpCode::OpDeleteIndex:    return "OP_DELETE_INDEX";
+        case OpCode::OpDeleteGlobal:   return "OP_DELETE_GLOBAL";
         case OpCode::OpJump:         return "OP_JUMP";
         case OpCode::OpJumpIfFalse:  return "OP_JUMP_IF_FALSE";
         case OpCode::OpTry:          return "OP_TRY";
         case OpCode::OpEndTry:       return "OP_END_TRY";
         case OpCode::OpThrow:        return "OP_THROW";
+        case OpCode::OpThrowTypeError: return "OP_THROW_TYPE_ERROR";
         case OpCode::OpLoop:         return "OP_LOOP";
         case OpCode::OpCall:         return "OP_CALL";
+        case OpCode::OpCallSpread:   return "OP_CALL_SPREAD";
         case OpCode::OpCallMethod:   return "OP_CALL_METHOD";
+        case OpCode::OpCallMethodSpread: return "OP_CALL_METHOD_SPREAD";
         case OpCode::OpConstruct:    return "OP_CONSTRUCT";
+        case OpCode::OpConstructSpread:  return "OP_CONSTRUCT_SPREAD";
+        case OpCode::OpGetArg:       return "OP_GET_ARG";
+        case OpCode::OpBuildRest:    return "OP_BUILD_REST";
+        case OpCode::OpCreateArguments: return "OP_CREATE_ARGUMENTS";
         case OpCode::OpReturn:       return "OP_RETURN";
         case OpCode::OpSwap:         return "OP_SWAP";
         case OpCode::OpRotate3:      return "OP_ROTATE3";

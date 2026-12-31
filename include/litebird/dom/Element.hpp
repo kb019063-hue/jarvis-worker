@@ -435,11 +435,23 @@ public:
     std::shared_ptr<Element> aria_active_descendant_element() const;
     void set_aria_active_descendant_element(const std::shared_ptr<Element>& target);
 
-    /// The controls relationship: false is null, true with no entries is an
-    /// empty list. Explicit entries are weak; the binding owns the frozen JS
-    /// snapshot/cache. A null input removes the content attribute.
-    bool aria_controls_elements(std::vector<std::shared_ptr<Element>>& out) const;
-    void set_aria_controls_elements(const std::vector<std::shared_ptr<Element>>* targets);
+    enum class AriaReferenceArray : uint8_t {
+        Controls, DescribedBy, Details, ErrorMessage, FlowTo, LabelledBy, Count
+    };
+    static constexpr std::size_t aria_reference_array_count = static_cast<std::size_t>(AriaReferenceArray::Count);
+    static const char* aria_reference_array_attribute(AriaReferenceArray relationship);
+
+    /// False is null, true with no entries is an empty list. Each relationship
+    /// has independent weak explicit state; the binding owns the frozen JS
+    /// snapshot/cache. A null input removes only its content attribute.
+    bool aria_reference_elements(AriaReferenceArray relationship, std::vector<std::shared_ptr<Element>>& out) const;
+    void set_aria_reference_elements(AriaReferenceArray relationship, const std::vector<std::shared_ptr<Element>>* targets);
+    bool aria_controls_elements(std::vector<std::shared_ptr<Element>>& out) const {
+        return aria_reference_elements(AriaReferenceArray::Controls, out);
+    }
+    void set_aria_controls_elements(const std::vector<std::shared_ptr<Element>>* targets) {
+        set_aria_reference_elements(AriaReferenceArray::Controls, targets);
+    }
 
     std::string inner_html() const;
     void set_inner_html(const std::string& html);
@@ -757,7 +769,10 @@ public:
     /// 800,000 elements should not pay for three empty strings each.
     struct Rare {
         std::weak_ptr<Element> explicit_active_descendant;
-        std::unique_ptr<std::vector<std::weak_ptr<Element>>> explicit_controls;
+        using AriaWeakLists = std::array<std::unique_ptr<std::vector<std::weak_ptr<Element>>>, aria_reference_array_count>;
+        // One pointer in Rare regardless of how many relationships are added.
+        // The table and each list are allocated only on explicit assignment.
+        std::unique_ptr<AriaWeakLists> explicit_aria_arrays;
         uint64_t sheet_connection_epoch{0};
         uint64_t image_load_generation{0};
         bool suppress_sheet_children{false};

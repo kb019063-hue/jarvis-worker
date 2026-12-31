@@ -10,6 +10,7 @@
 
 #include <exception>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -68,20 +69,38 @@ int main() {
             }
             if (!reference_error) throw std::runtime_error("compiled key was converted");
         }
-        // Ordinary delete and ordinary super reads must not accidentally
-        // compile to OpDeleteSuper or silently produce another value.
-        for (const std::string source : {
-                 "class A{m(){delete x.y}}", "class A{m(){super.x}}"}) {
+        // Ordinary delete must not compile to OpDeleteSuper (throws
+        // ReferenceError: x is not defined instead of Unsupported reference to 'super',
+        // and actually deletes property y on an object x), while ordinary super
+        // reads remain refused by the compiler.
+        {
+            auto fn = compile_method("class A{m(){delete x.y}}");
+            std::ostringstream asm_out;
+            fn->chunk.disassemble(asm_out, "delete");
+            if (asm_out.str().find("OP_DELETE_SUPER") != std::string::npos ||
+                asm_out.str().find("OP_DELETE_PROPERTY") == std::string::npos) {
+                throw std::runtime_error("delete x.y compiled to unexpected opcode: " + asm_out.str());
+            }
+            VM vm;
+            auto obj = JsValue::make_object();
+            obj.set_property("y", JsValue::make_number(1));
+            vm.set_global("x", obj);
+            JsValue deleted = vm.interpret(fn);
+            if (deleted.type != JsType::Boolean || !deleted.bool_val || obj.has_own_property("y")) {
+                throw std::runtime_error("ordinary delete x.y did not remove own property");
+            }
+        }
+        {
             bool refused = false;
-            try { compile_method(source); }
+            try { compile_method("class A{m(){super.x}}"); }
             catch (const std::runtime_error& error) {
                 const std::string message = error.what();
                 refused = message.find("not supported") != std::string::npos ||
                           message.find("Unsupported expression") != std::string::npos;
             }
-            if (!refused) throw std::runtime_error("unexpectedly compiled " + source);
+            if (!refused) throw std::runtime_error("unexpectedly compiled class A{m(){super.x}}");
         }
-        std::cout << "bytecode_super_test: 5 parsed method bodies compiled and executed; 2 negative controls refused\n";
+        std::cout << "bytecode_super_test: 5 parsed method bodies + ordinary delete compiled; super.x refused\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "bytecode_super_test: " << error.what() << '\n';

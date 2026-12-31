@@ -10,6 +10,7 @@
 #include "litebird/render/ImageFilter.hpp"
 #include "litebird/render/RasterBudget.hpp"
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cctype>
 #include <cmath>
@@ -170,9 +171,12 @@ struct ParsedCanvasFont {
 // when it is not a single identifier or is a generic/CSS-wide keyword).
 // Relative sizes resolve against the reference sizes the caller passes (the
 // canvas element's computed font-size and the root's, §4.12.5.1.1-style — see
-// CanvasRenderingContext2D::font_references); viewport and font-relative
-// units (vw, ch, ex, lh, ...) and calc() are not resolved and make the value
-// invalid here, where Chromium accepts them (still open).
+// CanvasRenderingContext2D::font_references). Phase 1607 extended that to
+// the viewport units, the font-relative units (`ch`/`ex`/`cap`/`ic`/`lh`
+// and their root variants) and the math functions
+// `calc()`/`min()`/`max()`/`clamp()` in the size, weight, oblique-angle and
+// line-height slots; a relative size settles only after the family list is
+// parsed, because a detached canvas's references depend on it.
 
 enum class CanvasFontStyle { Normal, Italic, Oblique };
 
@@ -185,6 +189,10 @@ struct CanvasFontFamilyItem {
 struct CanvasFontParse {
     float size_px{10.0f};
     int weight{400};
+    // The weight as Chromium serialises it back: the clamped value floored
+    // to a quarter (`700.24` reads back `bold`, `700.25` reads back `700`,
+    // `400.26` reads back `400`; Phase 1607). Rendering uses `weight`.
+    float weight_value{400.0f};
     CanvasFontStyle style{CanvasFontStyle::Normal};
     float oblique_degrees{14.0f};
     bool small_caps{false};
@@ -196,6 +204,10 @@ struct CanvasFontToken {
     enum Kind { End, Ident, Number, Dimension, Percentage, String, Comma, Slash, Delim } kind{End};
     std::string text;      // ident text, dimension unit, string contents, delim char
     double number{0.0};
+    // Whitespace preceded this token. `calc()`'s grammar turns on it: a
+    // `+`/`-` operator needs whitespace on both sides, and a function name
+    // must touch its `(` (Phase 1607).
+    bool preceding_space{false};
 };
 
 void canvas_font_append_utf8(unsigned cp, std::string& out) {
@@ -300,8 +312,10 @@ bool canvas_font_tokenise(const std::string& input, std::vector<CanvasFontToken>
     const std::size_t n = input.size();
     auto at = [&]() -> unsigned char { return i < n ? static_cast<unsigned char>(input[i]) : 0; };
     while (true) {
-        while (i < n && canvas_is_space(at())) ++i;
+        bool preceding_space = false;
+        while (i < n && canvas_is_space(at())) { ++i; preceding_space = true; }
         CanvasFontToken tok;
+        tok.preceding_space = preceding_space;
         if (i >= n) { tok.kind = CanvasFontToken::End; out.push_back(tok); return true; }
         const unsigned char c = at();
         if (c == ',') { tok.kind = CanvasFontToken::Comma; tok.text = ","; ++i; out.push_back(tok); continue; }
@@ -420,20 +434,363 @@ int canvas_font_lighter(int weight) {
     return 700;
 }
 
-// The sizes and inherited weight relative units resolve against, filled in
-// lazily by the caller: plain px assignments never pay for a style resolve.
-struct CanvasFontReferences {
-    float em_px{10.0f};
-    float rem_px{16.0f};
-    float pct_px{10.0f};
-    int parent_weight{400};
-};
-
 // Which references a shorthand needs (see CanvasRenderingContext2D::font_references).
 constexpr int kFontRefEm = 1;
 constexpr int kFontRefRem = 2;
 constexpr int kFontRefPct = 4;
 constexpr int kFontRefWeight = 8;
+constexpr int kFontRefCh = 16;
+constexpr int kFontRefEx = 32;
+constexpr int kFontRefCap = 64;
+constexpr int kFontRefIc = 128;
+constexpr int kFontRefLh = 256;
+constexpr int kFontRefRch = 512;
+constexpr int kFontRefRex = 1024;
+constexpr int kFontRefRcap = 2048;
+constexpr int kFontRefRic = 4096;
+constexpr int kFontRefRlh = 8192;
+constexpr int kFontRefViewport = 16384;
+
+// The px factor of one length unit (the multiplier on the token's number):
+// `10vw` is ten times `vw_px`, the references holding one percent of the
+// viewport. `calc_lengths` picks the calc() reference set over the bare
+// one (see CanvasFontReferences). False for a unit that is not a length.
+bool canvas_font_length_factor(const std::string& unit, const CanvasFontReferences& references,
+                               const std::function<void(int)>& ensure_references, bool calc_lengths,
+                               double& factor) {
+    auto pick = [&](const float* bare, const float* calc, int flag) {
+        ensure_references(flag);
+        factor = calc_lengths ? *calc : *bare;
+        return true;
+    };
+    if (unit == "px") { factor = 1.0; return true; }
+    if (unit == "pt") { factor = 96.0 / 72.0; return true; }
+    if (unit == "pc") { factor = 16.0; return true; }
+    if (unit == "in") { factor = 96.0; return true; }
+    if (unit == "cm") { factor = 96.0 / 2.54; return true; }
+    if (unit == "mm") { factor = 96.0 / 25.4; return true; }
+    if (unit == "q") { factor = 96.0 / 101.6; return true; }
+    if (unit == "em") return pick(&references.em_px, &references.calc_em_px, kFontRefEm);
+    if (unit == "rem") { ensure_references(kFontRefRem); factor = references.rem_px; return true; }
+    if (unit == "ex") return pick(&references.ex_px, &references.calc_ex_px, kFontRefEx);
+    if (unit == "ch") return pick(&references.ch_px, &references.calc_ch_px, kFontRefCh);
+    if (unit == "cap") return pick(&references.cap_px, &references.calc_cap_px, kFontRefCap);
+    if (unit == "ic") return pick(&references.ic_px, &references.calc_ic_px, kFontRefIc);
+    if (unit == "lh") return pick(&references.lh_px, &references.calc_lh_px, kFontRefLh);
+    if (unit == "rch") return pick(&references.rch_px, &references.calc_rch_px, kFontRefRch);
+    if (unit == "rex") return pick(&references.rex_px, &references.calc_rex_px, kFontRefRex);
+    if (unit == "rcap") return pick(&references.rcap_px, &references.calc_rcap_px, kFontRefRcap);
+    if (unit == "ric") return pick(&references.ric_px, &references.calc_ric_px, kFontRefRic);
+    if (unit == "rlh") return pick(&references.rlh_px, &references.calc_rlh_px, kFontRefRlh);
+    // The viewport units: `sv*`/`lv*`/`dv*` are the small/large/dynamic
+    // variants of the same axes, and in a headless window all three answer
+    // the current size. `vi`/`vb` are the inline/block axes of the initial
+    // containing block, horizontal in the documents a canvas lives in
+    // (measured: a vertical writing mode on the root does not swap them).
+    if (unit == "vw" || unit == "svw" || unit == "lvw" || unit == "dvw" || unit == "vi" ||
+        unit == "svi" || unit == "lvi" || unit == "dvi") {
+        ensure_references(kFontRefViewport);
+        factor = references.vw_px;
+        return true;
+    }
+    if (unit == "vh" || unit == "svh" || unit == "lvh" || unit == "dvh" || unit == "vb" ||
+        unit == "svb" || unit == "lvb" || unit == "dvb") {
+        ensure_references(kFontRefViewport);
+        factor = references.vh_px;
+        return true;
+    }
+    if (unit == "vmin" || unit == "svmin" || unit == "lvmin" || unit == "dvmin") {
+        ensure_references(kFontRefViewport);
+        factor = std::min(references.vw_px, references.vh_px);
+        return true;
+    }
+    if (unit == "vmax" || unit == "svmax" || unit == "lvmax" || unit == "dvmax") {
+        ensure_references(kFontRefViewport);
+        factor = std::max(references.vw_px, references.vh_px);
+        return true;
+    }
+    return false;
+}
+
+// The degrees per unit of an angle dimension, for an oblique angle.
+bool canvas_font_angle_factor(const std::string& unit, double& factor) {
+    if (unit == "deg") { factor = 1.0; return true; }
+    if (unit == "grad") { factor = 0.9; return true; }
+    if (unit == "rad") { factor = 57.29577951308232; return true; }
+    if (unit == "turn") { factor = 360.0; return true; }
+    return false;
+}
+
+// Chromium keeps the specified font weight floored to a quarter unit
+// (700.24 is stored as exactly 700 and serialises `bold`; 700.25 stays
+// 700.25 and serialises `700`). The integer used for rendering truncates
+// the unquantised value. Measured in Chromium 158 (Phase 1607).
+float canvas_font_weight_shown(double clamped_weight) {
+    return static_cast<float>(std::floor(clamped_weight * 4.0) / 4.0);
+}
+
+bool canvas_font_is_math_function(const std::string& lower_name) {
+    return lower_name == "calc" || lower_name == "min" || lower_name == "max" || lower_name == "clamp";
+}
+
+// A `calc()`/`min()`/`max()`/`clamp()` value with CSS Values 4 typing: a
+// length-percentage keeps its px and percent parts apart until the caller
+// resolves the percent against `pct_px`, because the comparison functions
+// and the final clamp each need the parts. `px` holds the number itself for
+// a Number and the degrees for an Angle.
+enum class CanvasCalcType { Number, Length, Percentage, LengthPercentage, Angle };
+
+struct CanvasCalcValue {
+    CanvasCalcType type{CanvasCalcType::Number};
+    double px{0.0};
+    double pct{0.0};
+};
+
+// Recursive descent over the shorthand's tokens for one math function:
+// sums of products of factors, with the whitespace `+`/`-` needs on both
+// sides (a signed token like `+5px` is an operand, never an operator, which
+// is what makes `calc(1em+5px)` and `calc(1em +5px)` invalid while
+// `calc(10px + -5px)` is fine). Division by zero follows IEEE arithmetic to
+// infinity/NaN, as CSS specifies, and the callers clamp the result.
+struct CanvasCalcParser {
+    const std::vector<CanvasFontToken>& toks;
+    std::size_t& p;
+    CanvasFontReferences& references;
+    const std::function<void(int)>& ensure_references;
+    bool calc_lengths{true};
+
+    const CanvasFontToken& peek() const { return toks[p]; }
+    bool at_delim(const char* text) const {
+        return peek().kind == CanvasFontToken::Delim && peek().text == text;
+    }
+    // The token at `p` opens a math function: a known name touching its `(`.
+    bool at_function() const {
+        if (peek().kind != CanvasFontToken::Ident) return false;
+        if (!canvas_font_is_math_function(canvas_lower(peek().text))) return false;
+        if (p + 1 >= toks.size()) return false;
+        const CanvasFontToken& open = toks[p + 1];
+        return open.kind == CanvasFontToken::Delim && open.text == "(" && !open.preceding_space;
+    }
+
+    bool parse_function(CanvasCalcValue& out);
+    bool parse_sum(CanvasCalcValue& out);
+    bool parse_product(CanvasCalcValue& out);
+    bool parse_factor(CanvasCalcValue& out);
+
+    // Resolved total of a length-like value, for comparisons. Percentages
+    // compare against the unscaled `calc_pct_px` base even when the
+    // final result will be a pure percentage (Phase 1607).
+    double resolved_px(const CanvasCalcValue& v) {
+        ensure_references(kFontRefPct);
+        return v.px + v.pct * (references.calc_pct_px / 100.0);
+    }
+};
+
+bool CanvasCalcParser::parse_factor(CanvasCalcValue& out) {
+    const CanvasFontToken tok = peek();
+    switch (tok.kind) {
+        case CanvasFontToken::Number:
+            ++p;
+            out = CanvasCalcValue{CanvasCalcType::Number, tok.number, 0.0};
+            return true;
+        case CanvasFontToken::Percentage:
+            ++p;
+            ensure_references(kFontRefPct);
+            out = CanvasCalcValue{CanvasCalcType::Percentage, 0.0, tok.number};
+            return true;
+        case CanvasFontToken::Dimension: {
+            double factor = 0.0;
+            if (canvas_font_angle_factor(tok.text, factor)) {
+                ++p;
+                out = CanvasCalcValue{CanvasCalcType::Angle, tok.number * factor, 0.0};
+                return true;
+            }
+            if (!canvas_font_length_factor(tok.text, references, ensure_references, calc_lengths, factor))
+                return false;
+            ++p;
+            out = CanvasCalcValue{CanvasCalcType::Length, tok.number * factor, 0.0};
+            return true;
+        }
+        case CanvasFontToken::Ident: {
+            const std::string w = canvas_lower(tok.text);
+            if (w == "infinity" || w == "-infinity" || w == "nan") {
+                ++p;
+                const double v = w == "nan" ? std::numeric_limits<double>::quiet_NaN()
+                                            : (w[0] == '-' ? -std::numeric_limits<double>::infinity()
+                                                           : std::numeric_limits<double>::infinity());
+                out = CanvasCalcValue{CanvasCalcType::Number, v, 0.0};
+                return true;
+            }
+            if (at_function()) return parse_function(out);
+            return false; // var() and every other keyword: not a length
+        }
+        case CanvasFontToken::Delim:
+            if (tok.text == "(") {
+                ++p;
+                if (!parse_sum(out)) return false;
+                if (!at_delim(")")) return false;
+                ++p;
+                return true;
+            }
+            return false;
+        default:
+            return false;
+    }
+}
+
+bool CanvasCalcParser::parse_product(CanvasCalcValue& out) {
+    if (!parse_factor(out)) return false;
+    // Scale only the components the type carries: a pure length's zero
+    // percent part must not become NaN under an infinite factor
+    // (`min(1px * infinity, 5px)` is 5px in Chromium).
+    auto scale = [](CanvasCalcValue& v, double k) {
+        if (v.type != CanvasCalcType::Percentage) v.px *= k;
+        if (v.type == CanvasCalcType::LengthPercentage || v.type == CanvasCalcType::Percentage) v.pct *= k;
+    };
+    auto divide = [](CanvasCalcValue& v, double k) {
+        if (v.type != CanvasCalcType::Percentage) v.px /= k;
+        if (v.type == CanvasCalcType::LengthPercentage || v.type == CanvasCalcType::Percentage) v.pct /= k;
+    };
+    while (true) {
+        const bool multiply = at_delim("*");
+        const bool divide_op = peek().kind == CanvasFontToken::Slash;
+        if (!multiply && !divide_op) return true;
+        ++p;
+        CanvasCalcValue rhs;
+        if (!parse_factor(rhs)) return false;
+        if (multiply) {
+            if (out.type == CanvasCalcType::Number && rhs.type == CanvasCalcType::Number) {
+                out.px *= rhs.px;
+            } else if (out.type == CanvasCalcType::Number) {
+                const double k = out.px;
+                out = rhs;
+                scale(out, k);
+            } else if (rhs.type == CanvasCalcType::Number) {
+                scale(out, rhs.px);
+            } else {
+                return false; // two typed values: `10px * 2px`
+            }
+        } else {
+            if (rhs.type != CanvasCalcType::Number) return false;
+            divide(out, rhs.px);
+        }
+    }
+}
+
+bool CanvasCalcParser::parse_sum(CanvasCalcValue& out) {
+    if (!parse_product(out)) return false;
+    while (at_delim("+") || at_delim("-")) {
+        // The operator needs whitespace on both sides; without it the
+        // tokens would have been one signed dimension instead.
+        if (!peek().preceding_space || !toks[p + 1].preceding_space) return false;
+        const bool subtract = peek().text == "-";
+        ++p;
+        CanvasCalcValue rhs;
+        if (!parse_product(rhs)) return false;
+        const double sign = subtract ? -1.0 : 1.0;
+        auto length_like = [](CanvasCalcType t) {
+            return t == CanvasCalcType::Length || t == CanvasCalcType::Percentage ||
+                   t == CanvasCalcType::LengthPercentage;
+        };
+        if (out.type == CanvasCalcType::Number && rhs.type == CanvasCalcType::Number) {
+            out.px += sign * rhs.px;
+        } else if (out.type == CanvasCalcType::Angle && rhs.type == CanvasCalcType::Angle) {
+            out.px += sign * rhs.px;
+        } else if (length_like(out.type) && length_like(rhs.type)) {
+            const bool has_length = out.type != CanvasCalcType::Percentage ||
+                                    rhs.type != CanvasCalcType::Percentage;
+            const bool has_pct = out.type != CanvasCalcType::Length || rhs.type != CanvasCalcType::Length;
+            out.px += sign * rhs.px;
+            out.pct += sign * rhs.pct;
+            out.type = has_length && has_pct ? CanvasCalcType::LengthPercentage
+                     : has_pct                  ? CanvasCalcType::Percentage
+                                                : CanvasCalcType::Length;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool CanvasCalcParser::parse_function(CanvasCalcValue& out) {
+    if (!at_function()) return false;
+    const std::string name = canvas_lower(peek().text);
+    p += 2; // the name and its `(`
+    if (name == "calc") {
+        if (!parse_sum(out)) return false;
+        if (!at_delim(")")) return false;
+        ++p;
+        return true;
+    }
+    std::vector<CanvasCalcValue> args;
+    while (true) {
+        CanvasCalcValue arg;
+        if (!parse_sum(arg)) return false;
+        args.push_back(arg);
+        if (peek().kind != CanvasFontToken::Comma) break;
+        ++p;
+    }
+    if (!at_delim(")")) return false;
+    ++p;
+    if (name == "clamp" && args.size() != 3) return false;
+    if (args.empty()) return false;
+    // One category per function: numbers, angles, or length-likes (which
+    // may mix lengths and percentages). A NaN in any argument poisons the
+    // result, which the size/weight clamps then read as their floor.
+    auto category = [](CanvasCalcType t) {
+        return t == CanvasCalcType::Number ? 0 : t == CanvasCalcType::Angle ? 1 : 2;
+    };
+    const int cat = category(args.front().type);
+    for (const CanvasCalcValue& a : args)
+        if (category(a.type) != cat) return false;
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    if (cat != 2) {
+        double best = args.front().px;
+        for (const CanvasCalcValue& a : args) {
+            if (std::isnan(a.px)) best = nan;
+            else if (!std::isnan(best)) best = name == "min" ? std::min(best, a.px)
+                                       : name == "max" ? std::max(best, a.px)
+                                                       : best;
+        }
+        if (name == "clamp") {
+            if (std::isnan(args[0].px) || std::isnan(args[1].px) || std::isnan(args[2].px)) best = nan;
+            else best = std::max(args[0].px, std::min(args[1].px, args[2].px));
+        }
+        out = CanvasCalcValue{args.front().type, best, 0.0};
+        return true;
+    }
+    bool has_length = false, has_pct = false;
+    std::vector<double> totals;
+    totals.reserve(args.size());
+    for (const CanvasCalcValue& a : args) {
+        has_length = has_length || a.type != CanvasCalcType::Percentage;
+        has_pct = has_pct || a.type != CanvasCalcType::Length;
+        totals.push_back(resolved_px(a));
+    }
+    const CanvasCalcType result_type = has_length && has_pct ? CanvasCalcType::LengthPercentage
+                                           : has_pct            ? CanvasCalcType::Percentage
+                                                                : CanvasCalcType::Length;
+    for (double t : totals) {
+        if (std::isnan(t)) {
+            out = CanvasCalcValue{result_type, nan, 0.0};
+            return true;
+        }
+    }
+    std::size_t winner = 0;
+    if (name == "clamp") {
+        // max(MIN, min(VAL, MAX)): with MIN > MAX the result is MIN, so
+        // the winner is whichever argument that formula lands on.
+        const double inner = std::min(totals[1], totals[2]);
+        winner = totals[0] >= inner ? 0 : (totals[1] <= totals[2] ? 1 : 2);
+    } else {
+        for (std::size_t i = 1; i < args.size(); ++i) {
+            if (name == "min" ? totals[i] < totals[winner] : totals[i] > totals[winner]) winner = i;
+        }
+    }
+    out = args[winner];
+    out.type = result_type;
+    return true;
+}
 
 bool parse_canvas_font_full(const std::string& input, const std::function<void(int)>& ensure_references,
                             CanvasFontReferences& references, CanvasFontParse& out) {
@@ -444,6 +801,28 @@ bool parse_canvas_font_full(const std::string& input, const std::function<void(i
     std::size_t p = 0;
     auto peek = [&]() -> const CanvasFontToken& { return toks[p]; };
     auto take = [&]() -> CanvasFontToken { return toks[p++]; };
+
+    // A math function at token `at` (the same test in every slot a calc()
+    // can fill: weight, oblique angle, size, line-height).
+    auto at_math_function = [&](std::size_t at) -> bool {
+        if (at + 1 >= toks.size() || toks[at].kind != CanvasFontToken::Ident) return false;
+        if (!canvas_font_is_math_function(canvas_lower(toks[at].text))) return false;
+        const CanvasFontToken& open = toks[at + 1];
+        return open.kind == CanvasFontToken::Delim && open.text == "(" && !open.preceding_space;
+    };
+    // Evaluates the math function at `at` for its type and exact value,
+    // without resolving any reference: a number or angle result is exact
+    // (angles convert by constants, numbers need no units), and a length
+    // result is only ever type-checked here — the size slot re-evaluates
+    // its calc() after the families, when the references are settled.
+    CanvasFontReferences scratch_references;
+    auto eval_math_scratch = [&](std::size_t at, std::size_t& end, CanvasCalcValue& value) -> bool {
+        std::size_t cursor = at;
+        CanvasCalcParser parser{toks, cursor, scratch_references, [](int) {}, true};
+        if (!parser.parse_function(value)) return false;
+        end = cursor;
+        return true;
+    };
 
     // A lone system-font keyword is a whole shorthand of its own.
     if (toks.size() == 2 && toks[0].kind == CanvasFontToken::Ident) {
@@ -479,7 +858,28 @@ bool parse_canvas_font_full(const std::string& input, const std::function<void(i
             if (weight_slot != ValueSlot && tok.number >= 1.0 && tok.number <= 1000.0) {
                 weight_slot = ValueSlot;
                 out.weight = static_cast<int>(tok.number);
+                out.weight_value = canvas_font_weight_shown(tok.number);
                 take();
+                continue;
+            }
+            break;
+        }
+        if (at_math_function(p)) {
+            // A numeric calc() is the weight — clamped to [1, 1000] and
+            // truncated, where a bare number must already be in range to be
+            // taken at all. Any other result (a length stays for the size
+            // below) leaves the tokens where they are.
+            std::size_t end = p;
+            CanvasCalcValue value;
+            if (weight_slot != ValueSlot && eval_math_scratch(p, end, value) &&
+                value.type == CanvasCalcType::Number) {
+                weight_slot = ValueSlot;
+                double w = value.px;
+                if (std::isnan(w)) w = 1.0;
+                const double clamped = std::clamp(w, 1.0, 1000.0);
+                out.weight = static_cast<int>(clamped);
+                out.weight_value = canvas_font_weight_shown(clamped);
+                p = end;
                 continue;
             }
             break;
@@ -496,6 +896,7 @@ bool parse_canvas_font_full(const std::string& input, const std::function<void(i
             style_slot = ValueSlot;
             out.style = w == "italic" ? CanvasFontStyle::Italic : CanvasFontStyle::Oblique;
             take();
+            bool angle_taken = false;
             if (w == "oblique" && peek().kind == CanvasFontToken::Dimension) {
                 const std::string& unit = peek().text;
                 double factor = 0.0;
@@ -507,8 +908,21 @@ bool parse_canvas_font_full(const std::string& input, const std::function<void(i
                     const double degrees = peek().number * factor;
                     if (degrees >= -90.0 && degrees <= 90.0) {
                         out.oblique_degrees = static_cast<float>(degrees);
+                        angle_taken = true;
                         take();
                     }
+                }
+            }
+            if (w == "oblique" && !angle_taken && at_math_function(p)) {
+                // An angle calc() is the oblique angle, at any value (the
+                // serialised form drops a non-14deg oblique either way); a
+                // length calc() is left for the size, so `oblique
+                // calc(20px)` makes an italic 20px, as Chromium reads it.
+                std::size_t end = p;
+                CanvasCalcValue value;
+                if (eval_math_scratch(p, end, value) && value.type == CanvasCalcType::Angle) {
+                    out.oblique_degrees = static_cast<float>(value.px);
+                    p = end;
                 }
             }
             continue;
@@ -526,6 +940,7 @@ bool parse_canvas_font_full(const std::string& input, const std::function<void(i
             if (w != "bold") ensure_references(kFontRefWeight);
             out.weight = w == "bold" ? 700 : w == "bolder" ? canvas_font_bolder(references.parent_weight)
                                                            : canvas_font_lighter(references.parent_weight);
+            out.weight_value = static_cast<float>(out.weight);
             take();
             continue;
         }
@@ -540,36 +955,43 @@ bool parse_canvas_font_full(const std::string& input, const std::function<void(i
         break;
     }
 
-    // The size (required): a length, a percentage, a size keyword, or a bare 0.
+    // The size (required): a length, a percentage, a size keyword, a bare
+    // 0, or a math function. A relative size is not resolved here but
+    // recorded in `pending_size` and settled after the family list: a
+    // detached canvas's references depend on the families — a lone generic
+    // `monospace` scales them (Phase 1607).
+    struct PendingSize {
+        enum Kind { Fixed, Dimension, Percentage, Larger, Smaller, Calc } kind{Fixed};
+        double value{0.0};
+        std::string unit;
+        std::size_t begin{0};
+        std::size_t end{0};
+    } pending_size;
     {
         const CanvasFontToken size_tok = take();
-        auto resolve = [&](double value, double factor) -> bool {
-            if (value < 0.0) return false;
-            const double px = value * factor;
-            if (!std::isfinite(px)) { out.size_px = 10000.0f; return true; }
-            out.size_px = px > 10000.0 ? 10000.0f : static_cast<float>(px);
-            return true;
-        };
         if (size_tok.kind == CanvasFontToken::Number) {
             if (size_tok.number != 0.0) return false;
             out.size_px = 0.0f;
         } else if (size_tok.kind == CanvasFontToken::Percentage) {
-            ensure_references(kFontRefPct);
-            if (!resolve(size_tok.number, static_cast<double>(references.pct_px) / 100.0)) return false;
+            pending_size = PendingSize{PendingSize::Percentage, size_tok.number, {}, 0, 0};
         } else if (size_tok.kind == CanvasFontToken::Dimension) {
-            const std::string& unit = size_tok.text;
-            double factor = 0.0;
-            if (unit == "px") factor = 1.0;
-            else if (unit == "pt") factor = 96.0 / 72.0;
-            else if (unit == "pc") factor = 16.0;
-            else if (unit == "in") factor = 96.0;
-            else if (unit == "cm") factor = 96.0 / 2.54;
-            else if (unit == "mm") factor = 96.0 / 25.4;
-            else if (unit == "q") factor = 96.0 / 101.6;
-            else if (unit == "em") { ensure_references(kFontRefEm); factor = references.em_px; }
-            else if (unit == "rem") { ensure_references(kFontRefRem); factor = references.rem_px; }
-            else return false;
-            if (!resolve(size_tok.number, factor)) return false;
+            pending_size = PendingSize{PendingSize::Dimension, size_tok.number, size_tok.text, 0, 0};
+        } else if (size_tok.kind == CanvasFontToken::Ident && at_math_function(p - 1)) {
+            // Record the function's token range (balanced parens); it is
+            // evaluated after the families, with the real references.
+            std::size_t r = p - 1;
+            int depth = 0;
+            bool closed = false;
+            while (r < toks.size()) {
+                if (toks[r].kind == CanvasFontToken::Delim && toks[r].text == "(") ++depth;
+                else if (toks[r].kind == CanvasFontToken::Delim && toks[r].text == ")") {
+                    if (--depth == 0) { closed = true; break; }
+                }
+                ++r;
+            }
+            if (!closed) return false;
+            pending_size = PendingSize{PendingSize::Calc, 0.0, {}, p - 1, r + 1};
+            p = r + 1;
         } else if (size_tok.kind == CanvasFontToken::Ident) {
             const std::string& w = canvas_lower(size_tok.text);
             struct Keyword { const char* name; float px; };
@@ -579,8 +1001,8 @@ bool parse_canvas_font_full(const std::string& input, const std::function<void(i
             bool found = false;
             for (const Keyword& k : kKeywords)
                 if (w == k.name) { out.size_px = k.px; found = true; break; }
-            if (!found && w == "larger") { ensure_references(kFontRefPct); out.size_px = std::min(references.pct_px * 1.2f, 10000.0f); found = true; }
-            if (!found && w == "smaller") { ensure_references(kFontRefPct); out.size_px = references.pct_px / 1.2f; found = true; }
+            if (!found && w == "larger") { pending_size.kind = PendingSize::Larger; found = true; }
+            if (!found && w == "smaller") { pending_size.kind = PendingSize::Smaller; found = true; }
             if (!found) return false;
         } else {
             return false;
@@ -588,22 +1010,32 @@ bool parse_canvas_font_full(const std::string& input, const std::function<void(i
     }
 
     // Optional /line-height: validated, then dropped (Chromium serialises
-    // the canvas font without one). Any CSS length unit is accepted here.
+    // the canvas font without one). Any CSS length unit is accepted here,
+    // and a math function of number/length/percentage type at any sign —
+    // but not an angle, and not a malformed calc().
     if (peek().kind == CanvasFontToken::Slash) {
         take();
-        const CanvasFontToken lh = take();
-        static const char* const kLengthUnits[] = {
-            "px", "pt", "pc", "in", "cm", "mm", "q", "em", "rem", "ex", "ch", "cap", "ic", "lh", "rlh",
-            "vw", "vh", "vmin", "vmax", "svw", "svh", "svmin", "svmax", "lvw", "lvh", "lvmin", "lvmax",
-            "dvw", "dvh", "dvmin", "dvmax", "rch", "rex", "rcap", "ric"};
-        bool ok = false;
-        if (lh.kind == CanvasFontToken::Ident && canvas_lower(lh.text) == "normal") ok = true;
-        else if ((lh.kind == CanvasFontToken::Number || lh.kind == CanvasFontToken::Percentage) &&
-                 lh.number >= 0.0) ok = true;
-        else if (lh.kind == CanvasFontToken::Dimension && lh.number >= 0.0) {
-            for (const char* u : kLengthUnits) if (lh.text == u) ok = true;
+        if (at_math_function(p)) {
+            std::size_t end = p;
+            CanvasCalcValue value;
+            if (!eval_math_scratch(p, end, value) || value.type == CanvasCalcType::Angle) return false;
+            p = end;
+        } else {
+            const CanvasFontToken lh = take();
+            static const char* const kLengthUnits[] = {
+                "px", "pt", "pc", "in", "cm", "mm", "q", "em", "rem", "ex", "ch", "cap", "ic", "lh", "rlh",
+                "vw", "vh", "vmin", "vmax", "svw", "svh", "svmin", "svmax", "lvw", "lvh", "lvmin", "lvmax",
+                "dvw", "dvh", "dvmin", "dvmax", "rch", "rex", "rcap", "ric",
+                "vi", "vb", "svi", "svb", "lvi", "lvb", "dvi", "dvb"};
+            bool ok = false;
+            if (lh.kind == CanvasFontToken::Ident && canvas_lower(lh.text) == "normal") ok = true;
+            else if ((lh.kind == CanvasFontToken::Number || lh.kind == CanvasFontToken::Percentage) &&
+                     lh.number >= 0.0) ok = true;
+            else if (lh.kind == CanvasFontToken::Dimension && lh.number >= 0.0) {
+                for (const char* u : kLengthUnits) if (lh.text == u) ok = true;
+            }
+            if (!ok) return false;
         }
-        if (!ok) return false;
     }
 
     // The family list (required): comma-separated items, each one string or
@@ -642,6 +1074,68 @@ bool parse_canvas_font_full(const std::string& input, const std::function<void(i
         take();
         if (peek().kind == CanvasFontToken::End) return false;
     }
+
+    // With the families known, settle a relative size: a lone generic
+    // `monospace` scales a detached canvas's references (see
+    // CanvasRenderingContext2D::font_references), so the references are
+    // only filled now.
+    references.lone_monospace = out.families.size() == 1 && out.families[0].generic &&
+                                out.families[0].name == "monospace";
+    switch (pending_size.kind) {
+        case PendingSize::Fixed:
+            break;
+        case PendingSize::Dimension: {
+            double factor = 0.0;
+            if (!canvas_font_length_factor(pending_size.unit, references, ensure_references, false, factor))
+                return false;
+            if (pending_size.value < 0.0) return false;
+            const double px = pending_size.value * factor;
+            out.size_px = !std::isfinite(px) ? 10000.0f : static_cast<float>(std::min(px, 10000.0));
+            break;
+        }
+        case PendingSize::Percentage: {
+            if (pending_size.value < 0.0) return false;
+            ensure_references(kFontRefPct);
+            const double px = pending_size.value * (references.pct_px / 100.0);
+            out.size_px = !std::isfinite(px) ? 10000.0f : static_cast<float>(std::min(px, 10000.0));
+            break;
+        }
+        case PendingSize::Larger:
+            ensure_references(kFontRefPct);
+            out.size_px = std::min(references.pct_px * 1.2f, 10000.0f);
+            break;
+        case PendingSize::Smaller:
+            ensure_references(kFontRefPct);
+            out.size_px = references.pct_px / 1.2f;
+            break;
+        case PendingSize::Calc: {
+            std::size_t cursor = pending_size.begin;
+            CanvasCalcParser parser{toks, cursor, references, ensure_references, true};
+            CanvasCalcValue value;
+            if (!parser.parse_function(value)) return false;
+            if (cursor != pending_size.end) return false;
+            if (value.type != CanvasCalcType::Length && value.type != CanvasCalcType::Percentage &&
+                value.type != CanvasCalcType::LengthPercentage)
+                return false;
+            double px = value.px;
+            if (value.type != CanvasCalcType::Length) {
+                ensure_references(kFontRefPct);
+                // A pure-percentage result resolves against the bare
+                // (possibly monospace-scaled) base; a mixed result
+                // against the unscaled calc base (Phase 1607).
+                const double base = value.type == CanvasCalcType::Percentage ? references.pct_px
+                                                                                : references.calc_pct_px;
+                px += value.pct * (base / 100.0);
+            }
+            // A calc() landing below zero clamps to 0 (a bare negative
+            // dimension is invalid instead); NaN reads as 0 and infinity
+            // saturates at the size cap.
+            if (std::isnan(px) || px < 0.0) px = 0.0;
+            else if (!std::isfinite(px) || px > 10000.0) px = 10000.0;
+            out.size_px = static_cast<float>(px);
+            break;
+        }
+    }
     return !out.families.empty();
 }
 
@@ -649,8 +1143,20 @@ bool parse_canvas_font_full(const std::string& input, const std::function<void(i
 // decimal notation (never an exponent): 8.33333px, 0.000001px, 10000px.
 std::string canvas_font_format_size(float value) {
     if (value == 0.0f) return "0";
+    // Chromium's dtoa rounds ties away from zero at six significant
+    // digits; printf's %g rounds ties to even, turning an exact 29.15625
+    // into "29.1562" where Chromium prints "29.1563". Pre-round the
+    // magnitude half-up so %g never sees a tie (Phase 1607).
+    double shown = static_cast<double>(value);
+    const double magnitude = std::fabs(shown);
+    if (std::isfinite(magnitude)) {
+        const int exponent = static_cast<int>(std::floor(std::log10(magnitude)));
+        const double scale = std::pow(10.0, 5 - exponent);
+        shown = std::floor(magnitude * scale + 0.5) / scale;
+        if (value < 0.0f) shown = -shown;
+    }
     char buffer[64];
-    std::snprintf(buffer, sizeof buffer, "%.6g", static_cast<double>(value));
+    std::snprintf(buffer, sizeof buffer, "%.6g", shown);
     std::string text = buffer;
     const std::size_t epos = text.find('e');
     if (epos == std::string::npos) return text;
@@ -726,8 +1232,8 @@ std::string serialise_canvas_font(const CanvasFontParse& parsed) {
     if (parsed.style == CanvasFontStyle::Italic ||
         (parsed.style == CanvasFontStyle::Oblique && parsed.oblique_degrees == 14.0f))
         add("italic");
-    if (parsed.weight != 400)
-        add(parsed.weight == 700 ? "bold" : std::to_string(parsed.weight));
+    if (parsed.weight_value != 400.0f)
+        add(parsed.weight_value == 700.0f ? "bold" : std::to_string(parsed.weight));
     if (parsed.small_caps) add("small-caps");
     add(canvas_font_format_size(std::min(parsed.size_px, 10000.0f)) + "px");
     std::string families;
@@ -3582,18 +4088,21 @@ void CanvasRenderingContext2D::replay_captured() {
     // transparent gradient (or a transparent image).
     const double saved_global_alpha = global_alpha;
     global_alpha = 1.0f; // capture has already applied it to each pixel
-    // Each of the shadow and the original source is composited across the
-    // clip independently, against the bitmap left by the preceding pass.
-    // Filters have their own capture semantics and are deliberately untouched.
-    const bool shadow_passes = shadow_color.a != 0 && !filter_is_active();
+    // A single opacity filter changes the alpha from which a shadow is cast.
+    // A chain of pointwise colour filters changes RGB but preserves alpha at
+    // every step, so its shadow can still use the captured source silhouette.
+    // Chains containing opacity or spatial filters keep their previous path.
+    const bool single_filter = filter_list.size() == 1;
+    const bool opacity_only = single_filter && filter_list[0].type == FilterType::Opacity;
+    const bool color_only = !filter_list.empty() &&
+        std::all_of(filter_list.begin(), filter_list.end(), [](const FilterFunction& filter) {
+            return filter.type == FilterType::Brightness || filter.type == FilterType::Contrast ||
+                   filter.type == FilterType::Grayscale || filter.type == FilterType::Sepia ||
+                   filter.type == FilterType::Invert || filter.type == FilterType::HueRotate ||
+                   filter.type == FilterType::Saturate;
+        });
+    const bool shadow_passes = shadow_color.a != 0 && (!filter_is_active() || opacity_only || color_only);
     const bool paints_shadow = shadow_blur != 0.0 || shadow_offset_x != 0.0 || shadow_offset_y != 0.0;
-    // Chromium's copy path replaces the clip with the source and omits the
-    // shadow pass entirely. At a fractional clip edge applying copy twice
-    // would incorrectly attenuate the untouched destination twice.
-    if (m_captured_pixels.size() == size && !(shadow_passes && global_composite_operation == "copy")) {
-        DestinationReadGuard shadow_guard(shadow_passes && paints_shadow ? this : nullptr, true);
-        paint_shadow();
-    }
     // Replay the primitive through the normal compositing path. The captured
     // alpha already incorporates the source alpha, coverage and global alpha.
     // A filter applies to the primitive as a whole — a blur reads the pixels
@@ -3691,6 +4200,29 @@ void CanvasRenderingContext2D::replay_captured() {
             ImageFilter::apply_filters(pixels, static_cast<int>(plane_w), static_cast<int>(plane_h),
                                        filter_list);
         }
+    }
+    // The source has already been filtered into `pixels` above. For the
+    // opacity-only case, filter the captured alpha used by paint_shadow too,
+    // including the off-canvas pixels that can cast back onto the bitmap.
+    if (opacity_only && shadow_color.a != 0) {
+        const float opacity = std::clamp(filter_list[0].amount, 0.0f, 1.0f);
+        const auto scale_alpha = [opacity](uint32_t pixel) {
+            Color c = Color::from_argb(pixel);
+            c.a = static_cast<uint8_t>(std::round(static_cast<float>(c.a) * opacity));
+            return c.to_argb();
+        };
+        for (auto& pixel : m_captured_pixels) pixel = scale_alpha(pixel);
+        for (auto& [key, pixel] : m_captured_off_pixels) {
+            (void)key;
+            pixel.pixel = scale_alpha(pixel.pixel);
+        }
+    }
+    // Without a filter Chromium's copy path omits the shadow pass. With an
+    // pointwise filter the two clip operations remain distinct at partial clips.
+    if (m_captured_pixels.size() == size &&
+        !(shadow_passes && !filter_is_active() && global_composite_operation == "copy")) {
+        DestinationReadGuard shadow_guard(shadow_passes && paints_shadow ? this : nullptr, true);
+        paint_shadow();
     }
     DestinationReadGuard source_guard(shadow_passes ? this : nullptr, true);
     for (std::size_t i = 0; i < m_captured_coverage.size(); ++i) {
@@ -4293,6 +4825,8 @@ static Color tile_color(const std::string& repetition, int width, int height,
     return Color::from_argb(argb);
 }
 
+static bool footprint_is_sheared(double ux, double uy, double vx, double vy);
+
 Color CanvasPattern::sample_at_device(float x, float y,
                                       const TransformMatrix2D& inverse_placement,
                                       bool smooth, const std::string& quality) const {
@@ -4381,7 +4915,12 @@ Color CanvasPattern::sample_at_device(float x, float y,
     // out instead of aliasing); `high` bicubic-filters an upscale, where the
     // bilinear tent creases. The box covers the footprint per axis.
     const bool downscaling = fw > 1.0f || fh > 1.0f;
-    if (downscaling && (quality == "medium" || quality == "high")) return sample_box(x, y, fw, fh);
+    if (downscaling && (quality == "medium" || quality == "high")) {
+        if (footprint_is_sheared(inverse_placement.a, inverse_placement.b,
+                                 inverse_placement.c, inverse_placement.d))
+            return sample_sheared_box(x, y, inverse_placement, fw, fh);
+        return sample_box(x, y, fw, fh);
+    }
     if (!downscaling && quality == "high") return sample_bicubic(x, y);
     return sample_bilinear(x, y);
 }
@@ -4412,6 +4951,157 @@ static Color filtered_color(double pr, double pg, double pb, double a) {
     };
     return Color(channel(pr), channel(pg), channel(pb),
                  static_cast<uint8_t>(std::clamp(std::floor(alpha + 0.5), 0.0, 255.0)));
+}
+
+// A device pixel's footprint in source space is the parallelogram spanned by
+// the two columns of the inverse placement. The axis-aligned box walk is exact
+// for an axis-aligned footprint, but for a shear it includes the corners of
+// its bounding rectangle that the device pixel does not cover. Clip the
+// parallelogram to each texel instead: every intersection is convex, so four
+// half-plane clips and a shoelace area give its exact weight.
+struct ParallelogramPoint {
+    double x{0.0}, y{0.0};
+};
+struct ParallelogramPolygon {
+    // A parallelogram clipped by a rectangle has at most eight vertices. The
+    // extra room also keeps boundary duplicates from ever overflowing the
+    // fixed storage while the four clips are in progress.
+    std::array<ParallelogramPoint, 16> points{};
+    int size{0};
+};
+
+enum class ParallelogramClipEdge { left, right, top, bottom };
+
+static ParallelogramPolygon clip_parallelogram_edge(const ParallelogramPolygon& input,
+                                                     ParallelogramClipEdge edge, double bound) {
+    ParallelogramPolygon output;
+    auto distance = [&](const ParallelogramPoint& p) {
+        switch (edge) {
+        case ParallelogramClipEdge::left: return p.x - bound;
+        case ParallelogramClipEdge::right: return bound - p.x;
+        case ParallelogramClipEdge::top: return p.y - bound;
+        case ParallelogramClipEdge::bottom: return bound - p.y;
+        }
+        return 0.0;
+    };
+    auto append = [&](const ParallelogramPoint& p) {
+        if (output.size < static_cast<int>(output.points.size()))
+            output.points[static_cast<size_t>(output.size++)] = p;
+    };
+    for (int i = 0; i < input.size; ++i) {
+        const ParallelogramPoint& a = input.points[static_cast<size_t>(i)];
+        const ParallelogramPoint& b = input.points[static_cast<size_t>((i + 1) % input.size)];
+        const double da = distance(a);
+        const double db = distance(b);
+        const bool a_inside = da >= 0.0;
+        const bool b_inside = db >= 0.0;
+        if (a_inside) append(a);
+        if (a_inside != b_inside) {
+            // The signed distances have opposite signs, so their difference
+            // is nonzero and this is the segment's crossing of the clip line.
+            const double t = da / (da - db);
+            append({a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t});
+        }
+    }
+    return output;
+}
+
+static double parallelogram_polygon_area(const ParallelogramPolygon& polygon) {
+    if (polygon.size < 3) return 0.0;
+    double twice_area = 0.0;
+    for (int i = 0; i < polygon.size; ++i) {
+        const ParallelogramPoint& a = polygon.points[static_cast<size_t>(i)];
+        const ParallelogramPoint& b = polygon.points[static_cast<size_t>((i + 1) % polygon.size)];
+        twice_area += a.x * b.y - a.y * b.x;
+    }
+    return std::abs(twice_area) * 0.5;
+}
+
+static double parallelogram_texel_area(const ParallelogramPolygon& footprint, long long px,
+                                       long long py) {
+    ParallelogramPolygon clipped = footprint;
+    clipped = clip_parallelogram_edge(clipped, ParallelogramClipEdge::left, static_cast<double>(px));
+    clipped = clip_parallelogram_edge(clipped, ParallelogramClipEdge::right,
+                                      static_cast<double>(px) + 1.0);
+    clipped = clip_parallelogram_edge(clipped, ParallelogramClipEdge::top, static_cast<double>(py));
+    clipped = clip_parallelogram_edge(clipped, ParallelogramClipEdge::bottom,
+                                      static_cast<double>(py) + 1.0);
+    return parallelogram_polygon_area(clipped);
+}
+
+// True only for a non-orthogonal pair of source-space columns. Pure rotations
+// and axis-aligned transforms retain their established box-walk arithmetic;
+// the tolerance only excludes round-off in an otherwise orthogonal matrix.
+static bool footprint_is_sheared(double ux, double uy, double vx, double vy) {
+    const double dot = ux * vx + uy * vy;
+    const double norm = std::hypot(ux, uy) * std::hypot(vx, vy);
+    return std::isfinite(dot) && std::isfinite(norm) && norm > 0.0 &&
+           std::abs(dot) > 1e-6 * norm;
+}
+
+// Area-average the source texels under one parallelogram footprint. `at` reads
+// a texel through the image's clamp or the pattern's repetition rule and takes
+// wide indices so a translated repeating pattern need not narrow its coordinate
+// before the repetition rule gets a chance to wrap it.
+template <typename At>
+static Color sample_parallelogram_box(float x, float y, float ux, float uy, float vx, float vy,
+                                      At at) {
+    const double cx = x, cy = y;
+    const double dux = ux, duy = uy, dvx = vx, dvy = vy;
+    if (!std::isfinite(cx) || !std::isfinite(cy) || !std::isfinite(dux) ||
+        !std::isfinite(duy) || !std::isfinite(dvx) || !std::isfinite(dvy))
+        return Color(0, 0, 0, 0);
+
+    const ParallelogramPoint hu{dux * 0.5, duy * 0.5};
+    const ParallelogramPoint hv{dvx * 0.5, dvy * 0.5};
+    ParallelogramPolygon footprint;
+    footprint.points[0] = {cx - hu.x - hv.x, cy - hu.y - hv.y};
+    footprint.points[1] = {cx + hu.x - hv.x, cy + hu.y - hv.y};
+    footprint.points[2] = {cx + hu.x + hv.x, cy + hu.y + hv.y};
+    footprint.points[3] = {cx - hu.x + hv.x, cy - hu.y + hv.y};
+    footprint.size = 4;
+
+    double min_x = footprint.points[0].x, max_x = min_x;
+    double min_y = footprint.points[0].y, max_y = min_y;
+    for (int i = 1; i < footprint.size; ++i) {
+        const auto& p = footprint.points[static_cast<size_t>(i)];
+        min_x = std::min(min_x, p.x);
+        max_x = std::max(max_x, p.x);
+        min_y = std::min(min_y, p.y);
+        max_y = std::max(max_y, p.y);
+    }
+    // Keep every narrowing and loop bound in the long long domain. This bound
+    // is far beyond a canvas coordinate and leaves room for px + 1 as well.
+    if (!std::isfinite(min_x) || !std::isfinite(max_x) || !std::isfinite(min_y) ||
+        !std::isfinite(max_y) || min_x < -9.0e18 || max_x > 9.0e18 ||
+        min_y < -9.0e18 || max_y > 9.0e18 || cx < -9.0e18 || cx > 9.0e18 ||
+        cy < -9.0e18 || cy > 9.0e18)
+        return Color(0, 0, 0, 0);
+
+    const long long ix0 = static_cast<long long>(std::floor(min_x));
+    const long long ix1 = static_cast<long long>(std::ceil(max_x));
+    const long long iy0 = static_cast<long long>(std::floor(min_y));
+    const long long iy1 = static_cast<long long>(std::ceil(max_y));
+    double r = 0.0, g = 0.0, b = 0.0, a = 0.0, total = 0.0;
+    for (long long py = iy0; py < iy1; ++py) {
+        for (long long px = ix0; px < ix1; ++px) {
+            const double weight = parallelogram_texel_area(footprint, px, py);
+            if (!(weight > 0.0) || !std::isfinite(weight)) continue;
+            const Color c = at(px, py);
+            const double af = static_cast<double>(c.a) * (1.0 / 255.0);
+            r += static_cast<double>(c.r) * af * weight;
+            g += static_cast<double>(c.g) * af * weight;
+            b += static_cast<double>(c.b) * af * weight;
+            a += static_cast<double>(c.a) * weight;
+            total += weight;
+        }
+    }
+    if (!(total > 0.0) || !std::isfinite(total)) {
+        const long long px = static_cast<long long>(std::floor(cx));
+        const long long py = static_cast<long long>(std::floor(cy));
+        return at(px, py);
+    }
+    return filtered_color(r / total, g / total, b / total, a / total);
 }
 
 Color CanvasPattern::sample_bilinear(float x, float y) const {
@@ -4471,17 +5161,7 @@ static int mip_level_for(float fx, float fy, int level_count) {
     return level;
 }
 
-Color CanvasPattern::sample_box(float x, float y, float fw, float fh) const {
-    // The mean of the tile pixels under the footprint centred at (x, y) —
-    // `fw` by `fh` tile pixels across, each weighted by the area of it that
-    // falls inside, and read through the repetition rule so a repeating axis
-    // takes the neighbour tile's pixels at an edge. A footprint wider than
-    // 64 tile pixels on an axis — the walk's bound, Phase 701's and Phase
-    // 752's — took the clamped window from here down, a mean of *part* of
-    // the footprint; it takes a mip level now (Phase 885), the whole
-    // footprint averaged over the halved tile, so the mean no longer
-    // depends on where the clamp cut it. Footprints inside the bound keep
-    // the clamped walk verbatim; its recorded answers stay.
+void CanvasPattern::ensure_mips(float fw, float fh) const {
     if (m_mips.empty() && !m_mips_started && (fw > 64.0f || fh > 64.0f)) {
         // The chain goes down to 1x1, so any later, wider footprint is
         // covered too; a one-pixel tile has no levels and needs none.
@@ -4525,6 +5205,69 @@ Color CanvasPattern::sample_box(float x, float y, float fw, float fh) const {
         }
         m_mips = std::move(built);
     }
+}
+
+Color CanvasPattern::sample_sheared_box(float x, float y,
+                                        const TransformMatrix2D& inverse_placement,
+                                        float fw, float fh) const {
+    if (width <= 0 || height <= 0 || !std::isfinite(fw) || !std::isfinite(fh))
+        return Color(0, 0, 0, 0);
+    // Read a wide integer texel through the same repetition/clamping rule as
+    // tile_color, after wrapping or clamping it to the level's own dimensions.
+    auto read_tile = [&](int w, int h, const std::vector<uint32_t>& source,
+                         long long px, long long py) {
+        auto wrap = [](long long v, int n) {
+            long long r = v % n;
+            if (r < 0) r += n;
+            return static_cast<int>(r);
+        };
+        auto clamp = [](long long v, int n) {
+            if (v < 0) return 0;
+            if (v >= n) return n - 1;
+            return static_cast<int>(v);
+        };
+        const bool rx = repetition == "repeat" || repetition == "repeat-x";
+        const bool ry = repetition == "repeat" || repetition == "repeat-y";
+        return tile_color(repetition, w, h, source,
+                          rx ? wrap(px, w) : clamp(px, w),
+                          ry ? wrap(py, h) : clamp(py, h));
+    };
+
+    const bool wide = fw > 64.0f || fh > 64.0f;
+    ensure_mips(fw, fh);
+    if (wide && !m_mips.empty()) {
+        const int level = mip_level_for(fw, fh, static_cast<int>(m_mips.size()));
+        const ImageMip& mip = m_mips[std::max(0, level - 1)];
+        const float kx = static_cast<float>(mip.width) / static_cast<float>(width);
+        const float ky = static_cast<float>(mip.height) / static_cast<float>(height);
+        return sample_parallelogram_box(
+            x * kx, y * ky,
+            inverse_placement.a * kx, inverse_placement.b * ky,
+            inverse_placement.c * kx, inverse_placement.d * ky,
+            [&](long long px, long long py) {
+                return read_tile(mip.width, mip.height, mip.pixels, px, py);
+            });
+    }
+    return sample_parallelogram_box(
+        x, y, inverse_placement.a, inverse_placement.b,
+        inverse_placement.c, inverse_placement.d,
+        [&](long long px, long long py) {
+            return read_tile(width, height, pixels, px, py);
+        });
+}
+
+Color CanvasPattern::sample_box(float x, float y, float fw, float fh) const {
+    // The mean of the tile pixels under the footprint centred at (x, y) —
+    // `fw` by `fh` tile pixels across, each weighted by the area of it that
+    // falls inside, and read through the repetition rule so a repeating axis
+    // takes the neighbour tile's pixels at an edge. A footprint wider than
+    // 64 tile pixels on an axis — the walk's bound, Phase 701's and Phase
+    // 752's — took the clamped window from here down, a mean of *part* of
+    // the footprint; it takes a mip level now (Phase 885), the whole
+    // footprint averaged over the halved tile, so the mean no longer
+    // depends on where the clamp cut it. Footprints inside the bound keep
+    // the clamped walk verbatim; its recorded answers stay.
+    ensure_mips(fw, fh);
     if (!m_mips.empty() && (fw > 64.0f || fh > 64.0f)) {
         const int level = mip_level_for(fw, fh, static_cast<int>(m_mips.size()));
         const ImageMip& mip = m_mips[std::max(0, level - 1)];
@@ -6925,6 +7668,26 @@ static Color sample_mip_box(const ImageMip& mip, float cx, float cy, float scale
     return filtered_color(r / total, g / total, b / total, a / total);
 }
 
+static Color sample_image_parallelogram(const ImageData& img, float cx, float cy,
+                                        float ux, float uy, float vx, float vy) {
+    return sample_parallelogram_box(cx, cy, ux, uy, vx, vy,
+                                    [&](long long px, long long py) {
+        const int x = static_cast<int>(std::clamp(px, 0LL, static_cast<long long>(img.width - 1)));
+        const int y = static_cast<int>(std::clamp(py, 0LL, static_cast<long long>(img.height - 1)));
+        return img.get_pixel_color(x, y);
+    });
+}
+
+static Color sample_mip_parallelogram(const ImageMip& mip, float cx, float cy,
+                                      float ux, float uy, float vx, float vy) {
+    return sample_parallelogram_box(cx, cy, ux, uy, vx, vy,
+                                    [&](long long px, long long py) {
+        const int x = static_cast<int>(std::clamp(px, 0LL, static_cast<long long>(mip.width - 1)));
+        const int y = static_cast<int>(std::clamp(py, 0LL, static_cast<long long>(mip.height - 1)));
+        return mip.at(x, y);
+    });
+}
+
 static Color sample_image_box(const ImageData& img, float cx, float cy, float scalex, float scaley) {
     const int w = img.width;
     const int h = img.height;
@@ -7297,6 +8060,12 @@ void CanvasRenderingContext2D::draw_image(const std::shared_ptr<ImageData>& img,
     const float sy_scale = axis_aligned
         ? std::abs(inv.d) * static_cast<float>(img->height) / dest_hf
         : std::hypot(jx * inv.c, jy * inv.d);
+    const float footprint_ux = jx * inv.a;
+    const float footprint_uy = jy * inv.b;
+    const float footprint_vx = jx * inv.c;
+    const float footprint_vy = jy * inv.d;
+    const bool sheared = footprint_is_sheared(footprint_ux, footprint_uy,
+                                               footprint_vx, footprint_vy);
     // The box sampler walks its footprint; bound its work and int conversions
     // for tiny transforms or huge images. Larger footprints keep the previous
     // bilinear path until a bounded large-footprint sampler is available.
@@ -7348,9 +8117,24 @@ void CanvasRenderingContext2D::draw_image(const std::shared_ptr<ImageData>& img,
                         const ImageMip& mip = draw_mips.back();
                         const float kx = static_cast<float>(mip.width) / static_cast<float>(img->width);
                         const float ky = static_cast<float>(mip.height) / static_cast<float>(img->height);
-                        color = sample_mip_box(mip, ix * kx, iy * ky, sx_scale * kx, sy_scale * ky);
+                        if (sheared) {
+                            color = sample_mip_parallelogram(
+                                mip, ix * kx, iy * ky,
+                                footprint_ux * kx, footprint_uy * ky,
+                                footprint_vx * kx, footprint_vy * ky);
+                        } else {
+                            color = sample_mip_box(mip, ix * kx, iy * ky,
+                                                   sx_scale * kx, sy_scale * ky);
+                        }
                     }
-                    else if (use_box) color = sample_image_box(*img, ix, iy, sx_scale, sy_scale);
+                    else if (use_box) {
+                        if (sheared)
+                            color = sample_image_parallelogram(
+                                *img, ix, iy, footprint_ux, footprint_uy,
+                                footprint_vx, footprint_vy);
+                        else
+                            color = sample_image_box(*img, ix, iy, sx_scale, sy_scale);
+                    }
                     else if (use_bicubic) color = sample_image_bicubic(*img, ix, iy);
                     else color = sample_image_bilinear(*img, ix, iy, image_smoothing_enabled);
                     set_pixel_safe(px, py, color, 255, true);
@@ -7382,6 +8166,29 @@ static FillRule parse_fill_rule_arg(const std::vector<JsValue>& args, size_t idx
     return FillRule::NonZero;
 }
 
+// The `ch` of a font: the advance of its `0` glyph at the size, in px.
+float canvas_font_ch_px(float size, int weight, const std::string& family, bool italic) {
+    if (size <= 0.0f) return 0.0f;
+    return FontRenderer::instance().glyph_advance_px('0', size, weight, family, italic);
+}
+
+// The `ex` (`cap` false) or `cap` (`cap` true) of a font, in px. Chromium
+// hints the metrics of a font its family list resolved to — whole pixels
+// snapped by the hinting, which the rasterised ink top stands in for here —
+// but measures a slanted font, and a fallback font (a list nothing on this
+// host has a face for, the empty list included), from the unhinted outline
+// in 1/64px (Phase 1607, measured). Outside the rasteriser's 6..160px
+// clamp the outline is the closer answer too.
+float canvas_font_ex_cap_px(float size, int weight, const std::string& family, bool italic, bool cap) {
+    if (size <= 0.0f) return 0.0f;
+    const auto& renderer = FontRenderer::instance();
+    if (italic || size < 6.0f || size > 160.0f || !renderer.font_family_resolves(family))
+        return renderer.glyph_ink_top_px(cap ? 'H' : 'x', size, weight, family, italic);
+    // Not const: measuring the drawn ink rasterises through the cache.
+    const auto lines = FontRenderer::instance().decoration_lines(size, weight, family, italic);
+    return cap ? lines.second : lines.first;
+}
+
 /// The filter environment for a `filter` set on this context: the canvas
 /// element's computed `color` and font sizes at the moment of the call. The
 /// element is whatever `set_owner_element` wired in, resolved through its own
@@ -7390,54 +8197,216 @@ static FillRule parse_fill_rule_arg(const std::vector<JsValue>& args, size_t idx
 /// on the initial values (black, 16px). Where there is no element at all — an
 /// OffscreenCanvas, a context made bare — §4.12.5.1.1's fallback is the same
 /// initial values, so one resolver serves every context.
-void CanvasRenderingContext2D::font_references(int need, float& em_px, float& rem_px, float& pct_px,
-                                               int& parent_weight) const {
+void CanvasRenderingContext2D::font_references(int need, CanvasFontReferences& references,
+                                               const FilterEnvironment* environment) const {
     // Chromium resolves the font shorthand's relative sizes against the
-    // canvas element's computed style when the element is in a document.
-    // A detached HTML canvas has no style to ask: em, % and the parent
-    // weight fall back to 10px/10px/400 (no style resolve needed), rem to
-    // the document root's size. An offscreen context has no element at
-    // all: em and rem are 10px, and percentages with larger/smaller
-    // resolve against zero. Measured in Chromium 158 (Phase 1484).
+    // canvas element's computed style when the element is in a document:
+    // font-relative units against the element's own font, root-relative
+    // against the root element's, viewport units against the window.
+    // A detached HTML canvas has no style to ask: font-relative units fall
+    // back to a surrogate font — the default (sans-serif) face at 10px,
+    // weight 400, measured without hinting — while rem and the
+    // root-relative units resolve against the root metrics captured for
+    // the document (the live root as of the first connected font
+    // assignment, or a phantom 16px default root if a detached
+    // resolution came first; see Document::canvas_root_*). A lone generic
+    // `monospace` family in the shorthand
+    // scales the surrogate and the bare root-relative values by 13/16
+    // (Blink's fixed/default font-size ratio), never `rem`; inside
+    // calc() lengths stay unscaled, percentages compare unscaled, and
+    // only a result that is still a pure percentage is scaled
+    // (Phase 1607, measured).
+    // An offscreen context has no element at all: em/rem/ic are 10px,
+    // ex is half an em, and ch/cap/lh/viewport/percentage are zero.
     const std::shared_ptr<const Node> element = m_owner_element.lock();
     if (!element) {
-        if (need & kFontRefEm) em_px = 10.0f;
-        if (need & kFontRefRem) rem_px = 10.0f;
-        if (need & kFontRefPct) pct_px = 0.0f;
-        if (need & kFontRefWeight) parent_weight = 400;
+        if (need & kFontRefEm) { references.em_px = 10.0f; references.calc_em_px = 10.0f; }
+        if (need & kFontRefRem) references.rem_px = 10.0f;
+        if (need & kFontRefPct) { references.pct_px = 0.0f; references.calc_pct_px = 0.0f; }
+        if (need & kFontRefWeight) references.parent_weight = 400;
+        if (need & kFontRefCh) { references.ch_px = 0.0f; references.calc_ch_px = 0.0f; }
+        if (need & kFontRefEx) { references.ex_px = 5.0f; references.calc_ex_px = 5.0f; }
+        if (need & kFontRefCap) { references.cap_px = 0.0f; references.calc_cap_px = 0.0f; }
+        if (need & kFontRefIc) { references.ic_px = 10.0f; references.calc_ic_px = 10.0f; }
+        if (need & kFontRefLh) { references.lh_px = 0.0f; references.calc_lh_px = 0.0f; }
+        if (need & kFontRefRch) { references.rch_px = 0.0f; references.calc_rch_px = 0.0f; }
+        if (need & kFontRefRex) { references.rex_px = 5.0f; references.calc_rex_px = 5.0f; }
+        if (need & kFontRefRcap) { references.rcap_px = 0.0f; references.calc_rcap_px = 0.0f; }
+        if (need & kFontRefRic) { references.ric_px = 10.0f; references.calc_ric_px = 10.0f; }
+        if (need & kFontRefRlh) { references.rlh_px = 0.0f; references.calc_rlh_px = 0.0f; }
+        if (need & kFontRefViewport) { references.vw_px = 0.0f; references.vh_px = 0.0f; }
         return;
     }
+    const auto& renderer = FontRenderer::instance();
     if (!element->is_connected()) {
-        if (need & kFontRefEm) em_px = 10.0f;
-        if (need & kFontRefPct) pct_px = 10.0f;
-        if (need & kFontRefWeight) parent_weight = 400;
-        if (need & kFontRefRem) {
-            rem_px = 16.0f;
+        const float scale = references.lone_monospace ? 13.0f / 16.0f : 1.0f;
+        if (need & kFontRefEm) { references.em_px = 10.0f * scale; references.calc_em_px = 10.0f; }
+        if (need & kFontRefPct) { references.pct_px = 10.0f * scale; references.calc_pct_px = 10.0f; }
+        if (need & kFontRefWeight) references.parent_weight = 400;
+        if (need & kFontRefCh) {
+            const float v = canvas_font_ch_px(10.0f, 400, "sans-serif", false);
+            references.ch_px = v * scale;
+            references.calc_ch_px = v;
+        }
+        if (need & kFontRefEx) {
+            const float v = renderer.glyph_ink_top_px('x', 10.0f, 400, "sans-serif", false);
+            references.ex_px = v * scale;
+            references.calc_ex_px = v;
+        }
+        if (need & kFontRefCap) {
+            const float v = renderer.glyph_ink_top_px('H', 10.0f, 400, "sans-serif", false);
+            references.cap_px = v * scale;
+            references.calc_cap_px = v;
+        }
+        if (need & kFontRefIc) { references.ic_px = 10.0f * scale; references.calc_ic_px = 10.0f; }
+        if (need & kFontRefLh) {
+            const float v = renderer.normal_line_height(10.0f, 400, "sans-serif", false);
+            references.lh_px = v * scale;
+            references.calc_lh_px = v;
+        }
+        if (need & (kFontRefRem | kFontRefRch | kFontRefRex | kFontRefRcap | kFontRefRic | kFontRefRlh)) {
+            float size = 16.0f;
+            std::string family;
+            int weight = 400;
+            bool italic = false;
+            float line_height = -1.0f;
+            // The root metrics detached canvases see were captured once
+            // per document: by the first connected font assignment, or —
+            // if this detached resolution came first — as a phantom 16px
+            // default root. Frozen thereafter (Phase 1607).
             if (const std::shared_ptr<Document> doc = element->owner_document()) {
-                if (const std::shared_ptr<Element> root = doc->document_element()) {
-                    StyleResolver resolver = DocumentStyles::build_resolver(
-                        *doc, &doc->stylesheet_cache(), doc->viewport_width(), doc->viewport_height());
-                    rem_px = resolver.resolve_style(root, nullptr).font_size;
-                }
+                if (!doc->canvas_root_filled()) doc->fill_canvas_root_phantom();
+                size = doc->canvas_root_size();
+                family = doc->canvas_root_family();
+                weight = doc->canvas_root_weight();
+                italic = doc->canvas_root_italic();
+                line_height = doc->canvas_root_line_height();
+            }
+            if (line_height < 0.0f) line_height = renderer.normal_line_height(size, weight, family, italic);
+            if (need & kFontRefRem) references.rem_px = size;
+            if (need & kFontRefRch) {
+                const float v = canvas_font_ch_px(size, weight, family, italic);
+                references.rch_px = v * scale;
+                references.calc_rch_px = v;
+            }
+            if (need & kFontRefRex) {
+                const float v = canvas_font_ex_cap_px(size, weight, family, italic, false);
+                references.rex_px = v * scale;
+                references.calc_rex_px = v;
+            }
+            if (need & kFontRefRcap) {
+                const float v = canvas_font_ex_cap_px(size, weight, family, italic, true);
+                references.rcap_px = v * scale;
+                references.calc_rcap_px = v;
+            }
+            if (need & kFontRefRic) { references.ric_px = size * scale; references.calc_ric_px = size; }
+            if (need & kFontRefRlh) { references.rlh_px = line_height * scale; references.calc_rlh_px = line_height; }
+        }
+        if (need & kFontRefViewport) {
+            references.vw_px = 0.0f;
+            references.vh_px = 0.0f;
+            if (const std::shared_ptr<Document> doc = element->owner_document()) {
+                references.vw_px = static_cast<float>(doc->viewport_width()) / 100.0f;
+                references.vh_px = static_cast<float>(doc->viewport_height()) / 100.0f;
             }
         }
         return;
     }
-    const FilterEnvironment env = filter_environment();
-    if (need & kFontRefEm) em_px = env.font_size;
-    if (need & kFontRefPct) pct_px = env.font_size;
-    if (need & kFontRefRem) rem_px = env.root_font_size;
-    if (need & kFontRefWeight) parent_weight = env.font_weight;
+    // The caller supplies the environment computed once for the whole
+    // assignment: resolving the element and root styles per unit kind
+    // (`calc(1ch + 1ex + 1rem + 10vw)` asks four times) dominated the
+    // setter's cost (Phase 1607).
+    FilterEnvironment fallback_storage;
+    if (!environment) fallback_storage = filter_environment();
+    const FilterEnvironment& env = environment ? *environment : fallback_storage;
+    if (need & kFontRefEm) { references.em_px = env.font_size; references.calc_em_px = env.font_size; }
+    if (need & kFontRefPct) { references.pct_px = env.font_size; references.calc_pct_px = env.font_size; }
+    if (need & kFontRefRem) references.rem_px = env.root_font_size;
+    if (need & kFontRefWeight) references.parent_weight = env.font_weight;
+    if (need & kFontRefCh) {
+        const float v = canvas_font_ch_px(env.font_size, env.font_weight, env.font_family, env.font_italic);
+        references.ch_px = v;
+        references.calc_ch_px = v;
+    }
+    if (need & kFontRefEx) {
+        const float v = canvas_font_ex_cap_px(env.font_size, env.font_weight, env.font_family, env.font_italic, false);
+        references.ex_px = v;
+        references.calc_ex_px = v;
+    }
+    if (need & kFontRefCap) {
+        const float v = canvas_font_ex_cap_px(env.font_size, env.font_weight, env.font_family, env.font_italic, true);
+        references.cap_px = v;
+        references.calc_cap_px = v;
+    }
+    if (need & kFontRefIc) { references.ic_px = env.font_size; references.calc_ic_px = env.font_size; }
+    if (need & kFontRefLh) { references.lh_px = env.line_height; references.calc_lh_px = env.line_height; }
+    if (need & kFontRefRch) {
+        const float v = canvas_font_ch_px(env.root_font_size, env.root_font_weight, env.root_font_family,
+                                          env.root_font_italic);
+        references.rch_px = v;
+        references.calc_rch_px = v;
+    }
+    if (need & kFontRefRex) {
+        const float v = canvas_font_ex_cap_px(env.root_font_size, env.root_font_weight, env.root_font_family,
+                                              env.root_font_italic, false);
+        references.rex_px = v;
+        references.calc_rex_px = v;
+    }
+    if (need & kFontRefRcap) {
+        const float v = canvas_font_ex_cap_px(env.root_font_size, env.root_font_weight, env.root_font_family,
+                                              env.root_font_italic, true);
+        references.rcap_px = v;
+        references.calc_rcap_px = v;
+    }
+    if (need & kFontRefRic) { references.ric_px = env.root_font_size; references.calc_ric_px = env.root_font_size; }
+    if (need & kFontRefRlh) { references.rlh_px = env.root_line_height; references.calc_rlh_px = env.root_line_height; }
+    if (need & kFontRefViewport) {
+        references.vw_px = env.viewport_width / 100.0f;
+        references.vh_px = env.viewport_height / 100.0f;
+    }
+}
+
+void CanvasRenderingContext2D::capture_canvas_root_snapshot() {
+    const std::shared_ptr<const Node> element = m_owner_element.lock();
+    if (!element || !element->is_connected()) return;
+    const std::shared_ptr<Document> doc = element->owner_document();
+    if (!doc || doc->canvas_root_filled()) return;
+    if (const std::shared_ptr<Element> root = doc->document_element()) {
+        StyleResolver resolver = DocumentStyles::build_resolver(
+            *doc, &doc->stylesheet_cache(), doc->viewport_width(), doc->viewport_height());
+        const ComputedStyle root_style = resolver.resolve_style(root, nullptr);
+        doc->fill_canvas_root_snapshot(root_style.font_size, root_style.font_family, root_style.font_weight,
+                                       root_style.font_style != FontStyle::Normal,
+                                       root_style.effective_line_height());
+    } else {
+        doc->fill_canvas_root_phantom();
+    }
 }
 
 bool CanvasRenderingContext2D::set_font(const std::string& value) {
+    // The first connected font assignment in a document freezes the root
+    // metrics its detached canvases will resolve against (Phase 1607).
+    capture_canvas_root_snapshot();
     CanvasFontReferences references;
     int resolved = 0;
+    // One environment per assignment (see font_references): computed on
+    // the first relative unit, only for a connected owner.
+    FilterEnvironment environment_storage;
+    bool have_environment = false;
     auto ensure_references = [&](int need) {
         need &= ~resolved;
         if (!need) return;
         resolved |= need;
-        font_references(need, references.em_px, references.rem_px, references.pct_px, references.parent_weight);
+        const FilterEnvironment* environment = nullptr;
+        if (!have_environment) {
+            const std::shared_ptr<const Node> element = m_owner_element.lock();
+            if (element && element->is_connected()) {
+                environment_storage = filter_environment();
+                have_environment = true;
+            }
+        }
+        if (have_environment) environment = &environment_storage;
+        font_references(need, references, environment);
     };
     CanvasFontParse parsed;
     if (!parse_canvas_font_full(value, ensure_references, references, parsed)) return false;
@@ -7459,6 +8428,8 @@ FilterEnvironment CanvasRenderingContext2D::filter_environment() const {
 
     StyleResolver resolver = DocumentStyles::build_resolver(*doc, &doc->stylesheet_cache(),
                                                             doc->viewport_width(), doc->viewport_height());
+    env.viewport_width = static_cast<float>(doc->viewport_width());
+    env.viewport_height = static_cast<float>(doc->viewport_height());
     if (element->is_element()) {
         const auto owner = std::const_pointer_cast<Element>(
             std::static_pointer_cast<const Element>(element->shared_from_this()));
@@ -7470,10 +8441,15 @@ FilterEnvironment CanvasRenderingContext2D::filter_environment() const {
         env.font_family = style.font_family;
         env.font_weight = style.font_weight;
         env.font_italic = style.font_style != FontStyle::Normal;
+        env.line_height = style.effective_line_height();
     }
     if (const std::shared_ptr<Element> root = doc->document_element()) {
         const ComputedStyle root_style = resolver.resolve_style(root, nullptr);
         env.root_font_size = root_style.font_size;
+        env.root_font_family = root_style.font_family;
+        env.root_font_weight = root_style.font_weight;
+        env.root_font_italic = root_style.font_style != FontStyle::Normal;
+        env.root_line_height = root_style.effective_line_height();
     }
     return env;
 }

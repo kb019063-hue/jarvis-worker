@@ -34,6 +34,7 @@ struct BytecodeFunction {
     bool is_method{false};
     bool is_async{false};
     bool is_generator{false};
+    bool needs_args_array{false};
     std::shared_ptr<const std::string> source;
     uint32_t source_start{0};
     uint32_t source_end{0};

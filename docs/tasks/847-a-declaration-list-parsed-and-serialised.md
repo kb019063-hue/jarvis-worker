@@ -65,15 +65,24 @@ the style-api corpus, which puts 191 `var()`- and escape-bearing operations amon
 disagreements; 11,796 with 299 at 400 cases seed 3; 29,722 with 688 at 1,000 cases seed 2; the
 style-api run grades 4,394 with 78 excluded; both ledgers hold no line. What remains
 open of it: `--x: var(--y, {a; b})`, `--x: var(--y, var(z; 1))` and `--x: var(a\; b)`, where jsdom
-31.0.0 and Chromium 158.0.0 do not agree with each other; the substitution scanner's substring read
-of `var(`, which answers nothing for the computed value of `--x: foo\2d var()` where both references
-answer the text (measured the same on the branch base, so not this row's doing, and the ten places
-that ask are named in the finding); and the comment token streams of
-[1315](1315-comment-token-boundaries.md).
+31.0.0 and Chromium 158.0.0 do not agree with each other, and the comment token streams of
+[1315](1315-comment-token-boundaries.md). Measured again on Phase 1555's head, four more shapes
+stand apart from the two references, none of them the scanner's: a value an escape spells is
+written back **decoded** through `setProperty` (`margin-top: \76 ar(--y)` reads `var(--y)`, and
+`cssText` with it) where both references give back the text the script handed — through a `style`
+attribute this engine writes it as given, so the door is the script's; `setProperty('--\79',
+'7px')` declares `--y` here and a name of five literal characters in both references, while the
+parsed doors agree all three ways (`--\79: 7px` in an attribute is `--y` everywhere);
+`--x: --var(a; b)` and `--x: --func(a; b)` are kept here and refused by both references, which is
+a dashed ident in front of a bracket at a custom property's value door; and an invalid value in a
+`<style>` rule aimed at an SVG element reads back as it was written (`fill: nonsense`,
+`fill: 1var(--y)`, `fill: foo(1)`) where both references compute the initial `rgb(0, 0, 0)`, so it
+is the presentation-attribute grammar and not a reference that was missed.
 
 | Cause | Minimal input | References | Litebird |
 |---|---|---|---|
 | `var()` argument list | `--x: var(--y, 1px; 2px)` | Refuses the declaration, at every door | Fixed in Phase 1514 by one scan shared by the three readers of a value |
+| Substitution scanner reads the substring `var(` | `--x: foo\2d var()`, `--x: \76 ar(--y)` | Substitutes an escaped spelling, and none of `1var(`, `#var(`, `@var(`, `foo-var(` | Fixed in Phase 1555 by the one token scan of CSS Syntax 3 §4.3.7, at the 72 places that ask it — #1613 measured them, 50 in `DomStyleBindings.cpp`, 13 in `StyleResolver.cpp`, 5 in `SvgRenderer.cpp`, 4 in `CssParser.cpp`, of which 57 were the literal pre-filters |
 | Empty `var()` call | `--x: var()` | Refuses the declaration, at every door | Fixed in Phase 1514, nested calls and `url()` included |
 | Value that is not a list | `setProperty('--x', '{a}; color: red')` | Refuses; the same text as a list is two declarations | Fixed in Phase 1514 in `StyleState::set_value` |
 | Comment-separated margin shorthand | `margin: 1px/**/2px/**/3px/**/4px` | Accepts four-value margin | Fixed in Phase 1315 for concrete components |

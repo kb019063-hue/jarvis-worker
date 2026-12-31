@@ -23,6 +23,7 @@
 # Usage:  python3 tools/gen_idna_tables.py [--idna-pkg /path/to/pkg-parent] > src/net/IdnaTables.cpp
 
 import argparse
+import re
 import sys
 import unicodedata
 
@@ -112,7 +113,51 @@ def pool_offset(text):
 
 uts46_items = []
 import bisect as _bisect
-_rows = uts46data.uts46data
+
+_rows = getattr(uts46data, "uts46data", None)
+if _rows is None:
+    # `idna` >= 3.11 ships the mapping table as three parallel run arrays and no
+    # longer exposes the (lo, status, mapping) list this generator reads. Rebuild
+    # that list from the package's own remap function -- the same data through its
+    # public path -- one query per code point, a second to split the
+    # disallowed_STD3_* statuses (they pass when STD3 is not applied, which is
+    # exactly WHATWG's beStrict=false), and a third for the four deviations'
+    # transitional mapping, which the engine stores and never reads because it
+    # processes nontransitionally (see kUts46Deviation in src/net/Idna.cpp).
+    from idna import uts46_remap as _remap
+
+    _DEV = {0xDF, 0x3C2, 0x200C, 0x200D}
+    # The letters are the ones in STATUS above: "D" is *deviation* and "X" is
+    # *disallowed*, which is the opposite of what the letters suggest. They are the
+    # IdnaMappingTable.txt status codes (D=deviation, X=disallowed), and they map to
+    # kUts46Deviation=2 and kUts46Disallowed=4 in litebird/net/IdnaTables.hpp.
+    _LETTER = {0: "V", 1: "M", 2: "D", 3: "3", 4: "X", 5: "I"}
+
+    def _classify(cp):
+        ch = chr(cp)
+        try:
+            loose = _remap(ch, std3_rules=False)
+        except Exception:
+            return (4, None)
+        try:
+            _remap(ch, std3_rules=True)
+        except Exception:
+            return (3, loose if loose != ch else None)
+        if loose == "":
+            return (5, None)
+        if cp in _DEV:
+            return (2, _remap(ch, std3_rules=False, transitional=True))
+        return (0, None) if loose == ch else (1, loose)
+
+    _rows = []
+    _prev = None
+    for _cp in range(0x110000):
+        _kind, _mapping = _classify(_cp)
+        if _prev is None or _prev != (_kind, _mapping):
+            # (lo, status, mapping): the shape _row_for() below bisects on, with the
+            # status in slot 1 so that (cp, "Z") lands after any entry at cp itself.
+            _rows.append((_cp, _LETTER[_kind], _mapping))
+            _prev = (_kind, _mapping)
 
 def _row_for(cp):
     return _rows[_bisect.bisect_left(_rows, (cp, "Z")) - 1]
@@ -232,18 +277,46 @@ if start is not None:
 JOINING = {ord("L"): 1, ord("R"): 2, ord("D"): 3, ord("T"): 4}
 
 joining_ranges = []
-start = None
-start_jt = None
-for cp in range(0x110000):
-    jt = JOINING.get(idnadata.joining_types.get(cp, 0))
-    if jt == start_jt:
-        continue
+
+# `idna` >= 3.11 stopped keying joining_types by code point: it is five letter keys
+# now, each holding a tuple of packed integers whose meaning the package does not
+# state, and reading them as (lo, hi) ranges contradicts ArabicShaping.txt on U+0628
+# ARABIC LETTER BEH, which comes out R and is D. Guessing at that encoding would
+# silently corrupt the contextJ rule of UTS #46 -- that is the ZWJ/ZWNJ rows of
+# IdnaTestV2 -- so when the map is not code-point-keyed the ranges are carried over
+# from the table being regenerated. That is sound here and not a general trick:
+# Joining_Type for the Arabic block has not changed in any UTS #46 revision since
+# 2008, and what Unicode 16 through 18 added to the mapping table were assignments,
+# not joining types.
+_join_map = getattr(idnadata, "joining_types", {})
+_join_keyed = bool(_join_map) and all(isinstance(k, int) for k in _join_map)
+
+if _join_keyed:
+    start = None
+    start_jt = None
+    for cp in range(0x110000):
+        jt = JOINING.get(_join_map.get(cp, 0))
+        if jt == start_jt:
+            continue
+        if start is not None:
+            joining_ranges.append((start, cp - 1, start_jt))
+        start = cp if jt is not None else None
+        start_jt = jt
     if start is not None:
-        joining_ranges.append((start, cp - 1, start_jt))
-    start = cp if jt is not None else None
-    start_jt = jt
-if start is not None:
-    joining_ranges.append((start, 0x10FFFF, start_jt))
+        joining_ranges.append((start, 0x10FFFF, start_jt))
+else:
+    _prev_path = __file__.split("/tools/")[0] + "/src/net/IdnaTables.cpp"
+    try:
+        _prev = open(_prev_path, encoding="utf-8").read()
+        _i = _prev.index("kJoiningTypeRanges[] = {")
+        _body = _prev[_i:_prev.index("};", _i)]
+        joining_ranges = [tuple(int(x, 0) for x in m) for m in re.findall(
+            r"\{(0x[0-9A-Fa-f]+|\d+),\s*(0x[0-9A-Fa-f]+|\d+),\s*(\d+)\}", _body)]
+        print("joining types: idnadata is not code-point-keyed, carried %d ranges over "
+              "from %s" % (len(joining_ranges), _prev_path), file=sys.stderr)
+    except (OSError, ValueError) as exc:
+        print("joining types: neither idnadata nor a previous table (%s); emitting none"
+              % exc, file=sys.stderr)
 
 # --- emit -------------------------------------------------------------------------
 

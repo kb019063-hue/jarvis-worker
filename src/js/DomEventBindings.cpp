@@ -98,6 +98,12 @@ const std::vector<EventClass>& event_classes() {
         {"ToggleEvent", "Event", {f_string("oldState"), f_string("newState")}},
         {"DeviceMotionEvent", "Event", {f_double("interval")}},
         {"DeviceOrientationEvent", "Event", {f_bool("absolute")}},
+        // The Gamepad spec's `GamepadEvent` (gamepad.spec.whatwg.org/#gamepadevent-interface):
+        // one init member, `Gamepad? gamepad`, null when no device is passed.
+        // Phase 1549 takes it because `Event-timestamp-high-resolution.https.html`
+        // constructs one to ask the shared clock about its `timeStamp`; the
+        // devices themselves are another row of the table.
+        {"GamepadEvent", "Event", {f_object("gamepad")}},
     };
     return s_classes;
 }
@@ -1567,7 +1573,32 @@ bool dispatch(Realm& realm, const JsValue& target, const JsValue& event, bool tr
         JsValue seen_target = target;
         bool at_target = true;
         std::shared_ptr<Node> root;
+        // The tree the target is in. A non-composed event stops at the edge of
+        // *that* tree and at no other: a light node assigned to a slot is
+        // dispatched through the slot and its shadow tree's own nodes, and out
+        // past the host, because the tree the node is in is the document's
+        // (DOM §2.7, "get the parent"; Chromium 158, measured; Phase 1657).
+        std::shared_ptr<Node> target_root = at;
+        while (target_root->parent()) target_root = target_root->parent();
+        const std::shared_ptr<Node> origin = at;
         while (at) {
+            // A relatedTarget the retargeting hides is shown as the target
+            // itself, and the path ends there: the host that both turn into
+            // and every node above it hear nothing (Chromium 158, measured;
+            // Phase 1657). Two nodes that retargeting does not touch -- the
+            // same element twice in one tree, or a pair inside the target's
+            // own tree -- still bubble as usual.
+            if (JsValue* related_field = state.field("relatedTarget")) {
+                if (Node* related = node_ptr(*related_field)) {
+                    std::shared_ptr<Node> tree = ShadowRoot::tree_of(*at);
+                    std::shared_ptr<Node> adjusted =
+                        ShadowRoot::retargeted_into(related->shared_from_this(), tree.get());
+                    if (adjusted && node_ptr(seen_target) == adjusted.get() &&
+                        (adjusted.get() != related || node_ptr(seen_target) != start)) {
+                        break;
+                    }
+                }
+            }
             PathEntry entry;
             entry.object = wrap(realm, at);
             entry.target = seen_target;
@@ -1577,15 +1608,26 @@ bool dispatch(Realm& realm, const JsValue& target, const JsValue& event, bool tr
             node_path.push_back(at);
             at_target = false;
             root = at;
+            // A light node's parent on the event's path is the slot it is
+            // assigned to, so the slot and the shadow tree it is in hear the
+            // event too: `light>s1>inner>#document-fragment>host>...`
+            // (Chromium 158, measured; Phase 1657).
             auto parent = at->parent();
+            if (std::shared_ptr<Node> slot = ShadowRoot::assigned_slot_of(*at)) parent = slot;
             if (!parent && at->is_document_fragment()) {
                 if (auto* shadow = dynamic_cast<ShadowRoot*>(at.get())) {
-                    if (!state.composed) break;
-                    // Outside the shadow tree the event appears to come from the host.
+                    if (!state.composed && at == target_root) break;
+                    // Outside the shadow tree the event appears to come from the
+                    // host -- but only when the target was in that tree: a light
+                    // node assigned to a slot walks out through the tree it is
+                    // distributed into and is still its own target on the far
+                    // side (Chromium 158, measured; Phase 1657).
                     parent = shadow->host();
                     if (parent) {
-                        seen_target = wrap(realm, parent);
-                        at_target = true;
+                        if (ShadowRoot::retargeted_into(origin, at.get())) {
+                            seen_target = wrap(realm, parent);
+                            at_target = true;
+                        }
                     }
                 }
             }
@@ -1761,9 +1803,33 @@ JsValue current_event(Realm& realm) {
     return realm.part<EventsPart>().current_event;
 }
 
+// The realm's clock: milliseconds since its time origin, on the grid every
+// readable timestamp of the platform is asked to fall on.
+//
+// DOM's `Event.timeStamp` and hr-time's `performance.now()` are the same
+// quantity — a `DOMHighResTimeStamp` relative to the relevant global object's
+// time origin — so they read one function here rather than two clocks that
+// agree by luck (finding 1549: the interpreter had its own origin, taken when
+// the script started, and this part had its own, taken when the first event was
+// made, so a constructed event read about `0` while `performance.now()` read
+// about `2`, and `Event-timestamp-high-resolution.html` asked for the first to
+// lie between two samples of the second).
+//
+// The grid is the coarsening the platform puts on every timestamp a page can
+// read — a time is rounded *down* to a multiple of 5 microseconds, which is what
+// keeps a page measuring milliseconds rather than nanoseconds and is what
+// `Event-timestamp-safe-resolution.html` measures: it takes the greatest common
+// divisor of a thousand deltas between constructed events and asks that it not
+// come out under 5. Rounding *down* rather than to the nearest keeps this
+// monotonic, which is what makes `before <= event.timeStamp <= after` hold for
+// three reads of this one function. The wider grid of a cross-origin-isolated
+// cluster is not taken: the engine has no `crossOriginIsolated`, so no agent
+// cluster of it is isolated, and that stays a row of the table.
 double time_now(Realm& realm) {
     const auto elapsed = EventLoop::default_loop().now() - realm.part<EventsPart>().origin;
-    return std::chrono::duration<double, std::milli>(elapsed).count();
+    const double ms = std::chrono::duration<double, std::milli>(elapsed).count();
+    constexpr double kTicksPerMilli = 200.0; // 200 * 5 us = 1 ms
+    return std::floor(ms * kTicksPerMilli) / kTicksPerMilli;
 }
 
 JsValue call_reporting(Realm&, const JsValue& fn, const JsValue& this_value, const std::vector<JsValue>& args) {

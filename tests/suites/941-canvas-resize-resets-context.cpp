@@ -103,7 +103,7 @@ void p941_assert_default_state(JsInterpreter& js, const char* expr) {
     assert(js.eval(g + ".imageSmoothingQuality").to_string() == "low");
     assert(js.eval(g + ".shadowBlur").to_string() == "0");
     assert(js.eval(g + ".shadowOffsetX + ',' + " + g + ".shadowOffsetY").to_string() == "0,0");
-    assert(js.eval(g + ".shadowColor.indexOf('rgba(0,0,0,0') === 0").to_string() == "true");
+    assert(js.eval(g + ".shadowColor.indexOf('rgba(0, 0, 0, 0') === 0").to_string() == "true");
     assert(js.eval(g + ".filter").to_string() == "none");
     assert(js.eval("(function(m){ return [m.a,m.b,m.c,m.d,m.e,m.f].join(','); })(" + g + ".getTransform())")
                .to_string() == "1,0,0,1,0,0");

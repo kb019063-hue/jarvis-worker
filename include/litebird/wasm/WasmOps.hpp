@@ -200,9 +200,11 @@
 //               behind it are those targets, a Jump or a Branch each
 //   Return      a: how many results
 //   Call        a: the function; CallIndirect a: the table, b: the type
+//   ReturnCall  the same fields as Call and CallIndirect: the call replaces
+//               the caller's frame instead of pushing one (tail call)
 #define LITEBIRD_WASM_CONTROL(X) \
     X(Unreachable) X(Jump) X(JumpIf) X(JumpIfZero) X(Branch) X(BranchIf) X(BranchTable) \
-    X(Return) X(Call) X(CallIndirect) X(Drop) X(Select) \
+    X(Return) X(Call) X(CallIndirect) X(ReturnCall) X(ReturnCallIndirect) X(Drop) X(Select) \
     X(LocalGet) X(LocalSet) X(LocalTee) X(LocalCopy) X(LocalConst) X(GlobalGet) X(GlobalSet) X(Const) \
     X(TableGet) X(TableSet) X(TableGrow) X(TableSize) X(TableFill) X(TableCopy) X(TableInit) X(ElemDrop) \
     X(MemorySize) X(MemoryGrow) X(MemoryFill) X(MemoryCopy) X(MemoryInit) X(DataDrop) \

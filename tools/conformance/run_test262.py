@@ -100,8 +100,12 @@ PRELUDE = "if (typeof print === 'undefined') { var print = function () { console
 #
 #   - `global` is the global object;
 #   - `evalScript(source)` runs the text in the global scope and answers its
-#     completion value, which indirect `eval` does — that is what the harness
-#     contract asks for, and what `built-ins/global` uses;
+#     completion value, the way the harness contract asks: a *script*, not an
+#     indirect `eval` — the shell installs `__litebird_run_script__` for it,
+#     the same run `--run-js` gives a test, so a second script's vars are
+#     non-configurable properties and its lexical declarations collide with
+#     the first script's (ECMA-262 §16.1.7), which is what
+#     `language/global-code` grades;
 #   - `detachArrayBuffer(buffer)` is `ArrayBuffer.prototype.transfer`: the
 #     standard's own way of detaching, which the engine has had since Phase 157
 #     (`docs/phases/157-arraybuffer-transfer-and-resize.md`).  A live buffer is
@@ -120,7 +124,14 @@ PRELUDE = "if (typeof print === 'undefined') { var print = function () { console
 HOST_HOOKS = """\
 var $262 = {
     global: globalThis,
-    evalScript: function (source) { return (0, eval)(source); },
+    // The contract (test262/test262/tools/wpt $262: "evalScript(source):
+    // Run source as a script") is a *script* run, which indirect eval is
+    // not: a script's vars are non-configurable global properties and its
+    // lexical declarations collide with the ones a previous script made
+    // (ECMA-262 §16.1.7), where an eval's var is configurable and refused
+    // by the same check only the same way. The engine runs the text the
+    // way --run-js does, through the hidden native the shell installs.
+    evalScript: function (source) { return __litebird_run_script__(source); },
     detachArrayBuffer: function (buffer) {
         var detached = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "detached").get;
         if (detached.call(buffer)) return;

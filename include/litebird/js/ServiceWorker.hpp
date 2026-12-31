@@ -72,4 +72,23 @@ JsValue make_service_worker_container(
     const std::string& client_url,
     std::function<ResourceRequestContext()> context_fn = {});
 
+/// Persistence (step 6): registrations and caches on disk, one
+/// directory per origin under `dir`. When enabled, every registration
+/// change (a worker spawning, settling into waiting/active, going
+/// redundant) rewrites the origin's `registration.bin`, and the cache
+/// store does the same for `caches.bin`; enabling loads both back,
+/// respawning the persisted active and waiting workers from their
+/// saved bytes (no install/activate events fire for a restored
+/// worker -- it was already through them). Empty `dir` disables.
+void enable_service_worker_persistence(const std::string& dir);
+
+/// Drop every in-memory registration, client and cache and load the
+/// persistence directory again: a restart, as a suite simulates one
+/// (a real restart is this, at process start). Worker threads are
+/// terminated and joined first.
+void restart_service_worker_storage();
+
+/// The per-origin storage quota in bytes (see cache_storage_set_origin_limit).
+void set_service_worker_storage_limit(uint64_t bytes);
+
 } // namespace litebird

@@ -126,11 +126,6 @@ css-color/t31-color-currentColor-b.xht -> css-color/t31-color-currentColor-b-ref
 css-color/t32-opacity-offscreen-multiple-boxes-1-c.xht -> css-color/t32-opacity-offscreen-multiple-boxes-1-c-ref.html
 css-color/t32-opacity-offscreen-multiple-boxes-2-c.xht -> css-color/t32-opacity-offscreen-multiple-boxes-2-c-ref.html
 css-color/t32-opacity-zorder-c.xht -> css-color/t32-opacity-zorder-c-ref.html
-css-color/t422-rgba-a0.0-a.xht -> css-color/t32-opacity-basic-0.0-a-ref.html
-css-color/t422-rgba-a1.0-a.xht -> css-color/t422-rgba-a1.0-a-ref.html
-css-color/t422-rgba-clamping-a0.0-b.xht -> css-color/t422-rgba-clamping-a0.0-b-ref.html
-css-color/t422-rgba-clamping-a1.0-b.xht -> css-color/t422-rgba-clamping-a1.0-b-ref.html
-css-color/t423-transparent-1-a.xht -> css-color/t422-rgba-clamping-a0.0-b-ref.html
 css-color/t44-currentcolor-inherited-c.xht -> css-color/t44-currentcolor-inherited-c-ref.xht
 css-color/tagged-images-001.html -> css-color/009900-image-ref.html
 css-color/tagged-images-003.html -> css-color/greensquare-090-ref.html

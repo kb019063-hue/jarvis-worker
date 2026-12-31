@@ -178,6 +178,14 @@ bool parse_source(std::string_view raw, CspSource& out) {
             out.kind = CspSource::Kind::UnsafeEval;
             return true;
         }
+        if (lower == "unsafe-hashes") {
+            out.kind = CspSource::Kind::UnsafeHashes;
+            return true;
+        }
+        if (lower == "strict-dynamic") {
+            out.kind = CspSource::Kind::StrictDynamic;
+            return true;
+        }
         if (starts_with_icase(inner, "nonce-") && inner.size() > 6) {
             out.kind = CspSource::Kind::Nonce;
             out.token = std::string(inner.substr(6));  // case-sensitive
@@ -259,15 +267,25 @@ CspPolicy parse_single_policy(std::string_view serialized, bool from_meta) {
                 from_meta && (name == "frame-ancestors" || name == "report-uri" || name == "sandbox");
             // Per CSP3 §2.2.1, the first occurrence of a directive wins.
             if (!meta_ignored && !policy.find(name)) {
+                if (name == "sandbox") policy.has_sandbox = true;
                 std::vector<CspSource> sources;
                 while (i < dir.size()) {
                     while (i < dir.size() && is_ascii_ws(dir[i])) ++i;
                     if (i >= dir.size()) break;
                     const std::size_t start = i;
                     while (i < dir.size() && !is_ascii_ws(dir[i])) ++i;
-                    CspSource src;
-                    if (parse_source(dir.substr(start, i - start), src)) {
-                        sources.push_back(std::move(src));
+                    const std::string_view tok = dir.substr(start, i - start);
+                    if (name == "report-uri") {
+                        policy.report_uris.emplace_back(tok);
+                    } else if (name == "report-to") {
+                        policy.report_to_groups.emplace_back(tok);
+                    } else if (name == "sandbox") {
+                        policy.sandbox_tokens.push_back(to_lower_ascii(tok));
+                    } else {
+                        CspSource src;
+                        if (parse_source(tok, src)) {
+                            sources.push_back(std::move(src));
+                        }
                     }
                 }
                 policy.directives.emplace_back(name, std::move(sources));
@@ -311,8 +329,15 @@ EffectiveDirective effective_directive(const CspPolicy& policy, std::string_view
         if (auto found = find_named(policy, "child-src"); found.sources) return found;
         return find_named(policy, "default-src");
     }
-    if (name == "base-uri" || name == "form-action") {
-        // Per CSP3 §6.1.1, base-uri and form-action do not fall back to default-src.
+    if (name == "worker-src") {
+        // Per CSP3 §6.1.1: worker-src -> child-src -> script-src -> default-src.
+        if (auto found = find_named(policy, "child-src"); found.sources) return found;
+        if (auto found = find_named(policy, "script-src"); found.sources) return found;
+        return find_named(policy, "default-src");
+    }
+    if (name == "base-uri" || name == "form-action" || name == "navigate-to" ||
+        name == "frame-ancestors") {
+        // Per CSP3 §6.1.1 / §6.5, these directives do not fall back to default-src.
         return {};
     }
     if (name == "default-src") {
@@ -552,12 +577,57 @@ struct InlineHashCache {
     }
 };
 
+bool is_script_directive(std::string_view directive) {
+    const std::string lower = to_lower_ascii(directive);
+    // Per CSP3 §6.7.2.3, 'strict-dynamic' applies to script elements
+    // (script-src / script-src-elem), not worker-src (workers cannot carry
+    // a nonce attribute on `new Worker(url)`).
+    return lower == "script-src" || lower == "script-src-elem";
+}
+
+bool has_strict_dynamic(const std::vector<CspSource>& sources) {
+    for (const auto& s : sources) {
+        if (s.kind == CspSource::Kind::StrictDynamic) return true;
+    }
+    return false;
+}
+
+bool is_mixed_content(bool has_doc, const Url& doc, const Url& target) {
+    if (!has_doc || doc.scheme != "https") return false;
+    return target.scheme == "http" || target.scheme == "ws" || target.scheme == "ftp";
+}
+
+std::string upgrade_url_scheme(std::string_view url) {
+    if (starts_with_icase(url, "http://")) {
+        Url parsed;
+        if (Url::parse(url, nullptr, parsed) && parsed.scheme == "http") {
+            const std::string canonical = parsed.href(true);
+            if (starts_with_icase(canonical, "http://")) {
+                return std::string("https://") + canonical.substr(7);
+            }
+        }
+        return std::string("https://") + std::string(url.substr(7));
+    }
+    if (starts_with_icase(url, "ws://")) {
+        Url parsed;
+        if (Url::parse(url, nullptr, parsed) && parsed.scheme == "ws") {
+            const std::string canonical = parsed.href(true);
+            if (starts_with_icase(canonical, "ws://")) {
+                return std::string("wss://") + canonical.substr(5);
+            }
+        }
+        return std::string("wss://") + std::string(url.substr(5));
+    }
+    return std::string(url);
+}
+
 bool source_list_allows_url(const std::vector<CspSource>& sources,
                             std::string_view directive,
                             const Url& target,
                             bool has_doc,
                             const Url& doc,
-                            std::string_view nonce) {
+                            std::string_view nonce,
+                            bool parser_inserted) {
     const bool allow_ws_upgrade = to_lower_ascii(directive) == "connect-src";
     const int t_port = effective_port(target);
     const int d_port = has_doc ? effective_port(doc) : -1;
@@ -569,6 +639,13 @@ bool source_list_allows_url(const std::vector<CspSource>& sources,
                 return true;
             }
         }
+    }
+
+    // Per CSP3 §6.7.2.3, 'strict-dynamic' causes host, scheme, 'self', and '*'
+    // expressions to be ignored for parser-inserted script requests, while
+    // allowing non-parser-inserted (dynamically created) script requests.
+    if (is_script_directive(directive) && has_strict_dynamic(sources)) {
+        return !parser_inserted;
     }
 
     for (const auto& src : sources) {
@@ -625,12 +702,43 @@ bool source_list_allows_url(const std::vector<CspSource>& sources,
             }
             case CspSource::Kind::UnsafeInline:
             case CspSource::Kind::UnsafeEval:
+            case CspSource::Kind::UnsafeHashes:
+            case CspSource::Kind::StrictDynamic:
             case CspSource::Kind::Nonce:
             case CspSource::Kind::Hash:
                 break;
         }
     }
     return false;
+}
+
+std::string json_escape(std::string_view s) {
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(s.size() + 2);
+    out.push_back('"');
+    for (unsigned char c : s) {
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\b': out += "\\b"; break;
+            case '\f': out += "\\f"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    out += "\\u00";
+                    out.push_back(kHex[(c >> 4) & 0xf]);
+                    out.push_back(kHex[c & 0xf]);
+                } else {
+                    out.push_back(static_cast<char>(c));
+                }
+                break;
+        }
+    }
+    out.push_back('"');
+    return out;
 }
 
 }  // namespace
@@ -707,13 +815,16 @@ bool ContentSecurityPolicy::allows_url(std::string_view directive,
                                        std::string_view target_url,
                                        std::string_view document_url,
                                        std::string_view nonce,
-                                       std::vector<CspViolation>* violations) const {
+                                       std::vector<CspViolation>* violations,
+                                       bool parser_inserted) const {
     if (m_policies.empty() && m_report_only_policies.empty()) return true;
 
+    const std::string effective_target_url =
+        upgrades_insecure_requests() ? upgrade_url_scheme(target_url) : std::string(target_url);
     Url doc;
     const bool has_doc = !document_url.empty() && Url::parse(document_url, "", doc);
     Url target;
-    if (!Url::parse(target_url, has_doc ? &doc : nullptr, target)) {
+    if (!Url::parse(effective_target_url, has_doc ? &doc : nullptr, target)) {
         if (!m_policies.empty()) {
             const auto eff = effective_directive(m_policies.front(), directive);
             if (eff.sources) {
@@ -726,19 +837,29 @@ bool ContentSecurityPolicy::allows_url(std::string_view directive,
     }
 
     const std::string blocked_uri = target.href();
+    const bool mixed = is_mixed_content(has_doc, doc, target);
     bool allowed = true;
     for (const auto& policy : m_policies) {
+        if (mixed && policy.find("block-all-mixed-content")) {
+            allowed = false;
+            push_violation(violations, document_url, blocked_uri, "block-all-mixed-content", directive, policy,
+                           "enforce");
+        }
         const auto eff = effective_directive(policy, directive);
         if (!eff.sources) continue;
-        if (!source_list_allows_url(*eff.sources, directive, target, has_doc, doc, nonce)) {
+        if (!source_list_allows_url(*eff.sources, directive, target, has_doc, doc, nonce, parser_inserted)) {
             allowed = false;
             push_violation(violations, document_url, blocked_uri, eff.name, directive, policy, "enforce");
         }
     }
     for (const auto& policy : m_report_only_policies) {
+        if (mixed && policy.find("block-all-mixed-content")) {
+            push_violation(violations, document_url, blocked_uri, "block-all-mixed-content", directive, policy,
+                           "report");
+        }
         const auto eff = effective_directive(policy, directive);
         if (!eff.sources) continue;
-        if (!source_list_allows_url(*eff.sources, directive, target, has_doc, doc, nonce)) {
+        if (!source_list_allows_url(*eff.sources, directive, target, has_doc, doc, nonce, parser_inserted)) {
             push_violation(violations, document_url, blocked_uri, eff.name, directive, policy, "report");
         }
     }
@@ -763,8 +884,10 @@ bool ContentSecurityPolicy::allows_inline_content(std::string_view directive,
         const auto eff = effective_directive(policy, directive);
         if (!eff.sources) return {};
 
-        if (has_nonce_or_hash(*eff.sources)) {
-            // Per CSP3 §6.7.2.3, 'unsafe-inline' is ignored when a nonce or hash is present.
+        if (has_nonce_or_hash(*eff.sources) ||
+            (is_script_directive(directive) && has_strict_dynamic(*eff.sources))) {
+            // Per CSP3 §6.7.2.3, 'unsafe-inline' is ignored when a nonce, hash, or
+            // (for script directives) 'strict-dynamic' is present.
             if (!nonce.empty()) {
                 for (const auto& src : *eff.sources) {
                     if (src.kind == CspSource::Kind::Nonce && src.token == nonce) {
@@ -836,6 +959,179 @@ bool ContentSecurityPolicy::allows_eval(std::vector<CspViolation>* violations) c
         }
     }
     return allowed;
+}
+
+bool ContentSecurityPolicy::upgrades_insecure_requests() const {
+    for (const auto& policy : m_policies) {
+        if (policy.find("upgrade-insecure-requests")) return true;
+    }
+    return false;
+}
+
+bool ContentSecurityPolicy::blocks_all_mixed_content() const {
+    for (const auto& policy : m_policies) {
+        if (policy.find("block-all-mixed-content")) return true;
+    }
+    return false;
+}
+
+std::string ContentSecurityPolicy::upgrade_insecure_url(std::string_view url) const {
+    if (!upgrades_insecure_requests()) return std::string(url);
+    return upgrade_url_scheme(url);
+}
+
+bool ContentSecurityPolicy::allows_inline_attr_content(std::string_view directive,
+                                                       std::string_view content,
+                                                       std::vector<CspViolation>* violations) const {
+    if (m_policies.empty() && m_report_only_policies.empty()) return true;
+
+    InlineHashCache hashes{content, false, false, false, {}, {}, {}};
+    auto check_policy = [&](const CspPolicy& policy) -> std::string_view {
+        const auto eff = effective_directive(policy, directive);
+        if (!eff.sources) return {};
+
+        bool has_unsafe_hashes = false;
+        bool has_unsafe_inline = false;
+        bool has_nonce_or_hash_tok = false;
+        for (const auto& src : *eff.sources) {
+            if (src.kind == CspSource::Kind::UnsafeHashes) has_unsafe_hashes = true;
+            if (src.kind == CspSource::Kind::UnsafeInline) has_unsafe_inline = true;
+            if (src.kind == CspSource::Kind::Nonce || src.kind == CspSource::Kind::Hash) {
+                has_nonce_or_hash_tok = true;
+            }
+        }
+
+        // Per CSP3 §6.7.2.3, matching hashes allow inline attributes only when
+        // 'unsafe-hashes' is also present in the effective directive.
+        if (has_unsafe_hashes && !content.empty()) {
+            for (const auto& src : *eff.sources) {
+                if (src.kind == CspSource::Kind::Hash && hashes.matches(src.token)) {
+                    return {};
+                }
+            }
+        }
+        if (has_unsafe_inline && !has_nonce_or_hash_tok) {
+            return {};
+        }
+        return eff.name;
+    };
+
+    bool allowed = true;
+    for (const auto& policy : m_policies) {
+        const std::string_view violated = check_policy(policy);
+        if (!violated.empty()) {
+            allowed = false;
+            push_violation(violations, "", "inline", violated, directive, policy, "enforce");
+        }
+    }
+    for (const auto& policy : m_report_only_policies) {
+        const std::string_view violated = check_policy(policy);
+        if (!violated.empty()) {
+            push_violation(violations, "", "inline", violated, directive, policy, "report");
+        }
+    }
+    return allowed;
+}
+
+bool ContentSecurityPolicy::allows_frame_ancestor(std::string_view ancestor_url,
+                                                  std::string_view document_url,
+                                                  std::vector<CspViolation>* violations) const {
+    if (m_policies.empty() && m_report_only_policies.empty()) return true;
+
+    Url doc;
+    const bool has_doc = !document_url.empty() && Url::parse(document_url, "", doc);
+    Url ancestor;
+    if (!Url::parse(ancestor_url, has_doc ? &doc : nullptr, ancestor)) {
+        bool allowed = true;
+        for (const auto& policy : m_policies) {
+            const auto eff = effective_directive(policy, "frame-ancestors");
+            if (!eff.sources) continue;
+            allowed = false;
+            push_violation(violations, document_url, ancestor_url, eff.name, "frame-ancestors", policy,
+                           "enforce");
+        }
+        return allowed;
+    }
+
+    const std::string blocked_uri = ancestor.href();
+    bool allowed = true;
+    for (const auto& policy : m_policies) {
+        const auto eff = effective_directive(policy, "frame-ancestors");
+        if (!eff.sources) continue;
+        if (!source_list_allows_url(*eff.sources, "frame-ancestors", ancestor, has_doc, doc, {}, true)) {
+            allowed = false;
+            push_violation(violations, document_url, blocked_uri, eff.name, "frame-ancestors", policy,
+                           "enforce");
+        }
+    }
+    for (const auto& policy : m_report_only_policies) {
+        const auto eff = effective_directive(policy, "frame-ancestors");
+        if (!eff.sources) continue;
+        if (!source_list_allows_url(*eff.sources, "frame-ancestors", ancestor, has_doc, doc, {}, true)) {
+            push_violation(violations, document_url, blocked_uri, eff.name, "frame-ancestors", policy,
+                           "report");
+        }
+    }
+    return allowed;
+}
+
+bool ContentSecurityPolicy::allows_frame_ancestors(const std::vector<std::string_view>& ancestor_urls,
+                                                   std::string_view document_url,
+                                                   std::vector<CspViolation>* violations) const {
+    bool allowed = true;
+    for (std::string_view ancestor : ancestor_urls) {
+        if (!allows_frame_ancestor(ancestor, document_url, violations)) {
+            allowed = false;
+        }
+    }
+    return allowed;
+}
+
+std::vector<std::string> ContentSecurityPolicy::report_uris() const {
+    std::vector<std::string> out;
+    for (const auto& policy : m_policies) {
+        out.insert(out.end(), policy.report_uris.begin(), policy.report_uris.end());
+    }
+    return out;
+}
+
+std::vector<std::string> ContentSecurityPolicy::report_to_groups() const {
+    std::vector<std::string> out;
+    for (const auto& policy : m_policies) {
+        out.insert(out.end(), policy.report_to_groups.begin(), policy.report_to_groups.end());
+    }
+    return out;
+}
+
+bool ContentSecurityPolicy::has_sandbox() const {
+    for (const auto& policy : m_policies) {
+        if (policy.has_sandbox) return true;
+    }
+    return false;
+}
+
+std::vector<std::string> ContentSecurityPolicy::sandbox_tokens() const {
+    std::vector<std::string> out;
+    for (const auto& policy : m_policies) {
+        out.insert(out.end(), policy.sandbox_tokens.begin(), policy.sandbox_tokens.end());
+    }
+    return out;
+}
+
+std::string ContentSecurityPolicy::format_violation_report_json(const CspViolation& v,
+                                                                std::string_view referrer,
+                                                                int status_code) {
+    std::string out = "{\"csp-report\":{";
+    out += "\"document-uri\":" + json_escape(v.document_uri);
+    out += ",\"referrer\":" + json_escape(referrer);
+    out += ",\"violated-directive\":" + json_escape(v.violated_directive);
+    out += ",\"effective-directive\":" + json_escape(v.effective_directive);
+    out += ",\"original-policy\":" + json_escape(v.original_policy);
+    out += ",\"disposition\":" + json_escape(v.disposition);
+    out += ",\"blocked-uri\":" + json_escape(v.blocked_uri);
+    out += ",\"status-code\":" + std::to_string(status_code);
+    out += "}}";
+    return out;
 }
 
 }  // namespace litebird

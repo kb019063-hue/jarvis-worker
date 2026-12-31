@@ -86,6 +86,17 @@ this row still holds, is the **used** size: `inline-size`/`block-size` answer
 the layout's length in Chromium and `auto` here, as do a box's used
 `width`/`height` under a `min-height` and a vertical mode's used sizes.
 
+**The logical size names are mended in Phase 1584**
+([phase](../phases/1584-a-logical-size-declaration-sizes-the-box.md),
+[finding](../findings/1584-a-logical-size-never-reached-the-box.md)): the six
+logical size declarations now size the box (`inline-size: 50px` is 50 wide,
+`max-inline-size: 40px` clamps, `min-block-size: 40px` holds an empty box open)
+and `getComputedStyle(el).inlineSize`/`blockSize` answer the used length on the
+axis the writing mode gives them, either declaration order. What that leaves,
+and this row still holds, is the **vertical writing mode's layout**: the axis a
+logical size names is right and the other one is the block's own, because the
+engine lays every block out horizontally.
+
 ## Files
 
 `src/js/DomStyleBindings.cpp` (`generated_used_size`, `generated_containing_block`,

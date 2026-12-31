@@ -1292,8 +1292,49 @@ namespace {
 void resolve_in_flow_horizontal_margins(LayoutBox& box, float containing_width) {
     const ComputedStyle& s = *box.style;
     if (s.is_atomic_inline() || s.is_out_of_flow() || s.is_floated()) return;
+    // A box *in* a vertical mode has the page's horizontal axis as its block
+    // axis whatever its parent's mode (CSS Writing Modes 3 §7.1), so this
+    // equation is not about its margins at all: they are the block axis's,
+    // and an `auto` pair is resolved in `layout_block` where the box's own
+    // block size is known. Chromium 158 keeps `margin: 0 10px` at 10 each for
+    // such a box and gives `margin: 0 auto` 380 each in an 800px body.
+    if (s.writing_mode == "vertical-rl" || s.writing_mode == "vertical-lr") {
+        // An `auto` length of a block-axis margin is 0 (CSS 2.1 §10.3.3), and
+        // the used values are what CSSOM answers (row 825, Phase 1291).
+        // `layout_block` writes the free space into them again where the
+        // containing block is horizontal.
+        if (s.margin_left_auto) box.dimensions.margin.left = 0.0f;
+        if (s.margin_right_auto) box.dimensions.margin.right = 0.0f;
+        if (box.node && box.node->is_element()) {
+            box.node->as_element()->set_used_margins(
+                box.dimensions.margin.left, box.dimensions.margin.top,
+                box.dimensions.margin.right, box.dimensions.margin.bottom);
+        }
+        return;
+    }
     if (auto p = box.parent.lock()) {
         if (p->box_type == BoxType::FlexNode || p->box_type == BoxType::GridNode) return;
+        // CSS Writing Modes 3 §7.1: in a box whose parent is in a vertical
+        // writing mode the page's horizontal axis is the block axis, so the two
+        // margins this equation solves are block-axis margins, which CSS 2.1
+        // §10.3.3 does not solve against the containing block: they are the
+        // lengths declared (`auto` one is 0) and no leftover goes into the
+        // end one. Chromium 158 gives a 40px box inside a 300px `vertical-rl`
+        // box `margin-right: 0px` and puts it at 260; the equation gave it 260
+        // of margin and the box at 0.
+        if (p->style) {
+            const std::string& parent_mode = p->style->writing_mode;
+            if (parent_mode == "vertical-rl" || parent_mode == "vertical-lr") {
+                if (s.margin_left_auto) box.dimensions.margin.left = 0.0f;
+                if (s.margin_right_auto) box.dimensions.margin.right = 0.0f;
+                if (box.node && box.node->is_element()) {
+                    box.node->as_element()->set_used_margins(
+                        box.dimensions.margin.left, box.dimensions.margin.top,
+                        box.dimensions.margin.right, box.dimensions.margin.bottom);
+                }
+                return;
+            }
+        }
     }
     const float h_padding_border =
         box.dimensions.border.left + box.dimensions.border.right +
@@ -1708,6 +1749,17 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
     // vertical-rl"><div style="margin:5px 0">x</div>host</div>` a top of 0,
     // where the collapsed margin moved the host itself down to 5.
     const bool inline_axis_margins = s.writing_mode != "horizontal-tb";
+    // The two modes whose block axis is the page's horizontal one (CSS Writing
+    // Modes 3 §3.1): `vertical-rl` stacks its block-level children from the
+    // right edge, `vertical-lr` from the left. The `sideways-` modes and the
+    // SVG spelling leave this false for now.
+    const bool block_axis_vertical =
+        s.writing_mode == "vertical-rl" || s.writing_mode == "vertical-lr";
+    const bool block_start_is_right = s.writing_mode == "vertical-rl";
+    // `width` is the block size in the mode, so an `auto` one is not a fill of
+    // the containing block but the extent of the content the box holds, which
+    // is measured across once its children are laid out (Phase 1648).
+    const bool block_size_from_content = block_axis_vertical && s.width < 0.0f;
     const bool parent_inline_axis_margins = [&]() {
         if (auto p = parent.lock()) return p->style && p->style->writing_mode != "horizontal-tb";
         return false;
@@ -1744,6 +1796,50 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
     float total_horizontal_spacing = (s.margin_left_auto ? 0.0f : dimensions.margin.left) +
                                      (s.margin_right_auto ? 0.0f : dimensions.margin.right) + h_padding_border;
 
+    // The `min-width`/`max-width` clamps of CSS 2.1 §10.4, the maximum applied
+    // before the minimum so that an over-constrained pair answers the minimum
+    // (Chromium 158 gives `min-width: 160px; max-width: 80px` 160). Called
+    // twice: where the width is resolved below, and again when a vertical
+    // mode's block size comes from the content the box holds, which is only
+    // known once the children are laid out (Phase 1648).
+    auto apply_width_clamps = [&]() {
+        if (s.max_width >= 0.0f) {
+            float max_w = (s.box_sizing == BoxSizing::BorderBox) ?
+                std::max(0.0f, s.max_width - h_padding_border) : s.max_width;
+            dimensions.content.width = std::min(dimensions.content.width, max_w);
+        }
+        if (s.max_width_keyword != SizeKeyword::None) {
+            // A keyword constraint is the content's own size, and is read in
+            // content-box terms whatever `box-sizing` says — measured: `width:
+            // 800px; max-width: min-content; border: 1px` is 50.17 wide in
+            // Chromium 158 (the 48.17 word plus the two borders), where a length
+            // under `border-box` would subtract them. It applies beside a length
+            // `width`, and the maximum is applied before the minimum, as the
+            // lengths do (CSS 2.1 §10.4).
+            // `ignore_width` measures the box's own content where a definite
+            // `width` would be read back as the size (`min_content_width` gives a
+            // definite width's box that width) — the keyword is what the content
+            // needs, not what the width says.
+            const float keyword = std::max(
+                0.0f, s.max_width_keyword == SizeKeyword::MinContent
+                          ? min_content_width(*this, 0.0f, true) - h_padding_border
+                          : max_content_width(*this, 0.0f, 0.0f, true) - h_padding_border);
+            dimensions.content.width = std::min(dimensions.content.width, keyword);
+        }
+        if (s.min_width >= 0.0f) {
+            float min_w = (s.box_sizing == BoxSizing::BorderBox) ?
+                std::max(0.0f, s.min_width - h_padding_border) : s.min_width;
+            dimensions.content.width = std::max(dimensions.content.width, min_w);
+        }
+        if (s.min_width_keyword != SizeKeyword::None) {
+            const float keyword = std::max(
+                0.0f, s.min_width_keyword == SizeKeyword::MinContent
+                          ? min_content_width(*this, 0.0f, true) - h_padding_border
+                          : max_content_width(*this, 0.0f, 0.0f, true) - h_padding_border);
+            dimensions.content.width = std::max(dimensions.content.width, keyword);
+        }
+    };
+
     // 1. Calculate Content Width with BoxSizing & Min/Max constraints
     if (s.width >= 0.0f && !ignore_own_width) {
         if (s.box_sizing == BoxSizing::BorderBox) {
@@ -1751,6 +1847,14 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
         } else {
             dimensions.content.width = s.width;
         }
+    } else if (block_size_from_content) {
+        // CSS Writing Modes 3 §7.3, and the other half of Phase 1610's axis:
+        // `width` is this box's *block* size in a vertical mode, so an `auto`
+        // one is not a fill of the containing block but the extent of what the
+        // box holds, measured across the block axis once its children are laid
+        // out. Chromium 158 lays a `vertical-rl` div holding one 40px box out
+        // 40 wide inside an 800px body, where a fill gives 800.
+        dimensions.content.width = 0.0f;
     } else {
         dimensions.content.width = std::max(0.0f, containing_width - total_horizontal_spacing);
     }
@@ -1828,41 +1932,7 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
     // flex algorithm's own clamps already do: Chromium 158 gives
     // `min-width: 160px; max-width: 80px` 160, and the second layout of a
     // flex item (row 106) must keep the width the flex algorithm gave it.
-    if (s.max_width >= 0.0f) {
-        float max_w = (s.box_sizing == BoxSizing::BorderBox) ?
-            std::max(0.0f, s.max_width - h_padding_border) : s.max_width;
-        dimensions.content.width = std::min(dimensions.content.width, max_w);
-    }
-    if (s.max_width_keyword != SizeKeyword::None) {
-        // A keyword constraint is the content's own size, and is read in
-        // content-box terms whatever `box-sizing` says — measured: `width:
-        // 800px; max-width: min-content; border: 1px` is 50.17 wide in
-        // Chromium 158 (the 48.17 word plus the two borders), where a length
-        // under `border-box` would subtract them. It applies beside a length
-        // `width`, and the maximum is applied before the minimum, as the
-        // lengths do (CSS 2.1 §10.4).
-        // `ignore_width` measures the box's own content where a definite
-        // `width` would be read back as the size (`min_content_width` gives a
-        // definite width's box that width) — the keyword is what the content
-        // needs, not what the width says.
-        const float keyword = std::max(
-            0.0f, s.max_width_keyword == SizeKeyword::MinContent
-                      ? min_content_width(*this, 0.0f, true) - h_padding_border
-                      : max_content_width(*this, 0.0f, 0.0f, true) - h_padding_border);
-        dimensions.content.width = std::min(dimensions.content.width, keyword);
-    }
-    if (s.min_width >= 0.0f) {
-        float min_w = (s.box_sizing == BoxSizing::BorderBox) ?
-            std::max(0.0f, s.min_width - h_padding_border) : s.min_width;
-        dimensions.content.width = std::max(dimensions.content.width, min_w);
-    }
-    if (s.min_width_keyword != SizeKeyword::None) {
-        const float keyword = std::max(
-            0.0f, s.min_width_keyword == SizeKeyword::MinContent
-                      ? min_content_width(*this, 0.0f, true) - h_padding_border
-                      : max_content_width(*this, 0.0f, 0.0f, true) - h_padding_border);
-        dimensions.content.width = std::max(dimensions.content.width, keyword);
-    }
+    apply_width_clamps();
 
     // The width this box hands its children: a measured one (shrink-to-fit,
     // `fit-content`) or a fill of a measured width is not definite either, so
@@ -2219,7 +2289,13 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
         // on a 40 wide picture in a 300px block centres it at 130, which is
         // what Chromium 158 does. `ImageNode` was not in this list, so the two
         // auto margins stayed 0 and the picture sat at 0.
-        if ((child->box_type == BoxType::FlexNode || child->box_type == BoxType::GridNode ||
+        // ... and not across a vertical mode's block axis, where `margin-left`
+        // and `margin-right` are the block-axis margins and are not solved
+        // against this box's inline size (CSS Writing Modes 3 §7.1): Chromium
+        // 158 puts a 40px box with `margin-left: auto; margin-right: auto` in a
+        // 300px `vertical-rl` box at 260, with both used margins 0.
+        if (!block_axis_vertical &&
+            (child->box_type == BoxType::FlexNode || child->box_type == BoxType::GridNode ||
              child->box_type == BoxType::BlockNode || child->box_type == BoxType::ImageNode) &&
             (child->style->margin_left_auto || child->style->margin_right_auto ||
              child->style->margin_top_auto || child->style->margin_bottom_auto)) {
@@ -2339,6 +2415,64 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
         }
     }
 
+    // Phase 1648: the two sizes a box in a vertical mode takes from what it
+    // holds. The block size is the children's margin boxes added across the
+    // page -- the box is not as wide as its containing block -- and the inline
+    // size is the tallest of them, since lines of the mode stack right to left
+    // rather than down the page. Chromium 158: a `vertical-rl` div holding a
+    // 40 by 20 box and a 30 by 10 one is 70 by 20, with children 5px of margin
+    // 50 by 30 and 30 by 10 apiece. Out-of-flow boxes, floats and the marker
+    // boxes of list items are not in that flow and are not counted.
+    float vertical_block_extent = 0.0f;
+    float vertical_inline_extent = 0.0f;
+    if (block_axis_vertical) {
+        for (auto& child : children) {
+            if (!child->style) continue;
+            const ComputedStyle& ccs = *child->style;
+            if (child->is_marker || ccs.is_out_of_flow() || ccs.is_floated() ||
+                ccs.is_table_column() || ccs.is_table_column_group()) {
+                continue;
+            }
+            const Rect child_margin_box = child->dimensions.margin_box();
+            vertical_block_extent += child_margin_box.width;
+            vertical_inline_extent = std::max(vertical_inline_extent, child_margin_box.height);
+        }
+        if (block_size_from_content) {
+            dimensions.content.width = vertical_block_extent;
+            apply_width_clamps();
+        }
+        // CSS 2.1 §10.3.3's `auto` rule, and only that rule: where the
+        // containing block is horizontal, the box's horizontal margins are on
+        // its inline axis, so an `auto` one takes the free space -- but the
+        // leftover of a pair both stated belongs to no margin, as on a block
+        // axis. Chromium 158 gives `margin: 0 auto` on a 40px box in an 800px
+        // body 380 each and `margin: 0 10px` 10 each, where the equation gave
+        // the second pair 750 on the end margin. The width has to be settled
+        // first, which is why this is here and not in the equation.
+        if (!parent_inline_axis_margins &&
+            (s.margin_left_auto || s.margin_right_auto)) {
+            const float border_width = dimensions.content.width + h_padding_border;
+            float fixed_margins = 0.0f;
+            if (!s.margin_left_auto) fixed_margins += dimensions.margin.left;
+            if (!s.margin_right_auto) fixed_margins += dimensions.margin.right;
+            const float free_space =
+                std::max(0.0f, containing_width - (border_width + fixed_margins));
+            if (s.margin_left_auto && s.margin_right_auto) {
+                dimensions.margin.left = free_space / 2.0f;
+                dimensions.margin.right = free_space / 2.0f;
+            } else if (s.margin_left_auto) {
+                dimensions.margin.left = free_space;
+            } else {
+                dimensions.margin.right = free_space;
+            }
+            if (node && node->is_element()) {
+                node->as_element()->set_used_margins(
+                    dimensions.margin.left, dimensions.margin.top,
+                    dimensions.margin.right, dimensions.margin.bottom);
+            }
+        }
+    }
+
     bool bottom_collapses_with_child = false;
     if (can_collapse_bottom_base && !pending_has_clearance) {
         if (has_non_empty_child) {
@@ -2377,6 +2511,13 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
         auto_height = pending_margin.value();
     }
     auto_height = std::max(0.0f, auto_height);
+    // In a vertical mode the inline size is the content's extent across the
+    // axis the lines stack on, not the height the horizontal stacking above
+    // found: `vertical-rl` over a 60-tall box and a 25-tall one is 60 tall
+    // (Chromium 158), and neither is it as tall as the containing block.
+    if (block_axis_vertical && s.height < 0.0f) {
+        auto_height = vertical_inline_extent;
+    }
 
     collapsed_margin_bottom = MarginStrut{};
     collapsed_margin_bottom.append(dimensions.margin.bottom);
@@ -2426,6 +2567,61 @@ void LayoutBox::layout_block(float containing_width, bool cb_intrinsic,
         float min_h = (s.box_sizing == BoxSizing::BorderBox) ?
             std::max(0.0f, s.min_height - v_padding_border) : s.min_height;
         dimensions.content.height = std::max(dimensions.content.height, min_h);
+    }
+
+    // CSS Writing Modes 3 §3.1 and §6.5: in a vertical writing mode the block
+    // axis runs across the page, so the block-level boxes in this box's flow
+    // are stacked from its block-start edge -- the right edge for `vertical-rl`,
+    // the left one for `vertical-lr` -- and each one sits at this box's inline
+    // start, which is the top. Chromium 158 lays
+    // `<div style="width:300px;height:100px;writing-mode:vertical-rl">
+    // <div style="width:40px;height:20px"></div><div style="width:30px;
+    // height:10px"></div></div>` out with the children's left edges at 260 and
+    // 230, both at the top; this engine had them at 0 and 0, 0 and 20, one
+    // under the other, because the loop above stacks every box down the page.
+    //
+    // Everything above resolved this box's own sizes and the block stacking
+    // that the horizontal axis would give the children, so the placement is
+    // done again here, over the same children, along the other axis: each
+    // child's block-start margin is the physical one on its block-start side
+    // (§7.1 -- `margin-right` in `vertical-rl`), and the cursor advances by the
+    // child's margin box across.
+    //
+    // What this covers, and what it does not: a box that holds no float of its
+    // own. Its two sizes are settled by now -- stated, or taken from the
+    // content (Phase 1648) -- so the cursor starts at the edge the box really
+    // has. A float inside the mode, the lines of a box that holds text (the
+    // inline formatting context still sets them along the horizontal axis, and
+    // the painter still draws every run to the right), and the `sideways-`
+    // modes are row 990's next phases.
+    if (block_axis_vertical && !has_floats) {
+        const float block_start = block_start_is_right
+                                      ? dimensions.content.x + dimensions.content.width
+                                      : dimensions.content.x;
+        float block_cursor = block_start;
+        for (auto& child : children) {
+            if (!child->style) continue;
+            const ComputedStyle& ccs = *child->style;
+            if (child->is_marker || ccs.is_out_of_flow() || ccs.is_floated() ||
+                ccs.is_table_column() || ccs.is_table_column_group()) {
+                continue;  // not in this box's flow; placed by their own pass
+            }
+            const Rect child_border = child->dimensions.border_box();
+            const float border_x =
+                block_start_is_right
+                    ? block_cursor - child->dimensions.margin.right - child_border.width
+                    : block_cursor + child->dimensions.margin.left;
+            const float inline_start =
+                dimensions.content.y + child->dimensions.margin.top;
+            const float content_x = border_x + child->dimensions.border.left +
+                                    child->dimensions.padding.left;
+            const float content_y = inline_start + child->dimensions.border.top +
+                                    child->dimensions.padding.top;
+            child->shift_position(content_x - child->dimensions.content.x,
+                                  content_y - child->dimensions.content.y);
+            block_cursor += (block_start_is_right ? -1.0f : 1.0f) *
+                            child->dimensions.margin_box().width;
+        }
     }
 }
 
@@ -2667,6 +2863,12 @@ void LayoutBox::layout_flex(float containing_width) {
         }
         in_flow.push_back(child);
     }
+    // CSS Flexbox 1 §5.4: the items are placed in `order`-modified document
+    // order. The sort is stable, so items with equal `order` keep their
+    // document order.
+    std::stable_sort(in_flow.begin(), in_flow.end(), [](const auto& a, const auto& b) {
+        return a->style->flex_order < b->style->flex_order;
+    });
 
     if (in_flow.empty()) {
         float h = (s.height >= 0.0f) ? s.height : std::max(0.0f, stretched_cross);
@@ -3763,6 +3965,12 @@ void LayoutBox::layout_grid(float containing_width) {
     size_t max_placed_row = static_cast<size_t>(std::max(0, max_area_row));
     size_t auto_c = 0;
     size_t auto_r = 0;
+    // `grid-auto-flow` (CSS Grid §8.5 step 4): `column` fills a column of the
+    // explicit rows top to bottom before the next column opens, and `dense`
+    // lets an item back-fill an earlier hole, so the cursor starts again at the
+    // first cell each time.
+    const bool column_flow = (s.grid_auto_flow & ComputedStyle::kGridFlowColumn) != 0;
+    const bool dense_flow = (s.grid_auto_flow & ComputedStyle::kGridFlowDense) != 0;
 
     for (size_t i = 0; i < in_flow.size(); ++i) {
         const ComputedStyle& cs = *in_flow[i]->style;
@@ -3844,6 +4052,41 @@ void LayoutBox::layout_grid(float containing_width) {
             continue;
         }
         if (lock[i] != Lock::None) continue;
+        if (dense_flow) {
+            auto_c = 0;
+            auto_r = 0;
+        }
+        if (column_flow) {
+            // The columns of the explicit rows (a grid with none has one band),
+            // and the implicit columns made as the items need them (Chromium 158:
+            // with `column` and rows of 2, five items make a 2, 2, 1 column run
+            // with a third implicit column).
+            const size_t rows = row_span[i];
+            const size_t cols = col_span[i];
+            const size_t band = std::max<size_t>({size_t(1), s.grid_template_rows.size(), rows});
+            while (true) {
+                if (auto_r + rows > band) {
+                    auto_r = 0;
+                    auto_c++;
+                    continue;
+                }
+                if (auto_c + cols > num_cols) {
+                    num_cols = auto_c + cols;
+                    append_implicit_tracks(num_cols);
+                }
+                if (overlaps(auto_r, rows, auto_c, cols)) {
+                    auto_r++;
+                    continue;
+                }
+                break;
+            }
+            placements[i] = {auto_c, auto_c + cols, auto_r, auto_r + rows};
+            for (size_t rr = auto_r; rr < auto_r + rows; ++rr)
+                for (size_t c = auto_c; c < auto_c + cols; ++c) occupy(rr, c);
+            max_placed_row = std::max(max_placed_row, auto_r + rows);
+            auto_r += rows;
+            continue;
+        }
         const size_t cols = std::min(col_span[i], num_cols);
         const size_t rows = row_span[i];
         while (true) {
@@ -3874,7 +4117,7 @@ void LayoutBox::layout_grid(float containing_width) {
     for (size_t i = 0; i < in_flow.size(); ++i) {
         const size_t c = placements[i].c_start;
         if (c >= num_cols || placements[i].c_end != c + 1) continue;
-        if (c < explicit_cols || tracks[c].max_px >= 0.0f || tracks[c].max_fr > 0.0f) continue;
+        if (tracks[c].max_px >= 0.0f || tracks[c].max_fr > 0.0f) continue;
         col_widths[c] = std::max(col_widths[c], min_content_width(*in_flow[i], 0.0f));
     }
 
@@ -5398,8 +5641,76 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
         }
         return std::nullopt;
     };
+    // The first line of a box, in the same terms as `last_line_in_flow`.
+    auto first_line_in_flow = [](const LayoutBox& box, auto& self) -> std::optional<FlowLine> {
+        if (!box.line_boxes.empty()) return FlowLine{&box.line_boxes.front(), 0.0f};
+        if (stack_is_exhausted()) return std::nullopt;
+        for (const auto& ch : box.children) {
+            if (!ch || !ch->style) continue;
+            if (ch->style->is_out_of_flow() || ch->style->is_floated()) continue;
+            if (auto found = self(*ch, self)) {
+                found->shift_y += ch->relative_offset_y;
+                return found;
+            }
+        }
+        return std::nullopt;
+    };
     auto inline_block_baseline = [&](const LayoutBox& box) {
         const auto& d = box.dimensions;
+        // An `inline-flex` box is aligned by the baseline of its FIRST in-flow
+        // item (CSS Flexbox 1 §8.5, the first main-axis baseline set): not its
+        // last, which is what the `inline-block` rule below would read. The
+        // first item is taken as it is, even when it has no line, so that an
+        // empty first item does not hand the baseline to a later one; then the
+        // box's own font decides, as it does for a box with no line at all.
+        // (Phase 1546; the item's own line is the one `first_line_in_flow`
+        // finds in it.)
+        if (box.style->is_inline_flex()) {
+            // The items in order-modified order (`order`, then document order),
+            // reversed for `row-reverse` (Phase 1546; CSS Flexbox 1 §8.5 and the
+            // browser's answer on that direction). The baseline is that of the
+            // first item participating in baseline alignment (`align-self:
+            // baseline`) when one has a baseline, and otherwise of the first item
+            // that has one: its first line, or an image's bottom edge. A block
+            // with no line has no baseline and is passed over.
+            std::vector<const LayoutBox*> items;
+            for (const auto& ch : box.children) {
+                if (!ch || !ch->style) continue;
+                if (ch->style->is_out_of_flow() || ch->style->is_floated()) continue;
+                items.push_back(ch.get());
+            }
+            std::stable_sort(items.begin(), items.end(), [](const LayoutBox* a, const LayoutBox* b) {
+                return a->style->flex_order < b->style->flex_order;
+            });
+            if (box.style->flex_direction == FlexDirection::RowReverse) {
+                std::reverse(items.begin(), items.end());
+            }
+            auto baseline_of_item = [&](const LayoutBox* ch) -> std::optional<float> {
+                if (const auto found = first_line_in_flow(*ch, first_line_in_flow)) {
+                    const float shift = found->shift_y + ch->relative_offset_y;
+                    return (found->line->rect.y - d.content.y - shift) + found->line->baseline;
+                }
+                if (ch->box_type == BoxType::ImageNode) {
+                    const auto border = ch->dimensions.border_box();
+                    // The box's relative offset moves its dimensions as painted; the
+                    // baseline is read from where the normal flow put it.
+                    return (border.y + border.height - ch->relative_offset_y - d.content.y);
+                }
+                return std::nullopt;
+            };
+            for (const LayoutBox* ch : items) {
+                if (!ch->style->align_self_baseline) continue;
+                if (const auto at = baseline_of_item(ch)) {
+                    return d.margin.top + d.border.top + d.padding.top + *at;
+                }
+            }
+            for (const LayoutBox* ch : items) {
+                if (const auto at = baseline_of_item(ch)) {
+                    return d.margin.top + d.border.top + d.padding.top + *at;
+                }
+            }
+            return d.margin.top + d.border.top + d.padding.top + text_baseline(*box.style);
+        }
         // The bottom edge is the baseline of an `inline-block` whose overflow is
         // not visible. A flex or grid container (an `inline-flex` or
         // `inline-grid`, Phase 1158) keeps its baseline whatever its overflow.
@@ -6227,7 +6538,14 @@ void LayoutBox::layout_inline_formatting_context(float containing_width,
     }
     break_lines(items, false);
 
-    if (s.is_inline_block() && s.width < 0.0f) {
+    // The same blockification guard as step 1 applies after breaking lines:
+    // a flex row or stretched grid/column item already has its assigned width.
+    // Shrinking it again would give `text-align:center` the wrong available
+    // width (the Rust Book's `h1.menu-title`), even when its parent later
+    // restores the outer box width. `ignore_own_width` also protects the
+    // flex algorithm's second pass, when it has settled a width of its own.
+    if (s.is_inline_block() && s.width < 0.0f && !ignore_own_width &&
+        !is_flex_or_grid_item) {
         // CSS 2.1 §10.3.9: the shrink-to-fit width is
         // min(max-content, max(min-content, available)). The lines were
         // wrapped at the available width, so the widest of them is the

@@ -18,10 +18,18 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <map>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
 namespace litebird {
+
+/// Declared here and defined in `wasm/Wasm.hpp`: a clone packet can hold one,
+/// and the copy of it is counted, so the type is named without its definition.
+namespace wasm {
+struct Module;
+}
 
 class JsObject;
 class JsIntrinsics;
@@ -76,6 +84,16 @@ JsValue js_make_error(JsErrorKind kind, const std::string& message, JsIntrinsics
 std::string js_error_stack_text(const JsValue& error);
 /// Installs the `get`/`set` accessor pair `Error.prototype.stack` is made of.
 void install_error_stack_accessor(JsIntrinsics& realm);
+/// Whether `intrinsics` still names a living realm. A realm's intrinsics
+/// are freed with their interpreter, and pointers to them are kept past
+/// that in more than one place (a function's recorded realm, a realm a
+/// step was handed). The set lives in `JsOps.cpp`, beside the constructor
+/// and destructor that maintain it; the pointer is only ever compared,
+/// never dereferenced, so asking is safe where reading `error_protos`
+/// would not be (Phase 1535, mending the fault #1530's call scopes made
+/// reachable in suite 1345).
+bool js_intrinsics_alive(const JsIntrinsics* intrinsics);
+
 /// §9.4's current Realm Record, made to follow a call: a call runs in the
 /// realm of the function whose code it is (`[[Realm]]`, §10.2.4), and the
 /// realm that was current before it is current again when it returns.
@@ -167,7 +185,12 @@ void js_report_uncaught(const std::exception& ex);
 /// it (a page's `error` listener cancelled the event): it is then neither
 /// printed nor counted. Null when no host is listening.
 extern bool (*js_uncaught_handler)(const JsValue& value);
+/// Every uncaught report: exceptions and unhandled rejections together.
 int js_uncaught_error_count();
+/// Only the uncaught exceptions. An unhandled rejection is reported and
+/// counted above, but the script that rejected ran to completion, so the
+/// CLI's exit status follows this count (Phase 1535).
+int js_uncaught_exception_count();
 
 /// Reports a promise that was rejected with nothing listening.
 void js_report_unhandled_rejection(const JsValue& reason);
@@ -306,6 +329,15 @@ bool js_ordinary_has_instance(const JsValue& function, const JsValue& value);
 
 /// Calls `fn` with `this`. Throws TypeError when `fn` is not callable.
 JsValue js_call(const JsValue& fn, const JsValue& this_val, const std::vector<JsValue>& args);
+
+/// §13.2.8 GetTemplateObject: the frozen strings array with its `raw`, one
+/// object per call site per realm. `site` is the address of the tagged
+/// template's AST node; the tree-walker and the VM pass the same one, so the
+/// two paths hand the tag the same object for the same site.
+JsValue js_template_object_for(const void* site_text, uint32_t site_start,
+                               const std::vector<JsValue>& cooked,
+                               const std::vector<JsValue>& raw,
+                               std::shared_ptr<const std::string> keep_text);
 /// What `new` can be used on, a class can extend and `super(...)` can call:
 /// a function that is not an arrow function, a method, an async or a
 /// generator function, and not Function.prototype. Of the built-in functions
@@ -355,6 +387,7 @@ void js_append_code_point(std::string& out, uint32_t code_point);
 /// js_iterates_as_builtin().
 void js_iterate(const JsValue& iterable, const std::function<bool(const JsValue&)>& visit);
 std::vector<JsValue> js_iterable_to_vector(const JsValue& iterable);
+std::vector<std::string> js_for_in_keys(const JsValue& subject);
 
 /// The read a transfer list gets in Node (v22.22.3, measured in Phase 851):
 /// `method` is what `iterable[Symbol.iterator]` answered, read once by the
@@ -494,6 +527,10 @@ struct JsStructuredClone {
         TypedArray,
         DataView,
         MessagePort,
+        /// A `WebAssembly.Module` (js-api §5.1, `[Serializable]`): the code
+        /// is not copied into the packet — `ref` indexes `modules`, and the
+        /// receiving realm gets its own object over the same compiled module.
+        WasmModule,
     };
 
     struct Node {
@@ -525,6 +562,11 @@ struct JsStructuredClone {
     /// process-wide registry, and a second read of the same packet finds the
     /// slot spent and fails, which is what fires `messageerror`.
     std::vector<std::shared_ptr<JsExotic>> transferred_ports;
+    /// The compiled WebAssembly modules this packet carries (Phase 1658),
+    /// shared rather than copied: a `Kind::WasmModule` node's `ref` indexes
+    /// here. The module is realm-independent code, so two realms in one
+    /// process can run it, which is what posting one to a worker means.
+    std::vector<std::shared_ptr<const wasm::Module>> modules;
 };
 
 /// A port is an EventTarget with one peer. Its queue uses the same neutral
@@ -659,6 +701,19 @@ struct JsIntrinsics {
     /// the script heap points to (the Segmenter prototypes). Traced with the
     /// realm, so the collector keeps them for as long as it exists.
     std::vector<JsValue> intl_roots;
+
+    /// §13.2.8 GetTemplateObject: the tagged template's object, one per call
+    /// site for as long as the realm exists. The key is the site's source
+    /// text and its offset in it, so one script's loop shares its object and
+    /// a re-parse of the same text is a new location (what
+    /// cache-eval-inner-function grades). The entry keeps the text alive, so
+    /// no later parse can land on a dead site's key; the values are rooted
+    /// with the realm below.
+    struct TemplateCacheEntry {
+        JsValue object;
+        std::shared_ptr<const std::string> keep;
+    };
+    std::map<std::pair<const void*, uint32_t>, TemplateCacheEntry> template_cache;
 
     /// `AggregateError.prototype`, made the first time one is needed: the
     /// error types above are made in the constructor of this class, and this

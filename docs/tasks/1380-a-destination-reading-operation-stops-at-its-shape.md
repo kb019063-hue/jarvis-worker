@@ -45,6 +45,24 @@ antialiased-edge question the old row had left open is closed as well.
   ([phase](../phases/1550-shadow-composites-cover-the-clip.md),
   [finding](../findings/1550-shadow-composites-skipped-the-clip.md)). Filter
   captures, blur rounding and partially covered clip edges still differ.
+- **Phase 1583** applies a single `opacity()` filter to the shadow source before
+  the two clip-wide passes, including off-canvas sources. A 616-reading Chromium
+  158 trial mends 145, with zero LOST and 296 left
+  ([phase](../phases/1583-opacity-filtered-shadows-cover-the-clip.md),
+  [finding](../findings/1583-opacity-was-not-applied-to-shadow.md)). Other
+  filter kinds/chains, opacity rounding and fractional-clip precision remain.
+- **Phase 1629** covers a single alpha-preserving pointwise color filter and
+  shadow: brightness, contrast, grayscale, sepia, invert, hue-rotate and
+  saturate. A 1,001-reading Chromium 158 trial mends 351 with zero LOST and
+  242 left ([phase](../phases/1629-color-filtered-shadows-cover-the-clip.md),
+  [finding](../findings/1629-color-filtered-shadow-stopped-at-the-shape.md)).
+- **Phase 1654** extends that path to chains made exclusively of the same
+  alpha-preserving pointwise color filters: 345 of 713 different answers
+  mended, zero LOST, 368 left over 1,078 readings
+  ([phase](../phases/1654-chained-color-filtered-shadows-cover-the-clip.md),
+  [finding](../findings/1654-a-color-filter-chain-kept-the-destination-outside-the-shape.md)).
+  Chains containing opacity or spatial filters, SVG primitives and precision
+  remain open.
 - `putImageData` is not a compositing draw (it replaces pixels whatever
   `globalCompositeOperation` says) and is deliberately outside this; a
   destination-reading operation with a filter remains open.

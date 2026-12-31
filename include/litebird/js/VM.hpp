@@ -9,9 +9,12 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace litebird {
+
+class VmMappedArguments;
 
 struct CallFrame {
     const BytecodeFunction* function{nullptr};
@@ -41,6 +44,7 @@ struct CallFrame {
 class VM {
 public:
     explicit VM(std::shared_ptr<Document> doc = nullptr);
+    ~VM();
 
     JsValue interpret(std::shared_ptr<BytecodeFunction> function);
     bool running() const { return !m_frames.empty(); }
@@ -50,6 +54,14 @@ public:
     void set_global(const std::string& name, JsValue value);
     JsValue get_global(const std::string& name) const;
     void set_global_object(JsValue obj) { m_global_object = std::move(obj); }
+    void clear_lexical_globals() {
+        m_prior_lexical_globals.clear();
+        m_lexical_globals.clear();
+    }
+    void add_prior_lexical_global(const std::string& name, bool is_const) {
+        m_prior_lexical_globals[name] = is_const;
+        m_lexical_globals[name] = is_const;
+    }
     bool is_lexical_global(const std::string& name) const {
         return m_lexical_globals.find(name) != m_lexical_globals.end();
     }
@@ -64,15 +76,23 @@ public:
     GCStats collect_garbage();
 
 private:
+    friend class VmMappedArguments;
     void init_builtins();
     bool lookup_global_property(const std::string& name, JsValue& out_value) const;
     JsValue run(size_t stop_depth = 0);
+    void enter_bytecode_frame(size_t frame_base, const BytecodeFunction* sub_fn,
+                              const JsValue* receiver, const JsValue* new_target,
+                              std::optional<JsValue> args_val);
 
     struct OpenUpvalue {
         JsValue cell;       // GC'd JS object representing this upvalue slot
         size_t frame_idx{0};
         size_t stack_slot{0};
         uint8_t local_slot{0};
+    };
+    struct UpvalueState {
+        std::vector<OpenUpvalue> open;
+        std::vector<JsValue>* stack{nullptr};
     };
 
     JsValue capture_upvalue(size_t frame_idx, size_t stack_slot, uint8_t local_slot);
@@ -88,11 +108,17 @@ private:
         bool track_used{false};
     };
 
+    struct ForInState {
+        std::vector<std::string> keys;
+        size_t index{0};
+    };
+
     struct Handler {
         size_t frame_depth;
         size_t stack_size;
         size_t iterator_count;
         size_t object_pattern_count;
+        size_t for_in_count;
         const uint8_t* target;
     };
     std::vector<Handler> m_handlers;
@@ -100,7 +126,7 @@ private:
     std::vector<JsValue> m_stack;
     /// Currently open closure upvalues, sorted ascending by stack_slot so
     /// closing everything at or above `from_slot` pops from the back.
-    std::vector<OpenUpvalue> m_open_upvalues;
+    std::shared_ptr<UpvalueState> m_upvalue_state;
     /// The array-destructuring cursors this script left open, one per
     /// `OpIteratorInit` without its close yet. Nested patterns stack, so a
     /// default expression that destructures again opens its own cursor on
@@ -109,8 +135,12 @@ private:
     /// Active object-destructuring states, keeping each coerced source and its
     /// picked property keys off the operand stack while patterns bind locals.
     std::vector<ObjectPatternState> m_object_patterns;
+    /// Active `for...in` key cursors, cleaned up on break/return/exception.
+    std::vector<ForInState> m_for_in_states;
     std::unordered_map<std::string, JsValue> m_globals;
-    std::unordered_set<std::string> m_lexical_globals;
+    std::unordered_map<std::string, bool> m_lexical_globals;
+    std::unordered_map<std::string, bool> m_prior_lexical_globals;
+    std::unordered_set<std::string> m_nonconfigurable_globals;
     JsValue m_global_object;
     std::shared_ptr<Document> m_document;
 };

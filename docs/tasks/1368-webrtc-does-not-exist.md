@@ -1,18 +1,38 @@
 # WebRTC does not exist
 
-`RTCPeerConnection`, `RTCDataChannel`, `MediaStream`, `MediaStreamTrack` and
-`navigator.mediaDevices` are `undefined`, and nothing in `src/` opens a UDP
-socket. A page for calls says the browser is not supported, or throws. (Read on
-23 December 2026, with `main` at `16932b77f`.) ROADMAP.md listed this as a
+`MediaStream`, `MediaStreamTrack` and `navigator.mediaDevices` are
+`undefined`, and nothing in `src/` opens a UDP socket. Since Phase 1617 the
+signalling layer exists — `RTCPeerConnection`, `RTCSessionDescription`,
+`RTCIceCandidate` and `RTCDataChannel` (an object a page cannot construct) —
+but no connection carries a byte: no ICE, no DTLS, no SCTP, no media. A page
+for calls still says the browser is not supported, or throws. (Read on
+23 December 2026, with `main` at `16932b77f`; step 1's state is written under
+it.) ROADMAP.md listed this as a
 deliberate non-goal until that day, when the person made it a goal (Wave 8).
 
-**Still open:** all of it. Data channels first: they need no camera, no codec
-and no clock, and they need everything below the media.
+**Still open:** steps 2 to 5, and step 1's own remainders. Data channels
+first: they need no camera, no codec and no clock, and they need everything
+below the media.
 
 1. **Offers and answers without a network**: `RTCPeerConnection`, its signalling
    states, `createOffer`, `createAnswer`, `setLocalDescription`,
    `setRemoteDescription`, `RTCSessionDescription`, `RTCIceCandidate`, and SDP
-   read and written (JSEP). Testable alone.
+   read and written (JSEP). Testable alone. **Done in Phase 1617**
+   ([phase](../phases/1617-webrtc-offers-and-answers-without-a-network.md),
+   [finding](../findings/1617-webrtc-did-not-exist.md)): the four interfaces a
+   page holds, RFC 8829 §5.6's state machine with its implicit rollback, SDP
+   written for a data-only session and read as far as the machine asks, two
+   peers in one page able to offer, answer and come back to `stable`, and
+   `m=audio`/`m=video` sections refused at port 0 with `a=inactive`. The
+   promises settle in the call (a browser's settle on a task); the
+   `a=fingerprint` is random bytes until DTLS mints a certificate;
+   `createAnswer` is refused outside `have-remote-offer`; the refusals the
+   newer specification names `RTCError` for are DOMExceptions; and Chromium
+   was not probed — the suite pins the engine's reading of the RFCs, with
+   every choice marked. **Still open of this step:** the pending/current
+   description split (renegotiation overwrites the one description per side),
+   the `o=` line's session version (always 2), the parser's narrowness, an
+   `RTCError` interface, and the Chromium probe of every pinned answer.
 2. **ICE**: UDP, host candidates, STUN, the connectivity checks, trickling; TURN
    after that. A page must not learn the machine's private addresses: they go
    out as mDNS names.

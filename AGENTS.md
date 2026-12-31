@@ -948,6 +948,8 @@ was when the last watch ended.
 | | | | |
 | **A box under `scale`, `translate`, `zoom`, `clip-path`, `clip`, `filter`, `mask-image` or a paused animation is painted as if the rule were not there** ([task](docs/tasks/1123-scale-clip-path-filter-and-mask-change-nothing-in-the-picture.md)) | | | |
 | | | | |
+| **A `clip-path` declaration loses its function name after earlier `clip-path` declarations in one process** ([task](docs/tasks/1684-a-clip-path-declaration-loses-its-function-name-after-earlier-ones.md)) | | | |
+| | | | |
 | **A float, a box with `overflow` other than `visible` and an inline-block grow to their lowest float although they have a height of their own** ([task](docs/tasks/1156-a-box-with-a-height-of-its-own-grows-to-its-lowest-float.md)) | | | |
 | | | | |
 | ~~**A line is only as high as the inline-flex or inline-grid on it**~~ **Done in Phases 1158, 1263 and 1612** ([phase](docs/phases/1158-a-line-is-only-as-high-as-the-inline-flex-or-grid-on-it.md), [phase](docs/phases/1263-a-line-boxs-baseline-is-a-whole-pixel.md), [phase](docs/phases/1612-the-two-remainders-of-a-lines-height-measured.md)) ([task](docs/tasks/1151-a-line-is-only-as-high-as-the-inline-flex-or-grid-on-it.md)) | | | |

@@ -2374,6 +2374,152 @@ std::optional<Rect> clip_property_rect(const ComputedStyle& s, const Rect& b) {
     return Rect(b.x + left, b.y + top, std::max(0.0f, right - left), std::max(0.0f, bottom - top));
 }
 
+std::string clip_lower(std::string text) {
+    for (char& ch : text)
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return text;
+}
+
+// The centre a `circle(<r> at <position>)` names, on the border box `b`
+// (CSS Shapes 1 section 3.2): position percentages are of the box, a side
+// keyword followed by a length in a form that has another part to place is
+// that far from the side, and an axis no token places is centred. The
+// one- and two-token forms (`at left`, `at 50% 50%`, `at top left`) are the
+// keywords and lengths in their plain places.
+bool clip_centre(const std::vector<std::string>& tokens, const Rect& b, float& cx, float& cy) {
+    cx = b.x + b.width / 2.0f;
+    cy = b.y + b.height / 2.0f;
+    bool have_x = false;
+    bool have_y = false;
+    const auto placed = [&](bool x_axis, float v) {
+        if (x_axis) {
+            cx = v;
+            have_x = true;
+        } else {
+            cy = v;
+            have_y = true;
+        }
+    };
+    for (std::size_t i = 0; i < tokens.size();) {
+        const std::string tok = clip_lower(tokens[i]);
+        const bool side_x = tok == "left" || tok == "right";
+        const bool side_y = tok == "top" || tok == "bottom";
+        if (side_x || side_y) {
+            const float base = tok == "left" ? b.x
+                               : tok == "right" ? b.x + b.width
+                               : tok == "top" ? b.y
+                                              : b.y + b.height;
+            const float span = side_x ? b.width : b.height;
+            float v = base;
+            std::size_t advance = 1;
+            if (tokens.size() >= 3 && i + 1 < tokens.size()) {
+                float off = 0.0f;
+                if (clip_length(tokens[i + 1], span, off)) {
+                    v = (tok == "left" || tok == "top") ? base + off : base - off;
+                    advance = 2;
+                }
+            }
+            placed(side_x, v);
+            i += advance;
+        } else if (tok == "center") {
+            if (!have_x) placed(true, b.x + b.width / 2.0f);
+            else if (!have_y) placed(false, b.y + b.height / 2.0f);
+            else return false;
+            ++i;
+        } else {
+            float along = 0.0f;
+            if (!have_x && clip_length(tokens[i], b.width, along)) placed(true, b.x + along);
+            else if (!have_y && clip_length(tokens[i], b.height, along)) placed(false, b.y + along);
+            else return false;
+            ++i;
+        }
+    }
+    return true;
+}
+
+// One `<shape-radius>` (CSS Shapes 1 sections 3.2-3.3): `closest-side` and
+// `farthest-side` measure from the centre to the box's sides along this
+// axis, and a percentage is of `ref` -- the box's width or height for an
+// ellipse radius, sqrt((w^2 + h^2) / 2) for a circle's.
+bool clip_shape_radius(const std::string& token, float ref, float closest, float farthest, float& out) {
+    const std::string tok = clip_lower(token);
+    if (tok == "closest-side") {
+        out = closest;
+        return true;
+    }
+    if (tok == "farthest-side") {
+        out = farthest;
+        return true;
+    }
+    return clip_length(token, ref, out);
+}
+
+// `clip-path: circle(...)` and `clip-path: ellipse(...)` as the ellipse's
+// bounding box on the border box `b` (Phase 1684; Phase 1500 took `inset()`).
+// A geometry-box keyword before the shape (`padding-box circle(...)`) is not
+// read, as a rounded `inset()` is not: those keep painting the box whole.
+std::optional<Rect> clip_path_ellipse_rect(const ComputedStyle& s, const Rect& b) {
+    if (s.clip_path_str.empty()) return std::nullopt;
+    const std::string value = clip_lower(s.clip_path_str);
+    std::vector<std::string> args;
+    const bool is_ellipse = clip_arguments(value, "ellipse", args) ||
+                            clip_arguments(value, "circle", args);
+    if (!is_ellipse && args.empty()) return std::nullopt;
+    const bool ellipse = value.rfind("ellipse(", 0) == 0;
+    if (!ellipse && value.rfind("circle(", 0) != 0) return std::nullopt;
+
+    std::size_t at = args.size();
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        if (clip_lower(args[i]) == "at") {
+            at = i;
+            break;
+        }
+    }
+    std::vector<std::string> position;
+    if (at < args.size()) position.assign(args.begin() + static_cast<long>(at) + 1, args.end());
+    if (at < args.size() && position.empty()) return std::nullopt;
+
+    float cx = 0.0f;
+    float cy = 0.0f;
+    if (!clip_centre(position, b, cx, cy)) return std::nullopt;
+
+    const float to_left = cx - b.x;
+    const float to_right = b.x + b.width - cx;
+    const float to_top = cy - b.y;
+    const float to_bottom = b.y + b.height - cy;
+    float rx = 0.0f;
+    float ry = 0.0f;
+    if (!ellipse) {
+        const float ref = std::sqrt((b.width * b.width + b.height * b.height) / 2.0f);
+        const float closest = std::min(std::min(to_left, to_right), std::min(to_top, to_bottom));
+        const float farthest = std::max(std::max(to_left, to_right), std::max(to_top, to_bottom));
+        if (args.size() - position.size() == 0 || at == 0) {
+            rx = ry = closest;
+        } else if (at == 1) {
+            if (!clip_shape_radius(args[0], ref, closest, farthest, rx)) return std::nullopt;
+            ry = rx;
+        } else {
+            return std::nullopt;
+        }
+    } else {
+        if (at == 0) {
+            rx = std::min(to_left, to_right);
+            ry = std::min(to_top, to_bottom);
+        } else if (at == 2) {
+            if (!clip_shape_radius(args[0], b.width, std::min(to_left, to_right),
+                                   std::max(to_left, to_right), rx) ||
+                !clip_shape_radius(args[1], b.height, std::min(to_top, to_bottom),
+                                   std::max(to_top, to_bottom), ry)) {
+                return std::nullopt;
+            }
+        } else {
+            return std::nullopt;
+        }
+    }
+    if (rx < 0.0f || ry < 0.0f) return std::nullopt;
+    return Rect(cx - rx, cy - ry, 2.0f * rx, 2.0f * ry);
+}
+
 // One box painted as a unit: its own chrome and ink, then its children in
 // Appendix E order, all of it inside the box's transform and clip.
 void paint_atom(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLayer& top) {
@@ -2394,9 +2540,16 @@ void paint_atom(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLay
     // in the box's own transformed space (CSS Masking 1 section 6, CSS 2.1 11.1.2).
     const Rect border = box->dimensions.border_box();
     const std::optional<Rect> path_clip = clip_path_rect(s, border);
+    const std::optional<Rect> ellipse_clip = clip_path_ellipse_rect(s, border);
     const std::optional<Rect> prop_clip = clip_property_rect(s, border);
     if (path_clip) list.add(PushClipCommand{*path_clip, 0.0f});
     if (prop_clip) list.add(PushClipCommand{*prop_clip, 0.0f});
+    if (ellipse_clip) {
+        PushClipCommand clip;
+        clip.rect = *ellipse_clip;
+        clip.ellipse = true;
+        list.add(clip);
+    }
 
     // The box's own border and background are not inside its overflow clip:
     // CSS 2.1 11.1.1 clips a box's *contents*, not its chrome. This used to
@@ -2427,6 +2580,7 @@ void paint_atom(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLay
     }
 
     if (clips) list.add(PopClipCommand{});
+    if (ellipse_clip) list.add(PopClipCommand{});
     if (prop_clip) list.add(PopClipCommand{});
     if (path_clip) list.add(PopClipCommand{});
     if (has_t) list.add(PopTransformCommand{});

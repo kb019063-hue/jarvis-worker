@@ -185,9 +185,13 @@ struct PopTransformCommand {};
 /// Emitted for `overflow: hidden|auto|scroll` (CSS 2.1 11.1.1) and for
 /// `contain: paint`; before Phase 18 `overflow` only established a block
 /// formatting context and content still painted outside the box.
+/// With `ellipse` set (Phase 1684, `clip-path: circle()`/`ellipse()`) `rect`
+/// is the ellipse's bounding box and the clip is the ellipse inscribed in it;
+/// `border_radius` is then unused.
 struct PushClipCommand {
     Rect rect;
     float border_radius{0.0f};
+    bool ellipse{false};
 };
 
 struct PopClipCommand {};

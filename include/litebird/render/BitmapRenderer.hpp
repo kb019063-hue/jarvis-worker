@@ -39,6 +39,9 @@ private:
     struct ClipRegion {
         Rect rect;
         float radius = 0.0f;
+        /// The ellipse inscribed in `rect` (Phase 1684), not the rectangle:
+        /// `clip-path: circle()` and `ellipse()` reach the renderer this way.
+        bool ellipse = false;
     };
 
     /// The band a `DrawBorderCommand` is painting, shaped by its corner

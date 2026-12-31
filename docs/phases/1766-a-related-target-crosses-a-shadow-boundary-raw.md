@@ -44,7 +44,13 @@ inside one tree looked right: the field and the listener were in the same tree.
   the document each answering a different host, a composed and a non-composed
   `MouseEvent` across the boundary, the value kept after the dispatch, a related
   node in the document read from inside the tree, and a null.
-- `make dom-conformance`: 678/678. `make diff-events`: 0 disagreements.
+- `make dom-conformance`: 678/678. `make diff-events`: 200 cases, 4,448 graded
+  answers, 0 disagreements, ledger exact. `make suite` alone: 1657 (the path through
+  the flat tree) and 1061 (`initEvent`) pass beside 1766.
+- `./build/test_suite` in one process passes 996 suites and then stops at
+  `getcomputedstyle_with_many_container_rules`, a timing assertion this two-core
+  sandbox trips under load (210 ms of the 200 it allows; alone, 16 ms of 1,700).
+  None of the DOM suites before it failed.
 - Bite proof: taking the block out of `invoke_listeners` again and rebuilding
   fails the suite at its first assertion with **six of the 23 lines** wrong — the
   window and the target of the closed tree (`INPUT#shadowInput` for `DIV#host`),

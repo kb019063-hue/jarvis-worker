@@ -105,6 +105,35 @@ JsValue vm_apply_numeric_binary(OpCode op, const JsValue& ln, const JsValue& rn)
     }
 }
 
+[[noreturn]] void vm_throw_tdz(const std::string& name) {
+    if (name == "this") {
+        js_throw_error(JsErrorKind::ReferenceError,
+                       "Must call super constructor in derived class before accessing 'this' or returning from "
+                       "derived constructor");
+    }
+    js_throw_error(JsErrorKind::ReferenceError, "Cannot access '" + name + "' before initialization");
+}
+
+void vm_set_function_name(JsValue& fn, const std::string& name) {
+    if (fn.type != JsType::Function) return;
+    if (auto* fd = const_cast<JsValue::FunctionData*>(fn.function_data())) {
+        fd->name = name;
+    }
+    if (JsObject* cell = fn.property_cell(true)) {
+        auto& entry = cell->properties.entry("name");
+        entry.second = JsValue::make_string(name);
+        entry.flags = PropertyMap::Configurable;
+    }
+}
+
+JsValue vm_super_base_of(const JsValue& home) {
+    if (!home.is_object_like()) {
+        js_throw_error(JsErrorKind::SyntaxError, "'super' keyword unexpected here");
+    }
+    JsObject* proto = home.prototype_object();
+    return proto ? JsValue::make_object(proto) : JsValue::make_null();
+}
+
 }  // namespace
 
 class VmMappedArguments : public JsExotic, public std::enable_shared_from_this<VmMappedArguments> {
@@ -446,14 +475,12 @@ JsValue VM::read_upvalue(const JsValue& callee, uint8_t idx, bool checked, const
     JsValue cell = elems[idx];
     if (OpenUpvalue* uv = find_open_upvalue(cell)) {
         if (checked && m_frames[uv->frame_idx].is_tdz(uv->local_slot)) {
-            js_throw_error(JsErrorKind::ReferenceError,
-                           "Cannot access '" + (name ? *name : std::string()) + "' before initialization");
+            vm_throw_tdz(name ? *name : std::string());
         }
         return m_stack[uv->stack_slot];
     }
     if (checked && cell.get_property("__tdz__").is_truthy()) {
-        js_throw_error(JsErrorKind::ReferenceError,
-                       "Cannot access '" + (name ? *name : std::string()) + "' before initialization");
+        vm_throw_tdz(name ? *name : std::string());
     }
     return cell.get_property("__v__");
 }
@@ -471,8 +498,7 @@ void VM::write_upvalue(const JsValue& callee, uint8_t idx, const JsValue& value,
     JsValue cell = elems[idx];
     if (OpenUpvalue* uv = find_open_upvalue(cell)) {
         if (checked && m_frames[uv->frame_idx].is_tdz(uv->local_slot)) {
-            js_throw_error(JsErrorKind::ReferenceError,
-                           "Cannot access '" + (name ? *name : std::string()) + "' before initialization");
+            vm_throw_tdz(name ? *name : std::string());
         }
         if (checked && m_frames[uv->frame_idx].is_const(uv->local_slot)) {
             js_throw_type_error("Assignment to constant variable.");
@@ -481,13 +507,100 @@ void VM::write_upvalue(const JsValue& callee, uint8_t idx, const JsValue& value,
         return;
     }
     if (checked && cell.get_property("__tdz__").is_truthy()) {
-        js_throw_error(JsErrorKind::ReferenceError,
-                       "Cannot access '" + (name ? *name : std::string()) + "' before initialization");
+        vm_throw_tdz(name ? *name : std::string());
     }
     if (checked && cell.get_property("__const__").is_truthy()) {
         js_throw_type_error("Assignment to constant variable.");
     }
     cell.define_property("__v__", value, PropertyMap::Writable);
+}
+
+void VM::init_upvalue_or_local(size_t frame_idx, uint8_t is_local, uint8_t idx, const JsValue& value) {
+    if (is_local) {
+        m_stack[m_frames[frame_idx].slots_offset + idx] = value;
+        m_frames[frame_idx].set_tdz(idx, false);
+        return;
+    }
+    const JsValue& callee = m_stack[m_frames[frame_idx].slots_offset];
+    JsValue upvals = callee.get_property("__upvalues__");
+    if (!upvals.is_array()) throw std::runtime_error("Closure missing upvalue storage");
+    const auto& elems = upvals.array_elements();
+    if (idx >= elems.size()) throw std::runtime_error("Upvalue index out of bounds");
+    JsValue cell = elems[idx];
+    if (OpenUpvalue* uv = find_open_upvalue(cell)) {
+        m_stack[uv->stack_slot] = value;
+        m_frames[uv->frame_idx].set_tdz(uv->local_slot, false);
+        return;
+    }
+    cell.define_property("__v__", value, PropertyMap::Writable);
+    cell.define_property("__tdz__", JsValue::make_boolean(false), PropertyMap::Writable);
+}
+
+void VM::initialize_vm_fields(const JsValue& ctor, const JsValue& instance) {
+    if (!instance.is_object_like()) return;
+    JsObject* ctor_cell = ctor.property_cell();
+    if (!ctor_cell) return;
+    const size_t root_base = m_stack.size();
+    push(ctor);
+    push(instance);
+    struct StackGuard {
+        std::vector<JsValue>& s;
+        size_t base;
+        ~StackGuard() { if (s.size() > base) s.resize(base); }
+    } guard{m_stack, root_base};
+
+    if (auto* privates_slot = ctor_cell->find_slot("privates")) {
+        JsValue privates = *privates_slot;
+        push(privates);
+        for (const auto& row : privates.array_elements()) {
+            const auto& parts = row.array_elements();
+            if (parts.size() < 4) continue;
+            const std::string key = parts[0].string_val.str();
+            JsValue target = instance;
+            if (parts[3].is_truthy()) {
+                target.define_private_accessor(key, parts[1], parts[2], PropertyMap::Configurable);
+            } else {
+                target.define_private(key, parts[1], PropertyMap::Configurable);
+            }
+        }
+    }
+
+    auto* fields_slot = ctor_cell->find_slot("vm_fields");
+    if (!fields_slot) return;
+    JsValue fields = *fields_slot;
+    push(fields);
+    JsValue target = instance;
+    for (const auto& entry : fields.array_elements()) {
+        const auto& parts = entry.array_elements();
+        if (parts.size() < 6) continue;
+        const std::string key = parts[0].string_val.str();
+        const JsValue& raw_key = parts[1];
+        const JsValue& init_fn = parts[2];
+        const bool is_private = parts[3].is_truthy();
+        const bool takes_hint = parts[5].is_truthy();
+        JsValue value = JsValue::make_undefined();
+        if (init_fn.is_function()) {
+            if (takes_hint) {
+                value = init_fn.call_with_this(instance, {raw_key});
+            } else {
+                value = init_fn.call_with_this(instance, {});
+            }
+        }
+        if (is_private) {
+            target.define_private(key, value, PropertyMap::Default);
+            continue;
+        }
+        if (js_value_is_proxy(target)) {
+            JsValue descriptor = JsValue::make_object();
+            descriptor.set_property("value", value);
+            descriptor.set_property("writable", JsValue::make_boolean(true));
+            descriptor.set_property("enumerable", JsValue::make_boolean(true));
+            descriptor.set_property("configurable", JsValue::make_boolean(true));
+            define_from_descriptor(target, key, descriptor, /*should_throw=*/true);
+        } else if (!target.create_data_property(key, value)) {
+            js_throw_type_error("Cannot add a field, object is not extensible");
+        }
+    }
 }
 
 void VM::init_builtins() {
@@ -1014,6 +1127,10 @@ JsValue VM::interpret(std::shared_ptr<BytecodeFunction> function) {
 void VM::enter_bytecode_frame(size_t frame_base, const BytecodeFunction* sub_fn,
                               const JsValue* receiver, const JsValue* new_target,
                               std::optional<JsValue> args_val) {
+    if (sub_fn->is_class_constructor && !new_target) {
+        const std::string& cname = sub_fn->has_own_name ? sub_fn->name : std::string();
+        js_throw_type_error("Class constructor " + cname + " cannot be invoked without 'new'");
+    }
     if (!sub_fn->is_arrow) {
         JsValue raw_this = receiver ? *receiver : JsValue::make_undefined();
         JsValue bound_this = (sub_fn->is_strict || raw_this.is_object_like())
@@ -1174,8 +1291,7 @@ JsValue VM::run(size_t stop_depth) {
                 uint8_t slot = read_byte();
                 const std::string name = read_constant().string_val.str();
                 if (frame->is_tdz(slot)) {
-                    js_throw_error(JsErrorKind::ReferenceError,
-                                   "Cannot access '" + name + "' before initialization");
+                    vm_throw_tdz(name);
                 }
                 push(m_stack[frame->slots_offset + slot]);
                 break;
@@ -1184,8 +1300,7 @@ JsValue VM::run(size_t stop_depth) {
                 uint8_t slot = read_byte();
                 const std::string name = read_constant().string_val.str();
                 if (frame->is_tdz(slot)) {
-                    js_throw_error(JsErrorKind::ReferenceError,
-                                   "Cannot access '" + name + "' before initialization");
+                    vm_throw_tdz(name);
                 }
                 if (frame->is_const(slot)) {
                     js_throw_type_error("Assignment to constant variable.");
@@ -1438,6 +1553,12 @@ JsValue VM::run(size_t stop_depth) {
                         entry.second = JsValue::make_string(func_name);
                         entry.flags = PropertyMap::Configurable;
                     }
+                    if (const auto* fd = fn.function_data();
+                        fd && fd->bytecode_fn && fd->bytecode_fn->uses_super) {
+                        if (JsObject* cell = fn.property_cell(true)) {
+                            cell->slots["home"] = target;
+                        }
+                    }
                 }
                 target.define_property(key, std::move(fn), PropertyMap::Default);
                 pop();
@@ -1464,6 +1585,12 @@ JsValue VM::run(size_t stop_depth) {
                         auto& entry = cell->properties.entry("name");
                         entry.second = JsValue::make_string(func_name);
                         entry.flags = PropertyMap::Configurable;
+                    }
+                    if (const auto* fd = fn.function_data();
+                        fd && fd->bytecode_fn && fd->bytecode_fn->uses_super) {
+                        if (JsObject* cell = fn.property_cell(true)) {
+                            cell->slots["home"] = target;
+                        }
                     }
                 }
                 JsValue getter;
@@ -1761,9 +1888,19 @@ JsValue VM::run(size_t stop_depth) {
             case OpCode::OpLessEqual: {
                 JsValue a = peek(1);
                 JsValue b = peek(0);
-                int cmp = (op == OpCode::OpLess || op == OpCode::OpGreaterEqual)
-                              ? js_less_than(a, b)
-                              : js_less_than(b, a);
+                int cmp;
+                if (op == OpCode::OpGreater || op == OpCode::OpLessEqual) {
+                    // Phase 1738, as in the tree-walker: §13.5.2 converts
+                    // left-to-right even where it compares right-to-left;
+                    // swapping into js_less_than first would convert b
+                    // before a. Convert both, a first — the swapped
+                    // comparison then converts primitives (identity).
+                    JsValue pa = js_to_primitive(a, JsPrimitiveHint::Number);
+                    JsValue pb = js_to_primitive(b, JsPrimitiveHint::Number);
+                    cmp = js_less_than(pb, pa);
+                } else {
+                    cmp = js_less_than(a, b);
+                }
                 bool result = (op == OpCode::OpLess || op == OpCode::OpGreater) ? (cmp == 1) : (cmp == 0);
                 pop();
                 pop();
@@ -2247,11 +2384,11 @@ JsValue VM::run(size_t stop_depth) {
                 JsObject* array_proto = JsIntrinsics::get().array_proto;
                 arguments.object_val->prototype = object_proto;
                 if (array_proto != nullptr) {
-                    for (const char* key : {"@@iterator", "Symbol.iterator"}) {
-                        const auto found = array_proto->properties.find(key);
-                        if (found == array_proto->properties.end()) continue;
-                        arguments.define_property(key, found->second,
-                                                  PropertyMap::Writable | PropertyMap::Configurable);
+                    {
+                        const auto found = array_proto->properties.find(kIteratorKey);
+                        if (found != array_proto->properties.end())
+                            arguments.define_property(kIteratorKey, found->second,
+                                                      PropertyMap::Writable | PropertyMap::Configurable);
                     }
                 }
                 if (flags & 1) {
@@ -2287,14 +2424,770 @@ JsValue VM::run(size_t stop_depth) {
                 break;
             }
 
+            case OpCode::OpGetHomeObject: {
+                const JsValue& callee = m_stack[frame->slots_offset];
+                const JsValue* home = nullptr;
+                if (JsObject* cell = callee.property_cell()) {
+                    home = cell->find_slot("home");
+                }
+                push(home ? *home : JsValue::make_undefined());
+                break;
+            }
+
+            case OpCode::OpInitSuperState: {
+                JsValue nt = pop();
+                JsValue ctor = pop();
+                JsValue raw_this = pop();
+                JsValue state = JsValue::make_object();
+                if (JsObject* cell = state.property_cell()) {
+                    cell->slots["raw_this"] = std::move(raw_this);
+                    cell->slots["ctor"] = std::move(ctor);
+                    cell->slots["new_target"] = std::move(nt);
+                    cell->slots["bound"] = JsValue::make_number(0);
+                }
+                push(std::move(state));
+                break;
+            }
+
+            case OpCode::OpInitClassFields: {
+                const uint8_t this_slot = read_byte();
+                initialize_vm_fields(m_stack[frame->slots_offset],
+                                     m_stack[frame->slots_offset + this_slot]);
+                frame = &m_frames.back();
+                break;
+            }
+
+            case OpCode::OpSuperBase: {
+                JsValue home = pop();
+                push(vm_super_base_of(home));
+                break;
+            }
+
+            case OpCode::OpGetSuper: {
+                const uint8_t flags = read_byte();
+                const bool keep_recv = (flags & 1) != 0;
+                const bool has_const = (flags & 2) != 0;
+                std::string const_prop;
+                if (has_const) {
+                    const_prop = read_constant().string_val.str();
+                }
+                const size_t top_count = has_const ? 2 : 3;
+                const size_t base_pos = m_stack.size() - top_count;
+                const JsValue receiver = m_stack[base_pos];
+                const JsValue home = m_stack[base_pos + 1];
+                const JsValue raw_key = has_const ? JsValue::make_undefined() : m_stack[base_pos + 2];
+                JsValue base = vm_super_base_of(home);
+                if (base.is_nullish()) {
+                    std::string message = std::string("Cannot read properties of ") +
+                        (base.type == JsType::Null ? "null" : "undefined");
+                    if (has_const) {
+                        message += " (reading '" + const_prop + "')";
+                    } else if (!raw_key.is_object_like()) {
+                        message += " (reading '" + js_to_property_key(raw_key) + "')";
+                    }
+                    js_throw_type_error(message);
+                }
+                std::string key = has_const ? const_prop : js_to_property_key(raw_key);
+                JsValue val = js_get_from_chain(base.property_cell(), key, receiver);
+                frame = &m_frames.back();
+                m_stack.resize(keep_recv ? base_pos + 1 : base_pos);
+                push(std::move(val));
+                break;
+            }
+
+            case OpCode::OpSuperGetRef: {
+                const size_t n = m_stack.size();
+                const JsValue receiver = m_stack[n - 3];
+                const JsValue base = m_stack[n - 2];
+                const JsValue raw_key = m_stack[n - 1];
+                if (base.is_nullish()) {
+                    std::string message = std::string("Cannot read properties of ") +
+                        (base.type == JsType::Null ? "null" : "undefined");
+                    if (!raw_key.is_object_like()) {
+                        message += " (reading '" + js_to_property_key(raw_key) + "')";
+                    }
+                    js_throw_type_error(message);
+                }
+                const std::string key = js_to_property_key(raw_key);
+                JsValue val = js_get_from_chain(base.property_cell(), key, receiver);
+                frame = &m_frames.back();
+                push(std::move(val));
+                break;
+            }
+
+            case OpCode::OpSuperSetRef: {
+                const uint8_t flags = read_byte();
+                const bool is_strict = (flags & 1) != 0;
+                const bool postfix = (flags & 2) != 0;
+                const size_t n = m_stack.size();
+                const size_t ref_base = n - (postfix ? 5 : 4);
+                const JsValue receiver = m_stack[ref_base];
+                const JsValue base = m_stack[ref_base + 1];
+                const JsValue raw_key = m_stack[ref_base + 2];
+                const JsValue old_val = postfix ? m_stack[ref_base + 3] : JsValue::make_undefined();
+                const JsValue value = m_stack[n - 1];
+                if (base.is_nullish()) {
+                    std::string label = raw_key.is_object_like() ? std::string("<computed>")
+                                                                 : js_to_property_key(raw_key);
+                    js_throw_type_error(std::string("Cannot set properties of ") +
+                                        (base.type == JsType::Null ? "null" : "undefined") +
+                                        " (setting '" + label + "')");
+                }
+                const std::string key = js_to_property_key(raw_key);
+                const bool ok = js_set_with_receiver(base.property_cell(), key, value, receiver);
+                frame = &m_frames.back();
+                if (!ok && is_strict) {
+                    js_throw_type_error(receiver.is_object_like()
+                                            ? receiver.set_refusal_text(key, key)
+                                            : base.set_refusal_text(key, key));
+                }
+                m_stack.resize(ref_base);
+                push(postfix ? old_val : value);
+                break;
+            }
+
+            case OpCode::OpPackSuperRef: {
+                JsValue raw_key = pop();
+                JsValue base = pop();
+                JsValue receiver = pop();
+                push(JsValue::make_array({std::move(receiver), std::move(base), std::move(raw_key)}));
+                break;
+            }
+
+            case OpCode::OpStorePackedSuper: {
+                const uint8_t is_strict = read_byte();
+                const size_t n = m_stack.size();
+                const JsValue packed = m_stack[n - 2];
+                const JsValue value = m_stack[n - 1];
+                const auto& parts = packed.array_elements();
+                const JsValue& receiver = parts[0];
+                const JsValue& base = parts[1];
+                const JsValue& raw_key = parts[2];
+                if (base.is_nullish()) {
+                    std::string label = raw_key.is_object_like() ? std::string("<computed>")
+                                                                 : js_to_property_key(raw_key);
+                    js_throw_type_error(std::string("Cannot set properties of ") +
+                                        (base.type == JsType::Null ? "null" : "undefined") +
+                                        " (setting '" + label + "')");
+                }
+                const std::string key = js_to_property_key(raw_key);
+                const bool ok = js_set_with_receiver(base.property_cell(), key, value, receiver);
+                frame = &m_frames.back();
+                if (!ok && is_strict) {
+                    js_throw_type_error(receiver.is_object_like()
+                                            ? receiver.set_refusal_text(key, key)
+                                            : base.set_refusal_text(key, key));
+                }
+                m_stack.resize(n - 2);
+                break;
+            }
+
+            case OpCode::OpSuperCall: {
+                const uint8_t state_is_local = read_byte();
+                const uint8_t state_idx = read_byte();
+                const uint8_t this_is_local = read_byte();
+                const uint8_t this_idx = read_byte();
+                const uint8_t argc = read_byte();
+                const size_t cur_frame_idx = m_frames.size() - 1;
+
+                std::vector<JsValue> args;
+                if (argc == 255) {
+                    JsValue arr = pop();
+                    const auto& elems = arr.array_elements();
+                    args.assign(elems.begin(), elems.end());
+                } else {
+                    const size_t args_start = m_stack.size() - argc;
+                    args.assign(m_stack.begin() + static_cast<std::ptrdiff_t>(args_start), m_stack.end());
+                    m_stack.resize(args_start);
+                }
+
+                auto read_slot_or_uv = [&](uint8_t is_local, uint8_t idx) -> JsValue {
+                    if (is_local) return m_stack[m_frames[cur_frame_idx].slots_offset + idx];
+                    return read_upvalue(m_stack[m_frames[cur_frame_idx].slots_offset], idx, false, nullptr);
+                };
+                JsValue state = read_slot_or_uv(state_is_local, state_idx);
+                JsObject* state_cell = state.property_cell();
+                if (!state_cell) {
+                    js_throw_error(JsErrorKind::SyntaxError, "'super' keyword unexpected here");
+                }
+                const JsValue* ctor_slot = state_cell->find_slot("ctor");
+                const JsValue* raw_this_slot = state_cell->find_slot("raw_this");
+                const JsValue* nt_slot = state_cell->find_slot("new_target");
+                const JsValue* bound_slot = state_cell->find_slot("bound");
+                if (!ctor_slot || !ctor_slot->is_function()) {
+                    js_throw_error(JsErrorKind::SyntaxError, "'super' keyword unexpected here");
+                }
+                JsValue ctor = *ctor_slot;
+                JsValue raw_this = raw_this_slot ? *raw_this_slot : JsValue::make_undefined();
+                JsValue nt_val = nt_slot ? *nt_slot : JsValue::make_undefined();
+                const JsValue* new_target = nt_val.is_function() ? &nt_val : nullptr;
+
+                JsValue parent;
+                if (JsObject* link = ctor.prototype_object()) parent = JsValue::make_object(link);
+                if (!js_is_constructor(parent)) {
+                    js_throw_type_error("Super constructor is not a constructor");
+                }
+
+                JsValue spare;
+                if (bound_slot && bound_slot->number_val != 0.0) {
+                    spare = JsValue::make_object();
+                    const JsValue proto = new_target ? new_target->get_property("prototype")
+                                                     : JsValue::make_undefined();
+                    if (proto.is_object_like()) {
+                        if (JsObject* target = proto.as_prototype()) spare.object_val->prototype = target;
+                    }
+                }
+                JsValue receiver = spare.is_object() ? spare : raw_this;
+
+                const size_t root_base = m_stack.size();
+                push(state);
+                push(ctor);
+                push(parent);
+                push(receiver);
+                push(nt_val);
+
+                JsValue made;
+                const auto* parent_fd = parent.function_data();
+                if ((parent_fd && (parent_fd->node || parent_fd->bytecode_fn)) || parent.forwards_construct()) {
+                    made = parent.construct(args, &receiver, new_target);
+                    if (!made.is_object_like() || made.identity() == receiver.identity()) {
+                        made = JsValue::make_undefined();
+                    }
+                } else {
+                    const auto take_over = [](JsObject* from, JsObject* to) {
+                        for (const auto& entry : from->properties) {
+                            auto& slot = to->properties.entry(entry.first);
+                            slot.second = entry.second;
+                            slot.setter = entry.setter;
+                            slot.flags = entry.flags;
+                        }
+                        to->is_array = from->is_array;
+                        to->array_elements = from->array_elements;
+                        to->array_holes = from->array_holes
+                            ? std::make_unique<JsObject::Holes>(*from->array_holes)
+                            : nullptr;
+                        if (to->array_holes) {
+                            to->array_elements.account_aux_growth(sizeof(JsObject::Holes));
+                            to->account_array_hole_growth(0);
+                        }
+                        to->klass = from->klass;
+                        to->internal = from->internal;
+                        to->exotic = from->exotic;
+                        to->trace_extra = from->trace_extra;
+                        to->has_accessors = to->has_accessors || from->has_accessors;
+                        to->has_legacy_getters = to->has_legacy_getters || from->has_legacy_getters;
+                        if (from->dom_node) to->dom_node = from->dom_node;
+                    };
+                    JsValue in_place;
+                    JsValue built = parent.construct_as_super(args, receiver, new_target, &in_place);
+                    if (in_place.is_object()) {
+                        made = in_place;
+                        if (built.object_val && built.object_val != in_place.object_val) {
+                            take_over(built.object_val, in_place.object_val);
+                        }
+                    } else if (built.is_function()) {
+                        made = built;
+                    } else if (built.object_val && receiver.object_val &&
+                               built.object_val != receiver.object_val) {
+                        if (receiver.object_val->dom_node) {
+                            const JsValue proto = new_target ? new_target->get_property("prototype")
+                                                             : JsValue::make_undefined();
+                            if (proto.is_object_like()) {
+                                if (JsObject* target = proto.as_prototype()) {
+                                    js_set_prototype(built.object_val, target);
+                                }
+                            }
+                            made = built;
+                        } else {
+                            take_over(built.object_val, receiver.object_val);
+                        }
+                    }
+                }
+                if (const auto* recheck = state_cell->find_slot("bound");
+                    recheck && recheck->number_val != 0.0) {
+                    m_stack.resize(root_base);
+                    js_throw_error(JsErrorKind::ReferenceError, "Super constructor may only be called once");
+                }
+                state_cell->slots["bound"] = JsValue::make_number(made.is_object_like() ? 2.0 : 1.0);
+                JsValue final_this = made.is_object_like() ? made : receiver;
+                push(final_this);
+                init_upvalue_or_local(cur_frame_idx, this_is_local, this_idx, final_this);
+                initialize_vm_fields(ctor, final_this);
+                m_stack.resize(root_base);
+                frame = &m_frames.back();
+                push(std::move(final_this));
+                break;
+            }
+
+            case OpCode::OpNewPrivateName: {
+                const std::string name = read_constant().string_val.str();
+                push(JsValue::make_string("\x01vm" + std::to_string(++m_next_private_id) + ":" + name));
+                break;
+            }
+
+            case OpCode::OpCheckPrivateBase: {
+                const std::string display = read_constant().string_val.str();
+                const JsValue& base = peek(0);
+                if (base.is_nullish()) {
+                    js_throw_type_error(std::string("Cannot write properties of ") +
+                                        (base.type == JsType::Null ? "null" : "undefined") +
+                                        " (writing '" + display + "')");
+                }
+                break;
+            }
+
+            case OpCode::OpGetPrivate: {
+                const std::string display = read_constant().string_val.str();
+                const size_t n = m_stack.size();
+                const JsValue base = m_stack[n - 2];
+                const JsValue priv_key = m_stack[n - 1];
+                if (base.is_nullish()) {
+                    js_throw_type_error(std::string("Cannot read properties of ") +
+                                        (base.type == JsType::Null ? "null" : "undefined") +
+                                        " (reading '" + display + "')");
+                }
+                JsValue val = base.get_private(priv_key.string_val.str(), display);
+                frame = &m_frames.back();
+                m_stack.resize(n - 2);
+                push(std::move(val));
+                break;
+            }
+
+            case OpCode::OpGetPrivateRef: {
+                const std::string display = read_constant().string_val.str();
+                const size_t n = m_stack.size();
+                const JsValue& base = m_stack[n - 2];
+                const JsValue& priv_key = m_stack[n - 1];
+                JsValue val = base.get_private(priv_key.string_val.str(), display);
+                frame = &m_frames.back();
+                push(std::move(val));
+                break;
+            }
+
+            case OpCode::OpSetPrivate: {
+                const uint8_t flags = read_byte();
+                const bool postfix = (flags & 1) != 0;
+                const std::string display = read_constant().string_val.str();
+                const size_t n = m_stack.size();
+                const size_t ref_base = n - (postfix ? 4 : 3);
+                JsValue base = m_stack[ref_base];
+                const JsValue priv_key = m_stack[ref_base + 1];
+                const JsValue old_val = postfix ? m_stack[ref_base + 2] : JsValue::make_undefined();
+                const JsValue value = m_stack[n - 1];
+                base.set_private(priv_key.string_val.str(), value, display);
+                frame = &m_frames.back();
+                m_stack.resize(ref_base);
+                push(postfix ? old_val : value);
+                break;
+            }
+
+            case OpCode::OpPackPrivateRef: {
+                JsValue priv_key = pop();
+                JsValue base = pop();
+                push(JsValue::make_array({std::move(base), std::move(priv_key)}));
+                break;
+            }
+
+            case OpCode::OpStorePackedPrivate: {
+                const std::string display = read_constant().string_val.str();
+                const size_t n = m_stack.size();
+                const JsValue packed = m_stack[n - 2];
+                const JsValue value = m_stack[n - 1];
+                const auto& parts = packed.array_elements();
+                JsValue base = parts[0];
+                const std::string key = parts[1].string_val.str();
+                base.set_private(key, value, display);
+                frame = &m_frames.back();
+                m_stack.resize(n - 2);
+                break;
+            }
+
+            case OpCode::OpHasPrivate: {
+                const std::string display = read_constant().string_val.str();
+                const size_t n = m_stack.size();
+                const JsValue obj = m_stack[n - 2];
+                const JsValue priv_key = m_stack[n - 1];
+                if (!obj.is_object_like()) {
+                    js_throw_type_error("Cannot use 'in' operator to search for '" + display + "' in " +
+                                        js_describe_thrown(obj));
+                }
+                const bool has = obj.has_private(priv_key.string_val.str());
+                m_stack.resize(n - 2);
+                push(JsValue::make_boolean(has));
+                break;
+            }
+
+            case OpCode::OpSetFunctionName: {
+                JsValue key_val = pop();
+                JsValue& fn = m_stack.back();
+                const std::string key = key_val.type == JsType::String ? key_val.string_val.str()
+                                                                       : js_to_property_key(key_val);
+                const std::string fn_name = js_defined_name(
+                    key, key_val.type == JsType::Symbol ? &key_val : nullptr, "");
+                vm_set_function_name(fn, fn_name);
+                frame = &m_frames.back();
+                break;
+            }
+
+            case OpCode::OpClassBuild: {
+                const uint8_t has_super = read_byte();
+                const size_t n = m_stack.size();
+                const JsValue super_val = m_stack[n - 2];
+                JsValue ctor = m_stack[n - 1];
+                bool has_parent = false;
+                if (has_super && super_val.type != JsType::Null) {
+                    if (!js_is_constructor(super_val)) {
+                        js_throw_type_error("Class extends value " + js_describe_thrown(super_val) +
+                                            " is not a constructor or null");
+                    }
+                    has_parent = true;
+                }
+                JsValue proto = JsValue::make_object();
+                push(proto); // root proto during parent_proto read
+                if (has_parent) {
+                    JsValue parent_proto = super_val.get_property("prototype");
+                    frame = &m_frames.back();
+                    if (parent_proto.is_object_like()) {
+                        if (JsObject* target = parent_proto.as_prototype()) {
+                            proto.object_val->prototype = target;
+                        }
+                    } else if (parent_proto.type == JsType::Null) {
+                        proto.object_val->prototype = nullptr;
+                    } else {
+                        js_throw_type_error("Class extends value does not have valid prototype property " +
+                                            js_describe_thrown(parent_proto));
+                    }
+                } else if (has_super) {
+                    proto.object_val->prototype = nullptr;
+                }
+                ctor.define_property("prototype", proto, 0);
+                proto.define_property("constructor", ctor, PropertyMap::Hidden);
+                if (has_parent) ctor.function_cell()->prototype = super_val.as_prototype();
+                if (JsObject* cell = ctor.property_cell(true)) {
+                    cell->slots["home"] = proto;
+                    cell->slots["vm_cls_flags"] = JsValue::make_number(0);
+                }
+                m_stack.resize(n - 2);
+                push(std::move(ctor));
+                push(std::move(proto));
+                break;
+            }
+
+            case OpCode::OpClassCheckStaticProto: {
+                JsValue key_val = pop();
+                const std::string key = key_val.type == JsType::String ? key_val.string_val.str()
+                                                                       : js_to_property_key(key_val);
+                frame = &m_frames.back();
+                if (key == "prototype") {
+                    js_throw_type_error("Classes may not have a static property named 'prototype'");
+                }
+                break;
+            }
+
+            case OpCode::OpClassDefineMethod: {
+                const uint8_t flags = read_byte();
+                const std::string key_const = read_constant().string_val.str();
+                const uint8_t kind = flags & 3;
+                const bool is_static = (flags & 4) != 0;
+                const bool is_private = (flags & 8) != 0;
+                const bool has_key_slot = (flags & 16) != 0;
+                const bool uses_super = (flags & 32) != 0;
+
+                const size_t pop_count = (has_key_slot || is_private) ? 4 : 3;
+                const size_t base = m_stack.size() - pop_count;
+                JsValue ctor = m_stack[base];
+                JsValue proto = m_stack[base + 1];
+                JsValue key_val = (has_key_slot || is_private) ? m_stack[base + 2]
+                                                               : JsValue::make_undefined();
+                JsValue fn = m_stack.back();
+
+                std::string key = key_const;
+                if (is_private) {
+                    key = key_val.string_val.str();
+                } else if (has_key_slot) {
+                    key = key_val.type == JsType::String ? key_val.string_val.str()
+                                                         : js_to_property_key(key_val);
+                }
+                if (!is_private && is_static && key == "prototype") {
+                    js_throw_type_error("Classes may not have a static property named 'prototype'");
+                }
+
+                const char* prefix = kind == 1 ? "get " : kind == 2 ? "set " : "";
+                const std::string func_name = is_private
+                    ? std::string(prefix) + key_const
+                    : js_defined_name(key, (has_key_slot && key_val.type == JsType::Symbol) ? &key_val : nullptr,
+                                      prefix);
+                vm_set_function_name(fn, func_name);
+
+                JsValue target = is_static ? ctor : proto;
+                if (uses_super) {
+                    if (JsObject* c = fn.property_cell(true)) c->slots["home"] = target;
+                }
+                if (!is_private && is_static && key == "name") {
+                    if (JsObject* cell = ctor.property_cell(true)) {
+                        double cur = 0;
+                        if (auto* f = cell->find_slot("vm_cls_flags")) cur = f->number_val;
+                        cell->slots["vm_cls_flags"] = JsValue::make_number(static_cast<int>(cur) | 1);
+                    }
+                }
+                if (!is_private) {
+                    if (kind == 0) {
+                        target.define_property(key, fn, PropertyMap::Hidden);
+                    } else {
+                        JsValue getter;
+                        JsValue setter;
+                        JsObject* cell = target.property_cell(true);
+                        auto existing = cell->properties.find(key);
+                        if (existing != cell->properties.end() &&
+                            (existing->flags & PropertyMap::Accessor)) {
+                            getter = existing->second;
+                            if (existing->setter) setter = *existing->setter;
+                        }
+                        if (kind == 1) getter = fn;
+                        else setter = fn;
+                        target.define_accessor(key, getter, setter, PropertyMap::Configurable);
+                    }
+                } else if (is_static) {
+                    if (kind == 0) {
+                        ctor.define_private(key, fn, PropertyMap::Configurable, /*reinstall=*/true);
+                    } else {
+                        JsValue getter;
+                        JsValue setter;
+                        ctor.private_accessor(key, getter, setter);
+                        if (kind == 1) getter = fn;
+                        else setter = fn;
+                        ctor.define_private_accessor(key, getter, setter, PropertyMap::Configurable,
+                                                     /*reinstall=*/true);
+                    }
+                } else {
+                    JsObject* ctor_cell = ctor.property_cell(true);
+                    const auto* existing_priv = ctor_cell->find_slot("privates");
+                    std::vector<JsValue> rows;
+                    if (existing_priv) {
+                        const auto& elems = existing_priv->array_elements();
+                        rows.assign(elems.begin(), elems.end());
+                    }
+                    if (kind == 0) {
+                        rows.push_back(JsValue::make_array(
+                            {JsValue::make_string(key), fn, JsValue::make_undefined(), JsValue::make_boolean(false)}));
+                        ctor_cell->slots["privates"] = JsValue::make_array(std::move(rows));
+                    } else {
+                        bool merged = false;
+                        for (auto& r : rows) {
+                            const auto& pe = r.array_elements();
+                            if (pe.size() >= 4 && pe[3].is_truthy() &&
+                                pe[0].string_val.str() == key) {
+                                std::vector<JsValue> parts(pe.begin(), pe.end());
+                                if (kind == 1) parts[1] = fn;
+                                else parts[2] = fn;
+                                r = JsValue::make_array(std::move(parts));
+                                merged = true;
+                                break;
+                            }
+                        }
+                        if (!merged) {
+                            rows.push_back(JsValue::make_array({
+                                JsValue::make_string(key),
+                                kind == 1 ? fn : JsValue::make_undefined(),
+                                kind == 2 ? fn : JsValue::make_undefined(),
+                                JsValue::make_boolean(true)
+                            }));
+                        }
+                        ctor_cell->slots["privates"] = JsValue::make_array(std::move(rows));
+                    }
+                }
+                m_stack.resize(base);
+                break;
+            }
+
+            case OpCode::OpClassAddInstanceField: {
+                const uint8_t flags = read_byte();
+                const std::string key_const = read_constant().string_val.str();
+                const bool is_private = (flags & 1) != 0;
+                const bool has_key_slot = (flags & 2) != 0;
+                const bool has_init = (flags & 4) != 0;
+                const bool takes_hint = (flags & 8) != 0;
+
+                const size_t pop_count = 1 + ((is_private || has_key_slot) ? 1 : 0) + (has_init ? 1 : 0);
+                const size_t base = m_stack.size() - pop_count;
+                JsValue ctor = m_stack[base];
+                JsValue key_val = (is_private || has_key_slot) ? m_stack[base + 1]
+                                                               : JsValue::make_undefined();
+                JsValue init_fn = has_init ? m_stack.back() : JsValue::make_undefined();
+                std::string key = is_private ? key_val.string_val.str()
+                                : has_key_slot ? (key_val.type == JsType::String ? key_val.string_val.str()
+                                                                                 : js_to_property_key(key_val))
+                                               : key_const;
+                JsObject* ctor_cell = ctor.property_cell(true);
+                if (has_init && init_fn.is_function()) {
+                    if (const JsValue* home = ctor_cell->find_slot("home")) {
+                        if (JsObject* icell = init_fn.property_cell(true)) {
+                            icell->slots["home"] = *home;
+                        }
+                    }
+                }
+                std::vector<JsValue> rows;
+                if (const auto* existing_fields = ctor_cell->find_slot("vm_fields")) {
+                    const auto& elems = existing_fields->array_elements();
+                    rows.assign(elems.begin(), elems.end());
+                }
+                rows.push_back(JsValue::make_array({
+                    JsValue::make_string(key),
+                    has_key_slot ? key_val : JsValue::make_undefined(),
+                    init_fn,
+                    JsValue::make_boolean(is_private),
+                    JsValue::make_string(key_const),
+                    JsValue::make_boolean(takes_hint)
+                }));
+                ctor_cell->slots["vm_fields"] = JsValue::make_array(std::move(rows));
+                m_stack.resize(base);
+                break;
+            }
+
+            case OpCode::OpClassSetName: {
+                const uint8_t flags = read_byte();
+                const std::string static_hint = read_constant().string_val.str();
+                if (flags & 16) {
+                    JsValue key_val = pop();
+                    JsValue ctor = pop();
+                    const std::string key = key_val.type == JsType::String ? key_val.string_val.str()
+                                                                           : js_to_property_key(key_val);
+                    frame = &m_frames.back();
+                    if (key == "name") {
+                        if (JsObject* cell = ctor.property_cell(true)) {
+                            double cur = 0;
+                            if (auto* f = cell->find_slot("vm_cls_flags")) cur = f->number_val;
+                            cell->slots["vm_cls_flags"] = JsValue::make_number(static_cast<int>(cur) | 2);
+                        }
+                    }
+                    break;
+                }
+                const bool has_stack_hint = (flags & 1) != 0;
+                const bool name_from_def = (flags & 2) != 0;
+                const bool static_def_name = (flags & 4) != 0;
+                const bool has_own_name = (flags & 8) != 0;
+                JsValue stack_hint = has_stack_hint ? pop() : JsValue::make_undefined();
+                JsValue ctor = pop();
+                JsObject* cell = ctor.property_cell(true);
+                int cflags = 0;
+                if (auto* f = cell->find_slot("vm_cls_flags")) cflags = static_cast<int>(f->number_val);
+                const bool members_def_name = (cflags & 1) != 0;
+                const bool computed_static_name = (cflags & 2) != 0;
+                if (!static_def_name && !computed_static_name) {
+                    if (has_own_name) {
+                        if (!members_def_name) vm_set_function_name(ctor, static_hint);
+                    } else if (has_stack_hint) {
+                        const bool is_sym = stack_hint.type == JsType::Symbol;
+                        const std::string h = is_sym
+                            ? js_defined_name("", &stack_hint, "")
+                            : stack_hint.to_string();
+                        const bool sym_override = is_sym && name_from_def;
+                        if (sym_override || (!members_def_name && !h.empty())) {
+                            vm_set_function_name(ctor, h);
+                        }
+                    } else if (name_from_def) {
+                        vm_set_function_name(ctor, static_hint);
+                    } else if (!members_def_name && !static_hint.empty()) {
+                        vm_set_function_name(ctor, static_hint);
+                    }
+                }
+                frame = &m_frames.back();
+                break;
+            }
+
+            case OpCode::OpClassDefineStaticField: {
+                const uint8_t flags = read_byte();
+                const std::string key_const = read_constant().string_val.str();
+                const bool is_private = (flags & 1) != 0;
+                const bool has_key_slot = (flags & 2) != 0;
+                const bool has_init = (flags & 4) != 0;
+                const bool takes_hint = (flags & 8) != 0;
+
+                const size_t pop_count = 1 + ((is_private || has_key_slot) ? 1 : 0) + (has_init ? 1 : 0);
+                const size_t base = m_stack.size() - pop_count;
+                JsValue ctor = m_stack[base];
+                JsValue key_val = (is_private || has_key_slot) ? m_stack[base + 1]
+                                                               : JsValue::make_undefined();
+                JsValue init_fn = has_init ? m_stack.back() : JsValue::make_undefined();
+                std::string key = is_private ? key_val.string_val.str()
+                                : has_key_slot ? (key_val.type == JsType::String ? key_val.string_val.str()
+                                                                                 : js_to_property_key(key_val))
+                                               : key_const;
+                JsValue value = JsValue::make_undefined();
+                if (has_init && init_fn.is_function()) {
+                    if (JsObject* icell = init_fn.property_cell(true)) {
+                        icell->slots["home"] = ctor;
+                    }
+                    if (takes_hint) value = init_fn.call_with_this(ctor, {key_val});
+                    else value = init_fn.call_with_this(ctor, {});
+                    frame = &m_frames.back();
+                }
+                if (is_private) {
+                    ctor.define_private(key, value, PropertyMap::Default);
+                } else {
+                    ctor.define_property(key, value, PropertyMap::Default);
+                }
+                m_stack.resize(base);
+                break;
+            }
+
+            case OpCode::OpClassRunStaticBlock: {
+                const size_t base = m_stack.size() - 2;
+                JsValue ctor = m_stack[base];
+                JsValue block_fn = m_stack[base + 1];
+                if (JsObject* c = block_fn.property_cell(true)) {
+                    c->slots["home"] = ctor;
+                }
+                block_fn.call_with_this(ctor, {});
+                frame = &m_frames.back();
+                m_stack.resize(base);
+                break;
+            }
+
             case OpCode::OpReturn: {
                 JsValue result = pop();
                 size_t return_slot = frame->slots_offset;
+                const bool is_derived = frame->function && frame->function->is_derived_constructor;
+                JsValue derived_state;
+                JsValue derived_this;
+                if (is_derived) {
+                    derived_state = m_stack[return_slot + frame->function->derived_state_slot];
+                    derived_this = m_stack[return_slot + frame->function->derived_this_slot];
+                }
 
                 close_upvalues(return_slot);
                 m_frames.pop_back();
+                while (!m_handlers.empty() && m_handlers.back().frame_depth > m_frames.size()) {
+                    m_handlers.pop_back();
+                }
                 if (m_stack.size() > return_slot) {
                     m_stack.resize(return_slot);
+                }
+                if (is_derived && !result.is_object_like()) {
+                    JsIntrinsics* caller_realm = js_caller_realm();
+                    if (!caller_realm) caller_realm = &JsIntrinsics::get();
+                    if (!result.is_undefined()) {
+                        js_throw_error_in_realm(
+                            JsErrorKind::TypeError,
+                            "Derived constructors may only return object or undefined",
+                            caller_realm);
+                    }
+                    int bound = 0;
+                    if (derived_state.is_object_like()) {
+                        if (auto* cell = derived_state.property_cell()) {
+                            if (auto* b = cell->find_slot("bound")) bound = static_cast<int>(b->number_val);
+                        }
+                    }
+                    if (bound == 0) {
+                        js_throw_error_in_realm(
+                            JsErrorKind::ReferenceError,
+                            "Must call super constructor in derived class before accessing 'this' or "
+                            "returning from derived constructor",
+                            caller_realm);
+                    }
+                    if (derived_this.is_object_like()) {
+                        result = std::move(derived_this);
+                    }
                 }
                 if (m_frames.size() == stop_depth) {
                     return result;

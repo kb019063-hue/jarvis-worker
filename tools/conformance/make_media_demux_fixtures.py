@@ -819,11 +819,15 @@ print(json.dumps({"packets": n, "rate": int(r.streams[0].codec_context.sample_ra
     if xing is not None:
         expect["xing_frames"] = xing[0]
         expect["xing_bytes"] = xing[1]
+    dec = decode_truth(dest)
+    expect["decode"] = {"layer": 3, "pcm_written": True,
+                        "pcm_frames": dec["samples"], "pcm_md5": dec["md5"],
+                        "max_diff_bound": 1}
     return {
         "name": "cbr_44100.mp3",
         "path": "tests/media/mp3/cbr_44100.mp3",
         "kind": "mp3",
-        "made_by": "PyAV (ffmpeg) mux of libmp3lame CBR 128 kbps mono 44.1 kHz, 1 s; the decode is refused here (no MP3 decoder), the frame walk is graded against ffmpeg's demux",
+        "made_by": "PyAV (ffmpeg) mux of libmp3lame CBR 128 kbps mono 44.1 kHz, 1 s; the frame walk and the MPEG-1 Layer III decode are graded against ffmpeg",
         "pyav_opens": True,
         "expect": expect,
         "note": "the container's duration is frames times samples per frame; ffmpeg's "
@@ -872,6 +876,10 @@ print(json.dumps({"packets": n, "rate": int(r.streams[0].codec_context.sample_ra
     if xing is not None:
         expect["xing_frames"] = xing[0]
         expect["xing_bytes"] = xing[1]
+    dec = decode_truth(dest)
+    expect["decode"] = {"layer": 3, "pcm_written": True,
+                        "pcm_frames": dec["samples"] // 2, "pcm_md5": dec["md5"],
+                        "max_diff_bound": 1}
     return {
         "name": "vbr_44100.mp3",
         "path": "tests/media/mp3/vbr_44100.mp3",
@@ -895,6 +903,7 @@ def build_xing_hand_mp3(tmpdir: str) -> dict:
     if os.path.exists(dest):
         raise AssertionError("xing_hand_44100.mp3 already exists; the generator never overwrites")
     open(dest, "wb").write(data)
+    dec = decode_truth(dest)
     return {
         "name": "xing_hand_44100.mp3",
         "path": "tests/media/mp3/xing_hand_44100.mp3",
@@ -908,7 +917,10 @@ def build_xing_hand_mp3(tmpdir: str) -> dict:
                    "frame0_size": 417, "frame1_size": 418,
                    "frame1_sample": 1152, "frameN_sample": 10368,
                    "has_xing": True, "xing_frames": 10, "xing_bytes": 10 * 418,
-                   "duration_ns": 11520 * 1_000_000_000 // 44100},
+                   "duration_ns": 11520 * 1_000_000_000 // 44100,
+                  "decode": {"layer": 3, "pcm_written": True,
+                             "pcm_frames": dec["samples"], "pcm_md5": dec["md5"],
+                             "max_diff_bound": 1}},
     }
 
 

@@ -707,6 +707,15 @@ struct ComputedStyle {
     std::vector<CounterOp> counter_reset;
     std::vector<CounterOp> counter_increment;
     std::vector<CounterOp> counter_set;
+    /// CSS Generated Content 3 `quotes` (Phase 1751): the opening/closing
+    /// string pairs `open-quote`/`close-quote` insert, one pair per quote
+    /// depth with the last pair reused past the list's end. The initial
+    /// value `auto` is the two curly pairs below; `quotes_none` is
+    /// `quotes: none`, where the depth still moves but nothing is
+    /// inserted. Inherited (both fields travel together).
+    std::vector<std::pair<std::string, std::string>> quotes{
+        {"\u201C", "\u201D"}, {"\u2018", "\u2019"}};
+    bool quotes_none{false};
     Color color{Color::black()};
     Color background_color{Color::transparent()};
     bool has_background_image{false};
@@ -1674,7 +1683,9 @@ public:
     std::string evaluate_content(const std::string& raw, const Element* element,
                                  const std::unordered_map<std::string, std::string>& vars,
                                  const std::unordered_map<std::string, std::vector<int>>* counters,
-                                 bool* plain = nullptr) const;
+                                 bool* plain = nullptr,
+                                 const ComputedStyle* quote_style = nullptr,
+                                 int* quote_depth = nullptr) const;
     /// Parse `counter-*` properties into `ComputedStyle` (Phase 379).
     static std::vector<CounterOp> parse_counter_ops(const std::string& raw, int default_value);
 
@@ -1757,6 +1768,27 @@ private:
     /// the initial containing block being the viewport. -1 when the chain
     /// holds a width this does not read (finding 1275).
     float fast_width_px(const std::shared_ptr<Element>& el) const;
+    /// The block size of `el` as its `height` declares it, the mirror of
+    /// `fast_width_px` on the block axis: a length as written, or a
+    /// percentage of its containing block's own height, each resolved up the
+    /// tree, the initial containing block being the viewport. A block size is
+    /// definite only when the box declares one, so `height: auto` and what
+    /// this cannot read answer -1 (an indefinite block size; the inline-size
+    /// `auto` of `fast_width_px` is definite for a block box, a block size
+    /// `auto` is not). What a container query's block-axis feature is read
+    /// against (task 876).
+    float fast_height_px(const std::shared_ptr<Element>& el) const;
+    /// The inline and block sizes of the query container of `element` for a
+    /// query that names `name` (empty: any container), selected the way CSS
+    /// Conditional 5 §5.4 selects it: the nearest ancestor that is a valid
+    /// query container for every feature in the query. `needs_block` is
+    /// whether the query asks for the block axis; then an `inline-size`
+    /// ancestor is not a valid query container and is passed over, so an
+    /// outer `size` one answers. `inline_out`/`block_out` receive the two
+    /// sizes, each -1 when there is no such container or that size is not
+    /// definite.
+    void query_container_sizes(const std::shared_ptr<Element>& element, const std::string& name,
+                               bool needs_block, float& inline_out, float& block_out) const;
     bool get_inline_property(const Element& el, const std::string& prop, std::string& out) const;
 
     // The legacy UA sheet declares an opaque white body, although the initial
@@ -1815,6 +1847,11 @@ private:
     mutable std::unordered_map<const Element*, std::size_t> m_depth_cache;
     mutable std::unordered_map<const Element*, float> m_container_inline_cache;
     mutable std::unordered_map<const Element*, std::unordered_map<std::string, float>> m_named_container_inline_cache;
+    /// The query-container sizes of task 876, keyed by element, then by a
+    /// name composed with whether the query needs the block axis: the
+    /// selection (which ancestor) depends on that, so the inline and block
+    /// sizes of one query are cached apart from another's.
+    mutable std::unordered_map<const Element*, std::unordered_map<std::string, std::pair<float, float>>> m_container_size_cache;
     mutable std::unordered_map<const Selector*, std::unordered_map<const Element*, DescPrefixEntry>> m_desc_prefix_cache;
 
     int layer_rank(const std::string& layer_name) const;

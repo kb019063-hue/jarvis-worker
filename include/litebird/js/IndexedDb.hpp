@@ -27,6 +27,7 @@ struct IndexedDbGlobals {
     JsValue database_ctor;               ///< `IDBDatabase`
     JsValue transaction_ctor;            ///< `IDBTransaction`
     JsValue store_ctor;                  ///< `IDBObjectStore`
+    JsValue index_ctor;                  ///< `IDBIndex`
     JsValue request_ctor;                ///< `IDBRequest`
     JsValue open_request_ctor;           ///< `IDBOpenDBRequest`
     JsValue version_change_event_ctor;   ///< `IDBVersionChangeEvent`

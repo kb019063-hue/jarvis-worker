@@ -7,6 +7,14 @@ and `bezierCurveTo`; none claims a general retained-path repair. See
 [Phase 1318](../phases/1318-retained-canvas-roundrect.md) and
 [Finding 1318](../findings/1318-roundrect-on-a-discarded-canvas.md).
 
+**Phase 1724** clears the current path when an HTML canvas's document is
+discarded: eight of 85 Chromium readings mended, zero LOST, two remain
+([phase](../phases/1724-a-discarded-html-canvas-forgets-its-current-path.md),
+[finding](../findings/1724-a-discarded-canvas-kept-its-old-current-path.md)).
+The two remaining readings ask `isPointInPath` about a supplied `Path2D` on a
+lost HTML context; Chromium says false and the engine says true. Other legacy
+path operations and retained-object faults remain open.
+
 ## Coordinate repair after the second return
 
 Junco rejected the docs-only alternative in comment

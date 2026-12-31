@@ -156,3 +156,10 @@ and write the answers into a suite before the implementation, the way
 `tests/suites/1311-intl-numberformat.cpp` was written. The four number
 patterns here were read that way, and two of them (`1.005` -> `1.01`, `US$`
 in `en-GB`) are answers a reading of CLDR gets wrong.
+
+- **A requested locale is answered as it was asked** — since
+  [phase 1677](../phases/1677-a-requested-locale-is-answered-as-it-was-asked.md)
+  one `BestAvailableLocale` over the tags the engine carries serves every
+  `Intl` object, so `en` is `en` and `en-ZZ` is `en` where both used to be
+  `en-US`; `fr-CA` is answered as itself and formatted from `fr-FR`'s data,
+  which is the one tag whose patterns are still missing.

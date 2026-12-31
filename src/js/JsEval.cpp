@@ -2006,10 +2006,10 @@ JsValue JsInterpreter::make_arguments_object(const FunctionNode& node, const JsV
     JsObject* array_proto = JsIntrinsics::get().array_proto;
     arguments.object_val->prototype = object_proto;
     if (array_proto != nullptr) {
-        for (const char* key : {"@@iterator", "Symbol.iterator"}) {
-            const auto found = array_proto->properties.find(key);
-            if (found == array_proto->properties.end()) continue;
-            arguments.define_property(key, found->second, PropertyMap::Writable | PropertyMap::Configurable);
+        {
+            const auto found = array_proto->properties.find(kIteratorKey);
+            if (found != array_proto->properties.end())
+                arguments.define_property(kIteratorKey, found->second, PropertyMap::Writable | PropertyMap::Configurable);
         }
     }
     // §10.4.4.6: an own `callee` holding the function being run. It is
@@ -5218,9 +5218,17 @@ JsValue JsInterpreter::apply_binary(JsTokenType op, const JsValue& left, const J
         case JsTokenType::Less:
             return JsValue::make_boolean(js_less_than(left, right) == 1);
         case JsTokenType::Greater:
-            return JsValue::make_boolean(js_less_than(right, left) == 1);
-        case JsTokenType::LessEqual:
-            return JsValue::make_boolean(js_less_than(right, left) == 0);
+        case JsTokenType::LessEqual: {
+            // §13.5.2 compares these right-to-left but converts
+            // left-to-right: `js_less_than` converts its first argument
+            // first, so swapping first (the old form) ran the right
+            // operand's valueOf before the left one's (Phase 1738).
+            // Convert both, left first; the swapped comparison then
+            // converts primitives, which is the identity.
+            JsValue lp = js_to_primitive(left, JsPrimitiveHint::Number);
+            JsValue rp = js_to_primitive(right, JsPrimitiveHint::Number);
+            return JsValue::make_boolean(js_less_than(rp, lp) == (op == JsTokenType::Greater ? 1 : 0));
+        }
         case JsTokenType::GreaterEqual:
             return JsValue::make_boolean(js_less_than(left, right) == 0);
         case JsTokenType::In: {

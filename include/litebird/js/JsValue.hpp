@@ -240,6 +240,12 @@ public:
         /// has no cell until something needs one, and asking for one to set
         /// the flag would allocate it (see JsValue::function_cell).
         bool not_constructor{false};
+        /// The [[IsHTMLDDA]] exotic object (`document.all`): callable, but
+        /// `typeof` answers "undefined", it is falsy, and `==` equates it
+        /// only with null, undefined and itself. On the payload rather
+        /// than a cell, like `not_constructor`: the exotic is a native
+        /// function with no cell until something needs one.
+        bool html_dda{false};
         /// A native function that, constructed, constructs another function
         /// in its place and hands new.target on to it: a bound function. What
         /// comes back is finished, whichever object it is: js_construct() and
@@ -302,6 +308,14 @@ public:
     /// the rest of the payload.
     bool is_non_constructor() const { return m_extra && m_extra->not_constructor; }
     void mark_not_constructor() { mutable_extra().not_constructor = true; }
+    /// See Extra::html_dda: this value is the [[IsHTMLDDA]] exotic object.
+    bool is_html_dda() const { return m_extra && m_extra->html_dda; }
+    void mark_html_dda() { mutable_extra().html_dda = true; }
+    /// The [[IsHTMLDDA]] exotic callable: not a constructor, calling it
+    /// returns null under any this/arguments, and `typeof`, truthiness and
+    /// `==` disguise it as described on Extra::html_dda. Made fresh each
+    /// call; `document.all` caches one per document.
+    static JsValue make_html_dda();
     /// §20.4.1.1: `Symbol()` with no description makes a symbol whose
     /// `description` is `undefined`, which is not the same thing as
     /// `Symbol("")` — that one's description is the empty string, and both

@@ -384,3 +384,29 @@ person was told the connection needs attention. Short push-triggered CI
 has not yet been attempted on a non-skip head. Whole-process ordinary and
 own-sanitizer coverage remain unverified on this reconciled tree; the old
 negative diagnosis does not establish a current-main failure or pass.
+
+### Current-main browser trial and CI handoff boundary
+
+Built an archived, unmodified `2ad04f9a0` baseline in ignored scratch without
+changing this session's branch. For build reuse, compared every compiler-recorded
+source/header dependency byte-for-byte to the main archive: 105 objects with
+identical complete dependency graphs were reused, 39 were rejected and rebuilt,
+as was main.o. In particular, objects seeing either changed DOM header were
+rebuilt against main's original layout. Baseline CLI SHA256:
+`ee1e1af4bf878410238c490a8ed1faa5ba115f17537a364db66ab4f5fcc773aa`.
+
+Ran the repository's actual `tools/watch/try.sh` with the freshly measured
+Chromium output, that main binary and the reconciled branch binary:
+**66 lines; main differs on 55, this branch on 0; mended 55, LOST 0** (exit 0).
+No unmeasured historical comparison is used as the current-main trial.
+
+A non-skip documentation head will now request normal push-triggered PR CI.
+It must actually pass before marking ready. The requested readiness is for
+the established landing-session pipeline, not permission to merge on a short
+run: the landing lot must pass full sanitizer/deep coverage before merge.
+The unsafe local own-sanitizer compilation remains a documented infrastructure
+task, not a passing check. No repeat near-limit build, manual suite driver,
+allocator/timeout/floor change or CI-label workaround is used to get a result.
+The historical whole-process stall is not declared fixed or reproduced by
+this reconciliation. A green normal whole-process CI result would verify this
+tree in that environment, not prove the old stall's cause.

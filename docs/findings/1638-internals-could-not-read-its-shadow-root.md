@@ -10,20 +10,32 @@ Phase 1638 implements the getter and creation-time gate. The expanded
 66-snapshot independent Chromium oracle matches completely (55 mended,
 0 lost), agrees 66/66 with jsdom, and native availability/lifetime checks pass.
 
-Full verification is blocked: the ordinary complete unit run twice hits a
+Historical local whole-process verification was blocked: the ordinary complete unit run twice hits a
 worker-startup assertion, and a clean base control reproduces the same failure;
 both versions pass that worker suite alone. Fresh focused feature/1605 suites,
 66/66 Chromium agreement, and the eight conformance/differential targets now
 pass their existing gates; this does not replace the original whole-process
 check. No root cause or completed ordinary current-head full pass is claimed.
-The PR remains draft/WIP, with a separate worker task and the exact
+A separate worker task preserves the exact
 measurements recorded in [the phase](../phases/1638-element-internals-shadow-root.md).
 
 The approved own-sanitizer wrapper was stopped near the sandbox memory limit
 while compiling the combined unit translation unit, before the feature suite
 ran; [that separate build blocker](../tasks/1638-own-sanitizer-suite-build-exhausts-sandbox-headroom.md)
-keeps sanitizer-unit verification pending. The separately permitted seven-part
+keeps local sanitizer-unit verification pending. The separately permitted seven-part
 sanitizer fuzz recipe completed with zero findings, but is not a replacement
 for the unexecuted feature suite. No manual unit workaround is used.
 
 Declarative roots and the other Internals/accessibility APIs remain open.
+
+After the person requested reconciliation, merged current main `2ad04f9a0`
+cleanly. Fresh native 1638/1605 checks, Chromium 66/66, and all eight normal
+conformance/differential targets pass unchanged gates. The actual three-way
+browser trial against a freshly built unmodified current-main binary reports
+55 mended, LOST 0 out of 66 lines. Detailed commands/hashes/counts are in the
+phase. A full workflow dispatch was refused by GitHub permissions (HTTP 403),
+not by a test. Normal push-triggered CI must pass before ready handoff;
+full sanitizer/deep checks remain mandatory on the landing lot before merge.
+Readiness for that pipeline does not turn the interrupted local own-suite
+compile, old allocator control, or pre-reconciliation fuzz into a sanitizer
+unit pass. The two infrastructure tasks remain open.

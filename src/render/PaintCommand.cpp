@@ -439,6 +439,24 @@ bool box_clips(const LayoutBox& box) {
     return s.overflow != Overflow::Visible || s.contains_paint();
 }
 
+/// The translation a scroll container's contents are painted at (CSSOM View
+/// §7): its `scrollLeft`/`scrollTop` moves what it holds up and to the left,
+/// in layout pixels, the element's own zoom applied as `getBoundingClientRect`
+/// applies it. The box's own border and background stay where they are, and
+/// the clip that wraps the contents stays on the port. A box that does not
+/// clip is not a scroll container whatever offset was written to it, so it is
+/// the identity. Phase 1710.
+TransformMatrix2D scroll_translation(const LayoutBox& box) {
+    if (!box.node || !box.node->is_element() || !box_clips(box)) return TransformMatrix2D();
+    const auto& element = static_cast<const Element&>(*box.node);
+    const float zoom = element.effective_zoom();
+    const float x = element.scroll_left() * zoom;
+    const float y = element.scroll_top() * zoom;
+    if (x == 0.0f && y == 0.0f) return TransformMatrix2D();
+    return TransformMatrix2D::translation(-x, -y);
+}
+
+
 /// `transform-origin` as an offset from the border box's top-left corner
 /// (CSS Transforms 1 s6). Keywords are `left`/`center`/`right` and
 /// `top`/`center`/`bottom`, a percentage is of the box's width or height, and
@@ -492,6 +510,23 @@ static Point transform_origin_offset(const std::string& text, float width, float
 bool box_has_transform(const LayoutBox& box) {
     const ComputedStyle& s = *box.style;
     return s.has_transform && !s.transform_matrix.is_identity();
+}
+
+/// Whether an out-of-flow descendant of a scroll container is positioned
+/// against something outside it, so that it does not move with the contents
+/// (CSS 2.1 §10.1, CSS Position 3 §3): an absolutely positioned box whose
+/// containing block is an ancestor of the container, and a fixed box, whose
+/// containing block is the viewport. A transform on the container makes it the
+/// containing block of both, and a positioned container is the containing block
+/// of an absolutely positioned descendant. Phase 1710.
+bool escapes_scroll_container(const LayoutBox& child, const LayoutBox& container) {
+    if (!child.style) return false;
+    const bool contained_by_transform = box_has_transform(container);
+    if (child.style->position == Position::Fixed) return !contained_by_transform;
+    if (child.style->position == Position::Absolute) {
+        return !container.style->is_positioned() && !contained_by_transform;
+    }
+    return false;
 }
 
 /// How a box takes part in its stacking context's paint order, in the terms of
@@ -728,6 +763,7 @@ DrawTextCommand fragment_text_command(const InlineFragment& frag) {
     text_cmd.word_spacing = fs.word_spacing_px;
     text_cmd.is_rtl_visual = frag.is_rtl_visual;
     text_cmd.script_context = frag.script_context;
+    text_cmd.script_context_danda = frag.script_context_danda;
     return text_cmd;
 }
 
@@ -794,6 +830,7 @@ void collect_text_clip_runs(const std::shared_ptr<LayoutBox>& box, std::vector<D
                 cmd.font_caps = fs.caps_flags();
                 cmd.is_rtl_visual = frag.is_rtl_visual;
                 cmd.script_context = frag.script_context;
+                cmd.script_context_danda = frag.script_context_danda;
                 out.push_back(std::move(cmd));
             }
         }
@@ -2269,7 +2306,17 @@ void paint_stacking_contexts(const std::shared_ptr<LayoutBox>& box, DisplayList&
     std::stable_sort(indices.begin(), indices.end(), [&](size_t a, size_t b) {
         return order[a].first < order[b].first;
     });
-    for (const size_t i : indices) paint_atom(pending[i], list, top);
+    // The offset of a scroll container moves its in-flow descendants and the
+    // out-of-flow ones positioned within it, and not those positioned against
+    // an ancestor (Phase 1710): those are painted at the offset cancelled.
+    const TransformMatrix2D scroll = scroll_translation(*box);
+    const bool scrolled = !scroll.is_identity();
+    for (const size_t i : indices) {
+        const bool escapes = scrolled && escapes_scroll_container(*pending[i], *box);
+        if (escapes) list.add(PushTransformCommand{TransformMatrix2D::translation(-scroll.e, -scroll.f)});
+        paint_atom(pending[i], list, top);
+        if (escapes) list.add(PopTransformCommand{});
+    }
 }
 
 void paint_phases(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLayer& top) {
@@ -2566,6 +2613,14 @@ void paint_atom(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLay
         clip.border_radius = s.border_radius;
         list.add(clip);
     }
+    // A scroll container's contents are painted at its scroll offset (Phase
+    // 1710). The clip above is pushed in the box's own space, so it stays on
+    // the port while what it holds moves under it. Out-of-flow descendants
+    // positioned against something outside the box are handed back their
+    // offset where they are painted (`paint_stacking_contexts`).
+    const TransformMatrix2D scroll = scroll_translation(*box);
+    const bool scrolled = !scroll.is_identity();
+    if (scrolled) list.add(PushTransformCommand{scroll});
     emit_contents(box, list, top);
     // A box that established an inline formatting context painted all of its
     // in-flow children into its lines; there is nothing left to walk of them.
@@ -2579,6 +2634,7 @@ void paint_atom(const std::shared_ptr<LayoutBox>& box, DisplayList& list, TopLay
         paint_stacking_contexts(box, list, /*negative=*/false, top);  // steps 8 and 9
     }
 
+    if (scrolled) list.add(PopTransformCommand{});
     if (clips) list.add(PopClipCommand{});
     if (ellipse_clip) list.add(PopClipCommand{});
     if (prop_clip) list.add(PopClipCommand{});

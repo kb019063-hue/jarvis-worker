@@ -626,6 +626,7 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                             run.font_ligatures,
                             run.baseline_offset,
                             run.script_context,
+                            run.script_context_danda,
                             // The mask is the same line the fill paints, so it
                             // takes the same slant, the same separations, the
                             // same caps and the same language.
@@ -1410,6 +1411,7 @@ void BitmapRenderer::execute_command(const PaintCommand& cmd) {
                 arg.font_ligatures,
                 arg.baseline_offset,
                 arg.script_context,
+                arg.script_context_danda,
                 arg.font_oblique_skew,
                 arg.letter_spacing,
                 arg.word_spacing,

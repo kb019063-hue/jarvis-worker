@@ -152,6 +152,63 @@ def unit_halves_wrong(calls: list[tuple[str, str, bool]]) -> list[str] | None:
     return wrong
 
 
+def step_shape_problems(workflow: str) -> list[str]:
+    """Every step of the workflow does exactly one thing, and says how.
+
+    A step with no `run:` and no `uses:` runs nothing; two `run:` keys in one step is a mapping
+    GitHub refuses outright, though PyYAML quietly keeps the last and reports the file as fine.
+    Both shapes were written by hand into this repository's workflow on 31 December 2026, and
+    neither was caught locally by loading it with PyYAML: GitHub never parsed the file far enough
+    to name the workflow, so the run got no machine and failed after fifteen queued minutes. A
+    parser that allows duplicate keys does not prove a workflow is valid, so this reads the text.
+    """
+    wrong: list[str] = []
+    lines = workflow.split("\n")
+    step_indent: int | None = None      # indent of `- ` lines of the steps block being read
+    open_step: dict | None = None       # {"name":…, "run":n, "uses":n}, or None before the first
+
+    def close() -> None:
+        if open_step is None:
+            return
+        name, run, uses = open_step["name"], open_step["run"], open_step["uses"]
+        if run + uses == 0:
+            wrong.append(f"step {name!r} has neither `run:` nor `uses:`: it is a step that runs "
+                         "nothing, and GitHub may reject the whole file for it")
+        elif run > 1:
+            wrong.append(f"step {name!r} has {run} `run:` keys: a mapping cannot hold the same key "
+                         "twice; GitHub rejects the workflow and the run gets no machine at all")
+        elif run and uses:
+            wrong.append(f"step {name!r} has both `run:` and `uses:`: a step does one thing")
+
+    for line in lines:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        stripped = line.strip()
+        indent = len(line) - len(line.lstrip())
+        if stripped.endswith("steps:"):
+            close()
+            open_step, step_indent = None, None
+            continue
+        if stripped.startswith("- "):
+            if step_indent is None:
+                step_indent = indent
+            if indent != step_indent:
+                continue                      # a nested list belongs to the step above
+            close()
+            head = stripped[2:].strip()
+            name = head.split(":", 1)[1].strip() if head.startswith("name:") else head[:40]
+            lead = head.split(":", 1)[0]
+            open_step = {"name": name, "run": 1 if lead == "run" else 0,
+                         "uses": 1 if lead == "uses" else 0}
+            continue
+        if open_step is not None and step_indent is not None and indent == step_indent + 2:
+            key = stripped.split(":", 1)[0]
+            if key in {"run", "uses"}:
+                open_step[key] += 1
+    close()
+    return wrong
+
+
 def problems(makefile: str, workflow: str) -> tuple[list[str], list[str]]:
     """What is wrong, and the parts the recipe names."""
     wrong: list[str] = []
@@ -199,6 +256,7 @@ def problems(makefile: str, workflow: str) -> tuple[list[str], list[str]]:
         for target in targets:
             if target not in known:
                 wrong.append(f"job `{job}` runs `{target}`, which `{WHOLE}` does not name")
+    wrong += step_shape_problems(workflow)
     return wrong, parts
 
 
@@ -302,11 +360,26 @@ def self_test() -> int:
         if not good:
             failed += 1
             print(f"FAIL {name}: expected {expected}, got {wrong}")
+    # A step that runs nothing, and a step with two run keys: both were written by hand into
+    # .github/workflows/ci.yml, PyYAML accepted the file, and GitHub never parsed it far enough
+    # to name the workflow - the run got no machine and failed after fifteen queued minutes.
+    broken = ("name: CI\njobs:\n  one:\n    steps:\n"
+              "      - name: ghsanity reads the shapes\n"
+              "      - name: ghpost checks what it sends\n"
+              "        run: python3 tools/ci/ghpost.py --self-test\n"
+              "        run: python3 tools/ci/ghsanity.py --self-test\n")
+    shapes = step_shape_problems(broken)
+    if len(shapes) != 2:
+        failed += 1
+        print(f"FAIL step shapes: expected 2 problems, got {shapes}")
+    if step_shape_problems(flow):
+        failed += 1
+        print(f"FAIL a well-formed workflow reported clean: {step_shape_problems(flow)}")
     # The log name `asan-core.log` and a comment are not a call of make.
     if jobs_of(flow) != {"one": ["tsan", "asan-build", "asan-xml", "asan-fuzz"], "two": ["asan-build", "asan-deep"]}:
         failed += 1
         print(f"FAIL what a job runs: {jobs_of(flow)}")
-    print(f"check_ci_parts self-test: {len(cases) + 1 - failed} of {len(cases) + 1} pass")
+    print(f"check_ci_parts self-test: {len(cases) + 3 - failed} of {len(cases) + 3} pass")
     return 1 if failed else 0
 
 

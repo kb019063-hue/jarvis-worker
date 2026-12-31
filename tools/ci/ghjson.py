@@ -184,7 +184,9 @@ def raw(path: str, method: str = "GET", payload: dict | None = None, timeout: in
     )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as answer:
-            return loads(answer.read().decode("utf-8", "replace"))
+            body = answer.read().decode("utf-8", "replace")
+            # A DELETE answers 204 with no body at all; that is a success, not a parse failure.
+            return loads(body) if body.strip() else None
     except urllib.error.HTTPError as error:
         # read() gives bytes when there is a body and something else when there is not,
         # so it is decoded defensively rather than assumed to be bytes.
@@ -378,6 +380,11 @@ def self_test() -> int:
         except RuntimeError as error:
             good.append("502" in str(error))
         print(f"  {'ok  ' if good[-1] else 'FAIL'}  {'a refused raw fetch raises, it is not empty':52s}")
+        # 5b. a 204 with no body is a success, not a parse failure.
+        urllib.request.urlopen = lambda request, timeout=None: _Response(b"")
+        good.append(raw("x", method="DELETE") is None)
+        print(f"  {'ok  ' if good[-1] else 'FAIL'}  {'an empty 204 body is a success, not a parse error':52s}")
+
         # 6. no token: raise, rather than send an unauthenticated request or read empty.
         def no_token():
             raise RuntimeError("ghjson: gh has no token to offer")
